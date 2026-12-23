@@ -161,12 +161,40 @@ describe('SlideshowLayers motion', () => {
     m.unmount()
   })
 
-  it('turning the motion off (Reduce Motion) removes the transform and starts nothing new', () => {
+  it('turning the motion off (Reduce Motion) keeps the Animated transform and rests it at the identity, so Fabric writes it', () => {
     const m = start({ motion: 'ken-burns' })
     expect(transformOf(m.host, 1)).toBeDefined()
     m.rerender(layers(photo('a'), photo('b'), { motion: 'none' }))
-    expect(transformOf(m.host, 1)).toBeUndefined()
+    // Never taken off a layer that has moved: rest to rest (the native value is reset to 0, which is the identity).
+    const t = transformOf(m.host, 1)!
+    expect(t[2].scale.interpolation.outputRange).toEqual([1, 1])
+    expect(t[0].translateX.interpolation.outputRange).toEqual([0, 0])
+    expect(t[1].translateY.interpolation.outputRange).toEqual([0, 0])
     expect(motionRuns()).toHaveLength(1)
+    m.unmount()
+  })
+
+  it('a photo shown when the motion is turned on stays put (rest to rest) until the next photo', () => {
+    const m = start({ motion: 'none' })
+    load(photo('a'))
+    m.rerender(layers(photo('a'), photo('b'), { motion: 'ken-burns' }))
+    // After the first fade, photo a is in front in slot 1 and the next photo b waits in slot 0.
+    const rest = (slot: 0 | 1) => transformOf(m.host, slot)![2].scale.interpolation.outputRange
+    expect(rest(1)).toEqual([1, 1]) // a: no run was started for it, so it holds still
+    expect(rest(0)).not.toEqual([1, 1]) // b: will move when it comes in
+    expect(motionRuns()).toHaveLength(0)
+    // The next photo, when it fades in, runs its own motion.
+    m.rerender(layers(photo('b'), photo('c'), { motion: 'ken-burns' }))
+    load(photo('b'))
+    expect(motionRuns()).toHaveLength(1)
+    m.unmount()
+  })
+
+  it('the default None from mount creates no Animated transform on any layer, even after photos change', () => {
+    const m = start({ motion: 'none' })
+    m.rerender(layers(photo('b'), photo('c'), { motion: 'none' }))
+    load(photo('b'))
+    for (const slot of [0, 1] as const) expect(transformOf(m.host, slot)).toBeUndefined()
     m.unmount()
   })
 

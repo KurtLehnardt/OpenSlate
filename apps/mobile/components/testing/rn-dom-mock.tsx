@@ -43,13 +43,14 @@ function host(tag: string, role?: string) {
     const value = props.accessibilityValue as { text?: string } | undefined
     if (value?.text !== undefined) dom['data-value'] = value.text
     if (Array.isArray(props.accessibilityActions)) dom['data-actions'] = JSON.stringify(props.accessibilityActions)
-    if (typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function') {
+    if (typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function' || typeof props.onAccessibilityEscape === 'function') {
       const own = dom.ref
-      dom.ref = (el: (HTMLElement & { __onLayout?: unknown; __onAccessibilityAction?: unknown; __onAccessibilityTap?: unknown }) | null) => {
+      dom.ref = (el: (HTMLElement & { __onLayout?: unknown; __onAccessibilityAction?: unknown; __onAccessibilityTap?: unknown; __onAccessibilityEscape?: unknown }) | null) => {
         if (el) {
           el.__onLayout = props.onLayout
           el.__onAccessibilityAction = props.onAccessibilityAction
           el.__onAccessibilityTap = props.onAccessibilityTap
+          el.__onAccessibilityEscape = props.onAccessibilityEscape
         }
         if (typeof own === 'function') return own(el)
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
@@ -84,6 +85,11 @@ export function accessibilityAction(el: HTMLElement, actionName: string) {
 /** VoiceOver's double tap on a view that handles it (onAccessibilityTap). Call inside act. */
 export function accessibilityTap(el: HTMLElement) {
   ;(el as HTMLElement & { __onAccessibilityTap?: () => void }).__onAccessibilityTap?.()
+}
+
+/** VoiceOver's two-finger Z on a view that handles it (onAccessibilityEscape). Call inside act. */
+export function accessibilityEscape(el: HTMLElement) {
+  ;(el as HTMLElement & { __onAccessibilityEscape?: () => void }).__onAccessibilityEscape?.()
 }
 
 class AnimatedValue {

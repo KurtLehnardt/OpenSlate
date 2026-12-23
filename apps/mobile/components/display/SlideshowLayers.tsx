@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Animated, Easing, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 import { Image } from 'expo-image'
 import { incomingSlot, initialLayers, layersReducer, videoLayerLingers } from '../../lib/screensaver/layers'
-import { motionPath, type MotionPath, type Size } from '../../lib/screensaver/photo-motion'
+import { REST_PATH, motionPath, type MotionPath, type Size } from '../../lib/screensaver/photo-motion'
 import type { PhotoMotion } from '../../lib/screensaver/settings'
 import type { Slide } from '../../lib/screensaver/slideshow'
 import { VideoLayer } from './VideoLayer'
@@ -46,6 +46,24 @@ function motionTransform(progress: Animated.Value, path: MotionPath) {
 }
 
 /**
+ * The transform of one layer, or null for none. It is rebuilt only when this layer's photo, the
+ * motion, the size or `rest` changes (never on a clock tick, never because the other layer changed).
+ *
+ * `rest` is a path that goes from the photo as shown to the photo as shown: it keeps the Animated
+ * transform on the view with the identity pose. It is used wherever a photo must not move but the view
+ * has (or may get) an Animated transform. On Fabric, once Animated has written a view's transform
+ * React's own transform is ignored for that view for good (RCTViewComponentView.mm:301-303), so an
+ * Animated transform must never be taken off a layer that has moved: the identity is written through it.
+ */
+function useSlotTransform(progress: Animated.Value, slideId: string | null, motion: PhotoMotion, size: Size, rest: boolean) {
+  const path = useMemo(
+    () => (slideId === null ? null : rest ? REST_PATH : motionPath(motion, slideId, size)),
+    [slideId, motion, size.width, size.height, rest]
+  )
+  return useMemo(() => (path ? motionTransform(progress, path) : null), [path, progress])
+}
+
+/**
  * Two full-screen image layers. The front one shows the current photo; the
  * back one holds ONLY the next photo, loaded and decoded at screen size while
  * hidden (expo-image enforceEarlyResizing), so the crossfade has nothing to
@@ -77,15 +95,22 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
     const { width, height } = e.nativeEvent.layout
     setSize((s) => (s.width === width && s.height === height ? s : { width, height }))
   }
-  const slot0 = state.slots[0]
-  const slot1 = state.slots[1]
-  // The end poses and the interpolated transform of each layer: rebuilt only when its photo, the motion or the size changes (never on a clock tick).
-  const paths = useMemo(
-    () => [slot0, slot1].map((slide) => (slide ? motionPath(motion, slide.id, size) : null)),
-    [slot0?.id, slot1?.id, motion, size.width, size.height]
-  )
-  const transforms = useMemo(() => paths.map((p, i) => (p ? motionTransform(progress[i], p) : null)), [paths, progress])
-  // The motion stops at once when it is turned off (Reduce Motion came on): the photo is back at rest.
+  // A layer that has ever had motion keeps its Animated transform for good (see useSlotTransform): turned off, it holds the identity.
+  const moved = useRef(false)
+  if (motion !== 'none') moved.current = true
+  // Motion turned on while a photo is already showing: that photo has no run (it started at rest), so it stays at rest until the next one.
+  const prevMotion = useRef(motion)
+  const restId = useRef<string | null>(null)
+  if (prevMotion.current !== motion) {
+    if (prevMotion.current === 'none') restId.current = state.slots[state.front]?.id ?? null
+    prevMotion.current = motion
+  }
+  const holdRest = (i: 0 | 1) => (motion === 'none' && moved.current) || (i === state.front && state.slots[i] !== null && state.slots[i]?.id === restId.current)
+  const transforms = [
+    useSlotTransform(progress[0], state.slots[0]?.id ?? null, motion, size, holdRest(0)),
+    useSlotTransform(progress[1], state.slots[1]?.id ?? null, motion, size, holdRest(1)),
+  ]
+  // The motion stops at once when it is turned off (Reduce Motion came on): the identity is written through the transform above.
   useEffect(() => {
     if (motion !== 'none') return
     for (const v of progress) {

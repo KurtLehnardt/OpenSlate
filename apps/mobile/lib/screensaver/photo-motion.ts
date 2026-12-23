@@ -48,6 +48,9 @@ export const KEN_BURNS_PAN_USE = 0.8
 
 const REST: MotionPose = { scale: 1, x: 0, y: 0 }
 
+/** A path that stays at the photo as shown: for a layer that must hold still but keeps its Animated transform. */
+export const REST_PATH: MotionPath = { from: REST, to: REST }
+
 /** The motion that actually plays: none with Reduce Motion, whatever was chosen. */
 export function effectivePhotoMotion(motion: PhotoMotion, reduceMotion: boolean): PhotoMotion {
   return reduceMotion ? 'none' : motion

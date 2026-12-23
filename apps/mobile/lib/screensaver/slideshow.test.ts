@@ -720,3 +720,55 @@ describe('swipes: showNext and showPrevious', () => {
     expect(cur(s)).toBe('c')
   })
 })
+
+describe('Previous across a pass boundary with shuffle', () => {
+  const shuffled: Arrange = (entries, pass) => buildPlaylist(entries, { shuffle: true, seed: passSeed(7, pass) })
+  const photos = Array.from({ length: 12 }, (_, i) => entry(`p${i}`))
+  const order = (pass: number) => shuffled(photos, pass).map((e) => e.id)
+
+  it('from the first photo of a new pass it returns to the photo just shown, not the last of the new order', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    for (let i = 0; i < 11; i++) s.showNext() // the last photo of pass 0
+    expect(cur(s)).toBe(order(0)[11])
+    s.showNext() // opens pass 1
+    expect(cur(s)).toBe(order(1)[0])
+    s.showPrevious()
+    expect(cur(s)).toBe(order(0)[11])
+    expect(order(1)[11]).not.toBe(order(0)[11]) // (the old behaviour would have gone to a photo of the new order)
+    // And forward again is the same pass-1 opening, from the same order.
+    s.showNext()
+    expect(cur(s)).toBe(order(1)[0])
+    expect(nxt(s)).toBe(order(1)[1])
+  })
+
+  it('the pass it returns to carries on in its own order, with a full interval', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    for (let i = 0; i < 12; i++) s.showNext()
+    s.showPrevious()
+    s.showPrevious()
+    expect(cur(s)).toBe(order(0)[10])
+    expect(nxt(s)).toBe(order(0)[11])
+    vi.advanceTimersByTime(9_999)
+    expect(cur(s)).toBe(order(0)[10])
+    vi.advanceTimersByTime(1)
+    expect(cur(s)).toBe(order(0)[11])
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('a changed playlist forgets the step back, and the first pass still wraps to its last photo', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    s.showPrevious()
+    expect(cur(s)).toBe(order(0)[11])
+    for (let i = 0; i < 12; i++) s.showNext()
+    s.setEntries([...photos, entry('extra')])
+    const showing = cur(s)
+    s.showPrevious()
+    expect(cur(s)).not.toBe(showing)
+  })
+})

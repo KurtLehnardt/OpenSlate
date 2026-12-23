@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { muteToggleLabel, showMuteToggle, videoShouldPlay } from './video-playback'
+import { WIDE_CLOCK_PERCENT, muteTogglePlace, muteToggleLabel, showMuteToggle, videoShouldPlay } from './video-playback'
 
 const ok = { allowed: true, appActive: true, ready: true, leaving: false }
 
@@ -25,5 +25,23 @@ describe('muteToggleLabel', () => {
   it('names the action, not the state', () => {
     expect(muteToggleLabel(true)).toBe('Unmute video')
     expect(muteToggleLabel(false)).toBe('Mute video')
+  })
+})
+
+describe('muteTogglePlace', () => {
+  it('is at the bottom right, and moves left for a clock pinned to the bottom right', () => {
+    expect(muteTogglePlace('auto')).toBe('right')
+    expect(muteTogglePlace('top-right')).toBe('right')
+    expect(muteTogglePlace('bottom-left')).toBe('right')
+    expect(muteTogglePlace('bottom-right')).toBe('left')
+    expect(muteTogglePlace('bottom-right', 50)).toBe('left')
+  })
+
+  it('treats a wide clock pinned bottom-centre like bottom-right', () => {
+    expect(muteTogglePlace('bottom-center', 100)).toBe('right')
+    expect(muteTogglePlace('bottom-center', WIDE_CLOCK_PERCENT - 10)).toBe('right')
+    expect(muteTogglePlace('bottom-center', WIDE_CLOCK_PERCENT)).toBe('left')
+    expect(muteTogglePlace('bottom-center', 200)).toBe('left')
+    expect(muteTogglePlace('middle-center', 200)).toBe('right')
   })
 })

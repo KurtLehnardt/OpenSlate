@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { SCREENSAVER_ACTION_NAMES, SWIPE_MIN_DISTANCE, TAP_SLOP, actionMeaning, classifyTouch, screensaverActions } from './gesture'
+import {
+  ANDROID_ACTIVATE,
+  SCREENSAVER_ACTION_NAMES,
+  SWIPE_MIN_DISTANCE,
+  TAP_SLOP,
+  actionMeaning,
+  classifyTouch,
+  screensaverActions,
+  slideAnnouncement,
+} from './gesture'
 
 describe('classifyTouch', () => {
   it('a touch that stays put is a tap, and so is a little drift', () => {
@@ -35,6 +44,15 @@ describe('classifyTouch', () => {
     expect(classifyTouch(0, TAP_SLOP + 1)).toBe('ignore')
   })
 
+  it('a drag that wandered past the tap area and came back is not a tap', () => {
+    expect(classifyTouch(2, 1, 5)).toBe('tap')
+    expect(classifyTouch(2, 1, TAP_SLOP)).toBe('tap')
+    expect(classifyTouch(2, 1, TAP_SLOP + 1)).toBe('ignore')
+    expect(classifyTouch(0, 0, 300)).toBe('ignore')
+    // A swipe is still a swipe whatever the travel.
+    expect(classifyTouch(-120, 0, 120)).toBe('next')
+  })
+
   it('nonsense numbers are ignored', () => {
     expect(classifyTouch(NaN, 0)).toBe('ignore')
     expect(classifyTouch(0, Infinity)).toBe('ignore')
@@ -54,10 +72,29 @@ describe('VoiceOver actions', () => {
     expect(screensaverActions(false).map((a) => a.label)).toEqual(['Close screensaver'])
   })
 
+  it('the action names are plain words (they are what VoiceOver and braille read)', () => {
+    expect(Object.values(SCREENSAVER_ACTION_NAMES)).toEqual(['Next photo', 'Previous photo', 'Close screensaver'])
+    for (const a of screensaverActions(true)) expect(a.name).toBe(a.label)
+  })
+
+  it('only Android is offered the activate action (iOS would read it out as a custom action)', () => {
+    expect(screensaverActions(true, 'android')[0]).toEqual({ name: 'activate' })
+    expect(screensaverActions(false, 'android').map((a) => a.name)).toEqual(['activate', 'Close screensaver'])
+    expect(screensaverActions(true, 'ios').some((a) => a.name === 'activate')).toBe(false)
+    expect(screensaverActions(true).some((a) => a.name === 'activate')).toBe(false)
+  })
+
+  it('the announcement after a Next or Previous says Video for a video, and the caption when there is one', () => {
+    expect(slideAnnouncement('photo', null)).toBe('Photo')
+    expect(slideAnnouncement('video', null)).toBe('Video')
+    expect(slideAnnouncement('video', 'Beach day')).toBe('Video. Beach day')
+  })
+
   it('each action does what it says', () => {
     expect(actionMeaning(SCREENSAVER_ACTION_NAMES.next)).toBe('next')
     expect(actionMeaning(SCREENSAVER_ACTION_NAMES.previous)).toBe('previous')
     expect(actionMeaning(SCREENSAVER_ACTION_NAMES.dismiss)).toBe('tap')
-    expect(actionMeaning('activate')).toBe('ignore')
+    expect(actionMeaning('something-else')).toBe('ignore')
+    expect(actionMeaning(ANDROID_ACTIVATE)).toBe('tap')
   })
 })
