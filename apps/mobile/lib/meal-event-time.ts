@@ -76,19 +76,41 @@ export function mealEventTimes(date: string, time: string, tz?: string): { start
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
+/** Longest joined title of a meal with several dishes before later dishes become "+N" (spec 8; a starting value). */
+export const MEAL_EVENT_TITLE_CHARS = 60
+
 /**
- * The title of a meal's calendar event: the meal's title, trimmed. A title that
- * is empty or only spaces becomes the slot name ("Dinner"), or "Meal" for an
- * unknown slot. `categoryName` is the household's name for the slot (lib/meal-plan/categories.ts, "Dessert"); it
- * replaces the default slot name. Every place that writes a meal event (events.upsertForMeal and
- * the planning helpers in lib/meal-plan) uses this one rule.
+ * The title of a meal's calendar event (docs/specs/meal-planner-depth.md 8).
+ * The first dish is the meal's title, trimmed; a title that is empty or only
+ * spaces becomes the slot name ("Dinner"), or "Meal" for an unknown slot.
+ * `categoryName` is the household's name for the slot
+ * (lib/meal-plan/categories.ts, "Dessert"); it replaces the default slot name.
+ * The dishes in `extra_dishes` follow, joined with ", " ("Tacos, rice,
+ * beans"). Over MEAL_EVENT_TITLE_CHARS, the title keeps the whole dish titles
+ * that fit and adds "+N" for the rest; the first dish is always kept whole. A
+ * one-dish meal keeps exactly the title it had before several dishes existed.
+ * Every place that writes a meal event (events.upsertForMeal,
+ * events.retitleForMeal and the planning helpers in lib/meal-plan) uses this one rule.
  */
-export function mealEventTitle(meal: { title?: unknown; meal_type?: unknown }, categoryName?: string): string {
-  const title = typeof meal.title === 'string' ? meal.title.trim() : ''
-  if (title !== '') return title
+export function mealEventTitle(
+  meal: { title?: unknown; meal_type?: unknown; extra_dishes?: readonly { title?: unknown }[] | null },
+  categoryName?: string
+): string {
+  const titled = typeof meal.title === 'string' ? meal.title.trim() : ''
   const named = typeof categoryName === 'string' ? categoryName.trim() : ''
-  if (named !== '' && isMealSlot(meal.meal_type)) return named
-  return isMealSlot(meal.meal_type) ? capitalize(meal.meal_type) : 'Meal'
+  const fallback = named !== '' && isMealSlot(meal.meal_type) ? named : isMealSlot(meal.meal_type) ? capitalize(meal.meal_type) : 'Meal'
+  const first = titled !== '' ? titled : fallback
+  const extras = (Array.isArray(meal.extra_dishes) ? meal.extra_dishes : [])
+    .map((d) => (d && typeof d.title === 'string' ? d.title.trim() : ''))
+    .filter((t) => t !== '')
+  if (extras.length === 0) return first
+  const all = [first, ...extras]
+  const joined = all.join(', ')
+  if (joined.length <= MEAL_EVENT_TITLE_CHARS) return joined
+  const withRest = (k: number) => `${all.slice(0, k).join(', ')} +${all.length - k}`
+  let kept = 1
+  while (kept + 1 < all.length && withRest(kept + 1).length <= MEAL_EVENT_TITLE_CHARS) kept++
+  return withRest(kept)
 }
 
 /** Whole days from date key `from` to date key `to` ('YYYY-MM-DD', UTC arithmetic: DST cannot interfere). */

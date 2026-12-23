@@ -5,7 +5,7 @@
  */
 import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
-import { decodeRow, encodeRow, type EventRecord } from '../rows'
+import { decodeRow, encodeRow, parseJson, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
 import { categoriesOf, categoryName } from '../../meal-plan/categories'
@@ -61,6 +61,39 @@ function columnsOnly<T extends { memberIds?: unknown }>(input: T): Omit<T, 'memb
   const rest = { ...input }
   delete rest.memberIds
   return rest
+}
+
+/** households.settings of a household as an object, or null (unreadable or missing). */
+async function householdSettings(d: Driver, householdId: string): Promise<unknown> {
+  const hh = await d.get<{ settings: string | null }>('SELECT settings FROM households WHERE id = ?', [householdId])
+  return parseJson<unknown>(hh?.settings ?? null, null)
+}
+
+/**
+ * The title the linked event of meal `mealId` should have (mealEventTitle over
+ * its dishes and the household's category name), or null when the meal does not exist.
+ */
+export async function mealEventTitleFor(d: Driver, mealId: string): Promise<string | null> {
+  const meal = await d.get<Raw>('SELECT household_id, meal_type, title, extra_dishes FROM meals WHERE id = ?', [mealId])
+  if (!meal) return null
+  const settings = await householdSettings(d, meal.household_id as string)
+  return mealEventTitle(
+    { title: meal.title, meal_type: meal.meal_type, extra_dishes: parseJson(meal.extra_dishes, []) },
+    categoryName(categoriesOf(settings), meal.meal_type)
+  )
+}
+
+/**
+ * Set the title of meal `mealId`'s linked event to the one its dishes give
+ * (spec 8): one UPDATE, never an INSERT, so a meal without an event stays
+ * without one. Resolves whether a row changed. Runs on the driver it is given
+ * (the caller's transaction); the caller emits 'events'.
+ */
+export async function retitleMealEvent(d: Driver, mealId: string): Promise<boolean> {
+  const title = await mealEventTitleFor(d, mealId)
+  if (title === null) return false
+  const res = await d.run('UPDATE events SET title = ? WHERE meal_id = ? AND title IS NOT ?', [title, mealId, title])
+  return res.changes > 0
 }
 
 export function createEventsRepo(d: Driver): EventsRepo {
@@ -261,10 +294,17 @@ export function createEventsRepo(d: Driver): EventsRepo {
       return out
     },
 
+    async retitleForMeal(mealId) {
+      const changed = await d.tx((t) => retitleMealEvent(t, mealId))
+      if (changed) emit('events')
+      const raw = await d.get<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.meal_id = ?`, [mealId])
+      return raw ? withMembers(raw) : null
+    },
+
     async upsertForMeal(mealId) {
       let changed = false
       const result = await d.tx(async (t) => {
-        const meal = await t.get<Raw>('SELECT household_id, date, meal_type, title FROM meals WHERE id = ?', [mealId])
+        const meal = await t.get<Raw>('SELECT household_id, date, meal_type, title, extra_dishes FROM meals WHERE id = ?', [mealId])
         if (!meal) return null
         if (!isMealSlot(meal.meal_type)) return null
         const hh = await t.get<{ settings: string | null; timezone: string | null }>(
@@ -285,8 +325,11 @@ export function createEventsRepo(d: Driver): EventsRepo {
         const before = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
         // The conflict target repeats the partial index's WHERE (events_meal).
         // Only the title is updated: a replan must keep times the user edited.
-        // The title is the meal's title, trimmed; a blank one becomes the slot name.
-        const title = mealEventTitle({ title: meal.title, meal_type: meal.meal_type }, categoryName(categoriesOf(settings), meal.meal_type))
+        // The title is made of the meal's dishes (spec 8); a blank first one becomes the slot name.
+        const title = mealEventTitle(
+          { title: meal.title, meal_type: meal.meal_type, extra_dishes: parseJson(meal.extra_dishes, []) },
+          categoryName(categoriesOf(settings), meal.meal_type)
+        )
         await t.run(
           `INSERT INTO events (id, household_id, title, start_time, end_time, reminder_minutes, meal_id)
            VALUES (?, ?, ?, ?, ?, NULL, ?)
