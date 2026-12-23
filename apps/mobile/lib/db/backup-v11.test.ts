@@ -331,10 +331,13 @@ const SERIES_CASES: [string, Record<string, unknown>, RegExp][] = [
   ['an empty part', { recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU;' }, /unreadable repeat rule/],
   ['a raw NUL in the rule', { recurrence: 'RRULE:FREQ=DAILY\u0000' }, /recurrence contains a NUL character/],
   ['an impossible first day', { start_date: '2026-02-30', recurrence: 'RRULE:FREQ=DAILY' }, /invalid first day/],
+  ['a first day before the year 1000', { start_date: '0999-12-31', recurrence: 'RRULE:FREQ=DAILY' }, /invalid first day/],
+  ['a first day in a two-digit year', { start_date: '0050-03-01', recurrence: 'RRULE:FREQ=DAILY' }, /invalid first day/],
   ['an impossible last day', { end_date: '2026-13-01' }, /invalid last day/],
   ['an end before the start', { end_date: '2026-11-30' }, /ends before it starts/],
   ['skipped days that are not an array', { skip_dates: '"2026-12-08"' }, /invalid skipped days/],
   ['an impossible skipped day', { skip_dates: '["2026-12-32"]' }, /invalid skipped days/],
+  ['a skipped day before the year 1000', { skip_dates: '["0999-12-31","2026-12-08"]' }, /invalid skipped days/],
   ['skipped days out of order', { skip_dates: '["2026-12-15","2026-12-08"]' }, /invalid skipped days/],
   ['a skipped day twice', { skip_dates: '["2026-12-08","2026-12-08"]' }, /invalid skipped days/],
   [
@@ -383,6 +386,11 @@ describe('the v11 row validator accepts what the app writes', () => {
     ['the parts in another order', 'RRULE:WKST=SU;BYDAY=FR,TU;INTERVAL=3;FREQ=WEEKLY'],
   ])('%s', (_label, rule) => {
     expect(mealRepeatProblem(rule, '2026-12-01')).toBeNull()
+  })
+
+  it('the weekday check reads the first day in its own year (1000-01-01 was a Wednesday)', () => {
+    expect(mealRepeatProblem('RRULE:FREQ=WEEKLY;BYDAY=WE', '1000-01-01')).toBeNull()
+    expect(mealRepeatProblem('RRULE:FREQ=WEEKLY;BYDAY=MO', '1000-01-01')).toMatch(/weekday of its first day/)
   })
 
   it('the limits themselves, non-ASCII names, a blank series title and a series alone in its lineage restore', async () => {

@@ -113,6 +113,12 @@ const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const
 
 const isMealId = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= MAX_MEAL_ID_CHARS
 
+/**
+ * A day of a repeating meal: a real 'YYYY-MM-DD' key from the year 1000 on. Earlier years are refused because
+ * Date.UTC reads years 0 to 99 as 1900 to 1999, which would put the weekday check on the wrong day.
+ */
+const isMealDay = (v: unknown): v is string => isDateKey(v) && v >= '1000-01-01'
+
 /** The parsed JSON text of a column, or undefined when it is not text or not JSON. */
 function parseJsonColumn(v: unknown): unknown {
   if (typeof v !== 'string') return undefined
@@ -160,7 +166,7 @@ export function mealRepeatProblem(rule: unknown, startDate: unknown): string | n
   if (!days.every((d) => (WEEKDAYS as readonly string[]).includes(d)) || new Set(days).size !== days.length) {
     return 'repeats on invalid weekdays'
   }
-  if (isDateKey(startDate)) {
+  if (isMealDay(startDate)) {
     const [y, m, d] = startDate.split('-').map(Number)
     if (!days.includes(WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()])) return 'does not repeat on the weekday of its first day'
   }
@@ -211,7 +217,7 @@ function checkMealContent(row: BackupRow, what: 'meal' | 'repeating meal'): void
 function checkMealSeries(row: BackupRow): void {
   checkMealContent(row, 'repeating meal')
   for (const col of ['start_date', 'end_date'] as const) {
-    if (has(row, col) && row[col] !== null && !isDateKey(row[col])) {
+    if (has(row, col) && row[col] !== null && !isMealDay(row[col])) {
       throw damaged(`a repeating meal has an invalid ${col === 'start_date' ? 'first' : 'last'} day`)
     }
   }
@@ -227,7 +233,7 @@ function checkMealSeries(row: BackupRow): void {
     if (!Array.isArray(days) || days.length > MAX_SKIP_DATES) throw damaged('a repeating meal has invalid skipped days')
     // Sorted and unique: each day after the one before it.
     for (let i = 0; i < days.length; i++) {
-      if (!isDateKey(days[i]) || (i > 0 && !(days[i] > days[i - 1]))) throw damaged('a repeating meal has invalid skipped days')
+      if (!isMealDay(days[i]) || (i > 0 && !(days[i] > days[i - 1]))) throw damaged('a repeating meal has invalid skipped days')
     }
   }
   if (has(row, 'split_from') && row.split_from !== null) {

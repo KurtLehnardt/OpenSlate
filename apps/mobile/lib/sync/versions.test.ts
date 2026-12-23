@@ -11,6 +11,7 @@ import { installSyncTriggers, MIGRATIONS, v11MealRow, type Migration } from '../
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makePair, putRow, savedNames, sentNames, type SimDevice } from './testing/device'
 import { DEFAULT_CODEC, SYNC_ROW_UPGRADES, SYNC_SHAPE_VERSION, type SyncCodec } from './codec'
+import { localStamp } from './merge'
 
 /** A build one sync shape newer than this one. */
 const NEWER_SHAPE = SYNC_SHAPE_VERSION + 1
@@ -124,9 +125,18 @@ describe('sync shape 2 (schema v11: dishes, members and repeating meals)', () =>
     { id: 'd3', title: 'Beans é', recipe_id: null },
   ])
 
+  /** The pair with a recipe both devices have, so a meal can link one. */
+  const pairWithRecipe = (ck: FakeCloudKit, seed?: (d: SimDevice) => Promise<void>) =>
+    makePair(ck, {
+      seed: async (d) => {
+        await d.insert('recipes', { id: 'r1', household_id: 'h1', title: 'Tacos al pastor' })
+        await seed?.(d)
+      },
+    })
+
   it('a shape 1 meals record from an older device is upgraded with SYNC_ROW_UPGRADES[2] and applied, and not pushed back', async () => {
     const ck = new FakeCloudKit()
-    const { ipad, phone, zone } = await makePair(ck)
+    const { ipad, phone, zone } = await pairWithRecipe(ck)
     // What a build of shape 1 (schema v10) writes: a meals row without the v11 columns.
     const v10Meal = {
       id: 'ml1',
@@ -134,7 +144,7 @@ describe('sync shape 2 (schema v11: dishes, members and repeating meals)', () =>
       date: '2026-12-08',
       meal_type: 'dinner',
       title: 'Tacos "al pastor" 🌮',
-      recipe_id: null,
+      recipe_id: 'r1',
       created_at: '2026-12-01T11:00:00.000Z',
       updated_at: '2026-12-01T11:00:00.000Z',
     }
@@ -152,7 +162,27 @@ describe('sync shape 2 (schema v11: dishes, members and repeating meals)', () =>
     expect((await phone.sync()).kind).toBe('ok')
     expect(ck.record(zone, 'meals:ml1')?.fields.shape).toBe(2)
     expect((await ipad.sync()).kind).toBe('ok')
-    expect(await ipad.get('meals', 'ml1')).toMatchObject({ title: v10Meal.title, extra_dishes: DISHES, first_dish_id: null, member_ids: '["m2"]' })
+    expect(await ipad.get('meals', 'ml1')).toMatchObject({ title: v10Meal.title, recipe_id: 'r1', extra_dishes: DISHES, first_dish_id: null, member_ids: '["m2"]' })
+  })
+
+  it("this device's own unacknowledged shape 1 save, seen after the update to shape 2, is recognised as saved (upgraded before comparing), not pushed again", async () => {
+    const ck = new FakeCloudKit()
+    const { phone, zone } = await pairWithRecipe(ck, async (d) => {
+      await d.insert('meals', { id: 'ml1', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Tacos', recipe_id: 'r1' })
+    })
+    // The phone, still a shape 1 build, edits the meal and saves it; the acknowledgement is lost, and the app is
+    // updated to shape 2 (the v11 columns at their defaults, the edit still pending).
+    await phone.update('meals', 'ml1', { title: 'Tacos and rice' })
+    const local = (await phone.get('meals', 'ml1'))!
+    const known = await phone.db.get<{ stamp: string }>(`SELECT stamp FROM sync_records WHERE table_name = 'meals' AND row_id = 'ml1'`)
+    const stamp = localStamp(local.updated_at, known?.stamp, phone.deviceId)
+    const { extra_dishes: _d, first_dish_id: _f, member_ids: _m, ...shape1Row } = local
+    putRow(ck, zone, 'meals', shape1Row, stamp, 1)
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(savedNames(ck, 'parent2', from)).not.toContain('meals:ml1')
+    expect(await phone.changeLog()).toEqual([])
+    expect(await phone.get('meals', 'ml1')).toEqual(local)
   })
 
   it('a device still on shape 1 pauses on a shape 2 record: it applies and pushes nothing until it is updated', async () => {

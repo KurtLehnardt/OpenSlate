@@ -137,6 +137,13 @@ async function seedCommon(d: Driver): Promise<void> {
 }
 
 const LONG_TITLE = `Grandma's "famous" lasagne ${'with extra cheese, basil and a slow-cooked ragù '.repeat(40)}`.trim()
+/** Titles as pasted text leaves them: padded, with a line break, a tab and a NEL (U+0085). None may be trimmed or cleaned. */
+const PASTED_TITLES = {
+  'ml-pad': '  Tacos  ',
+  'ml-nl': 'Tacos\nand rice',
+  'ml-tab': 'Rice\tbeans',
+  'ml-nel': 'Soup\u0085bread ',
+} as const
 
 /**
  * Real-looking meals in plain SQL every version since v1 accepts: every
@@ -163,6 +170,14 @@ async function seedMeals(d: Driver): Promise<void> {
       ('ml-gone', 'h1', '2026-12-10', 'dinner', 'Soon deleted', 'r4', '2026-11-30T09:00:07.000Z', '2026-11-30T09:00:07.000Z'),
       ('ml-past', 'h1', '2025-01-31', 'breakfast', 'Pancakes', NULL, '2025-01-30T09:00:00.000Z', '2025-01-30T09:00:00.000Z')`,
     [LONG_TITLE]
+  )
+  await d.run(
+    `INSERT INTO meals (id, household_id, date, meal_type, title, created_at, updated_at) VALUES
+      ('ml-pad', 'h1', '2026-12-11', 'dinner', ?, '2026-11-30T09:00:08.000Z', '2026-11-30T09:00:08.000Z'),
+      ('ml-nl', 'h1', '2026-12-11', 'lunch', ?, '2026-11-30T09:00:09.000Z', '2026-11-30T09:00:09.000Z'),
+      ('ml-tab', 'h1', '2026-12-11', 'breakfast', ?, '2026-11-30T09:00:10.000Z', '2026-11-30T09:00:10.000Z'),
+      ('ml-nel', 'h1', '2026-12-11', 'snack', ?, '2026-11-30T09:00:11.000Z', '2026-11-30T09:00:11.000Z')`,
+    [PASTED_TITLES['ml-pad'], PASTED_TITLES['ml-nl'], PASTED_TITLES['ml-tab'], PASTED_TITLES['ml-nel']]
   )
   await d.run(`DELETE FROM recipes WHERE id = 'r4'`)
 }
@@ -317,7 +332,7 @@ describe("upgrading the owner's populated v10 database to v11", () => {
     const before = await snapshot(db)
     const logBefore = await changeLog(db)
     expect(logBefore.length).toBeGreaterThan(10)
-    expect(before.meals).toHaveLength(9)
+    expect(before.meals).toHaveLength(13)
 
     expect(await runMigrations(db, UP_TO_V11)).toBe(11)
     await expectHealthyV11(db)
@@ -351,6 +366,7 @@ describe("upgrading the owner's populated v10 database to v11", () => {
     expect(byId['ml-s'].title).toBe('Äpfel & Käse, 日本茶, شاي, 👩‍👧‍👦 é')
     expect(byId['ml-d']).toMatchObject({ title: 'Phở bò 🍜 "special"', recipe_id: 'r2' })
     expect(byId['ml-gone'].recipe_id).toBeNull()
+    for (const [id, title] of Object.entries(PASTED_TITLES)) expect(byId[id].title, id).toBe(title)
     expect(new Set(rows.map((r) => r.meal_type))).toEqual(new Set(['breakfast', 'lunch', 'dinner', 'snack']))
   })
 

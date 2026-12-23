@@ -80,8 +80,11 @@ describe('sync shape', () => {
       expect(old!.shape).toBe(shape)
       for (const [table, { columns }] of Object.entries(old!.tables)) {
         expect(current, `${table} left the synced set after shape ${shape}`).toHaveProperty(table)
-        // A row of the old shape: every old column, with a value of the old row's kind.
-        const row = Object.fromEntries(columns.map(([name]) => [name, name === 'id' ? `${table}-1` : null]))
+        // A row of the old shape: every old column, each with its own non-null value of the column's type, so an
+        // upgrade that clears, swaps or rewrites any of them fails below.
+        const row = Object.fromEntries(
+          columns.map(([name, type], i) => [name, type === 'INTEGER' ? 7 + i : `${table}.${name}`] as const)
+        )
         const upgraded = upgradeRow(table, row, shape, DEFAULT_CODEC)
         expect(Object.keys(upgraded).sort(), `${table} from shape ${shape}`).toEqual(current[table].columns.map(([name]) => name).sort())
         // An old value is never dropped or rewritten by the upgrade.
@@ -94,7 +97,7 @@ describe('sync shape', () => {
   })
 
   it('SYNC_ROW_UPGRADES[2] is the v11 row function on meals, and the identity on every other table', () => {
-    const meal = { id: 'ml1', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Tacos', recipe_id: null, created_at: 'c', updated_at: 'u' }
+    const meal = { id: 'ml1', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Tacos', recipe_id: 'r1', created_at: 'c', updated_at: 'u' }
     expect(SYNC_ROW_UPGRADES[2]('meals', meal)).toEqual({ ...meal, extra_dishes: '[]', first_dish_id: null, member_ids: '[]' })
     // A value the row already has is kept: the upgrade of a shape 2 row changes nothing.
     const v11 = { ...meal, extra_dishes: '[{"id":"d2","title":"Rice","recipe_id":null}]', first_dish_id: 'd1', member_ids: '["m1"]' }
