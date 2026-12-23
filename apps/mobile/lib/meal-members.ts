@@ -32,27 +32,38 @@ export function mealMembersOf<M extends ActiveMember>(memberIds: readonly string
  * The member_ids to save after a tap on a "For" chip, or null when nothing
  * changes. `tapped` is a member id, or null for "Everyone".
  *
- * The chips work on the meal's active members, as every member picker in the
- * app does (pickerInitialIds, lib/member-assign.ts): an id the chips cannot
- * show (a removed member, or one whose record has not arrived yet) is dropped
- * when the family changes who the meal is for. "Everyone" clears the list;
- * taking the last member off also leaves the meal for everyone.
+ * A member chip adds or removes that member among the meal's active members
+ * and keeps every id the chips cannot show (spec 5.4: "the id stays"): a
+ * member whose record waits in sync quarantine keeps the meal once it arrives,
+ * and a removed member's id stays harmlessly unread. "Everyone" clears the
+ * list, and so does taking the last active member off: the meal is then for
+ * the whole family, whatever ids it held.
  */
 export function nextMealMembers(memberIds: readonly string[], tapped: string | null, members: readonly ActiveMember[]): string[] | null {
   const current = activeMealMembers(memberIds, members)
   if (tapped === null) return current.length === 0 ? null : []
-  if (!members.some((m) => m.id === tapped && !m.deleted_at)) return null
-  return toggleMemberId(current, tapped)
+  const activeIds = new Set(members.filter((m) => !m.deleted_at).map((m) => m.id))
+  if (!activeIds.has(tapped)) return null
+  const next = toggleMemberId(current, tapped)
+  if (next.length === 0) return []
+  return [...next, ...[...new Set(memberIds)].filter((id) => !activeIds.has(id))]
 }
 
 /** The accessibility label of a "For" chip: "For everyone", "For Ann". Its selected state is announced separately. */
 export const forChipLabel = (name: string | null): string => (name === null ? 'For everyone' : `For ${name}`)
 
-/** What a tap on a "For" chip does, read after its label. */
-export function forChipHint(name: string | null, selected: boolean): string {
+/**
+ * What a tap on a "For" chip does, read after its label. `someoneChosen`: the
+ * meal is already for some members, so a tap on another adds them.
+ */
+export function forChipHint(name: string | null, selected: boolean, someoneChosen: boolean): string {
   if (name === null) return selected ? 'This meal is for the whole family' : 'Plans this meal for the whole family'
-  return selected ? `Takes ${name} off this meal` : `Plans this meal for ${name}`
+  if (selected) return `Takes ${name} off this meal`
+  return someoneChosen ? `Adds ${name} to this meal` : `Plans this meal for ${name}`
 }
+
+/** Under the "For" chips when the meal has a linked calendar event, whose members follow the meal's (spec 8). */
+export const FOR_FOLLOWS_EVENT_NOTE = "This meal has a calendar event. Changing who it is for changes the event's people too."
 
 /** "For Ann and Bo." in a cell's sentence (10.5), or '' for a meal for the whole family. */
 export const mealForSentence = (names: readonly string[]): string => (names.length === 0 ? '' : `For ${joinNames(names)}.`)

@@ -7,11 +7,14 @@
  * (docs/specs/meal-planner-depth.md 5.4, 8, 10.1, 10.2 and 10.5).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PLANNER_VERSION, type MealPlan, type PlannedSlot } from '@skylite/shared'
+import { subscribe } from './db/bus'
 import { runMigrations } from './db/migrations'
 import { openNodeDriver } from './db/testing/node-driver'
 import type { Repos } from './db/repos/types'
 import { mealMatchesFilter } from './meal-dishes'
 import {
+  FOR_FOLLOWS_EVENT_NOTE,
   filteredOutCellLabel,
   forChipHint,
   forChipLabel,
@@ -31,6 +34,7 @@ vi.mock('expo-secure-store', () => ({
 }))
 const { createRepos } = await import('./db/repos/index')
 const { exportBackup, importBackup } = await import('./db/backup')
+const { applyMealPlan } = await import('./meal-plan/apply')
 
 const ANN = { id: 'ann', name: 'Ann', color: 'c1' }
 const BO = { id: 'bo', name: 'Bo', color: 'c2' }
@@ -64,17 +68,29 @@ describe('the "For" chips', () => {
     expect(nextMealMembers(['ann'], 'nobody', MEMBERS)).toBeNull()
   })
 
-  it('drops ids the chips cannot show when the family changes who the meal is for, as every member picker does', () => {
-    expect(nextMealMembers(['gone', 'ann'], 'bo', [...MEMBERS, GONE])).toEqual(['ann', 'bo'])
+  it('keeps the ids the chips cannot show (a member in sync quarantine, a removed one) when a member is added or taken off', () => {
+    // Spec 5.4: the id stays. Otherwise a tap on a device that has not received NewKid's record yet would take
+    // the meal away from NewKid on every device (last write wins on the meal row).
+    expect(nextMealMembers(['ann', 'newkid'], 'bo', MEMBERS)).toEqual(['ann', 'bo', 'newkid'])
+    expect(nextMealMembers(['gone', 'ann', 'bo'], 'bo', [...MEMBERS, GONE])).toEqual(['ann', 'gone'])
+    // A meal for only an unseen member reads as everyone; choosing someone keeps that id too.
+    expect(nextMealMembers(['newkid'], 'ann', MEMBERS)).toEqual(['ann', 'newkid'])
+  })
+
+  it('"Everyone", or taking the last active member off, clears the unseen ids too', () => {
+    expect(nextMealMembers(['ann', 'newkid'], 'ann', MEMBERS)).toEqual([])
+    expect(nextMealMembers(['ann', 'newkid'], null, MEMBERS)).toEqual([])
   })
 
   it('are named and hinted so VoiceOver reads them sensibly', () => {
     expect(forChipLabel(null)).toBe('For everyone')
     expect(forChipLabel('Ann')).toBe('For Ann')
-    expect(forChipHint(null, true)).toBe('This meal is for the whole family')
-    expect(forChipHint(null, false)).toBe('Plans this meal for the whole family')
-    expect(forChipHint('Ann', true)).toBe('Takes Ann off this meal')
-    expect(forChipHint('Ann', false)).toBe('Plans this meal for Ann')
+    expect(forChipHint(null, true, false)).toBe('This meal is for the whole family')
+    expect(forChipHint(null, false, true)).toBe('Plans this meal for the whole family')
+    expect(forChipHint('Ann', true, true)).toBe('Takes Ann off this meal')
+    expect(forChipHint('Ann', false, false)).toBe('Plans this meal for Ann')
+    expect(forChipHint('Ann', false, true)).toBe('Adds Ann to this meal')
+    expect(FOR_FOLLOWS_EVENT_NOTE).toBe("This meal has a calendar event. Changing who it is for changes the event's people too.")
   })
 })
 
@@ -185,6 +201,58 @@ describe('meals for some members, saved', () => {
     await repos.events.setMembers(created!.id, ['ann'])
     await repos.events.upsertForMeal(meal.id)
     expect(await eventMembers(meal.id)).toEqual(['ann'])
+  })
+
+  it('a removed member is never copied to the linked event, on a change of members or on a new event', async () => {
+    const meal = await plan('2026-12-08', 'Fish fingers')
+    await repos.events.upsertForMeal(meal.id)
+    await repos.members.softDelete('bo')
+    await repos.meals.setMembers(meal.id, ['bo', 'cy'])
+    expect(await eventMembers(meal.id)).toEqual(['cy'])
+
+    const other = await plan('2026-12-09', 'Soup')
+    await repos.meals.setMembers(other.id, ['bo'])
+    const created = await repos.events.upsertForMeal(other.id)
+    expect(created!.memberIds).toEqual([])
+    expect(created!.member_id).toBeNull()
+  })
+
+  it("upsertForMeal emits event_members when it gives a new event the meal's members, and not otherwise", async () => {
+    const seen: string[] = []
+    const off = subscribe((t) => void seen.push(t))
+    const flush = () => new Promise((r) => setTimeout(r, 0))
+    try {
+      const plain = await plan('2026-12-08', 'Soup')
+      await flush()
+      seen.length = 0
+      await repos.events.upsertForMeal(plain.id)
+      await flush()
+      expect(seen).toContain('events')
+      expect(seen).not.toContain('event_members')
+
+      const kids = await plan('2026-12-09', 'Fish fingers')
+      await repos.meals.setMembers(kids.id, ['bo'])
+      await flush()
+      seen.length = 0
+      await repos.events.upsertForMeal(kids.id)
+      await flush()
+      expect(seen).toEqual(expect.arrayContaining(['events', 'event_members']))
+    } finally {
+      off()
+    }
+  })
+
+  it('Plan my week with "Add to calendar" gives a replaced meal\'s new event the members the meal keeps', async () => {
+    await repos.recipes.create({ id: 'stew', household_id: 'h1', title: 'Stew', ingredients: [] })
+    const meal = await plan('2026-12-08', 'Fish fingers')
+    await repos.meals.setMembers(meal.id, ['bo', 'waiting'])
+    const slot: PlannedSlot = { date: '2026-12-08', slot: 'dinner', recipeId: 'stew', source: 'planned', reasons: [] }
+    const mealPlan: MealPlan = { slots: [slot], shoppingList: [], warnings: [], excluded: [], seed: 's1', plannerVersion: PLANNER_VERSION }
+    await applyMealPlan(mealPlan, { repos, replace: true })
+    const after = await repos.meals.get(meal.id)
+    expect(after!.title).toBe('Stew')
+    expect(after!.member_ids).toEqual(['bo', 'waiting'])
+    expect(await eventMembers(meal.id)).toEqual(['bo'])
   })
 
   it('a meal planned by hand still gets no event when its members change', async () => {

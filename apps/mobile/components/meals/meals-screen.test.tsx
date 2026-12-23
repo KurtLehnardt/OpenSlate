@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   fail: null as string | null,
   members: [] as { id: string; name: string; color: string }[],
   announced: [] as string[],
+  hasEvent: false,
+  eventQueries: [] as unknown[],
 }))
 
 vi.mock('react-native', async () => {
@@ -69,6 +71,12 @@ vi.mock('../../hooks/queries/useMealsQuery', () => ({
   useMealsQuery: () => ({ data: state.meals, isLoading: false, refetch: () => {} }),
 }))
 vi.mock('../../hooks/queries/useRecipesQuery', () => ({ useRecipesQuery: () => ({ data: RECIPES }) }))
+vi.mock('../../hooks/queries/useMealHasEventQuery', () => ({
+  useMealHasEventQuery: (mealId: string | null | undefined) => {
+    state.eventQueries.push(mealId)
+    return { data: mealId ? state.hasEvent : undefined }
+  },
+}))
 vi.mock('../../hooks/mutations/useMealMutations', () => {
   const mutation = (hook: string) => () => ({
     isPending: state.pending,
@@ -138,6 +146,8 @@ beforeEach(() => {
   state.fail = null
   state.members = []
   state.announced = []
+  state.hasEvent = false
+  state.eventQueries = []
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -431,6 +441,15 @@ describe('the Meals tab with meals for some members', () => {
     expect(host.textContent).toContain('A meal can only be for members of the household.')
     expect(state.announced).toContain('A meal can only be for members of the household.')
     expect(headers(host)).toContain(`Dinner · ${WED}`)
+  })
+
+  it('the sheet says the calendar event follows "For" when the open meal has one', () => {
+    state.hasEvent = true
+    const { host, act } = mount(createElement(MealsScreen))
+    expect(host.textContent).not.toContain('This meal has a calendar event.')
+    act(() => byLabel(host, `Dinner, ${WED}: Soup.`).click())
+    expect(state.eventQueries.at(-1)).toBe('m2')
+    expect(host.querySelector('[data-testid="meal-for"]')!.textContent).toContain('This meal has a calendar event.')
   })
 
   it('every sheet chip waits while a change is saved', () => {

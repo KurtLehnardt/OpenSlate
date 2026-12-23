@@ -25,6 +25,7 @@ import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
 import { getColumns } from '../../../lib/layout';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
+import { useMealHasEventQuery } from '../../../hooks/queries/useMealHasEventQuery';
 import { useEditMealDishes, usePlanMeal, useRemoveMeal, useSetMealMembers } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { MealSheet } from '../../../components/meals/MealSheet';
@@ -192,6 +193,7 @@ export default function MealsScreen() {
 
   const panelMeal = panel ? getMeal(panel.date, panel.mealType) : undefined;
   const panelDishes = panel ? slotDishes.get(slotId(panel.date, panel.mealType)) ?? [] : [];
+  const { data: panelHasEvent } = useMealHasEventQuery(panel?.view === 'sheet' ? panelMeal?.id : null);
 
   // The meal sheet of a meal that is gone (its last dish removed, or removed on another device) closes.
   useEffect(() => {
@@ -505,6 +507,7 @@ export default function MealsScreen() {
             members={members}
             memberIds={panelMeal.member_ids}
             onSetMembers={(ids) => void changeMembers(ids)}
+            hasCalendarEvent={panelHasEvent === true}
           />
           ) : (
             <View style={styles.pickerContainer} />

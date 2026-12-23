@@ -14,10 +14,10 @@ import {
   EVENT_ASSIGNEES as A,
   assignedMembersSql,
   decodeAssigned,
+  followEventMembers,
   hasMemberSql,
   memberSetFromInput,
   normaliseMemberIds,
-  followEventMembers,
   reconcileLegacy,
   writeMembers,
 } from './assignees'

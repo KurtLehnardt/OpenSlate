@@ -284,6 +284,7 @@ describe('the meal sheet\'s "For" chips', () => {
     expect(selected(byLabel(host, 'For everyone'))).toBe(false)
     expect(selected(byLabel(host, 'For Bo'))).toBe(true)
     expect(byLabel(host, 'For Bo').getAttribute('data-hint')).toBe('Takes Bo off this meal')
+    expect(byLabel(host, 'For Ann').getAttribute('data-hint')).toBe('Adds Ann to this meal')
     byLabel(host, 'For Ann').click()
     expect(calls.members).toEqual([['bo', 'ann']])
   })
@@ -315,6 +316,21 @@ describe('the meal sheet\'s "For" chips', () => {
     for (const label of ['For everyone', 'For Ann']) expect(disabled(byLabel(host, label))).toBe(true)
     byLabel(host, 'For Ann').click()
     expect(calls.members).toEqual([])
+  })
+
+  it('keep a member the sheet cannot show (still in sync quarantine) when a member is added', () => {
+    const { host, calls } = sheet({ memberIds: ['bo', 'newkid'] })
+    byLabel(host, 'For Cy').click()
+    expect(calls.members).toEqual([['bo', 'cy', 'newkid']])
+  })
+
+  it('say under them that the calendar event follows, only when the meal has one', () => {
+    const note = "This meal has a calendar event. Changing who it is for changes the event's people too."
+    const { host } = sheet({ hasCalendarEvent: true })
+    expect(host.querySelector('[data-testid="meal-for"]')!.textContent).toContain(note)
+    document.body.innerHTML = ''
+    const none = sheet()
+    expect(none.host.textContent).not.toContain(note)
   })
 
   it('are not shown in a household without members', () => {

@@ -12,7 +12,7 @@ import {
   removeMealPrompt,
   type DishView,
 } from '../../lib/meal-sheet';
-import { forChipHint, forChipLabel, mealMembersOf, nextMealMembers } from '../../lib/meal-members';
+import { FOR_FOLLOWS_EVENT_NOTE, forChipHint, forChipLabel, mealMembersOf, nextMealMembers } from '../../lib/meal-members';
 import type { AssignableMember } from '../../lib/member-assign';
 
 export interface MealSheetProps {
@@ -48,6 +48,8 @@ export interface MealSheetProps {
   memberIds?: readonly string[];
   /** Saves who the meal is for (meals.setMembers); [] is the whole family. Without it there are no "For" chips. */
   onSetMembers?: (memberIds: string[]) => void;
+  /** The meal has a linked calendar event, whose members follow the chips: a note under them says so. */
+  hasCalendarEvent?: boolean;
 }
 
 /**
@@ -78,6 +80,7 @@ export function MealSheet({
   members = [],
   memberIds = [],
   onSetMembers,
+  hasCalendarEvent = false,
 }: MealSheetProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeMealSheetStyles(colors), [colors]);
@@ -310,7 +313,7 @@ export function MealSheet({
                     disabled={busy}
                     accessibilityRole="button"
                     accessibilityLabel={forChipLabel(m.name)}
-                    accessibilityHint={forChipHint(m.name, on)}
+                    accessibilityHint={forChipHint(m.name, on, forWhom.length > 0)}
                     accessibilityState={{ selected: on, disabled: busy }}
                   >
                     {on ? <Ionicons name="checkmark" size={16} color={colors.textPrimary} /> : null}
@@ -322,6 +325,7 @@ export function MealSheet({
                 );
               })}
             </View>
+            {hasCalendarEvent ? <Text style={styles.hint}>{FOR_FOLLOWS_EVENT_NOTE}</Text> : null}
           </View>
         ) : null}
 
