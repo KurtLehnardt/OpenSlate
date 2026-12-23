@@ -46,10 +46,10 @@ interface ScreensaverProps {
 /** Space kept clear at the bottom for a caption, so the clock never lands on it. */
 const CAPTION_RESERVE = 96
 
-/** The moving clock's margin on every side: the burn-in margin, as it always was. */
 /** Width of the box the clock is measured in: more than the widest clock at 200 percent. */
 const NATURAL_WIDTH = 4096
 
+/** The moving clock's margin on every side: the burn-in margin, as it always was. */
 const AUTO_MARGINS: Insets = { left: BURN_IN_MARGIN, top: BURN_IN_MARGIN, right: BURN_IN_MARGIN, bottom: BURN_IN_MARGIN }
 
 /**
@@ -139,9 +139,10 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   const isPinned = pinned !== null
   const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS
   const margins = useMemo(() => {
-    const base = isPinned ? pinnedMargins(insets) : AUTO_MARGINS
-    // Over a photo the panel reaches past the digits, and must stay on screen too (a no-op at the default size).
-    return big ? base : withPanelPadding(base, look.scrimPaddingHorizontal, look.scrimPaddingVertical)
+    // Over a photo the panel reaches past the digits, and must stay on screen (and outside the inset) too: a no-op at the default size on an iPad.
+    const padH = big ? 0 : look.scrimPaddingHorizontal
+    const padV = big ? 0 : look.scrimPaddingVertical
+    return isPinned ? pinnedMargins(insets, { horizontal: padH, vertical: padV }) : withPanelPadding(AUTO_MARGINS, padH, padV)
   }, [isPinned, insets.left, insets.top, insets.right, insets.bottom, big, look.scrimPaddingHorizontal, look.scrimPaddingVertical])
   const step = isPinned ? 0 : burnInStep(now)
   const target = useMemo(() => {
@@ -213,55 +214,60 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
         accessibilityHint="Double tap to dismiss"
         testID="screensaver-overlay"
       />
+      {/*
+        The Animated.View carries ONLY the glide's translate. Never put the scale in this transform: the glide runs on the
+        native driver, which keeps the plain values it saw when the animated props were first built (a scale of 1) and writes
+        them on every frame, and once a transform is animated Fabric ignores the transform React sends (RN 0.81
+        RCTViewComponentView.mm:301-303). The scale lives on the plain View inside, which Animated never touches.
+      */}
       <Animated.View
-        style={[
-          styles.clock,
-          // Scale about the top left, after the move: the box is placed at its scaled size (placeClock).
-          { opacity: placed ? 1 : 0, transform: [...glide.getTranslateTransform(), { scale: target.fit }], transformOrigin: 'top left' },
-        ]}
+        style={[styles.clock, { opacity: placed ? 1 : 0, transform: glide.getTranslateTransform() }]}
         testID="screensaver-clock"
         pointerEvents="none"
         // Read once through the dismiss button's label.
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        {/* The measured box: it shrink-wraps the digits at their natural size (the wide parent never truncates them). */}
-        <View style={[styles.clockBox, big ? styles.clockBig : styles.clockOnPhoto]} onLayout={onBoxLayout} testID="screensaver-clock-box">
-          {!big && (
-            <View
+        {/* Scale about the top left (placeClock placed the box at its scaled size). Wide, so the clock is measured at its natural size. */}
+        <View style={[styles.clockFit, { transform: [{ scale: target.fit }], transformOrigin: 'top left' }]} testID="screensaver-clock-fit">
+          {/* The measured box: it shrink-wraps the digits at their natural size (the wide parent never truncates them). */}
+          <View style={[styles.clockBox, big ? styles.clockBig : styles.clockOnPhoto]} onLayout={onBoxLayout} testID="screensaver-clock-box">
+            {!big && (
+              <View
+                style={[
+                  styles.clockScrim,
+                  {
+                    top: -look.scrimPaddingVertical,
+                    bottom: -look.scrimPaddingVertical,
+                    left: -look.scrimPaddingHorizontal,
+                    right: -look.scrimPaddingHorizontal,
+                    borderRadius: look.scrimRadius,
+                    opacity: look.scrimOpacity,
+                  },
+                ]}
+                pointerEvents="none"
+                testID="screensaver-clock-scrim"
+              />
+            )}
+            <Text
+              style={[styles.time, big ? styles.timeBig : styles.timeOnPhoto, { fontSize: look.timeFontSize, opacity: look.timeOpacity }, haloStyle]}
+              numberOfLines={1}
+              testID="screensaver-clock-time"
+            >
+              {time}
+            </Text>
+            <Text
               style={[
-                styles.clockScrim,
-                {
-                  top: -look.scrimPaddingVertical,
-                  bottom: -look.scrimPaddingVertical,
-                  left: -look.scrimPaddingHorizontal,
-                  right: -look.scrimPaddingHorizontal,
-                  borderRadius: look.scrimRadius,
-                  opacity: look.scrimOpacity,
-                },
+                styles.date,
+                { fontSize: look.dateFontSize, marginTop: look.dateMarginTop, opacity: look.dateOpacity },
+                haloStyle,
               ]}
-              pointerEvents="none"
-              testID="screensaver-clock-scrim"
-            />
-          )}
-          <Text
-            style={[styles.time, big ? styles.timeBig : styles.timeOnPhoto, { fontSize: look.timeFontSize, opacity: look.timeOpacity }, haloStyle]}
-            numberOfLines={1}
-            testID="screensaver-clock-time"
-          >
-            {time}
-          </Text>
-          <Text
-            style={[
-              styles.date,
-              { fontSize: look.dateFontSize, marginTop: look.dateMarginTop, opacity: look.dateOpacity },
-              haloStyle,
-            ]}
-            numberOfLines={1}
-            testID="screensaver-clock-date"
-          >
-            {date}
-          </Text>
+              numberOfLines={1}
+              testID="screensaver-clock-date"
+            >
+              {date}
+            </Text>
+          </View>
         </View>
       </Animated.View>
       {photos && settings.showCaption && caption ? (
@@ -349,13 +355,14 @@ const makeStyles = (colors: Palette) =>
       flex: 1,
       backgroundColor: colors.black,
     },
-    // Wider than any screen, so the clock is measured at its natural size; the fit scale (clock-look.ts clockFit) brings it in.
     clock: {
       position: 'absolute',
       left: 0,
       top: 0,
       width: NATURAL_WIDTH,
     },
+    // Wider than any screen, so the clock is measured at its natural size; the fit scale (clock-look.ts clockFit) brings it in.
+    clockFit: { width: NATURAL_WIDTH },
     clockBox: { alignSelf: 'flex-start' },
     clockBig: { alignItems: 'center' },
     clockOnPhoto: { alignItems: 'flex-start' },

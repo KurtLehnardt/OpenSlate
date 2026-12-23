@@ -125,6 +125,7 @@ export function ClockOverlaySettings({ settings, change, disabled = false }: Pro
         accessibilityRole="adjustable"
         accessibilityLabel={o.noun}
         accessibilityValue={{ text: `${o.value} percent` }}
+        accessibilityState={{ disabled }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e: { nativeEvent: { actionName: string } }) => {
           if (disabled) return
@@ -206,7 +207,7 @@ export function ClockOverlaySettings({ settings, change, disabled = false }: Pro
         lessLabel: 'Make the clock smaller',
         moreLabel: 'Make the clock larger',
       })}
-      <Text style={styles.hint}>{`${SCREENSAVER_DEFAULTS.clockScalePercent}% is the usual size. A clock too big for the screen is scaled down to fit inside the safe area.`}</Text>
+      <Text style={styles.hint}>{`${SCREENSAVER_DEFAULTS.clockScalePercent}% is the usual size. A clock too big for the screen is scaled down to fit inside the screen margins.`}</Text>
 
       <Text style={[styles.title, styles.spaced]}>Text shadow</Text>
       <View style={styles.chipRow} accessibilityRole="radiogroup">

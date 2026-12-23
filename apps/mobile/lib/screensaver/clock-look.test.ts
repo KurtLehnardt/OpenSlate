@@ -245,6 +245,45 @@ describe('pinned hop', () => {
   it('the pinned margins are the safe margins plus room for the hop', () => {
     expect(pinnedMargins(NO_INSETS)).toEqual({ left: 48, top: 48, right: 48, bottom: 48 })
   })
+
+  it('with a panel, the pinned margin holds the panel outside the inset (inset + padding), not inside the hop room', () => {
+    const pad = { horizontal: 48, vertical: 28 }
+    // iPad: padding 48 beats the 40 margin.
+    expect(pinnedMargins(NO_INSETS, pad)).toEqual({ left: 56, top: 48, right: 56, bottom: 48 })
+    // Phone in landscape: inset 59 + 48.
+    expect(pinnedMargins({ left: 59, top: 0, right: 59, bottom: 21 }, pad)).toEqual({ left: 115, top: 48, right: 115, bottom: 57 })
+    // At the default size (24 x 14) an iPad's margin is unchanged.
+    expect(pinnedMargins(NO_INSETS, { horizontal: 24, vertical: 14 })).toEqual(pinnedMargins(NO_INSETS))
+  })
+
+  it('the panel stays at least 0 from every screen edge and outside the insets at every size, for every pinned place and hop', () => {
+    const cases = [
+      { area: { width: 1024, height: 768 }, insets: NO_INSETS },
+      { area: { width: 852, height: 393 }, insets: { left: 59, top: 0, right: 59, bottom: 21 } },
+      { area: { width: 393, height: 852 }, insets: { left: 0, top: 59, right: 0, bottom: 34 } },
+    ]
+    for (const c of cases) {
+      for (const k of [1, 1.5, 2]) {
+        const pad = { horizontal: 24 * k, vertical: 14 * k }
+        const m = pinnedMargins(c.insets, pad)
+        for (const position of CLOCK_POSITIONS.filter((p) => p !== 'auto')) {
+          const box = { width: 620 * k, height: 220 * k }
+          const at = placeClock(pinnedPlace(position)!, c.area, box, m)
+          for (let step = 0; step < 8; step++) {
+            const d = pinnedDrift(step)
+            const left = at.left + d.x - pad.horizontal * at.fit
+            const top = at.top + d.y - pad.vertical * at.fit
+            const right = at.left + d.x + box.width * at.fit + pad.horizontal * at.fit
+            const bottom = at.top + d.y + box.height * at.fit + pad.vertical * at.fit
+            expect(left).toBeGreaterThanOrEqual(c.insets.left - 1e-6)
+            expect(top).toBeGreaterThanOrEqual(c.insets.top - 1e-6)
+            expect(right).toBeLessThanOrEqual(c.area.width - c.insets.right + 1e-6)
+            expect(bottom).toBeLessThanOrEqual(c.area.height - c.insets.bottom + 1e-6)
+          }
+        }
+      }
+    }
+  })
 })
 
 describe('very transparent panel keeps a shadow', () => {

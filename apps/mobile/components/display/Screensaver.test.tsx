@@ -11,7 +11,7 @@ import type { Slide } from '../../lib/screensaver/slideshow'
 import { BURN_IN_MARGIN, burnInPosition, burnInStep } from '../../lib/screensaver/burnin'
 import { PIN_DRIFT, pinnedDrift } from '../../lib/screensaver/clock-look'
 import { byTestId, mount } from '../testing/mount'
-import { layout } from '../testing/rn-dom-mock'
+import { layout, reactNativeMock } from '../testing/rn-dom-mock'
 
 const state = vi.hoisted(() => ({
   reduceMotion: false,
@@ -140,8 +140,9 @@ const clockTransform = (host: HTMLElement) => {
   const t = (styleOf(byTestId(host, 'screensaver-clock')).transform as { translateX?: number; translateY?: number; scale?: number }[]) ?? []
   return { x: t.find((e) => e.translateX !== undefined)?.translateX, y: t.find((e) => e.translateY !== undefined)?.translateY }
 }
+// The scale is on the plain child, never in the Animated.View's (native driver) transform.
 const clockScale = (host: HTMLElement) =>
-  ((styleOf(byTestId(host, 'screensaver-clock')).transform as { scale?: number }[]).find((e) => e.scale !== undefined) ?? {}).scale
+  ((styleOf(byTestId(host, 'screensaver-clock-fit')).transform as { scale?: number }[] | undefined)?.find((e) => e.scale !== undefined) ?? {}).scale
 
 /** Where a pinned clock goes: the safe margin plus room for its hop, then the hop of the current burn-in step. */
 function pinnedAt(place: { x: number; y: number }, screen: [number, number], box: [number, number], insets = { left: 0, top: 0, right: 0, bottom: 0 }) {
@@ -252,6 +253,7 @@ describe('Screensaver clock look: the options', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
     try {
+      const timing = vi.spyOn(reactNativeMock.Animated, 'timing')
       const m = look({ clockPosition: 'bottom-right' })
       const first = pinnedAt({ x: 1, y: 1 }, [1024, 768], [300, 150])
       expect(clockTransform(m.host)).toEqual({ x: first.x, y: first.y })
@@ -266,7 +268,25 @@ describe('Screensaver clock look: the options', () => {
       expect(next.x !== first.x || next.y !== first.y).toBe(true)
       expect(Math.abs(next.x - first.x)).toBeLessThanOrEqual(2 * PIN_DRIFT)
       expect(Math.abs(next.y - first.y)).toBeLessThanOrEqual(2 * PIN_DRIFT)
+      // It jumped: no animation was started.
+      expect(timing).not.toHaveBeenCalled()
       m.unmount()
+      timing.mockRestore()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the automatic clock DOES glide at a burn-in step (so the pinned test above means something)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    try {
+      const timing = vi.spyOn(reactNativeMock.Animated, 'timing')
+      const m = look({})
+      for (let i = 0; i < 4; i++) m.act(() => vi.advanceTimersByTime(60_000))
+      expect(timing).toHaveBeenCalled()
+      m.unmount()
+      timing.mockRestore()
     } finally {
       vi.useRealTimers()
     }
@@ -347,12 +367,43 @@ describe('Screensaver clock look: the options', () => {
     m.unmount()
   })
 
-  it('the panel keeps on screen when its padding outgrows the margin (large size, over a photo)', () => {
-    state.current = photo
-    const m = look({ source: 'photos', clockScalePercent: 200, clockPosition: 'top-left' }, { box: [300, 150] })
-    // Panel padding at 200 percent is 48 x 28; the pinned margin is 48 (40 + hop room), so the box starts at the padding.
-    expect(clockTransform(m.host).x!).toBeGreaterThanOrEqual(48 - PIN_DRIFT)
+  it('the Animated.View transform holds only the glide translate; the scale is on a plain child (the native driver would overwrite it)', () => {
+    const m = look({ clockScalePercent: 150 }, { screen: [393, 852], box: [900, 400] })
+    const animated = styleOf(byTestId(m.host, 'screensaver-clock')).transform as Record<string, unknown>[]
+    expect(animated.map((t) => Object.keys(t).join())).toEqual(['translateX', 'translateY'])
+    const fit = styleOf(byTestId(m.host, 'screensaver-clock-fit'))
+    expect(fit.transformOrigin).toBe('top left')
+    expect(clockScale(m.host)).toBeLessThan(1)
+    expect(byTestId(m.host, 'screensaver-clock')!.contains(byTestId(m.host, 'screensaver-clock-fit'))).toBe(true)
+    expect(styleOf(byTestId(m.host, 'screensaver-clock')).transformOrigin).toBeUndefined()
     m.unmount()
+  })
+
+  it('over a photo the panel stays on screen and outside the inset when pinned, even at 200 percent', () => {
+    state.current = photo
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    try {
+      const padH = 48 // 24 pt at 100 percent, doubled
+      const padV = 28
+      for (const position of ['top-left', 'bottom-right'] as const) {
+        const ipad = look({ source: 'photos', clockScalePercent: 200, clockPosition: position }, { box: [300, 150] })
+        const { x, y } = clockTransform(ipad.host)
+        const fit = clockScale(ipad.host)!
+        expect(x! - padH * fit).toBeGreaterThanOrEqual(0)
+        expect(y! - padV * fit).toBeGreaterThanOrEqual(0)
+        expect(x! + 300 * fit + padH * fit).toBeLessThanOrEqual(1024)
+        expect(y! + 150 * fit + padV * fit).toBeLessThanOrEqual(768)
+        ipad.unmount()
+      }
+      const insets = { left: 59, top: 0, right: 59, bottom: 21 }
+      const phone = look({ source: 'photos', clockScalePercent: 200, clockPosition: 'top-left' }, { insets, screen: [852, 393], box: [300, 150] })
+      const at = clockTransform(phone.host)
+      expect(at.x! - padH * clockScale(phone.host)!).toBeGreaterThanOrEqual(insets.left)
+      phone.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a very transparent panel over a photo keeps at least a soft shadow, even with the shadow Off', () => {

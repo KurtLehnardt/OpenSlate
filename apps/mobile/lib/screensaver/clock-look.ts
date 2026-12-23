@@ -203,8 +203,16 @@ export function pinnedDrift(step: number): { x: number; y: number } {
   return { x: x * PIN_DRIFT, y: y * PIN_DRIFT }
 }
 
-/** The margins of a pinned clock: the safe area, plus room for the hop so it stays inside. */
-export function pinnedMargins(insets: Insets): Insets {
-  const m = clockMargins(insets)
-  return { left: m.left + PIN_DRIFT, top: m.top + PIN_DRIFT, right: m.right + PIN_DRIFT, bottom: m.bottom + PIN_DRIFT }
+/**
+ * The margins of a pinned clock: the safe area, with the panel behind the clock
+ * (over a photo) kept outside it too, plus room for the hop so it stays inside.
+ * `padding` is the panel's reach past the digits, 0 when there is no panel.
+ */
+export function pinnedMargins(insets: Insets, padding: { horizontal: number; vertical: number } = { horizontal: 0, vertical: 0 }): Insets {
+  return {
+    left: Math.max(BURN_IN_MARGIN, insets.left + padding.horizontal) + PIN_DRIFT,
+    top: Math.max(BURN_IN_MARGIN, insets.top + padding.vertical) + PIN_DRIFT,
+    right: Math.max(BURN_IN_MARGIN, insets.right + padding.horizontal) + PIN_DRIFT,
+    bottom: Math.max(BURN_IN_MARGIN, insets.bottom + padding.vertical) + PIN_DRIFT,
+  }
 }

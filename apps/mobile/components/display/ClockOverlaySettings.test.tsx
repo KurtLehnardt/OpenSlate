@@ -99,6 +99,22 @@ describe('ClockOverlaySettings', () => {
     top.m.unmount()
   })
 
+  it('a disabled stepper says so to VoiceOver', () => {
+    const on = render()
+    expect(byTestId(on.m.host, 'clock-size-adjustable')!.getAttribute('aria-disabled')).toBeNull()
+    on.m.unmount()
+    const off = render({}, true)
+    expect(byTestId(off.m.host, 'clock-size-adjustable')!.getAttribute('aria-disabled')).toBe('true')
+    off.m.unmount()
+  })
+
+  it('the size hint says the clock fits inside the screen margins (not the safe area: Automatic ignores it)', () => {
+    const { m } = render()
+    expect(m.host.textContent).toContain('inside the screen margins')
+    expect(m.host.textContent).not.toContain('inside the safe area')
+    m.unmount()
+  })
+
   it('a fixed place shows the plain warning about a lasting mark on some iPhone screens; Automatic does not', () => {
     const fixed = render({ clockPosition: 'top-right' })
     expect(byTestId(fixed.m.host, 'clock-fixed-hint')!.textContent).toBe(FIXED_PLACE_HINT)
