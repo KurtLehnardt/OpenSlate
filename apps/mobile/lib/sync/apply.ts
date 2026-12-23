@@ -884,7 +884,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
           input.mode !== 'join' &&
           !w.before &&
           fk.on_delete.toUpperCase() === 'CASCADE' &&
-          (heldOrphans.has(parent) || (gone && w.table === 'events' && fk.from === 'recurrence_parent_id')) &&
+          (heldOrphans.has(parent) || (gone && ((w.table === 'events' && fk.from === 'recurrence_parent_id') || derived.has(parent)))) &&
           (await knownOf(w.name))?.deleted !== false
         ) {
           // The orphan rule for an override this device does not have (no row here and no live
@@ -894,6 +894,9 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
           // deletion is sent. A series split elsewhere can still move it to a master that holds
           // before then (the deletion can wait behind a refused one); the version that moves it
           // is then written, and the deletion dropped (step 6), with the member rows kept here.
+          // The same for a child of a record whose deletion here is derived (an override held
+          // here by a stricter build, its master deleted here, #291): its deletion is derived too,
+          // and goes, or is dropped, with its parent's.
           toWrite.delete(w.name)
           hold(w.rec, w.table, w.id, 'parent_unknown', `going with its deleted ${fk.table.replace(/_/g, ' ')} row`, w.firstSeenAt)
           unknownParents.add(w.name)

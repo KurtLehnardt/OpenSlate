@@ -114,6 +114,8 @@ export interface FakeCall {
   saves?: string[]
   /** The atomic groups a modifyAtomic call carried (BatchOp.group), each once. */
   groups?: string[]
+  /** The number of records in the largest of those groups (0 without one). */
+  largestGroup?: number
 }
 
 /** A failure to inject. Whole-call failures throw; per-record ones fail the batch (modifyAtomic only). */
@@ -470,6 +472,7 @@ export class FakeCloudKit {
       names: ops.map((o) => o.name),
       saves: ops.filter((o) => o.kind === 'save').map((o) => o.name),
       groups: [...new Set(ops.flatMap((o) => (o.group ? [o.group] : [])))],
+      largestGroup: Math.max(0, ...[...new Set(ops.map((o) => o.group))].map((g) => (g === undefined ? 0 : ops.filter((o) => o.group === g).length))),
     }
     await this.enter(call)
     const z = this.access(user, scope, ref)
