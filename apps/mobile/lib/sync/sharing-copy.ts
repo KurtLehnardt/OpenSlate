@@ -313,9 +313,12 @@ export function ownerMessage(r: NotOwner): Message {
 export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { device?: string } = {}): Message & { backUp: string | null } {
   const device = opts.device ?? 'this device'
   const household = inv.title.trim() || 'a household'
-  const owner = inv.ownerName.trim() || 'an iCloud user'
+  const owner = inv.ownerName.trim()
   const title = `Join ${household}?`
-  const shared = `Shared by ${owner}, as iCloud names the owner.`
+  // The owner's name comes from iCloud, not from the sender: without it, only the title (which the sender chose) is left.
+  const shared = owner
+    ? `Shared by ${owner}, as iCloud names the owner.`
+    : "iCloud did not give the owner's name, so this cannot show who shares it. Join only if you expected an invitation to this household."
   if (impact.hasHousehold === false) {
     return {
       title,
@@ -350,6 +353,12 @@ export function invitationMessage(r: InvitationJoinResult): Message | null {
       return { title: 'Not a household invitation', message: 'This link is not an invitation to an OpenSlate household.' }
     case 'already_joined':
       return { title: 'Already in this household', message: 'This device already shares this household. It syncs now.' }
+    case 'sync_on':
+      return {
+        title: 'Turn off Household sharing on this device first',
+        message:
+          'This device shares another household now. Turn off Household sharing on this device (Settings, Household sharing), then open the invitation again. Nothing was changed.',
+      }
     case 'app_busy':
       return APP_BUSY
     default:
@@ -375,6 +384,8 @@ export function sharingErrorText(code: string): string {
       return 'This device is not signed in to iCloud. Sign in with your Apple Account in the Settings app, then try again.'
     case 'quotaExceeded':
       return "The owner's iCloud storage is full."
+    case 'participantNotFound':
+      return "That person is no longer in the household's share, or iCloud could not find them. The list has been read again."
     case 'tooManyParticipants':
       return 'The household has as many people as iCloud allows.'
     case 'notConfigured':
@@ -383,3 +394,10 @@ export function sharingErrorText(code: string): string {
       return RETRYABLE_CODES.has(code) ? 'iCloud is busy. Try again in a moment.' : `iCloud could not do this (${code}). Try again.`
   }
 }
+
+/** Joining was refused at the PIN (or, with no PIN set, a profile that is not an admin): nothing changed. */
+export const JOIN_NOT_ALLOWED =
+  'Joining replaces the household on this device, so it needs the Security PIN, or an admin profile when no PIN is set. Nothing was changed.'
+
+/** What the join question could not read (joinPreview failed); Retry reads it again. */
+export const JOIN_PREVIEW_FAILED = 'OpenSlate could not read what joining would change on this device. Try again.'

@@ -24,6 +24,8 @@ public final class HouseholdSyncInvitations: @unchecked Sendable {
   // Guarded by `lock`.
   nonisolated(unsafe) private static var pending: CKShare.Metadata?
   nonisolated(unsafe) private static var heldInvitations: [String: CKShare.Metadata] = [:]
+  /// The held ids, oldest first, so the cap drops the oldest and never the one on screen.
+  nonisolated(unsafe) private static var heldOrder: [String] = []
 
   /// The most invitations held at once; more are only a person opening several links.
   static let maxHeld = 8
@@ -53,8 +55,11 @@ public final class HouseholdSyncInvitations: @unchecked Sendable {
     let id = UUID().uuidString
     lock.lock()
     defer { lock.unlock() }
-    if heldInvitations.count >= maxHeld { heldInvitations.removeAll() }
+    while heldOrder.count >= maxHeld {
+      heldInvitations[heldOrder.removeFirst()] = nil
+    }
     heldInvitations[id] = metadata
+    heldOrder.append(id)
     return id
   }
 
@@ -70,5 +75,6 @@ public final class HouseholdSyncInvitations: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     heldInvitations[id] = nil
+    heldOrder.removeAll { $0 == id }
   }
 }

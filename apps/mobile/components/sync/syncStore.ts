@@ -67,6 +67,21 @@ const CLOSED: HouseholdJoinPrompt = { invitation: null, open: false, paste: fals
 let prompt: HouseholdJoinPrompt = CLOSED
 const promptListeners = new Set<() => void>()
 
+/**
+ * How long the sheet stays closed before it opens again, so iOS presents it afresh: a sheet
+ * that iOS refused (another modal was up) or that shows another invitation (#335 N2).
+ */
+export const REOPEN_DELAY_MS = 400
+let reopenTimer: ReturnType<typeof setTimeout> | null = null
+
+function openSoon(): void {
+  if (reopenTimer) clearTimeout(reopenTimer)
+  reopenTimer = setTimeout(() => {
+    reopenTimer = null
+    if (prompt.invitation) setPrompt({ ...prompt, open: true, paste: false })
+  }, REOPEN_DELAY_MS)
+}
+
 function setPrompt(next: HouseholdJoinPrompt): void {
   if (next.invitation === prompt.invitation && next.open === prompt.open && next.paste === prompt.paste) return
   prompt = next
@@ -83,8 +98,16 @@ export const householdJoin = {
   get(): HouseholdJoinPrompt {
     return prompt
   },
-  /** An invitation to answer: the sheet opens on its question. */
+  /**
+   * An invitation to answer: the sheet opens on its question. When it already shows a question
+   * (another invitation, or one iOS never presented), it closes and opens again.
+   */
   offer(invitation: WaitingInvitation): void {
+    if (prompt.open && prompt.invitation && !prompt.paste) {
+      setPrompt({ invitation, open: false, paste: false })
+      openSoon()
+      return
+    }
     setPrompt({ invitation, open: true, paste: false })
   },
   /** The invitation was answered or dismissed; an open sheet stays open (it may still ask who you are). */
@@ -95,12 +118,19 @@ export const householdJoin = {
   openPaste(): void {
     setPrompt({ invitation: null, open: true, paste: true })
   },
-  /** Open the sheet again on the waiting invitation (after Back up first). */
+  /**
+   * Show the waiting invitation again (after Back up first, from the Settings banner, or when iOS
+   * did not present the sheet): it closes first and opens a moment later, so iOS presents it afresh.
+   */
   reopen(): void {
-    if (prompt.invitation) setPrompt({ ...prompt, open: true, paste: false })
+    if (!prompt.invitation) return
+    setPrompt({ ...prompt, open: false, paste: false })
+    openSoon()
   },
   /** Close the sheet; a waiting invitation stays for Settings, Household sharing. */
   close(): void {
+    if (reopenTimer) clearTimeout(reopenTimer)
+    reopenTimer = null
     setPrompt({ ...prompt, open: false, paste: false })
   },
   subscribe(fn: () => void): () => void {
@@ -111,6 +141,8 @@ export const householdJoin = {
   },
   /** Back to nothing waiting (tests). */
   reset(): void {
+    if (reopenTimer) clearTimeout(reopenTimer)
+    reopenTimer = null
     setPrompt(CLOSED)
   },
 }

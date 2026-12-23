@@ -688,7 +688,9 @@ export class FakeCloudKit {
     const call = await this.enterSharing(user, 'removeParticipant')
     const z = this.ownZone(user, ref)
     if (!z.shareState) throw new SharingError('unknownItem')
-    if (z.participants.has(participantId) || z.invited?.has(participantId)) this.removeParticipant(ref, participantId)
+    // As the module: nobody matched is an error, never a removal (#335 N4).
+    if (!z.participants.has(participantId) && !z.invited?.has(participantId)) throw new SharingError('participantNotFound')
+    this.removeParticipant(ref, participantId)
     await this.leave(call)
   }
 

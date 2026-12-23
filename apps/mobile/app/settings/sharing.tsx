@@ -316,8 +316,16 @@ export default function HouseholdSharingScreen() {
       const q = removeQuestion(participantLine(p).name)
       if ((await ask(q.title, q.message, [{ text: 'Remove', value: 'yes', destructive: true }])) !== 'yes') return
       if (!(await mayAct('Remove a person from the household'))) return
-      const r = await runtime.removePerson(p.id)
-      if (r.kind !== 'removed') await alert(ownerMessage(r))
+      try {
+        const r = await runtime.removePerson(p.id)
+        if (r.kind !== 'removed') await alert(ownerMessage(r))
+      } catch (err) {
+        // Nobody matched (a list read before a change): said, and the list is read again; never a silent "removed".
+        if (!(err instanceof SharingError)) throw err
+        await loadPeople()
+        await alert({ title: 'Household sharing', message: sharingErrorText(err.code) })
+        return
+      }
       await loadPeople()
     })
 
@@ -406,7 +414,8 @@ export default function HouseholdSharingScreen() {
         </View>
       ) : null}
 
-      {joinPrompt.invitation && !joinPrompt.open ? (
+      {/* Shown whenever an invitation waits, also while the sheet should be up: iOS may not have presented it (#335 N2). */}
+      {joinPrompt.invitation ? (
         <View style={[styles.nudge, { backgroundColor: colors.warningLight }]} accessibilityRole="alert">
           <Ionicons name="mail-unread-outline" size={18} color={colors.warning} />
           <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>
@@ -486,6 +495,7 @@ export default function HouseholdSharingScreen() {
                 </View>
                 {!p.owner && p.status !== 'removed' ? (
                   <TouchableOpacity
+                    style={styles.removeTap}
                     onPress={() => removePerson(p)}
                     disabled={busy !== null}
                     accessibilityRole="button"
@@ -585,6 +595,7 @@ const styles = StyleSheet.create({
   hint: { fontSize: 14, lineHeight: 20 },
   mono: { fontSize: 13, lineHeight: 18, fontFamily: 'Menlo' },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  removeTap: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   personText: { flex: 1, gap: 2 },
   qr: { alignItems: 'center', gap: 8 },
   // The PNG has its own white quiet zone (HouseholdSyncSharing.swift), so it scans in a dark theme too.

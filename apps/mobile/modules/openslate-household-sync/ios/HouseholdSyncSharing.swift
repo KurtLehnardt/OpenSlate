@@ -109,8 +109,8 @@ extension HouseholdSyncCloud {
     var share: CKShare
     if let existing = try await updateShare(zoneID, { share in
       let sameTitle = title.isEmpty || (share[CKShare.SystemFieldKey.title] as? String) == title
-      guard share.publicPermission != .none || !sameTitle else { return false }
-      share.publicPermission = .none
+      guard Self.isOpen(share) || !sameTitle else { return false }
+      Self.makePrivate(share)
       if !title.isEmpty { share[CKShare.SystemFieldKey.title] = title as CKRecordValue }
       return true
     }) {
@@ -137,15 +137,28 @@ extension HouseholdSyncCloud {
   /// it already was, `noShare` when the household is not shared.
   func resetPublicPermission(_ zone: [String: Any]) async throws -> String {
     let zoneID = try householdZoneID(zone)
+    // Set on every attempt, so a retry after a conflict that found nothing to undo reports `none`.
     var changed = false
     let share = try await updateShare(zoneID) { share in
-      guard share.publicPermission != .none else { return false }
-      share.publicPermission = .none
-      changed = true
-      return true
+      changed = Self.isOpen(share)
+      if changed { Self.makePrivate(share) }
+      return changed
     }
     if share == nil { return "noShare" }
     return changed ? "reset" : "none"
+  }
+
+  /// Whether the share lets anyone in who was not added: a public permission, or people who joined that way.
+  static func isOpen(_ share: CKShare) -> Bool {
+    return share.publicPermission != .none || share.participants.contains { $0.role == .publicUser }
+  }
+
+  /// Back to private: no public permission, and nobody left who came in through the public link.
+  static func makePrivate(_ share: CKShare) {
+    share.publicPermission = .none
+    for participant in share.participants where participant.role == .publicUser {
+      share.removeParticipant(participant)
+    }
   }
 
   /// The people in the share, the owner included (7.6).
@@ -170,8 +183,8 @@ extension HouseholdSyncCloud {
     let share = try await updateShare(zoneID) { share in
       guard !participantId.isEmpty,
             let participant = share.participants.first(where: { Self.participantKey($0) == participantId && $0.role != .owner }) else {
-        // Already gone: nothing to save.
-        return false
+        // Nobody matched (gone already, or a list read before a change): say so, never report a removal.
+        throw HouseholdSyncFailure("participantNotFound", "That person is not in the household's share.")
       }
       share.removeParticipant(participant)
       return true
@@ -185,6 +198,8 @@ extension HouseholdSyncCloud {
   func stopSharing(_ zone: [String: Any]) async throws {
     let id = shareID(try householdZoneID(zone))
     try await deleteRecord(id, in: container.privateCloudDatabase)
+    // The QR code holds the old link: it goes too.
+    Self.deleteQrCodes()
   }
 
   /// Deletes one record; a record that is already gone counts as deleted.
@@ -210,6 +225,7 @@ extension HouseholdSyncCloud {
   /// or zone that is already gone counts as left.
   func leaveShare(_ zone: [String: Any]) async throws {
     let zoneID = try householdZoneID(zone)
+    defer { Self.deleteQrCodes() }
     do {
       try await deleteRecord(shareID(zoneID), in: container.sharedCloudDatabase)
     } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
@@ -226,19 +242,24 @@ extension HouseholdSyncCloud {
     }
   }
 
-  /// Refuses an invitation that is not a household of this app: another container, or another zone.
-  func checkInvitation(_ metadata: CKShare.Metadata) throws {
-    guard metadata.containerIdentifier == container.containerIdentifier,
-          metadata.share.recordID.zoneID.zoneName == Self.householdZoneName else {
+  /// Refuses an invitation that is not a household of this app: another container, another zone, or a
+  /// share that is not the zone-wide share. Reads only Info.plist (no CKContainer is made for it).
+  static func checkInvitation(_ metadata: CKShare.Metadata) throws {
+    guard let configured = configuredContainerIdentifier,
+          metadata.containerIdentifier == configured,
+          metadata.share.recordID.recordName == CKRecordNameZoneWideShare,
+          metadata.share.recordID.zoneID.zoneName == householdZoneName else {
       throw HouseholdSyncFailure("notHousehold", "This link is not an OpenSlate household invitation.")
     }
   }
 
-  /// The invitation the AppDelegate hook put in the slot (section 5), now held under an id; NSNull when none.
-  func takePendingInvitation() throws -> Any {
+  /// The invitation the AppDelegate hook put in the slot (section 5), now held under an id; NSNull when
+  /// none. Memory only: it makes no CKContainer and calls no CloudKit API, so a device whose sync is off
+  /// can read it at start and on every return to the foreground.
+  static func takePendingInvitation() throws -> Any {
     guard let metadata = HouseholdSyncInvitations.take() else { return NSNull() }
     try checkInvitation(metadata)
-    return Self.invitationInfo(metadata, id: HouseholdSyncInvitations.keep(metadata))
+    return invitationInfo(metadata, id: HouseholdSyncInvitations.keep(metadata))
   }
 
   /// The paste-link fallback (section 5): CKFetchShareMetadataOperation, held like a tapped invitation.
@@ -272,7 +293,7 @@ extension HouseholdSyncCloud {
       }
       container.add(operation)
     }
-    try checkInvitation(metadata)
+    try Self.checkInvitation(metadata)
     return Self.invitationInfo(metadata, id: HouseholdSyncInvitations.keep(metadata))
   }
 
@@ -283,7 +304,7 @@ extension HouseholdSyncCloud {
     guard let metadata = HouseholdSyncInvitations.heldInvitation(id) else {
       throw HouseholdSyncFailure("unknownItem", "The invitation is no longer held. Open the invitation link again.")
     }
-    try checkInvitation(metadata)
+    try Self.checkInvitation(metadata)
     guard metadata.participantRole != .owner else {
       throw HouseholdSyncFailure("invalidArguments", "This Apple Account owns the household; it does not join it.")
     }
@@ -348,17 +369,18 @@ extension HouseholdSyncCloud {
       }
     }
     top.present(controller, animated: true)
-    // Up within 5 s, or it could not be shown; then wait until it is gone.
+    // Up within 5 s, or it could not be shown; then wait until it is gone. A cancelled task stops
+    // waiting (Task.sleep throws at once then, so the loops would spin otherwise).
     var waited = 0
     while controller.presentingViewController == nil && waited < 50 {
-      try? await Task.sleep(nanoseconds: 100_000_000)
+      do { try await Task.sleep(nanoseconds: 100_000_000) } catch { break }
       waited += 1
     }
     guard controller.presentingViewController != nil else {
       throw HouseholdSyncFailure("internalError", "The sharing sheet could not be shown.")
     }
     while controller.presentingViewController != nil {
-      try? await Task.sleep(nanoseconds: 250_000_000)
+      do { try await Task.sleep(nanoseconds: 250_000_000) } catch { break }
     }
     return withExtendedLifetime(delegate) { delegate.changed }
   }
@@ -392,15 +414,26 @@ extension HouseholdSyncCloud {
       throw HouseholdSyncFailure("internalError", "The QR code could not be drawn.")
     }
     let files = FileManager.default
-    guard let caches = files.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+    guard let folder = qrFolder else {
       throw HouseholdSyncFailure("internalError", "The app has no caches folder.")
     }
-    let folder = caches.appendingPathComponent("household-invite", isDirectory: true)
     try? files.removeItem(at: folder)
     try files.createDirectory(at: folder, withIntermediateDirectories: true)
     let file = folder.appendingPathComponent("\(UUID().uuidString).png")
     try png.write(to: file, options: .atomic)
     return file.absoluteString
+  }
+
+  /// Where the QR code PNG is kept: one file at a time, in the app's caches. Erase all data deletes the
+  /// folder too (lib/backup/erase-files.ts).
+  static var qrFolder: URL? {
+    return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("household-invite", isDirectory: true)
+  }
+
+  /// Deletes the QR code PNG (stop sharing, leave): it holds a link that no longer opens anything here.
+  static func deleteQrCodes() {
+    guard let folder = qrFolder else { return }
+    try? FileManager.default.removeItem(at: folder)
   }
 
   // MARK: - Coding

@@ -50,6 +50,7 @@ import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResul
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
   compactTombstones,
+  currentEpoch,
   hasSyncState,
   isSyncEnabled,
   kvDelete,
@@ -163,6 +164,21 @@ export type InvitationJoinResult =
   | { kind: 'not_household' }
   /** This device already syncs that household: the invitation was accepted again (it lets iOS verify the device) and it syncs now. */
   | { kind: 'already_joined' }
+  /**
+   * This device syncs another household (as its owner, uploading, or invited to it): nothing was
+   * accepted. Turning sharing off here first keeps its people and its upload from being left behind.
+   */
+  | { kind: 'sync_on' }
+
+/** What answering an invitation would do here, read before the question (and before any PIN). */
+export type InvitationPreview =
+  /** Ask: the question, with what it replaces here. */
+  | { kind: 'ask'; impact: JoinImpact }
+  /** No question: this is the result, said as it is (already_joined still needs joinInvitation, without a PIN). */
+  | { kind: 'own_household' }
+  | { kind: 'not_household' }
+  | { kind: 'already_joined' }
+  | { kind: 'sync_on' }
 
 /** The iCloud share link in pasted text (the whole invitation message, or the link alone), or null. */
 export function parseInvitationLink(text: string): string | null {
@@ -288,6 +304,12 @@ export interface SyncRuntime {
   checkInvitations(): Promise<Invitation | null>
   /** The paste-link fallback (section 5): the invitation the pasted link names. Throws SharingError (invalidLink, unknownItem, ...). */
   resolveInvitationLink(text: string): Promise<Invitation>
+  /**
+   * What answering the invitation would do here, before the question and the PIN: its own
+   * household, one this device already syncs, sync on with another household, or the question
+   * with what it replaces.
+   */
+  previewInvitation(invitation: Invitation): Promise<InvitationPreview>
   /** Forget the waiting invitation (Cancel); tapping the link again brings it back. */
   dismissInvitation(): void
   /** The person confirmed (7.4 step 2): accept the share, then join through the engine (12.4). */
@@ -509,6 +531,33 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
   const isNotOwner = (z: StoredZone | NotOwner): z is NotOwner => 'kind' in z
 
+  /**
+   * What an invitation is for this device, read before any question: its own household, not a
+   * household at all, the household it already syncs as a participant, another household while
+   * sync is on here, or one to ask about.
+   */
+  const classifyInvitation = async (inv: Invitation): Promise<'ask' | 'own_household' | 'not_household' | 'already_joined' | 'sync_on'> => {
+    if (inv.isOwner) return 'own_household'
+    if (inv.zone.zoneName !== ZONE_NAME) return 'not_household'
+    if (!(await isSyncEnabled(db))) return 'ask'
+    const syncing = await readZone(db)
+    if (syncing && syncing.scope === 'shared' && syncing.zoneName === inv.zone.zoneName && syncing.ownerName === inv.zone.ownerName) return 'already_joined'
+    return 'sync_on'
+  }
+
+  /** What Use the household in iCloud, or joining from an invitation, would do here (SyncRuntime.joinPreview). */
+  const joinPreview = async (householdId: string | null): Promise<JoinImpact> => {
+    const local = (await db.get<{ id: string }>('SELECT id FROM households'))?.id ?? null
+    const count = async (table: 'albums' | 'media') => (await db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))?.n ?? 0
+    return {
+      pending: await pendingChangeCount(db),
+      sameHousehold: householdId !== null && local === householdId,
+      albums: await count('albums'),
+      photos: await count('media'),
+      hasHousehold: local !== null,
+    }
+  }
+
   /** The share's title: the household's name. */
   const householdName = async (): Promise<string> => (await db.get<{ name: string }>('SELECT name FROM households'))?.name ?? ''
 
@@ -644,16 +693,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       return deps.cloudKitCheck ? deps.cloudKitCheck() : null
     },
 
-    async joinPreview(householdId) {
-      const local = (await db.get<{ id: string }>('SELECT id FROM households'))?.id ?? null
-      const count = async (table: 'albums' | 'media') => (await db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))?.n ?? 0
-      return {
-        pending: await pendingChangeCount(db),
-        sameHousehold: householdId !== null && local === householdId,
-        albums: await count('albums'),
-        photos: await count('media'),
-        hasHousehold: local !== null,
-      }
+    joinPreview(householdId) {
+      return joinPreview(householdId)
     },
 
     async people() {
@@ -714,7 +755,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     async leave() {
       await ready()
       const zone = await readZone(db)
-      if (!deps.sharing || !zone || zone.scope !== 'shared') return 'not_participant'
+      // The session this leave belongs to: a join that commits while the leave call runs is never turned off.
+      const epoch = await currentEpoch(db)
+      if (!deps.sharing || !zone || zone.scope !== 'shared' || epoch === null) return 'not_participant'
       if (deps.isBlocked()) return 'app_busy'
       try {
         await deps.sharing.leaveShare(zone)
@@ -722,7 +765,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         if (!(err instanceof SharingError && ALREADY_LEFT.has(err.code))) throw err
       }
       // Local data stays as this device's own household (11.1); the epoch stops a run in flight (8.10).
-      await turnOffSync(db)
+      await turnOffSync(db, { epoch })
       notify()
       return 'left'
     },
@@ -730,6 +773,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     invitation() {
       return pendingInvitation
     },
+
 
     onInvitation(fn) {
       invitationListeners.add(fn)
@@ -756,21 +800,23 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       setInvitation(null)
     },
 
+    async previewInvitation(inv) {
+      await ready()
+      const kind = await classifyInvitation(inv)
+      if (kind !== 'ask') return { kind }
+      return { kind: 'ask', impact: await joinPreview(null) }
+    },
+
     async joinInvitation(inv) {
       await ready()
       if (!deps.sharing) return { kind: 'not_household' }
-      if (inv.isOwner) return { kind: 'own_household' }
-      if (inv.zone.zoneName !== ZONE_NAME) return { kind: 'not_household' }
+      const kind = await classifyInvitation(inv)
+      if (kind === 'own_household' || kind === 'not_household') return { kind }
       if (deps.isBlocked()) return { kind: 'app_busy' }
+      // Joining replaces this device's sync session: never while it shares another household (N1, #335).
+      if (kind === 'sync_on') return { kind }
       try {
-        const syncing = await readZone(db)
-        if (
-          syncing &&
-          (await isSyncEnabled(db)) &&
-          syncing.scope === 'shared' &&
-          syncing.zoneName === inv.zone.zoneName &&
-          syncing.ownerName === inv.zone.ownerName
-        ) {
+        if (kind === 'already_joined') {
           // Already in this household: accepting the invitation again lets iOS verify this
           // device (8.9, participantMayNeedVerification); then it syncs.
           if (!accepted.has(inv.id)) await deps.sharing.acceptInvitation(inv.id)

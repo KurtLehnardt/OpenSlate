@@ -134,10 +134,30 @@ describe('openslate-household-sync native files', () => {
     expect(sharing).not.toMatch(/\bcontainer\.(accept|shareMetadata|fetchShareMetadata)\(/)
   })
 
+  it('review round 1 (#335): the slot makes no container, the cap drops the oldest, a public share loses its public users, removal never fakes success, the QR code folder is the one erase deletes', () => {
+    const module = read('ios/OpenSlateHouseholdSyncModule.swift')
+    const take = module.slice(module.indexOf('AsyncFunction("takePendingInvitation")'))
+    const takeBody = take.slice(0, take.indexOf('AsyncFunction(', 10))
+    expect(takeBody).toContain('HouseholdSyncCloud.configuredContainerIdentifier != nil')
+    expect(takeBody).toContain('HouseholdSyncCloud.takePendingInvitation()')
+    expect(takeBody).not.toMatch(/Self\.run|\.shared\b/)
+    const sharing = read('ios/HouseholdSyncSharing.swift')
+    expect(sharing).toMatch(/static func checkInvitation[\s\S]*?configuredContainerIdentifier[\s\S]*?recordName == CKRecordNameZoneWideShare/)
+    expect(sharing).toMatch(/static func makePrivate[\s\S]*?where participant\.role == \.publicUser[\s\S]*?removeParticipant/)
+    expect(sharing).toContain('throw HouseholdSyncFailure("participantNotFound"')
+    expect(read('ios/HouseholdSyncInvitations.swift')).toContain('heldInvitations[heldOrder.removeFirst()] = nil')
+    expect(read('ios/HouseholdSyncInvitations.swift')).not.toContain('heldInvitations.removeAll()')
+    expect(sharing).toContain('appendingPathComponent("household-invite", isDirectory: true)')
+    expect(readFileSync(join(MODULE_DIR, '../../lib/backup/cache-files.ts'), 'utf8')).toContain("export const INVITE_QR_CACHE_DIR = 'household-invite'")
+    expect([...sharing.matchAll(/Self\.deleteQrCodes\(\)/g)]).toHaveLength(2)
+    // The sheet's wait loops stop on cancellation instead of spinning.
+    expect(sharing).not.toContain('try? await Task.sleep')
+  })
+
   it('the sharing sheet offers private, read-write participation only, and a new share is never public', () => {
     const sharing = read('ios/HouseholdSyncSharing.swift')
     expect([...sharing.matchAll(/availablePermissions = (.+)/g)].map((m) => m[1].trim())).toEqual(['[.allowPrivate, .allowReadWrite]'])
-    expect([...sharing.matchAll(/\.publicPermission = (.+)/g)].map((m) => m[1].trim())).toEqual(['.none', '.none', '.none'])
+    expect([...sharing.matchAll(/\.publicPermission = (.+)/g)].map((m) => m[1].trim())).toEqual(['.none', '.none'])
     // Nothing is accepted before JavaScript asks (the person confirmed): one CKAcceptSharesOperation, in acceptInvitation.
     expect([...sharing.matchAll(/CKAcceptSharesOperation\(/g)]).toHaveLength(1)
     expect(sharing.indexOf('CKAcceptSharesOperation(')).toBeGreaterThan(sharing.indexOf('func acceptInvitation('))

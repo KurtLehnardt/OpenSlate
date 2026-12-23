@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   chosen: [] as string[],
   refreshes: 0,
   created: [] as Record<string, unknown>[],
+  appListeners: [] as ((s: string) => void)[],
+  announced: [] as string[],
 }))
 
 vi.mock('react-native', async () => {
@@ -35,6 +37,14 @@ vi.mock('react-native', async () => {
     ...reactNativeMock,
     ActivityIndicator: () => null,
     Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: () => {} },
+    AppState: {
+      currentState: 'active',
+      addEventListener: (_e: string, fn: (s: string) => void) => {
+        state.appListeners.push(fn)
+        return { remove: () => void (state.appListeners = state.appListeners.filter((f) => f !== fn)) }
+      },
+    },
+    AccessibilityInfo: { ...reactNativeMock.AccessibilityInfo, announceForAccessibility: (t: string) => void state.announced.push(t) },
     useWindowDimensions: () => ({ width: 800, height: 1000 }),
     findNodeHandle: () => null,
   }
@@ -110,7 +120,7 @@ vi.mock('./syncRuntime', async () => ({
 }))
 
 const { SharingError } = await import('../../lib/sync/types')
-const { householdJoin, householdSyncFlags } = await import('./syncStore')
+const { householdJoin, householdSyncFlags, REOPEN_DELAY_MS } = await import('./syncStore')
 const { HouseholdJoinHost } = await import('./HouseholdJoinHost')
 const { default: OnboardingScreen } = await import('../../app/onboarding/index')
 
@@ -118,6 +128,10 @@ const INVITATION = { id: 'i1', title: 'The Doe Home', ownerName: 'Alex Doe', url
 
 const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => new Promise((r) => setTimeout(r, 0)))
+}
+const reopened = async () => {
+  await act(async () => new Promise((r) => setTimeout(r, REOPEN_DELAY_MS + 20)))
+  await settle()
 }
 const text = (host: HTMLElement) => host.textContent ?? ''
 const labels = (host: HTMLElement) => Array.from(host.querySelectorAll('[role="button"]')).map((b) => b.getAttribute('aria-label'))
@@ -144,6 +158,14 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
     impact: { pending: 0, sameHousehold: false, albums: 0, photos: 0, hasHousehold: false },
     joinResult: { kind: 'joined', quarantined: 0 } as Record<string, unknown>,
     joinPreview: async () => rt.impact,
+    preview: null as Record<string, unknown> | Error | null,
+    /** Previews read (counted apart: one per showing of an invitation). */
+    previews: 0,
+    previewInvitation: async () => {
+      rt.previews++
+      if (rt.preview instanceof Error) throw rt.preview
+      return rt.preview ?? { kind: 'ask', impact: rt.impact }
+    },
     joinInvitation: async (inv: { id: string }) => {
       calls.push(`join:${inv.id}`)
       return rt.joinResult
@@ -177,6 +199,8 @@ beforeEach(() => {
   state.chosen = []
   state.refreshes = 0
   state.created = []
+  state.appListeners = []
+  state.announced = []
 })
 afterEach(() => {
   householdJoin.reset()
@@ -248,8 +272,10 @@ describe('the join sheet', () => {
     expect(rt.calls).toEqual([])
 
     // The PIN is refused: nothing joins, the question is back.
+    // The sheet closes and opens again a moment later, so iOS presents it afresh (#335 N2).
     act(() => householdJoin.reopen())
-    await settle()
+    expect(householdJoin.get().open).toBe(false)
+    await reopened()
     state.adminAnswer = false
     await press(m.host, 'Join')
     expect(state.admin).toEqual(['Join a household'])
@@ -341,6 +367,124 @@ describe('the welcome screen (Join a household in onboarding, 7.4 step 1)', () =
     await press(m.host, 'Choose Alex')
     expect(state.chosen).toEqual(['m1'])
     expect(householdJoin.get().open).toBe(false)
+    m.unmount()
+  })
+})
+
+describe('the join sheet, review round 1 (#335)', () => {
+  it('N3: an invitation for this Apple Account\'s own household is said at once, with no question and no PIN', async () => {
+    const rt = fakeRuntime()
+    rt.preview = { kind: 'own_household' }
+    state.runtime = rt
+    state.onboardingComplete = true
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer({ ...INVITATION, isOwner: true }))
+    await settle()
+    expect(text(m.host)).toContain('This is your household')
+    expect(labels(m.host)).toEqual(['OK'])
+    expect(state.admin).toEqual([])
+    expect(rt.calls).toEqual(['dismiss'])
+    await press(m.host, 'OK')
+    expect(householdJoin.get().open).toBe(false)
+    m.unmount()
+  })
+
+  it('N3: a household this device already syncs is accepted again at once (iCloud verifies the device), with no question and no PIN', async () => {
+    const rt = fakeRuntime()
+    rt.preview = { kind: 'already_joined' }
+    rt.joinResult = { kind: 'already_joined' }
+    state.runtime = rt
+    state.onboardingComplete = true
+    state.household = { id: 'h1', name: 'The Doe Home', timezone: 'UTC' }
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(rt.calls).toEqual(['join:i1', 'dismiss'])
+    expect(state.admin).toEqual([])
+    expect(text(m.host)).toContain('Already in this household')
+    expect(text(m.host)).not.toContain('replace what is on this device')
+    m.unmount()
+  })
+
+  it('N1: sync on with another household is refused before the question', async () => {
+    const rt = fakeRuntime()
+    rt.preview = { kind: 'sync_on' }
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(text(m.host)).toContain('Turn off Household sharing on this device first')
+    expect(rt.calls).toEqual(['dismiss'])
+    m.unmount()
+  })
+
+  it('N7 and N8: a household not finished setting up still asks for the PIN; a refused PIN says so and joins nothing', async () => {
+    const rt = fakeRuntime()
+    rt.impact = { pending: 0, sameHousehold: false, albums: 0, photos: 0, hasHousehold: true }
+    state.runtime = rt
+    state.onboardingComplete = false
+    state.adminAnswer = false
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    // Back up first needs the app set up (Backup & Restore is not reachable from the welcome screen).
+    expect(labels(m.host)).toEqual(['Join', 'Cancel'])
+    await press(m.host, 'Join')
+    expect(state.admin).toEqual(['Join a household'])
+    expect(rt.calls).toEqual([])
+    expect(text(m.host)).toContain('it needs the Security PIN, or an admin profile when no PIN is set')
+    m.unmount()
+  })
+
+  it('N8: a preview that fails says so and offers Retry, which reads it again', async () => {
+    const rt = fakeRuntime()
+    rt.preview = new Error('db busy')
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(text(m.host)).toContain('could not read what joining would change')
+    expect(labels(m.host)).toEqual(['Retry', 'Join', 'Cancel'])
+    rt.preview = null
+    await press(m.host, 'Retry')
+    expect(rt.previews).toBe(2)
+    expect(text(m.host)).toContain('Join The Doe Home?')
+    expect(labels(m.host)).toEqual(['Join', 'Cancel'])
+    m.unmount()
+  })
+
+  it('N2: a sheet iOS never presented is offered again when the app comes back; one that was shown is left alone', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    // The mock Modal never calls onShow: as if another modal kept iOS from presenting it.
+    expect(state.appListeners).toHaveLength(1)
+    act(() => state.appListeners[0]('active'))
+    expect(householdJoin.get().open).toBe(false)
+    await reopened()
+    expect(householdJoin.get().open).toBe(true)
+    expect(text(m.host)).toContain('Join The Doe Home?')
+    // A second invitation while a question shows closes the sheet and opens it on the new one.
+    act(() => householdJoin.offer({ ...INVITATION, id: 'i2', title: 'Other' }))
+    expect(householdJoin.get()).toMatchObject({ open: false, invitation: { id: 'i2' } })
+    await reopened()
+    expect(text(m.host)).toContain('Join Other?')
+    // Closed: no listener left.
+    await press(m.host, 'Cancel')
+    expect(state.appListeners).toHaveLength(0)
+    m.unmount()
+  })
+
+  it('announces joining and the next step to VoiceOver', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    await press(m.host, 'Join')
+    expect(state.announced).toEqual(['Joining The Doe Home', 'Joined. Who are you?'])
     m.unmount()
   })
 })

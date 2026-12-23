@@ -452,3 +452,87 @@ describe('sync off (16.2): an invitation can arrive, the transport is never call
     expect((await phone.db.all<{ key: string }>(`SELECT key FROM kv WHERE key LIKE 'sync.%'`)).map((r) => r.key)).toEqual([])
   })
 })
+
+describe('review round 1 (#335)', () => {
+  it('N1: a device that syncs another household is refused before anything is accepted, as owner with people or as a participant', async () => {
+    const ck = new FakeCloudKit()
+    const { owner, zone } = await ownerOnline(ck)
+    await inviteBySheet(ck, owner.rt, 'parent2')
+    // A second owner, with their own household shared with parent2 too.
+    const other = await makeDevice(ck, { name: 'other', user: 'other', scope: 'private' })
+    await seedHousehold(other, 'h9')
+    const o = runtimeFor(ck, other)
+    await o.rt.start()
+    expect(await o.rt.turnOn()).toMatchObject({ kind: 'uploading' })
+    for (let i = 0; i < 10 && (await other.kv('sync.upload')); i++) await o.rt.syncNow()
+    const otherZone = { zoneName: 'household', ownerName: 'other' }
+    await inviteBySheet(ck, o.rt, 'owner')
+
+    // The owner (sync on, its own household shared with parent2) taps the other household's link.
+    ck.tapLink('owner', ck.shareOf(otherZone)!.url)
+    const inv = (await owner.rt.checkInvitations())!
+    expect(await owner.rt.previewInvitation(inv)).toEqual({ kind: 'sync_on' })
+    const before = await owner.rt.view()
+    expect(await owner.rt.joinInvitation(inv)).toEqual({ kind: 'sync_on' })
+    expect(acceptCalls(ck, 'owner')).toBe(0)
+    expect((await owner.rt.view()).zone).toEqual(before.zone)
+    expect(ck.zone(zone)!.invited?.has('parent2')).toBe(true)
+
+    // A participant of household A taps household B's link: refused the same way.
+    const { rt } = await invitedPhone(ck)
+    ck.tapLink('parent2', ck.shareOf(zone)!.url)
+    expect(await rt.joinInvitation((await rt.checkInvitations())!)).toMatchObject({ kind: 'joined' })
+    await inviteBySheet(ck, o.rt, 'parent2')
+    ck.tapLink('parent2', ck.shareOf(otherZone)!.url)
+    const second = (await rt.checkInvitations())!
+    expect(second.zone).toEqual(otherZone)
+    expect(await rt.joinInvitation(second)).toEqual({ kind: 'sync_on' })
+    expect(acceptCalls(ck, 'parent2')).toBe(1)
+    // After Turn off on this device, the same invitation asks and joins.
+    await rt.turnOff()
+    expect((await rt.previewInvitation(second)).kind).toBe('ask')
+    expect(await rt.joinInvitation(second)).toMatchObject({ kind: 'joined' })
+  })
+
+  it('N3: the preview says own household and already joined before any question', async () => {
+    const ck = new FakeCloudKit()
+    const { owner, zone } = await ownerOnline(ck)
+    await inviteBySheet(ck, owner.rt, 'parent2')
+    const url = ck.shareOf(zone)!.url
+    ck.tapLink('owner', url)
+    expect(await owner.rt.previewInvitation((await owner.rt.checkInvitations())!)).toEqual({ kind: 'own_household' })
+    const { rt } = await invitedPhone(ck)
+    ck.tapLink('parent2', url)
+    const inv = (await rt.checkInvitations())!
+    expect(await rt.previewInvitation(inv)).toEqual({ kind: 'ask', impact: expect.objectContaining({ hasHousehold: false }) })
+    expect(await rt.joinInvitation(inv)).toMatchObject({ kind: 'joined' })
+    ck.tapLink('parent2', url)
+    expect(await rt.previewInvitation((await rt.checkInvitations())!)).toEqual({ kind: 'already_joined' })
+  })
+
+  it('N4: removing someone who is not in the share is an error, not a removal', async () => {
+    const ck = new FakeCloudKit()
+    const { owner } = await ownerOnline(ck)
+    await inviteBySheet(ck, owner.rt, 'parent2')
+    await expect(owner.rt.removePerson('nobody')).rejects.toMatchObject({ code: 'participantNotFound' })
+    expect((await owner.rt.people())?.map((p) => p.id)).toEqual(['owner', 'parent2'])
+  })
+
+  it('N6: a join that commits while the leave call runs is never turned off by it', async () => {
+    const ck = new FakeCloudKit()
+    const { zone, owner } = await ownerOnline(ck)
+    await inviteBySheet(ck, owner.rt, 'parent2')
+    const { phone, rt } = await invitedPhone(ck)
+    ck.tapLink('parent2', ck.shareOf(zone)!.url)
+    expect(await rt.joinInvitation((await rt.checkInvitations())!)).toMatchObject({ kind: 'joined' })
+    expect((await rt.syncNow())?.kind).toBe('ok')
+    // While the leave call is in flight, another session takes over (a new epoch, as a join commits).
+    ck.onBefore(async (c) => {
+      if (c.method === 'leaveShare') await phone.db.run(`UPDATE kv SET value = 'newer-session' WHERE key = 'sync.epoch'`)
+    })
+    expect(await rt.leave()).toBe('left')
+    ck.onBefore(null)
+    expect(await phone.kv('sync.enabled')).toBe('1')
+    expect(await phone.kv('sync.epoch')).toBe('newer-session')
+  })
+})

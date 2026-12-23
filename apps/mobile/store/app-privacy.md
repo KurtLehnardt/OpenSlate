@@ -107,8 +107,10 @@ code cannot prove.
   the owner invites; see `data-safety.md`, item 11). Sync goes through the
   user's own iCloud account (CloudKit private and shared databases, private
   shares only), which the developer cannot read, so it is expected to stay
-  "Data Not Collected"; invitations (#280) did not change that. Re-check it when
-  photos (#281) ship.
+  "Data Not Collected"; invitations (#280) did not change that. They add the
+  household's name as the share's title, a plain field that Apple encrypts with
+  its own keys and that the people invited see, and an invitation QR code
+  picture in the app's caches. Re-check it when photos (#281) ship.
 - An on-device error log with a Send report option (#268) ships. It stays "Data
   Not Collected" only if nothing is sent without the user's tap each time.
 - Any new network request, SDK, permission or Keychain item.

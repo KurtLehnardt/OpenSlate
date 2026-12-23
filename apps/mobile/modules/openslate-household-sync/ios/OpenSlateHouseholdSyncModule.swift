@@ -128,7 +128,14 @@ public class OpenSlateHouseholdSyncModule: Module {
     }
 
     AsyncFunction("takePendingInvitation") { () async -> [String: Any] in
-      return await Self.run { cloud in try cloud.takePendingInvitation() }
+      // The slot is memory: no CKContainer is made to read it (a device whose sync is off reads it at
+      // start and on every return to the foreground).
+      guard HouseholdSyncCloud.configuredContainerIdentifier != nil else { return Self.notConfigured }
+      do {
+        return ["value": try HouseholdSyncCloud.takePendingInvitation()]
+      } catch {
+        return ["error": HouseholdSyncCoding.errorInfo(error)]
+      }
     }
 
     AsyncFunction("fetchInvitation") { (url: String) async -> [String: Any] in
@@ -151,10 +158,15 @@ public class OpenSlateHouseholdSyncModule: Module {
     }
   }
 
+  /// The answer of every call in a build without household sync.
+  private static let notConfigured: [String: Any] = [
+    "error": ["code": "notConfigured", "message": "This build has no household sync (it was built without OPENSLATE_ICLOUD_SYNC=1)."],
+  ]
+
   /// Runs one call and wraps its answer: `{ value }` or `{ error }`.
   private static func run(_ body: (HouseholdSyncCloud) async throws -> Any) async -> [String: Any] {
     guard let cloud = HouseholdSyncCloud.shared else {
-      return ["error": ["code": "notConfigured", "message": "This build has no household sync (it was built without OPENSLATE_ICLOUD_SYNC=1)."]]
+      return notConfigured
     }
     do {
       return ["value": try await body(cloud)]

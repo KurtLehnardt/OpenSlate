@@ -116,7 +116,9 @@ describe('sharing across Apple IDs (phase 4)', async () => {
   it('the join question names the household and the owner as iCloud names them, and what it replaces', () => {
     const fresh = copy.invitationQuestion(inv, { pending: 0, sameHousehold: false, albums: 0, photos: 0, hasHousehold: false })
     expect(fresh.title).toBe('Join The Doe Home?')
-    expect(fresh.message).toContain('Shared by an iCloud user')
+    // No owner name from iCloud: the question says so instead of inventing one (#335 N10).
+    expect(fresh.message).toContain("iCloud did not give the owner's name")
+    expect(fresh.message).toContain('Join only if you expected an invitation to this household.')
     expect(fresh.message).toContain('come to this device')
     expect(fresh.backUp).toBeNull()
     const withData = copy.invitationQuestion({ ...inv, ownerName: 'Alex Doe' }, { pending: 1, sameHousehold: false, albums: 0, photos: 0, hasHousehold: true })
@@ -135,6 +137,8 @@ describe('sharing across Apple IDs (phase 4)', async () => {
     expect(copy.sharingErrorText('zoneBusy')).toBe('iCloud is busy. Try again in a moment.')
     expect(copy.ownerMessage({ kind: 'not_ready' }).title).toBe('Not ready yet')
     expect(copy.invitationMessage({ kind: 'already_joined' })?.title).toBe('Already in this household')
+    expect(copy.invitationMessage({ kind: 'sync_on' })?.title).toBe('Turn off Household sharing on this device first')
+    expect(copy.sharingErrorText('participantNotFound')).toContain('no longer in the household')
     expect(copy.invitationMessage({ kind: 'joined', quarantined: 0 })).toBeNull()
   })
 

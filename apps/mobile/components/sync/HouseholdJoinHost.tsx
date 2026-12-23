@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { AccessibilityInfo, ActivityIndicator, AppState, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useHouseholdJoinPrompt } from '../../hooks/useHouseholdSyncFlags'
@@ -15,7 +15,7 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { householdSyncRuntime, sharingCopy, SharingError, type Invitation, type JoinImpact } from './syncRuntime'
 import { householdJoin } from './syncStore'
 
-const { invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
+const { JOIN_NOT_ALLOWED, JOIN_PREVIEW_FAILED, invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
 
 /** Where the sheet is: asking (the paste field, or the question), waiting for the PIN, joining, or asking who you are. */
 type Phase = 'ask' | 'pin' | 'joining' | 'who'
@@ -58,25 +58,71 @@ export function HouseholdJoinHost() {
 
   const invitation = prompt.invitation as Invitation | null
   const pasting = prompt.paste && !invitation
+  /** Read the preview again (Retry after it failed). */
+  const [previewTry, setPreviewTry] = useState(0)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const joinRef = useRef<(inv: Invitation) => Promise<void>>(async () => undefined)
 
-  // What joining would replace here, read when an invitation is shown.
+  // What the invitation is for this device, read when it is shown and before any question or PIN
+  // (#335 N3): its own household, one this device already syncs (then it is accepted again at once,
+  // which lets iCloud verify the device), sync on with another household, or the question.
   useEffect(() => {
     if (!invitation || !prompt.open) return
     let alive = true
     setImpact(null)
     setError(null)
+    setPreviewFailed(false)
     const rt = householdSyncRuntime()
     if (!rt) return
-    rt.joinPreview(null)
-      .then((i) => alive && setImpact(i))
-      .catch((err: unknown) => logError('sync', err, { op: 'joinPreview' }))
+    rt.previewInvitation(invitation)
+      .then((p) => {
+        if (!alive) return
+        if (p.kind === 'ask') {
+          setImpact(p.impact)
+          return
+        }
+        if (p.kind === 'already_joined') {
+          void joinRef.current(invitation)
+          return
+        }
+        rt.dismissInvitation()
+        setDone(invitationMessage(p))
+      })
+      .catch((err: unknown) => {
+        logError('sync', err, { op: 'previewInvitation' })
+        if (!alive) return
+        setPreviewFailed(true)
+        setError(JOIN_PREVIEW_FAILED)
+      })
     return () => {
       alive = false
     }
-  }, [invitation, prompt.open])
+  }, [invitation, prompt.open, previewTry])
 
   const visible = phase === 'joining' || phase === 'who' || (phase === 'ask' && prompt.open)
   const modalVisible = usePresented(visible)
+
+  // Whether iOS presented the sheet (onShow). It refuses a second modal (an event or recipe sheet
+  // was up when the link was tapped): then the sheet is offered again on the return to the app
+  // (#335 N2). Listened to only while the sheet should be up, so a build without household sync,
+  // which never opens it, adds no listener.
+  const shown = useRef(false)
+  useEffect(() => {
+    if (!modalVisible) shown.current = false
+  }, [modalVisible])
+  useEffect(() => {
+    if (!prompt.open) return
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && !shown.current && householdJoin.get().invitation) householdJoin.reopen()
+    })
+    return () => sub.remove()
+  }, [prompt.open])
+
+  // VoiceOver says what the sheet is doing (accessibilityLiveRegion is Android only).
+  useEffect(() => {
+    if (phase === 'joining') AccessibilityInfo.announceForAccessibility(`Joining ${joinedTitle.trim() || 'the household'}`)
+    if (phase === 'who') AccessibilityInfo.announceForAccessibility('Joined. Who are you?')
+  }, [phase, joinedTitle])
 
   const finish = () => {
     setPhase('ask')
@@ -141,7 +187,7 @@ export function HouseholdJoinHost() {
         return
       }
       const m = invitationMessage(r)
-      if (r.kind === 'already_joined' || r.kind === 'own_household' || r.kind === 'not_household') {
+      if (r.kind === 'already_joined' || r.kind === 'own_household' || r.kind === 'not_household' || r.kind === 'sync_on') {
         // Nothing more to answer: the invitation is done with; the sheet says why until OK.
         householdSyncRuntime()?.dismissInvitation()
         setDone(m)
@@ -156,18 +202,26 @@ export function HouseholdJoinHost() {
     }
   }
 
+  joinRef.current = join
+
   const confirmJoin = () => {
-    if (!invitation || busy) return
+    if (!invitation || busy || !impact) return
     const inv = invitation
-    // On a device that has a household, joining replaces it: the PIN first (7.4 step 2).
-    // The PIN prompt is a modal of its own, so this sheet closes first (iOS shows one at a time).
-    if (onboardingComplete && impact?.hasHousehold !== false) {
+    // On a device that has a household (finished setting up or not), joining replaces it: the PIN
+    // first (7.4 step 2, #335 N7). The PIN prompt is a modal of its own, so this sheet closes first
+    // (iOS shows one at a time).
+    if (impact.hasHousehold !== false) {
       setPhase('pin')
+      setError(null)
       afterDismiss.arm(() => {
         void (async () => {
           const ok = await requireAdminAccess('Join a household', { destructive: { member: memberRef.current } })
-          if (ok) await join(inv)
-          else setPhase('ask')
+          if (ok) {
+            await join(inv)
+            return
+          }
+          setPhase('ask')
+          setError(JOIN_NOT_ALLOWED)
         })()
       })
       return
@@ -329,7 +383,8 @@ export function HouseholdJoinHost() {
         <Text style={styles.title} accessibilityRole="header">
           {q?.title ?? `Join ${invitation.title.trim() || 'a household'}?`}
         </Text>
-        {q ? <Text style={styles.body}>{q.message}</Text> : <ActivityIndicator color={accent} />}
+        {q ? <Text style={styles.body}>{q.message}</Text> : previewFailed ? null : <ActivityIndicator color={accent} />}
+        {previewFailed ? button('Retry', () => setPreviewTry((n) => n + 1), 'primary', busy) : null}
         {button('Join', confirmJoin, 'primary', !q || busy)}
         {q?.backUp && onboardingComplete ? button(q.backUp, backUpFirst, 'outline', busy) : null}
         {button('Cancel', cancel, 'outline', busy)}
@@ -340,7 +395,14 @@ export function HouseholdJoinHost() {
   }
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={cancel} onDismiss={() => afterDismiss.dismissed()}>
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={cancel}
+      onShow={() => (shown.current = true)}
+      onDismiss={() => afterDismiss.dismissed()}
+    >
       <ScrollView style={styles.sheet} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {body}
         {error ? (

@@ -95,7 +95,7 @@ vi.mock('./syncRuntime', async () => ({
 const eraseFlow = vi.hoisted(() => vi.fn(async () => null as unknown))
 vi.mock('../../lib/backup/flows', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/backup/flows')>()), eraseFlow }))
 
-const { householdJoin, householdSyncFlags } = await import('./syncStore')
+const { householdJoin, householdSyncFlags, REOPEN_DELAY_MS } = await import('./syncStore')
 const copy = await import('../../lib/sync/sharing-copy')
 const { RESTORE_WHILE_SYNC_MESSAGE } = await import('../../lib/db/backup')
 const { default: DataSettingsScreen } = await import('../../app/settings/data')
@@ -527,8 +527,56 @@ describe('Settings, Household sharing: sharing across Apple IDs (phase 4)', () =
     })
     expect(text(m.host)).toContain('An invitation to join Home is waiting for your answer.')
     await press(m.host, 'Answer the invitation')
+    // It closes and opens again a moment later, so iOS presents it afresh.
+    await act(async () => new Promise((r) => setTimeout(r, REOPEN_DELAY_MS + 20)))
     expect(householdJoin.get().open).toBe(true)
     expect(rt.calls).toEqual([])
+    m.unmount()
+  })
+})
+
+describe('Settings, Household sharing, review round 1 (#335)', () => {
+  const OWNER = {
+    ...OFF_VIEW,
+    enabled: true,
+    pending: 0,
+    zone: { scope: 'private', zoneName: 'household', ownerName: '_owner' },
+    status: { ...OFF_VIEW.status, lastSuccessAt: '2026-12-22T10:00:00.000Z' },
+  }
+
+  it('N2: the waiting invitation is shown even while the sheet should be up (iOS may not have presented it)', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    act(() => householdJoin.offer({ id: 'i1', title: 'Home', ownerName: 'Alex', url: 'u', zone: { zoneName: 'household', ownerName: '_o' }, isOwner: false }))
+    expect(householdJoin.get().open).toBe(true)
+    expect(text(m.host)).toContain('An invitation to join Home is waiting for your answer.')
+    await press(m.host, 'Answer the invitation')
+    // Closed now, open again a moment later.
+    expect(householdJoin.get().open).toBe(false)
+    m.unmount()
+  })
+
+  it('N4: removing someone iCloud cannot find says so and reads the list again', async () => {
+    const rt = fakeRuntime({
+      removePerson: async () => {
+        throw new (await import('../../lib/sync/types')).SharingError('participantNotFound')
+      },
+    })
+    rt.peopleList = [
+      { id: 'p1', name: 'Alex Doe', owner: true, status: 'joined', me: true },
+      { id: 'p2', name: 'Sam', owner: false, status: 'joined', me: false },
+    ]
+    rt.setView(OWNER)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    const reads = rt.peopleReads
+    state.answers = ['Remove', 'OK']
+    await press(m.host, 'Remove Sam')
+    expect(state.alerts.at(-1)?.message).toBe(copy.sharingErrorText('participantNotFound'))
+    expect(rt.peopleReads).toBe(reads + 1)
     m.unmount()
   })
 })
