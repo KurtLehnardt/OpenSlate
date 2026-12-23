@@ -53,8 +53,8 @@ describe('planInvalidation (local table -> query keys)', () => {
     for (const key of ['events', 'event', 'star-balances', 'task-completions']) expect(plan.keys).toContain(key)
   })
 
-  it('flags HouseholdContext for households, which has no query keys', () => {
-    expect(planInvalidation(['households'])).toEqual({ keys: [], household: true })
+  it('flags HouseholdContext for households and refreshes the calendar, whose meal provider reads the settings (P7)', () => {
+    expect(planInvalidation(['households'])).toEqual({ keys: ['external-events'], household: true })
   })
 
   it('ignores tables nobody queries', () => {
@@ -89,10 +89,10 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect(plan.household).toBe(true)
   })
 
-  it('meal_series (v11, repeating meals) refreshes the meal planner', () => {
+  it('meal_series (v11, repeating meals) refreshes the meal planner and the calendar without waiting for the poll (P7)', () => {
     expect(SYNCED_TABLES).toContain('meal_series')
-    expect(planInvalidation(['meal_series'])).toEqual({ keys: ['meals'], household: false })
-    expect(sorted(planInvalidation(['meal_series', 'meals']).keys)).toEqual(['event', 'events', 'meals'])
+    expect(planInvalidation(['meal_series'])).toEqual({ keys: ['meals', 'external-events'], household: false })
+    expect(sorted(planInvalidation(['meal_series', 'meals']).keys)).toEqual(['event', 'events', 'external-events', 'meals'])
   })
 
   it('covers every synced local table', () => {

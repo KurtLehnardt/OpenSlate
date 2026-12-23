@@ -34,6 +34,8 @@ interface CalendarEvent {
   isSynced?: boolean
   /** The device calendar an external event comes from, named in its VoiceOver label. */
   sourceName?: string
+  /** A repeating meal's category swatch key, resolved with the theme (getEventColor). */
+  swatch?: string | null
 }
 
 interface DayViewProps {
@@ -61,8 +63,9 @@ function isSameDay(a: Date, b: Date): boolean {
   )
 }
 
-function getEventColor(event: CalendarEvent, fallback: string): string {
-  return resolveEventColor(event, fallback)
+/** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
+function getEventColor(event: CalendarEvent, fallback: string, palette: Palette): string {
+  return resolveEventColor(event, fallback, palette)
 }
 
 function formatDayHeader(date: Date): string {
@@ -276,14 +279,14 @@ export default function DayView({
           {allDayEvents.map((event) => (
             <TouchableOpacity
               key={event.id}
-              style={[styles.allDayChip, { backgroundColor: getEventColor(event, accent) }]}
+              style={[styles.allDayChip, { backgroundColor: getEventColor(event, accent, colors) }]}
               onPress={() => onSelectEvent(event)}
               hitSlop={CHIP_HIT_SLOP}
               accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
               accessibilityRole="button"
             >
               <Text
-                style={[styles.allDayChipText, { color: readableOnLoose(getEventColor(event, accent)) }]}
+                style={[styles.allDayChipText, { color: readableOnLoose(getEventColor(event, accent, colors)) }]}
                 numberOfLines={1}
               >
                 {event.title}
@@ -325,7 +328,7 @@ export default function DayView({
               ? ', continues next day'
               : ''
 
-            const blockColor = getEventColor(event, accent)
+            const blockColor = getEventColor(event, accent, colors)
             const onBlock = readableOnLoose(blockColor)
 
             return (

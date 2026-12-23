@@ -27,6 +27,7 @@ import { logError } from '../logger'
 import { getRepos } from '../db/client'
 import { deviceProvider } from './device/provider'
 import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
+import { createMealSeriesProvider } from './meals/provider'
 import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
@@ -44,7 +45,16 @@ export const icsProvider = createIcsProvider({
   onTooComplex: async (id) => (await getRepos()).icsSubscriptions.saveError(id, TOO_COMPLEX_MESSAGE),
 })
 
-export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [deviceProvider, icsProvider]
+/** Repeating meals (meal planner depth P7): read-only occurrences of meal_series, nothing written. */
+export const mealSeriesProvider = createMealSeriesProvider({
+  getHousehold: async () => {
+    const household = await (await getRepos()).households.get()
+    return household ? { id: household.id, timezone: household.timezone, settings: household.settings } : null
+  },
+  listSeries: async (householdId, from, to) => (await getRepos()).mealSeries.listRange(householdId, from, to),
+})
+
+export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [deviceProvider, icsProvider, mealSeriesProvider]
 
 export interface ExternalRange {
   start: Date

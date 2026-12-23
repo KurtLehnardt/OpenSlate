@@ -21,6 +21,12 @@ import { ALL_TABLES, ICS_STATUS_TABLE, subscribe, type BusListener } from '../li
  *     (ON DELETE CASCADE) with its meal
  *   - pantry_items -> 'pantry' (v2)
  *   - meal_series -> 'meals' (v11): repeating meals show on the meal planner
+ *   - meal_series and households -> 'external-events' (meal planner depth P7):
+ *     repeating meals show on the calendar through a read-only provider
+ *     (lib/external-calendar/meals/provider.ts) that reads the series and the
+ *     meal plan settings (add to calendar, meal times, hidden categories), so a
+ *     skip, an edit or a settings change shows at once instead of on the
+ *     five-minute poll (lib/external-calendar/refresh.ts)
  *
  * Keys in use (hooks/queries/*, app/task/[id].tsx):
  *   ['events', householdId, start, end]   ['event', id]
@@ -65,8 +71,10 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   ics_subscriptions: ['ics-subscriptions', 'external-events'],
   // Only the update status moved (a 304, an error): the settings list, not the events.
   [ICS_STATUS_TABLE]: ['ics-subscriptions'],
-  // Schema v11 repeating meals: the meal planner reads them with the meals.
-  meal_series: ['meals'],
+  // Schema v11 repeating meals: the meal planner reads them with the meals, the calendar through its meal provider.
+  meal_series: ['meals', 'external-events'],
+  // HouseholdContext holds the household; the calendar's meal provider reads its meal plan settings itself.
+  households: ['external-events'],
 }
 
 /**

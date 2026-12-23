@@ -29,6 +29,8 @@ interface CalendarEvent {
   isSynced?: boolean
   /** The device calendar an external event comes from, named in its VoiceOver label. */
   sourceName?: string
+  /** A repeating meal's category swatch key, resolved with the theme (getEventColor). */
+  swatch?: string | null
 }
 
 interface ScheduleViewProps {
@@ -46,8 +48,9 @@ interface ScheduleViewProps {
   refreshing?: boolean
 }
 
-function getEventColor(event: CalendarEvent, fallback: string): string {
-  return resolveEventColor(event, fallback)
+/** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
+function getEventColor(event: CalendarEvent, fallback: string, palette: Palette): string {
+  return resolveEventColor(event, fallback, palette)
 }
 
 /**
@@ -214,7 +217,7 @@ export default function ScheduleView({
           accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
           accessibilityRole="button"
         >
-          <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent) }]} />
+          <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent, colors) }]} />
           <View style={styles.eventContent}>
             <Text style={styles.eventTime}>{eventTimes(event)}</Text>
             <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
