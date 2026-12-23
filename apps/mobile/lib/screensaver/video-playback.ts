@@ -38,3 +38,13 @@ export function muteToggleLabel(muted: boolean): string {
 
 /** Hint under the label. */
 export const MUTE_TOGGLE_HINT = 'Changes the sound of the video without closing the screensaver'
+
+/**
+ * Which bottom corner the mute toggle sits in. It is at the bottom right,
+ * except when the clock is pinned to the bottom right: then it moves to the
+ * bottom left, so the two never share a corner. (The automatic clock visits
+ * every corner in turn; it never takes touches, and the toggle is drawn above it.)
+ */
+export function muteTogglePlace(clockPosition: string): 'left' | 'right' {
+  return clockPosition === 'bottom-right' ? 'left' : 'right'
+}

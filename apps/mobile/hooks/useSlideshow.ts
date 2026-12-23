@@ -18,7 +18,14 @@ export function useSlideshow(
   startId: string | null,
   /** Videos play (false with Reduce Motion: a video is held like a photo). */
   videosPlay = true
-): SlideshowSnapshot & { reportFailed: (id: string) => void; reportVideoEnded: (id: string) => void } {
+): SlideshowSnapshot & {
+  reportFailed: (id: string) => void
+  reportVideoEnded: (id: string) => void
+  /** A swipe: the next slide now, with a full interval. */
+  showNext: () => void
+  /** A swipe the other way: the previous slide (wrapping), with a full interval. */
+  showPrevious: () => void
+} {
   const [store] = useState<Slideshow>(() =>
     createSlideshow({ resolveUri: (e) => mediaFileUri(e.fileName), arrange }, intervalMs, { startId })
   )
@@ -52,5 +59,7 @@ export function useSlideshow(
 
   const reportFailed = useCallback((id: string) => store.reportFailed(id), [store])
   const reportVideoEnded = useCallback((id: string) => store.reportVideoEnded(id), [store])
-  return { current: snapshot.current, next: snapshot.next, reportFailed, reportVideoEnded }
+  const showNext = useCallback(() => store.showNext(), [store])
+  const showPrevious = useCallback(() => store.showPrevious(), [store])
+  return { current: snapshot.current, next: snapshot.next, reportFailed, reportVideoEnded, showNext, showPrevious }
 }

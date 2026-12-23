@@ -92,6 +92,16 @@ export interface Slideshow {
   reportVideoEnded: (id: string) => void
   /** Whether videos play at all. Off, a video slide is held for the interval like a photo. */
   setVideosPlay: (play: boolean) => void
+  /**
+   * A swipe: show the next slide now, and give it a full interval from now (the timer starts over).
+   * At the end of a pass it opens the next one, as the timer would. Nothing happens with no other slide.
+   */
+  showNext: () => void
+  /**
+   * A swipe the other way: the slide before this one in the pass, with a full interval from now.
+   * From the first slide it wraps to the last one of the pass. Nothing happens with no other slide.
+   */
+  showPrevious: () => void
 }
 
 /** Floor for the interval, so a bad value can never spin. */
@@ -315,6 +325,26 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
       // Files may have changed while hidden.
       refresh()
       arm()
+    },
+    showNext() {
+      if (!started || !snapshot.current || !nextRef) return
+      clearTimer()
+      advance()
+    },
+    showPrevious() {
+      if (!started || !snapshot.current) return
+      const n = entries.length
+      for (let step = 1; step < n; step++) {
+        const index = (((cursor - step) % n) + n) % n
+        const e = entries[index]
+        if (failed.has(e.id)) continue
+        if (!deps.resolveUri(e)) continue
+        clearTimer()
+        cursor = index
+        refresh()
+        arm()
+        return
+      }
     },
     reportVideoEnded(id) {
       if (!video || video.id !== id || snapshot.current?.id !== id) return

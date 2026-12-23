@@ -6,6 +6,8 @@ import {
   KEEP_AWAKE_HINT,
   MAX_CHOSEN_ALBUMS,
   NIGHT_WINDOW,
+  PHOTO_MOTIONS,
+  PHOTO_TRANSITIONS,
   SCREENSAVER_DEFAULTS,
   SCREENSAVER_SOURCES,
   CLOCK_POSITIONS,
@@ -42,6 +44,9 @@ describe('defaults', () => {
       clockShadow: 'soft',
       clockBackgroundTransparency: 40,
       clockTextTransparency: 0,
+      photoMotion: 'none',
+      photoTransition: 'crossfade',
+      videosMuted: true,
     })
   })
 
@@ -146,10 +151,13 @@ describe('parseSettings', () => {
       'hoursMode',
       'idleMinutes',
       'intervalSeconds',
+      'photoMotion',
+      'photoTransition',
       'showCaption',
       'shuffle',
       'source',
       'toHour',
+      'videosMuted',
     ])
   })
 })
@@ -268,6 +276,46 @@ describe('clock look settings (#333)', () => {
       clockScalePercent: CLOCK_SCALE_MAX,
       clockTextTransparency: 80,
     })
+  })
+})
+
+describe('photo motion, transition and video sound settings', () => {
+  it('an old stored object without them reads as today\'s slideshow: still photos, a fade, videos muted', () => {
+    const s = parseSettings(JSON.stringify({ enabled: true, source: 'photos', showCaption: true, clockShadow: 'strong' }))
+    expect(s).toMatchObject({ photoMotion: 'none', photoTransition: 'crossfade', videosMuted: true })
+  })
+
+  it('offers None, Slow zoom and Ken Burns, and Crossfade and Cut', () => {
+    expect([...PHOTO_MOTIONS]).toEqual(['none', 'slow-zoom', 'ken-burns'])
+    expect([...PHOTO_TRANSITIONS]).toEqual(['crossfade', 'cut'])
+    for (const m of PHOTO_MOTIONS) expect(normalizeSettings({ photoMotion: m }).photoMotion).toBe(m)
+    for (const t of PHOTO_TRANSITIONS) expect(normalizeSettings({ photoTransition: t }).photoTransition).toBe(t)
+    expect(normalizeSettings({ videosMuted: false }).videosMuted).toBe(false)
+  })
+
+  it.each([
+    ['photoMotion', 'zoom'],
+    ['photoMotion', 3],
+    ['photoMotion', null],
+    ['photoTransition', 'slide'],
+    ['photoTransition', true],
+    ['videosMuted', 'no'],
+    ['videosMuted', 0],
+    ['videosMuted', null],
+  ])('rejects %s = %j and uses the default', (field, value) => {
+    const s = normalizeSettings({ [field]: value })
+    expect(s[field as keyof typeof s]).toBe(SCREENSAVER_DEFAULTS[field as keyof typeof SCREENSAVER_DEFAULTS])
+  })
+
+  it('one bad field does not discard the others, and they round-trip through storage', () => {
+    expect(normalizeSettings({ photoMotion: 'ken-burns', photoTransition: 'wipe', videosMuted: false })).toMatchObject({
+      photoMotion: 'ken-burns',
+      photoTransition: 'crossfade',
+      videosMuted: false,
+    })
+    const s = { ...SCREENSAVER_DEFAULTS, photoMotion: 'slow-zoom' as const, photoTransition: 'cut' as const, videosMuted: false }
+    expect(parseSettings(serializeSettings(s))).toEqual(s)
+    expect(applyPatch(SCREENSAVER_DEFAULTS, { photoMotion: 'nope' as never })).toEqual(SCREENSAVER_DEFAULTS)
   })
 })
 

@@ -75,6 +75,17 @@ export const CLOCK_TEXT_TRANSPARENCY_MIN = 0
 export const CLOCK_TEXT_TRANSPARENCY_MAX = 100 - CLOCK_TEXT_MIN_OPACITY_PERCENT
 export const CLOCK_TEXT_TRANSPARENCY_STEP = 10
 
+/**
+ * How a photo moves while it is on screen: not at all (today), a slow zoom in,
+ * or Ken Burns (a slow pan with a zoom, a different direction for each photo).
+ */
+export const PHOTO_MOTIONS = ['none', 'slow-zoom', 'ken-burns'] as const
+export type PhotoMotion = (typeof PHOTO_MOTIONS)[number]
+
+/** How one photo gives way to the next: a fade of about a second (today), or a cut in one frame. */
+export const PHOTO_TRANSITIONS = ['crossfade', 'cut'] as const
+export type PhotoTransition = (typeof PHOTO_TRANSITIONS)[number]
+
 export interface ScreensaverSettings {
   enabled: boolean
   /** One of IDLE_MINUTES_OPTIONS. */
@@ -104,6 +115,12 @@ export interface ScreensaverSettings {
   clockBackgroundTransparency: number
   /** How see-through the clock text is, whole percent 0 to CLOCK_TEXT_TRANSPARENCY_MAX. */
   clockTextTransparency: number
+  /** Photos source: how a photo moves while it shows. Never applies with Reduce Motion, and videos never move. */
+  photoMotion: PhotoMotion
+  /** Photos source: the change from one photo to the next. A cut is instant; with Reduce Motion every change is a cut. */
+  photoTransition: PhotoTransition
+  /** Photos source: videos start without sound each time the screensaver appears. The speaker button on a video turns sound on for that showing only. */
+  videosMuted: boolean
 }
 
 /** An hour (0-23) as the 'HH:mm' value the time picker uses. Stored settings stay whole hours. */
@@ -139,6 +156,11 @@ export const SCREENSAVER_DEFAULTS: Readonly<ScreensaverSettings> = Object.freeze
   clockShadow: 'soft',
   clockBackgroundTransparency: 40,
   clockTextTransparency: 0,
+  // These two reproduce the slideshow as it was before they existed: photos stand still and fade into each other.
+  photoMotion: 'none',
+  photoTransition: 'crossfade',
+  // As before: every video starts muted.
+  videosMuted: true,
 })
 
 function isHour(v: unknown): v is number {
@@ -203,6 +225,9 @@ export function normalizeSettings(raw: unknown): ScreensaverSettings {
       d.clockBackgroundTransparency
     ),
     clockTextTransparency: clampedInt(s.clockTextTransparency, CLOCK_TEXT_TRANSPARENCY_MIN, CLOCK_TEXT_TRANSPARENCY_MAX, d.clockTextTransparency),
+    photoMotion: oneOf(PHOTO_MOTIONS, s.photoMotion) ? s.photoMotion : d.photoMotion,
+    photoTransition: oneOf(PHOTO_TRANSITIONS, s.photoTransition) ? s.photoTransition : d.photoTransition,
+    videosMuted: typeof s.videosMuted === 'boolean' ? s.videosMuted : d.videosMuted,
   }
 }
 

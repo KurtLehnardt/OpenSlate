@@ -42,12 +42,14 @@ function host(tag: string, role?: string) {
     if (props.importantForAccessibility !== undefined) dom['data-important'] = String(props.importantForAccessibility)
     const value = props.accessibilityValue as { text?: string } | undefined
     if (value?.text !== undefined) dom['data-value'] = value.text
-    if (typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function') {
+    if (Array.isArray(props.accessibilityActions)) dom['data-actions'] = JSON.stringify(props.accessibilityActions)
+    if (typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function') {
       const own = dom.ref
-      dom.ref = (el: (HTMLElement & { __onLayout?: unknown; __onAccessibilityAction?: unknown }) | null) => {
+      dom.ref = (el: (HTMLElement & { __onLayout?: unknown; __onAccessibilityAction?: unknown; __onAccessibilityTap?: unknown }) | null) => {
         if (el) {
           el.__onLayout = props.onLayout
           el.__onAccessibilityAction = props.onAccessibilityAction
+          el.__onAccessibilityTap = props.onAccessibilityTap
         }
         if (typeof own === 'function') return own(el)
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
@@ -79,12 +81,21 @@ export function accessibilityAction(el: HTMLElement, actionName: string) {
   handler?.({ nativeEvent: { actionName } })
 }
 
+/** VoiceOver's double tap on a view that handles it (onAccessibilityTap). Call inside act. */
+export function accessibilityTap(el: HTMLElement) {
+  ;(el as HTMLElement & { __onAccessibilityTap?: () => void }).__onAccessibilityTap?.()
+}
+
 class AnimatedValue {
   constructor(public value = 0) {}
   setValue(v: number) {
     this.value = v
   }
   stopAnimation() {}
+  /** An interpolation is kept as plain data (its two ends), so a test can read what a transform moves between. */
+  interpolate(config: { inputRange: number[]; outputRange: number[] }) {
+    return { interpolation: { inputRange: config.inputRange, outputRange: config.outputRange } }
+  }
 }
 
 class AnimatedValueXY {
@@ -122,7 +133,13 @@ const TextInput = (props: Props) =>
   })
 
 /** The native switch: drawn, never a role of its own (the row around it is the control). */
-const Switch = (props: Props) => React.createElement('span', { 'data-native-switch': String(props.value) })
+const Switch = (props: Props) =>
+  React.createElement('span', {
+    'data-native-switch': String(props.value),
+    // Its label, and a click that flips it the way the native switch reports a change.
+    'data-switch-label': props.accessibilityLabel as string | undefined,
+    onClick: props.disabled === true ? undefined : () => (props.onValueChange as ((v: boolean) => void) | undefined)?.(!props.value),
+  })
 
 const Modal = ({ children, visible = true }: Props) => (visible === false ? null : React.createElement('div', { 'data-modal': 'true' }, children))
 
@@ -140,6 +157,7 @@ export const reactNativeMock = {
     absoluteFill: {},
     flatten: flattenStyle,
   },
+  Easing: { linear: (t: number) => t },
   Animated: {
     Value: AnimatedValue,
     ValueXY: AnimatedValueXY,

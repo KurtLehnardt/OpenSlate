@@ -1,7 +1,9 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
-import { Animated, StyleSheet, View } from 'react-native'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { Animated, Easing, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 import { Image } from 'expo-image'
 import { incomingSlot, initialLayers, layersReducer, videoLayerLingers } from '../../lib/screensaver/layers'
+import { motionPath, type MotionPath, type Size } from '../../lib/screensaver/photo-motion'
+import type { PhotoMotion } from '../../lib/screensaver/settings'
 import type { Slide } from '../../lib/screensaver/slideshow'
 import { VideoLayer } from './VideoLayer'
 
@@ -20,6 +22,27 @@ interface SlideshowLayersProps {
   playVideos: boolean
   /** A video reached its end. */
   onVideoEnded: (id: string) => void
+  /** How a photo moves while it shows (already None with Reduce Motion). Videos never move. Defaults to None. */
+  motion?: PhotoMotion
+  /** How long one photo's motion runs: its interval plus the fade into it. */
+  motionMs?: number
+}
+
+const NO_SIZE: Size = { width: 0, height: 0 }
+
+/**
+ * The transform of a photo layer, driven by `progress` (0 to 1) alone: scale and both
+ * offsets are interpolations of the one value, so one native animation moves the photo.
+ * Everything in it is an Animated node; no plain number is mixed in (Fabric ignores a
+ * React-sent transform once a native-driven one is attached to the same view).
+ */
+function motionTransform(progress: Animated.Value, path: MotionPath) {
+  const between = (from: number, to: number) => progress.interpolate({ inputRange: [0, 1], outputRange: [from, to], extrapolate: 'clamp' })
+  return [
+    { translateX: between(path.from.x, path.to.x) },
+    { translateY: between(path.from.y, path.to.y) },
+    { scale: between(path.from.scale, path.to.scale) },
+  ]
 }
 
 /**
@@ -38,9 +61,38 @@ interface SlideshowLayersProps {
  * photo is ignored); a photo that fails to load is reported and the scheduler
  * moves on.
  */
-export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVideos, onVideoEnded }: SlideshowLayersProps) {
+export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVideos, onVideoEnded, motion = 'none', motionMs = 20_000 }: SlideshowLayersProps) {
   const [state, dispatch] = useReducer(layersReducer, initialLayers)
   const opacity = useRef([new Animated.Value(0), new Animated.Value(0)]).current
+  // Photo motion: one 0-to-1 value per layer, and one native animation on it while that photo shows.
+  const progress = useRef([new Animated.Value(0), new Animated.Value(0)]).current
+  // What the effects below read, so a change of motion or interval never restarts a fade.
+  const motionRef = useRef({ motion, motionMs })
+  motionRef.current = { motion, motionMs }
+  // The layer's size, reported once by layout (the photo is shown cover, so the layer is what must stay covered).
+  const [size, setSize] = useState<Size>(NO_SIZE)
+  const sizeRef = useRef(size)
+  sizeRef.current = size
+  const onLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout
+    setSize((s) => (s.width === width && s.height === height ? s : { width, height }))
+  }
+  const slot0 = state.slots[0]
+  const slot1 = state.slots[1]
+  // The end poses and the interpolated transform of each layer: rebuilt only when its photo, the motion or the size changes (never on a clock tick).
+  const paths = useMemo(
+    () => [slot0, slot1].map((slide) => (slide ? motionPath(motion, slide.id, size) : null)),
+    [slot0?.id, slot1?.id, motion, size.width, size.height]
+  )
+  const transforms = useMemo(() => paths.map((p, i) => (p ? motionTransform(progress[i], p) : null)), [paths, progress])
+  // The motion stops at once when it is turned off (Reduce Motion came on): the photo is back at rest.
+  useEffect(() => {
+    if (motion !== 'none') return
+    for (const v of progress) {
+      v.stopAnimation()
+      v.setValue(0)
+    }
+  }, [motion, progress])
 
   // Only photos go in the image layers; the next slide is prepared only when it is a photo.
   const nextPhoto = next && next.kind === 'photo' ? next : null
@@ -76,9 +128,18 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
     if (incoming === null) return
     let finished = false
     dispatch({ type: 'swapStart' })
+    // The photo starts moving as it starts to appear, and keeps moving until the next photo has taken over.
+    const move = motionRef.current
+    if (motionPath(move.motion, state.slots[incoming]?.id ?? '', sizeRef.current)) {
+      progress[incoming].setValue(0)
+      Animated.timing(progress[incoming], { toValue: 1, duration: move.motionMs, easing: Easing.linear, useNativeDriver: true }).start()
+    }
     const done = () => {
       finished = true
       opacity[front].setValue(0)
+      // The old photo is gone: its layer goes back to rest, ready for the next photo.
+      progress[front].stopAnimation()
+      progress[front].setValue(0)
       dispatch({ type: 'swapDone' })
     }
     if (fadeMs <= 0) {
@@ -94,9 +155,11 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
       // Interrupted (the photo changed again, or Reduce Motion flipped): drop the half-faded layer and unlock the layers.
       opacity[incoming].stopAnimation()
       opacity[incoming].setValue(0)
+      progress[incoming].stopAnimation()
+      progress[incoming].setValue(0)
       dispatch({ type: 'swapCancel' })
     }
-  }, [incoming, front, fadeMs, opacity])
+  }, [incoming, front, fadeMs, opacity, progress])
 
   const layer = (i: 0 | 1) => {
     const slide = state.slots[i]
@@ -107,24 +170,27 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
         style={[StyleSheet.absoluteFill, { opacity: opacity[i], zIndex: i === front ? 1 : 2 }]}
         pointerEvents="none"
       >
-        <Image
-          source={{ uri: slide.uri }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          cachePolicy="none"
-          recyclingKey={slide.id}
-          enforceEarlyResizing
-          transition={0}
-          onLoad={(e) => dispatch({ type: 'loaded', slot: i, uri: e.source?.url ?? slide.uri })}
-          onError={() => onFailed(slide.id)}
-          accessible={false}
-        />
+        {/* The motion lives on this view only (the fade above is on its own view): its transform is all Animated nodes. */}
+        <Animated.View style={[StyleSheet.absoluteFill, transforms[i] && { transform: transforms[i] }]} pointerEvents="none" testID={`slideshow-motion-${i}`}>
+          <Image
+            source={{ uri: slide.uri }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="none"
+            recyclingKey={slide.id}
+            enforceEarlyResizing
+            transition={0}
+            onLoad={(e) => dispatch({ type: 'loaded', slot: i, uri: e.source?.url ?? slide.uri })}
+            onError={() => onFailed(slide.id)}
+            accessible={false}
+          />
+        </Animated.View>
       </Animated.View>
     )
   }
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+    <View style={StyleSheet.absoluteFill} pointerEvents="none" onLayout={onLayout} testID="slideshow-layers">
       {layer(0)}
       {layer(1)}
       {videoSlide && (
