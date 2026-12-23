@@ -60,6 +60,14 @@ describe('screensaver settings (kv)', () => {
     expect(await loadScreensaverSettings(db)).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 10, source: 'photos' })
   })
 
+  it('saves photo motion, transition and video sound in the same key, and an old install reads them as today', async () => {
+    const saved = await patchScreensaverSettings(db, { photoMotion: 'ken-burns', photoTransition: 'cut', videosMuted: false })
+    expect(saved).toMatchObject({ photoMotion: 'ken-burns', photoTransition: 'cut', videosMuted: false })
+    expect(await loadScreensaverSettings(db)).toEqual(saved)
+    await kvSet(db, KV_KEYS.screensaverSettings, JSON.stringify({ enabled: true, source: 'photos', clockShadow: 'off' }))
+    expect(await loadScreensaverSettings(db)).toMatchObject({ photoMotion: 'none', photoTransition: 'crossfade', videosMuted: true })
+  })
+
   it('is a device preference: not carried by backups', () => {
     expect((BACKUP_KV_KEYS as readonly string[]).includes(KV_KEYS.screensaverSettings)).toBe(false)
   })

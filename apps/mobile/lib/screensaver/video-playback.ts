@@ -38,3 +38,18 @@ export function muteToggleLabel(muted: boolean): string {
 
 /** Hint under the label. */
 export const MUTE_TOGGLE_HINT = 'Changes the sound of the video without closing the screensaver'
+
+/** A clock at or above this size (percent) pinned bottom-centre is wide enough to reach a corner. */
+export const WIDE_CLOCK_PERCENT = 150
+
+/**
+ * Which bottom corner the mute toggle sits in. It is at the bottom right,
+ * except when the clock is pinned to the bottom right, or pinned bottom-centre
+ * and large enough to reach a corner: then it moves to the bottom left, so the
+ * two never share a corner. (The automatic clock visits every corner in turn;
+ * it never takes touches, and the toggle is drawn above it.)
+ */
+export function muteTogglePlace(clockPosition: string, clockScalePercent = 100): 'left' | 'right' {
+  if (clockPosition === 'bottom-right') return 'left'
+  return clockPosition === 'bottom-center' && clockScalePercent >= WIDE_CLOCK_PERCENT ? 'left' : 'right'
+}

@@ -11,12 +11,17 @@ import type { Slide } from '../../lib/screensaver/slideshow'
 import { BURN_IN_MARGIN, burnInPosition, burnInStep } from '../../lib/screensaver/burnin'
 import { PIN_DRIFT, pinnedDrift } from '../../lib/screensaver/clock-look'
 import { byTestId, mount } from '../testing/mount'
-import { layout, reactNativeMock } from '../testing/rn-dom-mock'
+import { accessibilityAction, accessibilityEscape, accessibilityTap, layout, reactNativeMock } from '../testing/rn-dom-mock'
 
 const state = vi.hoisted(() => ({
   reduceMotion: false,
+  motionReady: true,
   current: null as Slide | null,
-  layerProps: null as null | { muted: boolean; playVideos: boolean },
+  layerProps: null as null | { muted: boolean; playVideos: boolean; fadeMs: number; motion?: string; motionMs?: number },
+  next: null as Slide | null,
+  showNext: vi.fn(),
+  showPrevious: vi.fn(),
+  slideshowArgs: null as null | unknown[],
 }))
 
 vi.mock('react-native', async () => (await import('../testing/rn-dom-mock')).reactNativeMock)
@@ -27,13 +32,26 @@ vi.mock('../../theme', () => ({
   MIN_TAP_TARGET: 44,
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }) }),
 }))
-vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => state.reduceMotion }))
+vi.mock('../../hooks/useReduceMotion', () => ({
+  useReduceMotion: () => state.reduceMotion,
+  useReduceMotionState: () => ({ reduceMotion: state.reduceMotion, ready: state.motionReady }),
+}))
 vi.mock('../../hooks/useScreensaverPlaylist', () => ({ useScreensaverPlaylist: () => ({ entries: [], arrange: (l: unknown) => l, loading: false }) }))
 vi.mock('../../hooks/useSlideshow', () => ({
-  useSlideshow: () => ({ current: state.current, next: null, reportFailed: () => {}, reportVideoEnded: () => {} }),
+  useSlideshow: (...args: unknown[]) => {
+    state.slideshowArgs = args
+    return {
+      current: state.current,
+      next: state.next,
+      reportFailed: () => {},
+      reportVideoEnded: () => {},
+      showNext: state.showNext,
+      showPrevious: state.showPrevious,
+    }
+  },
 }))
 vi.mock('./SlideshowLayers', () => ({
-  SlideshowLayers: (props: { muted: boolean; playVideos: boolean }) => {
+  SlideshowLayers: (props: { muted: boolean; playVideos: boolean; fadeMs: number; motion?: string; motionMs?: number }) => {
     state.layerProps = props
     return null
   },
@@ -52,10 +70,27 @@ function overlay(onDismiss = vi.fn()) {
 }
 const toggle = (host: HTMLElement) => byTestId(host, 'screensaver-mute-toggle')
 
+/** A touch event as React Native reports it: the page position, and the fingers still down after it. */
+function touch(el: HTMLElement, type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel', x: number, y: number, down = type === 'touchend' || type === 'touchcancel' ? 0 : 1) {
+  el.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pageX: x, pageY: y, touches: Array.from({ length: down }, () => ({})) }))
+}
+/** A finger down at (x, y) and up at (x + dx, y + dy), on the dismiss surface. */
+function drag(m: { host: HTMLElement; act: (fn: () => void) => void }, x: number, y: number, dx: number, dy: number) {
+  const surface = byTestId(m.host, 'screensaver-overlay')!
+  m.act(() => touch(surface, 'touchstart', x, y))
+  m.act(() => touch(surface, 'touchend', x + dx, y + dy))
+}
+const tap = (m: { host: HTMLElement; act: (fn: () => void) => void }, x: number, y: number) => drag(m, x, y, 0, 0)
+
 beforeEach(() => {
   state.reduceMotion = false
+  state.motionReady = true
   state.current = video
+  state.next = null
   state.layerProps = null
+  state.slideshowArgs = null
+  state.showNext.mockClear()
+  state.showPrevious.mockClear()
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -90,21 +125,23 @@ describe('Screensaver mute toggle', () => {
     m.unmount()
   })
 
-  it('a touch ending on the toggle does not reach the dismiss button either', () => {
+  it('a touch on the toggle (start to end) does not reach the dismiss surface, and does not end the screensaver', () => {
     const { m, onDismiss } = overlay()
     const dismiss = byTestId(m.host, 'screensaver-overlay')!
     const t = toggle(m.host)!
-    // The toggle is a sibling of the dismiss button, not inside it, so a touch on one never bubbles to the other.
+    // The toggle is a sibling of the dismiss surface, not inside it, so a touch on one never bubbles to the other.
     expect(dismiss.contains(t)).toBe(false)
     expect(t.contains(dismiss)).toBe(false)
-    m.act(() => t.dispatchEvent(new Event('touchend', { bubbles: true })))
+    m.act(() => touch(t, 'touchstart', 900, 700))
+    m.act(() => touch(t, 'touchend', 900, 700))
+    m.act(() => t.click())
     expect(onDismiss).not.toHaveBeenCalled()
     m.unmount()
   })
 
   it('a tap on the rest of the overlay still dismisses it', () => {
     const { m, onDismiss } = overlay()
-    m.act(() => byTestId(m.host, 'screensaver-overlay')!.click())
+    tap(m, 300, 300)
     expect(onDismiss).toHaveBeenCalledOnce()
     m.unmount()
   })
@@ -115,6 +152,58 @@ describe('Screensaver mute toggle', () => {
     expect(toggle(m.host)).toBeNull()
     expect(state.layerProps?.playVideos).toBe(false)
     m.unmount()
+  })
+
+  it('the toggle is a 44 pt target at least, inside the safe area, and says whether the sound is on', () => {
+    const insets = { left: 20, top: 24, right: 20, bottom: 34 }
+    const m = mount(
+      createElement(
+        SafeAreaInsetsContext.Provider,
+        { value: insets },
+        createElement(Screensaver, { visible: true, tz: 'UTC', settings, onDismiss: () => {}, onDismissed: () => {} })
+      )
+    )
+    const t = toggle(m.host)!
+    const st = styleOf(t)
+    expect(st.width).toBe(52)
+    expect(st.height).toBe(52)
+    expect(Number(st.width)).toBeGreaterThanOrEqual(44)
+    expect(st).toMatchObject({ bottom: 50, right: 36 }) // the inset plus 16, never less than 32
+    expect(Number(st.bottom)).toBeGreaterThanOrEqual(insets.bottom)
+    expect(t.getAttribute('aria-selected')).toBe('false') // muted: the sound is off
+    m.act(() => t.click())
+    expect(toggle(m.host)!.getAttribute('aria-selected')).toBe('true')
+    m.unmount()
+  })
+
+  it('moves to the bottom left when the clock is pinned to the bottom right, and stays right for every other place', () => {
+    for (const pos of ['bottom-right', 'bottom-left', 'top-right', 'auto', 'bottom-center'] as const) {
+      const m = mount(createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...settings, clockPosition: pos }, onDismiss: () => {}, onDismissed: () => {} }))
+      const st = styleOf(toggle(m.host))
+      if (pos === 'bottom-right') {
+        expect(st.left).toBe(32)
+        expect(st.right).toBeUndefined()
+      } else {
+        expect(st.right).toBe(32)
+        expect(st.left).toBeUndefined()
+      }
+      m.unmount()
+    }
+  })
+
+  it('starts muted unless "Play videos muted" is off, then each showing starts from the setting', () => {
+    for (const videosMuted of [true, false]) {
+      const m = mount(createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...settings, videosMuted }, onDismiss: () => {}, onDismissed: () => {} }))
+      expect(state.layerProps?.muted).toBe(videosMuted)
+      expect(toggle(m.host)!.getAttribute('aria-label')).toBe(videosMuted ? 'Unmute video' : 'Mute video')
+      m.act(() => toggle(m.host)!.click())
+      expect(state.layerProps?.muted).toBe(!videosMuted)
+      m.unmount()
+    }
+    // The toggle changed only that showing: the next one starts from the setting again.
+    const again = mount(createElement(Screensaver, { visible: true, tz: 'UTC', settings, onDismiss: () => {}, onDismissed: () => {} }))
+    expect(state.layerProps?.muted).toBe(true)
+    again.unmount()
   })
 
   it('every showing starts muted again', () => {
@@ -414,5 +503,293 @@ describe('Screensaver clock look: the options', () => {
     const clear = look({ source: 'photos', clockShadow: 'off', clockBackgroundTransparency: 60 })
     expect(timeStyle(clear.host).textShadowRadius).toBeUndefined()
     clear.unmount()
+  })
+})
+
+
+describe('Screensaver touches: only a tap closes it', () => {
+  beforeEach(() => {
+    state.current = photo
+    state.next = { ...photo, id: 'q', uri: 'file:///photos/q.jpg' }
+  })
+
+  it('a tap closes it, and a tap with a little drift still does', () => {
+    const { m, onDismiss } = overlay()
+    tap(m, 400, 300)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    drag(m, 400, 300, 9, -7)
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+    expect(state.showNext).not.toHaveBeenCalled()
+    expect(state.showPrevious).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('a swipe left shows the next slide and does not close it', () => {
+    const { m, onDismiss } = overlay()
+    drag(m, 600, 300, -200, 6)
+    expect(state.showNext).toHaveBeenCalledTimes(1)
+    expect(state.showPrevious).not.toHaveBeenCalled()
+    expect(onDismiss).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('a swipe right shows the previous slide and does not close it', () => {
+    const { m, onDismiss } = overlay()
+    drag(m, 200, 300, 200, -6)
+    expect(state.showPrevious).toHaveBeenCalledTimes(1)
+    expect(state.showNext).not.toHaveBeenCalled()
+    expect(onDismiss).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('a swipe over a video works the same', () => {
+    state.current = video
+    const { m, onDismiss } = overlay()
+    drag(m, 600, 300, -150, 0)
+    expect(state.showNext).toHaveBeenCalledTimes(1)
+    expect(onDismiss).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('vertical drags and in-between moves do nothing at all', () => {
+    const { m, onDismiss } = overlay()
+    drag(m, 400, 100, 4, 400)
+    drag(m, 400, 500, 0, -300)
+    drag(m, 400, 300, 90, 90)
+    drag(m, 400, 300, 28, 0)
+    expect(onDismiss).not.toHaveBeenCalled()
+    expect(state.showNext).not.toHaveBeenCalled()
+    expect(state.showPrevious).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('a second finger makes it neither a tap nor a swipe, and a cancelled touch is forgotten', () => {
+    const { m, onDismiss } = overlay()
+    const surface = byTestId(m.host, 'screensaver-overlay')!
+    m.act(() => touch(surface, 'touchstart', 300, 300, 1))
+    m.act(() => touch(surface, 'touchstart', 500, 300, 2))
+    m.act(() => touch(surface, 'touchend', 500, 300, 1)) // one finger still down
+    m.act(() => touch(surface, 'touchend', 300, 300, 0))
+    expect(onDismiss).not.toHaveBeenCalled()
+    m.act(() => touch(surface, 'touchstart', 300, 300, 1))
+    m.act(() => touch(surface, 'touchcancel', 300, 300, 0))
+    m.act(() => touch(surface, 'touchend', 100, 300, 0)) // no start any more: this is not a swipe from the cancelled touch
+    expect(state.showNext).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('a swipe with nothing else to show (clock source, or a single photo) does not close it either', () => {
+    state.next = null
+    const { m, onDismiss } = overlay()
+    drag(m, 600, 300, -200, 0)
+    expect(state.showNext).not.toHaveBeenCalled() // the slideshow has nothing to move to
+    expect(onDismiss).not.toHaveBeenCalled()
+    m.unmount()
+    const clock = mount(createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...SCREENSAVER_DEFAULTS, enabled: true }, onDismiss, onDismissed: () => {} }))
+    drag(clock, 600, 300, -200, 0)
+    expect(onDismiss).not.toHaveBeenCalled()
+    tap(clock, 300, 300)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    clock.unmount()
+  })
+
+  it('VoiceOver: Next photo, Previous photo and Close screensaver on the screensaver, and a double tap closes it', () => {
+    const { m, onDismiss } = overlay()
+    const surface = byTestId(m.host, 'screensaver-overlay')!
+    const labels = (JSON.parse(surface.getAttribute('data-actions')!) as { label: string }[]).map((a) => a.label)
+    expect(labels).toEqual(['Next photo', 'Previous photo', 'Close screensaver'])
+    expect(surface.getAttribute('data-accessible')).toBe('true')
+    m.act(() => accessibilityAction(surface, 'Next photo'))
+    expect(state.showNext).toHaveBeenCalledTimes(1)
+    m.act(() => accessibilityAction(surface, 'Previous photo'))
+    expect(state.showPrevious).toHaveBeenCalledTimes(1)
+    expect(onDismiss).not.toHaveBeenCalled()
+    m.act(() => accessibilityAction(surface, 'Close screensaver'))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    m.act(() => accessibilityTap(surface))
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+    // VoiceOver's two-finger Z (escape) closes it too.
+    m.act(() => accessibilityEscape(surface))
+    expect(onDismiss).toHaveBeenCalledTimes(3)
+    // The action names are the words VoiceOver reads.
+    expect((JSON.parse(surface.getAttribute('data-actions')!) as { name: string }[]).map((a) => a.name)).toEqual(['Next photo', 'Previous photo', 'Close screensaver'])
+    m.unmount()
+  })
+
+  it('a drag that wandered away and came back near its start is not a tap, and does not close it', () => {
+    const { m, onDismiss } = overlay()
+    const surface = byTestId(m.host, 'screensaver-overlay')!
+    m.act(() => touch(surface, 'touchstart', 400, 300))
+    m.act(() => touch(surface, 'touchmove', 400, 420))
+    m.act(() => touch(surface, 'touchmove', 402, 304))
+    m.act(() => touch(surface, 'touchend', 402, 304))
+    expect(onDismiss).not.toHaveBeenCalled()
+    // A finger that only jiggles inside the tap area is still a tap.
+    m.act(() => touch(surface, 'touchstart', 400, 300))
+    m.act(() => touch(surface, 'touchmove', 408, 306))
+    m.act(() => touch(surface, 'touchend', 403, 301))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    m.unmount()
+  })
+
+  it('after a VoiceOver Next the new slide is announced ("Video" for a video); a swipe or an automatic change is not', () => {
+    const announce = vi.spyOn(reactNativeMock.AccessibilityInfo, 'announceForAccessibility')
+    const { m } = overlay()
+    announce.mockClear() // the overlay's own opening announcement
+    const element = () => createElement(Screensaver, { visible: true, tz: 'UTC', settings, onDismiss: () => {}, onDismissed: () => {} })
+    const surface = byTestId(m.host, 'screensaver-overlay')!
+    // An automatic change: nothing.
+    state.current = { ...photo, id: 'auto' }
+    m.rerender(element())
+    expect(announce).not.toHaveBeenCalled()
+    // A swipe: nothing (a sighted gesture).
+    drag(m, 600, 300, -200, 0)
+    state.current = { ...photo, id: 'swiped' }
+    m.rerender(element())
+    expect(announce).not.toHaveBeenCalled()
+    // A VoiceOver action: the slide that arrives is announced once.
+    m.act(() => accessibilityAction(surface, 'Next photo'))
+    state.current = { ...video, id: 'clip' }
+    m.rerender(element())
+    expect(announce).toHaveBeenCalledTimes(1)
+    expect(announce).toHaveBeenLastCalledWith('Video')
+    state.current = { ...photo, id: 'later' }
+    m.rerender(element())
+    expect(announce).toHaveBeenCalledTimes(1)
+    announce.mockRestore()
+    m.unmount()
+  })
+
+  it('VoiceOver is offered only Close when there is nothing to browse', () => {
+    state.next = null
+    const { m } = overlay()
+    const surface = byTestId(m.host, 'screensaver-overlay')!
+    expect((JSON.parse(surface.getAttribute('data-actions')!) as { label: string }[]).map((a) => a.label)).toEqual(['Close screensaver'])
+    m.unmount()
+  })
+})
+
+describe('Screensaver photo motion and transition', () => {
+  beforeEach(() => {
+    state.current = photo
+    state.next = null
+  })
+  const withSettings = (patch: Partial<typeof SCREENSAVER_DEFAULTS>) =>
+    mount(createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...settings, ...patch }, onDismiss: () => {}, onDismissed: () => {} }))
+
+  it('the defaults are today\'s slideshow: no motion, a 1.2 second fade, the interval as set', () => {
+    const m = withSettings({})
+    expect(state.layerProps).toMatchObject({ motion: 'none', fadeMs: 1200 })
+    expect(state.slideshowArgs?.[2]).toBe(20_000)
+    m.unmount()
+  })
+
+  it('passes the chosen motion and transition, and the motion runs over the interval plus the fade', () => {
+    const m = withSettings({ photoMotion: 'ken-burns', intervalSeconds: 30 })
+    expect(state.layerProps).toMatchObject({ motion: 'ken-burns', fadeMs: 1200, motionMs: 31_200 })
+    m.unmount()
+    const cut = withSettings({ photoMotion: 'slow-zoom', photoTransition: 'cut', intervalSeconds: 10 })
+    expect(state.layerProps).toMatchObject({ motion: 'slow-zoom', fadeMs: 0, motionMs: 10_000 })
+    cut.unmount()
+  })
+
+  it('Reduce Motion: no motion and a cut, whatever was chosen', () => {
+    state.reduceMotion = true
+    for (const photoTransition of ['crossfade', 'cut'] as const) {
+      const m = withSettings({ photoMotion: 'ken-burns', photoTransition })
+      expect(state.layerProps).toMatchObject({ motion: 'none', fadeMs: 0 })
+      m.unmount()
+    }
+  })
+
+  it('the clock\'s transform is the same with every motion (the motion is on the photo layers only)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    try {
+      const seen: unknown[] = []
+      for (const photoMotion of ['none', 'slow-zoom', 'ken-burns'] as const) {
+        const m = look({ source: 'photos', photoMotion })
+        seen.push([clockTransform(m.host), clockScale(m.host), styleOf(byTestId(m.host, 'screensaver-clock')).transform])
+        expect(state.layerProps?.motion).toBe(photoMotion)
+        m.unmount()
+      }
+      expect(seen[1]).toEqual(seen[0])
+      expect(seen[2]).toEqual(seen[0])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+
+describe('Screensaver motion before Reduce Motion is known', () => {
+  beforeEach(() => {
+    state.current = photo
+    state.next = null
+  })
+  const withSettings = (patch: Partial<typeof SCREENSAVER_DEFAULTS>) =>
+    mount(createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...settings, ...patch }, onDismiss: () => {}, onDismissed: () => {} }))
+
+  it('starts no motion until the first Reduce Motion read has finished, then follows the chosen one', () => {
+    state.motionReady = false
+    const m = withSettings({ photoMotion: 'ken-burns' })
+    expect(state.layerProps?.motion).toBe('none')
+    state.motionReady = true
+    m.rerender(createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...settings, photoMotion: 'ken-burns' }, onDismiss: () => {}, onDismissed: () => {} }))
+    expect(state.layerProps?.motion).toBe('ken-burns')
+    m.unmount()
+  })
+
+  it('Reduce Motion read as on stays none', () => {
+    state.reduceMotion = true
+    const m = withSettings({ photoMotion: 'slow-zoom' })
+    expect(state.layerProps?.motion).toBe('none')
+    m.unmount()
+  })
+})
+
+describe('Screensaver mute toggle and caption', () => {
+  beforeEach(() => {
+    state.current = video
+    state.next = null
+  })
+  const base = { ...SCREENSAVER_DEFAULTS, enabled: true, source: 'photos' as const, showCaption: true }
+  const render = (patch: Partial<typeof SCREENSAVER_DEFAULTS>, insets = { left: 0, top: 0, right: 0, bottom: 0 }) =>
+    mount(
+      createElement(
+        SafeAreaInsetsContext.Provider,
+        { value: insets },
+        createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...base, ...patch }, onDismiss: () => {}, onDismissed: () => {} })
+      )
+    )
+
+  it('a wide clock pinned bottom-centre moves the toggle to the bottom left, like bottom-right', () => {
+    for (const [pos, scale, side] of [
+      ['bottom-center', 100, 'right'],
+      ['bottom-center', 150, 'left'],
+      ['bottom-right', 100, 'left'],
+    ] as const) {
+      const m = render({ clockPosition: pos, clockScalePercent: scale })
+      const st = styleOf(toggle(m.host))
+      expect(st[side]).toBe(32)
+      expect(st[side === 'left' ? 'right' : 'left']).toBeUndefined()
+      m.unmount()
+    }
+  })
+
+  it('the caption is padded away from the toggle on its side, and not otherwise', () => {
+    state.current = { ...video, caption: 'A long caption that can run to two lines on a phone' }
+    const right = render({})
+    expect(styleOf(byTestId(right.host, 'screensaver-caption'))).toMatchObject({ paddingRight: 32 + 52 + 16 })
+    expect(styleOf(byTestId(right.host, 'screensaver-caption')).paddingLeft).toBeUndefined()
+    right.unmount()
+    const left = render({ clockPosition: 'bottom-right' }, { left: 30, top: 0, right: 0, bottom: 0 })
+    expect(styleOf(byTestId(left.host, 'screensaver-caption'))).toMatchObject({ paddingLeft: 46 + 52 + 16 })
+    left.unmount()
+    // A photo has no toggle: the caption keeps its own padding.
+    state.current = { ...photo, caption: 'A photo caption' }
+    const still = render({})
+    expect(styleOf(byTestId(still.host, 'screensaver-caption')).paddingRight).toBeUndefined()
+    still.unmount()
   })
 })

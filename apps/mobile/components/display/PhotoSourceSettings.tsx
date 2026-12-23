@@ -2,7 +2,16 @@ import React, { useMemo } from 'react'
 import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { useAlbumsQuery } from '../../hooks/queries/usePhotosQuery'
 import { photoCountLabel } from '../../lib/photo-albums'
-import { INTERVAL_SECONDS_OPTIONS, type AlbumMode, type ScreensaverSettings } from '../../lib/screensaver/settings'
+import { useReduceMotion } from '../../hooks/useReduceMotion'
+import {
+  INTERVAL_SECONDS_OPTIONS,
+  PHOTO_MOTIONS,
+  PHOTO_TRANSITIONS,
+  type AlbumMode,
+  type PhotoMotion,
+  type PhotoTransition,
+  type ScreensaverSettings,
+} from '../../lib/screensaver/settings'
 import { useAppTheme, type Palette } from '../../theme'
 
 interface Props {
@@ -15,6 +24,22 @@ interface Props {
 const MODE_LABELS: Record<AlbumMode, string> = { marked: 'Albums marked for the screensaver', chosen: 'Choose albums' }
 const MODES: AlbumMode[] = ['marked', 'chosen']
 
+const MOTION_LABELS: Record<PhotoMotion, string> = { none: 'None', 'slow-zoom': 'Slow zoom', 'ken-burns': 'Ken Burns' }
+const MOTION_HINTS: Record<PhotoMotion, string> = {
+  none: 'Photos stay still',
+  'slow-zoom': 'Each photo zooms in slowly while it shows',
+  'ken-burns': 'Each photo drifts and zooms slowly, in a different direction each time',
+}
+const TRANSITION_LABELS: Record<PhotoTransition, string> = { crossfade: 'Crossfade', cut: 'Cut' }
+const TRANSITION_HINTS: Record<PhotoTransition, string> = {
+  crossfade: 'The next photo fades in over the last one',
+  cut: 'The next photo replaces the last one at once',
+}
+
+/** Under the motion and transition choices: what Reduce Motion does to them. */
+export const REDUCE_MOTION_HINT = 'With Reduce Motion on in iOS Settings, photos do not move and every change is a cut, whatever is chosen here.'
+export const REDUCE_MOTION_ON_NOTE = 'Reduce Motion is on, so photos are not moving and changes are cuts.'
+
 /**
  * The photo slideshow options of the screensaver settings (#178): which
  * albums, how long each photo stays, shuffle and captions. Rendered by
@@ -25,8 +50,9 @@ export function PhotoSourceSettings({ settings, change, disabled = false }: Prop
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { albums } = useAlbumsQuery()
+  const reduceMotion = useReduceMotion()
 
-  const chip = (label: string, selected: boolean, onPress: () => void, key: string, role: 'radio' | 'checkbox' = 'radio') => (
+  const chip = (label: string, selected: boolean, onPress: () => void, key: string, role: 'radio' | 'checkbox' = 'radio', hint?: string) => (
     <TouchableOpacity
       key={key}
       style={[styles.chip, selected && { backgroundColor: accent }]}
@@ -34,6 +60,7 @@ export function PhotoSourceSettings({ settings, change, disabled = false }: Prop
       disabled={disabled}
       accessibilityRole={role}
       accessibilityLabel={label}
+      accessibilityHint={hint}
       accessibilityState={{ selected, checked: selected, disabled }}
     >
       <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{label}</Text>
@@ -83,10 +110,36 @@ export function PhotoSourceSettings({ settings, change, disabled = false }: Prop
         With Reduce Motion on, photos stay twice as long and change without a fade, and videos show their first frame without playing.
       </Text>
 
+      <Text style={[styles.title, styles.spaced]}>Photo motion</Text>
+      <View style={styles.chipRow} accessibilityRole="radiogroup" accessibilityLabel="Photo motion">
+        {PHOTO_MOTIONS.map((m) => chip(MOTION_LABELS[m], settings.photoMotion === m, () => change({ photoMotion: m }), `m-${m}`, 'radio', MOTION_HINTS[m]))}
+      </View>
+      <Text style={[styles.title, styles.spaced]}>Transition</Text>
+      <View style={styles.chipRow} accessibilityRole="radiogroup" accessibilityLabel="Transition">
+        {PHOTO_TRANSITIONS.map((t) =>
+          chip(TRANSITION_LABELS[t], settings.photoTransition === t, () => change({ photoTransition: t }), `t-${t}`, 'radio', TRANSITION_HINTS[t])
+        )}
+      </View>
+      <Text style={styles.hint}>{`Videos do not move. ${REDUCE_MOTION_HINT}`}</Text>
+      {reduceMotion && <Text style={styles.hint}>{REDUCE_MOTION_ON_NOTE}</Text>}
+
       <View style={[styles.row, styles.spaced]}>
         <Text style={styles.label}>Shuffle</Text>
         <Switch value={settings.shuffle} onValueChange={(shuffle) => change({ shuffle })} disabled={disabled} accessibilityLabel="Shuffle photos" />
       </View>
+      <View style={styles.row}>
+        <View style={styles.rowText}>
+          <Text style={styles.label}>Play videos muted</Text>
+          <Text style={styles.hint}>Each video starts without sound. The speaker button on a video turns sound on until the screensaver closes.</Text>
+        </View>
+        <Switch
+          value={settings.videosMuted}
+          onValueChange={(videosMuted) => change({ videosMuted })}
+          disabled={disabled}
+          accessibilityLabel="Play videos muted"
+        />
+      </View>
+      <Text style={styles.hint}>Swipe left or right on the screensaver to see the next or previous photo or video. A tap closes it.</Text>
       <View style={styles.row}>
         <Text style={styles.label}>Show captions</Text>
         <Switch
@@ -106,6 +159,7 @@ const makeStyles = (colors: Palette) =>
     spaced: { marginTop: 20 },
     gap: { marginTop: 12 },
     label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
+    rowText: { flex: 1 },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 12 },
     hint: { fontSize: 13, color: colors.textSecondary, marginTop: 6 },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

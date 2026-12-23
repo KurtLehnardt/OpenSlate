@@ -609,3 +609,186 @@ describe('videos (#179)', () => {
     expect(cur(s)).toBe('v')
   })
 })
+
+describe('swipes: showNext and showPrevious', () => {
+  it('showNext moves on at once, and the interval starts over for the new slide', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.start()
+    vi.advanceTimersByTime(9_000)
+    s.showNext()
+    expect([cur(s), nxt(s)]).toEqual(['b', 'c'])
+    // The old timer is gone: nothing happens at the old deadline, and the new slide gets a full interval.
+    vi.advanceTimersByTime(1_000)
+    expect(cur(s)).toBe('b')
+    vi.advanceTimersByTime(8_999)
+    expect(cur(s)).toBe('b')
+    vi.advanceTimersByTime(1)
+    expect(cur(s)).toBe('c')
+  })
+
+  it('showPrevious goes back one, and the interval starts over', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.start()
+    vi.advanceTimersByTime(10_000)
+    vi.advanceTimersByTime(4_000)
+    expect(cur(s)).toBe('b')
+    s.showPrevious()
+    expect([cur(s), nxt(s)]).toEqual(['a', 'b'])
+    vi.advanceTimersByTime(9_999)
+    expect(cur(s)).toBe('a')
+    vi.advanceTimersByTime(1)
+    expect(cur(s)).toBe('b')
+  })
+
+  it('wraps at both ends', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.start()
+    s.showPrevious()
+    expect(cur(s)).toBe('c') // from the first to the last
+    s.showNext()
+    expect(cur(s)).toBe('a') // from the last to the first (the next pass)
+    s.showNext()
+    s.showNext()
+    s.showNext()
+    expect(cur(s)).toBe('a')
+  })
+
+  it('skips a photo that failed or whose file is gone', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c', 'd'))
+    s.start()
+    s.reportFailed('d')
+    missing.add('c')
+    s.showPrevious()
+    expect(cur(s)).toBe('b')
+    s.showPrevious()
+    expect(cur(s)).toBe('a')
+    s.showPrevious()
+    expect(cur(s)).toBe('b') // wrapped past the failed and the missing
+  })
+
+  it('does nothing with a single slide, and starts no timer', () => {
+    const s = make(10_000)
+    s.setEntries(list('a'))
+    s.start()
+    const before = s.getSnapshot()
+    s.showNext()
+    s.showPrevious()
+    expect(s.getSnapshot()).toBe(before)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does nothing while stopped, and leaves at most one timer pending', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.showNext()
+    expect(cur(s)).toBe('a')
+    s.start()
+    s.showNext()
+    s.showPrevious()
+    s.showNext()
+    expect(vi.getTimerCount()).toBe(1)
+    s.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('while paused it moves but arms no timer', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.start()
+    s.pause()
+    s.showNext()
+    expect(cur(s)).toBe('b')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a video reached by a swipe gets its own phases from the start', () => {
+    const s = make(10_000)
+    s.setEntries([entry('a'), { id: 'v', fileName: 'v.mov', caption: null, kind: 'video', durationSeconds: 30 }, entry('c')])
+    s.start()
+    vi.advanceTimersByTime(6_000)
+    s.showNext()
+    expect(cur(s)).toBe('v')
+    // It stays at least one full interval from the swipe.
+    vi.advanceTimersByTime(9_999)
+    expect(cur(s)).toBe('v')
+    s.reportVideoEnded('v')
+    vi.advanceTimersByTime(1)
+    expect(cur(s)).toBe('c')
+  })
+})
+
+describe('Previous across a pass boundary with shuffle', () => {
+  const shuffled: Arrange = (entries, pass) => buildPlaylist(entries, { shuffle: true, seed: passSeed(7, pass) })
+  const photos = Array.from({ length: 12 }, (_, i) => entry(`p${i}`))
+  const order = (pass: number) => shuffled(photos, pass).map((e) => e.id)
+
+  it('from the first photo of a new pass it returns to the photo just shown, not the last of the new order', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    for (let i = 0; i < 11; i++) s.showNext() // the last photo of pass 0
+    expect(cur(s)).toBe(order(0)[11])
+    s.showNext() // opens pass 1
+    expect(cur(s)).toBe(order(1)[0])
+    s.showPrevious()
+    expect(cur(s)).toBe(order(0)[11])
+    expect(order(1)[11]).not.toBe(order(0)[11]) // (the old behaviour would have gone to a photo of the new order)
+    // And forward again is the same pass-1 opening, from the same order.
+    s.showNext()
+    expect(cur(s)).toBe(order(1)[0])
+    expect(nxt(s)).toBe(order(1)[1])
+  })
+
+  it('the pass it returns to carries on in its own order, with a full interval', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    for (let i = 0; i < 12; i++) s.showNext()
+    s.showPrevious()
+    s.showPrevious()
+    expect(cur(s)).toBe(order(0)[10])
+    expect(nxt(s)).toBe(order(0)[11])
+    vi.advanceTimersByTime(9_999)
+    expect(cur(s)).toBe(order(0)[10])
+    vi.advanceTimersByTime(1)
+    expect(cur(s)).toBe(order(0)[11])
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('when the new pass starts with the photo just shown, Previous never shows that photo twice in a row', () => {
+    const four = Array.from({ length: 4 }, (_, i) => entry(`p${i}`))
+    const ids = (seed: number, pass: number) => buildPlaylist(four, { shuffle: true, seed: passSeed(seed, pass) }).map((e) => e.id)
+    let seed = -1
+    for (let n = 1; n < 500 && seed < 0; n++) if (ids(n, 1)[0] === ids(n, 0)[3]) seed = n
+    expect(seed).toBeGreaterThan(0)
+    const arr: Arrange = (e, pass) => buildPlaylist(e, { shuffle: true, seed: passSeed(seed, pass) })
+    const s = make(10_000, arr)
+    s.setEntries(four)
+    s.start()
+    for (let i = 0; i < 4; i++) s.showNext() // the last photo of pass 0 is skipped as the opening of pass 1, so we are on its second
+    expect(cur(s)).toBe(ids(seed, 1)[1])
+    s.showPrevious()
+    expect(cur(s)).toBe(ids(seed, 0)[3]) // the photo just shown, at the start of pass 1
+    const shown = cur(s)
+    s.showPrevious()
+    expect(cur(s)).not.toBe(shown) // not a dead press
+    expect(cur(s)).toBe(ids(seed, 1)[3]) // it wraps to the last photo of the pass
+  })
+
+  it('a changed playlist forgets the step back, and the first pass still wraps to its last photo', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    s.showPrevious()
+    expect(cur(s)).toBe(order(0)[11])
+    for (let i = 0; i < 12; i++) s.showNext()
+    s.setEntries([...photos, entry('extra')])
+    const showing = cur(s)
+    s.showPrevious()
+    expect(cur(s)).not.toBe(showing)
+  })
+})

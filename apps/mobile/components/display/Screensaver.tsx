@@ -1,10 +1,22 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
+import {
+  AccessibilityInfo,
+  Animated,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type AccessibilityActionEvent,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { setStatusBarHidden } from 'expo-status-bar'
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
-import { useReduceMotion } from '../../hooks/useReduceMotion'
+import { useReduceMotionState } from '../../hooks/useReduceMotion'
 import { useScreensaverPlaylist } from '../../hooks/useScreensaverPlaylist'
 import { useSlideshow } from '../../hooks/useSlideshow'
 import { DEFAULT_TIME_FORMAT, type TimeFormatPreference } from '../../lib/dates'
@@ -21,11 +33,20 @@ import {
   type Insets,
 } from '../../lib/screensaver/clock-look'
 import { PHOTO_SCRIM_OPACITY } from '../../lib/screensaver/legibility'
-import { clockGlideMs, crossfadeMs, effectiveIntervalMs } from '../../lib/screensaver/motion'
+import { clockGlideMs, effectiveIntervalMs } from '../../lib/screensaver/motion'
+import {
+  ANNOUNCE_WINDOW_MS,
+  actionMeaning,
+  classifyTouch,
+  screensaverActions,
+  slideAnnouncement,
+  type TouchMeaning,
+} from '../../lib/screensaver/gesture'
+import { effectivePhotoMotion, motionDurationMs, transitionMs } from '../../lib/screensaver/photo-motion'
 import { slideshowResume } from '../../lib/screensaver/resume'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
 import type { ScreensaverSettings } from '../../lib/screensaver/settings'
-import { MUTE_TOGGLE_HINT, muteToggleLabel, showMuteToggle } from '../../lib/screensaver/video-playback'
+import { MUTE_TOGGLE_HINT, muteTogglePlace, muteToggleLabel, showMuteToggle } from '../../lib/screensaver/video-playback'
 import { SlideshowLayers } from './SlideshowLayers'
 
 interface ScreensaverProps {
@@ -48,6 +69,9 @@ const CAPTION_RESERVE = 96
 
 /** Width of the box the clock is measured in: more than the widest clock at 200 percent. */
 const NATURAL_WIDTH = 4096
+
+/** The mute toggle's distance from the screen edge (more inside a safe area). */
+const MUTE_EDGE = 32
 
 /** The moving clock's margin on every side: the burn-in margin, as it always was. */
 const AUTO_MARGINS: Insets = { left: BURN_IN_MARGIN, top: BURN_IN_MARGIN, right: BURN_IN_MARGIN, bottom: BURN_IN_MARGIN }
@@ -94,13 +118,18 @@ export function Screensaver({ visible, tz, timeFormat = DEFAULT_TIME_FORMAT, set
 function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<ScreensaverProps, 'tz' | 'timeFormat' | 'settings' | 'onDismiss'>) {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const reduceMotion = useReduceMotion()
+  const { reduceMotion, ready: reduceMotionRead } = useReduceMotionState()
   const [now, setNow] = useState(() => Date.now())
   const [hasPhoto, setHasPhoto] = useState(false)
   const [caption, setCaption] = useState<string | null>(null)
   const [hasVideo, setHasVideo] = useState(false)
-  // Videos start muted every time the overlay appears; the toggle is for this showing only.
-  const [muted, setMuted] = useState(true)
+  // Videos start as the setting says (muted unless turned off) every time the overlay appears; the toggle is for this showing only.
+  const [muted, setMuted] = useState(settings.videosMuted)
+  // What the photo layers can do for a swipe; set by the backdrop while it has something to show.
+  const browse = useRef<SlideshowBrowse | null>(null)
+  // Until when a change of slide is announced (set by a VoiceOver Next or Previous action).
+  const announceUntil = useRef(0)
+  const [canBrowse, setCanBrowse] = useState(false)
   const photos = settings.source === 'photos'
 
   // Redraw on the minute, not every second.
@@ -181,6 +210,50 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
     setBox((b) => (b.width === width && b.height === height ? b : { width, height }))
   }
 
+  // A touch on the screen: a tap closes the screensaver, a sideways swipe shows the next or previous slide and does not (lib/screensaver/gesture.ts).
+  // Plain touch events, not a responder: nothing claims the touch, and no state changes while a finger moves.
+  const touch = useRef<{ x: number; y: number; travel: number } | 'ignore' | null>(null)
+  const act = (meaning: TouchMeaning, byVoiceOver = false) => {
+    if (meaning === 'tap') onDismiss()
+    else if (meaning === 'next' || meaning === 'previous') {
+      if (byVoiceOver) announceUntil.current = Date.now() + ANNOUNCE_WINDOW_MS
+      browse.current?.[meaning]()
+    }
+  }
+  const onTouchStart = (e: GestureResponderEvent) => {
+    const n = e.nativeEvent
+    // A second finger makes it no tap and no swipe, until every finger is up.
+    touch.current = n.touches && n.touches.length > 1 ? 'ignore' : { x: n.pageX, y: n.pageY, travel: 0 }
+  }
+  // The farthest the finger got from where it began: a drag that comes back is not a tap. A ref, no state.
+  const onTouchMove = (e: GestureResponderEvent) => {
+    const start = touch.current
+    if (!start || start === 'ignore') return
+    const d = Math.hypot(e.nativeEvent.pageX - start.x, e.nativeEvent.pageY - start.y)
+    if (d > start.travel) start.travel = d
+  }
+  const onTouchEnd = (e: GestureResponderEvent) => {
+    const start = touch.current
+    if (start === 'ignore') {
+      if (!e.nativeEvent.touches?.length) touch.current = null
+      return
+    }
+    touch.current = null
+    // No start seen: treat it as a tap, as the overlay always did.
+    act(start ? classifyTouch(e.nativeEvent.pageX - start.x, e.nativeEvent.pageY - start.y, start.travel) : 'tap')
+  }
+  const onTouchCancel = () => {
+    touch.current = null
+  }
+  const onAccessibilityAction = (e: AccessibilityActionEvent) => act(actionMeaning(e.nativeEvent.actionName), true)
+  const actions = useMemo(() => screensaverActions(photos && canBrowse, Platform.OS), [photos, canBrowse])
+
+  // The mute toggle's corner, and the caption's extra padding on that side so a long caption never runs under it.
+  const muteShown = photos && showMuteToggle({ isVideo: hasVideo, reduceMotion })
+  const muteSide = muteTogglePlace(settings.clockPosition, settings.clockScalePercent)
+  const muteInset = Math.max(MUTE_EDGE, insets[muteSide] + MUTE_EDGE / 2)
+  const captionPad = muteShown ? { [muteSide === 'left' ? 'paddingLeft' : 'paddingRight']: muteInset + MIN_TAP_TARGET + 8 + MUTE_EDGE / 2 } : null
+
   const haloStyle = look.shadow &&
     !big && {
       textShadowColor: colors.black,
@@ -198,6 +271,10 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
           settings={settings}
           reduceMotion={reduceMotion}
           muted={muted}
+          browse={browse}
+          announceUntil={announceUntil}
+          motionReady={reduceMotionRead}
+          onBrowsable={setCanBrowse}
           onState={(has, text, video) => {
             setHasPhoto(has)
             setCaption(text)
@@ -205,13 +282,25 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
           }}
         />
       )}
-      <Pressable
+      {/*
+        The tap and swipe surface. It is a sibling of (and below) the mute toggle, so a touch on the toggle never reaches it.
+        A VoiceOver double tap closes it (onAccessibilityTap); the custom actions are VoiceOver's way to browse or close.
+      */}
+      <View
         style={StyleSheet.absoluteFill}
-        onPress={onDismiss}
-        onTouchEnd={onDismiss}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchCancel}
+        accessible
         accessibilityRole="button"
         accessibilityLabel={`Screensaver. ${time}, ${date}`}
         accessibilityHint="Double tap to dismiss"
+        accessibilityActions={actions}
+        onAccessibilityAction={onAccessibilityAction}
+        onAccessibilityTap={onDismiss}
+        // VoiceOver's two-finger Z: the standard way to close a modal.
+        onAccessibilityEscape={onDismiss}
         testID="screensaver-overlay"
       />
       {/*
@@ -271,21 +360,28 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
         </View>
       </Animated.View>
       {photos && settings.showCaption && caption ? (
-        <View style={styles.captionWrap} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={[styles.captionWrap, captionPad]} testID="screensaver-caption" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Text style={[styles.caption, styles.shadow]} numberOfLines={2}>
             {caption}
           </Text>
         </View>
       ) : null}
-      {photos && showMuteToggle({ isVideo: hasVideo, reduceMotion }) ? (
+      {muteShown ? (
         <Pressable
-          style={styles.muteButton}
+          style={[
+            styles.muteButton,
+            // A corner inside the safe area, away from a clock pinned to the bottom right.
+            { bottom: Math.max(MUTE_EDGE, insets.bottom + MUTE_EDGE / 2) },
+            muteSide === 'left' ? { left: muteInset } : { right: muteInset },
+          ]}
           onPress={() => setMuted((m) => !m)}
           // A sibling above the dismiss Pressable: a touch on it is the toggle's alone and never dismisses.
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={muteToggleLabel(muted)}
           accessibilityHint={MUTE_TOGGLE_HINT}
+          // Selected: the sound is on.
+          accessibilityState={{ selected: !muted }}
           testID="screensaver-mute-toggle"
         >
           <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={26} color={colors.white} />
@@ -295,26 +391,41 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   )
 }
 
+/** What a swipe does to the slideshow. */
+interface SlideshowBrowse {
+  next: () => void
+  previous: () => void
+}
+
 interface PhotoBackdropProps {
   settings: ScreensaverSettings
   reduceMotion: boolean
   /** Videos: sound off. */
   muted: boolean
+  /** Until when (ms since the epoch) a change of slide is announced to VoiceOver: set by its Next and Previous actions. */
+  announceUntil: { current: number }
+  /** Reduce Motion has been read, so motion may start (until then it could be on and not known). */
+  motionReady: boolean
+  /** The overlay reads the swipe actions from here. */
+  browse: { current: SlideshowBrowse | null }
+  /** There is more than one slide to browse (tells VoiceOver whether to offer Next and Previous). */
+  onBrowsable: (browsable: boolean) => void
   /** Whether a photo or video is showing, its caption, and whether it is a video. */
   onState: (hasPhoto: boolean, caption: string | null, isVideo: boolean) => void
 }
 
 /** The photo layers and the scrim. Renders nothing while no photo can play (the clock then shows alone on black). */
-function PhotoBackdrop({ settings, reduceMotion, muted, onState }: PhotoBackdropProps) {
+function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, motionReady, onBrowsable, onState }: PhotoBackdropProps) {
   const { colors } = useAppTheme()
   const { entries, arrange } = useScreensaverPlaylist(settings)
   // Read once, when the overlay appears: with shuffle off it resumes where it stopped last time.
   const [startId] = useState(() => slideshowResume.startId(settings.shuffle))
   // With Reduce Motion a video does not move: its first frame stays for the interval like a photo.
-  const { current, next, reportFailed, reportVideoEnded } = useSlideshow(
+  const intervalMs = effectiveIntervalMs(settings.intervalSeconds, reduceMotion)
+  const { current, next, reportFailed, reportVideoEnded, showNext, showPrevious } = useSlideshow(
     entries,
     arrange,
-    effectiveIntervalMs(settings.intervalSeconds, reduceMotion),
+    intervalMs,
     startId,
     !reduceMotion
   )
@@ -329,13 +440,32 @@ function PhotoBackdrop({ settings, reduceMotion, muted, onState }: PhotoBackdrop
     onState(has, caption, isVideo)
     // onState is recreated each render; only the values matter.
   }, [has, caption, isVideo])
+  // After a VoiceOver Next or Previous: say what is showing now (a video says "Video").
+  const currentKind = current?.kind ?? null
+  useEffect(() => {
+    if (currentId === null || currentKind === null || Date.now() >= announceUntil.current) return
+    announceUntil.current = 0
+    AccessibilityInfo.announceForAccessibility(slideAnnouncement(currentKind, settings.showCaption ? caption : null))
+  }, [currentId])
+  const browsable = current !== null && next !== null
+  useEffect(() => {
+    browse.current = browsable ? { next: showNext, previous: showPrevious } : null
+    onBrowsable(browsable)
+    return () => {
+      browse.current = null
+    }
+  }, [browsable, showNext, showPrevious])
   if (!current) return null
+  const fadeMs = transitionMs(settings.photoTransition, reduceMotion)
   return (
     <>
       <SlideshowLayers
         current={current}
         next={next}
-        fadeMs={crossfadeMs(reduceMotion)}
+        fadeMs={fadeMs}
+        // No motion until Reduce Motion has been read: it may be on, and a photo must not start moving and then freeze.
+        motion={motionReady ? effectivePhotoMotion(settings.photoMotion, reduceMotion) : 'none'}
+        motionMs={motionDurationMs(intervalMs, fadeMs)}
         onFailed={reportFailed}
         muted={muted}
         playVideos={!reduceMotion}
@@ -393,8 +523,6 @@ const makeStyles = (colors: Palette) =>
     // 44pt (MIN_TAP_TARGET) circle at the bottom right, on a dark scrim so the icon reads on any video.
     muteButton: {
       position: 'absolute',
-      right: 32,
-      bottom: 32,
       width: MIN_TAP_TARGET + 8,
       height: MIN_TAP_TARGET + 8,
       borderRadius: (MIN_TAP_TARGET + 8) / 2,

@@ -92,6 +92,16 @@ export interface Slideshow {
   reportVideoEnded: (id: string) => void
   /** Whether videos play at all. Off, a video slide is held for the interval like a photo. */
   setVideosPlay: (play: boolean) => void
+  /**
+   * A swipe: show the next slide now, and give it a full interval from now (the timer starts over).
+   * At the end of a pass it opens the next one, as the timer would. Nothing happens with no other slide.
+   */
+  showNext: () => void
+  /**
+   * A swipe the other way: the slide before this one in the pass, with a full interval from now.
+   * From the first slide it wraps to the last one of the pass. Nothing happens with no other slide.
+   */
+  showPrevious: () => void
 }
 
 /** Floor for the interval, so a bad value can never spin. */
@@ -131,6 +141,9 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
   let nextRef: NextRef | null = null
   // The next pass's order, kept so the end of a pass does not sort again on every refresh.
   let nextOrder: { pass: number; base: readonly PlaylistEntry[]; order: readonly PlaylistEntry[] } | null = null
+  // The step back across the last pass boundary (the order, pass number and place we left), so Previous at the start of a pass
+  // returns to the photo just shown instead of the last photo of a new order. Dropped when the playlist changes.
+  let backStep: { entries: readonly PlaylistEntry[]; pass: number; cursor: number } | null = null
   // The video slide on screen: has the interval passed, and has the video ended.
   let videoPlay = true
   let video: { id: string; minElapsed: boolean; ended: boolean } | null = null
@@ -242,6 +255,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
   function advance(): void {
     if (nextRef) {
       if (nextRef.order) {
+        backStep = { entries, pass, cursor }
         pass += 1
         entries = nextRef.order
         nextOrder = null
@@ -265,6 +279,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
     } else {
       cursor = reconcileStart(entries, prevId, arranged)
     }
+    backStep = null
     const ids = new Set(nextBase.map((e) => e.id))
     failed = new Set([...failed].filter((id) => ids.has(id)))
     base = nextBase
@@ -315,6 +330,42 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
       // Files may have changed while hidden.
       refresh()
       arm()
+    },
+    showNext() {
+      if (!started || !snapshot.current || !nextRef) return
+      clearTimer()
+      advance()
+    },
+    showPrevious() {
+      if (!started || !snapshot.current) return
+      const n = entries.length
+      // At the start of a pass that opened by itself or by a swipe: go back to where that pass was entered from.
+      const atStart = !entries.some((e, i) => i < cursor && !failed.has(e.id) && deps.resolveUri(e) !== null)
+      if (atStart && backStep) {
+        const back = backStep
+        backStep = null
+        clearTimer()
+        pass = back.pass
+        entries = back.entries
+        nextOrder = null
+        cursor = back.cursor
+        refresh()
+        arm()
+        return
+      }
+      for (let step = 1; step < n; step++) {
+        const index = (((cursor - step) % n) + n) % n
+        const e = entries[index]
+        if (failed.has(e.id)) continue
+        if (!deps.resolveUri(e)) continue
+        clearTimer()
+        // Landing on the photo that was shown before this pass opened (the new order starts with it): the step back would only show it again.
+        if (backStep && backStep.entries[backStep.cursor]?.id === e.id) backStep = null
+        cursor = index
+        refresh()
+        arm()
+        return
+      }
     },
     reportVideoEnded(id) {
       if (!video || video.id !== id || snapshot.current?.id !== id) return
