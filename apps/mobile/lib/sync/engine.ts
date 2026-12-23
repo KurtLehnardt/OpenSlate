@@ -806,14 +806,24 @@ export class SyncEngine {
     //    to, and every pending save of a series in the cloud that ends (the old master a
     //    split keeps ends before the cut). Sent ahead, the new master would be in the cloud
     //    in the next push, and its moves would no longer look like moves.
+    //  - While a series master that is not in the cloud is held back or waits, every pending
+    //    save of a series that ends waits too (#317): that master may be the new one of a split
+    //    that keeps the old series, whether or not the split moved an override (the push cannot
+    //    tell a split that moves nothing from an unrelated new series). Sent alone, the old
+    //    series' end would take the occurrences after the cut off other devices until the new
+    //    master goes. The old series need not be in the cloud: the new master of an earlier
+    //    split that deleted a series in the cloud, split again here, still ends at the cut.
     const masterLive = new Map<string, boolean>()
     await this.readLive(overrideSaves.map((o) => o.master), masterLive)
     /** New masters (not in the cloud, their save pending here) that a pending override in the cloud moves to: a split's. */
     const moved = new Set(overrideSaves.filter((o) => o.live && !masterLive.get(o.master) && pendingSaves.has(o.master)).map((o) => o.master))
+    const newMasterHeld = () => [...masterSaves].some(([name, s]) => !s.live && notSent.has(name))
     const waitsForMaster = (item: PushItem): boolean => {
-      if (!masterHeld || item.table !== 'events') return false
-      if (item.master) return pendingSaves.has(item.master) || !masterLive.get(item.master)
+      if (item.table !== 'events') return false
       const m = masterSaves.get(item.name)
+      if (!item.master && m?.ends && newMasterHeld()) return true
+      if (!masterHeld) return false
+      if (item.master) return pendingSaves.has(item.master) || !masterLive.get(item.master)
       return !!m && moved.size > 0 && (moved.has(item.name) || (m.live && m.ends))
     }
     let moves: readonly PushItem[] = []
@@ -1002,8 +1012,24 @@ export class SyncEngine {
     // Planned once; planned again from the log only after a failed batch was handled,
     // so a deletion's local cascade never pushes rows it removed (8.1 step 3).
     let items = await this.plan(ctx, high, ungrouped)
+    /** The zone was fetched again for the next batch (#324). */
+    let refetched = false
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
       const batch = this.nextBatch(items)
+      // A deletion this device derived from a deleted parent goes only after the zone is
+      // fetched again, right before its batch (8.4, #324): a series split elsewhere may have
+      // moved that override off its deleted master since the pull, and the pull applies the
+      // move and drops the deletion (8.2 steps 4.1 and 6). CloudKit deletions are
+      // unconditional, so this narrows the window; it cannot close it.
+      if (!refetched && (await this.holdsDerivedDeletion(batch))) {
+        refetched = true
+        const pulled = await this.pull(ctx)
+        if (pulled.kind !== 'ok') return { pushed, hadConflicts, ended: pulled }
+        high = await this.maxSeq()
+        items = await this.plan(ctx, high, ungrouped)
+        continue
+      }
+      refetched = false
       await this.guard(ctx)
       const sends = batch.flatMap((b) => (b.op.kind === 'save' ? [{ name: b.name, stamp: b.stamp }] : []))
       await this.noteInflight(ctx, sends)
@@ -1191,6 +1217,21 @@ export class SyncEngine {
       else while (end < items.length && items[end].group === g) end++
     }
     return items.slice(0, end)
+  }
+
+  /**
+   * Whether a batch holds a deletion this device derived from a deleted parent: of a
+   * record it holds only in quarantine, with no row here and no live sync_records entry,
+   * so no person here ever had it (8.2 step 4.1, 8.4, #291, #321).
+   */
+  private async holdsDerivedDeletion(batch: readonly PushItem[]): Promise<boolean> {
+    for (const item of batch) {
+      if (item.op.kind !== 'delete') continue
+      if (!(await this.db.get('SELECT 1 AS x FROM sync_quarantine WHERE record_name = ?', [item.name]))) continue
+      if ((await this.isLive(item.name)) || (await this.db.get(`SELECT 1 AS x FROM "${item.table}" WHERE id = ?`, [item.id]))) continue
+      return true
+    }
+    return false
   }
 
   /** Whether a server version of an override names another master than this device's row does (#288). */
