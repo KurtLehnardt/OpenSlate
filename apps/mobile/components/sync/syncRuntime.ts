@@ -79,6 +79,10 @@ const deviceFiles: SyncFileStore = {
     if (!isSafeSyncFileName(kind, name)) throw new Error('Invalid file name.')
     return new File(new Directory(Paths.document, FILE_FOLDER[kind]), name).uri
   },
+  prepare: async (kind) => {
+    const dir = new Directory(Paths.document, FILE_FOLDER[kind])
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true })
+  },
   size: async (kind, name) => {
     if (!isSafeSyncFileName(kind, name)) return null
     try {

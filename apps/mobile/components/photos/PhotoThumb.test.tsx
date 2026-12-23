@@ -10,7 +10,12 @@ import { act, createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../testing/mount'
 
-const state = vi.hoisted(() => ({ here: new Set<string>(), db: null as unknown, dbReads: 0 }))
+/**
+ * The sync_files entries the tiles read, through a fake Driver: this is a jsdom test, where node:sqlite cannot be
+ * bundled (Node 22, CI), so only the one query lib/picture-elsewhere.ts makes is answered.
+ */
+type Entry = { kind: string; name: string; state: string; system_fields: string | null }
+const state = vi.hoisted(() => ({ here: new Set<string>(), entries: [] as Entry[], dbReads: 0, queries: [] as string[] }))
 
 vi.mock('react-native', async () => (await import('../testing/rn-dom-mock')).reactNativeMock)
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
@@ -24,13 +29,17 @@ vi.mock('../../lib/recipe-image-files', () => ({ recipeImageUri: (n: string) => 
 vi.mock('../../lib/db/client', () => ({
   getDb: async () => {
     state.dbReads++
-    return state.db
+    return {
+      all: async (sql: string) => {
+        state.queries.push(sql)
+        if (!/FROM sync_files/.test(sql)) throw new Error(`unexpected query: ${sql}`)
+        return state.entries.map((e) => ({ ...e }))
+      },
+    }
   },
 }))
 vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }) }) }))
 
-const { openNodeDriver } = await import('../../lib/db/testing/node-driver')
-const { MIGRATIONS, runMigrations } = await import('../../lib/db/migrations')
 const { emit } = await import('../../lib/db/bus')
 const { householdSyncFlags } = await import('../sync/syncStore')
 const { resetSharedFilesForTests } = await import('../../hooks/useSharedFile')
@@ -43,25 +52,25 @@ const settle = async () => {
 }
 const label = (host: HTMLElement) => host.querySelector('[aria-label]')?.getAttribute('aria-label') ?? host.querySelector('img')?.getAttribute('alt')
 
-let db: ReturnType<typeof openNodeDriver>
-beforeEach(async () => {
-  db = openNodeDriver()
-  await runMigrations(db, MIGRATIONS)
-  state.db = db
+const put = (kind: string, name: string, entryState: string, systemFields: string | null) =>
+  void state.entries.push({ kind, name, state: entryState, system_fields: systemFields })
+
+beforeEach(() => {
   state.here = new Set()
+  state.entries = []
   state.dbReads = 0
+  state.queries = []
 })
 afterEach(() => {
   householdSyncFlags.reset()
   resetSharedFilesForTests()
   document.body.innerHTML = ''
-  db.close()
 })
 
 describe('photo tiles while household sharing is on (section 9)', () => {
   it('sharing off: a missing file is the quiet placeholder, and sync_files is never read', async () => {
     householdSyncFlags.set({ available: true, enabled: false })
-    await db.run(`INSERT INTO sync_files (kind, name, state, system_fields) VALUES ('photo', 'a.jpg', 'download', 'sf')`)
+    put('photo', 'a.jpg', 'download', 'sf')
     const m = mount(createElement(PhotoThumb, { fileName: 'a.jpg', size: 120 }))
     await settle()
     expect(label(m.host)).toBe('Photo not on this device')
@@ -76,7 +85,7 @@ describe('photo tiles while household sharing is on (section 9)', () => {
     ["no entry yet: 'Not shared yet'", null, 'Photo: Not shared yet', 'Not shared yet'],
   ] as const)('%s', async (_name, entry, spoken, shown) => {
     householdSyncFlags.set({ available: true, enabled: true })
-    if (entry) await db.run(`INSERT INTO sync_files (kind, name, state, system_fields) VALUES ('photo', 'a.jpg', ?, ?)`, [entry.state, entry.sf])
+    if (entry) put('photo', 'a.jpg', entry.state, entry.sf)
     const m = mount(createElement(PhotoThumb, { fileName: 'a.jpg', size: 120 }))
     await settle()
     expect(label(m.host)).toBe(spoken)
@@ -86,7 +95,7 @@ describe('photo tiles while household sharing is on (section 9)', () => {
 
   it('a video says so too, and a small tile keeps the label spoken only', async () => {
     householdSyncFlags.set({ available: true, enabled: true })
-    await db.run(`INSERT INTO sync_files (kind, name, state, system_fields) VALUES ('photo', 'v.mov', 'download', 'sf')`)
+    put('photo', 'v.mov', 'download', 'sf')
     const m = mount(createElement(PhotoThumb, { fileName: 'v.mov', size: 60, video: true }))
     await settle()
     expect(label(m.host)).toBe('Video: Downloading')
@@ -96,12 +105,12 @@ describe('photo tiles while household sharing is on (section 9)', () => {
 
   it('becomes the photo once its file has downloaded (the engine reports it on the media table)', async () => {
     householdSyncFlags.set({ available: true, enabled: true })
-    await db.run(`INSERT INTO sync_files (kind, name, state, system_fields) VALUES ('photo', 'a.jpg', 'download', 'sf')`)
+    put('photo', 'a.jpg', 'download', 'sf')
     const m = mount(createElement(PhotoThumb, { fileName: 'a.jpg', size: 120 }))
     await settle()
     expect(label(m.host)).toBe('Photo: Downloading')
     state.here.add('photo:a.jpg')
-    await db.run(`UPDATE sync_files SET state = 'done'`)
+    state.entries[0].state = 'done'
     await act(async () => emit('media'))
     await settle()
     expect(m.host.querySelector('img')?.getAttribute('src')).toBe('file:///photos/a.jpg')
@@ -112,7 +121,7 @@ describe('photo tiles while household sharing is on (section 9)', () => {
 describe('reward and recipe pictures while household sharing is on (section 9)', () => {
   it('a reward picture not here says where it is; without sharing it falls back as before', async () => {
     householdSyncFlags.set({ available: true, enabled: true })
-    await db.run(`INSERT INTO sync_files (kind, name, state, system_fields) VALUES ('reward', 'rw.jpg', 'too_large', 'sf')`)
+    put('reward', 'rw.jpg', 'too_large', 'sf')
     const m = mount(createElement(RewardImage, { value: 'file:rw.jpg', size: 80 }))
     await settle()
     expect(label(m.host)).toBe('Too large to share')
@@ -121,7 +130,7 @@ describe('reward and recipe pictures while household sharing is on (section 9)',
 
   it('a recipe picture downloading says so, and shows once it is here', async () => {
     householdSyncFlags.set({ available: true, enabled: true })
-    await db.run(`INSERT INTO sync_files (kind, name, state, system_fields) VALUES ('recipe', 'r1.jpg', 'download', 'sf')`)
+    put('recipe', 'r1.jpg', 'download', 'sf')
     const m = mount(createElement(RecipeImage, { value: 'file:r1.jpg', style: { width: 60, height: 60 }, label: 'Photo of Chili' }))
     await settle()
     expect(label(m.host)).toBe('Downloading')

@@ -78,8 +78,17 @@ export const FILE_FOLDER: Readonly<Record<FileKind, string>> = { photo: MEDIA_DI
 /** Uploads and downloads per cycle at most, so a large library never makes one cycle long; the rest goes next cycle. */
 export const FILES_PER_CYCLE = 12
 
-/** A transfer refused this many times waits until the app is updated or its file changes state. */
+/** The file step of one cycle stops starting transfers after this long, so row sync never waits minutes (#345 M5). */
+export const FILE_STEP_BUDGET_MS = 60_000
+
+/** Bytes one cycle uploads at most (after its first file), for the same reason. */
+export const FILE_UPLOAD_BUDGET_BYTES = 150 * 1024 * 1024
+
+/** A transfer refused this many times waits until the app is updated (the quarantine recheck resets it) or its file changes state. */
 export const MAX_FILE_ATTEMPTS = 5
+
+/** Answers that say "not now", not "not this file": a later cycle tries again, and they are not counted as attempts. */
+export const TRANSIENT_FILE_CODES: ReadonlySet<string> = new Set(['serverRejectedRequest', 'batchRequestFailed', 'assetFileModified', 'diskFull'])
 
 /** What a tile shows for a file that is not on this device while sharing is on (lib/picture-elsewhere.ts reads it for the tiles). */
 export { FILE_STATE_LABELS, type FileShareState }
@@ -90,6 +99,11 @@ export interface SyncFileStore {
   size(kind: FileKind, name: string): Promise<number | null>
   /** The file's absolute path (or file:// URL) inside the app's documents folder: <documents>/<FILE_FOLDER[kind]>/<name>. */
   path(kind: FileKind, name: string): string
+  /**
+   * Makes the folder of `kind` when it is missing, right before a download (the native module never creates one,
+   * so a download that ends after Erase all data writes nothing).
+   */
+  prepare?(kind: FileKind): Promise<void>
 }
 
 /** Whether `name` is a safe bare name for a file of `kind` (8.6): photos by isSafeMediaFileName, pictures by the picture check. */
@@ -267,13 +281,14 @@ export class FileSync {
    */
   async run(zone: ZoneRef, epoch: string, guard: () => Promise<void>, opts: { uploads: boolean }): Promise<FileStepResult> {
     const touched = new Set<string>()
+    const startedAt = this.o.now().getTime()
     await this.queue(epoch)
     let stop: FileStepResult['stop']
     if (opts.uploads) {
       await this.deleteUnnamed(zone, epoch, guard)
-      if (await includesFiles(this.o.db)) stop = await this.uploads(zone, epoch, guard)
+      if (await includesFiles(this.o.db)) stop = await this.uploads(zone, epoch, guard, startedAt)
     }
-    await this.downloads(zone, epoch, guard, touched)
+    await this.downloads(zone, epoch, guard, touched, startedAt)
     for (const table of touched) this.o.emit(table)
     return stop ? { stop } : {}
   }
@@ -331,8 +346,7 @@ export class FileSync {
       const deleted = new Set(res.deleted)
       const gone = batch.filter((e) => deleted.has(fileRecordName(e.kind, e.name)))
       if (gone.length > 0) await this.tx(epoch, async (t) => this.drop(t, gone))
-      // A refused deletion is tried again next cycle; it never blocks the rest of the queue.
-      if (!res.ok) break
+      // A refused deletion is tried again next cycle; it never stops the batches after it.
     }
   }
 
@@ -340,15 +354,18 @@ export class FileSync {
     for (const e of entries) await t.run('DELETE FROM sync_files WHERE kind = ? AND name = ?', [e.kind, e.name])
   }
 
-  private async uploads(zone: ZoneRef, epoch: string, guard: () => Promise<void>): Promise<FileStepResult['stop']> {
+  private async uploads(zone: ZoneRef, epoch: string, guard: () => Promise<void>, startedAt: number): Promise<FileStepResult['stop']> {
+    // Fewest failed attempts first, so a file that keeps failing never holds back the others.
     const due = await this.o.db.all<Entry>(
       `SELECT kind, name, state, system_fields, attempts FROM sync_files
         WHERE ((state = 'upload') OR (state = 'too_large' AND system_fields IS NULL)) AND attempts < ?
-        ORDER BY kind, name LIMIT ?`,
+        ORDER BY attempts, kind, name LIMIT ?`,
       [MAX_FILE_ATTEMPTS, this.perCycle]
     )
     const deviceId = await this.o.deviceId()
-    for (const e of due) {
+    let sent = 0
+    for (const [i, e] of due.entries()) {
+      if (i > 0 && (sent >= FILE_UPLOAD_BUDGET_BYTES || this.o.now().getTime() - startedAt >= FILE_STEP_BUDGET_MS)) break
       const size = await this.o.store.size(e.kind, e.name)
       if (size === null) {
         // Gone from this device meanwhile (or never here): wait for it from another device.
@@ -358,6 +375,7 @@ export class FileSync {
         continue
       }
       const tooLarge = size > MAX_SYNC_FILE_BYTES
+      if (!tooLarge) sent += size
       const fields: FileFields = { kind: e.kind, name: e.name, bytes: size, stamp: makeStamp(this.o.now().toISOString(), deviceId) }
       await guard()
       let res: SaveFileResult
@@ -389,25 +407,49 @@ export class FileSync {
           // The record this device saved was deleted meanwhile: save it again as a new one.
           await t.run('UPDATE sync_files SET system_fields = NULL, attempts = attempts + 1, last_error = ? WHERE kind = ? AND name = ?', [res.code, e.kind, e.name])
         } else {
-          await t.run('UPDATE sync_files SET attempts = attempts + 1, last_error = ? WHERE kind = ? AND name = ?', [res.code, e.kind, e.name])
+          await this.noteFailure(t, e, res.code)
         }
       })
     }
     return undefined
   }
 
-  private async downloads(zone: ZoneRef, epoch: string, guard: () => Promise<void>, touched: Set<string>): Promise<void> {
-    const due = await this.o.db.all<Entry>(
-      `SELECT kind, name, state, system_fields, attempts FROM sync_files
-        WHERE state = 'download' AND system_fields IS NOT NULL AND attempts < ?
-        ORDER BY kind, name LIMIT ?`,
-      [MAX_FILE_ATTEMPTS, this.perCycle]
+  /** A transfer this file refused: counted, unless the answer only says "not now". */
+  private async noteFailure(t: Driver, e: Entry, code: string): Promise<void> {
+    const counts = TRANSIENT_FILE_CODES.has(code) ? 0 : 1
+    await t.run('UPDATE sync_files SET attempts = attempts + ?, last_error = ? WHERE kind = ? AND name = ?', [counts, code, e.kind, e.name])
+  }
+
+  private async downloads(zone: ZoneRef, epoch: string, guard: () => Promise<void>, touched: Set<string>, startedAt: number): Promise<void> {
+    // Only files a synced row here names: never one that only a record waiting in quarantine names (a damaged or
+    // colliding record), nor one no row names. Fewest failed attempts first.
+    const named = await namedFiles(this.o.db, true)
+    const due = (
+      await this.o.db.all<Entry>(
+        `SELECT kind, name, state, system_fields, attempts FROM sync_files
+          WHERE state = 'download' AND system_fields IS NOT NULL AND attempts < ?
+          ORDER BY attempts, kind, name`,
+        [MAX_FILE_ATTEMPTS]
+      )
     )
-    for (const e of due) {
-      // Checked again here: only a safe name, written into its own folder (the module checks the path too).
-      if (!isSafeSyncFileName(e.kind, e.name)) continue
+      .filter((e) => isSafeSyncFileName(e.kind, e.name) && named.has(keyOf(e)))
+      .slice(0, this.perCycle)
+    for (const [i, e] of due.entries()) {
+      if (i > 0 && this.o.now().getTime() - startedAt >= FILE_STEP_BUDGET_MS) break
+      // A file of that name here is never overwritten: it is here already (#345 M1).
+      const here = await this.o.store.size(e.kind, e.name)
+      if (here !== null) {
+        await this.tx(epoch, async (t) => {
+          await t.run(`UPDATE sync_files SET state = 'done', attempts = 0, last_error = NULL WHERE kind = ? AND name = ?`, [e.kind, e.name])
+        })
+        touched.add(FILE_TABLE[e.kind])
+        continue
+      }
+      await this.o.store.prepare?.(e.kind)
       await guard()
       const res = await this.o.transport.downloadFile(zone, fileRecordName(e.kind, e.name), this.o.store.path(e.kind, e.name))
+      // The device is out of space: no more downloads this cycle (the file is not to blame, nothing is counted).
+      const full = !res.ok && res.code === 'diskFull'
       await this.tx(epoch, async (t) => {
         if (res.ok) {
           await t.run(`UPDATE sync_files SET state = 'done', attempts = 0, last_error = NULL WHERE kind = ? AND name = ?`, [e.kind, e.name])
@@ -420,26 +462,62 @@ export class FileSync {
           await t.run(`UPDATE sync_files SET state = 'too_large', attempts = 0, last_error = ? WHERE kind = ? AND name = ?`, [res.code, e.kind, e.name])
           touched.add(FILE_TABLE[e.kind])
         } else {
-          await t.run(`UPDATE sync_files SET attempts = attempts + 1, last_error = ? WHERE kind = ? AND name = ?`, [res.code, e.kind, e.name])
+          await this.noteFailure(t, e, res.code)
         }
       })
+      if (full) break
     }
   }
 }
 
+/** The tables that joined the synced set in phase 5. */
+const MEDIA_TABLES = ['albums', 'media'] as const
+
 /**
- * The one-time upload of albums and media rows (section 9): on a device that
- * already synced before phase 5, the rows of albums and media that never reached
- * iCloud (no sync_records entry) and have no pending change get a log entry, so the
- * push sends them like any row, in foreign-key order. Rows made before phase 5 still
- * have their entries waiting, so this finds only rows whose entries went missing; a
- * row in iCloud or pulled from it is never sent again by it.
+ * Albums and media join this device's sync here (the first upload, a Replace, a
+ * join): they cover these tables, so nothing logged before is to be dropped.
+ */
+export async function markMediaBaseline(t: Driver): Promise<void> {
+  const high = (await t.get<{ s: number }>('SELECT coalesce(max(seq), 0) AS s FROM change_log'))!.s
+  await kvWrite(t, KV_KEYS.syncMediaBaseline, String(high))
+}
+
+/**
+ * The start of the one-time upload of albums and media (section 9) on a device that
+ * synced before phase 5, like the first upload (8.1 step 6): at its first cycle on a
+ * shape 3 build, before the pull, every albums and media entry logged up to the log's
+ * end is dropped. They were logged while these tables were outside the synced set and
+ * describe no version in iCloud: replayed, a deletion of a row this device had only as
+ * a copy (a restore of another device's backup) would delete that device's photo
+ * everywhere, with no question asked, and an old edit would overwrite its album. So no
+ * photo in iCloud is ever deleted or changed because of an entry from before phase 5.
+ * The pull that follows brings what iCloud has, and logUnsentMediaRows then sends the
+ * rows iCloud does not have. Returns whether it ran.
+ */
+export async function startMediaBaseline(t: Driver): Promise<boolean> {
+  if ((await kvRead(t, KV_KEYS.syncMediaBaseline)) !== null) return false
+  const high = (await t.get<{ s: number }>('SELECT coalesce(max(seq), 0) AS s FROM change_log'))!.s
+  await t.run(`DELETE FROM change_log WHERE seq <= ? AND table_name IN (${MEDIA_TABLES.map(() => '?').join(', ')})`, [high, ...MEDIA_TABLES])
+  await kvWrite(t, KV_KEYS.syncMediaBaseline, String(high))
+  return true
+}
+
+/**
+ * The one-time upload of albums and media rows (section 9), after the cycle's pull:
+ * a row of albums or media that is not in iCloud (no sync_records entry, nor a version
+ * of it waiting in quarantine here) and has no pending change gets a log entry, so the
+ * push sends it like any row, in foreign-key order. A row in iCloud, or pulled from
+ * it, is never sent by it; a row that another device's copy already put in iCloud is
+ * pulled first, so that copy stands. Rows whose entries the baseline dropped, and rows
+ * whose entries went missing otherwise, reach iCloud this way, once.
  */
 export async function logUnsentMediaRows(t: Driver): Promise<number> {
   let logged = 0
-  for (const table of ['albums', 'media'] as const) {
+  for (const table of MEDIA_TABLES) {
     const unsent = await t.all<{ id: string }>(
-      `SELECT x.id FROM ${table} x WHERE NOT EXISTS (SELECT 1 FROM sync_records s WHERE s.table_name = '${table}' AND s.row_id = x.id)`
+      `SELECT x.id FROM ${table} x
+        WHERE NOT EXISTS (SELECT 1 FROM sync_records s WHERE s.table_name = '${table}' AND s.row_id = x.id)
+          AND NOT EXISTS (SELECT 1 FROM sync_quarantine q WHERE q.table_name = '${table}' AND q.row_id = x.id)`
     )
     if (unsent.length === 0) continue
     const pending = new Set((await t.all<{ row_id: string }>(`SELECT DISTINCT row_id FROM change_log WHERE table_name = ?`, [table])).map((r) => r.row_id))

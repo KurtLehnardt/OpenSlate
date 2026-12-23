@@ -79,8 +79,14 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
   it('asks before Use the household in iCloud, with the changes that will be lost (11.2)', () => {
     const same = { pending: 0, sameHousehold: true, albums: 2, photos: 40 }
     expect(joinQuestion(same).message).not.toMatch(/will be lost/)
-    // Phase 5: albums and photos are in the household, so they come back from iCloud; the files here are kept.
-    expect(joinQuestion(same).message).toContain('It is the same household, so the albums and photos in iCloud come back with it, and the photo files already on this device are kept.')
+    // Phase 5: albums and photos are in the household, so they come back from iCloud.
+    expect(joinQuestion(same).message).toContain('It is the same household, so its albums and photos in iCloud come back with it.')
+    // Albums and photos not in iCloud yet are removed by the join, even of the same household (#345 M3).
+    const unsent = joinQuestion({ ...same, unsentAlbums: 1, unsentPhotos: 3 })
+    expect(unsent.message).toContain("this device's 1 photo album and 3 photos and videos that are not in iCloud yet are removed.")
+    expect(unsent.message).toContain('back up first with Include photos turned on')
+    expect(unsent.backUp).toBe('Back up first, with photos')
+    expect(joinQuestion({ ...same, unsentPhotos: 1 }).message).toContain("this device's 1 photo or video that is not in iCloud yet is removed.")
     expect(joinQuestion({ ...same, pending: 1 }).message).toContain('1 change on this device has not reached iCloud and will be lost. Back up first to keep a copy.')
     expect(joinQuestion({ ...same, pending: 5 }).message).toContain('The PIN stays.')
   })

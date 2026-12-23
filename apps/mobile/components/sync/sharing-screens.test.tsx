@@ -271,7 +271,7 @@ describe('Settings, Household sharing', () => {
     expect(rt.calls).toEqual(['turnOn', 'preview:h1'])
     expect(state.alerts[0].title).toBe('Use the household in iCloud?')
     expect(state.alerts[0].message).toContain('3 changes on this device have not reached iCloud and will be lost')
-    expect(state.alerts[0].message).toContain('the albums and photos in iCloud come back with it')
+    expect(state.alerts[0].message).toContain('its albums and photos in iCloud come back with it')
     expect(state.alerts[0].buttons.map((b) => b.text)).toEqual(['Cancel', 'Back up first', 'Use the household in iCloud'])
 
     state.answers = ['Use the household in iCloud']

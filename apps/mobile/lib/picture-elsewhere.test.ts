@@ -44,3 +44,12 @@ describe('photos and pictures not here yet (sync spec 9, phase 5)', () => {
     expect(photoDeleteQuestion({ count: 2, sharingOn: false, notHere: 2, isPad: false }).message).toContain('removed from this device')
   })
 })
+
+describe('the photo notes by build (#345 L1)', () => {
+  it('a build without household sync keeps its old wording; one with it names the household\'s iCloud, the owner\'s', async () => {
+    const { PHOTOS_STAY_NOTE, photosStayNote } = await import('./photo-albums')
+    expect(photosStayNote(false)).toBe(PHOTOS_STAY_NOTE)
+    expect(PHOTOS_STAY_NOTE).toBe('Photos and videos stay on this device. They are never uploaded.')
+    expect(photosStayNote(true)).toContain("the household's iCloud (its owner's iCloud account)")
+  })
+})

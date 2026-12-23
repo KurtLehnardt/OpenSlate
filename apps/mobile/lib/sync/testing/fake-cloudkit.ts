@@ -720,7 +720,8 @@ export class FakeCloudKit {
     else if (!cur || cur.type !== RECORD_TYPES.file) out = { ok: false, code: 'unknownItem' }
     else if (!cur.asset) out = { ok: false, code: 'assetNotAvailable' }
     else {
-      disk.write(destPath, cur.asset.content, cur.asset.bytes)
+      // As the native module: a file already there is never replaced.
+      if (!disk.read(destPath)) disk.write(destPath, cur.asset.content, cur.asset.bytes)
       out = { ok: true }
     }
     await this.leave(call)

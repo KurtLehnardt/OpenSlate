@@ -235,6 +235,9 @@ export const FILE_ITEM_CODES: ReadonlySet<string> = new Set([
   'constraintViolation',
   'serverRejectedRequest',
   'batchRequestFailed',
+  // The device's own file system (HouseholdSyncFiles.swift): out of space, or a file it could not write.
+  'diskFull',
+  'fileSystemError',
 ])
 
 /**

@@ -12,6 +12,12 @@ import Foundation
 /// before CloudKit is called, so the module never writes outside those folders. A
 /// zone fetch never asks for the asset (HouseholdSyncCoding.fetchedKeys): each file is
 /// downloaded with a request of its own, so a large library never blocks row sync.
+///
+/// A download never overwrites a file that is there (it is the same file, or one this
+/// device must keep), never creates a folder (JavaScript makes it right before, so a
+/// download that ends after Erase all data writes nothing), and needs room for the file
+/// and a margin first. Errors of the device's own file system are this file's answer
+/// (`diskFull`, `fileSystemError`), never a failure of the whole sync.
 extension HouseholdSyncCloud {
   static let fileRecordType = "File"
 
@@ -22,6 +28,32 @@ extension HouseholdSyncCloud {
   /// longer CloudKit timeouts than a record call.
   static let fileRequestTimeout: TimeInterval = 120
   static let fileResourceTimeout: TimeInterval = 1_800
+
+  /// Free space a download leaves at least, besides the file itself.
+  static let freeSpaceMargin: Int64 = 200 * 1024 * 1024
+
+  /// The space this volume has for files the person wants to keep, or nil when iOS does not say.
+  static func availableSpace() -> Int64? {
+    let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    guard let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]) else { return nil }
+    return values.volumeAvailableCapacityForImportantUsage
+  }
+
+  /// diskFull when the volume would have less than the margin left after `bytes` more.
+  static func requireSpace(_ bytes: Int64) throws {
+    if let free = availableSpace(), free < bytes + freeSpaceMargin {
+      throw HouseholdSyncFailure("diskFull", "This device does not have enough free space for the file.")
+    }
+  }
+
+  /// A local file-system error as this file's answer: diskFull when the volume is full, fileSystemError otherwise.
+  static func localFailure(_ error: Error) -> HouseholdSyncFailure {
+    let ns = error as NSError
+    let full = (ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError)
+      || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC))
+      || ((ns.userInfo[NSUnderlyingErrorKey] as? NSError).map { $0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOSPC) } ?? false)
+    return HouseholdSyncFailure(full ? "diskFull" : "fileSystemError", "The file could not be written on this device.")
+  }
 
   /// Runs `body` on `db` with the file transfer timeouts.
   func timedFile<R>(_ db: CKDatabase, _ body: @Sendable (CKDatabase) async throws -> R) async throws -> R {
@@ -45,9 +77,10 @@ extension HouseholdSyncCloud {
   }
 
   /// The file URL for `path` (a plain path or a file:// URL) when it names a safe file
-  /// directly inside one of the synced folders of the app's documents directory;
-  /// invalidArguments otherwise. With `create`, the folder is created when missing.
-  static func documentsFile(_ path: String, create: Bool) throws -> URL {
+  /// directly inside one of the synced folders of the app's documents directory, with
+  /// symbolic links resolved (a folder that links elsewhere is refused); invalidArguments
+  /// otherwise. The folder is never created here.
+  static func documentsFile(_ path: String) throws -> URL {
     let refuse = HouseholdSyncFailure("invalidArguments", "Files are read and written only in the app's photo and picture folders.")
     guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { throw refuse }
     let url: URL
@@ -62,11 +95,9 @@ extension HouseholdSyncCloud {
     let folder = url.deletingLastPathComponent()
     guard isSafeFileName(name), fileFolders.contains(folder.lastPathComponent) else { throw refuse }
     let root = documents.standardizedFileURL.resolvingSymlinksInPath().path
-    guard folder.deletingLastPathComponent().resolvingSymlinksInPath().path == root else { throw refuse }
-    if create && !FileManager.default.fileExists(atPath: folder.path) {
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-    }
-    return folder.resolvingSymlinksInPath().appendingPathComponent(name, isDirectory: false)
+    let resolved = folder.resolvingSymlinksInPath()
+    guard resolved.deletingLastPathComponent().path == root, fileFolders.contains(resolved.lastPathComponent) else { throw refuse }
+    return resolved.appendingPathComponent(name, isDirectory: false)
   }
 
   /// Saves a File record with ifServerRecordUnchanged: its plain fields and, unless
@@ -80,7 +111,7 @@ extension HouseholdSyncCloud {
       throw HouseholdSyncFailure("invalidArguments", "A File record is named file:<kind>:<name>.")
     }
     if let assetPath {
-      let url = try Self.documentsFile(assetPath, create: false)
+      let url = try Self.documentsFile(assetPath)
       guard FileManager.default.fileExists(atPath: url.path) else {
         throw HouseholdSyncFailure("assetFileNotFound", "The file to share is not on this device.")
       }
@@ -117,16 +148,21 @@ extension HouseholdSyncCloud {
     }
   }
 
-  /// Fetches File record `name` with its asset only and writes the asset to `destPath`
-  /// (replacing a file of that name); answers the bytes written. unknownItem when the
-  /// record is gone, assetNotAvailable when it has no asset.
+  /// Fetches File record `name` with its asset only and writes the asset to `destPath`;
+  /// answers the bytes there. A file already at `destPath` is kept as it is (never
+  /// replaced). unknownItem when the record is gone, assetNotAvailable when it has no
+  /// asset, diskFull without room for it, fileSystemError when it cannot be written
+  /// (its folder is missing: Erase all data ran meanwhile).
   func downloadFile(_ scope: String, _ zone: [String: Any], _ name: String, _ destPath: String) async throws -> [String: Any] {
     let db = try database(scope)
     let zoneID = try HouseholdSyncCoding.zoneID(zone)
     guard name.hasPrefix("file:") else {
       throw HouseholdSyncFailure("invalidArguments", "A File record is named file:<kind>:<name>.")
     }
-    let destination = try Self.documentsFile(destPath, create: true)
+    let destination = try Self.documentsFile(destPath)
+    let manager = FileManager.default
+    if manager.fileExists(atPath: destination.path) { return Self.sizeAnswer(destination) }
+    try Self.requireSpace(0)
     let id = CKRecord.ID(recordName: name, zoneID: zoneID)
     let fetched = try await timedFile(db) { db in try await db.records(for: [id], desiredKeys: ["asset"]) }
     guard let outcome = fetched[id] else {
@@ -136,21 +172,25 @@ extension HouseholdSyncCloud {
     guard record.recordType == Self.fileRecordType, let asset = record["asset"] as? CKAsset, let source = asset.fileURL else {
       throw HouseholdSyncFailure("assetNotAvailable", "The file is not in iCloud.")
     }
-    let manager = FileManager.default
+    let incoming = (try? manager.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.int64Value ?? 0
+    try Self.requireSpace(incoming)
     let folder = destination.deletingLastPathComponent()
     let partial = folder.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: false)
-    try manager.copyItem(at: source, to: partial)
     do {
-      if manager.fileExists(atPath: destination.path) {
-        _ = try manager.replaceItemAt(destination, withItemAt: partial)
-      } else {
-        try manager.moveItem(at: partial, to: destination)
-      }
+      try manager.copyItem(at: source, to: partial)
+      // moveItem never replaces: a file that appeared meanwhile is kept, and counts as here.
+      try manager.moveItem(at: partial, to: destination)
     } catch {
       try? manager.removeItem(at: partial)
-      throw error
+      if manager.fileExists(atPath: destination.path) { return Self.sizeAnswer(destination) }
+      throw Self.localFailure(error)
     }
-    let size = (try? manager.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
+    return Self.sizeAnswer(destination)
+  }
+
+  /// `{ bytes }` of the file at `url`.
+  private static func sizeAnswer(_ url: URL) -> [String: Any] {
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
     return ["bytes": NSNumber(value: size)]
   }
 }

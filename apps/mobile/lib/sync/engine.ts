@@ -43,7 +43,7 @@ import {
   upgradeRow,
   type SyncCodec,
 } from './codec'
-import { FileSync, logUnsentMediaRows, noteFileRecords, type SyncFileStore } from './files'
+import { FileSync, logUnsentMediaRows, markMediaBaseline, noteFileRecords, startMediaBaseline, type SyncFileStore } from './files'
 import { CASCADE_CHILDREN, NATURAL_KEYS, NATURAL_KEY_TABLES } from './merge'
 import { addMs, EPOCH_ISO, isStamp, makeStamp, maxIso, nextStamp, stampTime } from './stamps'
 import {
@@ -376,6 +376,12 @@ export class SyncEngine {
     if (!zone) return { kind: 'off' }
     const ctx: Ctx = { epoch, zone }
     try {
+      // A device that synced before phase 5: the albums and media entries logged then are dropped before the first
+      // pull, so none of them can delete or overwrite another device's photo (section 9).
+      await this.db.tx(async (t) => {
+        await assertEpoch(t, ctx.epoch)
+        await startMediaBaseline(t)
+      })
       const first = await this.pull(ctx)
       if (first.kind !== 'ok') return first
       // The one-time upload of albums and media (section 9): rows of theirs that never reached iCloud are logged for the push.
@@ -399,8 +405,17 @@ export class SyncEngine {
         if (second.kind !== 'ok') return second
         applied += second.applied
       }
-      // The files (section 9): downloads always; deletions and uploads only when the push went through.
-      const files = this.files ? await this.files.run(ctx.zone, ctx.epoch, () => this.guard(ctx), { uploads: !push.stop }) : {}
+      // The files (section 9): downloads always; deletions and uploads only when the push went through. A file
+      // step that fails (no network, a file this device cannot write) does not fail the cycle: the rows went, and the
+      // next cycle tries the files again (#345 M2).
+      let files: { stop?: { code: string; retryAfterSeconds?: number } } = {}
+      if (this.files) {
+        try {
+          files = await this.files.run(ctx.zone, ctx.epoch, () => this.guard(ctx), { uploads: !push.stop })
+        } catch (err) {
+          if (!(err instanceof SyncTransportError)) throw err
+        }
+      }
       if (!push.stop && files.stop) push.stop = { ...files.stop, paused: 'quota' }
       if (push.stop) {
         // iCloud storage full: pushes pause, pulls continue (8.9).
@@ -617,6 +632,8 @@ export class SyncEngine {
           return r
         }
         if (files) await noteFileRecords(t, files.records, files.deletions)
+        // A new build (or iOS) tries again the files it gave up on, as it rechecks the quarantine (8.6).
+        if (recheck) await t.run('UPDATE sync_files SET attempts = 0 WHERE attempts > 0')
         if (tokens) await kvWriteJson(t, KV_KEYS.syncTokens, tokens)
         if (recheck) await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
         await writeStatus(t, { paused: null, ...(await this.counts(t)) })
@@ -1001,7 +1018,7 @@ export class SyncEngine {
         await writeStatus(t, { ...(await this.counts(t)), savesWaiting, deletionsWaiting })
       })
     }
-    return groupAlbumCovers(out)
+    return groupAlbumCovers(out, ungrouped)
   }
 
   /** Acknowledge deletions: their log entries up to `high` go, each keeps a tombstone. */
@@ -1411,8 +1428,11 @@ export class SyncEngine {
       await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
       await t.run('DELETE FROM sync_records')
       await t.run('DELETE FROM sync_quarantine')
+      await t.run('DELETE FROM sync_files')
       await kvWrite(t, KV_KEYS.syncEnabled, '1')
       await kvWrite(t, KV_KEYS.syncEpoch, newEpoch())
+      // The upload sends every albums and media row too (phase 5).
+      await markMediaBaseline(t)
       await kvWriteJson(t, KV_KEYS.syncZone, { scope: this.transport.scope, zoneName: zone.zoneName, ownerName: zone.ownerName } satisfies StoredZone)
       const marker: UploadMarker = { mode, high: await this.maxSeq(t), table: null, afterId: null }
       await kvWriteJson(t, KV_KEYS.syncUpload, marker)
@@ -2243,6 +2263,8 @@ export class SyncEngine {
             forceQuarantine,
           })
           await noteFileRecords(t, fetched.files, [])
+          // The join replaced albums and media with iCloud's (phase 5).
+          await markMediaBaseline(t)
           await kvWrite(t, KV_KEYS.onboardingComplete, '1')
           await kvWrite(t, KV_KEYS.pantryKeyVersion, String(INGREDIENT_KEY_VERSION.storage))
           await kvWrite(t, KV_KEYS.syncEnabled, '1')
@@ -2347,7 +2369,6 @@ export function stronglyConnected(nodes: readonly string[], next: (node: string)
   return out
 }
 
-/** Whether a recurrence rule ends (UNTIL or COUNT), as the old master a series split keeps always does (splitRule in lib/recurrence.ts). */
 /**
  * An album and its cover photo reference each other (albums.cover_media_id and
  * media.album_id, both ON DELETE SET NULL): when both have a pending save, the two go
@@ -2356,9 +2377,14 @@ export function stronglyConnected(nodes: readonly string[], next: (node: string)
  * between would take the cover for deleted and clear it). The pairs go after every
  * other album save and before the other photo saves, so a cover's own album, when it
  * is another one, is saved first; a pair whose cover belongs to a later pair's album
- * is left as it is. Items already in a group are left as they are.
+ * is left as it is. Items already in a group are left as they are, and so is a pair
+ * whose group CloudKit refused as one request in this push (`ungrouped`, as for the
+ * other groups).
  */
-export function groupAlbumCovers<T extends { name: string; table: string; id: string; op: BatchOp; group?: string }>(items: readonly T[]): T[] {
+export function groupAlbumCovers<T extends { name: string; table: string; id: string; op: BatchOp; group?: string }>(
+  items: readonly T[],
+  ungrouped: ReadonlySet<string> = new Set()
+): T[] {
   const at = new Map(items.map((item, i) => [item.name, i]))
   const rowOf = (item: T): Record<string, unknown> | null => {
     if (item.op.kind !== 'save') return null
@@ -2372,7 +2398,7 @@ export function groupAlbumCovers<T extends { name: string; table: string; id: st
   let pairs: { album: T; cover: T; ownAlbum: string | null }[] = []
   const taken = new Set<string>()
   for (const item of items) {
-    if (item.table !== 'albums' || item.op.kind !== 'save' || item.group !== undefined) continue
+    if (item.table !== 'albums' || item.op.kind !== 'save' || item.group !== undefined || ungrouped.has(`cover:${item.id}`)) continue
     const cover = rowOf(item)?.cover_media_id
     if (typeof cover !== 'string') continue
     const coverName = recordName('media', cover)
@@ -2403,6 +2429,7 @@ export function groupAlbumCovers<T extends { name: string; table: string; id: st
   return [...rest.slice(0, insertAt), ...grouped, ...rest.slice(insertAt)]
 }
 
+/** Whether a recurrence rule ends (UNTIL or COUNT), as the old master a series split keeps always does (splitRule in lib/recurrence.ts). */
 function seriesEnds(rule: string): boolean {
   return /(^|[;:])\s*(UNTIL|COUNT)=/i.test(rule)
 }

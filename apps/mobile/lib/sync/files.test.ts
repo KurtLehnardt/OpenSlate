@@ -60,9 +60,10 @@ describe('a photo added on one device appears on the other after its file downlo
     expect(ck.record(zone, `file:photo:${name}`)?.fields).toMatchObject({ kind: 'photo', name, bytes: `content of ${name} from phone`.length })
     expect(await phone.fileQueue()).toEqual([{ kind: 'photo', name, state: 'done', known: 1 }])
 
-    // The iPad sees the record in the feed; the download fails once (no answer): "Downloading" meanwhile.
+    // The iPad sees the record in the feed; the download fails once (no answer): "Downloading" meanwhile. The rows
+    // went, so the cycle itself is fine (#345 M2).
     ck.inject({ method: 'downloadFile', code: 'responseLost', user: 'owner' })
-    expect(await ipad.sync()).toMatchObject({ kind: 'error', code: 'responseLost' })
+    expect((await ipad.sync()).kind).toBe('ok')
     expect(await fileShareState(ipad.db, 'photo', name)).toBe('downloading')
     expect(FILE_STATE_LABELS.downloading).toBe('Downloading')
     expect(ipad.hasFile('photo', name)).toBe(false)
@@ -319,6 +320,243 @@ describe('iCloud storage full (8.9)', () => {
   })
 })
 
+/** A device that synced under a phase 4 build: albums and media were never part of its sync (no baseline yet). */
+const asPhase4 = async (...devices: SimDevice[]) => {
+  for (const d of devices) await d.db.run(`DELETE FROM kv WHERE key = 'sync.mediaBaseline'`)
+}
+
+/** Copy a row from one device into another as a restore of its backup would (same id, same columns), logging an I there. */
+async function copyRow(from: SimDevice, to: SimDevice, table: string, id: string, patch: Record<string, unknown> = {}): Promise<void> {
+  const row = { ...(await from.get(table, id))!, ...patch }
+  const cols = Object.keys(row)
+  await to.db.run(`INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => row[c] as string | number | null))
+}
+
+describe('entries logged before phase 5 are never replayed (#345 round 1, B1)', () => {
+  it('a phone that deleted a copy of the iPad\'s photo in phase 4 does not delete the iPad\'s photo when it updates', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await asPhase4(ipad, phone)
+    // Phase 4 on the phone: a restored copy of the iPad's photo row (same id, no file), deleted as a broken tile.
+    await phone.db.run(`INSERT INTO media (id, household_id, file_name) VALUES ('x1', 'h1', 'x1.jpg')`)
+    await phone.db.run(`DELETE FROM media WHERE id = 'x1'`)
+    expect((await phone.changeLog()).map((e) => `${e.table_name}:${e.row_id}:${e.op}`)).toEqual(['media:x1:I', 'media:x1:D'])
+    const name = await ipad.addPhoto('x1')
+    // The iPad updates to phase 5 first and shares the photo.
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(ck.fileNames(zone)).toEqual([`file:photo:${name}`])
+    // The phone updates later: its old deletion is dropped, not pushed.
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', from).flat()).not.toContain('media:x1')
+    expect(await phone.kv('sync.mediaBaseline')).not.toBeNull()
+    await syncUntilQuiet([ipad, phone])
+    expect(await ipad.get('media', 'x1')).toMatchObject({ file_name: name })
+    expect(ck.rowNames(zone)).toContain('media:x1')
+    expect(ck.fileNames(zone)).toEqual([`file:photo:${name}`])
+    expect(ipad.hasFile('photo', name)).toBe(true)
+    expect(phone.hasFile('photo', name)).toBe(true)
+  })
+
+  it('the same with the screensaver album: the iPad keeps the album, the photo and its file', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await asPhase4(ipad, phone)
+    await phone.db.run(`INSERT INTO albums (id, household_id, title, is_screensaver) VALUES ('a1', 'h1', 'Wall', 1)`)
+    await phone.db.run(`INSERT INTO media (id, household_id, album_id, file_name) VALUES ('x1', 'h1', 'a1', 'x1.jpg')`)
+    await phone.db.run(`DELETE FROM media WHERE id = 'x1'`)
+    await phone.db.run(`DELETE FROM albums WHERE id = 'a1'`)
+    await ipad.insert('albums', { id: 'a1', household_id: 'h1', title: 'Wall', is_screensaver: 1 })
+    await ipad.addPhoto('x1', { album: 'a1' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    await phone.sync()
+    await ipad.sync()
+    await syncUntilQuiet([ipad, phone])
+    expect(await ipad.all('albums')).toEqual([expect.objectContaining({ id: 'a1', title: 'Wall', is_screensaver: 1 })])
+    expect((await ipad.all('media')).map((m) => m.id)).toEqual(['x1'])
+    expect(ck.fileNames(zone)).toEqual(['file:photo:x1.jpg'])
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['albums:a1', 'media:x1']))
+    expect(ipad.hasFile('photo', 'x1.jpg')).toBe(true)
+    expect(await phone.all('albums')).toEqual(await ipad.all('albums'))
+  })
+
+  it('a phone with same-id copies and phase 4 edits and deletions, the iPad updated first: the iPad keeps every album, photo and file, and the phone takes them', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await asPhase4(ipad, phone)
+    // The iPad's albums and photos, with their files.
+    await ipad.insert('albums', { id: 'a1', household_id: 'h1', title: 'Wall', is_screensaver: 1 })
+    await ipad.insert('albums', { id: 'a2', household_id: 'h1', title: 'Trip' })
+    for (const id of ['x1', 'x2', 'x3']) await ipad.addPhoto(id, { album: 'a1' })
+    await ipad.addPhoto('x4', { album: 'a2' })
+    await ipad.update('albums', 'a1', { cover_media_id: 'x1' })
+    // The phone was set up from the iPad's backup (the rows, no files), and in phase 4 a parent there renamed an
+    // album, took it off the screensaver, deleted an album and two "broken" photos and edited a caption.
+    for (const id of ['a1', 'a2']) await copyRow(ipad, phone, 'albums', id, { cover_media_id: null })
+    for (const id of ['x1', 'x2', 'x3', 'x4']) await copyRow(ipad, phone, 'media', id)
+    await phone.db.run(`UPDATE albums SET cover_media_id = 'x1', updated_at = ? WHERE id = 'a1'`, [(await ipad.get('albums', 'a1'))!.updated_at as string])
+    await phone.update('albums', 'a1', { title: 'Phone title', is_screensaver: 0 })
+    await phone.update('media', 'x3', { caption: 'From the phone' })
+    await phone.remove('media', 'x2')
+    await phone.remove('media', 'x4')
+    await phone.remove('albums', 'a2')
+    const before = { albums: await ipad.all('albums'), media: await ipad.all('media') }
+
+    expect((await ipad.sync()).kind).toBe('ok')
+    await syncUntilQuiet([ipad])
+    expect(ck.fileNames(zone)).toEqual(['file:photo:x1.jpg', 'file:photo:x2.jpg', 'file:photo:x3.jpg', 'file:photo:x4.jpg'])
+    // The phone updates: nothing of its phase 4 entries reaches iCloud.
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', from).flat().filter((n) => /^(albums|media):/.test(n))).toEqual([])
+    await syncUntilQuiet([ipad, phone])
+
+    expect({ albums: await ipad.all('albums'), media: await ipad.all('media') }).toEqual(before)
+    for (const id of ['x1', 'x2', 'x3', 'x4']) {
+      expect(ipad.hasFile('photo', `${id}.jpg`), id).toBe(true)
+      expect(phone.hasFile('photo', `${id}.jpg`), id).toBe(true)
+    }
+    expect(ck.fileNames(zone)).toHaveLength(4)
+    expect(await phone.all('albums')).toEqual(before.albums)
+    expect(await phone.all('media')).toEqual(before.media)
+    expect(await ipad.quarantine()).toEqual([])
+    expect(await phone.quarantine()).toEqual([])
+  })
+
+  it('the phone updated first instead: its copies do not delete anything, and its own photos are added', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await asPhase4(ipad, phone)
+    await ipad.addPhoto('x1')
+    await ipad.addPhoto('x2')
+    for (const id of ['x1', 'x2']) await copyRow(ipad, phone, 'media', id)
+    await phone.remove('media', 'x2')
+    const mine = await phone.addPhoto('p1')
+    expect((await phone.sync()).kind).toBe('ok')
+    await syncUntilQuiet([phone, ipad])
+    expect((await ipad.all('media')).map((m) => m.id)).toEqual(['p1', 'x1', 'x2'])
+    expect((await phone.all('media')).map((m) => m.id)).toEqual(['p1', 'x1', 'x2'])
+    expect(ck.fileNames(zone)).toEqual([`file:photo:${mine}`, 'file:photo:x1.jpg', 'file:photo:x2.jpg'])
+    expect(ipad.hasFile('photo', mine)).toBe(true)
+    expect(phone.hasFile('photo', 'x2.jpg')).toBe(true)
+  })
+
+  it('the baseline runs once, before the first pull of a device that synced before phase 5; the first upload and a join set it', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    expect(await ipad.kv('sync.mediaBaseline')).not.toBeNull()
+    expect(await phone.kv('sync.mediaBaseline')).not.toBeNull()
+    // A deletion made under phase 5 is a person's own and goes as any deletion.
+    await phone.addPhoto('x1')
+    await syncUntilQuiet([phone, ipad])
+    await phone.remove('media', 'x1')
+    await syncUntilQuiet([phone, ipad])
+    expect(await ipad.get('media', 'x1')).toBeNull()
+    // A phase 4 device's baseline drops only albums and media entries.
+    await asPhase4(phone)
+    await phone.insert('albums', { id: 'old', household_id: 'h1', title: 'Old' })
+    await phone.insert('list_items', { id: 'li9', list_id: 'l1', text: 'Kept' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.changeLog()).toEqual([])
+    await syncUntilQuiet([phone, ipad])
+    // The album never reached iCloud, so it is sent once as a new row; the list item went as usual.
+    expect(await ipad.get('albums', 'old')).toMatchObject({ title: 'Old' })
+    expect(await ipad.get('list_items', 'li9')).toMatchObject({ text: 'Kept' })
+    const marker = await phone.kv('sync.mediaBaseline')
+    await phone.insert('albums', { id: 'new', household_id: 'h1', title: 'New' })
+    await phone.remove('albums', 'new')
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.kv('sync.mediaBaseline')).toBe(marker)
+  })
+})
+
+describe('downloads never overwrite, and one file never stalls the rest (#345 round 1, M1, M2, M4)', () => {
+  it('a file of that name already here is kept as it is: no download, and the entry is done', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const name = await ipad.addPhoto('x1')
+    await ipad.sync()
+    phone.disk.write(phone.filePath('photo', name), 'the phone\'s own copy')
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(fileCalls(ck, 'parent2', 'downloadFile', from)).toEqual([])
+    expect(phone.disk.read(phone.filePath('photo', name))?.content).toBe('the phone\'s own copy')
+    expect(await phone.fileQueue()).toEqual([{ kind: 'photo', name, state: 'done', known: 1 }])
+  })
+
+  it('a file whose only row here waits in quarantine is never downloaded', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, { phone: { engine: { extraValidate: (t, row) => (t === 'media' && row.caption === 'strict' ? 'refused here' : null) } } })
+    const name = await ipad.addPhoto('x1')
+    await ipad.update('media', 'x1', { caption: 'strict' })
+    await ipad.sync()
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await phone.quarantine()).map((q) => q.record_name)).toEqual(['media:x1'])
+    expect(fileCalls(ck, 'parent2', 'downloadFile', from)).toEqual([])
+    expect(phone.hasFile('photo', name)).toBe(false)
+    // Updated to a build that accepts it: the row applies and the file comes.
+    phone.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([phone, ipad])
+    expect(phone.hasFile('photo', name)).toBe(true)
+  })
+
+  it('out of space (diskFull): the cycle is fine, nothing is counted, no more downloads this cycle; they come once there is room', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const a = await ipad.addPhoto('x1')
+    const b = await ipad.addPhoto('x2')
+    await ipad.sync()
+    ck.inject({ method: 'downloadFile', code: 'diskFull', record: `file:photo:${a}`, user: 'parent2' })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(fileCalls(ck, 'parent2', 'downloadFile', from)).toEqual([`file:photo:${a}`])
+    expect(await phone.db.all('SELECT name, attempts, last_error FROM sync_files ORDER BY name')).toEqual([
+      { name: a, attempts: 0, last_error: 'diskFull' },
+      { name: b, attempts: 0, last_error: null },
+    ])
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(phone.hasFile('photo', a)).toBe(true)
+    expect(phone.hasFile('photo', b)).toBe(true)
+  })
+
+  it('a file that keeps failing goes last, so the others still come; a new build tries it again', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, { phone: { engine: { filesPerCycle: 1 } } })
+    const bad = await ipad.addPhoto('a0')
+    const good = await ipad.addPhoto('x1')
+    await ipad.sync()
+    ck.inject({ method: 'downloadFile', code: 'fileSystemError', record: `file:photo:${bad}`, user: 'parent2', times: 99 })
+    // One download per cycle: the failing file first, then the other one, which it no longer holds back.
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(phone.hasFile('photo', good)).toBe(false)
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(phone.hasFile('photo', good)).toBe(true)
+    for (let i = 0; i < 6; i++) await phone.sync()
+    expect(await phone.db.get('SELECT attempts, last_error FROM sync_files WHERE name = ?', [bad])).toEqual({ attempts: 5, last_error: 'fileSystemError' })
+    // Given up on until an app update, which tries it again.
+    const from = ck.calls.length
+    await phone.sync()
+    expect(fileCalls(ck, 'parent2', 'downloadFile', from)).toEqual([])
+    ck.clearInjections()
+    phone.remake({ build: '2' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(phone.hasFile('photo', bad)).toBe(true)
+  })
+
+  it('an answer that only says "not now" (serverRejectedRequest) is not counted', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const name = await ipad.addPhoto('x1')
+    await ipad.sync()
+    ck.inject({ method: 'downloadFile', code: 'serverRejectedRequest', record: `file:photo:${name}`, user: 'parent2', times: 7 })
+    for (let i = 0; i < 7; i++) expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.db.get('SELECT attempts FROM sync_files WHERE name = ?', [name])).toEqual({ attempts: 0 })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(phone.hasFile('photo', name)).toBe(true)
+  })
+})
+
 describe('the new sync shape (8.7)', () => {
   it(`a phase 4 build (sync shape 2) pauses on a shape ${SYNC_SHAPE_VERSION} record: it applies, pushes and downloads nothing until it is updated`, async () => {
     expect(SYNC_SHAPE_VERSION).toBe(3)
@@ -431,6 +669,8 @@ describe('an album and its cover photo (8.1 step 2)', () => {
       ['media:x2', 'cover:a2'],
       ['media:x1', undefined],
     ])
+    // A pair CloudKit refused as one request in this push goes ungrouped.
+    expect(groupAlbumCovers(own, new Set(['cover:a1'])).map((i) => i.group)).toEqual([undefined, undefined, undefined, undefined, undefined])
     // Nothing to pair: the items as they were.
     expect(groupAlbumCovers([save('albums', 'a3', {}), save('media', 'x3', {})]).map((i) => i.name)).toEqual(['albums:a3', 'media:x3'])
   })
@@ -450,6 +690,25 @@ describe('turning off and the setting (11.1, 14.4)', () => {
     expect(await phone.fileQueue()).toEqual([])
     expect(await phone.kv('sync.includeFiles')).toBeNull()
     expect(await includesFiles(phone.db)).toBe(true)
+  })
+
+  it('joining the same household again replaces the albums and photos here with iCloud\'s: one added while sharing was off is removed (the question warns, #345 M3), its file left to the sweep', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    const shared = await phone.addPhoto('x1')
+    await syncUntilQuiet([phone, ipad])
+    await turnOffSync(phone.db)
+    const local = await phone.addPhoto('p1')
+    await phone.insert('albums', { id: 'a9', household_id: 'h1', title: 'Made while off' })
+    expect(await phone.engine.join(zone)).toMatchObject({ kind: 'joined' })
+    expect((await phone.all('media')).map((m) => m.id)).toEqual(['x1'])
+    expect(await phone.get('albums', 'a9')).toBeNull()
+    // Files are never deleted by sync: the launch sweep moves the unnamed one to photos-trash (kept 30 days).
+    expect(phone.hasFile('photo', local)).toBe(true)
+    expect(phone.hasFile('photo', shared)).toBe(true)
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.fileQueue()).toEqual([{ kind: 'photo', name: shared, state: 'done', known: 1 }])
+    expect(ck.rowNames(zone)).not.toContain('media:p1')
   })
 
   it('with sync off, the file step never runs (no transport call)', async () => {

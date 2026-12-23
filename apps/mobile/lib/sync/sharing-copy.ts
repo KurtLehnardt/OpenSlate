@@ -44,7 +44,7 @@ export const INCLUDE_FILES_LABEL = 'Include photos and videos'
 
 /** What the setting does, with the iCloud storage note (section 9). */
 export const INCLUDE_FILES_NOTE =
-  "Shares this device's photos and videos, and its reward and recipe pictures, with the household. They are stored in the owner's iCloud and count against that iCloud storage, also the ones the people you invite add. Turned off, this device's files stay on it and the other devices show \u201cNot shared yet\u201d; photos from the other devices still come to this one."
+  "Shares this device's photos and videos, and its reward and recipe pictures, with the household. They are stored in the owner's iCloud and count against that iCloud storage, also the ones the people you invite add. Turned off, this device's new files stay on it and the other devices show \u201cNot shared yet\u201d; files it already shared stay in iCloud, and photos from the other devices still come to this one. Turning sharing off and on again turns this back on."
 
 /** The file lines of the status (section 9): files waiting to go up or come down, and files too large to share. */
 export function fileCountLines(c: { uploading: number; downloading: number; tooLarge: number }, includeFiles: boolean): string[] {
@@ -235,6 +235,12 @@ export interface JoinImpact {
   photos: number
   /** This device has a household of its own (absent: assume it has). A fresh install has none: nothing is replaced. */
   hasHousehold?: boolean
+  /**
+   * Albums and photos here with a change not sent to iCloud (added or edited while sharing was off; phase 5): joining
+   * even the same household removes them, since the household in iCloud replaces the albums and photos here.
+   */
+  unsentAlbums?: number
+  unsentPhotos?: number
 }
 
 /** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
@@ -244,9 +250,18 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
       ? ` ${plural(impact.pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost.`
       : ''
   if (impact.sameHousehold) {
+    const unsentAlbums = impact.unsentAlbums ?? 0
+    const unsentPhotos = impact.unsentPhotos ?? 0
+    if (unsentAlbums + unsentPhotos > 0) {
+      return {
+        title: 'Use the household in iCloud?',
+        message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the albums and photos in iCloud come back with it, but this device's ${mediaPhrase(unsentAlbums, unsentPhotos)} that ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} not in iCloud yet ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} removed. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them. The PIN stays.${lost}`,
+        backUp: 'Back up first, with photos',
+      }
+    }
     return {
       title: 'Use the household in iCloud?',
-      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the albums and photos in iCloud come back with it, and the photo files already on this device are kept. The PIN stays.${lost}${lost ? ' Back up first to keep a copy.' : ''}`,
+      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so its albums and photos in iCloud come back with it. The PIN stays.${lost}${lost ? ' Back up first to keep a copy.' : ''}`,
       backUp: 'Back up first',
     }
   }

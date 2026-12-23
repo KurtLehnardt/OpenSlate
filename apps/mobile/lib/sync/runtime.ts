@@ -607,12 +607,20 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
   const joinPreview = async (householdId: string | null): Promise<JoinImpact> => {
     const local = (await db.get<{ id: string }>('SELECT id FROM households'))?.id ?? null
     const count = async (table: 'albums' | 'media') => (await db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))?.n ?? 0
+    // Albums and photos with a change not sent (added or edited while sharing was off): the join removes them (phase 5).
+    const unsent = async (table: 'albums' | 'media') => {
+      const logged = new Set((await db.all<{ row_id: string }>(`SELECT DISTINCT row_id FROM change_log WHERE table_name = ?`, [table])).map((r) => r.row_id))
+      if (logged.size === 0) return 0
+      return (await db.all<{ id: string }>(`SELECT id FROM ${table}`)).filter((r) => logged.has(r.id)).length
+    }
     return {
       pending: await pendingChangeCount(db),
       sameHousehold: householdId !== null && local === householdId,
       albums: await count('albums'),
       photos: await count('media'),
       hasHousehold: local !== null,
+      unsentAlbums: await unsent('albums'),
+      unsentPhotos: await unsent('media'),
     }
   }
 

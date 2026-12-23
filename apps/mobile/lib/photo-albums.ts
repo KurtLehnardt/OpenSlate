@@ -125,12 +125,18 @@ export function photoDeleteQuestion(opts: {
   }
 }
 
+/** Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is issue 207). */
+export const PHOTOS_STAY_NOTE = 'Photos and videos stay on this device. They are never uploaded.'
+
 /**
- * Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is
- * issue 207). Household sharing (phase 5) shares photos and videos only when it is on with Include photos and videos.
+ * The same note in a build with household sync (phase 5): Household sharing with Include photos and videos stores
+ * them in the household's iCloud, which is its owner's iCloud account (also for an invited parent's photos).
  */
-export const PHOTOS_STAY_NOTE =
-  'Photos and videos stay on this device unless household sharing is on with Include photos and videos: then they are stored in the household\'s iCloud and on its devices. They are never uploaded anywhere else.'
+export const PHOTOS_SHARED_NOTE =
+  "Photos and videos stay on this device unless Household sharing is on with Include photos and videos: then they are stored in the household's iCloud (its owner's iCloud account) and on its devices. They are never uploaded anywhere else."
+
+/** The note for this build: the sharing wording only in a build with household sync. */
+export const photosStayNote = (syncAvailable: boolean): string => (syncAvailable ? PHOTOS_SHARED_NOTE : PHOTOS_STAY_NOTE)
 export const PHOTOS_BACKUP_NOTE =
   'Backup files do not include the photos yet, only the albums, captions, dates and file names, until an Include photos option is added. ' +
   `Restoring an older backup keeps photos it does not list for ${MEDIA_TRASH_DAYS} days, in case you restore a newer one.`

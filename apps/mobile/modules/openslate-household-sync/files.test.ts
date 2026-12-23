@@ -141,7 +141,13 @@ describe('openslate-household-sync native files', () => {
     expect([...files.matchAll(/try Self\.documentsFile\(/g)]).toHaveLength(2)
     expect(files).toContain('FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)')
     expect(files).toMatch(/guard isSafeFileName\(name\), fileFolders\.contains\(folder\.lastPathComponent\)/)
-    expect(files).toContain('folder.deletingLastPathComponent().resolvingSymlinksInPath().path == root')
+    // The folder itself is resolved (a folder that is a link elsewhere is refused), and never created.
+    expect(files).toContain('guard resolved.deletingLastPathComponent().path == root, fileFolders.contains(resolved.lastPathComponent)')
+    expect(files).not.toMatch(/createDirectory/)
+    // #345 round 1: a download never replaces a file (moveItem only), needs room first, and cleans up its partial copy.
+    expect(files).not.toMatch(/replaceItemAt/)
+    expect(files).toContain('volumeAvailableCapacityForImportantUsageKey')
+    expect(files).toMatch(/do \{\s*try manager\.copyItem\(at: source, to: partial\)\s*\/\/[^\n]*\n\s*try manager\.moveItem\(at: partial, to: destination\)\s*\} catch \{\s*try\? manager\.removeItem\(at: partial\)/)
     // Only the asset is downloaded: a zone fetch never asks for it.
     expect(files).toContain('desiredKeys: ["asset"]')
     // The JS side of the folder names.
