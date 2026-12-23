@@ -67,13 +67,20 @@ describe('legacy first-dish titles moving into extra_dishes (5.6)', () => {
     }
   })
 
+  it('turns tabs and line breaks into a space, removes other control characters and collapses spaces', () => {
+    expect(normaliseDishTitle('Tacos\r\n\n rice', 'X')).toBe('Tacos rice')
+    expect(normaliseDishTitle('A\u0000B\u0007C', 'X')).toBe('ABC')
+    expect(normaliseDishTitle('a  \t  b', 'X')).toBe('a b')
+    expect(dishTitleProblem('\t\n\u0085')).toMatch(/needs a name/)
+  })
+
   it('trims, removes control characters, falls back to the category name and cuts at 200 UTF-16 units', () => {
     expect(normaliseDishTitle('', 'Supper')).toBe('Supper')
     expect(normaliseDishTitle(' \n\t ', 'Supper')).toBe('Supper')
     expect(normaliseDishTitle('  Tacos  ', 'Supper')).toBe('Tacos')
-    expect(normaliseDishTitle('Tacos\nand rice', 'Supper')).toBe('Tacosand rice')
-    expect(normaliseDishTitle('Rice\tbeans', 'Supper')).toBe('Ricebeans')
-    expect(normaliseDishTitle('Soup\u0085bread ', 'Supper')).toBe('Soupbread')
+    expect(normaliseDishTitle('Tacos\nand rice', 'Supper')).toBe('Tacos and rice')
+    expect(normaliseDishTitle('Rice\tbeans', 'Supper')).toBe('Rice beans')
+    expect(normaliseDishTitle('Soup\u0085bread ', 'Supper')).toBe('Soup bread')
     expect(normaliseDishTitle(LONG, 'Supper')).toBe(LONG.slice(0, 200).trim())
     // An emoji counts 2 and is never cut in half.
     expect(normaliseDishTitle(`${'a'.repeat(199)}😀`, 'X')).toBe('a'.repeat(199))

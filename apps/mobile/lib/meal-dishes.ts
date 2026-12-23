@@ -61,8 +61,15 @@ export function cutUtf16(s: string, max: number): string {
   return s.slice(0, end)
 }
 
-/** A title without control characters, trimmed. */
-export const cleanDishTitle = (title: string): string => title.replace(CONTROL_CHARS, '').trim()
+const BREAKS = /[\t\n\r\u0085]+/g
+
+/**
+ * A title fit for a dish: tabs and line breaks (\t, \n, \r, U+0085) become a
+ * space, so "Tacos\nrice" reads "Tacos rice"; every other control character is
+ * removed; runs of spaces collapse to one; the ends are trimmed.
+ */
+export const cleanDishTitle = (title: string): string =>
+  title.replace(BREAKS, ' ').replace(CONTROL_CHARS, '').replace(/ {2,}/g, ' ').trim()
 
 /** Why a title the family typed cannot be a dish's name (after cleaning), or null. */
 export function dishTitleProblem(title: string): string | null {
@@ -75,7 +82,8 @@ export function dishTitleProblem(title: string): string | null {
 /**
  * A title that has to become a valid extra dish without asking anyone: a first
  * dish's title from before v11 (never validated) moving into extra_dishes. It
- * is trimmed, loses its control characters, becomes `fallback` (the
+ * is cleaned (cleanDishTitle: tabs and line breaks become a space, other
+ * control characters go, spaces collapse, ends trimmed), becomes `fallback` (the
  * category's display name) when that leaves nothing, and is cut to
  * MAX_DISH_TITLE_CHARS UTF-16 code units without splitting a surrogate pair.
  */

@@ -190,6 +190,19 @@ export function isRuleDay(s: SeriesLike, rows: readonly SeriesLike[], day: strin
   return ruleDays(s.recurrence, s.start_date, day, day).length === 1
 }
 
+/**
+ * Whether the series shows on `day`: a rule day (isRuleDay) that is not
+ * skipped. False on an emptied member's only day, so no change can start from
+ * a day that shows nothing (and so bring an emptied member back).
+ */
+export function isShownDay(s: SeriesLike, rows: readonly SeriesLike[], day: string): boolean {
+  return !s.skip_dates.includes(day) && isRuleDay(s, rows, day)
+}
+
+/** An emptied member (emptiedRow): its only day is its start, and that day is skipped. */
+export const isEmptied = (s: Pick<SeriesLike, 'start_date' | 'end_date' | 'skip_dates'>): boolean =>
+  s.end_date === s.start_date && s.skip_dates.includes(s.start_date)
+
 /** The days in [from, to] the series shows on: its rule, inside [start, effective end], without skipped days. */
 export function seriesDays(s: SeriesLike, rows: readonly SeriesLike[], from: string, to: string): string[] {
   const end = effectiveEnd(s, rows)
@@ -216,7 +229,18 @@ const byCreatedThenId = (a: SeriesLike, b: SeriesLike) =>
  */
 export function seriesOccurrences<S extends SeriesLike>(rows: readonly S[], from: string, to: string): SeriesOccurrence<S>[] {
   const out: SeriesOccurrence<S>[] = []
-  for (const s of rows) for (const date of seriesDays(s, rows, from, to)) out.push({ series: s, date })
+  // The root -> lineage map is built once, so each series' end is found
+  // within its own lineage instead of by scanning every row for every row.
+  const byRoot = new Map<string, S[]>()
+  for (const s of rows) {
+    const root = lineageRoot(s)
+    const lineage = byRoot.get(root)
+    if (lineage) lineage.push(s)
+    else byRoot.set(root, [s])
+  }
+  for (const lineage of byRoot.values()) {
+    for (const s of lineage) for (const date of seriesDays(s, lineage, from, to)) out.push({ series: s, date })
+  }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : byCreatedThenId(a.series, b.series)))
 }
 
@@ -331,12 +355,18 @@ export function skipWrites(rows: readonly MealSeriesRecord[], x: MealSeriesRecor
   const pruned = { ...x, skip_dates: live }
   const fromDay = live.filter((d) => d > day)
   if (fromDay.length < MAX_SKIP_DATES && day > x.start_date) return [{ kind: 'upsert', row: add(splitRow(pruned, day), day) }]
-  // Every skip lies after `day` (always so when `day` is X's first day): the
-  // member starts on the first of them instead, and X keeps the skips before it and `day`.
+  // Every live skip lies after `day` (always so when `day` is X's first day):
+  // the member starts on the first of them instead and takes them all, and X
+  // keeps only `day` (no live skip of X lies before `at`).
+  //
+  // Growth is bounded: that member holds exactly MAX_SKIP_DATES skips, so a
+  // later skip on it starts one more member, one new row per skip past the
+  // cap and never more. Every such row has a derived id (split|R|D), so two
+  // devices doing the same skips write the same rows and converge.
   const at = fromDay[0]
   return [
     { kind: 'upsert', row: splitRow(pruned, at) },
-    { kind: 'upsert', row: { ...x, skip_dates: normaliseSkipDates([...live.filter((d) => d < at), day], x.start_date, x.end_date) } },
+    { kind: 'upsert', row: { ...x, skip_dates: [day] } },
   ]
 }
 

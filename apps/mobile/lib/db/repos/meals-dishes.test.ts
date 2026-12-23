@@ -86,6 +86,33 @@ describe('dishes', () => {
     ).rejects.toThrow(/at most 8 dishes/)
   })
 
+  it('setDishes never deletes: an empty list is refused and the meal and its event stay', async () => {
+    const m = await plan()
+    await repos.events.upsertForMeal(m.id)
+    await expect(repos.meals.setDishes(m.id, [])).rejects.toThrow('A meal needs at least one dish.')
+    expect(await repos.meals.get(m.id)).not.toBeNull()
+    expect(await eventOf(m.id)).not.toBeNull()
+  })
+
+  it('the repository makes dish ids: an id the meal does not have is replaced, one it has is kept', async () => {
+    const m = await plan()
+    const out = (await repos.meals.setDishes(m.id, [{ id: m.id, title: 'Tacos' }, { id: 'caller-made', title: 'Rice' }]))!
+    expect(out.first_dish_id).toBeNull()
+    expect(out.extra_dishes[0].id).not.toBe('caller-made')
+    const created = await repos.meals.create({ household_id: 'h1', date: '2027-02-01', meal_type: 'lunch', title: 'x', dishes: [{ id: 'mine', title: 'Soup' }] })
+    expect(created).toMatchObject({ title: 'Soup', first_dish_id: null })
+  })
+
+  it('upsertSlot checks a dish list first title like any typed dish, and keeps the plain title as given', async () => {
+    await expect(
+      repos.meals.upsertSlot({ household_id: 'h1', date: '2027-01-06', meal_type: 'dinner', title: 'x', dishes: [{ title: ' \n ' }] })
+    ).rejects.toThrow('A dish needs a name.')
+    const typed = await repos.meals.upsertSlot({ household_id: 'h1', date: '2027-01-06', meal_type: 'dinner', title: 'x', dishes: [{ title: ' Tacos\nrice ' }] })
+    expect(typed.title).toBe('Tacos rice')
+    const plain = await repos.meals.upsertSlot({ household_id: 'h1', date: '2027-01-07', meal_type: 'dinner', title: '  Plan my week title ' })
+    expect(plain.title).toBe('  Plan my week title ')
+  })
+
   it('a replace through upsertSlot clears extra dishes and first_dish_id and keeps members', async () => {
     const m = await plan()
     await repos.meals.addDish(m.id, { title: 'Rice' })
@@ -138,6 +165,15 @@ describe('linked events', () => {
     expect((await eventOf(m.id))!.title).toBe('Tacos, Rice')
     await repos.meals.addDish(m.id, { title: 'Beans' })
     expect((await eventOf(m.id))!.title).toBe('Tacos, Rice, Beans')
+  })
+
+  it('update leaves the event title to the replan; the dish operations retitle', async () => {
+    const m = await plan()
+    await repos.events.upsertForMeal(m.id)
+    await repos.meals.update(m.id, { extra_dishes: [{ id: 'd2', title: 'Rice', recipe_id: null }] })
+    expect((await eventOf(m.id))!.title).toBe('Tacos')
+    await repos.meals.renameDish(m.id, 'd2', 'Brown rice')
+    expect((await eventOf(m.id))!.title).toBe('Tacos, Brown rice')
   })
 
   it('an unchanged meal keeps a title edited on the calendar', async () => {

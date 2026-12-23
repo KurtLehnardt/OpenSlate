@@ -30,7 +30,9 @@ import {
 } from '../../meal-dishes'
 import {
   coveringMember,
+  isEmptied,
   isRuleDay,
+  isShownDay,
   lineageOf,
   lineageRoot,
   makeRepeatPlan,
@@ -74,7 +76,11 @@ async function readLineage(d: Driver, rootId: string): Promise<MealSeriesRecord[
   return lineageOf(decodeRows('meal_series', rows), rootId)
 }
 
-/** Insert or rewrite a whole series row (every column but id and created_at), after the validator has seen it. */
+/**
+ * Insert or rewrite a whole series row (every column but id and created_at),
+ * after the validator has seen it. For derived ids and rows already read
+ * (splits, stops, skips, make-repeat, update in place); a new series uses insertSeries.
+ */
 type NewSeriesRow = Omit<MealSeriesRecord, 'created_at' | 'updated_at'> & Partial<Pick<MealSeriesRecord, 'created_at' | 'updated_at'>>
 
 async function upsertSeries(d: Driver, row: NewSeriesRow): Promise<boolean> {
@@ -88,6 +94,15 @@ async function upsertSeries(d: Driver, row: NewSeriesRow): Promise<boolean> {
     names.map((n) => enc[n])
   )
   return res.changes > 0
+}
+
+/** Insert a new series (a generated id): a plain INSERT, so an id that is taken fails instead of overwriting a row. */
+async function insertSeries(d: Driver, row: NewSeriesRow): Promise<void> {
+  const clean: NewSeriesRow = { ...row, skip_dates: normaliseSkipDates(row.skip_dates, row.start_date, row.end_date) }
+  assertValidMealRow('meal_series', clean)
+  const enc = encodeRow('meal_series', clean)
+  const names = SERIES_COLUMNS.filter((c) => enc[c] !== undefined)
+  await d.run(`INSERT INTO meal_series (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`, names.map((n) => enc[n]))
 }
 
 async function applyWrites(d: Driver, writes: readonly SeriesWrite[]): Promise<boolean> {
@@ -112,6 +127,15 @@ async function covering(d: Driver, seriesId: string, day: string): Promise<{ x: 
 
 function assertRuleDay(x: MealSeriesRecord, lineage: readonly MealSeriesRecord[], day: string): void {
   if (!isRuleDay(x, lineage, day)) throw new Error('That day is not one of the days this meal repeats on.')
+}
+
+/**
+ * A change that starts from `day` ("this and future days", "this day only")
+ * needs a day the repeat shows on: not a skipped day, and so never the only
+ * day of an emptied member, which a change would otherwise bring back.
+ */
+function assertShownDay(x: MealSeriesRecord, lineage: readonly MealSeriesRecord[], day: string): void {
+  if (!isShownDay(x, lineage, day)) throw new Error('This meal does not repeat on that day any more.')
 }
 
 async function settingsOf(d: Driver, householdId: string): Promise<unknown> {
@@ -173,7 +197,8 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
       const id = input.id ?? generateId()
       const dishes = preparedDishes(input.dishes, [])
       if (dishes.length === 0) throw new Error('A meal needs at least one dish.')
-      if (!input.dishes[0].id) dishes[0] = { ...dishes[0], id }
+      // A new series' first dish has the series' own id (first_dish_id NULL).
+      dishes[0] = { ...dishes[0], id }
       await d.tx(async (t) => {
         const fallback = await categoryFallback(t, input.household_id, input.meal_type)
         const row: NewSeriesRow = {
@@ -191,7 +216,7 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
         if (row.end_date !== null && (!isDateKey(row.end_date) || row.end_date < row.start_date)) {
           throw new Error('A repeat cannot end before it starts.')
         }
-        await upsertSeries(t, row)
+        await insertSeries(t, row)
       })
       emit('meal_series')
       return (await get(id))!
@@ -201,6 +226,11 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
       const changed = await d.tx(async (t) => {
         const x = await readSeries(t, id)
         if (!x) return null
+        // An emptied member only ends the member before it (5.3); giving it
+        // days again would bring a stopped menu back.
+        if (isEmptied(x) && change.end_date !== undefined && change.end_date !== x.start_date) {
+          throw new Error('This repeat was stopped. Make the meal repeat again instead.')
+        }
         const row = { ...x, ...(await editOf(t, x, x.id, change)) }
         const problem = mealRuleProblem(row.recurrence, row.start_date)
         if (problem) throw new Error(`This repeat ${problem}.`)
@@ -224,7 +254,7 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
     async editFrom(seriesId, day, change) {
       const id = await d.tx(async (t) => {
         const { x, lineage } = await covering(t, seriesId, day)
-        assertRuleDay(x, lineage, day)
+        assertShownDay(x, lineage, day)
         const rowId = day === x.start_date ? x.id : splitSeriesId(lineageRoot(x), day)
         const row = splitRow(x, day, await editOf(t, x, rowId, change))
         await upsertSeries(t, row)
@@ -251,7 +281,7 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
       let seriesChanged = false
       const mealId = await d.tx(async (t) => {
         const { x, lineage } = await covering(t, seriesId, day)
-        assertRuleDay(x, lineage, day)
+        assertShownDay(x, lineage, day)
         const settings = await settingsOf(t, x.household_id)
         const meal = await readMealAt(t, x.household_id, day, x.meal_type)
         const dishes = preparedDishes(input, dishesOf(x))

@@ -176,12 +176,16 @@ export function typedDishTitle(title: string): string {
  * The dish list a caller hands in, ready to store: a dish whose id and title
  * are already in `current` keeps its title as stored (a legacy first title is
  * never refused for being kept); any other title is a typed one
- * (typedDishTitle). Ids stay unless missing or repeated (then new ones).
+ * (typedDishTitle). The repository makes dish ids (5.5): an id that is not
+ * one of `current`'s is replaced by a new one, and so is a repeated one; an
+ * id of `current` is kept (copying dishes between a series and a meal keeps
+ * their ids).
  */
 export function preparedDishes(input: readonly DishInput[], current: readonly Dish[]): Dish[] {
   if (input.length > MAX_DISHES) throw new Error(TOO_MANY_DISHES_MESSAGE)
   const known = new Map(current.map((d) => [d.id, d.title]))
-  return withUniqueIds(input, [], generateId).map((d) => ({
+  const ours = input.map((d) => (d.id !== undefined && known.has(d.id) ? d : { ...d, id: undefined }))
+  return withUniqueIds(ours, [], generateId).map((d) => ({
     id: d.id,
     title: known.get(d.id) === d.title ? d.title : typedDishTitle(d.title),
     recipe_id: d.recipe_id ?? null,
@@ -230,9 +234,16 @@ export function createMealsRepo(d: Driver): MealsRepo {
   }
 
   /**
-   * update(id, patch): the whole new row passes the validator first. A new
-   * date moves the linked event; new member_ids make the event's members
-   * follow (existing members only), in the same transaction.
+   * update(id, patch): the whole new row passes the validator first. In the
+   * same transaction, a new date moves the linked event and new member_ids
+   * make the event's members follow (existing members only).
+   *
+   * update never retitles the linked event, even when title or extra_dishes
+   * change: a raw patch is a replan's or a sync-like write, and the replan
+   * retitles through events.upsertForMeal itself (lib/meal-plan/apply.ts;
+   * events-meal.test.ts pins "the title is the replan's job, not update's").
+   * Code that changes a meal's dishes for the family uses the dish
+   * operations (addDish ... setDishes), which retitle when the titles change.
    */
   const update = async (id: string, patch: Patch<MealRecord>): Promise<MealRecord | null> => {
     let result: MealWriteResult = { meals: false, events: false, eventMembers: false }
@@ -268,7 +279,8 @@ export function createMealsRepo(d: Driver): MealsRepo {
         ? preparedDishes(input.dishes, [])
         : [{ id, title: input.title, recipe_id: input.recipe_id ?? null }]
       if (dishes.length === 0) throw new Error('A meal needs at least one dish.')
-      if (input.dishes && !input.dishes[0].id) dishes[0] = { ...dishes[0], id }
+      // A new meal's first dish has the meal's own id (first_dish_id NULL).
+      if (input.dishes) dishes[0] = { ...dishes[0], id }
       await d.tx(async (t) => {
         const fallback = await categoryFallback(t, input.household_id, input.meal_type)
         await insertMeal(t, {
@@ -312,12 +324,15 @@ export function createMealsRepo(d: Driver): MealsRepo {
       if (given.length === 0) throw new Error('A meal needs at least one dish.')
       if (given.length > MAX_DISHES) throw new Error(TOO_MANY_DISHES_MESSAGE)
       const [first, ...rest] = given
+      // A new dish list is typed text, checked like any dish; the plain title
+      // (Plan my week writes a recipe's title) is stored as given, as before v11.
+      const firstTitle = input.dishes ? typedDishTitle(first.title) : first.title
       await d.tx(async (t) => {
         const fallback = await categoryFallback(t, input.household_id, input.meal_type)
         const existing = await readMealAt(t, input.household_id, input.date, input.meal_type)
         const id = existing?.id ?? input.id ?? generateId()
         const extras = withUniqueIds(rest, [id], generateId).map((x) => ({ id: x.id, title: typedDishTitle(x.title), recipe_id: x.recipe_id ?? null }))
-        const cols = dishColumns(id, [{ id, title: first.title, recipe_id: first.recipe_id ?? null }, ...extras], fallback)
+        const cols = dishColumns(id, [{ id, title: firstTitle, recipe_id: first.recipe_id ?? null }, ...extras], fallback)
         // Replacing a slot's meal: its dishes are the new ones (extra dishes and
         // first_dish_id cleared), and its members stay (spec 9).
         const row = { id, household_id: input.household_id, date: input.date, meal_type: input.meal_type, ...cols }
@@ -373,6 +388,9 @@ export function createMealsRepo(d: Driver): MealsRepo {
     },
 
     async setDishes(mealId, input) {
+      // Never a way to delete: removing a meal goes through removeDish (its
+      // last dish) or remove, which the sheet confirms first.
+      if (input.length === 0) throw new Error('A meal needs at least one dish.')
       return editDishes(mealId, (dishes) => preparedDishes(input, dishes))
     },
 

@@ -502,7 +502,10 @@ export type MealCreate = Pick<MealRecord, 'household_id' | 'date' | 'meal_type' 
  * the new date: start and end keep their time of day, including a time the
  * user edited, and a null end stays null (wall-clock arithmetic, so a DST
  * change does not matter). Emits 'meals', and 'events' when the event moved.
- * Any other patch leaves the event alone.
+ * A change of member_ids sets the event's members to match (existing
+ * member rows only), in the same transaction. Any other patch leaves the
+ * event alone, its title included: a replan retitles through
+ * events.upsertForMeal, and the dish operations below retitle themselves.
  */
 export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   /**
@@ -537,7 +540,7 @@ export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   reorderDishes(mealId: string, orderedIds: readonly string[]): Promise<MealRecord | null>
   /** Removing the first dish promotes the second with its id; removing the last removes the meal. */
   removeDish(mealId: string, dishId: string): Promise<MealRecord | null>
-  /** The whole list at once; an empty list removes the meal. */
+  /** The whole list at once; an empty list is refused (remove a meal with removeDish or remove). */
   setDishes(mealId: string, dishes: readonly DishInput[]): Promise<MealRecord | null>
   /**
    * Who the meal is for (empty: the whole family; at most 100 ids). The linked
@@ -591,13 +594,17 @@ export interface MealSeriesRepo {
   lineage(rootId: string): Promise<MealSeriesRecord[]>
   /** A new root series; the rule must be in the subset and hold the start weekday, or it throws with a message. */
   create(input: MealSeriesCreate): Promise<MealSeriesRecord>
-  /** Change the whole series in place (the series' first day). Null when it does not exist. */
+  /**
+   * Change the whole series in place (the series' first day). Null when it
+   * does not exist. An emptied member cannot be given days again (a new
+   * end_date is refused).
+   */
   update(id: string, change: MealSeriesChange): Promise<MealSeriesRecord | null>
   /** "Skip this day": D added to X's skipped days; at the cap a new member starts instead (5.3). */
   skipDay(seriesId: string, day: string): Promise<void>
   /**
-   * "This and future days" from D: X rewritten in place when D is its first
-   * day; otherwise the one row uuidv5("split|" + R + "|" + D) is upserted and X is
+   * "This and future days" from D (a day the repeat shows on; a skipped day
+   * is refused): X rewritten in place when D is its first day; otherwise the one row uuidv5("split|" + R + "|" + D) is upserted and X is
    * not written. Resolves the row written.
    */
   editFrom(seriesId: string, day: string, change: MealSeriesChange): Promise<MealSeriesRecord>
@@ -609,7 +616,12 @@ export interface MealSeriesRepo {
   stopFrom(seriesId: string, day: string): Promise<void>
   /**
    * "This day only": refused before any write when D's meal plus `dishes`
-   * would pass 8 dishes. Otherwise D is skipped on X and `dishes` are written
+   * would pass 8 dishes, or when the repeat does not show on D (a skipped day).
+   * `dishes` are the edited dishes of the occurrence: callers start from
+   * dishesOf(series) (lib/meal-dishes.ts) and pass those dishes' ids, so the
+   * dishes keep their ids, the first one COALESCE(X.first_dish_id, X.id) as
+   * spec 5.3 states; a dish without an id (or with one the series does not
+   * have) is new and gets a new id. Otherwise D is skipped on X and `dishes` are written
    * into D's meal: a new one with X's members, or appended to the existing one
    * (which keeps its members; a dish id it already uses is replaced). The meal
    * gets its linked event only when the day was on the calendar ("Add to

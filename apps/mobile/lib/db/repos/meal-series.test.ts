@@ -71,11 +71,48 @@ describe('create and update', () => {
     expect(await seriesIds()).toEqual([s.id])
   })
 
+  it('create never overwrites an existing series', async () => {
+    const s = await tacos({ id: 'root' })
+    await repos.mealSeries.skipDay(s.id, '2027-01-07')
+    await expect(tacos({ id: 'root', meal_type: 'lunch', dishes: [{ title: 'Other' }] })).rejects.toThrow()
+    expect(await repos.mealSeries.get('root')).toMatchObject({ meal_type: 'dinner', title: 'Tacos', skip_dates: ['2027-01-07'] })
+  })
+
   it('updates in place and refuses a rule without the start weekday', async () => {
     const s = await tacos()
     expect(await repos.mealSeries.update(s.id, { recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU,FR' })).toMatchObject({ recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU,FR' })
     await expect(repos.mealSeries.update(s.id, { recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=FR' })).rejects.toThrow()
     expect(await repos.mealSeries.update('nope', { end_date: null })).toBeNull()
+  })
+})
+
+describe('a stopped member stays stopped', () => {
+  it("refuses editFrom on an emptied member's day (the round-1 critic's probe)", async () => {
+    const s = await tacos({ id: 'root' })
+    const m = await repos.mealSeries.editFrom(s.id, '2027-01-10', { dishes: [{ title: 'B' }] })
+    await repos.mealSeries.stopFrom(s.id, '2027-01-08')
+    await clearLog()
+    await expect(repos.mealSeries.editFrom('root', '2027-01-10', { end_date: null })).rejects.toThrow(/does not repeat on that day/)
+    await expect(repos.mealSeries.editFrom(m.id, '2027-01-10', { dishes: [{ title: 'C' }] })).rejects.toThrow(/does not repeat on that day/)
+    await expect(repos.mealSeries.editDay(m.id, '2027-01-10', [{ title: 'C' }])).rejects.toThrow(/does not repeat on that day/)
+    expect(await ops()).toEqual([])
+    expect(Object.keys(await days('2027-01-05', '2027-01-15')).sort().at(-1)).toBe('2027-01-07')
+  })
+
+  it('refuses giving an emptied member days again through update', async () => {
+    const s = await tacos()
+    const m = await repos.mealSeries.editFrom(s.id, '2027-01-10', {})
+    await repos.mealSeries.stopFrom(s.id, '2027-01-08')
+    await expect(repos.mealSeries.update(m.id, { end_date: null })).rejects.toThrow(/was stopped/)
+    await expect(repos.mealSeries.update(m.id, { end_date: '2027-02-01' })).rejects.toThrow(/was stopped/)
+    expect(await repos.mealSeries.get(m.id)).toMatchObject({ end_date: '2027-01-10', skip_dates: ['2027-01-10'] })
+  })
+
+  it('refuses a change from any skipped day', async () => {
+    const s = await tacos()
+    await repos.mealSeries.skipDay(s.id, '2027-01-07')
+    await expect(repos.mealSeries.editFrom(s.id, '2027-01-07', {})).rejects.toThrow(/does not repeat on that day/)
+    await expect(repos.mealSeries.editDay(s.id, '2027-01-07', [{ title: 'X' }])).rejects.toThrow(/does not repeat on that day/)
   })
 })
 
