@@ -15,6 +15,11 @@
  * nothing else: no database read or write, no Keychain access, no listener, no
  * timer and no CloudKit call. The app then behaves exactly as without sync, and
  * Settings shows no Household sharing row (./syncStore.ts stays all false).
+ *
+ * Phase 4 (#280) adds the household share and the invitations (createCloudKitSharing):
+ * an invitation the runtime takes from the module's slot (a tapped link) or resolves
+ * (a pasted one) is offered to the join sheet through ./syncStore.ts
+ * (householdJoin), which ./HouseholdJoinHost.tsx shows.
  */
 import { AppState, Platform } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
@@ -23,14 +28,16 @@ import { getDb } from '../../lib/db/client'
 import { emit, emitAll, subscribe } from '../../lib/db/bus'
 import { logError } from '../../lib/logger'
 import { presentation } from '../../lib/screensaver/presented'
-import { createCloudKitTransport, runCloudKitCheck } from '../../lib/sync/cloudkit-transport'
+import { createCloudKitSharing, createCloudKitTransport, runCloudKitCheck } from '../../lib/sync/cloudkit-transport'
 import { createSyncRuntime, type DeviceMarker, type SyncRuntime } from '../../lib/sync/runtime'
 import { appLocksHeld } from '../../lib/sync/scheduler'
-import { householdSyncFlags } from './syncStore'
+import { householdJoin, householdSyncFlags } from './syncStore'
 
-export type { SyncRuntime, SyncView, MarkerFailed } from '../../lib/sync/runtime'
+export type { SyncRuntime, SyncView, MarkerFailed, InviteResult, InvitationJoinResult, NotOwner } from '../../lib/sync/runtime'
 export type { JoinResult, TurnOnResult, CycleResult } from '../../lib/sync/engine'
-export type { CloudKitCheckReport, ZoneRef } from '../../lib/sync/types'
+export type { CloudKitCheckReport, Invitation, Participant, ShareAnchor, ZoneRef } from '../../lib/sync/types'
+export type { JoinImpact } from '../../lib/sync/sharing-copy'
+export { SharingError } from '../../lib/sync/types'
 import * as sharingCopy from '../../lib/sync/sharing-copy'
 
 /** The words of Settings, Household sharing (lib/sync/sharing-copy.ts). */
@@ -106,7 +113,10 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
       isDimmed: () => presentation.isOverlayActive(),
       onError: (err) => logError('sync', err),
       cloudKitCheck: isDevBuild() ? () => runCloudKitCheck() : undefined,
+      sharing: createCloudKitSharing() ?? undefined,
     })
+    // An invitation the runtime took (a tapped link) or resolved (a pasted one) opens the join sheet.
+    rt.onInvitation((invitation) => (invitation ? householdJoin.offer(invitation) : householdJoin.forget()))
     const refresh = () =>
       rt
         .view()
@@ -131,4 +141,5 @@ export function resetHouseholdSyncForTests(): void {
   runtime = null
   starting = null
   householdSyncFlags.reset()
+  householdJoin.reset()
 }

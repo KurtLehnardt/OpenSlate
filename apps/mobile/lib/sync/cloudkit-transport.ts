@@ -29,11 +29,16 @@
  * components/sync/syncRuntime.ts is the only file that imports this one (rule 5 of
  * lib/no-cloud-code.test.ts), and only uses it in a build made with
  * OPENSLATE_ICLOUD_SYNC=1. runCloudKitCheck below is the development-only CloudKit
- * check (16.5, items 16 and 17).
+ * check (16.5, items 16 and 17). CloudKitSharing below is the household share and the
+ * invitations of phase 4 (#280), which the runtime calls for Settings, Household sharing
+ * and the join question; the engine never does.
  */
 import {
   getHouseholdSync,
+  INVITATION_EVENT,
+  type HouseholdSharingModule,
   type HouseholdSyncModule,
+  type NativeAnchor,
   type NativeError,
   type NativeItemFailure,
   type NativeResult,
@@ -42,8 +47,15 @@ import {
 } from '../../modules/openslate-household-sync'
 import {
   RECORD_TYPES,
+  SharingError,
   SyncTransportError,
   type AccountStatus,
+  type Invitation,
+  type Participant,
+  type ParticipantStatus,
+  type PublicPermission,
+  type ShareAnchor,
+  type SharingApi,
   type CloudKitCheckReport,
   type BatchOp,
   type CreateMetaResult,
@@ -426,6 +438,171 @@ export function createCloudKitTransport(scope: Scope, native: HouseholdSyncModul
     return null
   }
   return new CloudKitTransport(native, scope)
+}
+
+/** A native answer for a sharing call: its value, or CloudKit's code as a SharingError. */
+function sharingError(error: NativeError): SharingError {
+  const retry = typeof error.retryAfterSeconds === 'number' && error.retryAfterSeconds > 0 ? error.retryAfterSeconds : undefined
+  return new SharingError(error.code, error.message ? `${error.code}: ${error.message}` : error.code, retry)
+}
+
+const malformedSharing = (what: string) => new SharingError('internalError', `The household sync module returned a malformed ${what}.`)
+
+const PERMISSIONS: ReadonlySet<string> = new Set(['none', 'readOnly', 'readWrite'])
+
+const STATUSES: Readonly<Record<string, ParticipantStatus>> = { pending: 'invited', accepted: 'joined', removed: 'removed' }
+
+/** A native invitation as the runtime's Invitation. */
+export function asInvitation(v: unknown): Invitation {
+  if (!isObject(v)) throw malformedSharing('invitation')
+  const { id, title, ownerName, url, zoneName, zoneOwner, isOwner } = v
+  if (typeof id !== 'string' || !id || typeof zoneName !== 'string' || typeof zoneOwner !== 'string') throw malformedSharing('invitation')
+  return {
+    id,
+    title: typeof title === 'string' ? title : '',
+    ownerName: typeof ownerName === 'string' ? ownerName : '',
+    url: typeof url === 'string' ? url : '',
+    zone: { zoneName, ownerName: zoneOwner },
+    isOwner: isOwner === true,
+  }
+}
+
+/** A native participant as the runtime's Participant. */
+export function asParticipant(v: unknown): Participant {
+  if (!isObject(v) || typeof v.id !== 'string') throw malformedSharing('participant')
+  return {
+    id: v.id,
+    name: typeof v.name === 'string' ? v.name : '',
+    owner: v.role === 'owner',
+    status: (typeof v.status === 'string' && STATUSES[v.status]) || 'unknown',
+    me: v.isCurrentUser === true,
+  }
+}
+
+/**
+ * The household share and the invitations (docs/specs/household-sync.md 4.2, 5, 7.3,
+ * 7.4, 7.6, 11.1; phase 4) over the native module. Every failure is a SharingError
+ * with CloudKit's code name, so the screen can say what went wrong. Owner calls go to
+ * the private database and leaveShare to the shared one; the module decides.
+ */
+/** What CloudKitSharing needs of the native module: the sharing calls, and its event. */
+export type SharingNative = HouseholdSharingModule & Pick<HouseholdSyncModule, 'isConfigured'> & {
+  addListener?(event: typeof INVITATION_EVENT, listener: () => void): { remove(): void }
+}
+
+export class CloudKitSharing implements SharingApi {
+  private readonly timeoutMs: number
+
+  constructor(
+    private readonly native: SharingNative,
+    opts: { timeoutMs?: number } = {}
+  ) {
+    this.timeoutMs = opts.timeoutMs ?? NATIVE_CALL_TIMEOUT_MS
+  }
+
+  /** A native call's value, or its error. `timed` false: the call waits on the person (the sharing sheet). */
+  private async call<T>(run: () => Promise<NativeResult<T>>, timed = true): Promise<T> {
+    let res: NativeResult<T>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      if (timed) {
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new NativeCallTimedOut()), this.timeoutMs)
+        })
+        res = await Promise.race([run(), timeout])
+      } else {
+        res = await run()
+      }
+    } catch (err) {
+      if (err instanceof NativeCallTimedOut) throw new SharingError('responseLost', 'The household sync module did not answer in time.')
+      throw new SharingError('internalError', err instanceof Error ? err.message : String(err))
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    if (!isObject(res)) throw malformedSharing('answer')
+    if (res.error !== undefined) {
+      if (!isObject(res.error) || typeof res.error.code !== 'string') throw malformedSharing('error')
+      throw sharingError(res.error)
+    }
+    return res.value as T
+  }
+
+  async ensureShare(zone: ZoneRef, title: string): Promise<{ url: string; publicPermission: PublicPermission }> {
+    const res = await this.call(() => this.native.ensureShare(toNativeZone(zone), title))
+    if (!isObject(res) || typeof res.url !== 'string' || !res.url) throw malformedSharing('share')
+    const permission = typeof res.publicPermission === 'string' && PERMISSIONS.has(res.publicPermission) ? (res.publicPermission as PublicPermission) : 'readWrite'
+    return { url: res.url, publicPermission: permission }
+  }
+
+  async resetPublicPermission(zone: ZoneRef): Promise<'none' | 'reset' | 'no_share'> {
+    const res = await this.call(() => this.native.resetPublicPermission(toNativeZone(zone)))
+    if (res === 'reset' || res === 'none') return res
+    if (res === 'noShare') return 'no_share'
+    throw malformedSharing('permission answer')
+  }
+
+  async presentShareSheet(zone: ZoneRef, anchor: ShareAnchor | null): Promise<{ changed: boolean }> {
+    const a: NativeAnchor =
+      anchor && [anchor.x, anchor.y, anchor.width, anchor.height].every(Number.isFinite) ? { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height } : {}
+    const res = await this.call(() => this.native.presentShareSheet(toNativeZone(zone), a), false)
+    return { changed: isObject(res) && res.changed === true }
+  }
+
+  async participants(zone: ZoneRef): Promise<Participant[]> {
+    const res = await this.call(() => this.native.participants(toNativeZone(zone)))
+    if (!Array.isArray(res)) throw malformedSharing('participant list')
+    return res.map(asParticipant)
+  }
+
+  async removeParticipant(zone: ZoneRef, participantId: string): Promise<void> {
+    await this.call(() => this.native.removeParticipant(toNativeZone(zone), participantId))
+  }
+
+  async stopSharing(zone: ZoneRef): Promise<void> {
+    await this.call(() => this.native.stopSharing(toNativeZone(zone)))
+  }
+
+  async takePendingInvitation(): Promise<Invitation | null> {
+    const res = await this.call(() => this.native.takePendingInvitation())
+    return res === null || res === undefined ? null : asInvitation(res)
+  }
+
+  async fetchInvitation(url: string): Promise<Invitation> {
+    return asInvitation(await this.call(() => this.native.fetchInvitation(url)))
+  }
+
+  async acceptInvitation(id: string): Promise<ZoneRef> {
+    const res = await this.call(() => this.native.acceptInvitation(id))
+    if (!isObject(res) || typeof res.zoneName !== 'string' || typeof res.ownerName !== 'string') throw malformedSharing('zone')
+    return { zoneName: res.zoneName, ownerName: res.ownerName }
+  }
+
+  async leaveShare(zone: ZoneRef): Promise<void> {
+    await this.call(() => this.native.leaveShare(toNativeZone(zone)))
+  }
+
+  async qrCode(text: string, size: number): Promise<string> {
+    const res = await this.call(() => this.native.qrCodePng(text, Math.max(64, Math.min(2048, Math.round(size)))))
+    if (typeof res !== 'string' || !res.startsWith('file://')) throw malformedSharing('QR code')
+    return res
+  }
+
+  onInvitation(fn: () => void): () => void {
+    if (typeof this.native.addListener !== 'function') return () => undefined
+    const sub = this.native.addListener(INVITATION_EVENT, () => fn())
+    return () => sub.remove()
+  }
+}
+
+/** The household share and invitations, or null when the build cannot sync (as createCloudKitTransport). */
+export function createCloudKitSharing(native: SharingNative | null = getHouseholdSync()): SharingApi | null {
+  if (!native) return null
+  try {
+    if (!native.isConfigured()) return null
+  } catch {
+    return null
+  }
+  return new CloudKitSharing(native)
 }
 
 

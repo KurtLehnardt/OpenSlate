@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { householdSyncFlags, type HouseholdSyncFlags } from '../components/sync/syncStore'
+import { householdJoin, householdSyncFlags, type HouseholdJoinPrompt, type HouseholdSyncFlags } from '../components/sync/syncStore'
 
 /**
  * Whether this build has household sync, and whether this device syncs now. Both are
@@ -8,4 +8,9 @@ import { householdSyncFlags, type HouseholdSyncFlags } from '../components/sync/
  */
 export function useHouseholdSyncFlags(): HouseholdSyncFlags {
   return useSyncExternalStore(householdSyncFlags.subscribe, householdSyncFlags.get)
+}
+
+/** The household join sheet's state (an invitation waiting, the sheet open). Plain state: loads nothing. */
+export function useHouseholdJoinPrompt(): HouseholdJoinPrompt {
+  return useSyncExternalStore(householdJoin.subscribe, householdJoin.get)
 }

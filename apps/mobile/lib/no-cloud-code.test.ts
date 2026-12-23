@@ -772,7 +772,9 @@ describe('the Open-Meteo network allowance', () => {
  *     against the tree;
  *   - rule 5: no file but components/sync/syncRuntime.ts imports the CloudKit
  *     transport (lib/sync/cloudkit-transport.ts), lib/sync's own files included,
- *     and no file but those two names createCloudKitTransport or CloudKitTransport;
+ *     and no file but those two names createCloudKitTransport or CloudKitTransport,
+ *     nor the household share over the native module (createCloudKitSharing,
+ *     CloudKitSharing; phase 4);
  *   - rule 5: the scheduler reads kv sync.enabled first in every run, before it
  *     calls the engine (with the sync-off spy tests in lib/sync/runtime.test.ts and
  *     components/sync/syncRuntime.test.ts);
@@ -825,7 +827,7 @@ export function scanSync(files: Files): string[] {
     if (file !== SYNC_RUNTIME && file !== SYNC_TRANSPORT_FILE) {
       if (specs.some((spec) => importsTransport(files, file, spec))) {
         problems.push(`${file} imports the CloudKit transport; only ${SYNC_RUNTIME} builds the engine with it (rule 5)`)
-      } else if (/\bcreateCloudKitTransport\b|\bCloudKitTransport\b/.test(text)) {
+      } else if (/\bcreateCloudKitTransport\b|\bCloudKitTransport\b|\bcreateCloudKitSharing\b|\bCloudKitSharing\b/.test(text)) {
         problems.push(`${file} names the CloudKit transport; only ${SYNC_RUNTIME} builds the engine with it (rule 5)`)
       }
     }
@@ -875,6 +877,9 @@ describe('the household sync engine and its one runtime (rules 4 and 5)', () => 
       ['lib/sync/runtime.ts', "import { createCloudKitTransport } from './cloudkit-transport'"],
       ['lib/sync/engine.ts', "export { CloudKitTransport } from './cloudkit-transport.ts'"],
       ['lib/sync/x.ts', 'const t = createCloudKitTransport(scope)'],
+      // Phase 4: the household share over the native module is built by the binding only, too.
+      ['lib/sync/runtime.ts', 'const s = createCloudKitSharing()'],
+      ['components/sync/HouseholdJoinHost.tsx', 'const s = new CloudKitSharing(native)'],
       ['lib/sync/engine.ts', "const r = await fetch('https://example.com')"],
       ['lib/sync/x.ts', 'const r = await globalThis.fetch(u)'],
       ['lib/sync/testing/y.ts', "import { fetch } from 'expo/fetch'"],

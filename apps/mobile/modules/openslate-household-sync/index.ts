@@ -100,6 +100,42 @@ export interface NativeDatabaseChanges {
 /** The Meta record's fields (section 4.1). */
 export type NativeMetaFields = Record<string, string | number>
 
+/** The zone-wide share of the owner's household zone (7.3). */
+export interface NativeShare {
+  url: string
+  /** `none`, `readOnly` or `readWrite`; never set to anything but `none` by this module. */
+  publicPermission: string
+}
+
+/** A household invitation the module holds until the person confirms (7.4). */
+export interface NativeInvitation {
+  /** Names the CKShare.Metadata the module holds. */
+  id: string
+  title: string
+  /** The share owner's name as iCloud reports it, or empty. */
+  ownerName: string
+  url: string
+  zoneName: string
+  /** The zone owner's user record name. */
+  zoneOwner: string
+  /** The signed-in Apple ID owns this share. */
+  isOwner: boolean
+}
+
+/** One person in the share (7.6). */
+export interface NativeParticipant {
+  id: string
+  name: string
+  /** `owner`, `privateUser`, `publicUser` or `unknown`. */
+  role: string
+  /** `pending`, `accepted`, `removed` or `unknown`. */
+  status: string
+  isCurrentUser: boolean
+}
+
+/** Where the sharing sheet's popover points on iPad, in window coordinates; empty: the middle of the screen. */
+export type NativeAnchor = { x: number; y: number; width: number; height: number } | Record<string, never>
+
 export interface HouseholdSyncModule {
   /** Whether this build was made with OPENSLATE_ICLOUD_SYNC=1 (its Info.plist names the container). Never touches CloudKit. */
   isConfigured(): boolean
@@ -130,13 +166,48 @@ export interface HouseholdSyncModule {
   ): Promise<NativeResult<{ ok: true; systemFields: string } | { ok: false; server: NativeRecord }>>
 }
 
-let cached: HouseholdSyncModule | null | undefined
+/**
+ * Sharing the household across Apple IDs (phase 4; sections 5, 7.3, 7.4, 7.6 and
+ * 11.1). Owner calls use the private database; leaveShare the shared one.
+ */
+export interface HouseholdSharingModule {
+  /** The zone-wide share of the owner's zone (private database), created when missing with publicPermission none. */
+  ensureShare(zone: NativeZone, title: string): Promise<NativeResult<NativeShare>>
+  /** Sets the share's publicPermission back to none: `reset`, or `none` when it already was, `noShare` without a share. */
+  resetPublicPermission(zone: NativeZone): Promise<NativeResult<string>>
+  /** UICloudSharingController offering private, read-write participation only; resolves when it closes. */
+  presentShareSheet(zone: NativeZone, anchor: NativeAnchor): Promise<NativeResult<{ changed: boolean }>>
+  participants(zone: NativeZone): Promise<NativeResult<NativeParticipant[]>>
+  removeParticipant(zone: NativeZone, participantId: string): Promise<NativeResult<null>>
+  /** Deletes the share; the zone stays. */
+  stopSharing(zone: NativeZone): Promise<NativeResult<null>>
+  /** The invitation the AppDelegate hook put in the slot, taken out of it and held under an id; null when none. */
+  takePendingInvitation(): Promise<NativeResult<NativeInvitation | null>>
+  /** CKFetchShareMetadataOperation for a pasted link; held like a tapped invitation. */
+  fetchInvitation(url: string): Promise<NativeResult<NativeInvitation>>
+  /** CKAcceptSharesOperation for a held invitation, only after the person confirmed. */
+  acceptInvitation(id: string): Promise<NativeResult<NativeZone>>
+  /** A participant leaves the share (shared database). */
+  leaveShare(zone: NativeZone): Promise<NativeResult<null>>
+  /** A QR code PNG made with CoreImage, written to the app's caches; a file:// URI. */
+  qrCodePng(text: string, size: number): Promise<NativeResult<string>>
+}
+
+/** The module's one event: a link was tapped while the app runs (it carries nothing; the slot holds the invitation). */
+export const INVITATION_EVENT = 'onInvitation'
+
+/** The whole native module; its object also emits events (expo-modules-core's EventEmitter). */
+export type HouseholdSyncNative = HouseholdSyncModule & HouseholdSharingModule & {
+  addListener?(event: typeof INVITATION_EVENT, listener: () => void): { remove(): void }
+}
+
+let cached: HouseholdSyncNative | null | undefined
 
 /** The native module, or null when this build does not contain it. Never throws. */
-export function getHouseholdSync(): HouseholdSyncModule | null {
+export function getHouseholdSync(): HouseholdSyncNative | null {
   if (cached !== undefined) return cached
   try {
-    cached = requireOptionalNativeModule<HouseholdSyncModule>('OpenSlateHouseholdSync')
+    cached = requireOptionalNativeModule<HouseholdSyncModule>('OpenSlateHouseholdSync') as HouseholdSyncNative | null
   } catch {
     cached = null
   }

@@ -434,7 +434,7 @@ describe('turning on again, and a second device on the same Apple ID (11.2, 7.5)
     const ha = harness(ck, a)
     await ha.rt.start()
     await a.insert('albums', { id: 'al1', household_id: 'h1', title: 'Trip' })
-    expect(await ha.rt.joinPreview('h1')).toEqual({ pending: expect.any(Number), sameHousehold: true, albums: 1, photos: 0 })
+    expect(await ha.rt.joinPreview('h1')).toEqual({ pending: expect.any(Number), sameHousehold: true, albums: 1, photos: 0, hasHousehold: true })
     expect((await ha.rt.joinPreview('h1')).pending).toBeGreaterThan(0)
     expect((await ha.rt.joinPreview('h-other')).sameHousehold).toBe(false)
     // Not known (a household_mismatch pause): always another household.
