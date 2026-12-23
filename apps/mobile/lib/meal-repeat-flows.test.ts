@@ -309,6 +309,31 @@ describe('making a meal repeat again after a stop (#329 review, F1)', () => {
   })
 })
 
+describe('a first make skips the meal day only (#329 review round 2, B1)', () => {
+  it('a meal already planned on a later rule day shows with the repeat, and the repeat comes back when it goes', async () => {
+    const meal = await repos.meals.upsertSlot({ household_id: 'h1', date: TUE, meal_type: 'dinner', title: 'Tacos', recipe_id: 'tacos' })
+    const soup = await repos.meals.upsertSlot({ household_id: 'h1', date: '2027-01-19', meal_type: 'dinner', title: 'Soup', recipe_id: 'soup' })
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: 'RRULE:FREQ=WEEKLY;BYDAY=TU', endDate: null })
+    expect((await repos.mealSeries.get(repeatSeriesId(meal.id)))!.skip_dates).toEqual([TUE])
+    expect((await grid('2027-01-19', '2027-01-19'))['2027-01-19']).toEqual(['MEAL:Soup', 'REP:Tacos'])
+    await repos.meals.remove(soup.id)
+    expect((await grid('2027-01-19', '2027-01-19'))['2027-01-19']).toEqual(['REP:Tacos'])
+  })
+
+  it('on a rewrite, a meal for other members does not hide the repeat (N1)', async () => {
+    await db.exec(`INSERT INTO members (id, household_id, name, role, color, sort_order) VALUES ('kid', 'h1', 'Kid', 'child', '#0f0', 1)`)
+    const meal = await repos.meals.upsertSlot({ household_id: 'h1', date: TUE, meal_type: 'dinner', title: 'Tacos', recipe_id: 'tacos', member_ids: ['ann'] })
+    const R = repeatSeriesId(meal.id)
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: 'RRULE:FREQ=WEEKLY;BYDAY=TU', endDate: null })
+    await runSeriesAction(repos.mealSeries, { kind: 'stopFrom', seriesId: R, day: WED })
+    await repos.meals.upsertSlot({ household_id: 'h1', date: '2027-01-12', meal_type: 'dinner', title: 'Soup', member_ids: ['kid'] })
+    await repos.meals.upsertSlot({ household_id: 'h1', date: '2027-01-19', meal_type: 'dinner', title: 'Stew' })
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: 'RRULE:FREQ=WEEKLY;BYDAY=TU', endDate: null })
+    // The Kid's soup leaves Ann's repeat on Jan 12; a meal for everyone on Jan 19 keeps that day skipped.
+    expect((await repos.mealSeries.get(R))!.skip_dates).toEqual([TUE, '2027-01-19'])
+  })
+})
+
 describe('Plan my week following its own earlier meal (#329 review, F4)', () => {
   it('writes the meal and leaves the repeats in the slot alone when no replace was chosen', async () => {
     const first = await applyMealPlan(plan([slot(WED, 'dinner', 'soup')]), { repos, calendar: false })

@@ -122,6 +122,8 @@ export interface MealRepeatRowProps {
   repeatText: string | null;
   /** The day Stop starts from when it is not the day after the meal (today, for an older meal), for its question. */
   stopFromLabel?: string | null;
+  /** False: the repeat already ended before Stop would start (an old meal), so there is nothing to stop. */
+  canStop?: boolean;
   busy?: boolean;
   onMake: () => void;
   onChange: () => void;
@@ -135,7 +137,7 @@ export interface MealRepeatRowProps {
  * that changes that repeat (the same series, never a second one) and Stop
  * repeating, which asks first and keeps the meal.
  */
-export function MealRepeatRow({ title, dayLabel, repeatText, stopFromLabel = null, busy = false, onMake, onChange, onStop }: MealRepeatRowProps) {
+export function MealRepeatRow({ title, dayLabel, repeatText, stopFromLabel = null, canStop = true, busy = false, onMake, onChange, onStop }: MealRepeatRowProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeRepeatSectionStyles(colors), [colors]);
   const labels = repeatActionLabels(title, dayLabel);
@@ -173,6 +175,7 @@ export function MealRepeatRow({ title, dayLabel, repeatText, stopFromLabel = nul
         >
           <Text style={styles.actionText}>Change repeat</Text>
         </TouchableOpacity>
+        {canStop ? (
         <TouchableOpacity
           style={styles.action}
           onPress={() => confirm(stopOwnRepeatPrompt(title, dayLabel, stopFromLabel), onStop)}
@@ -183,6 +186,7 @@ export function MealRepeatRow({ title, dayLabel, repeatText, stopFromLabel = nul
         >
           <Text style={[styles.actionText, { color: colors.dangerText }]}>Stop repeating</Text>
         </TouchableOpacity>
+        ) : null}
       </View>
     </View>
   );

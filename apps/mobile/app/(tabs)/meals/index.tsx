@@ -287,9 +287,15 @@ export default function MealsScreen() {
   );
   // The meal's own repeat (5.3): its series still shows after the meal's day. Editing it edits that series (N1).
   const ownRepeat = useMemo(
-    () => (panelMeal ? mealOwnRepeat(panelMeal, lineageRows ?? seriesRows ?? []) : null),
-    [panelMeal, lineageRows, seriesRows]
+    () => (panelMeal ? mealOwnRepeat(panelMeal, (lineageQuery.isPlaceholderData ? undefined : lineageRows) ?? seriesRows ?? []) : null),
+    [panelMeal, lineageRows, seriesRows, lineageQuery.isPlaceholderData]
   );
+  // The earliest end of the meal's own repeat being made or changed: its first shown day after the meal, past the
+  // member's skipped days when it is changed (#329 review, F3 and N4).
+  const ruleMinEnd =
+    panelMeal && ruleDraft
+      ? firstRepeatDayAfter(ruleDraft.custom, ruleDraft.anchor, panelMeal.date, ruleDraft.seriesId && ownRepeat ? ownRepeat.member.skip_dates : [])
+      : null;
 
   // The meal sheet of a slot that is empty now (its last dish removed, its repeat skipped or stopped, or a change on
   // another device) closes; an edit of a repeat that is gone goes back to the sheet.
@@ -562,7 +568,7 @@ export default function MealsScreen() {
   const saveRule = useCallback(async () => {
     if (!panelMeal || !ruleDraft) return;
     const problem =
-      mealRepeatValueProblem(ruleDraft.custom, ruleDraft.anchor, firstRepeatDayAfter(ruleDraft.custom, ruleDraft.anchor, panelMeal.date)) ??
+      mealRepeatValueProblem(ruleDraft.custom, ruleDraft.anchor, ruleMinEnd) ??
       // An end raised past a later member of the lineage would do nothing (#329 review, F6).
       (ruleDraft.seriesId && ownRepeat && endOfCustom(ruleDraft.custom) !== ruleDraft.shownEnd
         ? endPastNextProblem(ownRepeat.member, ownRepeat.lineage, endOfCustom(ruleDraft.custom))
@@ -595,7 +601,7 @@ export default function MealsScreen() {
       action = { kind: 'makeRepeat', mealId: panelMeal.id, rule, endDate: end };
     }
     if (await runRepeat(action)) backToSheet();
-  }, [panelMeal, ruleDraft, runRepeat, backToSheet, ownRepeat]);
+  }, [panelMeal, ruleDraft, runRepeat, backToSheet, ownRepeat, ruleMinEnd]);
 
   const panelCategory = panel ? allCategories.find((c) => c.key === panel.mealType) : undefined;
   const panelName = panel ? categoryName(allCategories, panel.mealType) : '';
@@ -837,6 +843,7 @@ export default function MealsScreen() {
                   dayLabel={panelDay}
                   repeatText={ownRepeat ? repeatsText(ownRepeat.member.recurrence, ownRepeat.end) : null}
                   stopFromLabel={ownStop && ownStop !== addDays(panelMeal.date, 1) ? dayKeyLabel(ownStop) : null}
+                  canStop={!(ownRepeat && ownStop && ownRepeat.end !== null && ownRepeat.end < ownStop)}
                   busy={repeatBusy}
                   onMake={openRuleEditor}
                   onChange={openRuleEditor}
@@ -896,7 +903,7 @@ export default function MealsScreen() {
             title={ruleDraft.seriesId ? `Change how ${panelMeal.title} repeats` : `Make ${panelMeal.title} repeat`}
             value={ruleDraft.custom}
             anchor={ruleDraft.anchor}
-            minEnd={firstRepeatDayAfter(ruleDraft.custom, ruleDraft.anchor, panelMeal.date)}
+            minEnd={ruleMinEnd}
             onChange={(custom) => setRuleDraft({ ...ruleDraft, custom })}
             onCancel={backToSheet}
             onSave={() => void saveRule()}

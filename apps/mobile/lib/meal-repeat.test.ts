@@ -283,6 +283,8 @@ describe('the #329 review fixes', () => {
     // A later member starts on a shown day of its own.
     expect(firstRepeatDayAfter(weekly, '2027-01-19', TUE)).toBe('2027-01-19')
     expect(firstRepeatDayAfter({ ...weekly, interval: 9 }, TUE, TUE)).toBeNull()
+    // Skipped days are not shown days (round 2, N4).
+    expect(firstRepeatDayAfter(weekly, TUE, TUE, [TUE, '2027-01-12', '2027-01-19'])).toBe('2027-01-26')
     expect(mealRepeatValueProblem({ ...weekly, end: { kind: 'until', date: TUE } }, TUE, '2027-01-12')).toBe(
       'End on Tuesday 12 January or later, so the meal repeats at least once.'
     )
@@ -297,6 +299,9 @@ describe('the #329 review fixes', () => {
     expect(endPastNextProblem(root, [root, later], '2027-01-26')).toBe(msg)
     expect(endPastNextProblem(root, [root, later], '2027-01-25')).toBeNull()
     expect(endPastNextProblem(later, [root, later], null)).toBeNull()
+    // After a stop the later member is emptied: the message says the repeat was stopped (round 2, N5).
+    const stopped = { ...later, end_date: '2027-01-26', skip_dates: ['2027-01-26'] }
+    expect(endPastNextProblem(root, [root, stopped], null)).toBe('This repeat was stopped from Tuesday 26 January, so it cannot end later than Monday 25 January.')
     const d = draftOf(root, [root, later])
     expect(() => draftChange(root, [root, later], { ...d, custom: { ...d.custom, end: { kind: 'never' } } }, '2027-01-12')).toThrow(msg)
     expect(draftChange(root, [root, later], { ...d, custom: { ...d.custom, end: { kind: 'until', date: '2027-01-19' } } }, '2027-01-12').change).toEqual({

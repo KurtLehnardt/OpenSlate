@@ -508,8 +508,6 @@ const { addDays } = await import('../../lib/task-schedule')
 const { formatChipDate } = await import('../../lib/date-chips')
 
 const MONDAY = WEEK[0]
-const { householdTodayKey } = await import('../../lib/dates')
-const TODAY = householdTodayKey('UTC')
 /** A repeating dinner: every day from Monday unless `over` says otherwise. */
 const series = (over: Record<string, unknown> = {}) => ({
   id: 's1',
@@ -846,22 +844,51 @@ describe('the Meals tab with repeating meals', () => {
     expect(host.querySelector('[data-testid="meal-repeat-summary"]')!.textContent).toBe(`Every week on Tue, until ${last}`)
   })
 
-  it("Stop repeating in a meal's sheet asks first, keeps the meal and stops the series from the next day", async () => {
+  it("Stop repeating in a meal's sheet asks first, keeps the meal and stops the series from the next day, or from today for an older meal", async () => {
     const R = repeatSeriesId('m1')
     state.meals = [meal()]
     state.series = [series({ id: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: TUESDAY, skip_dates: [TUESDAY] })]
-    const { host, act } = mount(createElement(MealsScreen))
-    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
-    act(() => byLabel(host, 'Stop repeating Tacos').click())
-    // From the day after the meal, or from today when the meal is older (#329 review, F5).
-    const from = TODAY > addDays(TUESDAY, 1) ? TODAY : addDays(TUESDAY, 1)
-    expect(state.alerts.at(-1)!.message).toBe(
-      from === addDays(TUESDAY, 1)
-        ? `Tacos will not repeat after ${DAY}. The meal on ${DAY} stays.`
-        : `Tacos will not repeat from ${dayKeyLabel(from)} on. The days before it, and the meal on ${DAY}, stay.`
-    )
-    await pressAlert(act, 'Stop repeating')
-    expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: R, day: from }])
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // On the meal's own day: from the day after it.
+      vi.setSystemTime(new Date(`${TUESDAY}T12:00:00Z`))
+      let m = mount(createElement(MealsScreen))
+      m.act(() => byLabel(m.host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+      m.act(() => byLabel(m.host, 'Stop repeating Tacos').click())
+      expect(state.alerts.at(-1)!.message).toBe(`Tacos will not repeat after ${DAY}. The meal on ${DAY} stays.`)
+      await pressAlert(m.act, 'Stop repeating')
+      expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: R, day: addDays(TUESDAY, 1) }])
+      document.body.innerHTML = ''
+      state.calls = []
+
+      // Three days later, the same week: from today (#329 review, F5).
+      const today = addDays(TUESDAY, 3)
+      vi.setSystemTime(new Date(`${today}T12:00:00Z`))
+      m = mount(createElement(MealsScreen))
+      m.act(() => byLabel(m.host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+      m.act(() => byLabel(m.host, 'Stop repeating Tacos').click())
+      expect(state.alerts.at(-1)!.message).toBe(`Tacos will not repeat from ${dayKeyLabel(today)} on. The days before it, and the meal on ${DAY}, stay.`)
+      await pressAlert(m.act, 'Stop repeating')
+      expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: R, day: today }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("an old meal whose repeat ended before today has nothing to stop (round 2, N3)", () => {
+    const R = repeatSeriesId('m1')
+    state.meals = [meal()]
+    state.series = [series({ id: R, title: 'Tacos', recurrence: 'RRULE:FREQ=DAILY', start_date: TUESDAY, end_date: addDays(TUESDAY, 1), skip_dates: [TUESDAY] })]
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(`${addDays(TUESDAY, 4)}T12:00:00Z`))
+      const { host, act } = mount(createElement(MealsScreen))
+      act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+      expect(host.querySelector('[data-testid="meal-repeat"]')!.textContent).toContain('Repeats every day')
+      expect(host.querySelector('[aria-label="Stop repeating Tacos"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('under the member filter each row shows by its own members', () => {
@@ -908,7 +935,7 @@ describe('the Meals tab with repeating meals', () => {
     act(() => byLabel(host, 'Save').click())
     await settle(act)
     expect(seriesCalls()).toEqual([])
-    expect(host.textContent).toContain(`This repeat ends on ${dayKeyLabel(addDays(cut, -1))}, where a later change to it starts, so it cannot end later.`)
+    expect(host.textContent).toContain(`This repeat was stopped from ${dayKeyLabel(cut)}, so it cannot end later than ${dayKeyLabel(addDays(cut, -1))}.`)
   })
 
   it('the repeat buttons wait until the whole lineage has loaded (F7)', () => {

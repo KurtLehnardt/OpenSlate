@@ -34,6 +34,7 @@ import { dishViews, type DishView, type RemovalPrompt } from './meal-sheet'
 import {
   buildMealRule,
   effectiveEnd,
+  isEmptied,
   lineageOf,
   lineageRoot,
   nextOccurrenceAfter,
@@ -95,11 +96,12 @@ export function mealRepeatValueProblem(custom: CustomRepeat, anchor: string, min
 
 /**
  * The first day the repeat of an editor value would show after the meal's own
- * day `mealDate` (and on or after `anchor`, the member's first day), or null
- * when the value is outside the subset. A meal's own repeat skips the meal's
+ * day `mealDate` (and on or after `anchor`, the member's first day), not one
+ * of `skipDates` (the member's skipped days, for a change), or null when the
+ * value is outside the subset. A meal's own repeat skips the meal's
  * day, so an end before this day would leave it with nothing to show.
  */
-export function firstRepeatDayAfter(custom: CustomRepeat, anchor: string, mealDate: string): string | null {
+export function firstRepeatDayAfter(custom: CustomRepeat, anchor: string, mealDate: string, skipDates: readonly string[] = []): string | null {
   let rule: string
   try {
     rule = ruleOfCustom(custom, anchor)
@@ -107,7 +109,10 @@ export function firstRepeatDayAfter(custom: CustomRepeat, anchor: string, mealDa
     return null
   }
   const from = anchor > mealDate ? anchor : addDays(mealDate, 1)
-  return ruleDays(rule, anchor, from, addDays(from, 7 * (MAX_MEAL_REPEAT_WEEKS + 1)))[0] ?? null
+  const skipped = new Set(skipDates)
+  // Far enough to pass a run of skipped days (each skip moves the first shown day one occurrence on).
+  const to = addDays(from, 7 * (MAX_MEAL_REPEAT_WEEKS + 1) * (skipped.size + 1))
+  return ruleDays(rule, anchor, from, to).find((d) => !skipped.has(d)) ?? null
 }
 
 /**
@@ -119,7 +124,10 @@ export function endPastNextProblem(series: SeriesLike, lineage: readonly SeriesL
   const ordered = lineageOf(lineage.some((r) => r.id === series.id) ? lineage : [...lineage, series], lineageRoot(series))
   const next = ordered[ordered.findIndex((r) => r.id === series.id) + 1]
   if (!next || (end !== null && end < next.start_date)) return null
-  return `This repeat ends on ${dayKeyLabel(addDays(next.start_date, -1))}, where a later change to it starts, so it cannot end later. Pick that day or an earlier one.`
+  const last = dayKeyLabel(addDays(next.start_date, -1))
+  // An emptied member is a stop: nothing of the repeat comes after it.
+  if (isEmptied(next)) return `This repeat was stopped from ${dayKeyLabel(next.start_date)}, so it cannot end later than ${last}.`
+  return `This repeat ends on ${last}, where a later change to it starts, so it cannot end later. Pick that day or an earlier one.`
 }
 
 /**

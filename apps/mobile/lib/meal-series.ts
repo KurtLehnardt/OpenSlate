@@ -429,7 +429,8 @@ export function remadeSkipDates(mealDate: string, rule: string, lineage: readonl
  * Make meal M repeat with `rule`. `rows` holds R's lineage as stored (R and
  * the series split from it). `createdAt` is the timestamp a new R takes; an
  * existing R keeps its own. `mealDays`: the days after M's that have a meal in
- * M's slot (remadeSkipDates).
+ * M's slot for R's members (remadeSkipDates); used only on a rewrite over an
+ * earlier lineage, never on a first write.
  */
 export function makeRepeatPlan(
   meal: RepeatSource,
@@ -456,7 +457,8 @@ export function makeRepeatPlan(
     recurrence,
     start_date: meal.date,
     end_date: null,
-    skip_dates: remadeSkipDates(meal.date, recurrence, lineage, mealDays),
+    // A first write skips M's date only (spec 5.3): a meal already planned on a later day shows with the repeat.
+    skip_dates: remadeSkipDates(meal.date, recurrence, lineage, lineage.length > 0 ? mealDays : []),
     split_from: null,
     created_at: existing?.created_at ?? createdAt,
     updated_at: existing?.updated_at ?? createdAt,
