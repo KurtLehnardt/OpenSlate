@@ -4,6 +4,8 @@
  * the picker in add mode, which appends (never replaces) and still asks "Check this recipe" before a recipe that
  * breaks a restriction; an empty cell still plans with the picker; a linked dish opens its recipe; "Remove meal"
  * removes it. The repository calls behind each are covered in lib/meal-plan/several-dishes.test.ts.
+ * Meals for some members (#309): the member filter row, avatars in cells and the sheet's "For" chips; the
+ * repository side (the linked event following, backup and restore) is in lib/meal-members.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
@@ -17,6 +19,8 @@ const state = vi.hoisted(() => ({
   calls: [] as { hook: string; input: unknown }[],
   pending: false,
   fail: null as string | null,
+  members: [] as { id: string; name: string; color: string }[],
+  announced: [] as string[],
 }))
 
 vi.mock('react-native', async () => {
@@ -31,6 +35,7 @@ vi.mock('react-native', async () => {
     Alert: {
       alert: (title: string, message?: string, buttons?: { text: string; onPress?: () => void }[]) => state.alerts.push({ title, message, buttons }),
     },
+    AccessibilityInfo: { ...reactNativeMock.AccessibilityInfo, announceForAccessibility: (m: string) => void state.announced.push(m) },
   }
 })
 vi.mock('react-native-safe-area-context', () => ({
@@ -41,6 +46,7 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
   withAlpha: (c: string) => c,
+  readableOnLoose: (_c: string, fallback: string) => fallback,
   MIN_TAP_TARGET: 44,
 }))
 vi.mock('../../contexts/HouseholdContext', () => ({
@@ -48,6 +54,8 @@ vi.mock('../../contexts/HouseholdContext', () => ({
     household: { id: 'h1', settings: { meal_preferences: { dietary_restrictions: ['nut-free'] } } },
     isLoading: false,
     timezone: 'UTC',
+    members: state.members,
+    currentMember: null,
   }),
 }))
 vi.mock('../layout/ScreenContainer', () => ({
@@ -70,7 +78,12 @@ vi.mock('../../hooks/mutations/useMealMutations', () => {
       return null
     },
   })
-  return { usePlanMeal: mutation('plan'), useEditMealDishes: mutation('dishes'), useRemoveMeal: mutation('remove') }
+  return {
+    usePlanMeal: mutation('plan'),
+    useEditMealDishes: mutation('dishes'),
+    useRemoveMeal: mutation('remove'),
+    useSetMealMembers: mutation('members'),
+  }
 })
 vi.mock('./RecipeCard', () => ({
   RecipeCard: ({ recipe, onSelect }: { recipe: { title: string }; onSelect: (r: unknown) => void }) =>
@@ -123,6 +136,8 @@ beforeEach(() => {
   state.meals = [meal()]
   state.pending = false
   state.fail = null
+  state.members = []
+  state.announced = []
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -314,5 +329,122 @@ describe('the Meals tab with several dishes per meal', () => {
     const input = state.calls[0].input as { title: string; recipeId: string }
     expect(input.recipeId).toBe('long')
     expect(input.title).toBe('Long '.repeat(40).trim())
+  })
+})
+
+describe('the Meals tab with meals for some members', () => {
+  const FAMILY = [
+    { id: 'ann', name: 'Ann', color: 'memberRed' },
+    { id: 'bo', name: 'Bo', color: 'memberGreen' },
+    { id: 'cy', name: 'Cy', color: 'memberBlue' },
+  ]
+  const WEDNESDAY = WEEK[2]
+  const WED = dayKeyLabel(WEDNESDAY)
+  const cellLabels = (host: HTMLElement) =>
+    Array.from(host.querySelectorAll<HTMLElement>('[aria-label]'))
+      .map((e) => e.getAttribute('aria-label')!)
+      .filter((l) => l.startsWith('Dinner, '))
+
+  beforeEach(() => {
+    state.members = FAMILY
+    state.meals = [
+      meal({ extra_dishes: [], title: 'Fish fingers', recipe_id: null, recipe: null, member_ids: ['bo', 'cy'] }),
+      meal({ id: 'm2', date: WEDNESDAY, title: 'Soup', recipe_id: null, recipe: null, extra_dishes: [], member_ids: [] }),
+    ]
+  })
+
+  it('a cell names the members in its sentence and shows their avatars', () => {
+    const { host } = mount(createElement(MealsScreen))
+    expect(cellLabels(host)).toEqual([`Dinner, ${DAY}: Fish fingers. For Bo and Cy.`, `Dinner, ${WED}: Soup.`])
+    expect(host.querySelectorAll('[data-testid="meal-cell-avatars"]')).toHaveLength(1)
+  })
+
+  it('the filter row has an "All" chip and one per member, each at least 44 points, read as meal filters', () => {
+    const { host } = mount(createElement(MealsScreen))
+    const bar = byLabel(host, 'Show meals for')
+    const chips = Array.from(bar.querySelectorAll<HTMLElement>('[role="button"]'))
+    expect(chips.map((c) => c.getAttribute('aria-label'))).toEqual(['All members', 'Ann', 'Bo', 'Cy'])
+    expect(chips[0].getAttribute('aria-selected')).toBe('true')
+    expect(chips[0].getAttribute('data-hint')).toBe('Tap to show meals for every member')
+    expect(chips[1].getAttribute('data-hint')).toBe('Tap to show only meals for this member and the whole family')
+  })
+
+  it('a meal for some members shows only for them when filtered, and for everyone when no member is selected', () => {
+    const { host, act } = mount(createElement(MealsScreen))
+    const bar = byLabel(host, 'Show meals for')
+    act(() => bar.querySelector<HTMLElement>('[aria-label="Ann"]')!.click())
+    expect(state.announced).toEqual(['Showing meals for Ann'])
+    // Ann is not one of the meal's members: its dishes are hidden, the whole family's soup still shows.
+    expect(cellLabels(host)).toEqual([`Dinner, ${DAY}: planned for other members.`, `Dinner, ${WED}: Soup.`])
+    expect(host.querySelector(`[aria-label="Add Dinner for ${DAY}"]`)).toBeNull()
+
+    act(() => bar.querySelector<HTMLElement>('[aria-label="Bo"]')!.click())
+    expect(cellLabels(host)).toEqual([`Dinner, ${DAY}: Fish fingers. For Bo and Cy.`, `Dinner, ${WED}: Soup.`])
+
+    act(() => byLabel(host, 'All members').click())
+    expect(state.announced.at(-1)).toBe('Showing meals for everyone')
+    expect(cellLabels(host)).toEqual([`Dinner, ${DAY}: Fish fingers. For Bo and Cy.`, `Dinner, ${WED}: Soup.`])
+  })
+
+  it('a meal whose members have all been removed shows for everyone, under any filter', () => {
+    state.members = FAMILY.filter((m) => m.id === 'ann')
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, 'Show meals for').querySelector<HTMLElement>('[aria-label="Ann"]')!.click())
+    expect(cellLabels(host)).toEqual([`Dinner, ${DAY}: Fish fingers.`, `Dinner, ${WED}: Soup.`])
+    expect(host.querySelectorAll('[data-testid="meal-cell-avatars"]')).toHaveLength(0)
+  })
+
+  it('a slot the filter leaves out opens its meal sheet, never the picker', () => {
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, 'Show meals for').querySelector<HTMLElement>('[aria-label="Ann"]')!.click())
+    act(() => byLabel(host, `Dinner, ${DAY}: planned for other members.`).click())
+    expect(headers(host)).toContain(`Dinner · ${DAY}`)
+    expect(byLabel(host, 'For Bo').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('the sheet\'s "For" chips save who the meal is for through the members mutation', async () => {
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Fish fingers. For Bo and Cy.`).click())
+    expect(byLabel(host, 'For everyone').getAttribute('aria-selected')).toBe('false')
+    await act(async () => {
+      byLabel(host, 'For Ann').click()
+      await flush()
+    })
+    await act(async () => {
+      byLabel(host, 'For everyone').click()
+      await flush()
+    })
+    expect(state.calls).toEqual([
+      { hook: 'members', input: { mealId: 'm1', memberIds: ['bo', 'cy', 'ann'] } },
+      { hook: 'members', input: { mealId: 'm1', memberIds: [] } },
+    ])
+  })
+
+  it('a refused member change is shown in the sheet, which stays open', async () => {
+    state.fail = 'A meal can only be for members of the household.'
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${WED}: Soup.`).click())
+    await act(async () => {
+      byLabel(host, 'For Ann').click()
+      await flush()
+    })
+    expect(host.textContent).toContain('A meal can only be for members of the household.')
+    expect(state.announced).toContain('A meal can only be for members of the household.')
+    expect(headers(host)).toContain(`Dinner · ${WED}`)
+  })
+
+  it('every sheet chip waits while a change is saved', () => {
+    state.pending = true
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${WED}: Soup.`).click())
+    for (const label of ['For everyone', 'For Ann', 'For Bo', 'For Cy']) expect(byLabel(host, label).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('a household without members shows no filter row and no "For" chips', () => {
+    state.members = []
+    const { host, act } = mount(createElement(MealsScreen))
+    expect(host.querySelector('[aria-label="Show meals for"]')).toBeNull()
+    act(() => byLabel(host, `Dinner, ${WED}: Soup.`).click())
+    expect(host.querySelector('[data-testid="meal-for"]')).toBeNull()
   })
 })

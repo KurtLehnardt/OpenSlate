@@ -77,6 +77,30 @@ export function useEditMealDishes() {
   });
 }
 
+/**
+ * Who a planned meal is for, from the meal sheet's "For" chips (meal planner
+ * depth P5, issue #309): meals.setMembers, which stores the ids (empty means
+ * the whole family) and, in the same transaction, sets the linked event's
+ * members to the ones that name a member row of the household (spec 8). The
+ * repository emits 'meals' and 'event_members', so the calendar refreshes too.
+ *
+ * onSettled returns the refetch, as for the dish operations, so the chips wait
+ * until they show the saved members.
+ */
+export function useSetMealMembers() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async ({ mealId, memberIds }: { mealId: string; memberIds: readonly string[] }) => {
+      const meal = await (await getRepos()).meals.setMembers(mealId, memberIds);
+      if (!meal) throw new Error('This meal is no longer planned.');
+      return meal;
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['meals', household?.id] }),
+  });
+}
+
 export interface RecipeInput {
   title: string;
   description?: string;

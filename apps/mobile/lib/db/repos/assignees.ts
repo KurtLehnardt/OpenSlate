@@ -243,3 +243,24 @@ export function memberSetFromInput(
   if (legacy === (currentPrimary ?? null) && currentPrimary !== undefined) return undefined
   return legacy === null ? [] : [legacy]
 }
+
+/**
+ * Set the members of meal `mealId`'s linked event (if it has one) to the
+ * meal's members, copying only ids that name a member row of the household:
+ * a member id can arrive by sync while its member record waits in quarantine,
+ * and setMembers refuses unknown ids (docs/specs/meal-planner-depth.md 8).
+ * Resolves whether anything changed.
+ */
+export async function followEventMembers(d: Driver, mealId: string, memberIds: readonly string[]): Promise<boolean> {
+  const event = await d.get<{ id: string; household_id: string }>('SELECT id, household_id FROM events WHERE meal_id = ?', [mealId])
+  if (!event) return false
+  let known = new Set<string>()
+  if (memberIds.length > 0) {
+    const rows = await d.all<{ id: string }>(
+      `SELECT id FROM members WHERE household_id = ? AND id IN (${memberIds.map(() => '?').join(', ')})`,
+      [event.household_id, ...memberIds]
+    )
+    known = new Set(rows.map((r) => r.id))
+  }
+  return writeMembers(d, EVENT_ASSIGNEES, event.id, memberIds.filter((id) => known.has(id)))
+}

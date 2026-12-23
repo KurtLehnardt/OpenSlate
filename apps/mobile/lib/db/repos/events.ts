@@ -17,6 +17,7 @@ import {
   hasMemberSql,
   memberSetFromInput,
   normaliseMemberIds,
+  followEventMembers,
   reconcileLegacy,
   writeMembers,
 } from './assignees'
@@ -303,8 +304,9 @@ export function createEventsRepo(d: Driver): EventsRepo {
 
     async upsertForMeal(mealId) {
       let changed = false
+      let membersChanged = false
       const result = await d.tx(async (t) => {
-        const meal = await t.get<Raw>('SELECT household_id, date, meal_type, title, extra_dishes FROM meals WHERE id = ?', [mealId])
+        const meal = await t.get<Raw>('SELECT household_id, date, meal_type, title, extra_dishes, member_ids FROM meals WHERE id = ?', [mealId])
         if (!meal) return null
         if (!isMealSlot(meal.meal_type)) return null
         const hh = await t.get<{ settings: string | null; timezone: string | null }>(
@@ -337,12 +339,16 @@ export function createEventsRepo(d: Driver): EventsRepo {
            DO UPDATE SET title = excluded.title`,
           [generateId(), meal.household_id as string, title, start, end, mealId]
         )
+        // A new event is for the meal's members (existing members only, spec 8). An existing one keeps its own:
+        // members changed on the calendar stay until the meal's members change (meals.update).
+        if (!before) membersChanged = await followEventMembers(t, mealId, parseJson<string[]>(meal.member_ids, []))
         const raw = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
         // updated_at moves only when a column really changed (the sync trigger's guard).
         changed = !before || JSON.stringify(before) !== JSON.stringify(raw)
         return withMembers((await t.get<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.id = ?`, [raw!.id as string]))!)
       })
       if (result && changed) emit('events')
+      if (result && membersChanged) emit('event_members')
       return result
     },
   }

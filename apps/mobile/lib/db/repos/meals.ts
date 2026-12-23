@@ -19,7 +19,7 @@ import {
   type Dish,
   type DishInput,
 } from '../../meal-dishes'
-import { EVENT_ASSIGNEES, writeMembers } from './assignees'
+import { followEventMembers } from './assignees'
 import { retitleMealEvent } from './events'
 import type { MealsRepo, Patch } from './types'
 
@@ -69,25 +69,8 @@ export async function readMealAt(d: Driver, householdId: string, date: string, m
   return row ? decodeRow('meals', row) : null
 }
 
-/**
- * Set the members of meal `mealId`'s linked event (if it has one) to the
- * meal's members, copying only ids that name a member row of the household:
- * a member id can arrive by sync while its member record waits in quarantine,
- * and setMembers refuses unknown ids (spec 8). Resolves whether anything changed.
- */
-export async function followEventMembers(d: Driver, mealId: string, memberIds: readonly string[]): Promise<boolean> {
-  const event = await d.get<{ id: string; household_id: string }>('SELECT id, household_id FROM events WHERE meal_id = ?', [mealId])
-  if (!event) return false
-  let known = new Set<string>()
-  if (memberIds.length > 0) {
-    const rows = await d.all<{ id: string }>(
-      `SELECT id FROM members WHERE household_id = ? AND id IN (${memberIds.map(() => '?').join(', ')})`,
-      [event.household_id, ...memberIds]
-    )
-    known = new Set(rows.map((r) => r.id))
-  }
-  return writeMembers(d, EVENT_ASSIGNEES, event.id, memberIds.filter((id) => known.has(id)))
-}
+// followEventMembers lives in ./assignees (the events repository uses it too, and it imports nothing from here).
+export { followEventMembers } from './assignees'
 
 /** What a meal write changed, so the caller emits the right tables. */
 export interface MealWriteResult {
