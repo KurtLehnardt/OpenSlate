@@ -382,4 +382,27 @@ describe('subscribeOverlay (household sync, #330 N3)', () => {
     gate.overlayShown()
     expect(seen).toEqual([true, false, true, false])
   })
+
+  it('a listener that throws stops neither the others nor the presentations waiting for the overlay to go (#341 N3)', () => {
+    const { gate, clock } = setup()
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => void errors.push(args)
+    try {
+      const seen: string[] = []
+      gate.subscribeOverlay(() => {
+        throw new Error('listener bug')
+      })
+      gate.subscribeOverlay(() => seen.push('second'))
+      gate.overlayShown()
+      gate.requestPresent(() => seen.push('presented'))
+      gate.overlayHidden()
+      gate.overlayDismissed()
+      clock.advance(1)
+      expect(seen).toEqual(['second', 'second', 'presented'])
+      expect(errors).toHaveLength(2)
+    } finally {
+      console.error = original
+    }
+  })
 })

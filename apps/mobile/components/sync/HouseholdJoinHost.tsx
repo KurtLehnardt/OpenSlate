@@ -66,8 +66,9 @@ export function HouseholdJoinHost() {
   phaseRef.current = phase
   /**
    * The invitation whose automatic re-accept answered ask_again. If its preview still says this
-   * device syncs that household (CloudKit asked the app to wait, so nothing could be checked), it
-   * is not re-accepted again by itself: that would go round and round (#338). Retry tries once more.
+   * device syncs that household (the run could not check with iCloud: CloudKit asked the app to
+   * wait, or the run failed), it is not re-accepted again by itself: that would go round and round
+   * (#338). Retry tries once more.
    */
   const askedAgainRef = useRef<string | null>(null)
   useEffect(() => {

@@ -576,7 +576,7 @@ describe('the join sheet, review round 2 (#335)', () => {
   })
 })
 
-describe('the join sheet, CloudKit asked the app to wait (#338)', () => {
+describe('the join sheet, the re-accept could not check with iCloud (#338)', () => {
   /** The preview keeps saying this device syncs that household; the automatic re-accept answers `answer.value`. */
   function waitingRuntime() {
     const rt = fakeRuntime()
@@ -603,7 +603,7 @@ describe('the join sheet, CloudKit asked the app to wait (#338)', () => {
     await settle()
     expect(rt.calls).toEqual(['rejoin:i1'])
     expect(rt.previews).toBe(2)
-    expect(text(m.host)).toContain('iCloud asked OpenSlate to wait a little, so it cannot check yet whether this device is still in this household.')
+    expect(text(m.host)).toContain('OpenSlate could not check with iCloud whether this device is still in this household, so nothing was accepted.')
     expect(labels(m.host)).toEqual(['Retry', 'Join', 'Cancel'])
     // Join stays unavailable: there is no question to answer, and no PIN is asked.
     await press(m.host, 'Join')
@@ -614,7 +614,7 @@ describe('the join sheet, CloudKit asked the app to wait (#338)', () => {
     await press(m.host, 'Retry')
     expect(rt.calls).toEqual(['rejoin:i1', 'rejoin:i1'])
     expect(rt.previews).toBe(4)
-    expect(text(m.host)).toContain('iCloud asked OpenSlate to wait a little')
+    expect(text(m.host)).toContain('could not check with iCloud')
 
     // The wait is over: Retry accepts again.
     answer.value = { kind: 'already_joined' }
@@ -637,7 +637,7 @@ describe('the join sheet, CloudKit asked the app to wait (#338)', () => {
     act(() => householdJoin.offer(INVITATION))
     await settle()
     expect(rt.calls).toEqual(['rejoin:i1', 'dismiss', 'rejoin:i1'])
-    expect(text(m.host)).toContain('iCloud asked OpenSlate to wait a little')
+    expect(text(m.host)).toContain('could not check with iCloud')
     m.unmount()
   })
 })

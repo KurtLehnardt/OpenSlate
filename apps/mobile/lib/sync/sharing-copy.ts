@@ -427,8 +427,9 @@ export const JOIN_NOT_ALLOWED =
 export const JOIN_PREVIEW_FAILED = 'OpenSlate could not read what joining would change on this device. Try again.'
 
 /**
- * The automatic re-accept could not check that this device is still in the household (CloudKit
- * asked the app to wait, #338), and it is not tried again by itself; Retry tries once more.
+ * The automatic re-accept could not check with iCloud that this device is still in the household
+ * (the sync run did not happen, CloudKit asked the app to wait, or it failed: #338), and it is
+ * not tried again by itself; Retry tries once more.
  */
 export const REJOIN_WAIT =
-  'iCloud asked OpenSlate to wait a little, so it cannot check yet whether this device is still in this household. Nothing was accepted. Try again in a few minutes.'
+  'OpenSlate could not check with iCloud whether this device is still in this household, so nothing was accepted. Try again later.'

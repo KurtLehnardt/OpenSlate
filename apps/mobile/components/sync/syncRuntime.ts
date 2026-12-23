@@ -98,10 +98,18 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
       appState: {
         isActive: () => AppState.currentState === 'active',
         subscribe: (fn) => {
-          // 'inactive' (the app switcher, a system sheet) is neither: the timer keeps going.
+          // 'inactive' (the app switcher, a Face ID or PIN prompt, Control Center) is neither: the timer
+          // keeps going, and coming back from it is not a return to the foreground. Only 'active' after
+          // the app was in the background (or had not been active yet) is one (#341 N2).
+          let away = AppState.currentState !== 'active'
           const sub = AppState.addEventListener('change', (state) => {
-            if (state === 'active') fn(true)
-            else if (state === 'background') fn(false)
+            if (state === 'active') {
+              if (away) fn(true)
+              away = false
+            } else if (state === 'background') {
+              away = true
+              fn(false)
+            }
           })
           return () => sub.remove()
         },

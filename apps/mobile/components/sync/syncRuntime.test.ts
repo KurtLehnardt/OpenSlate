@@ -211,6 +211,42 @@ describe('a build with household sync, sync off', () => {
   })
 })
 
+describe('a build with household sync: what counts as a return to the foreground (#341 N2)', () => {
+  it("only 'active' after the background (through 'inactive' or not); 'inactive' and back (Face ID, Control Center) is not one", async () => {
+    const spy = spyModule(true)
+    state.native = spy.mod
+    state.db = await freshDb()
+    loaded = await load()
+    await loaded.runtimeModule.startHouseholdSync()
+    // The invitation slot is read on every return to the foreground (section 5): it counts them here.
+    const takes = () => spy.calls.filter((m) => m === 'takePendingInvitation').length
+    const send = (s: string) => {
+      for (const fn of state.appListeners) fn(s)
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    await settle()
+    const start = takes()
+    send('inactive')
+    send('active')
+    send('inactive')
+    send('active')
+    await settle()
+    expect(takes()).toBe(start)
+    send('inactive')
+    send('background')
+    send('inactive')
+    send('active')
+    await settle()
+    expect(takes()).toBe(start + 1)
+    send('background')
+    send('active')
+    send('active')
+    await settle()
+    expect(takes()).toBe(start + 2)
+    expect(cloudCalls(spy.calls)).toEqual([])
+  })
+})
+
 describe('a build with household sync: a tapped invitation reaches the join sheet (phase 4)', () => {
   it("the module's event wakes the runtime, which takes the invitation from the slot and offers it to the sheet; nothing is accepted", async () => {
     const spy = spyModule(true)

@@ -182,7 +182,9 @@ describe('review follow-ups (#331, #338)', async () => {
   })
 
   it('the re-accept that could not check says so and that nothing was accepted (#338)', () => {
-    expect(copy.REJOIN_WAIT).toContain('iCloud asked OpenSlate to wait')
-    expect(copy.REJOIN_WAIT).toContain('Nothing was accepted.')
+    expect(copy.REJOIN_WAIT).toContain('could not check with iCloud')
+    expect(copy.REJOIN_WAIT).toContain('nothing was accepted')
+    // Not only CloudKit's wait (a failed run too), and the wait can be up to an hour: no promise of minutes.
+    expect(copy.REJOIN_WAIT).not.toMatch(/asked OpenSlate to wait|minute/)
   })
 })

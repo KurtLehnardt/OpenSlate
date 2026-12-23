@@ -21,7 +21,7 @@ import { currentBackupJob } from '../backup/busy'
 import type { Driver } from '../db/driver'
 import { isImportLockHeld } from '../photo-import-lock'
 import type { CycleResult } from './engine'
-import { isSyncEnabled, readStatus } from './state'
+import { isSyncEnabled, MAX_RETRY_WAIT_MS, readStatus } from './state'
 
 /** The app's locks a run waits for: a backup, restore, erase or join (lib/backup/busy.ts), or a photo import. */
 export const appLocksHeld = (): boolean => currentBackupJob() !== null || isImportLockHeld()
@@ -35,12 +35,18 @@ export const DIMMED_INTERVAL_MS = 5 * 60_000
 /** Retries back off exponentially up to this. */
 export const MAX_BACKOFF_MS = 15 * 60_000
 /**
- * The longest wait honoured, from CloudKit's retryAfterSeconds or from the backoff. A
- * sync.status.retryAt further ahead than this is ignored: the device clock was moved
- * back after it was written, and every run (Sync now included) would otherwise be
- * skipped for as long as the clock moved, with no message (#331 item 2).
+ * A return to the foreground runs at once even while backing off (#331 item 1), but not within
+ * this long after a failure: the app going back and forth during an outage starts no burst of
+ * failing runs (#341 N2). The backoff timer is set again instead.
  */
-export const MAX_RETRY_WAIT_MS = 60 * 60_000
+export const FOREGROUND_MIN_GAP_MS = 5_000
+
+/**
+ * The engine caps sync.status.retryAt at MAX_RETRY_WAIT_MS ahead when it writes it; one further
+ * ahead means the device clock was moved back afterwards, and it is ignored: every run (Sync now
+ * included) would otherwise be skipped for as long as the clock moved, with no message (#331 item 2).
+ */
+export { MAX_RETRY_WAIT_MS }
 
 /**
  * The time CloudKit asked the app to wait for (sync.status.retryAt, written by the
@@ -70,7 +76,10 @@ export interface SchedulerDeps {
 export interface SyncScheduler {
   /** App start. */
   start(): void
-  /** The app returned to the foreground: a run at once, unless CloudKit asked to wait. */
+  /**
+   * The app returned from the background: a run at once, unless CloudKit asked to wait or the last
+   * run failed less than FOREGROUND_MIN_GAP_MS ago (then the backoff timer is set again).
+   */
   foreground(): void
   /** The app went to the background: no timer runs. */
   background(): void
@@ -100,6 +109,8 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
   // retryAfterSeconds is kept by the engine in sync.status.retryAt, which every run
   // honours, whatever started it (8.8).
   let holdUntil = 0
+  // When the last run that failed ended (epoch ms); 0 when the last run did not fail.
+  let failedAt = 0
   // When the waiting timer, a plain interval (no error, no wait asked for), was set; null otherwise.
   let plainSince: number | null = null
   // A run was skipped for sync.status.retryAt: the next timer is set for then.
@@ -120,7 +131,7 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
 
   const interval = () => (dimmed ? DIMMED_INTERVAL_MS : FOREGROUND_INTERVAL_MS)
 
-  /** A local write's timer: never before the backoff ends (a hold further ahead than any wait is a clock moved back, and ignored). */
+  /** A local write's (or an early foreground's) timer: never before the backoff ends (a hold further ahead than any wait is a clock moved back, and ignored). */
   const scheduleAfterWrite = (ms: number) => {
     const hold = holdUntil - nowMs()
     schedule(Math.max(ms, hold > MAX_RETRY_WAIT_MS ? 0 : hold))
@@ -173,6 +184,7 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       if (foreground && !stopped && result !== null && result.kind !== 'off' && result.kind !== 'turned_off') {
         const delay = nextDelay(result)
         holdUntil = result.kind === 'error' ? nowMs() + delay : 0
+        failedAt = result.kind === 'error' ? nowMs() : 0
         // A local write made during the run is pushed soon, unless the run failed and backs off.
         if (result.kind === 'error') schedule(delay)
         else if (localDuringRun) schedule(Math.min(delay, LOCAL_WRITE_DELAY_MS))
@@ -195,7 +207,10 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       foreground = true
       // At once, also while backing off after an error (8.8): back on a network after a run of
       // failures, opening the app syncs now. CloudKit's own wait still holds the run (runOnce).
-      void runNow()
+      // Not right after a failure, though: then the backoff timer is set again (#341 N2).
+      const sinceFailure = nowMs() - failedAt
+      if (failedAt > 0 && sinceFailure >= 0 && sinceFailure < FOREGROUND_MIN_GAP_MS) scheduleAfterWrite(0)
+      else void runNow()
     },
     background() {
       foreground = false
@@ -210,8 +225,9 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       const woke = dimmed && !next
       dimmed = next
       // The screensaver or sleep mode went away while the slow timer waits: the next run comes
-      // no later than the foreground interval after that timer was set (#330 N3).
-      if (!woke || timer === null || plainSince === null) return
+      // no later than the foreground interval after that timer was set (#330 N3). Not while a run
+      // goes on: it sets the next timer itself when it ends, from the new interval (#341 N5).
+      if (!woke || running !== null || timer === null || plainSince === null) return
       const since = plainSince
       schedule(Math.min(FOREGROUND_INTERVAL_MS, Math.max(0, since + FOREGROUND_INTERVAL_MS - nowMs())), true)
       plainSince = since

@@ -54,6 +54,7 @@ import {
   kvReadJson,
   kvWrite,
   kvWriteJson,
+  MAX_RETRY_WAIT_MS,
   newEpoch,
   readHeldBack,
   readInflight,
@@ -419,7 +420,9 @@ export class SyncEngine {
     try {
       await this.db.tx(async (t) => {
         await assertEpoch(t, ctx.epoch)
-        const retryAt = retryAfterSeconds ? new Date(this.now().getTime() + retryAfterSeconds * 1000).toISOString() : null
+        // At most an hour ahead (8.8): further ahead, the scheduler takes it for a clock moved back and ignores it.
+        const wait = retryAfterSeconds ? Math.min(retryAfterSeconds * 1000, MAX_RETRY_WAIT_MS) : 0
+        const retryAt = wait > 0 ? new Date(this.now().getTime() + wait).toISOString() : null
         const pause = paused ? { paused, pausedBuild: this.build, pausedRecord: record ?? null } : {}
         await writeStatus(t, { lastError: code, retryAt, ...pause, ...(await this.counts(t)) })
       })

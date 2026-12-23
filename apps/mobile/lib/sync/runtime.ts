@@ -47,7 +47,7 @@ import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { isSyncTable } from './codec'
 import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
-import { cloudKitWaitUntil, createSyncScheduler, type SyncScheduler } from './scheduler'
+import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
   compactTombstones,
   currentEpoch,
@@ -177,8 +177,9 @@ export type InvitationJoinResult =
   /**
    * Asked to re-accept only (`onlyRejoin`, the sheet's automatic path): this device no longer
    * syncs that household (a run turned it off meanwhile: the person was removed), or it could
-   * not check because CloudKit asked the app to wait (#338). Nothing was accepted or joined; the
-   * person gets the question, and the PIN, before anything else happens, or is told to try later.
+   * not check with iCloud: the run did not happen (CloudKit asked the app to wait) or failed
+   * (#338). Nothing was accepted or joined; the person gets the question, and the PIN, before
+   * anything else happens, or is told to try again later.
    */
   | { kind: 'ask_again' }
 
@@ -335,8 +336,8 @@ export interface SyncRuntime {
    * The person confirmed (7.4 step 2): accept the share, then join through the engine (12.4).
    * With `onlyRejoin` (the sheet's automatic path for a household this device already syncs, which
    * asked no question) it only ever accepts again: anything else answers ask_again (#335 B2), and
-   * so does a run that CloudKit's wait (sync.status.retryAt) held back, which leaves what this
-   * device knows unchecked (#338).
+   * so does a run that did not happen (CloudKit's wait, sync.status.retryAt; a lock taken meanwhile)
+   * or failed, which leaves what this device knows unchecked (#338).
    */
   joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean }): Promise<InvitationJoinResult>
   /** Forget the warning that the share was public and was set back to none. */
@@ -875,11 +876,13 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         // The local state may be stale: the run that coming to the front started (with the tap
         // that brought this invitation) may be about to find this device removed and turn sync
         // off. Wait for any run in flight, then look again (#335 B2).
-        await scheduler.runNow()
-        // CloudKit asked the app to wait, so that run did not happen (or it was the one that was
-        // told to wait): what this device knows is unchecked. The automatic path never trusts it;
-        // the sheet asks again instead (#338).
-        if (opts.onlyRejoin && (await cloudKitWaitUntil(db, now().getTime())) !== null) return { kind: 'ask_again' }
+        const run = await scheduler.runNow()
+        // A removal is seen only by a run that reached iCloud. One that did not happen (CloudKit asked
+        // the app to wait, a lock was taken meanwhile) or failed (no answer, iCloud busy, the
+        // Keychain) leaves what this device knows unchecked: the automatic path never trusts it, and
+        // the sheet asks again instead (#338). A pause (iCloud must verify the device) still
+        // re-accepts: that is what the automatic path is for.
+        if (opts.onlyRejoin && (run === null || run.kind === 'error')) return { kind: 'ask_again' }
         kind = await classifyInvitation(inv)
       }
       // The automatic path asked no question: it never joins, only re-accepts.

@@ -104,7 +104,15 @@ export function createPresentationGate(
   const setPhase = (next: OverlayPhase) => {
     const was = phase !== 'none'
     phase = next
-    if (was !== (next !== 'none')) overlayListeners.forEach((l) => l())
+    if (was === (next !== 'none')) return
+    // One listener that throws never stops the others, nor the queued presentations finish() runs next.
+    overlayListeners.forEach((l) => {
+      try {
+        l()
+      } catch (err) {
+        console.error('presentation overlay listener failed', err)
+      }
+    })
   }
 
   const blocked = () => count > 0 || routeModal
