@@ -26,8 +26,9 @@ public class OpenSlateHouseholdSyncModule: Module {
 
     OnStartObserving("onInvitation") { [weak self] in
       guard let self, self.invitationObserver == nil else { return }
-      self.invitationObserver = NotificationCenter.default.addObserver(forName: HouseholdSyncInvitations.didHold, object: nil, queue: .main) { [weak self] _ in
-        self?.sendEvent("onInvitation", [:])
+      let target = WeakModule(self)
+      self.invitationObserver = NotificationCenter.default.addObserver(forName: HouseholdSyncInvitations.didHold, object: nil, queue: .main) { _ in
+        target.module?.sendEvent("onInvitation", [:])
       }
     }
 
@@ -158,10 +159,10 @@ public class OpenSlateHouseholdSyncModule: Module {
     }
   }
 
-  /// The answer of every call in a build without household sync.
-  private static let notConfigured: [String: Any] = [
-    "error": ["code": "notConfigured", "message": "This build has no household sync (it was built without OPENSLATE_ICLOUD_SYNC=1)."],
-  ]
+  /// The answer of every call in a build without household sync (computed: a [String: Any] constant is not Sendable).
+  private static var notConfigured: [String: Any] {
+    return ["error": ["code": "notConfigured", "message": "This build has no household sync (it was built without OPENSLATE_ICLOUD_SYNC=1)."]]
+  }
 
   /// Runs one call and wraps its answer: `{ value }` or `{ error }`.
   private static func run(_ body: (HouseholdSyncCloud) async throws -> Any) async -> [String: Any] {
@@ -173,5 +174,15 @@ public class OpenSlateHouseholdSyncModule: Module {
     } catch {
       return ["error": HouseholdSyncCoding.errorInfo(error)]
     }
+  }
+}
+
+/// A weak reference to the module that the notification observer's closure can capture (it is
+/// @Sendable; the observer runs on the main queue).
+private final class WeakModule: @unchecked Sendable {
+  weak var module: OpenSlateHouseholdSyncModule?
+
+  init(_ module: OpenSlateHouseholdSyncModule) {
+    self.module = module
   }
 }

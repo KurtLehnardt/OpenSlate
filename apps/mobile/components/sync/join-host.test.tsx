@@ -166,8 +166,9 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
       if (rt.preview instanceof Error) throw rt.preview
       return rt.preview ?? { kind: 'ask', impact: rt.impact }
     },
-    joinInvitation: async (inv: { id: string }) => {
-      calls.push(`join:${inv.id}`)
+    /** The automatic re-accept (onlyRejoin) is logged as rejoin, the confirmed join as join. */
+    joinInvitation: async (inv: { id: string }, opts: { onlyRejoin?: boolean } = {}) => {
+      calls.push(`${opts.onlyRejoin ? 'rejoin' : 'join'}:${inv.id}`)
       return rt.joinResult
     },
     resolveInvitationLink: async (link: string) => {
@@ -399,7 +400,7 @@ describe('the join sheet, review round 1 (#335)', () => {
     const m = mount(createElement(HouseholdJoinHost))
     act(() => householdJoin.offer(INVITATION))
     await settle()
-    expect(rt.calls).toEqual(['join:i1', 'dismiss'])
+    expect(rt.calls).toEqual(['rejoin:i1', 'dismiss'])
     expect(state.admin).toEqual([])
     expect(text(m.host)).toContain('Already in this household')
     expect(text(m.host)).not.toContain('replace what is on this device')
@@ -485,6 +486,92 @@ describe('the join sheet, review round 1 (#335)', () => {
     await settle()
     await press(m.host, 'Join')
     expect(state.announced).toEqual(['Joining The Doe Home', 'Joined. Who are you?'])
+    m.unmount()
+  })
+})
+
+describe('the join sheet, review round 2 (#335)', () => {
+  it('B2: the automatic re-accept answers ask_again (removed meanwhile): the question shows, and joining needs Join and the PIN', async () => {
+    const rt = fakeRuntime()
+    rt.preview = { kind: 'already_joined' }
+    rt.impact = { pending: 1, sameHousehold: true, albums: 0, photos: 0, hasHousehold: true }
+    rt.joinInvitation = async (inv: { id: string }, opts: { onlyRejoin?: boolean } = {}) => {
+      rt.calls.push(`${opts.onlyRejoin ? 'rejoin' : 'join'}:${inv.id}`)
+      if (!opts.onlyRejoin) return { kind: 'joined', quarantined: 0 }
+      // A run turned sync off: this device is not in that household any more.
+      rt.preview = null
+      return { kind: 'ask_again' }
+    }
+    state.runtime = rt
+    state.onboardingComplete = true
+    state.household = { id: 'h1', name: 'The Doe Home', timezone: 'UTC' }
+    state.kept = 'mp'
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    // Only the re-accept ran; then the preview was read again and the question is up. Nothing more without Join.
+    expect(rt.calls).toEqual(['rejoin:i1'])
+    expect(rt.previews).toBe(2)
+    expect(state.admin).toEqual([])
+    expect(text(m.host)).toContain('Join The Doe Home?')
+    expect(text(m.host)).not.toContain('Already in this household')
+    expect(labels(m.host)).toContain('Join')
+    await press(m.host, 'Join')
+    expect(state.admin).toEqual(['Join a household'])
+    expect(rt.calls).toEqual(['rejoin:i1', 'join:i1'])
+    m.unmount()
+  })
+
+  it('N1: an automatic re-accept that fails says why and offers Retry, which tries again', async () => {
+    const rt = fakeRuntime()
+    rt.preview = { kind: 'already_joined' }
+    let fail: unknown = new SharingError('networkUnavailable')
+    rt.joinInvitation = async (inv: { id: string }, opts: { onlyRejoin?: boolean } = {}) => {
+      rt.calls.push(`${opts.onlyRejoin ? 'rejoin' : 'join'}:${inv.id}`)
+      if (fail instanceof Error) throw fail
+      return (fail as Record<string, unknown> | null) ?? { kind: 'already_joined' }
+    }
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(text(m.host)).toContain('There is no connection to iCloud')
+    expect(labels(m.host)).toEqual(['Retry', 'Join', 'Cancel'])
+
+    // A result that is not a join (busy) offers Retry too.
+    fail = { kind: 'app_busy' }
+    await press(m.host, 'Retry')
+    expect(text(m.host)).toContain('Please wait. A backup, restore, erase or photo import is running.')
+    expect(labels(m.host)).toEqual(['Retry', 'Join', 'Cancel'])
+
+    fail = null
+    await press(m.host, 'Retry')
+    expect(rt.calls).toEqual(['rejoin:i1', 'rejoin:i1', 'rejoin:i1', 'dismiss'])
+    expect(text(m.host)).toContain('Already in this household')
+    expect(state.admin).toEqual([])
+    m.unmount()
+  })
+
+  it('N3: a second link for the same household while "Who are you?" shows does not skip that step', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    state.household = { id: 'h1', name: 'The Doe Home', timezone: 'UTC' }
+    state.members = [{ id: 'm1', name: 'Alex', role: 'admin', color: '#f00' }]
+    await press(m.host, 'Join')
+    m.rerender(createElement(HouseholdJoinHost))
+    expect(text(m.host)).toContain('Who are you?')
+
+    // The link is tapped again: this device now syncs that household.
+    rt.preview = { kind: 'already_joined' }
+    act(() => householdJoin.offer({ ...INVITATION, id: 'i2' }))
+    await reopened()
+    expect(rt.calls).toEqual(['join:i1'])
+    expect(text(m.host)).toContain('Who are you?')
+    await press(m.host, 'Choose Alex')
+    expect(state.chosen).toEqual(['m1'])
     m.unmount()
   })
 })

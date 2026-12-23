@@ -154,6 +154,14 @@ describe('openslate-household-sync native files', () => {
     expect(sharing).not.toContain('try? await Task.sleep')
   })
 
+  it('review round 2 (#335): Stop Sharing in Apple\'s sheet deletes the QR code; no stored [String: Any] constant (Swift 6)', () => {
+    const sharing = read('ios/HouseholdSyncSharing.swift')
+    expect(sharing).toMatch(/func cloudSharingControllerDidStopSharing\([^)]*\) \{[^}]*HouseholdSyncCloud\.deleteQrCodes\(\)[^}]*\}/)
+    const module = read('ios/OpenSlateHouseholdSyncModule.swift')
+    expect(module).toContain('private static var notConfigured: [String: Any] {')
+    expect(module).not.toMatch(/static let \w+: \[String: Any\]/)
+  })
+
   it('the sharing sheet offers private, read-write participation only, and a new share is never public', () => {
     const sharing = read('ios/HouseholdSyncSharing.swift')
     expect([...sharing.matchAll(/availablePermissions = (.+)/g)].map((m) => m[1].trim())).toEqual(['[.allowPrivate, .allowReadWrite]'])

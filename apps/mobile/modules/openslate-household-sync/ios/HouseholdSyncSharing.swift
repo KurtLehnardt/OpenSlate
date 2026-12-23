@@ -430,7 +430,7 @@ extension HouseholdSyncCloud {
     return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("household-invite", isDirectory: true)
   }
 
-  /// Deletes the QR code PNG (stop sharing, leave): it holds a link that no longer opens anything here.
+  /// Deletes the QR code PNG (stop sharing, here or in Apple's sheet; leave): it holds a link that no longer opens anything here.
   static func deleteQrCodes() {
     guard let folder = qrFolder else { return }
     try? FileManager.default.removeItem(at: folder)
@@ -516,5 +516,7 @@ final class HouseholdSharingSheetDelegate: NSObject, UICloudSharingControllerDel
 
   func cloudSharingControllerDidStopSharing(_ csc: UICloudSharingController) {
     changed = true
+    // Stop Sharing in Apple's own sheet: the QR code's link opens nothing any more.
+    HouseholdSyncCloud.deleteQrCodes()
   }
 }

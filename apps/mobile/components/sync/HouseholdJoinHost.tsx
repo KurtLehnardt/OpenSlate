@@ -61,7 +61,9 @@ export function HouseholdJoinHost() {
   /** Read the preview again (Retry after it failed). */
   const [previewTry, setPreviewTry] = useState(0)
   const [previewFailed, setPreviewFailed] = useState(false)
-  const joinRef = useRef<(inv: Invitation) => Promise<void>>(async () => undefined)
+  const joinRef = useRef<(inv: Invitation, opts?: { onlyRejoin?: boolean }) => Promise<void>>(async () => undefined)
+  const phaseRef = useRef<Phase>(phase)
+  phaseRef.current = phase
 
   // What the invitation is for this device, read when it is shown and before any question or PIN
   // (#335 N3): its own household, one this device already syncs (then it is accepted again at once,
@@ -82,7 +84,10 @@ export function HouseholdJoinHost() {
           return
         }
         if (p.kind === 'already_joined') {
-          void joinRef.current(invitation)
+          // Only while the question would show: never over "Who are you?" or a join under way (#335 r2 N3).
+          // It can only accept again: if this device turns out not to sync that household after
+          // all (removed meanwhile), the runtime answers ask_again and the question follows (B2).
+          if (phaseRef.current === 'ask') void joinRef.current(invitation, { onlyRejoin: true })
           return
         }
         rt.dismissInvitation()
@@ -160,14 +165,30 @@ export function HouseholdJoinHost() {
     }
   }
 
-  /** Join after the person confirmed (and gave the PIN where it was needed). */
-  const join = async (inv: Invitation) => {
+  /**
+   * Join after the person confirmed (and gave the PIN where it was needed), or, with
+   * `onlyRejoin`, accept again an invitation for the household this device already syncs, which
+   * asked nothing: that never joins (#335 B2).
+   */
+  const join = async (inv: Invitation, opts: { onlyRejoin?: boolean } = {}) => {
     const rt = householdSyncRuntime()
     if (!rt) return
     setPhase('joining')
     setJoinedTitle(inv.title)
+    // The automatic path has no question on screen to go back to: a failure offers Retry (#335 r2 N1).
+    const failedAutomatically = (message: string) => {
+      setPhase('ask')
+      setPreviewFailed(true)
+      setError(message)
+    }
     try {
-      const r = await rt.joinInvitation(inv)
+      const r = await rt.joinInvitation(inv, opts)
+      if (r.kind === 'ask_again') {
+        // Not in that household any more: read it again, which now shows the question and asks for the PIN.
+        setPhase('ask')
+        setPreviewTry((n) => n + 1)
+        return
+      }
       if (r.kind === 'joined') {
         await refresh()
         // Some records could not be shown here yet (quarantined): said on the next step.
@@ -194,11 +215,18 @@ export function HouseholdJoinHost() {
         return
       }
       // Not joined, nothing on this device changed (busy, not ready, update first): the question stays.
-      if (m) setError(`${m.title}. ${m.message}`)
+      const text = m ? `${m.title}. ${m.message}` : null
+      if (opts.onlyRejoin) failedAutomatically(text ?? sharingErrorText('internalError'))
+      else if (text) setError(text)
     } catch (err) {
-      setPhase('ask')
-      setError(sharingErrorText(err instanceof SharingError ? err.code : 'internalError'))
+      const text = sharingErrorText(err instanceof SharingError ? err.code : 'internalError')
       if (!(err instanceof SharingError)) logError('sync', err, { op: 'joinInvitation' })
+      if (opts.onlyRejoin) {
+        failedAutomatically(text)
+        return
+      }
+      setPhase('ask')
+      setError(text)
     }
   }
 

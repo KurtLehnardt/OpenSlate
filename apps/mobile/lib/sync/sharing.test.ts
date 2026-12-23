@@ -275,7 +275,8 @@ describe('invite and join across Apple IDs (7.3, 7.4)', () => {
     expect(await rt.syncNow()).toEqual({ kind: 'paused', reason: 'needs_verification' })
     ck.tapLink('parent2', ck.shareOf(zone)!.url)
     const again = (await rt.checkInvitations())!
-    expect(await rt.joinInvitation(again)).toEqual({ kind: 'already_joined' })
+    // The sheet's automatic path (no question): it may only accept again (#335 B2).
+    expect(await rt.joinInvitation(again, { onlyRejoin: true })).toEqual({ kind: 'already_joined' })
     expect(acceptCalls(ck, 'parent2')).toBe(2)
     await settle()
     expect(await phone.kv('sync.epoch')).toBe(epoch)
@@ -534,5 +535,101 @@ describe('review round 1 (#335)', () => {
     ck.onBefore(null)
     expect(await phone.kv('sync.enabled')).toBe('1')
     expect(await phone.kv('sync.epoch')).toBe('newer-session')
+  })
+})
+
+describe('review round 2 (#335)', () => {
+  /** parent2 joined and synced; then the owner removed them and invited them again while their app was in the background. */
+  async function removedAndReinvited() {
+    const ck = new FakeCloudKit()
+    const { owner, zone } = await ownerOnline(ck)
+    await inviteBySheet(ck, owner.rt, 'parent2')
+    const { phone, rt } = await invitedPhone(ck)
+    ck.tapLink('parent2', ck.shareOf(zone)!.url)
+    expect(await rt.joinInvitation((await rt.checkInvitations())!)).toMatchObject({ kind: 'joined' })
+    expect((await rt.syncNow())?.kind).toBe('ok')
+    ck.removeParticipant(zone, 'parent2')
+    ck.invite(zone, 'parent2')
+    // She taps the new link: this device still has sync on for that zone, so the preview is stale.
+    ck.tapLink('parent2', ck.shareOf(zone)!.url)
+    await settle()
+    const inv = rt.invitation()!
+    expect(await rt.previewInvitation(inv)).toEqual({ kind: 'already_joined' })
+    return { ck, zone, phone, rt, inv }
+  }
+
+  /** Holds every accept by parent2 until a sync run of that device has finished (the run that coming to the front started). */
+  function holdAcceptForRun(ck: FakeCloudKit, rt: SyncRuntime) {
+    const runs: unknown[] = []
+    ck.onBefore(async (c) => {
+      if (c.method === 'acceptInvitation' && c.user === 'parent2') runs.push(await rt.syncNow())
+    })
+    return runs
+  }
+
+  it('B2: removed and re-invited, the automatic re-accept waits for the run and answers ask_again: nothing accepted, no "already joined"; the question then joins', async () => {
+    const { ck, zone, phone, rt, inv } = await removedAndReinvited()
+    const heldRuns = holdAcceptForRun(ck, rt)
+    // The foreground run is still in flight when the sheet asks to accept again.
+    const foreground = rt.syncNow()
+    expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+    // That run found the zone gone and turned sync off (its last pass then had nothing to do).
+    await foreground
+    ck.onBefore(null)
+    // Not accepted again behind the person's back: still only invited.
+    expect(heldRuns).toEqual([])
+    expect(acceptCalls(ck, 'parent2')).toBe(1)
+    expect(ck.zone(zone)!.participants.has('parent2')).toBe(false)
+    expect(await phone.kv('sync.enabled')).toBeNull()
+    expect((await rt.view()).status.notice).toBe('zone_gone')
+    // The sheet reads it again: now the question (and, on this device with a household, the PIN).
+    expect(await rt.previewInvitation(inv)).toEqual({ kind: 'ask', impact: expect.objectContaining({ hasHousehold: true }) })
+    expect(await rt.joinInvitation(inv)).toMatchObject({ kind: 'joined' })
+    expect(ck.zone(zone)!.participants.has('parent2')).toBe(true)
+  })
+
+  it('B2: the run turned sync off between the preview and the automatic re-accept: ask_again, never a full join, and local changes stay', async () => {
+    const { ck, zone, phone, rt, inv } = await removedAndReinvited()
+    await phone.insert('lists', { id: 'lx', household_id: 'h1', name: 'Made after removal' })
+    const heldRuns = holdAcceptForRun(ck, rt)
+    expect(await rt.syncNow()).toEqual({ kind: 'turned_off', notice: 'zone_gone' })
+    expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+    ck.onBefore(null)
+    expect(heldRuns).toEqual([])
+    expect(acceptCalls(ck, 'parent2')).toBe(1)
+    expect(ck.zone(zone)!.participants.has('parent2')).toBe(false)
+    expect(await phone.kv('sync.enabled')).toBeNull()
+    expect(await phone.get('lists', 'lx')).toMatchObject({ name: 'Made after removal' })
+    expect((await rt.previewInvitation(inv)).kind).toBe('ask')
+  })
+
+  it('B2: a run that turns sync off while the held accept is under way: ask_again, not "already joined"; the confirmed join reuses that accept', async () => {
+    const ck = new FakeCloudKit()
+    const { owner, zone } = await ownerOnline(ck)
+    await inviteBySheet(ck, owner.rt, 'parent2')
+    const { phone, rt } = await invitedPhone(ck)
+    ck.tapLink('parent2', ck.shareOf(zone)!.url)
+    expect(await rt.joinInvitation((await rt.checkInvitations())!)).toMatchObject({ kind: 'joined' })
+    expect((await rt.syncNow())?.kind).toBe('ok')
+    // Still a participant: the link again is a re-accept. While that accept is held, the owner
+    // removes and re-invites her, and a run of this device finds the zone gone.
+    ck.tapLink('parent2', ck.shareOf(zone)!.url)
+    const inv = (await rt.checkInvitations())!
+    const runs: unknown[] = []
+    ck.onBefore(async (c) => {
+      if (c.method !== 'acceptInvitation' || c.user !== 'parent2' || runs.length) return
+      ck.removeParticipant(zone, 'parent2')
+      ck.invite(zone, 'parent2')
+      runs.push(await rt.syncNow())
+    })
+    expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+    ck.onBefore(null)
+    expect(runs).toEqual([{ kind: 'turned_off', notice: 'zone_gone' }])
+    expect(await phone.kv('sync.enabled')).toBeNull()
+    expect((await rt.previewInvitation(inv)).kind).toBe('ask')
+    const accepts = acceptCalls(ck, 'parent2')
+    expect(await rt.joinInvitation(inv)).toMatchObject({ kind: 'joined' })
+    expect(acceptCalls(ck, 'parent2')).toBe(accepts)
+    expect(await phone.kv('sync.enabled')).toBe('1')
   })
 })

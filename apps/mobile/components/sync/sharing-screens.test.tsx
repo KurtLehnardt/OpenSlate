@@ -75,7 +75,8 @@ vi.mock('../backup/restoreFlow', () => ({
   runRestoreFlow: async () => null,
 }))
 vi.mock('../../lib/backup/archive', () => ({ estimatePhotoBackup: async () => ({ bytes: 0, count: 0 }), formatBytes: () => '0 B' }))
-vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }) }))
+const deleteInviteQrCodes = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }), deleteInviteQrCodes }))
 vi.mock('../../lib/backup/include-photos', () => ({ INCLUDE_PHOTOS_HINT: 'hint', getIncludePhotos: async () => false, setIncludePhotos: async () => undefined }))
 vi.mock('../grocery/krogerRuntime', () => ({ resetKrogerClient: () => {}, sendGuard: { acknowledge: () => {} } }))
 vi.mock('../../hooks/useAdminGate', () => ({ usePinSet: () => true, useAdminGate: () => ({ allowed: true, pinSet: true }) }))
@@ -150,7 +151,10 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
       calls.push('replace')
       return { kind: 'uploading', mode: 'replace' }
     },
-    deleteFromICloud: async () => void calls.push('delete'),
+    deleteFromICloud: async () => {
+      calls.push('delete')
+      return 'deleted'
+    },
     turnOff: async () => void calls.push('turnOff'),
     syncNow: async () => {
       calls.push('syncNow')
@@ -206,6 +210,7 @@ afterEach(() => {
   householdSyncFlags.reset()
   householdJoin.reset()
   eraseFlow.mockClear()
+  deleteInviteQrCodes.mockClear()
   document.body.innerHTML = ''
 })
 
@@ -322,6 +327,8 @@ describe('Settings, Household sharing', () => {
     state.answers = ['Turn off']
     await press(m.host, 'Turn off on this device')
     expect(rt.calls).toEqual(['turnOff'])
+    // The invitation QR code goes with it (PRIVACY.md item 9).
+    expect(deleteInviteQrCodes).toHaveBeenCalledTimes(1)
     m.unmount()
   })
 
@@ -343,6 +350,7 @@ describe('Settings, Household sharing', () => {
     await press(m.host, 'Delete the household from iCloud')
     expect(rt.calls).toEqual(['turnOn', 'delete'])
     expect(state.admin).toEqual(['Turn on household sharing', 'Delete the household from iCloud'])
+    expect(deleteInviteQrCodes).toHaveBeenCalledTimes(1)
     await press(m.host, 'Turn on')
     state.answers = ['Replace']
     await press(m.host, "Replace iCloud with this device's data")

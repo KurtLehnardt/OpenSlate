@@ -361,6 +361,9 @@ export function invitationMessage(r: InvitationJoinResult): Message | null {
       }
     case 'app_busy':
       return APP_BUSY
+    case 'ask_again':
+      // Not a result to show: the sheet asks the question (and the PIN) instead.
+      return null
     default:
       return joinMessage(r)
   }

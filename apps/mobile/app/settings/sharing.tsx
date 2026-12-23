@@ -20,6 +20,7 @@ import {
   type ShareAnchor,
   type ZoneRef,
 } from '../../components/sync/syncRuntime'
+import { deleteInviteQrCodes } from '../../lib/backup/cache-files'
 import { eraseFlow } from '../../lib/backup/flows'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { logError } from '../../lib/logger'
@@ -81,6 +82,15 @@ function ask<T extends string>(title: string, message: string, choices: { text: 
 }
 
 const FAILED = { title: 'Something went wrong', message: 'Household sharing could not finish. Nothing on this device was lost. Try again.' }
+
+/** Delete the invitation QR code picture (PRIVACY.md item 9): its link is no use after these actions. */
+function dropQrCodes(): void {
+  try {
+    deleteInviteQrCodes()
+  } catch (err) {
+    logError('sync', err, { op: 'deleteInviteQrCodes' })
+  }
+}
 
 /** Where a view is on screen (window coordinates), for the sharing sheet's popover on iPad; null when it cannot be measured. */
 function measureAnchor(view: View | null): Promise<ShareAnchor | null> {
@@ -257,6 +267,10 @@ export default function HouseholdSharingScreen() {
       if (!(await mayAct('Delete the household from iCloud'))) return
       const r = await runtime.deleteFromICloud(zone)
       setChoice(null)
+      if (r === 'deleted') {
+        dropQrCodes()
+        setQr(null)
+      }
       if (r === 'changed') await alert(STALLED_CHANGED)
       else if (r === 'app_busy') await alert(turnOnMessage({ kind: 'app_busy' })!)
     })
@@ -269,6 +283,8 @@ export default function HouseholdSharingScreen() {
       if (!(await mayAct('Turn off household sharing'))) return
       await runtime.turnOff()
       setChoice(null)
+      dropQrCodes()
+      setQr(null)
     })
 
   const syncNow = () =>

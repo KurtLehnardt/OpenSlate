@@ -25,7 +25,7 @@ export const PICKER_CACHE_DIR = 'DocumentPicker'
  */
 export const INVITE_QR_CACHE_DIR = 'household-invite'
 
-/** Delete the invitation QR code folder, if there is one (Erase all data). */
+/** Delete the invitation QR code folder, if there is one (Erase all data; Turn off and Delete the household from iCloud in Settings, Household sharing). */
 export function deleteInviteQrCodes(): void {
   const dir = new Directory(Paths.cache, INVITE_QR_CACHE_DIR)
   if (dir.exists) dir.delete()

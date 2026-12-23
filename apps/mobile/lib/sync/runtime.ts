@@ -169,6 +169,12 @@ export type InvitationJoinResult =
    * accepted. Turning sharing off here first keeps its people and its upload from being left behind.
    */
   | { kind: 'sync_on' }
+  /**
+   * Asked to re-accept only (`onlyRejoin`, the sheet's automatic path): this device no longer
+   * syncs that household (a run turned it off meanwhile: the person was removed). Nothing was
+   * joined; the person gets the question, and the PIN, before anything else happens.
+   */
+  | { kind: 'ask_again' }
 
 /** What answering an invitation would do here, read before the question (and before any PIN). */
 export type InvitationPreview =
@@ -312,8 +318,12 @@ export interface SyncRuntime {
   previewInvitation(invitation: Invitation): Promise<InvitationPreview>
   /** Forget the waiting invitation (Cancel); tapping the link again brings it back. */
   dismissInvitation(): void
-  /** The person confirmed (7.4 step 2): accept the share, then join through the engine (12.4). */
-  joinInvitation(invitation: Invitation): Promise<InvitationJoinResult>
+  /**
+   * The person confirmed (7.4 step 2): accept the share, then join through the engine (12.4).
+   * With `onlyRejoin` (the sheet's automatic path for a household this device already syncs, which
+   * asked no question) it only ever accepts again: anything else answers ask_again (#335 B2).
+   */
+  joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean }): Promise<InvitationJoinResult>
   /** Forget the warning that the share was public and was set back to none. */
   dismissShareWarning(): Promise<void>
 }
@@ -807,19 +817,39 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       return { kind: 'ask', impact: await joinPreview(null) }
     },
 
-    async joinInvitation(inv) {
+    async joinInvitation(inv, opts = {}) {
       await ready()
       if (!deps.sharing) return { kind: 'not_household' }
-      const kind = await classifyInvitation(inv)
+      let kind = await classifyInvitation(inv)
       if (kind === 'own_household' || kind === 'not_household') return { kind }
       if (deps.isBlocked()) return { kind: 'app_busy' }
+      if (kind === 'already_joined') {
+        // The local state may be stale: the run that coming to the front started (with the tap
+        // that brought this invitation) may be about to find this device removed and turn sync
+        // off. Wait for any run in flight, then look again (#335 B2).
+        await scheduler.runNow()
+        kind = await classifyInvitation(inv)
+      }
+      // The automatic path asked no question: it never joins, only re-accepts.
+      if (opts.onlyRejoin && kind !== 'already_joined') return { kind: 'ask_again' }
       // Joining replaces this device's sync session: never while it shares another household (N1, #335).
-      if (kind === 'sync_on') return { kind }
+      if (kind === 'sync_on' || kind === 'own_household' || kind === 'not_household') return { kind }
       try {
         if (kind === 'already_joined') {
           // Already in this household: accepting the invitation again lets iOS verify this
           // device (8.9, participantMayNeedVerification); then it syncs.
-          if (!accepted.has(inv.id)) await deps.sharing.acceptInvitation(inv.id)
+          const epoch = await currentEpoch(db)
+          let zone = accepted.get(inv.id)
+          if (!zone) {
+            zone = await deps.sharing.acceptInvitation(inv.id)
+            accepted.set(inv.id, zone)
+          }
+          // A run that turned sync off while the accept was under way: the device was removed,
+          // so this is a join after all. It waits for the question; the accept is kept for it.
+          if (epoch === null || (await currentEpoch(db)) !== epoch || (await classifyInvitation(inv)) !== 'already_joined') {
+            return { kind: 'ask_again' }
+          }
+          accepted.delete(inv.id)
           setInvitation(null)
           kick()
           return { kind: 'already_joined' }
