@@ -6,14 +6,21 @@
  * `// @vitest-environment jsdom`.
  *
  * It is deliberately small. It does not lay anything out; it keeps the element
- * tree (parents and children) and the handlers a component sets, which is all
- * these tests look at. Animated.timing finishes at once.
+ * tree (parents and children), the handlers a component sets and the flattened
+ * style (as data-style JSON), which is all these tests look at. Animated.timing finishes at once.
  */
 import React from 'react'
 
 type Props = Record<string, unknown> & { children?: React.ReactNode }
 
 const handlerName = (k: string) => /^on[A-Z]/.test(k)
+
+/** A style prop (an object, or nested arrays of objects and falsy values) as one object, like StyleSheet.flatten. */
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {}
+  if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle))
+  return typeof style === 'object' ? (style as Record<string, unknown>) : {}
+}
 
 /** A host component for `tag`: keeps test ids, labels, roles, accessibility state, refs and tap/touch handlers; drops the rest. */
 function host(tag: string, role?: string) {
@@ -30,16 +37,33 @@ function host(tag: string, role?: string) {
     if (checked !== undefined) dom['aria-checked'] = String(checked)
     // React 19 passes ref as a prop: the DOM element stands in for the native view (focus targets in tests).
     if (props.ref !== undefined) dom.ref = props.ref
+    // onLayout: keep the handler on the element, so a test can report a size with `layout(el, w, h)` (nothing is laid out here).
+    if (typeof props.onLayout === 'function') {
+      const own = dom.ref
+      dom.ref = (el: (HTMLElement & { __onLayout?: unknown }) | null) => {
+        if (el) el.__onLayout = props.onLayout
+        if (typeof own === 'function') return own(el)
+        if (own && typeof own === 'object') (own as { current: unknown }).current = el
+      }
+    }
     if (props.disabled === true) dom['aria-disabled'] = 'true'
     else if (typeof props.accessibilityState === 'object' && props.accessibilityState && (props.accessibilityState as { disabled?: boolean }).disabled)
       dom['aria-disabled'] = 'true'
     if (typeof props.onPress === 'function' && props.disabled !== true) dom.onClick = props.onPress
     if (typeof props.onTouchEnd === 'function') dom.onTouchEnd = props.onTouchEnd
+    // The flattened style as JSON, so a test can read sizes, opacities and shadows (Animated values are not styled here).
+    if (props.style !== undefined) dom['data-style'] = JSON.stringify(flattenStyle(props.style))
     if (props.visible !== undefined) dom['data-visible'] = String(props.visible)
     for (const k of Object.keys(props)) if (handlerName(k) && k.startsWith('onTouch') && k !== 'onTouchEnd') dom[k] = props[k]
     return React.createElement(tag, dom, children)
   }
   return Comp
+}
+
+/** Report a size to a view's onLayout handler (the handler it was given, through the mock's `host`). Call inside act. */
+export function layout(el: HTMLElement, width: number, height: number) {
+  const handler = (el as HTMLElement & { __onLayout?: (e: { nativeEvent: { layout: { width: number; height: number } } }) => void }).__onLayout
+  handler?.({ nativeEvent: { layout: { width, height } } })
 }
 
 class AnimatedValue {
@@ -101,7 +125,7 @@ export const reactNativeMock = {
   StyleSheet: {
     create: <T,>(s: T) => s,
     absoluteFill: {},
-    flatten: (s: unknown) => s,
+    flatten: flattenStyle,
   },
   Animated: {
     Value: AnimatedValue,

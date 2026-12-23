@@ -8,6 +8,12 @@ import {
   NIGHT_WINDOW,
   SCREENSAVER_DEFAULTS,
   SCREENSAVER_SOURCES,
+  CLOCK_POSITIONS,
+  CLOCK_SCALE_MAX,
+  CLOCK_SCALE_MIN,
+  CLOCK_SHADOWS,
+  CLOCK_TEXT_MIN_OPACITY_PERCENT,
+  CLOCK_TEXT_TRANSPARENCY_MAX,
   applyPatch,
   hhmmToHour,
   hourToHHmm,
@@ -31,6 +37,11 @@ describe('defaults', () => {
       intervalSeconds: 20,
       shuffle: true,
       showCaption: false,
+      clockPosition: 'auto',
+      clockScalePercent: 100,
+      clockShadow: 'soft',
+      clockBackgroundTransparency: 40,
+      clockTextTransparency: 0,
     })
   })
 
@@ -122,7 +133,24 @@ describe('parseSettings', () => {
   it('ignores unknown fields and prototype tricks', () => {
     const s = normalizeSettings(JSON.parse('{"enabled":true,"__proto__":{"enabled":false},"extra":1}'))
     expect(s).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true })
-    expect(Object.keys(s).sort()).toEqual(['albumIds', 'albumMode', 'enabled', 'fromHour', 'hoursMode', 'idleMinutes', 'intervalSeconds', 'showCaption', 'shuffle', 'source', 'toHour'])
+    expect(Object.keys(s).sort()).toEqual([
+      'albumIds',
+      'albumMode',
+      'clockBackgroundTransparency',
+      'clockPosition',
+      'clockScalePercent',
+      'clockShadow',
+      'clockTextTransparency',
+      'enabled',
+      'fromHour',
+      'hoursMode',
+      'idleMinutes',
+      'intervalSeconds',
+      'showCaption',
+      'shuffle',
+      'source',
+      'toHour',
+    ])
   })
 })
 
@@ -154,6 +182,92 @@ describe('photo settings', () => {
   it('an old stored object without the photo fields reads with their defaults', () => {
     const s = parseSettings(JSON.stringify({ enabled: true, idleMinutes: 10, source: 'clock' }))
     expect(s).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 10 })
+  })
+})
+
+describe('clock look settings (#333)', () => {
+  it('an old stored object without the clock fields reads with their defaults (the overlay looks as before)', () => {
+    const s = parseSettings(JSON.stringify({ enabled: true, source: 'photos', showCaption: true }))
+    expect(s).toMatchObject({
+      clockPosition: 'auto',
+      clockScalePercent: 100,
+      clockShadow: 'soft',
+      clockBackgroundTransparency: 40,
+      clockTextTransparency: 0,
+    })
+  })
+
+  it('offers auto and the nine places of a three by three grid', () => {
+    expect(CLOCK_POSITIONS).toHaveLength(10)
+    for (const row of ['top', 'middle', 'bottom']) for (const col of ['left', 'center', 'right']) expect(CLOCK_POSITIONS).toContain(`${row}-${col}`)
+    for (const p of CLOCK_POSITIONS) expect(normalizeSettings({ clockPosition: p }).clockPosition).toBe(p)
+    for (const sh of CLOCK_SHADOWS) expect(normalizeSettings({ clockShadow: sh }).clockShadow).toBe(sh)
+  })
+
+  it.each([
+    ['clockPosition', 'top'],
+    ['clockPosition', 'center'],
+    ['clockPosition', 7],
+    ['clockPosition', null],
+    ['clockShadow', 'medium'],
+    ['clockShadow', true],
+    ['clockScalePercent', '150'],
+    ['clockScalePercent', null],
+    ['clockScalePercent', NaN],
+    ['clockBackgroundTransparency', 'half'],
+    ['clockTextTransparency', {}],
+  ])('rejects %s = %j and uses the default', (field, value) => {
+    const s = normalizeSettings({ [field]: value })
+    expect(s[field as keyof typeof s]).toBe(SCREENSAVER_DEFAULTS[field as keyof typeof SCREENSAVER_DEFAULTS])
+  })
+
+  it('clamps the size to its range and rounds it to a whole percent', () => {
+    expect(normalizeSettings({ clockScalePercent: 10 }).clockScalePercent).toBe(CLOCK_SCALE_MIN)
+    expect(normalizeSettings({ clockScalePercent: 0 }).clockScalePercent).toBe(CLOCK_SCALE_MIN)
+    expect(normalizeSettings({ clockScalePercent: -50 }).clockScalePercent).toBe(CLOCK_SCALE_MIN)
+    expect(normalizeSettings({ clockScalePercent: 900 }).clockScalePercent).toBe(CLOCK_SCALE_MAX)
+    expect(normalizeSettings({ clockScalePercent: Infinity }).clockScalePercent).toBe(100)
+    expect(normalizeSettings({ clockScalePercent: 149.6 }).clockScalePercent).toBe(150)
+    expect(normalizeSettings({ clockScalePercent: 50 }).clockScalePercent).toBe(50)
+    expect(normalizeSettings({ clockScalePercent: 200 }).clockScalePercent).toBe(200)
+  })
+
+  it('clamps the background transparency to 0-100', () => {
+    expect(normalizeSettings({ clockBackgroundTransparency: -5 }).clockBackgroundTransparency).toBe(0)
+    expect(normalizeSettings({ clockBackgroundTransparency: 140 }).clockBackgroundTransparency).toBe(100)
+    expect(normalizeSettings({ clockBackgroundTransparency: 0 }).clockBackgroundTransparency).toBe(0)
+    expect(normalizeSettings({ clockBackgroundTransparency: 100 }).clockBackgroundTransparency).toBe(100)
+    expect(normalizeSettings({ clockBackgroundTransparency: 33.4 }).clockBackgroundTransparency).toBe(33)
+  })
+
+  it('the clock text can never be less than 20 percent opaque', () => {
+    expect(CLOCK_TEXT_MIN_OPACITY_PERCENT).toBe(20)
+    expect(CLOCK_TEXT_TRANSPARENCY_MAX).toBe(80)
+    expect(normalizeSettings({ clockTextTransparency: 100 }).clockTextTransparency).toBe(80)
+    expect(normalizeSettings({ clockTextTransparency: 95 }).clockTextTransparency).toBe(80)
+    expect(normalizeSettings({ clockTextTransparency: 80 }).clockTextTransparency).toBe(80)
+    expect(normalizeSettings({ clockTextTransparency: -10 }).clockTextTransparency).toBe(0)
+  })
+
+  it('one bad clock field does not discard the others', () => {
+    const s = normalizeSettings({ clockPosition: 'bottom-right', clockScalePercent: 'big', clockShadow: 'strong', clockTextTransparency: 30 })
+    expect(s).toMatchObject({ clockPosition: 'bottom-right', clockScalePercent: 100, clockShadow: 'strong', clockTextTransparency: 30 })
+  })
+
+  it('round-trips through storage and patches validate', () => {
+    const s = {
+      ...SCREENSAVER_DEFAULTS,
+      clockPosition: 'middle-left' as const,
+      clockScalePercent: 150,
+      clockShadow: 'off' as const,
+      clockBackgroundTransparency: 90,
+      clockTextTransparency: 50,
+    }
+    expect(parseSettings(serializeSettings(s))).toEqual(s)
+    expect(applyPatch(SCREENSAVER_DEFAULTS, { clockScalePercent: 5000, clockTextTransparency: 100 })).toMatchObject({
+      clockScalePercent: CLOCK_SCALE_MAX,
+      clockTextTransparency: 80,
+    })
   })
 })
 
