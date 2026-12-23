@@ -249,10 +249,24 @@ const LOOKAHEAD_DAYS = MAX_SKIP_DATES + 366 * 2
 
 /** Whether the lineage of `root` shows on any day after `day` (within about three years). */
 export function lineageHasOccurrenceAfter(rows: readonly SeriesLike[], root: string, day: string): boolean {
+  return nextOccurrenceAfter(rows, root, day) !== null
+}
+
+/**
+ * The first day after `day` the lineage of `root` shows on, with the member
+ * that shows it (within about three years), or null. That member is the one a
+ * meal's own repeat edits from the meal's sheet (5.3, 10.2).
+ */
+export function nextOccurrenceAfter<S extends SeriesLike>(rows: readonly S[], root: string, day: string): SeriesOccurrence<S> | null {
   const lineage = lineageOf(rows, root)
   const from = addDays(day, 1)
   const to = addDays(day, LOOKAHEAD_DAYS)
-  return lineage.some((s) => seriesDays(s, lineage, from, to).length > 0)
+  let best: SeriesOccurrence<S> | null = null
+  for (const s of lineage) {
+    const first = seriesDays(s, lineage, from, to)[0]
+    if (first !== undefined && (best === null || first < best.date)) best = { series: s, date: first }
+  }
+  return best
 }
 
 // ---------------------------------------------------------------------------
@@ -340,8 +354,8 @@ export function stopWrites(rows: readonly MealSeriesRecord[], x: MealSeriesRecor
  * with nothing changed, carrying only the skips from `day` on) and `day` is
  * skipped there. When that member would itself be full (every skip lies after
  * `day`, always the case when `day` is X's own first day), the member starts on
- * the first skipped day after `day` instead, takes the skips from there on, and
- * X keeps the skips before it plus `day`.
+ * the first skipped day after `day` instead and takes every live skip, and X
+ * keeps only `day` (no live skip of X lies before that member's start).
  */
 export function skipWrites(rows: readonly MealSeriesRecord[], x: MealSeriesRecord, day: string): SeriesWrite[] {
   if (x.skip_dates.includes(day)) return []
@@ -396,12 +410,8 @@ export function makeRepeatPlan(
 ): MakeRepeatPlan {
   const rootId = repeatSeriesId(meal.id)
   const lineage = lineageOf(rows, rootId)
-  if (lineage.some((s) => s.id === rootId) && lineageHasOccurrenceAfter(lineage, rootId, meal.date)) {
-    const next = lineage
-      .flatMap((s) => seriesDays(s, lineage, addDays(meal.date, 1), addDays(meal.date, LOOKAHEAD_DAYS)).slice(0, 1).map((d) => ({ s, d })))
-      .sort((a, b) => (a.d < b.d ? -1 : 1))[0]
-    return { kind: 'existing', rootId, member: next?.s ?? null }
-  }
+  const next = lineage.some((s) => s.id === rootId) ? nextOccurrenceAfter(lineage, rootId, meal.date) : null
+  if (next) return { kind: 'existing', rootId, member: next.series }
   const existing = lineage.find((s) => s.id === rootId)
   const row: MealSeriesRecord = {
     id: rootId,

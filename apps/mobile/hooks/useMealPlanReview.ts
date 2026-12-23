@@ -3,6 +3,7 @@ import { householdTodayKey } from '../lib/dates';
 import { createParseCache } from '@skylite/shared';
 import { useHousehold } from '../contexts/HouseholdContext';
 import { useMealsQuery } from './queries/useMealsQuery';
+import { useMealSeriesQuery } from './queries/useMealSeriesQuery';
 import { useRecipesQuery } from './queries/useRecipesQuery';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
@@ -17,7 +18,7 @@ import {
   buildRows,
   debounceDelay,
   emptyPreview,
-  existingMealOf,
+  existingSlots,
   optionsFromSettings,
   resolveTargetListId,
   initialState,
@@ -25,10 +26,8 @@ import {
   planWeek,
   reviewReducer,
   shoppingPreview,
-  slotKey,
   swapSlot,
   weekEnd,
-  type ExistingMeal,
   type ReviewData,
   type ReviewState,
   type SlotKey,
@@ -68,6 +67,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const [state, dispatch] = useReducer(reviewReducer, startDate, (start) => initialState(optionsFromSettings(start, settings)));
   const weekStart = state.options.startDate;
   const mealsQuery = useMealsQuery(weekStart, weekEnd(weekStart));
+  const seriesQuery = useMealSeriesQuery(weekStart, weekEnd(weekStart));
 
   // One cache for the life of the sheet.
   const parseCache = useRef(createParseCache());
@@ -89,14 +89,12 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       ),
     [pantry, settings.staples]
   );
-  const existing = useMemo(() => {
-    const map = new Map<SlotKey, ExistingMeal>();
-    for (const m of mealsQuery.data ?? []) {
-      // Every linked dish counts: the first goes to the planner as the slot's recipe, the others as eaten that day (design section 9).
-      map.set(slotKey(m.date, m.meal_type), existingMealOf(m));
-    }
-    return map;
-  }, [mealsQuery.data]);
+  // A slot is existing when it has a meal or a repeating meal falls on it; every linked dish of both counts: the first
+  // goes to the planner as the slot's recipe, the others as eaten that day (design section 9).
+  const existing = useMemo(
+    () => existingSlots(mealsQuery.data ?? [], seriesQuery.data ?? [], weekStart, weekEnd(weekStart)),
+    [mealsQuery.data, seriesQuery.data, weekStart]
+  );
   // Meal preferences (#173): restrictions filter, cuisines nudge, family size is who the plan feeds.
   const prefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings]);
   const householdSize = planningHouseholdSize(prefs, members.length);
@@ -125,7 +123,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     [recipes, pantryItems, staples, existing, householdSize, prefs, settings.noRepeatDays, today, categoryNames, hiddenSlots]
   );
   const loaded =
-    recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && listsQuery.data !== undefined;
+    recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && seriesQuery.data !== undefined && listsQuery.data !== undefined;
 
   // The latest values, for work that finishes after a tick.
   const latest = useRef({ state, data });

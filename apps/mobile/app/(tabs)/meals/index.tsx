@@ -13,6 +13,8 @@ import {
   ActivityIndicator,
   Alert,
   AccessibilityInfo,
+  ActionSheetIOS,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -26,9 +28,20 @@ import { getColumns } from '../../../lib/layout';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { useMealHasEventQuery } from '../../../hooks/queries/useMealHasEventQuery';
-import { useEditMealDishes, usePlanMeal, useRemoveMeal, useSetMealMembers } from '../../../hooks/mutations/useMealMutations';
+import { useMealSeriesQuery, useSeriesLineagesQuery } from '../../../hooks/queries/useMealSeriesQuery';
+import {
+  useEditMealDishes,
+  useMealSeriesAction,
+  usePlanMeal,
+  useRemoveMeal,
+  useSetMealMembers,
+  type MealSeriesAction,
+} from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { MealSheet } from '../../../components/meals/MealSheet';
+import { MealRepeatRow, OccurrenceSection } from '../../../components/meals/RepeatSection';
+import { RepeatRuleSheet } from '../../../components/meals/RepeatRuleSheet';
+import { MealRepeatEditor } from '../../../components/meals/MealRepeatEditor';
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
@@ -38,15 +51,39 @@ import { useAddedToast } from '../../../hooks/useAddedToast';
 import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
-import { dishViews, mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
-import { mealMatchesFilter, normaliseDishTitle } from '../../../lib/meal-dishes';
+import { mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
+import { dishDietProblems, dishTitleProblem, linkedRecipe, normaliseDishTitle } from '../../../lib/meal-dishes';
+import { modeForButton } from '../../../lib/event-edit-prompt';
+import { sameRule, type CustomRepeat } from '../../../lib/event-repeat';
+import type { MealSeriesRecord } from '../../../lib/db/rows';
+import { addDays } from '../../../lib/task-schedule';
+import { effectiveEnd, lineageOf, lineageRoot, repeatSeriesId } from '../../../lib/meal-series';
+import {
+  addDraftDish,
+  customOfRule,
+  defaultMealRepeat,
+  draftChange,
+  draftOf,
+  endOfCustom,
+  mealOwnRepeat,
+  mealRepeatValueProblem,
+  occurrencesBySlot,
+  removeDraftDish,
+  renameDraftDish,
+  reorderDraftDishes,
+  repeatChangePrompt,
+  repeatsText,
+  ruleOfCustom,
+  slotView,
+  type SeriesDraft,
+  type SlotView,
+} from '../../../lib/meal-repeat';
 import { effectiveSelection, toggleActiveMember } from '../../../lib/calendar-filter';
 import {
   MEAL_FILTER_ALL_HINT,
   MEAL_FILTER_LABEL,
   mealFilterChipHint,
   mealFilterSummary,
-  mealMembersOf,
 } from '../../../lib/meal-members';
 import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
 import { categoriesOf, categoryColor, categoryName, categoryTint, shownCategories } from '../../../lib/meal-plan/categories';
@@ -58,11 +95,25 @@ const slotId = (date: string, mealType: string) => `${date}|${mealType}`;
 
 /**
  * What the page sheet over the grid shows for a slot: the meal sheet of a
- * planned meal, the picker that plans an empty slot, or the picker in add mode,
- * which appends a dish to the slot's meal (docs/specs/meal-planner-depth.md
- * 10.2). One Modal holds all three, so adding a dish never stacks two sheets.
+ * planned slot (its meal and the repeats that fall on the day), the picker that
+ * plans an empty slot, the picker in add mode, which appends a dish to the
+ * slot's meal or to the repeat being edited, the edit of one repeat on the day
+ * ('series', P6), or the repeat of the meal itself ('repeat': make it repeat,
+ * or change its repeat) (docs/specs/meal-planner-depth.md 10.2, 10.3). One
+ * Modal holds them all, so nothing stacks two sheets.
  */
-type Panel = { date: string; mealType: MealType; view: 'sheet' | 'plan' | 'add' };
+type Panel = {
+  date: string;
+  mealType: MealType;
+  view: 'sheet' | 'plan' | 'add' | 'series' | 'repeat';
+  /** 'series' (and 'add' from it): the repeat edited, the member covering the day. */
+  seriesId?: string;
+  /** 'add': where the picked dish goes; 'draft' is the repeat being edited. */
+  addTo?: 'meal' | 'draft';
+};
+
+/** The meal's own repeat being made or changed ('repeat' view). */
+type RuleDraft = { custom: CustomRepeat; anchor: string; seriesId: string | null; shownEnd: string | null; rule: string | null };
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
@@ -110,40 +161,39 @@ export default function MealsScreen() {
   }, [meals]);
   const getMeal = useCallback((date: string, mealType: MealType) => mealsBySlot.get(slotId(date, mealType)), [mealsBySlot]);
 
+  // The week's repeating meals (P6): a slot lists its meal, then every repeat that falls on it, oldest first (5.3).
+  const { data: seriesRows } = useMealSeriesQuery(startDate, endDate);
+  const occurring = useMemo(() => occurrencesBySlot(seriesRows ?? [], startDate, endDate), [seriesRows, startDate, endDate]);
+
   // Every recipe by id: a later dish's link is not a foreign key, so an id that names no recipe reads as no link (5.6).
   const recipesById = useMemo(() => new Map((recipes ?? []).map((r) => [r.id, r])), [recipes]);
 
-  // Each slot's dishes with their links and diet problems, computed over every linked dish and kept per slot (10.1).
-  // One array per slot, rebuilt when the week's meals, the recipes or the settings change (then every cell re-renders once).
-  const slotDishes = useMemo(() => {
-    const out = new Map<string, DishView[]>();
-    for (const [key, meal] of mealsBySlot) out.set(key, dishViews(meal, recipesById, household?.settings));
-    return out;
-  }, [mealsBySlot, recipesById, household?.settings]);
-
-  // Who each slot's meal is for: its active members, in its order (none: the whole family, no avatars).
-  const slotMembers = useMemo(() => {
-    const out = new Map<string, typeof members>();
-    for (const [key, meal] of mealsBySlot) {
-      const forWhom = mealMembersOf(meal.member_ids, members);
-      if (forWhom.length > 0) out.set(key, forWhom);
-    }
-    return out;
-  }, [mealsBySlot, members]);
-
   // The member filter (10.1), with the Calendar's selection logic (lib/calendar-filter.ts): no chip on shows every
-  // meal; with chips on, a meal shows when it is for one of them or for the whole family. Kept for the session only.
+  // meal; with chips on, a meal or repeat shows when it is for one of them or for the whole family. Kept for the session only.
   const [storedFilter, setStoredFilter] = useState<string[]>([]);
   const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const filterSelection = useMemo(() => effectiveSelection(storedFilter, activeMemberIds), [storedFilter, activeMemberIds]);
-  const hiddenSlots = useMemo(() => {
-    const out = new Set<string>();
-    if (filterSelection.length === 0) return out;
-    for (const [key, meal] of mealsBySlot) {
-      if (!mealMatchesFilter(meal.member_ids, filterSelection, activeMemberIds)) out.add(key);
+
+  // Each slot as its cell draws it: the meal's dishes, then each repeat's (with the repeat glyph), diet problems over
+  // every linked dish of both, kept per slot (10.1), who it is for, and the member filter applied row by row.
+  // Rebuilt when the week, the recipes, the settings, the members or the filter change (then every cell re-renders once).
+  const slotViews = useMemo(() => {
+    const out = new Map<string, SlotView<MealSeriesRecord, (typeof members)[number]>>();
+    for (const key of new Set([...mealsBySlot.keys(), ...occurring.keys()])) {
+      const view = slotView({
+        meal: mealsBySlot.get(key),
+        series: occurring.get(key) ?? [],
+        recipesById,
+        settings: household?.settings,
+        members,
+        selection: filterSelection,
+        activeMemberIds,
+      });
+      if (view) out.set(key, view);
     }
     return out;
-  }, [mealsBySlot, filterSelection, activeMemberIds]);
+  }, [mealsBySlot, occurring, recipesById, household?.settings, members, filterSelection, activeMemberIds]);
+
   const announceFilter = useCallback(
     (next: readonly string[]) => {
       const names = members.filter((m) => next.includes(m.id)).map((m) => m.name);
@@ -176,43 +226,98 @@ export default function MealsScreen() {
   const planningRef = useRef(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  // The repeat being edited on the day ('series'), and the meal's own repeat being made or changed ('repeat').
+  const [draft, setDraft] = useState<SeriesDraft | null>(null);
+  const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
+  const newDishCount = useRef(0);
 
   const closePanel = useCallback(() => {
     setPanel(null);
     setCustomTitle('');
     setPickerError(null);
     setSheetError(null);
+    setDraft(null);
+    setRuleDraft(null);
   }, []);
 
-  /** Leave the picker: back to the meal sheet in add mode, closed otherwise. */
+  /** Back to the slot's meal sheet from an edit, dropping the edit. */
+  const backToSheet = useCallback(() => {
+    setSheetError(null);
+    setDraft(null);
+    setRuleDraft(null);
+    setPanel((p) => (p ? { date: p.date, mealType: p.mealType, view: 'sheet' } : null));
+  }, []);
+
+  /** Leave the picker: back to the meal sheet or the repeat's edit in add mode, closed otherwise. */
   const closePicker = useCallback(() => {
     setCustomTitle('');
     setPickerError(null);
-    setPanel((p) => (p && p.view === 'add' ? { ...p, view: 'sheet' } : null));
+    setPanel((p) => (p && p.view === 'add' ? { ...p, view: p.addTo === 'draft' ? 'series' : 'sheet' } : null));
   }, []);
 
+  const panelKey = panel ? slotId(panel.date, panel.mealType) : null;
   const panelMeal = panel ? getMeal(panel.date, panel.mealType) : undefined;
-  const panelDishes = panel ? slotDishes.get(slotId(panel.date, panel.mealType)) ?? [] : [];
+  const panelView = panelKey ? slotViews.get(panelKey) : undefined;
+  const panelDishes: readonly DishView[] = panelView?.rows.find((r) => r.kind === 'meal')?.dishes ?? [];
+  const panelSeries: readonly MealSeriesRecord[] = (panelKey ? occurring.get(panelKey) : undefined) ?? [];
+  const editSeries = panel?.seriesId ? (seriesRows ?? []).find((x) => x.id === panel.seriesId) ?? null : null;
   const { data: panelHasEvent } = useMealHasEventQuery(panel?.view === 'sheet' ? panelMeal?.id : null);
 
-  // The meal sheet of a meal that is gone (its last dish removed, or removed on another device) closes.
+  // Whole lineages of the repeats the sheet shows, and of the meal's own repeat: an effective end (N2) and a meal's
+  // own repeat need every member, also the ones that start after the week shown.
+  const lineageRoots = panel
+    ? [...(panelMeal ? [repeatSeriesId(panelMeal.id)] : []), ...panelSeries.map(lineageRoot), ...(editSeries ? [lineageRoot(editSeries)] : [])]
+    : [];
+  const { data: lineageRows } = useSeriesLineagesQuery(lineageRoots);
+  const lineageFor = useCallback(
+    (x: MealSeriesRecord): MealSeriesRecord[] => {
+      const root = lineageRoot(x);
+      const loaded = lineageOf(lineageRows ?? [], root);
+      return loaded.length > 0 ? loaded : lineageOf(seriesRows ?? [], root);
+    },
+    [lineageRows, seriesRows]
+  );
+  // The meal's own repeat (5.3): its series still shows after the meal's day. Editing it edits that series (N1).
+  const ownRepeat = panelMeal ? mealOwnRepeat(panelMeal, lineageRows ?? seriesRows ?? []) : null;
+
+  // The meal sheet of a slot that is empty now (its last dish removed, its repeat skipped or stopped, or a change on
+  // another device) closes; an edit of a repeat that is gone goes back to the sheet.
   useEffect(() => {
     // Also when the week's meals are not loaded (a failed query, or a new key at a week rollover): never a blank sheet.
-    if (panel?.view === 'sheet' && !panelMeal) closePanel();
-  }, [panel?.view, panelMeal, closePanel]);
+    if (panel?.view === 'sheet' && !panelMeal && panelSeries.length === 0) closePanel();
+    else if (panel?.view === 'repeat' && !panelMeal) closePanel();
+    else if (panel?.view === 'series' && !editSeries) backToSheet();
+  }, [panel?.view, panelMeal, panelSeries.length, editSeries, closePanel, backToSheet]);
 
-  /** Plan the empty slot (plan mode), or append a dish to its meal (add mode), then leave the picker. */
+  /** Plan the empty slot (plan mode), or append a dish to its meal or to the repeat being edited (add mode), then leave the picker. */
   const savePicked = useCallback(
     async (dish: { title: string; recipeId?: string }) => {
       if (!panel) return;
+      // A recipe's title is stored as a dish name the way Plan my week stores it, cut to the dish limit (5.6);
+      // a typed name is checked, and a refusal is shown.
+      const dishTitle = () => (dish.recipeId ? normaliseDishTitle(dish.title, categoryName(allCategories, panel.mealType)) : dish.title);
+      if (panel.view === 'add' && panel.addTo === 'draft') {
+        // Into the repeat's draft: nothing is written until the edit is saved.
+        const title = dishTitle();
+        const problem = dishTitleProblem(title);
+        if (problem || !draft) {
+          setPickerError(problem ?? 'Could not add the dish. Please try again.');
+          return;
+        }
+        try {
+          setDraft(addDraftDish(draft, { title, recipe_id: dish.recipeId ?? null }, ++newDishCount.current));
+        } catch (err) {
+          setPickerError(errorText(err, 'Could not add the dish. Please try again.'));
+          return;
+        }
+        closePicker();
+        return;
+      }
       const save =
         panel.view === 'add'
           ? async () => {
               if (!panelMeal) throw new Error('This meal is no longer planned.');
-              // A recipe's title is stored as a dish name the way Plan my week stores it, cut to the dish limit (5.6);
-              // a typed name is checked, and a refusal is shown.
-              const title = dish.recipeId ? normaliseDishTitle(dish.title, categoryName(allCategories, panel.mealType)) : dish.title;
-              await editDishes.mutateAsync({ kind: 'add', mealId: panelMeal.id, title, recipeId: dish.recipeId ?? null });
+              await editDishes.mutateAsync({ kind: 'add', mealId: panelMeal.id, title: dishTitle(), recipeId: dish.recipeId ?? null });
             }
           : () => planMeal.mutateAsync({ date: panel.date, mealType: panel.mealType, title: dish.title, recipeId: dish.recipeId });
       let failure: unknown = null;
@@ -232,11 +337,11 @@ export default function MealsScreen() {
         setPickerError(panel.view === 'add' ? errorText(failure, 'Could not add the dish. Please try again.') : 'Could not save the meal. Please try again.');
       }
     },
-    [panel, panelMeal, editDishes, planMeal, closePicker, allCategories]
+    [panel, panelMeal, editDishes, planMeal, closePicker, allCategories, draft]
   );
 
-  // One tap on a recipe plans the slot, or adds it as a dish in add mode, and leaves the picker.
-  // A recipe that breaks the household's dietary restrictions asks first, naming the problem (in both modes).
+  // One tap on a recipe plans the slot, or adds it as a dish in add mode (to the meal or to a repeat), and leaves the
+  // picker. A recipe that breaks the household's dietary restrictions asks first, naming the problem (in every mode).
   const handleSelectRecipe = useCallback(
     async (recipe: Recipe) => {
       if (!panel) return;
@@ -296,11 +401,12 @@ export default function MealsScreen() {
     setSheetError(null);
     try {
       await removeMeal.mutateAsync(panelMeal.id);
-      closePanel();
+      // The sheet stays open while a repeat still falls on the day.
+      if (panelSeries.length === 0) closePanel();
     } catch (err) {
       setSheetError(errorText(err, 'Could not remove the meal. Please try again.'));
     }
-  }, [panelMeal, removeMeal, closePanel]);
+  }, [panelMeal, removeMeal, closePanel, panelSeries.length]);
 
   const handleOpenRecipe = useCallback(
     (recipeId: string) => {
@@ -311,10 +417,187 @@ export default function MealsScreen() {
     [closePanel, router]
   );
 
+  // --- Repeating meals (P6) --------------------------------------------------------------------------------------
+
+  const seriesAction = useMealSeriesAction();
+  /** One repeat change through the meal_series repository; a refusal is shown in the sheet. Resolves whether it saved. */
+  const runRepeat = useCallback(
+    async (action: MealSeriesAction): Promise<boolean> => {
+      setSheetError(null);
+      try {
+        await seriesAction.mutateAsync(action);
+        return true;
+      } catch (err) {
+        setSheetError(errorText(err, 'Could not save the repeat. Please try again.'));
+        return false;
+      }
+    },
+    [seriesAction]
+  );
+
+  /**
+   * "This day only" or "This and future days" (10.3), with the shapes of lib/event-edit-prompt.ts: an action sheet
+   * on iOS, an alert elsewhere. Cancel does nothing.
+   */
+  const askWhichDays = useCallback((prompt: ReturnType<typeof repeatChangePrompt>, run: (mode: 'this' | 'thisAndFollowing') => void) => {
+    const choose = (mode: string | null) => {
+      if (mode === 'this' || mode === 'thisAndFollowing') run(mode);
+    };
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          title: prompt.title,
+          message: prompt.message,
+          options: [...prompt.labels, 'Cancel'],
+          cancelButtonIndex: prompt.cancelIndex,
+          destructiveButtonIndex: prompt.destructiveIndex,
+        },
+        (index) => choose(modeForButton(prompt, index))
+      );
+    } else {
+      Alert.alert(prompt.title, prompt.message, [
+        ...prompt.modes.map((mode, i) => ({ text: prompt.alertLabels[i], onPress: () => choose(mode) })),
+        { text: 'Cancel', style: 'cancel' as const },
+      ]);
+    }
+  }, []);
+
+  /** "Edit" on a repeat that falls on the day: its dishes, members and repeat, as a draft until saved. */
+  const handleEditOccurrence = useCallback(
+    (x: MealSeriesRecord) => {
+      if (!panel) return;
+      setSheetError(null);
+      setDraft(draftOf(x, lineageFor(x)));
+      setPanel({ date: panel.date, mealType: panel.mealType, view: 'series', seriesId: x.id });
+    },
+    [panel, lineageFor]
+  );
+
+  /** The day is the first day of the whole repeat (not of a later change): "This and future days" then means all of it. */
+  const isFirstDay = useCallback((x: MealSeriesRecord, day: string) => x.start_date === day && lineageFor(x)[0]?.id === x.id, [lineageFor]);
+
+  const saveDraft = useCallback(() => {
+    if (!panel || !draft || !editSeries) return;
+    let made: ReturnType<typeof draftChange>;
+    try {
+      made = draftChange(editSeries, lineageFor(editSeries), draft, panel.date);
+    } catch (err) {
+      setSheetError(errorText(err, 'Could not save the repeat. Please try again.'));
+      return;
+    }
+    if (made.empty) {
+      backToSheet();
+      return;
+    }
+    const day = panel.date;
+    const seriesId = editSeries.id;
+    askWhichDays(repeatChangePrompt('save', { thisDay: made.dishesOnly, firstDay: isFirstDay(editSeries, day) }), (mode) => {
+      void (async () => {
+        const ok =
+          mode === 'this'
+            ? await runRepeat({ kind: 'editDay', seriesId, day, dishes: made.change.dishes ?? [] })
+            : await runRepeat({ kind: 'editFrom', seriesId, day, change: made.change });
+        if (ok) backToSheet();
+      })();
+    });
+  }, [panel, draft, editSeries, lineageFor, askWhichDays, isFirstDay, runRepeat, backToSheet]);
+
+  const removeDraftDay = useCallback(() => {
+    if (!panel || !editSeries) return;
+    const day = panel.date;
+    const seriesId = editSeries.id;
+    askWhichDays(repeatChangePrompt('remove', { thisDay: true, firstDay: isFirstDay(editSeries, day) }), (mode) => {
+      void (async () => {
+        const ok = await runRepeat(mode === 'this' ? { kind: 'skipDay', seriesId, day } : { kind: 'stopFrom', seriesId, day });
+        if (ok) backToSheet();
+      })();
+    });
+  }, [panel, editSeries, askWhichDays, isFirstDay, runRepeat, backToSheet]);
+
+  // The draft's dishes as the meal sheet shows them, each with its diet problem (10.1).
+  const draftDishes: DishView[] = useMemo(() => {
+    if (!draft) return [];
+    const problems = dishDietProblems(draft.dishes, recipesById, household?.settings);
+    return draft.dishes.map((d) => ({ id: d.id, title: d.title, recipeId: linkedRecipe(d, recipesById)?.id ?? null, problem: problems.get(d.id) ?? null }));
+  }, [draft, recipesById, household?.settings]);
+
+  /** "Make this meal repeat", or "Change repeat" of a meal whose repeat still has later days. */
+  const openRuleEditor = useCallback(() => {
+    if (!panel || !panelMeal) return;
+    setSheetError(null);
+    setRuleDraft(
+      ownRepeat
+        ? {
+            custom: customOfRule(ownRepeat.member.recurrence, ownRepeat.end),
+            anchor: ownRepeat.member.start_date,
+            seriesId: ownRepeat.member.id,
+            shownEnd: ownRepeat.end,
+            rule: ownRepeat.member.recurrence,
+          }
+        : { custom: defaultMealRepeat(panelMeal.date), anchor: panelMeal.date, seriesId: null, shownEnd: null, rule: null }
+    );
+    setPanel({ date: panel.date, mealType: panel.mealType, view: 'repeat' });
+  }, [panel, panelMeal, ownRepeat]);
+
+  const saveRule = useCallback(async () => {
+    if (!panelMeal || !ruleDraft) return;
+    const problem = mealRepeatValueProblem(ruleDraft.custom, ruleDraft.anchor);
+    if (problem) {
+      setSheetError(problem);
+      return;
+    }
+    let rule: string;
+    try {
+      rule = ruleOfCustom(ruleDraft.custom, ruleDraft.anchor);
+    } catch (err) {
+      setSheetError(errorText(err, 'Could not save the repeat. Please try again.'));
+      return;
+    }
+    const end = endOfCustom(ruleDraft.custom);
+    let action: MealSeriesAction;
+    if (ruleDraft.seriesId) {
+      // The meal's repeat is that series, changed in place (#322 review, N1); an end left as shown is not written (N2).
+      const change = {
+        ...(ruleDraft.rule === null || !sameRule(rule, ruleDraft.rule) ? { recurrence: rule } : {}),
+        ...(end !== ruleDraft.shownEnd ? { end_date: end } : {}),
+      };
+      if (Object.keys(change).length === 0) {
+        backToSheet();
+        return;
+      }
+      action = { kind: 'update', seriesId: ruleDraft.seriesId, change };
+    } else {
+      action = { kind: 'makeRepeat', mealId: panelMeal.id, rule, endDate: end };
+    }
+    if (await runRepeat(action)) backToSheet();
+  }, [panelMeal, ruleDraft, runRepeat, backToSheet]);
+
   const panelCategory = panel ? allCategories.find((c) => c.key === panel.mealType) : undefined;
   const panelName = panel ? categoryName(allCategories, panel.mealType) : '';
   const panelDay = panel ? dayKeyLabel(panel.date) : '';
   const adding = panel?.view === 'add';
+  const sheetBusy = editDishes.isPending || removeMeal.isPending || setMealMembers.isPending || seriesAction.isPending;
+  const headerColor = panelCategory ? categoryColor(colors, panelCategory) : colors.border;
+  const headerTint = panelCategory ? categoryTint(colors, panelCategory) : colors.surface;
+
+  /** The repeats that fall on the sheet's day, each with its repeat in words, Skip this day, Edit and Stop repeating. */
+  const occurrenceSections = panel
+    ? panelSeries.map((x) => (
+        <OccurrenceSection
+          key={x.id}
+          title={x.title}
+          repeatText={repeatsText(x.recurrence, effectiveEnd(x, lineageFor(x)))}
+          dishes={panelView?.rows.find((r) => r.kind === 'series' && r.id === x.id)?.dishes ?? []}
+          dayLabel={panelDay}
+          firstDay={isFirstDay(x, panel.date)}
+          busy={sheetBusy}
+          onOpenRecipe={handleOpenRecipe}
+          onSkip={() => void runRepeat({ kind: 'skipDay', seriesId: x.id, day: panel.date })}
+          onEdit={() => handleEditOccurrence(x)}
+          onStop={() => void runRepeat({ kind: 'stopFrom', seriesId: x.id, day: panel.date })}
+        />
+      ))
+    : null;
 
   if (householdLoading) {
     return (
@@ -410,13 +693,14 @@ export default function MealsScreen() {
                 <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
               </View>
               {columns.map((c) => {
-                const key = slotId(date, c.key);
-                const filteredOut = hiddenSlots.has(key);
+                const view = slotViews.get(slotId(date, c.key));
+                const filteredOut = view?.filteredOut === true;
                 return (
                   <MealCell
                     key={`${date}-${c.key}`}
-                    dishes={filteredOut ? undefined : slotDishes.get(key)}
-                    members={filteredOut ? undefined : slotMembers.get(key)}
+                    dishes={filteredOut ? undefined : view?.dishes}
+                    members={filteredOut ? undefined : view?.members}
+                    repeats={filteredOut ? undefined : view?.repeats}
                     filteredOut={filteredOut}
                     date={date}
                     dayLabel={dayKeyLabel(date)}
@@ -482,36 +766,113 @@ export default function MealsScreen() {
       <PantryToast toast={toast} onDismiss={dismissToast} />
 
       {/* One page sheet: the meal sheet of a planned meal, or the picker (plan an empty slot, or add a dish) */}
-      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={panel?.view === 'add' ? closePicker : closePanel}>
+      <Modal
+        visible={pickerVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={panel?.view === 'add' ? closePicker : panel?.view === 'series' || panel?.view === 'repeat' ? backToSheet : closePanel}
+      >
         {panel?.view === 'sheet' ? (
-          panelMeal ? (
+          panelMeal || panelSeries.length > 0 ? (
           <MealSheet
             categoryName={panelName}
-            categoryColor={panelCategory ? categoryColor(colors, panelCategory) : colors.border}
-            categoryTint={panelCategory ? categoryTint(colors, panelCategory) : colors.surface}
+            categoryColor={headerColor}
+            categoryTint={headerTint}
             dayLabel={panelDay}
             dishes={panelDishes}
-            busy={editDishes.isPending || removeMeal.isPending || setMealMembers.isPending}
+            planned={!!panelMeal}
+            onPlanMeal={() => {
+              setCustomTitle('');
+              setPanel({ ...panel, view: 'plan' });
+            }}
+            busy={sheetBusy}
             error={sheetError}
             onClose={closePanel}
             onOpenRecipe={handleOpenRecipe}
             onAddDish={() => {
               setSheetError(null);
               setCustomTitle('');
-              setPanel({ ...panel, view: 'add' });
+              setPanel({ ...panel, view: 'add', addTo: 'meal' });
             }}
-            onRename={(dishId, title) => changeDishes({ kind: 'rename', mealId: panelMeal.id, dishId, title })}
-            onReorder={(orderedIds) => void changeDishes({ kind: 'reorder', mealId: panelMeal.id, orderedIds })}
-            onRemoveDish={(dishId, confirmedLast) => void changeDishes({ kind: 'remove', mealId: panelMeal.id, dishId, confirmedLast })}
+            onRename={(dishId, title) => (panelMeal ? changeDishes({ kind: 'rename', mealId: panelMeal.id, dishId, title }) : Promise.resolve(false))}
+            onReorder={(orderedIds) => panelMeal && void changeDishes({ kind: 'reorder', mealId: panelMeal.id, orderedIds })}
+            onRemoveDish={(dishId, confirmedLast) => panelMeal && void changeDishes({ kind: 'remove', mealId: panelMeal.id, dishId, confirmedLast })}
             onRemoveMeal={() => void handleRemoveMeal()}
             members={members}
-            memberIds={panelMeal.member_ids}
+            memberIds={panelMeal?.member_ids ?? []}
             onSetMembers={(ids) => void changeMembers(ids)}
             hasCalendarEvent={panelHasEvent === true}
-          />
+            mealRepeat={
+              panelMeal ? (
+                <MealRepeatRow
+                  title={panelMeal.title}
+                  dayLabel={panelDay}
+                  repeatText={ownRepeat ? repeatsText(ownRepeat.member.recurrence, ownRepeat.end) : null}
+                  busy={sheetBusy}
+                  onMake={openRuleEditor}
+                  onChange={openRuleEditor}
+                  onStop={() =>
+                    ownRepeat && void runRepeat({ kind: 'stopFrom', seriesId: ownRepeat.member.id, day: addDays(panelMeal.date, 1) })
+                  }
+                />
+              ) : null
+            }
+          >
+            {occurrenceSections}
+          </MealSheet>
           ) : (
             <View style={styles.pickerContainer} />
           )
+        ) : panel?.view === 'series' && draft && editSeries ? (
+          // One repeat on the day, as a draft: saving asks "This day only" or "This and future days" (10.3).
+          <MealSheet
+            title={`Edit ${editSeries.title} · ${panelDay}`}
+            categoryName={panelName}
+            categoryColor={headerColor}
+            categoryTint={headerTint}
+            dayLabel={panelDay}
+            dishes={draftDishes}
+            busy={sheetBusy}
+            error={sheetError}
+            closeLabel="Cancel"
+            onClose={backToSheet}
+            onSave={saveDraft}
+            onOpenRecipe={handleOpenRecipe}
+            onAddDish={() => {
+              setSheetError(null);
+              setCustomTitle('');
+              setPanel({ ...panel, view: 'add', addTo: 'draft' });
+            }}
+            onRename={async (dishId, title) => {
+              setDraft(renameDraftDish(draft, dishId, title));
+              return true;
+            }}
+            onReorder={(orderedIds) => setDraft(reorderDraftDishes(draft, orderedIds))}
+            onRemoveDish={(dishId) => setDraft(removeDraftDish(draft, dishId))}
+            keepLastDish
+            removeMealLabel="Remove this repeating meal"
+            confirmRemoval={false}
+            onRemoveMeal={removeDraftDay}
+            members={members}
+            memberIds={draft.memberIds}
+            onSetMembers={(ids) => setDraft({ ...draft, memberIds: ids })}
+            mealRepeat={<MealRepeatEditor value={draft.custom} anchor={panel.date} onChange={(custom) => setDraft({ ...draft, custom })} />}
+          />
+        ) : panel?.view === 'series' ? (
+          <View style={styles.pickerContainer} />
+        ) : panel?.view === 'repeat' && ruleDraft && panelMeal ? (
+          <RepeatRuleSheet
+            title={ruleDraft.seriesId ? `Change how ${panelMeal.title} repeats` : `Make ${panelMeal.title} repeat`}
+            value={ruleDraft.custom}
+            anchor={ruleDraft.anchor}
+            onChange={(custom) => setRuleDraft({ ...ruleDraft, custom })}
+            onCancel={backToSheet}
+            onSave={() => void saveRule()}
+            busy={sheetBusy}
+            error={sheetError}
+          />
+        ) : panel?.view === 'repeat' ? (
+          <View style={styles.pickerContainer} />
         ) : (
         <View style={styles.pickerContainer} onLayout={onPickerLayout}>
           <View style={styles.pickerHeader}>

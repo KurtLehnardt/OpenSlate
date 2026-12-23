@@ -14,6 +14,7 @@ import {
   repeatNote,
   weekdayOf,
   type CustomRepeat,
+  type RepeatEnd,
   type RepeatFreq,
   type WeekdayCode,
 } from '../../lib/event-repeat'
@@ -28,6 +29,17 @@ interface CustomRepeatEditorProps {
    * counts from the edited event ("this and following"), so say so.
    */
   editingSeries?: boolean
+  /** The frequencies offered (default all four). A meal offers Daily and Weekly only (lib/meal-repeat.ts). */
+  freqs?: readonly RepeatFreq[]
+  /** The largest interval of a frequency (default 99). At 1 the interval stepper is not shown. */
+  maxInterval?: (freq: RepeatFreq) => number
+  /** The end kinds offered (default never, on a date, after a number of times). */
+  endKinds?: readonly RepeatEnd['kind'][]
+  /**
+   * A weekday that is always selected and cannot be cleared: the start date's,
+   * for a repeat that must start on an occurrence (a meal, spec 5.3).
+   */
+  lockedDay?: WeekdayCode
 }
 
 const FREQ_LABEL: Record<RepeatFreq, { name: string; unit: [string, string] }> = {
@@ -46,13 +58,30 @@ const END_KINDS = [
   { kind: 'count', label: 'After' },
 ] as const
 
-/** Custom repeat: every N days / weeks / months / years, weekdays, and an end. */
-export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }: CustomRepeatEditorProps) {
+/**
+ * Custom repeat: every N days / weeks / months / years, weekdays, and an end.
+ * Trimmed by props for a meal (docs/specs/meal-planner-depth.md 10.2): fewer
+ * frequencies, a smaller interval, no count end, and a locked start weekday.
+ */
+export function CustomRepeatEditor({
+  value,
+  startDate,
+  onChange,
+  editingSeries,
+  freqs = REPEAT_FREQS,
+  maxInterval,
+  endKinds,
+  lockedDay,
+}: CustomRepeatEditorProps) {
   const { accent, colors } = useAppTheme()
   const startDay = weekdayOf(startDate)
-  // An empty weekday list means the start date's weekday; show it selected.
-  const shownDays: WeekdayCode[] = value.byDay.length > 0 ? value.byDay : [startDay]
+  // An empty weekday list means the start date's weekday; show it selected. A locked day is always shown selected.
+  const listed: WeekdayCode[] = value.byDay.length > 0 ? value.byDay : [startDay]
+  const shownDays: WeekdayCode[] = lockedDay && !listed.includes(lockedDay) ? [...listed, lockedDay] : listed
   const note = repeatNote(value, startDate)
+  const maxFor = (f: RepeatFreq) => (maxInterval ? Math.min(MAX_INTERVAL, Math.max(MIN_INTERVAL, maxInterval(f))) : MAX_INTERVAL)
+  const intervalMax = maxFor(value.freq)
+  const ends = END_KINDS.filter((e) => !endKinds || endKinds.includes(e.kind))
 
   const chip = (selected: boolean) => [
     styles.chip,
@@ -65,6 +94,7 @@ export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }
   ]
 
   const toggleDay = (code: WeekdayCode) => {
+    if (code === lockedDay) return // the start weekday always stays
     const has = shownDays.includes(code)
     if (has && shownDays.length === 1) return // keep at least one weekday
     const next = has ? shownDays.filter((c) => c !== code) : [...shownDays, code]
@@ -118,13 +148,15 @@ export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }
     <View style={[styles.box, { borderColor: colors.border }]}>
       <Text style={[styles.label, { color: colors.textPrimary }]}>Frequency</Text>
       <View style={styles.row}>
-        {REPEAT_FREQS.map((f) => {
+        {freqs.map((f) => {
           const selected = value.freq === f
           return (
             <TouchableOpacity
               key={f}
               style={chip(selected)}
-              onPress={() => onChange({ ...value, freq: f, byDay: f === 'WEEKLY' ? value.byDay : [] })}
+              onPress={() =>
+                onChange({ ...value, freq: f, interval: Math.min(value.interval, maxFor(f)), byDay: f === 'WEEKLY' ? value.byDay : [] })
+              }
               accessibilityRole="button"
               accessibilityLabel={`Repeat ${FREQ_LABEL[f].name.toLowerCase()}`}
               accessibilityState={{ selected }}
@@ -135,17 +167,21 @@ export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }
         })}
       </View>
 
-      <Text style={[styles.label, { color: colors.textPrimary }]}>
-        {`Every ${value.interval === 1 ? unit[0] : `${value.interval} ${unit[1]}`}`}
-      </Text>
-      {stepper(
-        `Repeat interval in ${unit[1]}`,
-        value.interval,
-        MIN_INTERVAL,
-        MAX_INTERVAL,
-        (interval) => onChange({ ...value, interval }),
-        `Every ${value.interval === 1 ? unit[0] : `${value.interval} ${unit[1]}`}`
-      )}
+      {intervalMax > MIN_INTERVAL ? (
+        <>
+          <Text style={[styles.label, { color: colors.textPrimary }]}>
+            {`Every ${value.interval === 1 ? unit[0] : `${value.interval} ${unit[1]}`}`}
+          </Text>
+          {stepper(
+            `Repeat interval in ${unit[1]}`,
+            value.interval,
+            MIN_INTERVAL,
+            intervalMax,
+            (interval) => onChange({ ...value, interval }),
+            `Every ${value.interval === 1 ? unit[0] : `${value.interval} ${unit[1]}`}`
+          )}
+        </>
+      ) : null}
 
       {value.freq === 'WEEKLY' ? (
         <>
@@ -153,6 +189,7 @@ export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }
           <View style={styles.row}>
             {WEEKDAY_CODES.map((code) => {
               const selected = shownDays.includes(code)
+              const locked = code === lockedDay
               return (
                 <TouchableOpacity
                   key={code}
@@ -160,7 +197,8 @@ export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }
                   onPress={() => toggleDay(code)}
                   accessibilityRole="checkbox"
                   accessibilityLabel={WEEKDAY_NAMES[code].long}
-                  accessibilityState={{ checked: selected }}
+                  accessibilityHint={locked ? 'The first day always stays' : undefined}
+                  accessibilityState={locked ? { checked: true, disabled: true } : { checked: selected }}
                 >
                   <Text style={chipText(selected)}>{WEEKDAY_NAMES[code].short}</Text>
                 </TouchableOpacity>
@@ -172,7 +210,7 @@ export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }
 
       <Text style={[styles.label, { color: colors.textPrimary }]}>Ends</Text>
       <View style={styles.row}>
-        {END_KINDS.map((e) => {
+        {ends.map((e) => {
           const selected = value.end.kind === e.kind
           return (
             <TouchableOpacity

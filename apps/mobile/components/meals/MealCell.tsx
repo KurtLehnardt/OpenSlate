@@ -11,7 +11,7 @@ import type { MealType } from '@skylite/shared';
 
 interface MealCellProps {
   /** The slot's dishes in order (lib/meal-sheet.ts dishViews), each with its diet problem. Empty or absent: an empty cell. */
-  dishes?: readonly Pick<DishView, 'id' | 'title' | 'problem'>[];
+  dishes?: readonly Pick<DishView, 'id' | 'title' | 'problem' | 'repeat'>[];
   date: string;
   /** "Tuesday 23 December" (lib/dates.ts dayKeyLabel), for the label. */
   dayLabel: string;
@@ -28,6 +28,8 @@ interface MealCellProps {
   members?: readonly AssignableMember[];
   /** The slot holds a meal the grid's member filter leaves out: no dishes are shown, and it is never offered as empty. */
   filteredOut?: boolean;
+  /** One sentence per repeating meal on the day (lib/meal-repeat.ts repeatSentence), read after who it is for. */
+  repeats?: readonly string[];
 }
 
 /**
@@ -48,6 +50,7 @@ function MealCellComponent({
   stripeColor,
   members,
   filteredOut = false,
+  repeats,
 }: MealCellProps) {
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
@@ -93,13 +96,19 @@ function MealCellComponent({
       style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell, styles.stripe, { borderLeftColor: stripeColor }]}
       onPress={() => onOpenMeal(date, mealType)}
       accessibilityRole="button"
-      accessibilityLabel={cellSentence(categoryName, dayLabel, dishes, (members ?? []).map((m) => m.name))}
+      accessibilityLabel={cellSentence(categoryName, dayLabel, dishes, (members ?? []).map((m) => m.name), repeats)}
       accessibilityHint="Opens the meal"
     >
       {lines.map((title, i) => (
-        <Text key={`${i}-${title}`} style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
-          {title}
-        </Text>
+        <View key={`${i}-${title}`} style={styles.line}>
+          {dishes[i]?.repeat ? (
+            // A dish from a repeating meal: the glyph, never colour alone (10.5); the sentence says it in words.
+            <Ionicons name="repeat" size={roomy ? 13 : 11} color={colors.successText} testID="meal-cell-repeat" />
+          ) : null}
+          <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
+            {title}
+          </Text>
+        </View>
       ))}
       {moreText ? (
         <View style={roomy ? undefined : styles.countBadge}>
@@ -188,7 +197,15 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '600',
     color: colors.textPrimary,
   },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    maxWidth: '100%',
+  },
   mealTitle: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '500',
     color: colors.successText,

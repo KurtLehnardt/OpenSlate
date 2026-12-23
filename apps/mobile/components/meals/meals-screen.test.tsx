@@ -6,6 +6,10 @@
  * removes it. The repository calls behind each are covered in lib/meal-plan/several-dishes.test.ts.
  * Meals for some members (#309): the member filter row, avatars in cells and the sheet's "For" chips; the
  * repository side (the linked event following, backup and restore) is in lib/meal-members.test.ts.
+ * Repeating meals (#310): occurrences on the grid with the repeat glyph and the diet badge, the occurrence's Skip,
+ * Edit and Stop with their confirmations, "This day only" / "This and future days", making a meal repeat and
+ * changing that repeat (the same series, its effective end). The rows each change writes are in
+ * lib/meal-repeat-flows.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
@@ -23,6 +27,9 @@ const state = vi.hoisted(() => ({
   announced: [] as string[],
   hasEvent: false,
   eventQueries: [] as unknown[],
+  series: [] as unknown[],
+  sheets: [] as { opts: { options: string[]; title?: string; cancelButtonIndex?: number }; cb: (i: number) => void }[],
+  os: 'ios' as string,
 }))
 
 vi.mock('react-native', async () => {
@@ -38,6 +45,15 @@ vi.mock('react-native', async () => {
       alert: (title: string, message?: string, buttons?: { text: string; onPress?: () => void }[]) => state.alerts.push({ title, message, buttons }),
     },
     AccessibilityInfo: { ...reactNativeMock.AccessibilityInfo, announceForAccessibility: (m: string) => void state.announced.push(m) },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (opts: { options: string[] }, cb: (i: number) => void) => void state.sheets.push({ opts, cb }),
+    },
+    Platform: {
+      ...reactNativeMock.Platform,
+      get OS() {
+        return state.os
+      },
+    },
   }
 })
 vi.mock('react-native-safe-area-context', () => ({
@@ -71,6 +87,11 @@ vi.mock('../../hooks/queries/useMealsQuery', () => ({
   useMealsQuery: () => ({ data: state.meals, isLoading: false, refetch: () => {} }),
 }))
 vi.mock('../../hooks/queries/useRecipesQuery', () => ({ useRecipesQuery: () => ({ data: RECIPES }) }))
+vi.mock('../../hooks/queries/useMealSeriesQuery', () => ({
+  useMealSeriesQuery: () => ({ data: state.series }),
+  // Every series the test holds: lineageOf picks each lineage out of them.
+  useSeriesLineagesQuery: () => ({ data: state.series }),
+}))
 vi.mock('../../hooks/queries/useMealHasEventQuery', () => ({
   useMealHasEventQuery: (mealId: string | null | undefined) => {
     state.eventQueries.push(mealId)
@@ -91,6 +112,7 @@ vi.mock('../../hooks/mutations/useMealMutations', () => {
     useEditMealDishes: mutation('dishes'),
     useRemoveMeal: mutation('remove'),
     useSetMealMembers: mutation('members'),
+    useMealSeriesAction: mutation('series'),
   }
 })
 vi.mock('./RecipeCard', () => ({
@@ -148,6 +170,9 @@ beforeEach(() => {
   state.announced = []
   state.hasEvent = false
   state.eventQueries = []
+  state.series = []
+  state.sheets = []
+  state.os = 'ios'
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -465,5 +490,373 @@ describe('the Meals tab with meals for some members', () => {
     expect(host.querySelector('[aria-label="Show meals for"]')).toBeNull()
     act(() => byLabel(host, `Dinner, ${WED}: Soup.`).click())
     expect(host.querySelector('[data-testid="meal-for"]')).toBeNull()
+  })
+})
+
+// --- Repeating meals (#310) ------------------------------------------------------------------------------------------
+
+const { repeatSeriesId, splitSeriesId } = await import('../../lib/meal-series')
+const { addDays } = await import('../../lib/task-schedule')
+const { formatChipDate } = await import('../../lib/date-chips')
+
+const MONDAY = WEEK[0]
+/** A repeating dinner: every day from Monday unless `over` says otherwise. */
+const series = (over: Record<string, unknown> = {}) => ({
+  id: 's1',
+  household_id: 'h1',
+  meal_type: 'dinner',
+  title: 'Taco night',
+  recipe_id: null,
+  first_dish_id: null,
+  extra_dishes: [],
+  member_ids: [],
+  recurrence: 'RRULE:FREQ=DAILY',
+  start_date: MONDAY,
+  end_date: null,
+  skip_dates: [],
+  split_from: null,
+  created_at: '2026-12-01T00:00:00.000Z',
+  updated_at: '2026-12-01T00:00:00.000Z',
+  ...over,
+})
+const seriesCalls = () => state.calls.filter((c) => c.hook === 'series').map((c) => c.input)
+const labels = (host: HTMLElement) => Array.from(host.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label'))
+type Act = (fn: () => unknown) => unknown
+const pressAlert = async (act: Act, text: string) => {
+  const alert = state.alerts[state.alerts.length - 1]
+  await act(async () => {
+    alert.buttons!.find((b) => b.text === text)!.onPress?.()
+    await flush()
+  })
+}
+const pressSheet = async (act: Act, text: string) => {
+  const sheet = state.sheets[state.sheets.length - 1]
+  await act(async () => {
+    sheet.cb(sheet.opts.options.indexOf(text))
+    await flush()
+  })
+}
+const typeInto = (act: Act, input: HTMLInputElement, text: string) =>
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const settle = (act: Act) =>
+  act(async () => {
+    await flush()
+  })
+/** The headings inside the page sheet (the week's label is a heading too). */
+const sheetHeaders = (host: HTMLElement) => Array.from(host.querySelectorAll('[data-modal] [role="header"]')).map((h) => h.textContent)
+const OCCURRENCE = `Dinner, ${DAY}: Taco night. Taco night repeats every day.`
+
+describe('the Meals tab with repeating meals', () => {
+  beforeEach(() => {
+    state.meals = []
+  })
+
+  it('shows each occurrence on the grid with its sentence, and leaves a skipped day empty', () => {
+    state.series = [series({ skip_dates: [WEEK[2]] })]
+    const { host } = mount(createElement(MealsScreen))
+    for (const day of WEEK) {
+      if (day === WEEK[2]) expect(byLabel(host, `Add Dinner for ${dayKeyLabel(day)}`)).toBeTruthy()
+      else expect(byLabel(host, `Dinner, ${dayKeyLabel(day)}: Taco night. Taco night repeats every day.`)).toBeTruthy()
+    }
+  })
+
+  it("lists the day's meal first, then every repeat that falls on it", () => {
+    state.meals = [meal()]
+    state.series = [series()]
+    const { host } = mount(createElement(MealsScreen))
+    expect(byLabel(host, `Dinner, ${DAY}: Tacos, Rice and Taco night. Taco night repeats every day.`)).toBeTruthy()
+  })
+
+  it('an occurrence whose recipe breaks a restriction shows the badge and the warning in its sentence', () => {
+    state.series = [series({ title: 'Satay sauce', recipe_id: 'satay' })]
+    const { host } = mount(createElement(MealsScreen))
+    const cell = host.querySelector<HTMLElement>(`[aria-label^="Dinner, ${DAY}: Satay sauce. Satay sauce repeats every day. Warning: Satay sauce: "]`)!
+    expect(cell.getAttribute('aria-label')).toMatch(/peanut.*\.$/i)
+    expect(cell.textContent).toContain('Check diet')
+  })
+
+  it('an occurrence-only slot opens the sheet with the repeat, Skip this day, Edit and Stop repeating, and offers to plan a meal', () => {
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    expect(sheetHeaders(host)).toEqual([`Dinner · ${DAY}`, 'Taco night: Repeats every day'])
+    expect(labels(host)).toEqual(
+      expect.arrayContaining([`Plan a meal for Dinner on ${DAY}`, `Skip Taco night on ${DAY}`, `Edit Taco night on ${DAY}`, `Stop repeating Taco night from ${DAY}`])
+    )
+    expect(labels(host)).not.toContain('Remove meal')
+    expect(labels(host)).not.toContain('Make this meal repeat')
+    // VoiceOver order: the plan button, then the repeat's heading, its buttons in reading order.
+    const order = labels(host).filter((l) => /Skip|Edit Taco|Stop repeating|Plan a meal/.test(l ?? ''))
+    expect(order).toEqual([`Plan a meal for Dinner on ${DAY}`, `Skip Taco night on ${DAY}`, `Edit Taco night on ${DAY}`, `Stop repeating Taco night from ${DAY}`])
+  })
+
+  it('Skip this day and Stop repeating ask first, then go to the repository for that day', async () => {
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+
+    act(() => byLabel(host, `Skip Taco night on ${DAY}`).click())
+    expect(state.alerts.at(-1)).toMatchObject({ title: 'Skip this day?', message: `Taco night will not be planned on ${DAY}. Its other days stay.` })
+    await pressAlert(act, 'Cancel')
+    expect(seriesCalls()).toEqual([])
+    act(() => byLabel(host, `Skip Taco night on ${DAY}`).click())
+    await pressAlert(act, 'Skip this day')
+    expect(seriesCalls()).toEqual([{ kind: 'skipDay', seriesId: 's1', day: TUESDAY }])
+
+    act(() => byLabel(host, `Stop repeating Taco night from ${DAY}`).click())
+    expect(state.alerts.at(-1)).toMatchObject({ title: 'Stop repeating?', message: `Taco night will not be planned from ${DAY} on. The days before it stay.` })
+    await pressAlert(act, 'Stop repeating')
+    expect(seriesCalls().at(-1)).toEqual({ kind: 'stopFrom', seriesId: 's1', day: TUESDAY })
+  })
+
+  it("stopping on the repeat's first day says nothing of it is left", () => {
+    state.series = [series({ start_date: TUESDAY })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Stop repeating Taco night from ${DAY}`).click())
+    expect(state.alerts.at(-1)!.message).toBe(`Taco night will not be planned on ${DAY} or any day after it.`)
+  })
+
+  it('Edit opens a draft; a dish change asks "This day only" or "This and future days" and sends the dishes with their ids', async () => {
+    state.series = [series({ extra_dishes: [{ id: 'x2', title: 'Rice', recipe_id: null }] })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Taco night and Rice. Taco night repeats every day.`).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    expect(sheetHeaders(host)[0]).toBe(`Edit Taco night · ${DAY}`)
+    // The editor offers Daily and Weekly only, and no count end.
+    expect(labels(host)).toEqual(expect.arrayContaining(['Repeat daily', 'Repeat weekly', 'Never ends', 'Ends on a date']))
+    expect(labels(host)).not.toContain('Repeat monthly')
+    expect(labels(host)).not.toContain('Repeat yearly')
+    expect(labels(host)).not.toContain('Ends after a number of times')
+
+    act(() => byLabel(host, 'Move Rice up').click())
+    expect(seriesCalls()).toEqual([])
+    act(() => byLabel(host, 'Save').click())
+    expect(state.sheets.at(-1)!.opts.options).toEqual(['This day only', 'This and future days', 'Cancel'])
+    await pressSheet(act, 'This day only')
+    expect(seriesCalls()).toEqual([
+      {
+        kind: 'editDay',
+        seriesId: 's1',
+        day: TUESDAY,
+        dishes: [
+          { id: 'x2', title: 'Rice', recipe_id: null },
+          { id: 's1', title: 'Taco night', recipe_id: null },
+        ],
+      },
+    ])
+    // Back on the sheet once saved.
+    expect(sheetHeaders(host)[0]).toBe(`Dinner · ${DAY}`)
+  })
+
+  it('"This and future days" sends the change; Cancel sends nothing', async () => {
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    act(() => byLabel(host, 'Rename Taco night').click())
+    typeInto(act, byLabel(host, 'New name for Taco night') as HTMLInputElement, 'Fish tacos')
+    act(() => byLabel(host, 'Save the new name for Taco night').click())
+    await settle(act)
+    act(() => byLabel(host, 'Save').click())
+    await pressSheet(act, 'Cancel')
+    expect(seriesCalls()).toEqual([])
+    act(() => byLabel(host, 'Save').click())
+    await pressSheet(act, 'This and future days')
+    expect(seriesCalls()).toEqual([
+      { kind: 'editFrom', seriesId: 's1', day: TUESDAY, change: { dishes: [{ id: 's1', title: 'Fish tacos', recipe_id: null }] } },
+    ])
+  })
+
+  it('a change to the repeat itself only applies from the day on, and on its first day it is "All days"', async () => {
+    state.series = [series({ start_date: TUESDAY })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    act(() => byLabel(host, 'Repeat weekly').click())
+    act(() => byLabel(host, 'Save').click())
+    expect(state.sheets.at(-1)!.opts.options).toEqual(['All days', 'Cancel'])
+    await pressSheet(act, 'All days')
+    expect(seriesCalls()).toEqual([{ kind: 'editFrom', seriesId: 's1', day: TUESDAY, change: { recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU' } }])
+  })
+
+  it('the start weekday stays selected and locked, and weekly stops at 4 weeks', () => {
+    state.series = [series({ recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU' })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Taco night. Taco night repeats every week on Mon, Tue.`).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    const tuesday = byLabel(host, 'Tuesday')
+    expect(tuesday.getAttribute('aria-checked')).toBe('true')
+    expect(tuesday.getAttribute('aria-disabled')).toBe('true')
+    expect(tuesday.getAttribute('data-hint')).toBe('The first day always stays')
+    act(() => tuesday.click())
+    expect(byLabel(host, 'Tuesday').getAttribute('aria-checked')).toBe('true')
+    for (let i = 0; i < 5; i++) {
+      const more = host.querySelector<HTMLElement>('[aria-label="Increase Repeat interval in weeks"]')!
+      act(() => more.click())
+    }
+    expect(host.querySelector('[data-testid="meal-repeat-summary"]')!.textContent).toBe('Every 4 weeks on Mon, Tue')
+    expect(byLabel(host, 'Increase Repeat interval in weeks').getAttribute('aria-disabled')).toBe('true')
+    // Daily has no interval at all.
+    act(() => byLabel(host, 'Repeat daily').click())
+    expect(host.querySelector('[aria-label="Increase Repeat interval in days"]')).toBeNull()
+  })
+
+  it('adding a recipe to a repeat asks first when it breaks a restriction, and writes nothing until the edit is saved', async () => {
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    act(() => byLabel(host, 'Add dish').click())
+    act(() => byLabel(host, 'Recipe Satay sauce').click())
+    expect(state.alerts.at(-1)!.title).toBe('Check this recipe')
+    await pressAlert(act, 'Add anyway')
+    expect(state.calls).toEqual([])
+    expect(sheetHeaders(host)[0]).toBe(`Edit Taco night · ${DAY}`)
+    expect(labels(host).some((l) => /^Warning: Satay sauce: .*peanut/i.test(l ?? ''))).toBe(true)
+    act(() => byLabel(host, 'Save').click())
+    await pressSheet(act, 'This and future days')
+    expect(seriesCalls()).toEqual([
+      {
+        kind: 'editFrom',
+        seriesId: 's1',
+        day: TUESDAY,
+        change: {
+          dishes: [
+            { id: 's1', title: 'Taco night', recipe_id: null },
+            { title: 'Satay sauce', recipe_id: 'satay' },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('a repeat keeps one dish in the draft; removing it from the day asks which days', async () => {
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    expect(byLabel(host, 'Remove Taco night').getAttribute('aria-disabled')).toBe('true')
+    act(() => byLabel(host, 'Remove this repeating meal').click())
+    expect(state.alerts).toEqual([])
+    expect(state.sheets.at(-1)!.opts).toMatchObject({ title: 'Remove a repeating meal', options: ['This day only', 'This and future days', 'Cancel'] })
+    await pressSheet(act, 'This day only')
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    act(() => byLabel(host, 'Remove this repeating meal').click())
+    await pressSheet(act, 'This and future days')
+    expect(seriesCalls()).toEqual([
+      { kind: 'skipDay', seriesId: 's1', day: TUESDAY },
+      { kind: 'stopFrom', seriesId: 's1', day: TUESDAY },
+    ])
+  })
+
+  it('on Android the prompt is an alert with the same choices', async () => {
+    state.os = 'android'
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    act(() => byLabel(host, 'Remove this repeating meal').click())
+    expect(state.sheets).toEqual([])
+    expect(state.alerts.at(-1)!.buttons!.map((b) => b.text)).toEqual(['This day only', 'This and future days', 'Cancel'])
+    await pressAlert(act, 'This and future days')
+    expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: 's1', day: TUESDAY }])
+  })
+
+  it('a refused repeat change is shown, and announced on iOS only (TalkBack reads the live region itself)', async () => {
+    state.series = [series()]
+    state.fail = 'This repeat no longer exists.'
+    for (const os of ['ios', 'android']) {
+      state.os = os
+      state.announced = []
+      const { host, act } = mount(createElement(MealsScreen))
+      act(() => byLabel(host, OCCURRENCE).click())
+      act(() => byLabel(host, `Skip Taco night on ${DAY}`).click())
+      await pressAlert(act, 'Skip this day')
+      expect(host.textContent).toContain('This repeat no longer exists.')
+      expect(state.announced.filter((m) => m === 'This repeat no longer exists.'), os).toEqual(os === 'ios' ? ['This repeat no longer exists.'] : [])
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('"Make this meal repeat" builds the rule with the meal\'s weekday and sends it with its end', async () => {
+    state.meals = [meal()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    act(() => byLabel(host, 'Make this meal repeat').click())
+    expect(sheetHeaders(host)[0]).toBe('Make Tacos repeat')
+    act(() => byLabel(host, 'Ends on a date').click())
+    act(() => byLabel(host, formatChipDate(addDays(TUESDAY, 28))).click())
+    act(() => byLabel(host, 'Save').click())
+    await settle(act)
+    expect(seriesCalls()).toEqual([{ kind: 'makeRepeat', mealId: 'm1', rule: 'RRULE:FREQ=WEEKLY;BYDAY=TU', endDate: addDays(TUESDAY, 28) }])
+    expect(sheetHeaders(host)[0]).toBe(`Dinner · ${DAY}`)
+  })
+
+  it('a meal that repeats shows its day once and "Repeats …" in its sheet; changing it updates that series in place (N1)', async () => {
+    const R = repeatSeriesId('m1')
+    state.meals = [meal()]
+    state.series = [series({ id: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: TUESDAY, skip_dates: [TUESDAY] })]
+    const { host, act } = mount(createElement(MealsScreen))
+    // Its own day shows the meal once: the series skips it.
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    expect(host.querySelector('[data-testid="meal-repeat"]')!.textContent).toContain('Repeats every week on Tue')
+    expect(labels(host)).not.toContain('Make this meal repeat')
+    act(() => byLabel(host, 'Change how Tacos repeats').click())
+    expect(sheetHeaders(host)[0]).toBe('Change how Tacos repeats')
+    // Saving with nothing changed writes nothing.
+    act(() => byLabel(host, 'Save').click())
+    await settle(act)
+    expect(seriesCalls()).toEqual([])
+    act(() => byLabel(host, 'Change how Tacos repeats').click())
+    act(() => byLabel(host, 'Ends on a date').click())
+    act(() => byLabel(host, 'Save').click())
+    await settle(act)
+    expect(seriesCalls()).toEqual([{ kind: 'update', seriesId: R, change: { end_date: TUESDAY } }])
+  })
+
+  it('the repeat shows its effective end, not end_date, after a later member was emptied (N2)', () => {
+    const R = repeatSeriesId('m1')
+    const cut = addDays(TUESDAY, 14)
+    state.meals = [meal()]
+    state.series = [
+      series({ id: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: TUESDAY, skip_dates: [TUESDAY] }),
+      series({ id: splitSeriesId(R, cut), split_from: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: cut, end_date: cut, skip_dates: [cut] }),
+    ]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    const last = dayKeyLabel(addDays(cut, -1))
+    expect(host.querySelector('[data-testid="meal-repeat"]')!.textContent).toContain(`Repeats every week on Tue, until ${last}`)
+    act(() => byLabel(host, 'Change how Tacos repeats').click())
+    expect(byLabel(host, 'Ends on a date').getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('[data-testid="meal-repeat-summary"]')!.textContent).toBe(`Every week on Tue, until ${last}`)
+  })
+
+  it("Stop repeating in a meal's sheet asks first, keeps the meal and stops the series from the next day", async () => {
+    const R = repeatSeriesId('m1')
+    state.meals = [meal()]
+    state.series = [series({ id: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: TUESDAY, skip_dates: [TUESDAY] })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    act(() => byLabel(host, 'Stop repeating Tacos').click())
+    expect(state.alerts.at(-1)!.message).toBe(`Tacos will not repeat after ${DAY}. The meal on ${DAY} stays.`)
+    await pressAlert(act, 'Stop repeating')
+    expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: R, day: addDays(TUESDAY, 1) }])
+  })
+
+  it('under the member filter each row shows by its own members', () => {
+    state.members = [
+      { id: 'ann', name: 'Ann', color: 'memberRed' },
+      { id: 'bo', name: 'Bo', color: 'memberGreen' },
+    ]
+    state.meals = [meal({ member_ids: ['ann'] })]
+    state.series = [series({ member_ids: ['bo'] })]
+    const { host, act } = mount(createElement(MealsScreen))
+    expect(byLabel(host, `Dinner, ${DAY}: Tacos, Rice and Taco night. For Ann and Bo. Taco night repeats every day.`)).toBeTruthy()
+    act(() => byLabel(host, 'Bo').click())
+    expect(byLabel(host, `Dinner, ${DAY}: Taco night. For Bo. Taco night repeats every day.`)).toBeTruthy()
   })
 })

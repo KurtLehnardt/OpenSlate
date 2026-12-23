@@ -522,6 +522,11 @@ export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
    * 'U'; an empty slot is inserted. Replacing a meal clears its extra
    * dishes and first_dish_id (its dishes become input.dishes, or the one
    * title) and keeps its members (spec 9).
+   *
+   * Dish ids: the first dish always takes the row's own id (first_dish_id
+   * NULL), so an id on input.dishes[0] is ignored. A later dish keeps the id
+   * the caller gave it when that id is valid and not already used in the meal;
+   * otherwise it gets a new one from generateId().
    */
   upsertSlot(input: MealCreate): Promise<MealRecord>
   /**

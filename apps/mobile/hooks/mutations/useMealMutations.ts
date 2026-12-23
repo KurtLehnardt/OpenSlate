@@ -4,6 +4,7 @@ import { useHousehold } from '../../contexts/HouseholdContext';
 import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import type { Json, MealType } from '@skylite/shared';
 import { runDishChange, type MealDishChange } from '../../lib/meal-dish-change';
+import { runSeriesAction, type MealSeriesAction } from '../../lib/meal-series-action';
 
 export function usePlanMeal() {
   const queryClient = useQueryClient();
@@ -187,5 +188,32 @@ export function useDeleteRecipe() {
       // Meals linked to the recipe lose their link (ON DELETE SET NULL).
       queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
     },
+  });
+}
+
+export type { MealSeriesAction } from '../../lib/meal-series-action';
+
+/**
+ * The meal sheet's repeating-meal operations (meal planner depth P6, issue
+ * #310), through the meal_series repository (P2): make a meal repeat, change a
+ * repeat in place, "This and future days", "This day only", skip a day and
+ * stop repeating (lib/meal-series-action.ts). Each runs in one transaction and
+ * refuses with a message fit to show. "This day only" can create a meal and
+ * its linked event, so the events refresh too.
+ *
+ * onSettled returns the refetch, as for the dish operations, so the sheet
+ * waits until it shows the saved repeat.
+ */
+export function useMealSeriesAction() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async (action: MealSeriesAction) => runSeriesAction((await getRepos()).mealSeries, action),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['meals', household?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['events', household?.id] }),
+      ]),
   });
 }
