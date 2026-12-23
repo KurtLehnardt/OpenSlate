@@ -2350,12 +2350,13 @@ export function stronglyConnected(nodes: readonly string[], next: (node: string)
 /** Whether a recurrence rule ends (UNTIL or COUNT), as the old master a series split keeps always does (splitRule in lib/recurrence.ts). */
 /**
  * An album and its cover photo reference each other (albums.cover_media_id and
- * media.album_id, both ON DELETE SET NULL): when both have a pending save, the cover
- * goes right after its album, the two in one atomic group that no batch boundary or
- * halving splits (8.1 step 2, phase 5), so another device never holds one of them in
- * quarantine for the other. Only when the cover's own album is this one, none, or an
- * album that is not saved after this one in the push: a photo never goes ahead of its
- * album. Items already in a group are left as they are.
+ * media.album_id, both ON DELETE SET NULL): when both have a pending save, the two go
+ * together in one atomic group that no batch boundary or halving splits (8.1 step 2,
+ * phase 5), so another device never receives one without the other (a full fetch in
+ * between would take the cover for deleted and clear it). The pairs go after every
+ * other album save and before the other photo saves, so a cover's own album, when it
+ * is another one, is saved first; a pair whose cover belongs to a later pair's album
+ * is left as it is. Items already in a group are left as they are.
  */
 export function groupAlbumCovers<T extends { name: string; table: string; id: string; op: BatchOp; group?: string }>(items: readonly T[]): T[] {
   const at = new Map(items.map((item, i) => [item.name, i]))
@@ -2368,9 +2369,9 @@ export function groupAlbumCovers<T extends { name: string; table: string; id: st
       return null
     }
   }
-  const covers = new Map<string, T>()
+  let pairs: { album: T; cover: T; ownAlbum: string | null }[] = []
   const taken = new Set<string>()
-  for (const [i, item] of items.entries()) {
+  for (const item of items) {
     if (item.table !== 'albums' || item.op.kind !== 'save' || item.group !== undefined) continue
     const cover = rowOf(item)?.cover_media_id
     if (typeof cover !== 'string') continue
@@ -2379,24 +2380,27 @@ export function groupAlbumCovers<T extends { name: string; table: string; id: st
     if (ci === undefined || taken.has(coverName)) continue
     const coverItem = items[ci]
     if (coverItem.op.kind !== 'save' || coverItem.group !== undefined) continue
-    const ownAlbum = rowOf(coverItem)?.album_id
-    if (typeof ownAlbum === 'string' && ownAlbum !== item.id && (at.get(recordName('albums', ownAlbum)) ?? -1) > i) continue
-    covers.set(item.name, coverItem)
+    const own = rowOf(coverItem)?.album_id
+    pairs.push({ album: item, cover: coverItem, ownAlbum: typeof own === 'string' ? recordName('albums', own) : null })
     taken.add(coverName)
   }
-  if (covers.size === 0) return [...items]
-  const out: T[] = []
-  for (const item of items) {
-    if (taken.has(item.name)) continue
-    const cover = covers.get(item.name)
-    if (!cover) {
-      out.push(item)
-      continue
-    }
-    const group = `cover:${item.id}`
-    out.push({ ...item, group, op: { ...item.op, group } }, { ...cover, group, op: { ...cover.op, group } })
-  }
-  return out
+  // A cover whose own album is the album of a later pair would go ahead of it: that pair stays unpaired.
+  pairs = pairs.filter((p, i) => !pairs.slice(i + 1).some((later) => later.album.name === p.ownAlbum))
+  if (pairs.length === 0) return [...items]
+  const moved = new Set(pairs.flatMap((p) => [p.album.name, p.cover.name]))
+  const rest = items.filter((item) => !moved.has(item.name))
+  // After the last save of a table up to albums (and the rest of its group), before the photos.
+  let insertAt = 0
+  for (const [i, item] of rest.entries()) if (item.op.kind === 'save' && tableOrder(item.table) <= tableOrder('albums')) insertAt = i + 1
+  while (insertAt > 0 && insertAt < rest.length && rest[insertAt - 1].group !== undefined && rest[insertAt].group === rest[insertAt - 1].group) insertAt++
+  const grouped = pairs.flatMap(({ album, cover }) => {
+    const group = `cover:${album.id}`
+    return [
+      { ...album, group, op: { ...album.op, group } },
+      { ...cover, group, op: { ...cover.op, group } },
+    ]
+  })
+  return [...rest.slice(0, insertAt), ...grouped, ...rest.slice(insertAt)]
 }
 
 function seriesEnds(rule: string): boolean {

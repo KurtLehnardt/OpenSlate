@@ -399,7 +399,7 @@ describe('an album and its cover photo (8.1 step 2)', () => {
     expect(await ipad.get('media', 'x1')).toMatchObject({ album_id: 'a1' })
   })
 
-  it('groupAlbumCovers leaves a cover whose own album goes later, and items already grouped, where they are', () => {
+  it('groupAlbumCovers puts each pair after the other album saves and before the photos; a cover of a later pair\'s album stays unpaired', () => {
     const save = (table: string, id: string, row: Record<string, unknown>, group?: string) => ({
       name: `${table}:${id}`,
       table,
@@ -407,15 +407,32 @@ describe('an album and its cover photo (8.1 step 2)', () => {
       op: { kind: 'save' as const, name: `${table}:${id}`, fields: { t: table, rid: id, shape: 3, stamp: 's', data: JSON.stringify({ id, ...row }) }, systemFields: null, ...(group ? { group } : {}) },
       ...(group ? { group } : {}),
     })
+    // The cover belongs to another album (a2), saved later: the pair goes after a2.
     const items = [save('albums', 'a1', { cover_media_id: 'x1' }), save('albums', 'a2', {}), save('media', 'x1', { album_id: 'a2' }), save('media', 'x2', {})]
-    expect(groupAlbumCovers(items).map((i) => i.name)).toEqual(['albums:a1', 'albums:a2', 'media:x1', 'media:x2'])
-    const own = [save('albums', 'a1', { cover_media_id: 'x1' }), save('albums', 'a2', {}), save('media', 'x2', {}), save('media', 'x1', { album_id: 'a1' })]
-    expect(groupAlbumCovers(own).map((i) => [i.name, i.group])).toEqual([
+    expect(groupAlbumCovers(items).map((i) => [i.name, i.group])).toEqual([
+      ['albums:a2', undefined],
       ['albums:a1', 'cover:a1'],
       ['media:x1', 'cover:a1'],
-      ['albums:a2', undefined],
       ['media:x2', undefined],
     ])
+    const own = [save('households', 'h1', {}), save('albums', 'a1', { cover_media_id: 'x1' }), save('albums', 'a2', {}), save('media', 'x2', {}), save('media', 'x1', { album_id: 'a1' })]
+    expect(groupAlbumCovers(own).map((i) => [i.name, i.group])).toEqual([
+      ['households:h1', undefined],
+      ['albums:a2', undefined],
+      ['albums:a1', 'cover:a1'],
+      ['media:x1', 'cover:a1'],
+      ['media:x2', undefined],
+    ])
+    // a1's cover belongs to a2, whose own cover pair comes later: a1 stays unpaired, a2 and its cover pair.
+    const chain = [save('albums', 'a1', { cover_media_id: 'x1' }), save('albums', 'a2', { cover_media_id: 'x2' }), save('media', 'x1', { album_id: 'a2' }), save('media', 'x2', { album_id: 'a2' })]
+    expect(groupAlbumCovers(chain).map((i) => [i.name, i.group])).toEqual([
+      ['albums:a1', undefined],
+      ['albums:a2', 'cover:a2'],
+      ['media:x2', 'cover:a2'],
+      ['media:x1', undefined],
+    ])
+    // Nothing to pair: the items as they were.
+    expect(groupAlbumCovers([save('albums', 'a3', {}), save('media', 'x3', {})]).map((i) => i.name)).toEqual(['albums:a3', 'media:x3'])
   })
 })
 
