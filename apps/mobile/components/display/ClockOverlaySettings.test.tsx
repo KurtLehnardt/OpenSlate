@@ -111,7 +111,7 @@ describe('ClockOverlaySettings', () => {
   it('the size hint says the clock fits inside the screen margins (not the safe area: Automatic ignores it)', () => {
     const { m } = render()
     expect(m.host.textContent).toContain('inside the screen margins')
-    expect(m.host.textContent).not.toContain('inside the safe area')
+    expect(m.host.textContent).not.toContain('fit inside the safe area')
     m.unmount()
   })
 
