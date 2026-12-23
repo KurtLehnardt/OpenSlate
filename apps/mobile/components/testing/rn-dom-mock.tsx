@@ -26,6 +26,8 @@ function host(tag: string, role?: string) {
     else if (role) dom.role = role
     const selected = (props.accessibilityState as { selected?: boolean } | undefined)?.selected
     if (selected !== undefined) dom['aria-selected'] = String(selected)
+    const checked = (props.accessibilityState as { checked?: boolean } | undefined)?.checked
+    if (checked !== undefined) dom['aria-checked'] = String(checked)
     // React 19 passes ref as a prop: the DOM element stands in for the native view (focus targets in tests).
     if (props.ref !== undefined) dom.ref = props.ref
     if (props.disabled === true) dom['aria-disabled'] = 'true'
@@ -66,6 +68,25 @@ class AnimatedValueXY {
   }
 }
 
+/** A text field: `value`, typing (onChangeText), blur (onEndEditing) and Enter (onSubmitEditing). */
+const TextInput = (props: Props) =>
+  React.createElement('input', {
+    'aria-label': props.accessibilityLabel,
+    'data-hint': props.accessibilityHint,
+    placeholder: props.placeholder,
+    value: (props.value as string | undefined) ?? '',
+    disabled: props.editable === false,
+    maxLength: props.maxLength,
+    onChange: (e: { target: { value: string } }) => (props.onChangeText as ((t: string) => void) | undefined)?.(e.target.value),
+    onBlur: () => (props.onEndEditing as (() => void) | undefined)?.(),
+    onKeyDown: (e: { key: string }) => {
+      if (e.key === 'Enter') (props.onSubmitEditing as (() => void) | undefined)?.()
+    },
+  })
+
+/** The native switch: drawn, never a role of its own (the row around it is the control). */
+const Switch = (props: Props) => React.createElement('span', { 'data-native-switch': String(props.value) })
+
 const Modal = ({ children, visible = true }: Props) => (visible === false ? null : React.createElement('div', { 'data-modal': 'true' }, children))
 
 export const reactNativeMock = {
@@ -75,6 +96,8 @@ export const reactNativeMock = {
   Pressable: host('div', 'button'),
   TouchableOpacity: host('div', 'button'),
   Modal,
+  TextInput,
+  Switch,
   StyleSheet: {
     create: <T,>(s: T) => s,
     absoluteFill: {},

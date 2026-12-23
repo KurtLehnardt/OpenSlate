@@ -46,6 +46,7 @@ import {
   type GroceryPantryItem,
   type GroceryUnparseable,
 } from './grocery'
+import { categoriesOf, isHidden } from './categories'
 import { effectiveStaples, resolveMealPlanSettings } from './settings'
 
 /** One line of the preview sheet. */
@@ -255,7 +256,9 @@ export async function loadWeekGroceries(options: WeekOptions): Promise<WeekPrevi
   const household = await repos.households.get()
   if (!household) return { ok: false, error: { code: 'household_missing', message: 'There is no household to plan meals for.' } }
 
-  const meals = await repos.meals.listRange(household.id, options.startDate, options.endDate)
+  // A hidden meal category stays in the database but is not shown and not shopped for (design 5.2, the owner's decision).
+  const categories = categoriesOf(household.settings)
+  const meals = (await repos.meals.listRange(household.id, options.startDate, options.endDate)).filter((m) => !isHidden(categories, m.meal_type))
   const recipeIds = [...new Set(meals.flatMap((m) => (m.recipe_id ? [m.recipe_id] : [])))]
   const recipes = new Map((await repos.recipes.getMany(recipeIds)).map((r) => [r.id, r]))
   const planned: GroceryMeal[] = meals.flatMap((m) => {

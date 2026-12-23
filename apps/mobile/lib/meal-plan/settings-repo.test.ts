@@ -3,6 +3,7 @@ import { subscribe } from '../db/bus'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 import { mealSlotTime } from '../meal-event-time'
+import { categoriesOf, defaultOverrides } from './categories'
 import {
   DEFAULT_MEAL_PLAN_SETTINGS,
   MealPlanSettingsError,
@@ -72,6 +73,7 @@ describe('meal planning settings through the household repo', () => {
       staples: ['salt', 'olive oil'],
       addToCalendar: false,
       listId: 'list-1',
+      categories: defaultOverrides(),
     }
     expect(saved).toEqual(expected)
     expect(resolveMealPlanSettings(await settingsOf())).toEqual(expected)
@@ -207,5 +209,76 @@ describe('backup and restore carry meal planning settings', () => {
     } finally {
       other.close()
     }
+  })
+})
+
+describe('meal categories through the household repo (#307)', () => {
+  it('a categories patch leaves the other meal_plan keys alone, and a later patch keeps earlier categories', async () => {
+    await repos.households.create({ name: 'Home', settings: { default_event_duration: 45 } })
+    await saveMealPlanSettings(repos.households, { staples: ['Salt'], mealTimes: { dinner: '19:30' } })
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: ' Dessert ', color: 'basil' } } })
+    await saveMealPlanSettings(repos.households, { categories: { breakfast: { hidden: true } } })
+    const plan = (await settingsOf()).meal_plan as Record<string, unknown>
+    expect(plan.staples).toEqual(['salt'])
+    expect((plan.meal_times as Record<string, string>).dinner).toBe('19:30')
+    expect(plan.categories).toEqual({ snack: { name: 'Dessert', color: 'basil' }, breakfast: { hidden: true } })
+    expect((await settingsOf()).default_event_duration).toBe(45)
+  })
+
+  it('refuses a clashing name or hiding the last shown category against what is saved, writing nothing', async () => {
+    await repos.households.create({ name: 'Home' })
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Dessert' } } })
+    await expect(saveMealPlanSettings(repos.households, { categories: { lunch: { name: 'dessert' } } })).rejects.toBeInstanceOf(MealPlanSettingsError)
+    await saveMealPlanSettings(repos.households, { categories: { breakfast: { hidden: true }, lunch: { hidden: true }, dinner: { hidden: true } } })
+    await expect(saveMealPlanSettings(repos.households, { categories: { snack: { hidden: true } } })).rejects.toThrow(/stay shown/)
+    expect(categoriesOf(await settingsOf()).map((c) => [c.key, c.name, c.hidden])).toEqual([
+      ['breakfast', 'Breakfast', true],
+      ['lunch', 'Lunch', true],
+      ['dinner', 'Dinner', true],
+      ['snack', 'Dessert', false],
+    ])
+  })
+
+  it('an empty name and Reset remove the saved values', async () => {
+    await repos.households.create({ name: 'Home' })
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Dessert', color: 'basil' }, dinner: { name: 'Supper' } } })
+    await saveMealPlanSettings(repos.households, { categories: { dinner: { name: '  ' } } })
+    expect(((await settingsOf()).meal_plan as Record<string, any>).categories.dinner).toEqual({})
+    await saveMealPlanSettings(repos.households, { categories: { breakfast: { name: null, color: null }, snack: { name: null, color: null } } })
+    expect(categoriesOf(await settingsOf()).map((c) => [c.name, c.color])).toEqual([
+      ['Breakfast', 'saffron'],
+      ['Lunch', 'basil'],
+      ['Dinner', 'raspberry'],
+      ['Snack', 'blueberry'],
+    ])
+  })
+
+  it('the choice survives backup and restore', async () => {
+    await repos.households.create({ name: 'Home' })
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Dessert', color: 'raspberry' }, breakfast: { hidden: true } }, staples: ['Salt'] })
+    const text = JSON.stringify(await exportJson(db, { appVersion: '1.0.0' }))
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      const otherRepos = createRepos(other)
+      await otherRepos.households.create({ name: 'Elsewhere' })
+      await importBackup(other, text)
+      const restored = (await otherRepos.households.get())!.settings
+      expect(categoriesOf(restored)).toEqual(categoriesOf(await settingsOf()))
+      expect(categoriesOf(restored)[3]).toMatchObject({ name: 'Dessert', color: 'raspberry' })
+      expect(categoriesOf(restored)[0].hidden).toBe(true)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('a meal event with a blank title is named after the category, and a later save follows a rename', async () => {
+    const h = await repos.households.create({ name: 'Home' })
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Dessert' } } })
+    const meal = await repos.meals.upsertSlot({ household_id: h.id, date: '2027-02-01', meal_type: 'snack', title: '  ', recipe_id: null })
+    const event = await repos.events.upsertForMeal(meal.id)
+    expect(event?.title).toBe('Dessert')
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Treat' } } })
+    expect((await repos.events.upsertForMeal(meal.id))?.title).toBe('Treat')
   })
 })

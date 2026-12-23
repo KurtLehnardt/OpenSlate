@@ -8,6 +8,7 @@ import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
 import { shoppingListsOnly } from '../lib/list-types';
+import { categoriesFromOverrides, categoryNames as categoryNamesOf_ } from '../lib/meal-plan/categories';
 import { effectiveStaples, resolveMealPlanSettings } from '../lib/meal-plan/settings';
 import { getMealPreferences, planningHouseholdSize } from '../lib/meal-prefs';
 import {
@@ -99,6 +100,11 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const householdSize = planningHouseholdSize(prefs, members.length);
   const today = householdTodayKey(timezone);
 
+  const categoryNames = useMemo(() => categoryNamesOf_(categoriesFromOverrides(settings.categories)), [settings.categories]);
+  const hiddenSlots = useMemo(
+    () => categoriesFromOverrides(settings.categories).filter((c) => c.hidden).map((c) => c.key),
+    [settings.categories]
+  );
   const data: ReviewData = useMemo(
     () => ({
       recipes,
@@ -111,8 +117,10 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       noRepeatDays: settings.noRepeatDays,
       today,
       parseCache: parseCache.current,
+      categoryNames,
+      hiddenSlots,
     }),
-    [recipes, pantryItems, staples, existing, householdSize, prefs, settings.noRepeatDays, today]
+    [recipes, pantryItems, staples, existing, householdSize, prefs, settings.noRepeatDays, today, categoryNames, hiddenSlots]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && listsQuery.data !== undefined;

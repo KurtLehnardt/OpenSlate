@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useHousehold } from '../../contexts/HouseholdContext';
+import { categoriesOf, categoryColor } from '../../lib/meal-plan/categories';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { ACTION_LABELS, actionA11yLabel, rowA11ySummary, type PlanRow, type RowAction, type SlotKey } from '../../lib/meal-plan/review';
 
@@ -14,6 +16,8 @@ interface PlanSlotRowProps {
 function PlanSlotRowComponent({ row, busy, onAction }: PlanSlotRowProps) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { household } = useHousehold();
+  const category = useMemo(() => categoriesOf(household?.settings).find((c) => c.key === row.slot), [household?.settings, row.slot]);
   const muted = row.status === 'empty' || row.status === 'skipped' || row.status === 'past';
   const past = row.status === 'past';
 
@@ -25,6 +29,7 @@ function PlanSlotRowComponent({ row, busy, onAction }: PlanSlotRowProps) {
     >
       <View style={styles.main} accessible accessibilityLabel={rowA11ySummary(row)}>
         <View style={styles.titleLine}>
+          {category ? <View style={[styles.dot, { backgroundColor: categoryColor(colors, category) }]} importantForAccessibility="no" accessibilityElementsHidden /> : null}
           <Text style={styles.slotText}>{row.slotText}</Text>
           {row.locked ? <Ionicons name="lock-closed" size={14} color={accent} /> : null}
         </View>
@@ -94,6 +99,7 @@ const makeStyles = (colors: Palette) =>
     },
     past: { opacity: 0.5 },
     main: { gap: 2 },
+    dot: { width: 10, height: 10, borderRadius: 5 },
     titleLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     slotText: { fontSize: 12, fontWeight: '600', color: colors.textTertiary, textTransform: 'uppercase' },
     title: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },

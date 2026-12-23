@@ -16,6 +16,7 @@ import { mergeOptions } from '../../lib/chips'
 import { shoppingListsOnly } from '../../lib/list-types'
 import { MEAL_SLOTS, type MealSlot } from '../../lib/meal-event-time'
 import { slotLabel } from '../../lib/meal-plan/review'
+import { categoriesFromOverrides, categoryNames as categoryNamesOf, effectiveSlots, shownCategories } from '../../lib/meal-plan/categories'
 import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import {
   BUDGET_LABELS,
@@ -94,6 +95,8 @@ export default function MealPlanningSettingsScreen() {
   // Bumped when a save fails or its PIN prompt is cancelled: changes queued behind it were built on the draft
   // that included it, so they are dropped instead of saving it by the back door.
   const epoch = useRef(0)
+  const categories = useMemo(() => categoriesFromOverrides(draft.categories), [draft.categories])
+  const slotNames = useMemo(() => categoryNamesOf(categories), [categories])
   const [openTime, setOpenTime] = useState<MealSlot | null>(null)
 
   // Follow the stored settings (another device, a restore) while nothing is being saved.
@@ -314,9 +317,10 @@ export default function MealPlanningSettingsScreen() {
         </Text>
         <Text style={styles.hint}>Plan my week starts with these meals. You can change them there for one plan.</Text>
         <View style={styles.chipRow}>
-          {PLAN_SLOTS.map((slot) => {
-            const selected = draft.slots.includes(slot)
-            const onlyOne = selected && draft.slots.length === 1
+          {shownCategories(categories).map(({ key: slot }) => {
+            const planned = effectiveSlots(draft.slots, categories)
+            const selected = planned.includes(slot)
+            const onlyOne = selected && planned.length === 1
             return (
               <TouchableOpacity
                 key={slot}
@@ -325,14 +329,15 @@ export default function MealPlanningSettingsScreen() {
                 onPress={() => {
                   // At least one meal stays on.
                   if (onlyOne) return
-                  change({ slots: PLAN_SLOTS.filter((s) => (s === slot ? !selected : draft.slots.includes(s))) })
+                  // Toggle against the saved list so a hidden category's saved choice survives (it plans again when shown).
+                  change({ slots: PLAN_SLOTS.filter((s) => (s === slot ? !selected : planned.includes(s) || draft.slots.includes(s))) })
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={`Plan ${slotLabel(slot)}`}
+                accessibilityLabel={`Plan ${slotLabel(slot, slotNames)}`}
                 accessibilityHint={onlyOne ? 'At least one meal must stay on' : undefined}
                 accessibilityState={{ selected, disabled: !canEdit }}
               >
-                <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{slotLabel(slot)}</Text>
+                <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{slotLabel(slot, slotNames)}</Text>
               </TouchableOpacity>
             )
           })}
@@ -347,7 +352,7 @@ export default function MealPlanningSettingsScreen() {
         {MEAL_SLOTS.map((slot) => (
           <TimeSelect
             key={slot}
-            label={slotLabel(slot)}
+            label={slotLabel(slot, slotNames)}
             value={draft.mealTimes[slot]}
             open={openTime === slot}
             disabled={!canEdit}

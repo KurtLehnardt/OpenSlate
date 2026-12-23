@@ -21,6 +21,7 @@
  * This file only takes the settings as an object or JSON text and maps meals.
  * The household time zone is required: P6 must pass households.timezone.
  */
+import { categoriesOf, categoryName } from './categories'
 import { isMealSlot, MEAL_SLOTS, mealEventTimes, mealEventTitle, mealSlotTime } from '../meal-event-time'
 
 /**
@@ -75,7 +76,7 @@ export function mealCalendarEvent(meal: CalendarMeal, settings: HouseholdSetting
     throw new Error(`mealCalendarEvent needs a meal_type of ${MEAL_SLOTS.join(', ')}; got ${JSON.stringify(meal.meal_type)}`)
   }
   const { start, end } = mealEventTimes(meal.date, mealSlotTime(settingsObject(settings), meal.meal_type), tz)
-  return { title: mealEventTitle(meal), start_time: start, end_time: end }
+  return { title: mealEventTitle(meal, categoryName(categoriesOf(settingsObject(settings)), meal.meal_type)), start_time: start, end_time: end }
 }
 
 /** `mealCalendarEvent` for each meal, in the same order. One bad meal throws, as a whole. */
