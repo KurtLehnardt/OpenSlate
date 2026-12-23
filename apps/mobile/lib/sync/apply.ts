@@ -99,6 +99,9 @@ const KNOWN_CHUNK = 300
 /** Quarantine detail of a row that waits for another row to give up its natural key (8.5). */
 export const KEY_TAKEN_DETAIL = 'waiting for another row to give up its key'
 
+/** Quarantine detail of a media record whose file name another photo here holds, ignoring case (8.5, phase 5). */
+export const MEDIA_NAME_TAKEN_DETAIL = 'A photo could not be added: its file name is already used'
+
 /** foreign_key_check found broken references: the caller rolls back and retries once with these quarantined. */
 export class ForeignKeyCheckError extends Error {
   readonly names: string[]
@@ -1002,7 +1005,14 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
               const freed = nk && w.before ? keyText(w.before) : null
               return freed !== null && freed !== keyText(w.row) ? freed : null
             }
-            if (/UNIQUE constraint failed/.test(err)) {
+            if (/UNIQUE constraint failed/.test(err) && w.table === 'media') {
+              // Not a natural key that moves: file names come from a fresh id and never change (8.5), so a
+              // collision means a damaged or hostile record. Neither row is deleted; the incoming one waits.
+              outcomes.set(w.name, { kind: 'held', reason: 'invalid', detail: MEDIA_NAME_TAKEN_DETAIL })
+              failed.add(w.name)
+              settled.add(w)
+              progress = true
+            } else if (/UNIQUE constraint failed/.test(err)) {
               const k = keyText(w.row)
               const list = onKey.get(k)
               if (list) list.push(w)

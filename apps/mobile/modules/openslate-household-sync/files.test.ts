@@ -12,7 +12,14 @@ import { RECORD_TYPES, type MetaFields, type RowFields } from '../../lib/sync/ty
  * protocol's record types.
  */
 const MODULE_DIR = join(import.meta.dirname)
-const SWIFT_FILES = ['HouseholdSyncCloud.swift', 'HouseholdSyncCoding.swift', 'HouseholdSyncInvitations.swift', 'HouseholdSyncSharing.swift', 'OpenSlateHouseholdSyncModule.swift']
+const SWIFT_FILES = [
+  'HouseholdSyncCloud.swift',
+  'HouseholdSyncCoding.swift',
+  'HouseholdSyncFiles.swift',
+  'HouseholdSyncInvitations.swift',
+  'HouseholdSyncSharing.swift',
+  'OpenSlateHouseholdSyncModule.swift',
+]
 const REQUIRED = [
   'expo-module.config.json',
   'index.ts',
@@ -78,7 +85,7 @@ describe('openslate-household-sync native files', () => {
       const block = js.slice(at)
       return [...block.slice(0, block.indexOf('\n}\n')).matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1])
     }
-    const declared = [...declaredIn('HouseholdSyncModule'), ...declaredIn('HouseholdSharingModule')].sort()
+    const declared = [...declaredIn('HouseholdSyncModule'), ...declaredIn('HouseholdSharingModule'), ...declaredIn('HouseholdFilesModule')].sort()
     expect(native).toEqual(declared)
   })
 
@@ -121,6 +128,24 @@ describe('openslate-household-sync native files', () => {
     const calls = [...cloud.matchAll(/(?:\bdb|CloudDatabase)\.(allRecordZones|modifyRecordZones|databaseChanges|recordZoneChanges|modifyRecords|records|record)\(/g)]
     expect(calls.length).toBeGreaterThanOrEqual(9)
     for (const m of calls) expect(cloud.slice(Math.max(0, m.index - 90), m.index), m[0]).toMatch(/timed\(/)
+  })
+
+  it('phase 5: every CloudKit call of the file code has a bounded timeout, and it reads and writes only safe names in the synced folders of Documents', () => {
+    const files = read('ios/HouseholdSyncFiles.swift')
+    const calls = [...files.matchAll(/\bdb\.(modifyRecords|records|record)\(/g)]
+    expect(calls.length).toBe(3)
+    for (const m of calls) expect(files.slice(Math.max(0, m.index - 90), m.index), m[0]).toMatch(/timed(File)?\(/)
+    expect(files).toContain('configuration.timeoutIntervalForResource = Self.fileResourceTimeout')
+    expect(files).toContain('static let fileFolders: Set<String> = ["photos", "reward-images", "recipe-images"]')
+    // Both directions go through documentsFile, which checks the folder, the name and that the folder is in Documents.
+    expect([...files.matchAll(/try Self\.documentsFile\(/g)]).toHaveLength(2)
+    expect(files).toContain('FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)')
+    expect(files).toMatch(/guard isSafeFileName\(name\), fileFolders\.contains\(folder\.lastPathComponent\)/)
+    expect(files).toContain('folder.deletingLastPathComponent().resolvingSymlinksInPath().path == root')
+    // Only the asset is downloaded: a zone fetch never asks for it.
+    expect(files).toContain('desiredKeys: ["asset"]')
+    // The JS side of the folder names.
+    expect(readFileSync(join(MODULE_DIR, '../../lib/media.ts'), 'utf8')).toContain("export const MEDIA_DIR = 'photos'")
   })
 
   it('every CloudKit call of the sharing code has a bounded timeout too', () => {

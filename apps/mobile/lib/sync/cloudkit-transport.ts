@@ -36,6 +36,7 @@
 import {
   getHouseholdSync,
   INVITATION_EVENT,
+  type HouseholdFilesModule,
   type HouseholdSharingModule,
   type HouseholdSyncModule,
   type NativeAnchor,
@@ -60,10 +61,13 @@ import {
   type BatchOp,
   type CreateMetaResult,
   type DatabaseChanges,
+  type DownloadFileResult,
   type FailedRecord,
+  type FileFields,
   type MetaFields,
   type ModifyResult,
   type RemoteRecord,
+  type SaveFileResult,
   type SaveMetaResult,
   type SavedRecord,
   type Scope,
@@ -216,29 +220,55 @@ export const NATIVE_CALL_TIMEOUT_MS = 270_000
 
 class NativeCallTimedOut extends Error {}
 
+/**
+ * CloudKit codes that refuse one File record, not the whole call (phase 5): the file's
+ * transfer waits or is noted, and the rest of the queue goes on. Every other code is the
+ * call's own failure and throws (no network, iCloud storage full, the zone gone, ...).
+ */
+export const FILE_ITEM_CODES: ReadonlySet<string> = new Set([
+  'unknownItem',
+  'assetFileNotFound',
+  'assetFileModified',
+  'assetNotAvailable',
+  'invalidArguments',
+  'limitExceeded',
+  'constraintViolation',
+  'serverRejectedRequest',
+  'batchRequestFailed',
+])
+
+/**
+ * The longest a file transfer may take before it fails as responseLost: a 100 MB video
+ * on a slow connection takes minutes, and the native module gives a transfer longer
+ * CloudKit timeouts than a record call (HouseholdSyncCloud.swift, fileResourceTimeout).
+ */
+export const NATIVE_FILE_TIMEOUT_MS = 1_900_000
+
 export class CloudKitTransport implements SyncTransport {
   private readonly timeoutMs: number
+  private readonly fileTimeoutMs: number
 
   constructor(
-    private readonly native: HouseholdSyncModule,
+    private readonly native: HouseholdSyncModule & Partial<HouseholdFilesModule>,
     readonly scope: Scope,
-    opts: { timeoutMs?: number } = {}
+    opts: { timeoutMs?: number; fileTimeoutMs?: number } = {}
   ) {
     this.timeoutMs = opts.timeoutMs ?? NATIVE_CALL_TIMEOUT_MS
+    this.fileTimeoutMs = opts.fileTimeoutMs ?? NATIVE_FILE_TIMEOUT_MS
   }
 
   /** A native call's envelope: its value, or CloudKit's error as the module reported it. */
-  private async raw<T>(run: () => Promise<NativeResult<T>>): Promise<{ value: T } | { error: NativeError }> {
+  private async raw<T>(run: () => Promise<NativeResult<T>>, timeoutMs: number = this.timeoutMs): Promise<{ value: T } | { error: NativeError }> {
     let res: NativeResult<T>
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new NativeCallTimedOut()), this.timeoutMs)
+        timer = setTimeout(() => reject(new NativeCallTimedOut()), timeoutMs)
       })
       res = await Promise.race([run(), timeout])
     } catch (err) {
       if (err instanceof NativeCallTimedOut) {
-        throw new SyncTransportError('responseLost', `The household sync module did not answer within ${Math.round(this.timeoutMs / 1000)} s.`)
+        throw new SyncTransportError('responseLost', `The household sync module did not answer within ${Math.round(timeoutMs / 1000)} s.`)
       }
       // The native call itself failed (bad arguments, a missing native method): not a CloudKit answer.
       throw new SyncTransportError('internalError', err instanceof Error ? err.message : String(err))
@@ -421,6 +451,41 @@ export class CloudKitTransport implements SyncTransport {
     if (res.ok === true && typeof res.systemFields === 'string') return { ok: true, systemFields: res.systemFields }
     if (res.ok === false) return { ok: false, server: asRemoteRecord(res.server) }
     throw malformed('Meta result')
+  }
+
+  async saveFile(zone: ZoneRef, fields: FileFields, systemFields: string | null, assetPath: string | null): Promise<SaveFileResult> {
+    const saveFile = this.native.saveFile
+    if (!saveFile) throw new SyncTransportError('internalError', 'This build of the household sync module cannot share files.')
+    const save: NativeSave = {
+      name: `file:${fields.kind}:${fields.name}`,
+      type: RECORD_TYPES.file,
+      fields: { kind: fields.kind, name: fields.name, bytes: fields.bytes, stamp: fields.stamp },
+      systemFields,
+    }
+    const answer = await this.raw(() => saveFile.call(this.native, this.scope, toNativeZone(zone), save, assetPath), this.fileTimeoutMs)
+    if ('error' in answer) {
+      if (FILE_ITEM_CODES.has(answer.error.code)) return { ok: false, code: answer.error.code }
+      throw toTransportError(answer.error)
+    }
+    const res = answer.value
+    if (!isObject(res)) throw malformed('file result')
+    if (res.ok === true && typeof res.changeTag === 'string' && typeof res.systemFields === 'string') {
+      return { ok: true, changeTag: res.changeTag, systemFields: res.systemFields }
+    }
+    if (res.ok === false) return { ok: false, server: asRemoteRecord(res.server) }
+    throw malformed('file result')
+  }
+
+  async downloadFile(zone: ZoneRef, name: string, destPath: string): Promise<DownloadFileResult> {
+    const downloadFile = this.native.downloadFile
+    if (!downloadFile) throw new SyncTransportError('internalError', 'This build of the household sync module cannot share files.')
+    const answer = await this.raw(() => downloadFile.call(this.native, this.scope, toNativeZone(zone), name, destPath), this.fileTimeoutMs)
+    if ('error' in answer) {
+      if (FILE_ITEM_CODES.has(answer.error.code)) return { ok: false, code: answer.error.code }
+      throw toTransportError(answer.error)
+    }
+    if (!isObject(answer.value) || typeof answer.value.bytes !== 'number') throw malformed('download result')
+    return { ok: true }
   }
 }
 

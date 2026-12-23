@@ -30,10 +30,22 @@
  * slot), a pasted link (fetchInvitation), acceptance, removal, Stop sharing and
  * Leave. Sharing calls are logged in `sharingCalls`, not in `calls`, so `calls`
  * stays the transport spy.
+ *
+ * Phase 5 (#281) adds `File` records with their assets: saveFile reads the asset from
+ * the saving device's FakeDisk (assetFileNotFound when the file is not there), keeps it
+ * beside the record, and the change feed carries the record without it (section 9);
+ * downloadFile writes it into the downloading device's FakeDisk, only under that disk's
+ * documents folder (invalidArguments otherwise, as the native module refuses), and answers
+ * unknownItem for a record that is gone and assetNotAvailable for one without an asset.
+ * Whole-call injections apply to both (quotaExceeded, no network, ...), and an injection
+ * with `record` refuses one file.
  */
 import {
   RECORD_TYPES,
   SharingError,
+  type DownloadFileResult,
+  type FileFields,
+  type SaveFileResult,
   SyncTransportError,
   type AccountStatus,
   type Invitation,
@@ -63,6 +75,31 @@ interface Stored {
   type: string
   changeTag: string
   fields: Fields
+  /** A File record's asset (phase 5): never in the change feed, downloaded on its own. */
+  asset?: { content: string; bytes: number }
+}
+
+/**
+ * A device's own files (phase 5): paths under `root` (its documents folder), each with
+ * its content and size. The FileStore of the sync tests reads it, saveFile reads assets
+ * from it and downloadFile writes into it.
+ */
+export class FakeDisk {
+  readonly files = new Map<string, { content: string; bytes: number }>()
+  constructor(readonly root: string) {}
+  /** Whether `path` is inside the documents folder (the native module writes nowhere else). */
+  inside(path: string): boolean {
+    return path.startsWith(`${this.root}/`) && !path.split('/').includes('..')
+  }
+  write(path: string, content: string, bytes = content.length): void {
+    this.files.set(path, { content, bytes })
+  }
+  read(path: string): { content: string; bytes: number } | null {
+    return this.files.get(path) ?? null
+  }
+  remove(path: string): void {
+    this.files.delete(path)
+  }
 }
 
 interface FakeZone {
@@ -92,6 +129,9 @@ export type FakeMethod =
   | 'createMeta'
   | 'fetchMeta'
   | 'saveMeta'
+  // Files (phase 5).
+  | 'saveFile'
+  | 'downloadFile'
   // Sharing (phase 4), logged in sharingCalls.
   | 'ensureShare'
   | 'resetPublicPermission'
@@ -116,13 +156,15 @@ export interface FakeCall {
   groups?: string[]
   /** The number of records in the largest of those groups (0 without one). */
   largestGroup?: number
+  /** saveFile and downloadFile: the File record's name. */
+  file?: string
 }
 
 /** A failure to inject. Whole-call failures throw; per-record ones fail the batch (modifyAtomic only). */
 export interface Injection {
   method: FakeMethod
   code: string
-  /** modifyAtomic: fail only this record (exact name or pattern); the batch fails with it. */
+  /** modifyAtomic: fail only this record (exact name or pattern); the batch fails with it. saveFile and downloadFile: refuse only this file. */
   record?: string | RegExp
   /** modifyAtomic with `record`: fail only its saves, or only its deletes (default both). */
   op?: 'save' | 'delete'
@@ -173,8 +215,9 @@ export class FakeCloudKit {
   private after: FakeHook | null = null
   accountStatuses = new Map<string, AccountStatus>()
 
-  transport(user: string, scope: Scope): SyncTransport {
-    return new FakeTransport(this, user, scope)
+  /** One device's handle; `disk` is that device's files (phase 5), which saveFile reads and downloadFile writes. */
+  transport(user: string, scope: Scope, disk?: FakeDisk): SyncTransport {
+    return new FakeTransport(this, user, scope, disk ?? null)
   }
 
   /** Fail matching calls; see Injection. */
@@ -210,6 +253,25 @@ export class FakeCloudKit {
 
   rowNames(ref: ZoneRef): string[] {
     return [...(this.zone(ref)?.records.values() ?? [])].filter((r) => r.type === RECORD_TYPES.row).map((r) => r.name).sort()
+  }
+
+  /** The names of the File records (phase 5). */
+  fileNames(ref: ZoneRef): string[] {
+    return [...(this.zone(ref)?.records.values() ?? [])].filter((r) => r.type === RECORD_TYPES.file).map((r) => r.name).sort()
+  }
+
+  /** A File record's asset (phase 5), or null when it has none. */
+  assetOf(ref: ZoneRef, name: string): { content: string; bytes: number } | null {
+    return this.zone(ref)?.records.get(name)?.asset ?? null
+  }
+
+  /** Write a File record as another device (or a damaged participant) would, with or without an asset. */
+  putFile(ref: ZoneRef, name: string, fields: Fields, asset?: { content: string; bytes: number }): RemoteRecord {
+    const z = this.mustZone(ref)
+    const rec: Stored = { name, type: RECORD_TYPES.file, changeTag: this.nextTag(), fields: { ...fields }, ...(asset ? { asset } : {}) }
+    z.records.set(name, rec)
+    this.event(z, name, false)
+    return toRemote(ref, rec)
   }
 
   /** The row JSON of every Row record, by name. */
@@ -357,10 +419,10 @@ export class FakeCloudKit {
     return z
   }
 
-  private recordFailure(user: string, name: string, kind: BatchOp['kind']): { code: string; retryAfterSeconds?: number } | null {
+  private recordFailure(user: string, name: string, kind: BatchOp['kind'], method: FakeMethod = 'modifyAtomic'): { code: string; retryAfterSeconds?: number } | null {
     const i = this.injections.findIndex(
       (x) =>
-        x.method === 'modifyAtomic' &&
+        x.method === method &&
         x.record !== undefined &&
         (!x.op || x.op === kind) &&
         (!x.user || x.user === user) &&
@@ -615,6 +677,56 @@ export class FakeCloudKit {
     return out
   }
 
+  // --- files (phase 5) -----------------------------------------------------------------
+
+  async saveFile(user: string, scope: Scope, ref: ZoneRef, fields: FileFields, systemFields: string | null, assetPath: string | null, disk: FakeDisk | null): Promise<SaveFileResult> {
+    const name = `file:${fields.kind}:${fields.name}`
+    const call: FakeCall = { user, scope, method: 'saveFile', file: name }
+    await this.enter(call)
+    const z = this.access(user, scope, ref)
+    let out: SaveFileResult
+    const refused = this.recordFailure(user, name, 'save', 'saveFile')
+    const cur = z.records.get(name)
+    if (refused) out = { ok: false, code: refused.code }
+    else if (cur && (systemFields === null || tagOf(systemFields) !== cur.changeTag)) {
+      this.stats.serverRecordChanged++
+      out = { ok: false, server: toRemote(ref, cur) }
+    } else if (!cur && systemFields !== null) {
+      this.stats.unknownItem++
+      out = { ok: false, code: 'unknownItem' }
+    } else {
+      const asset = assetPath === null ? undefined : (disk && disk.inside(assetPath) ? disk.read(assetPath) : null)
+      if (asset === null) out = { ok: false, code: 'assetFileNotFound' }
+      else {
+        const rec: Stored = { name, type: RECORD_TYPES.file, changeTag: this.nextTag(), fields: { ...fields }, ...(asset ? { asset: { ...asset } } : {}) }
+        z.records.set(name, rec)
+        this.event(z, name, false)
+        out = { ok: true, changeTag: rec.changeTag, systemFields: systemFieldsOf(ref, rec) }
+      }
+    }
+    await this.leave(call)
+    return out
+  }
+
+  async downloadFile(user: string, scope: Scope, ref: ZoneRef, name: string, destPath: string, disk: FakeDisk | null): Promise<DownloadFileResult> {
+    const call: FakeCall = { user, scope, method: 'downloadFile', file: name }
+    await this.enter(call)
+    const z = this.access(user, scope, ref)
+    let out: DownloadFileResult
+    const refused = this.recordFailure(user, name, 'save', 'downloadFile')
+    const cur = z.records.get(name)
+    if (refused) out = { ok: false, code: refused.code }
+    else if (!disk || !disk.inside(destPath)) out = { ok: false, code: 'invalidArguments' }
+    else if (!cur || cur.type !== RECORD_TYPES.file) out = { ok: false, code: 'unknownItem' }
+    else if (!cur.asset) out = { ok: false, code: 'assetNotAvailable' }
+    else {
+      disk.write(destPath, cur.asset.content, cur.asset.bytes)
+      out = { ok: true }
+    }
+    await this.leave(call)
+    return out
+  }
+
   // --- sharing (phase 4) --------------------------------------------------------------
 
   /** A sharing call: logged in sharingCalls, through the hooks, the network switch and whole-call injections. */
@@ -836,7 +948,8 @@ class FakeTransport implements SyncTransport {
   constructor(
     private readonly ck: FakeCloudKit,
     private readonly user: string,
-    readonly scope: Scope
+    readonly scope: Scope,
+    private readonly disk: FakeDisk | null
   ) {}
   accountStatus() {
     return this.ck.accountStatus(this.user, this.scope)
@@ -867,5 +980,11 @@ class FakeTransport implements SyncTransport {
   }
   saveMeta(zone: ZoneRef, meta: MetaFields, systemFields: string) {
     return this.ck.saveMeta(this.user, this.scope, zone, meta, systemFields)
+  }
+  saveFile(zone: ZoneRef, fields: FileFields, systemFields: string | null, assetPath: string | null) {
+    return this.ck.saveFile(this.user, this.scope, zone, fields, systemFields, assetPath, this.disk)
+  }
+  downloadFile(zone: ZoneRef, name: string, destPath: string) {
+    return this.ck.downloadFile(this.user, this.scope, zone, name, destPath, this.disk)
   }
 }

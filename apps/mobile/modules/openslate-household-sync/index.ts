@@ -167,6 +167,28 @@ export interface HouseholdSyncModule {
 }
 
 /**
+ * Photos and pictures (phase 5, section 9): one `File` record at a time, its asset
+ * sent from, or written to, a file inside the app's documents folder (the module
+ * refuses any other path with invalidArguments and never writes anywhere else).
+ */
+export interface HouseholdFilesModule {
+  /**
+   * Saves a File record (ifServerRecordUnchanged) with `fields` (kind, name, bytes,
+   * stamp) and, unless `assetPath` is null, the asset read from that file.
+   * `{ ok: false, server }` for serverRecordChanged; another refusal of this record is
+   * an error with CloudKit's code (assetFileNotFound, unknownItem, ...).
+   */
+  saveFile(
+    scope: NativeScope,
+    zone: NativeZone,
+    save: NativeSave,
+    assetPath: string | null
+  ): Promise<NativeResult<{ ok: true; changeTag: string; systemFields: string } | { ok: false; server: NativeRecord }>>
+  /** Fetches File record `name` with its asset only and writes the asset to `destPath`; the bytes written. */
+  downloadFile(scope: NativeScope, zone: NativeZone, name: string, destPath: string): Promise<NativeResult<{ bytes: number }>>
+}
+
+/**
  * Sharing the household across Apple IDs (phase 4; sections 5, 7.3, 7.4, 7.6 and
  * 11.1). Owner calls use the private database; leaveShare the shared one.
  */
@@ -197,7 +219,7 @@ export interface HouseholdSharingModule {
 export const INVITATION_EVENT = 'onInvitation'
 
 /** The whole native module; its object also emits events (expo-modules-core's EventEmitter). */
-export type HouseholdSyncNative = HouseholdSyncModule & HouseholdSharingModule & {
+export type HouseholdSyncNative = HouseholdSyncModule & HouseholdSharingModule & HouseholdFilesModule & {
   addListener?(event: typeof INVITATION_EVENT, listener: () => void): { remove(): void }
 }
 

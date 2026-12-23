@@ -14,6 +14,11 @@
  * the epoch the cycle started with, and the cycle reads the epoch again before
  * every transport call (8.10). A join is guarded by the busy lock and its own
  * token instead (12.4).
+ *
+ * Phase 5 (section 9): albums and media are synced rows like any other, and a
+ * cycle ends with the file step (./files.ts) when the engine is given the
+ * device's files: File records of the photos and pictures synced rows name,
+ * uploaded and downloaded one by one after the push.
  */
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { emit as busEmit, emitAll as busEmitAll } from '../db/bus'
@@ -38,6 +43,7 @@ import {
   upgradeRow,
   type SyncCodec,
 } from './codec'
+import { FileSync, logUnsentMediaRows, noteFileRecords, type SyncFileStore } from './files'
 import { CASCADE_CHILDREN, NATURAL_KEYS, NATURAL_KEY_TABLES } from './merge'
 import { addMs, EPOCH_ISO, isStamp, makeStamp, maxIso, nextStamp, stampTime } from './stamps'
 import {
@@ -121,6 +127,10 @@ export interface SyncEngineOptions {
   joinLock?: { tryStart(): boolean; end(): void }
   /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
   onFold?: (fold: Fold) => void
+  /** This device's photo and picture files (phase 5): with them, a cycle ends with the file step (./files.ts). */
+  files?: SyncFileStore
+  /** Uploads and downloads per cycle at most (tests make it small). */
+  filesPerCycle?: number
 }
 
 export type CycleResult =
@@ -280,6 +290,7 @@ export class SyncEngine {
   private readonly onFold: (fold: Fold) => void
   private deviceIdCache: string | null = null
   private readonly fkCache = new Map<string, readonly ForeignKeyRef[]>()
+  private readonly files: FileSync | null
 
   constructor(opts: SyncEngineOptions) {
     this.db = opts.db
@@ -296,6 +307,18 @@ export class SyncEngine {
     this.maxGroup = opts.maxGroup ?? MAX_GROUP
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
     this.onFold = opts.onFold ?? (() => undefined)
+    this.files = opts.files
+      ? new FileSync({
+          db: this.db,
+          transport: this.transport,
+          store: opts.files,
+          now: this.now,
+          deviceId: () => this.deviceId(),
+          emit: this.emit,
+          batchSize: this.batchSize,
+          perCycle: opts.filesPerCycle,
+        })
+      : null
   }
 
   /** Swap the stricter rule, as an app update would (tests). */
@@ -355,7 +378,19 @@ export class SyncEngine {
     try {
       const first = await this.pull(ctx)
       if (first.kind !== 'ok') return first
-      const push = await this.push(ctx)
+      // The one-time upload of albums and media (section 9): rows of theirs that never reached iCloud are logged for the push.
+      await this.db.tx(async (t) => {
+        await assertEpoch(t, ctx.epoch)
+        await logUnsentMediaRows(t)
+      })
+      let push: PushOutcome
+      try {
+        push = await this.push(ctx)
+      } catch (err) {
+        // iCloud storage full for a whole request: pushes pause, pulls continue (8.9), and so do the downloads below.
+        if (!(err instanceof SyncTransportError) || err.code !== 'quotaExceeded' || !this.files) throw err
+        push = { pushed: 0, hadConflicts: false, stop: { code: err.code, retryAfterSeconds: err.retryAfterSeconds, paused: 'quota' } }
+      }
       if (push.ended) return push.ended
       if (push.paused) return { kind: 'paused', reason: push.paused }
       let applied = first.applied
@@ -364,6 +399,9 @@ export class SyncEngine {
         if (second.kind !== 'ok') return second
         applied += second.applied
       }
+      // The files (section 9): downloads always; deletions and uploads only when the push went through.
+      const files = this.files ? await this.files.run(ctx.zone, ctx.epoch, () => this.guard(ctx), { uploads: !push.stop }) : {}
+      if (!push.stop && files.stop) push.stop = { ...files.stop, paused: 'quota' }
       if (push.stop) {
         // iCloud storage full: pushes pause, pulls continue (8.9).
         const paused =
@@ -488,17 +526,21 @@ export class SyncEngine {
     }
     const records: RemoteRecord[] = []
     const deletions: string[] = []
+    const files: RemoteRecord[] = []
+    const fileDeletions: string[] = []
     let meta: MetaFields | null = null
     for (const [name, rec] of buffer) {
       if (rec === null) {
-        if (parseRecordName(name)) deletions.push(name)
+        if (name.startsWith('file:')) fileDeletions.push(name)
+        else if (parseRecordName(name)) deletions.push(name)
         continue
       }
       if (rec.type === RECORD_TYPES.row) records.push(rec)
       else if (rec.type === RECORD_TYPES.meta) meta = readMeta(rec)
-      // cloudkit.share and (until phase 5) File records are not rows: ignored, never reported.
+      // File records (phase 5) go to the file queue (./files.ts); cloudkit.share is ignored, never reported.
+      else if (rec.type === RECORD_TYPES.file) files.push(rec)
     }
-    return { records, deletions, meta, token: next as string }
+    return { records, deletions, meta, files, fileDeletions, token: next as string }
   }
 
   private async pull(ctx: Ctx): Promise<{ kind: 'ok'; applied: number } | Exclude<CycleResult, { kind: 'ok' }>> {
@@ -521,7 +563,8 @@ export class SyncEngine {
     const res = await this.applyTx(
       ctx,
       { mode: 'pull', records: fetched.records, deletions: fetched.deletions, meta: fetched.meta },
-      { zone: fetched.token, db: dbChanges.token }
+      { zone: fetched.token, db: dbChanges.token },
+      { records: fetched.files, deletions: fetched.fileDeletions }
     )
     if (res.paused) return { kind: 'paused', reason: res.paused }
     return { kind: 'ok', applied: res.applied }
@@ -537,10 +580,16 @@ export class SyncEngine {
     const deletions = live
       .map((r) => recordName(r.table_name, r.row_id))
       .filter((n) => !zoneNames.has(n) && isSyncTable(parseRecordName(n)!.table))
+    // File records this device knew in iCloud that the zone no longer has were deleted meanwhile.
+    const fileNames = new Set(fetched.files.map((r) => r.name))
+    const fileDeletions = (await this.db.all<{ kind: string; name: string }>('SELECT kind, name FROM sync_files WHERE system_fields IS NOT NULL'))
+      .map((e) => `file:${e.kind}:${e.name}`)
+      .filter((n) => !fileNames.has(n))
     const res = await this.applyTx(
       ctx,
       { mode: 'reconcile', records: fetched.records, deletions, meta: fetched.meta, zoneNames },
-      { zone: fetched.token, db: dbToken }
+      { zone: fetched.token, db: dbToken },
+      { records: fetched.files, deletions: fileDeletions }
     )
     if (res.paused) return { kind: 'paused', reason: res.paused }
     return { kind: 'ok', applied: res.applied }
@@ -551,7 +600,12 @@ export class SyncEngine {
    * applied. A failed foreign_key_check rolls back and runs once more with the
    * offending records quarantined from the start (8.2 step 5).
    */
-  private async applyTx(ctx: Ctx, input: ApplyInput, tokens?: { zone: string; db: string }): Promise<ApplyResult> {
+  private async applyTx(
+    ctx: Ctx,
+    input: ApplyInput,
+    tokens?: { zone: string; db: string },
+    files?: { records: readonly RemoteRecord[]; deletions: readonly string[] }
+  ): Promise<ApplyResult> {
     const recheck = (await kvRead(this.db, KV_KEYS.syncQuarantineChecked)) !== this.recheckKey
     const env = await this.env(recheck)
     const attempt = (forceQuarantine?: ReadonlySet<string>) =>
@@ -562,6 +616,7 @@ export class SyncEngine {
           await writeStatus(t, { paused: r.paused })
           return r
         }
+        if (files) await noteFileRecords(t, files.records, files.deletions)
         if (tokens) await kvWriteJson(t, KV_KEYS.syncTokens, tokens)
         if (recheck) await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
         await writeStatus(t, { paused: null, ...(await this.counts(t)) })
@@ -946,7 +1001,7 @@ export class SyncEngine {
         await writeStatus(t, { ...(await this.counts(t)), savesWaiting, deletionsWaiting })
       })
     }
-    return out
+    return groupAlbumCovers(out)
   }
 
   /** Acknowledge deletions: their log entries up to `high` go, each keeps a tombstone. */
@@ -2178,6 +2233,7 @@ export class SyncEngine {
           await t.run(`DELETE FROM change_log WHERE table_name IN (${SYNC_TABLES.map(() => '?').join(', ')})`, SYNC_TABLES)
           await t.run('DELETE FROM sync_records')
           await t.run('DELETE FROM sync_quarantine')
+          await t.run('DELETE FROM sync_files')
           await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%' AND key <> ?`, [KV_KEYS.syncJoin])
           const r = await applyBatch(t, env, {
             mode: 'join',
@@ -2186,6 +2242,7 @@ export class SyncEngine {
             joinHouseholdId: meta.householdId,
             forceQuarantine,
           })
+          await noteFileRecords(t, fetched.files, [])
           await kvWrite(t, KV_KEYS.onboardingComplete, '1')
           await kvWrite(t, KV_KEYS.pantryKeyVersion, String(INGREDIENT_KEY_VERSION.storage))
           await kvWrite(t, KV_KEYS.syncEnabled, '1')
@@ -2291,6 +2348,57 @@ export function stronglyConnected(nodes: readonly string[], next: (node: string)
 }
 
 /** Whether a recurrence rule ends (UNTIL or COUNT), as the old master a series split keeps always does (splitRule in lib/recurrence.ts). */
+/**
+ * An album and its cover photo reference each other (albums.cover_media_id and
+ * media.album_id, both ON DELETE SET NULL): when both have a pending save, the cover
+ * goes right after its album, the two in one atomic group that no batch boundary or
+ * halving splits (8.1 step 2, phase 5), so another device never holds one of them in
+ * quarantine for the other. Only when the cover's own album is this one, none, or an
+ * album that is not saved after this one in the push: a photo never goes ahead of its
+ * album. Items already in a group are left as they are.
+ */
+export function groupAlbumCovers<T extends { name: string; table: string; id: string; op: BatchOp; group?: string }>(items: readonly T[]): T[] {
+  const at = new Map(items.map((item, i) => [item.name, i]))
+  const rowOf = (item: T): Record<string, unknown> | null => {
+    if (item.op.kind !== 'save') return null
+    try {
+      const row: unknown = JSON.parse(item.op.fields.data)
+      return typeof row === 'object' && row !== null ? (row as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }
+  const covers = new Map<string, T>()
+  const taken = new Set<string>()
+  for (const [i, item] of items.entries()) {
+    if (item.table !== 'albums' || item.op.kind !== 'save' || item.group !== undefined) continue
+    const cover = rowOf(item)?.cover_media_id
+    if (typeof cover !== 'string') continue
+    const coverName = recordName('media', cover)
+    const ci = at.get(coverName)
+    if (ci === undefined || taken.has(coverName)) continue
+    const coverItem = items[ci]
+    if (coverItem.op.kind !== 'save' || coverItem.group !== undefined) continue
+    const ownAlbum = rowOf(coverItem)?.album_id
+    if (typeof ownAlbum === 'string' && ownAlbum !== item.id && (at.get(recordName('albums', ownAlbum)) ?? -1) > i) continue
+    covers.set(item.name, coverItem)
+    taken.add(coverName)
+  }
+  if (covers.size === 0) return [...items]
+  const out: T[] = []
+  for (const item of items) {
+    if (taken.has(item.name)) continue
+    const cover = covers.get(item.name)
+    if (!cover) {
+      out.push(item)
+      continue
+    }
+    const group = `cover:${item.id}`
+    out.push({ ...item, group, op: { ...item.op, group } }, { ...cover, group, op: { ...cover.op, group } })
+  }
+  return out
+}
+
 function seriesEnds(rule: string): boolean {
   return /(^|[;:])\s*(UNTIL|COUNT)=/i.test(rule)
 }

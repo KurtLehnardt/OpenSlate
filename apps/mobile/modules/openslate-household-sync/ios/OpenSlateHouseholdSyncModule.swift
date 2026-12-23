@@ -14,7 +14,8 @@ import UIKit
 /// Phase 4 adds the household share (owner), the invitations (a person joining
 /// from another Apple ID) and the onInvitation event, which only wakes
 /// JavaScript when a link is tapped while the app runs: the invitation itself
-/// stays in the slot (HouseholdSyncInvitations.swift).
+/// stays in the slot (HouseholdSyncInvitations.swift). Phase 5 adds the File
+/// records of photos and pictures, one at a time (HouseholdSyncFiles.swift).
 public class OpenSlateHouseholdSyncModule: Module {
   /// Observes HouseholdSyncInvitations.didHold while JavaScript listens to onInvitation.
   private var invitationObserver: NSObjectProtocol?
@@ -89,6 +90,16 @@ public class OpenSlateHouseholdSyncModule: Module {
 
     AsyncFunction("saveMeta") { (scope: String, zone: [String: Any], fields: [String: Any], systemFields: String) async -> [String: Any] in
       return await Self.run { cloud in try await cloud.saveMeta(scope, zone, fields, systemFields) }
+    }
+
+    // MARK: Photos and pictures (phase 5; HouseholdSyncFiles.swift)
+
+    AsyncFunction("saveFile") { (scope: String, zone: [String: Any], save: [String: Any], assetPath: String?) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.saveFile(scope, zone, save, assetPath) }
+    }
+
+    AsyncFunction("downloadFile") { (scope: String, zone: [String: Any], name: String, destPath: String) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.downloadFile(scope, zone, name, destPath) }
     }
 
     // MARK: Sharing the household (phase 4; HouseholdSyncSharing.swift)
