@@ -538,6 +538,11 @@ async function cascadeParents(d: SimDevice, table: string, row: Record<string, u
  * that is on, nothing pending for it) starts it afresh.
  */
 class Ledger {
+  /**
+   * Per device whose sync (or upload) is running, the rows a person created on it meanwhile (a
+   * nested operation while a request is in flight): that sync's cascades account for them too (#319).
+   */
+  readonly createdDuringSync = new Map<SimDevice, Set<string>>()
   readonly created = new Map<string, string[]>()
   /** The rows the versions a Replace saved cascade from: such a version can win over a person's later move. */
   readonly replaceParents = new Map<string, Set<string>>()
@@ -677,6 +682,7 @@ class Ledger {
     const rowsAfter = await syncedRows(d)
     const after = new Set(rowsAfter.keys())
     await this.noteCreated(d, [...after].filter((n) => !before.has(n)))
+    for (const n of after) if (!before.has(n)) this.createdDuringSync.get(d)?.add(n)
     await this.noteWrites(d, rowsBefore, rowsAfter)
     for (const q of quarantined) this.contested.add(q)
     for (const n of before) {
@@ -927,14 +933,22 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         const prev = syncing
         syncing = d
         const before = new Set((await syncedRows(d)).keys())
+        const outer = ledger.createdDuringSync.get(d)
+        const during = new Set<string>()
+        ledger.createdDuringSync.set(d, during)
         try {
           return await run()
         } finally {
           syncing = prev
-          // Rows the sync removed here (a pulled deletion's cascade): gone with their parent, right
-          // now, even if that parent comes back later (a Replace that has it).
+          if (outer) {
+            for (const n of during) outer.add(n)
+            ledger.createdDuringSync.set(d, outer)
+          } else ledger.createdDuringSync.delete(d)
+          // Rows the sync removed here (a pulled deletion's cascade), those a person created during
+          // it included (#319): gone with their parent, right now, even if that parent comes back
+          // later (a Replace that has it).
           const after = new Set((await syncedRows(d)).keys())
-          await ledger.noteDeletions(d, [...before].filter((n) => !after.has(n)))
+          await ledger.noteDeletions(d, [...before, ...during].filter((n) => !after.has(n)))
         }
       }
     }

@@ -12,6 +12,7 @@ import { createRepos } from '../db/repos'
 import { updateEvent } from '../event-series'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makePair, putRow, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
+import { turnOffSync } from './state'
 
 /** A weekly series S with an override O (member m2 on it), on both devices. */
 async function seriesPair(ck: FakeCloudKit, opts: Parameters<typeof makePair>[1] = {}) {
@@ -1080,4 +1081,162 @@ describe('a split group CloudKit cannot take in one request (#314)', () => {
       expect(await phone.changeLog()).toEqual([])
     })
   }
+})
+
+describe('an override that arrives under a master this device deletes, its deletion waiting behind a refused one, then moved by a split elsewhere (#321)', () => {
+  type Validate = (table: string, row: Readonly<Record<string, unknown>>) => string | null
+  /**
+   * The phone has a series S that the iPad's Replace deletes (S is in the zone, not on the iPad).
+   * CloudKit refuses every event deletion from the owner for good, so that deletion waits in the
+   * iPad's log (#290). The phone, which has not heard of it, then edits an occurrence of S (O, with
+   * a member on it). The iPad receives O under a master it deletes: the orphan rule (8.4). `strict`:
+   * a stricter build on the iPad from the Replace on. Returns what the iPad holds then, for the
+   * tests to check after the outcome.
+   */
+  async function orphaned(ck: FakeCloudKit, strict?: Validate) {
+    const { ipad, phone, zone } = await makePair(ck)
+    await turnOffSync(ipad.db)
+    await phone.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', end_time: '2026-12-02T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: /^(events|event_members):/, op: 'delete', user: 'owner', times: 1_000_000 })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    if (strict) ipad.engine.setExtraValidate(strict)
+    expect(ck.rowNames(zone)).toContain('events:S')
+    expect(await ipad.changeLog()).toEqual([{ table_name: 'events', row_id: 'S', op: 'D' }])
+    await phone.insert('events', {
+      id: 'O',
+      household_id: 'h1',
+      title: 'Soccer at the far field',
+      start_time: '2026-12-09T18:00:00',
+      end_time: '2026-12-09T19:00:00',
+      recurrence_parent_id: 'S',
+      original_start: '2026-12-09T17:00:00',
+    })
+    await phone.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+    expect((await phone.sync()).kind).toBe('ok')
+    // The iPad does not write O or its member, and logs their deletions ahead of S's; CloudKit refuses them too.
+    for (let i = 0; i < 2; i++) {
+      ipad.tick(120_000)
+      expect((await ipad.sync()).kind).toBe('error')
+    }
+    expect(await events(ipad)).toEqual([])
+    expect(await members(ipad)).toEqual([])
+    expect((await ipad.changeLog()).map((e) => `${e.op}:${e.table_name}:${e.row_id}`)).toEqual(['D:events:S', 'D:events:O', 'D:event_members:emO'])
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual(['event_members:emO', 'events:O', 'events:S'])
+    const held = {
+      quarantine: (await ipad.quarantine()).map((q) => [q.record_name, q.reason]),
+      quarantined: (JSON.parse((await ipad.kv('sync.status'))!) as { quarantined: number }).quarantined,
+    }
+    return { ipad, phone, zone, held }
+  }
+  /** Their versions waited in quarantine until those deletions were sent (8.4), not counted as quarantined (8.6). */
+  const HELD = { quarantine: [['event_members:emO', 'parent_unknown'], ['events:O', 'parent_unknown']], quarantined: 0 }
+
+  it('the split deletes S: once CloudKit takes deletions again, the iPad keeps the moved override and its member, and deletes neither', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone, held } = await orphaned(ck)
+    await split(phone)
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.clearInjections()
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(await ipad.changeLog()).toEqual([])
+    expect(held).toEqual(HELD)
+  })
+
+  it('the split keeps S (ended before the cut): the moved override and its member stay, and the Replace still deletes S', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone, held } = await orphaned(ck)
+    await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+    await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.clearInjections()
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(await ipad.changeLog()).toEqual([])
+    expect(held).toEqual(HELD)
+  })
+
+  it('the new master is refused here (a stricter build) when the moved override arrives: the override waits for it, and neither its deletion nor its member\'s is sent', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone, held } = await orphaned(ck)
+    ipad.engine.setExtraValidate((table, row) => (table === 'events' && row.id === 'N' ? 'stricter' : null))
+    await split(phone)
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.clearInjections()
+    ipad.tick(120_000)
+    expect((await ipad.sync()).kind).toBe('ok')
+    // O waits for N, its member for O; their deletions are dropped, settled together (step 6).
+    expect(await ipad.changeLog()).toEqual([])
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual(['event_members:emO', 'events:N', 'events:O'])
+    ipad.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(held).toEqual(HELD)
+  })
+
+  it('the member row is refused here (a stricter build), its deletion logged by the quarantine cascade (#291): once the split moves the override, the member keeps its record and applies after the update', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone, held } = await orphaned(ck, (table, row) => (table === 'event_members' && row.id === 'emO' ? 'stricter' : null))
+    await split(phone)
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.clearInjections()
+    ipad.tick(120_000)
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['N<-', 'O<N'])
+    expect(await ipad.changeLog()).toEqual([])
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual(['event_members:emO', 'events:N', 'events:O'])
+    ipad.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(held).toEqual({ quarantine: [['event_members:emO', 'invalid'], ['events:O', 'parent_unknown']], quarantined: 1 })
+  })
+
+  it("S's deletion already in the cloud when the override arrives, the override's deletion refused: the split that moves it before that deletion goes keeps it", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', end_time: '2026-12-02T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      },
+    })
+    await phone.insert('events', {
+      id: 'O',
+      household_id: 'h1',
+      title: 'Soccer at the far field',
+      start_time: '2026-12-09T18:00:00',
+      end_time: '2026-12-09T19:00:00',
+      recurrence_parent_id: 'S',
+      original_start: '2026-12-09T17:00:00',
+    })
+    await phone.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+    // While the phone's push is in flight, the iPad deletes S and sends that.
+    ck.onBefore(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      ck.onBefore(null)
+      await ipad.remove('events', 'S')
+      expect((await ipad.sync()).kind).toBe('ok')
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual(['event_members:emO', 'events:O'])
+    // The iPad receives O under a master it has a tombstone for; CloudKit refuses O's deletion for now.
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: /^(events|event_members):/, op: 'delete', user: 'owner', times: 1_000_000 })
+    expect((await ipad.sync()).kind).toBe('error')
+    expect(await events(ipad)).toEqual([])
+    const held = (await ipad.quarantine()).map((q) => q.record_name)
+    // The phone splits the series before it hears of the deletion.
+    await split(phone)
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.clearInjections()
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(await ipad.changeLog()).toEqual([])
+    expect(held).toEqual(['event_members:emO', 'events:O'])
+  })
 })
