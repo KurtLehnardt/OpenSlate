@@ -15,8 +15,10 @@ import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
 import { useHouseholdSyncStart } from '../hooks/useHouseholdSync'
+import { useHouseholdJoinPrompt } from '../hooks/useHouseholdSyncFlags'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
+import { HouseholdJoinHost } from '../components/sync/HouseholdJoinHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
 import { presentation } from '../lib/screensaver/presented'
 import { sleepControl } from '../lib/screensaver/sleep-control'
@@ -87,7 +89,8 @@ function RootLayoutInner() {
   const router = useRouter()
   const { isDark, colors } = useAppTheme()
   const { household, members, memberChosen, onboardingComplete, loading, error } = useHousehold()
-  const ready = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete }) === 'ready'
+  const shellRoute = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete })
+  const ready = shellRoute === 'ready'
 
   // The theme and the household have loaded (or failed, which shows the Retry screen): startup is done.
   useEffect(() => {
@@ -128,8 +131,12 @@ function RootLayoutInner() {
   useWeatherAutoRefresh(ready)
 
   // Household sync (issue #244): only in a build made with OPENSLATE_ICLOUD_SYNC=1, and it calls
-  // iCloud only once a person turned it on. In any other build this does nothing at all.
-  useHouseholdSyncStart(ready)
+  // iCloud only once a person turned it on. In any other build this does nothing at all. It
+  // starts on the welcome screen too, so a tapped household invitation reaches a fresh
+  // install (docs/specs/household-sync.md 7.4; HouseholdJoinHost below).
+  useHouseholdSyncStart(ready || shellRoute === 'onboarding')
+  // The join sheet is up (an invitation to answer, or "Who are you?"): the profile picker waits.
+  const joinPrompt = useHouseholdJoinPrompt()
 
   const readyRef = useRef(ready)
   useEffect(() => {
@@ -253,7 +260,9 @@ function RootLayoutInner() {
         </Stack>
         {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <MemberPickerSheet visible={needsMember && !pickerDismissed} onClose={() => setPickerDismissed(true)} />
+        <MemberPickerSheet visible={needsMember && !pickerDismissed && !joinPrompt.open} onClose={() => setPickerDismissed(true)} />
+        {/* A household invitation (tapped or pasted): the join question, then "Who are you?" (household sync, phase 4). */}
+        <HouseholdJoinHost />
         {/* The one PIN modal requestPin() opens (admin areas and actions, lib/pin-guard.ts). */}
         <PinPromptHost />
       </ScreensaverProvider>

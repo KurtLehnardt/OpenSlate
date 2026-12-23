@@ -86,6 +86,12 @@ export interface SyncStatus {
   compactedAt?: string | null
   /** Set when the engine turned sync off by itself (the zone is gone, another device took over the upload). */
   notice?: OffNotice | null
+  /**
+   * The owner's device found the household's share public (another build or device made
+   * it so) and set it back to none, at this time (ISO); the screen warns until dismissed
+   * (7.3 step 1, phase 4).
+   */
+  shareReset?: string | null
 }
 
 export const EMPTY_STATUS: SyncStatus = { lastSuccessAt: null, lastError: null, paused: null, quarantined: 0, heldBack: 0 }

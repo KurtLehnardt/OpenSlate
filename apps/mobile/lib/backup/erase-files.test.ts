@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const calls = vi.hoisted(() => ({ cache: vi.fn(), images: vi.fn(), recipes: vi.fn(), photos: vi.fn() }))
-vi.mock('./cache-files', () => ({ sweepBackupCacheFiles: calls.cache }))
+const calls = vi.hoisted(() => ({ cache: vi.fn(), qr: vi.fn(), images: vi.fn(), recipes: vi.fn(), photos: vi.fn() }))
+vi.mock('./cache-files', () => ({ sweepBackupCacheFiles: calls.cache, deleteInviteQrCodes: calls.qr }))
 vi.mock('../reward-image-files', () => ({ deleteRewardImagesFolder: calls.images }))
 vi.mock('../recipe-image-files', () => ({ deleteRecipeImagesFolder: calls.recipes }))
 vi.mock('../media-files', () => ({ deleteMediaFolder: calls.photos }))
@@ -10,6 +10,7 @@ const { eraseLocalFiles } = await import('./erase-files')
 
 beforeEach(() => {
   calls.cache.mockReset()
+  calls.qr.mockReset()
   calls.images.mockReset()
   calls.recipes.mockReset()
   calls.photos.mockReset()
@@ -20,6 +21,8 @@ describe('eraseLocalFiles', () => {
     eraseLocalFiles()
     expect(calls.recipes).toHaveBeenCalledOnce()
     expect(calls.cache).toHaveBeenCalledOnce()
+    // The household sharing invitation QR code (phase 4) goes too.
+    expect(calls.qr).toHaveBeenCalledOnce()
     expect(calls.images).toHaveBeenCalledOnce()
     expect(calls.photos).toHaveBeenCalledOnce()
   })
