@@ -39,7 +39,9 @@ import {
   type RecipePhotoState,
 } from '../../lib/recipe-form';
 import { buildRecipeImageValue, recipeImageFileName } from '../../lib/recipe-image';
-import { deleteRecipeImageFile, storeRecipeImage, trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
+import { deleteRecipeImageFile, recipeImageUri, storeRecipeImage, trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
+import { isPictureElsewhere, pictureElsewhereQuestion } from '../../lib/picture-elsewhere';
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags';
 import { deleteFileQuietly } from '../../lib/backup/cache-files';
 import { generateId } from '../../lib/utils';
 import { usePresented } from '../../hooks/usePresented';
@@ -140,6 +142,24 @@ export default function RecipeFormScreen() {
   const removePhoto = () => {
     dropTempPhoto();
     setPhoto((p) => photoAfterRemove(p));
+  };
+
+  // Household sharing on: a stored photo whose file is on another device (its row synced, the file not yet)
+  // asks before it is replaced or removed, since that change reaches every device (lib/picture-elsewhere.ts).
+  const sharingOn = useHouseholdSyncFlags().enabled;
+  const shown = photoView(photo);
+  // sharingOn first: a build without household sharing makes no file check here.
+  const photoElsewhere = sharingOn && shown.kind === 'stored' && isPictureElsewhere(sharingOn, shown.name, recipeImageUri(shown.name) !== null);
+  const askIfElsewhere = (action: 'change' | 'remove', go: () => void) => {
+    if (!photoElsewhere) {
+      go();
+      return;
+    }
+    const q = pictureElsewhereQuestion(action);
+    Alert.alert(q.title, q.message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: q.confirm, style: 'destructive', onPress: go },
+    ]);
   };
 
   // Picks up a draft from the paste screen, the file picker or the manager's
@@ -346,7 +366,7 @@ export default function RecipeFormScreen() {
         <View style={styles.photoActions}>
           <TouchableOpacity
             style={[styles.photoButton, { borderColor: accent }]}
-            onPress={() => setPickRequested(true)}
+            onPress={() => askIfElsewhere('change', () => setPickRequested(true))}
             disabled={pickRequested || saving}
             accessibilityRole="button"
             accessibilityLabel={photoButtonLabel(photo)}
@@ -365,7 +385,7 @@ export default function RecipeFormScreen() {
           {canRemovePhoto(photo) ? (
             <TouchableOpacity
               style={styles.photoRemove}
-              onPress={removePhoto}
+              onPress={() => askIfElsewhere('remove', removePhoto)}
               disabled={saving}
               accessibilityRole="button"
               accessibilityLabel="Remove photo"

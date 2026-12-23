@@ -33,16 +33,20 @@ describe('R18 privacy documents cover the weather feature', () => {
     expect(policy).toMatch(/never in the background/)
   })
 
-  it('names both automatic refreshes (calendar subscriptions and weather) in the short version and the network list', () => {
-    expect(policy).toMatch(/with two exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
-    expect(policy).not.toMatch(/with one exception/)
-    expect(policy).toMatch(/except two that the app also repeats by itself while it is open: a calendar you subscribed to \(item 6\), and, if you turned Weather on, the forecast \(item 8\)/)
+  it('names every automatic refresh (calendar subscriptions, weather, household sharing) in the short version and the network list', () => {
+    expect(policy).toMatch(/with three exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
+    expect(policy).toMatch(/if you turn on Household sharing \(item 9\), the household is kept in step with your iCloud while the app is open/)
+    expect(policy).not.toMatch(/with (?:one|two) exceptions?/)
+    expect(policy).toMatch(
+      /except three that the app also repeats by itself while it is open: a calendar you subscribed to \(item 6\), if you turned Weather on, the forecast \(item 8\), and, if you turned Household sharing on, the household \(item 9\)/
+    )
   })
 
-  it('numbers the network list 1 to 8 once each, and the checklist points at the right items', () => {
+  it('numbers the network list 1 to 9 once each, and the checklist points at the right items', () => {
     const list = policy.slice(policy.indexOf('### What the app sends over the network'), policy.indexOf('That is the complete list.'))
     const nums = [...list.matchAll(/^(\d+)\. \*\*/gm)].map((m) => Number(m[1]))
-    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(list).toMatch(/^9\. \*\*Household sharing/m)
     expect(list).toMatch(/^6\. \*\*Subscribe to a calendar/m)
     expect(list).toMatch(/^7\. \*\*Kroger/m)
     expect(list).toMatch(/^8\. \*\*Weather/m)

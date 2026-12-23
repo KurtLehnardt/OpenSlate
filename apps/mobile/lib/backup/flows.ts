@@ -23,6 +23,7 @@ import { loadTimeFormat } from '../time-format-store'
 import {
   BackupError,
   MAX_BACKUP_CHARS,
+  RESTORE_WHILE_SYNC_MESSAGE,
   assertRestorable,
   backupFileName,
   eraseAll,
@@ -37,7 +38,7 @@ import {
   type EraseResult,
   type ImportResult,
 } from '../db/backup'
-import { KV_KEYS, kvSet } from '../db/kv'
+import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import { recipeImageFileNameOf } from '../recipe-image'
 import { rewardImageFileNameOf } from '../reward-image'
 import {
@@ -224,6 +225,13 @@ export interface RestoreDeps extends GateDeps, FlowUi {
   afterRestore?(d: Driver): Promise<unknown>
   onError?(err: unknown): void
   /**
+   * Whether this build has household sync (components/sync/syncStore.ts). Only then is
+   * sync.enabled read before the PIN, to refuse early with the reason; a build without
+   * it (the default, false) reads nothing new, and importBackup still refuses inside
+   * its transaction if sync.enabled is somehow set (docs/specs/household-sync.md 12.2).
+   */
+  isSyncAvailable?(): boolean
+  /**
    * File access for backups with photos (a tar archive, lib/backup/archive).
    * Without it only plain JSON backups are read.
    */
@@ -269,7 +277,34 @@ export function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<ImportResult
   return withJob(deps, 'restore', null, () => restoreUnlocked(deps, gate))
 }
 
+/** The title of the refusal while household sharing is on (docs/specs/household-sync.md 12.2). */
+export const RESTORE_WHILE_SYNC_TITLE = 'Household sharing is on'
+
+/** Whether household sharing is on on this device: then a restore is refused (importBackup checks it again). */
+export async function isRestoreRefusedForSync(d: Driver): Promise<boolean> {
+  return (await kvGet(d, KV_KEYS.syncEnabled)) === '1'
+}
+
+/** A restore that failed: reported (unless it is a BackupError, the person's file) and shown. */
+async function cannotRestore(deps: RestoreDeps, err: unknown): Promise<null> {
+  if (!(err instanceof BackupError)) deps.onError?.(err)
+  await deps.alert('Cannot restore', errorMessage(err))
+  return null
+}
+
 async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportResult | null> {
+  // Household sharing on (only in a build that has it): refused before the PIN or the
+  // file picker, with the reason (12.2). importBackup refuses again inside its transaction.
+  if (deps.isSyncAvailable?.() === true) {
+    try {
+      if (await isRestoreRefusedForSync(await deps.getDb())) {
+        await deps.alert(RESTORE_WHILE_SYNC_TITLE, RESTORE_WHILE_SYNC_MESSAGE)
+        return null
+      }
+    } catch (err) {
+      return cannotRestore(deps, err)
+    }
+  }
   if (!(await passGate(deps, gate, 'Restore from backup'))) return null
   try {
     const picked = await deps.pickFile()
@@ -320,9 +355,7 @@ async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportRes
     await finishRestore(deps, d, result, false)
     return result
   } catch (err) {
-    if (!(err instanceof BackupError)) deps.onError?.(err)
-    await deps.alert('Cannot restore', errorMessage(err))
-    return null
+    return cannotRestore(deps, err)
   }
 }
 

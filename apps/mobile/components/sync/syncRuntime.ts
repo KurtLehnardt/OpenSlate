@@ -1,0 +1,134 @@
+/**
+ * The real platform pieces for household sync (docs/specs/household-sync.md 4,
+ * 8.8; issue #279): the CloudKit transport, the database, the app state, the db
+ * bus, the Keychain marker, the app's locks and the screensaver. The rules live in
+ * lib/sync/ (the runtime in lib/sync/runtime.ts, the engine, the scheduler and the
+ * screen's wording in lib/sync/sharing-copy.ts).
+ *
+ * This is the only app file that builds the engine with the CloudKit transport,
+ * and the only one outside lib/sync that imports lib/sync (lib/no-cloud-code.test.ts,
+ * rule 5). Screens and hooks reach sync through it, or read the plain flags in
+ * ./syncStore.ts.
+ *
+ * In a build made without OPENSLATE_ICLOUD_SYNC=1 (and in Expo Go, on Android and
+ * on the web) createCloudKitTransport answers null, and startHouseholdSync does
+ * nothing else: no database read or write, no Keychain access, no listener, no
+ * timer and no CloudKit call. The app then behaves exactly as without sync, and
+ * Settings shows no Household sharing row (./syncStore.ts stays all false).
+ */
+import { AppState, Platform } from 'react-native'
+import * as SecureStore from 'expo-secure-store'
+import { getAppVersionInfo } from '../../lib/app-info'
+import { getDb } from '../../lib/db/client'
+import { emit, emitAll, subscribe } from '../../lib/db/bus'
+import { logError } from '../../lib/logger'
+import { presentation } from '../../lib/screensaver/presented'
+import { createCloudKitTransport, runCloudKitCheck } from '../../lib/sync/cloudkit-transport'
+import { createSyncRuntime, type DeviceMarker, type SyncRuntime } from '../../lib/sync/runtime'
+import { appLocksHeld } from '../../lib/sync/scheduler'
+import { householdSyncFlags } from './syncStore'
+
+export type { SyncRuntime, SyncView, MarkerFailed } from '../../lib/sync/runtime'
+export type { JoinResult, TurnOnResult, CycleResult } from '../../lib/sync/engine'
+export type { CloudKitCheckReport, ZoneRef } from '../../lib/sync/types'
+import * as sharingCopy from '../../lib/sync/sharing-copy'
+
+/** The words of Settings, Household sharing (lib/sync/sharing-copy.ts). */
+export { sharingCopy }
+
+/**
+ * The Keychain item that names the database this device made (lib/sync/runtime.ts,
+ * the copied-device check). Not a secret: it holds the random device identifier.
+ * Saved "after first unlock, this device only", so an iOS restore or migration to
+ * another device never carries it. Not one of SECURE_KEYS: erase and restore keep
+ * it, because they keep device_id too.
+ */
+export const SYNC_DEVICE_MARKER_KEY = 'openslate.sync_device_marker'
+
+const markerOptions = (): SecureStore.SecureStoreOptions => ({ keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY })
+
+const keychainMarker: DeviceMarker = {
+  read: () => SecureStore.getItemAsync(SYNC_DEVICE_MARKER_KEY, markerOptions()),
+  write: (deviceId) => SecureStore.setItemAsync(SYNC_DEVICE_MARKER_KEY, deviceId, markerOptions()),
+}
+
+/** The build identity held-back records key on: version and build number. */
+function appBuild(): string {
+  const { version, build } = getAppVersionInfo()
+  return build ? `${version} (${build})` : version
+}
+
+const isDevBuild = (): boolean => typeof __DEV__ !== 'undefined' && __DEV__ === true
+
+let runtime: SyncRuntime | null = null
+let starting: Promise<SyncRuntime | null> | null = null
+
+/** The running runtime, or null: this build has no sync, or the app has not started it yet. */
+export function householdSyncRuntime(): SyncRuntime | null {
+  return runtime
+}
+
+/**
+ * Start household sync once, at app start (app/_layout.tsx). Resolves null, having
+ * done nothing at all, in a build that cannot sync.
+ */
+export function startHouseholdSync(): Promise<SyncRuntime | null> {
+  if (starting) return starting
+  starting = (async () => {
+    const privateTransport = createCloudKitTransport('private')
+    if (!privateTransport) return null
+    const db = await getDb()
+    const rt = createSyncRuntime({
+      db,
+      transport: (scope) => {
+        const t = scope === 'private' ? privateTransport : createCloudKitTransport(scope)
+        if (!t) throw new Error(`household sync has no transport for the ${scope} database`)
+        return t
+      },
+      marker: keychainMarker,
+      build: appBuild(),
+      osVersion: String(Platform.Version),
+      appState: {
+        isActive: () => AppState.currentState === 'active',
+        subscribe: (fn) => {
+          // 'inactive' (the app switcher, a system sheet) is neither: the timer keeps going.
+          const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') fn(true)
+            else if (state === 'background') fn(false)
+          })
+          return () => sub.remove()
+        },
+      },
+      bus: { subscribe },
+      emit,
+      emitAll,
+      isBlocked: appLocksHeld,
+      isDimmed: () => presentation.isOverlayActive(),
+      onError: (err) => logError('sync', err),
+      cloudKitCheck: isDevBuild() ? () => runCloudKitCheck() : undefined,
+    })
+    const refresh = () =>
+      rt
+        .view()
+        .then((v) => householdSyncFlags.set({ available: true, enabled: v.enabled }))
+        .catch((err: unknown) => logError('sync', err, { op: 'view' }))
+    rt.subscribe(() => void refresh())
+    runtime = rt
+    householdSyncFlags.set({ available: true, enabled: false })
+    await rt.start()
+    await refresh()
+    return rt
+  })().catch((err: unknown) => {
+    logError('sync', err, { op: 'start' })
+    return null
+  })
+  return starting
+}
+
+/** Forget the runtime (tests). */
+export function resetHouseholdSyncForTests(): void {
+  runtime?.stop()
+  runtime = null
+  starting = null
+  householdSyncFlags.reset()
+}

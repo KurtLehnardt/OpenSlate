@@ -34,6 +34,8 @@ import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
 import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
 import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
+import { RESTORE_WHILE_SYNC_MESSAGE } from '../../lib/db/backup'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 
 // 'join' (household sync) holds the same lock: every button is disabled, with no spinner of its own.
 type Busy = null | 'backup' | 'restore' | 'erase' | 'join'
@@ -77,6 +79,8 @@ export default function DataSettingsScreen() {
   const [estimate, setEstimate] = useState<PhotoEstimate | null>(null)
 
   const appVersion = Constants.expoConfig?.version ?? 'unknown'
+  // Household sharing on (only in a build that has it): restore is refused, and the Restore card says why (sync spec 12.2).
+  const sharingOn = useHouseholdSyncFlags().enabled
 
   const loadLastBackup = useCallback(async () => {
     try {
@@ -282,6 +286,12 @@ export default function DataSettingsScreen() {
           Replaces all data on this device with a backup file. You will see what the backup contains before anything is
           changed.
         </Text>
+        {sharingOn && (
+          <View style={[styles.nudge, { backgroundColor: colors.warningLight }]} accessibilityRole="alert">
+            <Ionicons name="cloud-outline" size={18} color={colors.warning} />
+            <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>{RESTORE_WHILE_SYNC_MESSAGE}</Text>
+          </View>
+        )}
         <TouchableOpacity
           style={[styles.button, styles.outline, { borderColor: accent }, (disabled || adminLocked) && styles.disabled]}
           onPress={handleRestore}

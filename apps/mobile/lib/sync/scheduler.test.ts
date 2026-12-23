@@ -152,6 +152,74 @@ describe('when sync runs', () => {
   })
 })
 
+describe('waiting after an error (8.8, #330 N1)', () => {
+  it('a local write or the foreground never shortens the backoff; CloudKit\'s retryAfterSeconds holds for every run, Sync now included', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await makePair(ck)
+    const t = timers()
+    const now = () => phone.clock
+    const s = createSyncScheduler({ db: phone.db, run: () => phone.engine.run(), isBlocked: () => false, setTimer: t.setTimer, clearTimer: t.clearTimer, now })
+    s.foreground()
+    await s.runNow()
+    // No network: the backoff (5 s after the first failure) is not cut short by a local write.
+    ck.network = false
+    await s.runNow()
+    expect(t.queue.map((q) => q.ms)).toEqual([5_000])
+    const before = ck.calls.length
+    s.localWrite()
+    expect(t.queue.map((q) => q.ms)).toEqual([5_000])
+    s.background()
+    s.foreground()
+    await Promise.resolve()
+    expect(t.queue.map((q) => q.ms)).toEqual([5_000])
+    expect(ck.calls.length).toBe(before)
+    ck.network = true
+    ck.inject({ method: 'fetchDatabaseChanges', code: 'requestRateLimited', retryAfterSeconds: 120 })
+    expect(await s.runNow()).toEqual({ kind: 'error', code: 'requestRateLimited', retryAfterSeconds: 120 })
+    expect(t.queue.map((q) => q.ms)).toEqual([120_000])
+    s.localWrite()
+    expect(t.queue.map((q) => q.ms)).toEqual([120_000])
+    s.background()
+    s.foreground()
+    expect(t.queue.map((q) => q.ms)).toEqual([120_000])
+    // Sync now inside the window makes no call: sync.status.retryAt is honoured, and the timer is set for its end.
+    const from = ck.calls.length
+    phone.clock += 30_000
+    expect(await s.runNow()).toBeNull()
+    expect(ck.calls.length).toBe(from)
+    expect(t.queue.map((q) => q.ms)).toEqual([90_000])
+    // Once it has passed, it runs.
+    phone.clock += 91_000
+    expect((await s.runNow())?.kind).toBe('ok')
+    expect(ck.calls.length).toBeGreaterThan(from)
+    s.stop()
+  })
+
+  it('a local write made while a run goes on is pushed about 3 s after it, not at the next interval', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await makePair(ck)
+    const t = timers()
+    let s: ReturnType<typeof createSyncScheduler> | null = null
+    const s2 = createSyncScheduler({
+      db: phone.db,
+      run: async () => {
+        const r = await phone.engine.run()
+        s?.localWrite()
+        return r
+      },
+      isBlocked: () => false,
+      setTimer: t.setTimer,
+      clearTimer: t.clearTimer,
+      now: () => phone.clock,
+    })
+    s = s2
+    s2.foreground()
+    await s2.runNow()
+    expect(t.queue.map((q) => q.ms)).toEqual([LOCAL_WRITE_DELAY_MS])
+    s2.stop()
+  })
+})
+
 describe('the app locks', () => {
   it('appLocksHeld is true while a backup job (join included) or a photo import holds its lock', async () => {
     const { appLocksHeld } = await import('./scheduler')

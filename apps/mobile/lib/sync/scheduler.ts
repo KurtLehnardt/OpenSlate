@@ -9,14 +9,16 @@
  * a cycle (the engine's run()). A run never starts while a backup, restore,
  * erase, join or photo import holds its lock.
  *
- * Phase 1: nothing in the app creates a scheduler yet. Phase 3 binds it to the
- * app state, the db bus and the screensaver in components/sync/syncRuntime.ts.
+ * lib/sync/runtime.ts creates it and binds it to the app state, the db bus and
+ * the screensaver; components/sync/syncRuntime.ts gives it the platform's pieces.
+ * Every error result backs off the same way, so `responseLost` (an answer that
+ * never came) is retried exactly as `networkUnavailable` (no network), 8.8.
  */
 import { currentBackupJob } from '../backup/busy'
 import type { Driver } from '../db/driver'
 import { isImportLockHeld } from '../photo-import-lock'
 import type { CycleResult } from './engine'
-import { isSyncEnabled } from './state'
+import { isSyncEnabled, readStatus } from './state'
 
 /** The app's locks a run waits for: a backup, restore, erase or join (lib/backup/busy.ts), or a photo import. */
 export const appLocksHeld = (): boolean => currentBackupJob() !== null || isImportLockHeld()
@@ -38,6 +40,8 @@ export interface SchedulerDeps {
   isBlocked: () => boolean
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
+  /** The clock (epoch ms) the backoff and sync.status.retryAt are read against; the engine's clock. */
+  now?: () => number
   /** Reports an unexpected failure of a run (a bug); the scheduler keeps going. */
   onError?: (err: unknown) => void
 }
@@ -69,6 +73,15 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
   let running: Promise<CycleResult | null> | null = null
   let again = false
   let failures = 0
+  const nowMs = deps.now ?? (() => Date.now())
+  // After an error, no automatic run (the foreground, a local write) before the backoff
+  // ends; Sync now still runs. CloudKit's retryAfterSeconds is kept by the engine in
+  // sync.status.retryAt, which every run honours, whatever started it (8.8).
+  let holdUntil = 0
+  // A run was skipped for sync.status.retryAt: the next timer is set for then.
+  let deferredUntil = 0
+  // A local write came in while a run was going on: the next timer is the short one.
+  let localDuringRun = false
 
   const schedule = (ms: number) => {
     if (stopped) return
@@ -80,6 +93,9 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
   }
 
   const interval = () => (dimmed ? DIMMED_INTERVAL_MS : FOREGROUND_INTERVAL_MS)
+
+  /** A timer for an automatic run: never before the backoff ends. */
+  const scheduleAuto = (ms: number) => schedule(Math.max(ms, holdUntil - nowMs()))
 
   const nextDelay = (result: CycleResult | null): number => {
     if (result && result.kind === 'error') {
@@ -95,6 +111,12 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
     // G1: sync off means no call. Read on every run, never cached.
     if (!(await isSyncEnabled(deps.db))) return null
     if (deps.isBlocked()) return null
+    // CloudKit asked to wait (requestRateLimited, zoneBusy, serviceUnavailable): no call before then.
+    const retryAt = Date.parse((await readStatus(deps.db)).retryAt ?? '')
+    if (retryAt > nowMs()) {
+      deferredUntil = retryAt
+      return null
+    }
     return deps.run()
   }
 
@@ -106,6 +128,8 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
     }
     running = (async () => {
       let result: CycleResult | null = null
+      deferredUntil = 0
+      localDuringRun = false
       try {
         do {
           again = false
@@ -117,8 +141,14 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       } finally {
         running = null
       }
-      if (foreground && !stopped && result !== null && result.kind !== 'off' && result.kind !== 'turned_off') schedule(nextDelay(result))
-      else if (foreground && !stopped && result === null) schedule(interval())
+      if (foreground && !stopped && result !== null && result.kind !== 'off' && result.kind !== 'turned_off') {
+        const delay = nextDelay(result)
+        holdUntil = result.kind === 'error' ? nowMs() + delay : 0
+        // A local write made during the run is pushed soon, unless the run failed and backs off.
+        schedule(localDuringRun && result.kind !== 'error' ? Math.min(delay, LOCAL_WRITE_DELAY_MS) : delay)
+      } else if (foreground && !stopped && result === null) {
+        schedule(deferredUntil > 0 ? Math.max(0, deferredUntil - nowMs()) : interval())
+      }
       return result
     })()
     return running
@@ -131,7 +161,9 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
     },
     foreground() {
       foreground = true
-      void runNow()
+      // Backing off after an error: the timer already waits for its end.
+      if (holdUntil > nowMs()) scheduleAuto(0)
+      else void runNow()
     },
     background() {
       foreground = false
@@ -139,7 +171,8 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       timer = null
     },
     localWrite() {
-      if (foreground) schedule(LOCAL_WRITE_DELAY_MS)
+      if (running) localDuringRun = true
+      if (foreground) scheduleAuto(LOCAL_WRITE_DELAY_MS)
     },
     setDimmed(next: boolean) {
       dimmed = next

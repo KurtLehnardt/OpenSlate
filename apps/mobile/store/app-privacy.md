@@ -42,7 +42,8 @@ used for tracking, purposes), so there is nothing else to fill in.
 
 | What leaves the device | Where it goes | Why it is not "collected" |
 |---|---|---|
-| Household data (events, tasks, lists, recipes, names, photos) | Nowhere. Local SQLite database and app storage only. | Never transmitted. Backups are files the user shares by hand through the share sheet. |
+| Household data (events, tasks, lists, recipes, names, photos) | Nowhere, in builds without household sync (every build published so far). Local SQLite database and app storage only. | Never transmitted. Backups are files the user shares by hand through the share sheet. |
+| Household rows (not photos), with Household sharing on (only in builds made with `OPENSLATE_ICLOUD_SYNC=1`) | The user's own iCloud private database (CloudKit), on the Apple Account the device is signed in to | The developer cannot read records in a user's private database; the CloudKit Console shows only usage metadata. CloudKit is Apple's framework, not a third-party SDK. See `data-safety.md`, item 11. |
 | Recipe web page address (Import from a web page) | The website the user typed, directly from the device | User-initiated request to a site the user chose. The developer and no partner can access it. |
 | Calendar subscription address (ICS) | The calendar server the user pasted, directly from the device | Same as above. Refreshed while the app is open, never in the background. |
 | Recipe source link, privacy policy, Kroger cart page | Opened in the system browser, outside the app | Ordinary link out. The developer receives nothing. |
@@ -101,11 +102,12 @@ code cannot prove.
 
 ## When this file must change
 
-- Household sync ships (it is off today). Sync goes through the user's own
-  iCloud account (CloudKit private and shared databases), which the developer
-  cannot read, so it is expected to stay "Data Not Collected", but confirm it
-  against the sync spec and update this file and `PRIVACY.md` in the same pull
-  request.
+- Household sync reaches a release build (today it is only in builds made with
+  `OPENSLATE_ICLOUD_SYNC=1`, and only between devices on one Apple Account; see
+  `data-safety.md`, item 11). Sync goes through the user's own iCloud account
+  (CloudKit private and shared databases), which the developer cannot read, so
+  it is expected to stay "Data Not Collected"; re-check it when invitations to
+  another Apple Account (#280) or photos (#281) ship.
 - An on-device error log with a Send report option (#268) ships. It stays "Data
   Not Collected" only if nothing is sent without the user's tap each time.
 - Any new network request, SDK, permission or Keychain item.
