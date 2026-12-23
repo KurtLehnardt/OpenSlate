@@ -103,11 +103,12 @@ code cannot prove.
 ## When this file must change
 
 - Household sync reaches a release build (today it is only in builds made with
-  `OPENSLATE_ICLOUD_SYNC=1`, and only between devices on one Apple Account; see
-  `data-safety.md`, item 11). Sync goes through the user's own iCloud account
-  (CloudKit private and shared databases), which the developer cannot read, so
-  it is expected to stay "Data Not Collected"; re-check it when invitations to
-  another Apple Account (#280) or photos (#281) ship.
+  `OPENSLATE_ICLOUD_SYNC=1`, between devices on one Apple Account and the people
+  the owner invites; see `data-safety.md`, item 11). Sync goes through the
+  user's own iCloud account (CloudKit private and shared databases, private
+  shares only), which the developer cannot read, so it is expected to stay
+  "Data Not Collected"; invitations (#280) did not change that. Re-check it when
+  photos (#281) ship.
 - An on-device error log with a Send report option (#268) ships. It stays "Data
   Not Collected" only if nothing is sent without the user's tap each time.
 - Any new network request, SDK, permission or Keychain item.

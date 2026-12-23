@@ -258,3 +258,96 @@ export interface CloudKitCheckReport {
   /** What happened, step by step, to record in the pull request. */
   steps: string[]
 }
+
+/**
+ * Inviting and joining across Apple IDs (docs/specs/household-sync.md 4.2, 7.3, 7.4,
+ * 7.6 and 11.1; phase 4, #280). The engine never uses these: the runtime
+ * (./runtime.ts) calls them for Settings, Household sharing and the join question.
+ * CloudKit does the work through the native module (./cloudkit-transport.ts); the
+ * tests use FakeCloudKit's sharing (./testing/fake-cloudkit.ts).
+ */
+
+/** A household invitation the module holds until the person confirms (7.4 step 2). */
+export interface Invitation {
+  /** Names the CKShare.Metadata the module holds; acceptInvitation takes it. */
+  id: string
+  /** The share's title, which whoever sent the invitation chose (the household name). */
+  title: string
+  /** The share owner's name as iCloud reports it (empty when iCloud gives none). */
+  ownerName: string
+  /** The share link. */
+  url: string
+  /** The shared zone: its name and its owner's user record name. */
+  zone: ZoneRef
+  /** The person who opened it owns the share: their own household, not one to join. */
+  isOwner: boolean
+}
+
+export type ParticipantStatus = 'invited' | 'joined' | 'removed' | 'unknown'
+
+/** One person in the household's share (7.6). */
+export interface Participant {
+  /** Opaque: removeParticipant takes it. */
+  id: string
+  /** As iCloud reports it (may be empty for someone who has not joined yet). */
+  name: string
+  /** The owner of the share (the household's iCloud account). */
+  owner: boolean
+  status: ParticipantStatus
+  /** The Apple Account this device is signed in to. */
+  me: boolean
+}
+
+/** Where the Invite button is on screen, in window coordinates: the sharing sheet's popover points at it on iPad. */
+export interface ShareAnchor {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type PublicPermission = 'none' | 'readOnly' | 'readWrite'
+
+/** What the owner's device and an invited device ask of CloudKit to share the household. */
+export interface SharingApi {
+  /** The zone-wide share of the owner's zone, created when there is none, never public (7.3 step 1). */
+  ensureShare(zone: ZoneRef, title: string): Promise<{ url: string; publicPermission: PublicPermission }>
+  /** Sets the share's public permission back to none when it is anything else (7.3 step 1). */
+  resetPublicPermission(zone: ZoneRef): Promise<'none' | 'reset' | 'no_share'>
+  /** Apple's sharing sheet with private, read-write participation only; resolves when it closes. */
+  presentShareSheet(zone: ZoneRef, anchor: ShareAnchor | null): Promise<{ changed: boolean }>
+  /** The people in the share, the owner included (7.6). */
+  participants(zone: ZoneRef): Promise<Participant[]>
+  removeParticipant(zone: ZoneRef, participantId: string): Promise<void>
+  /** Deletes the share; the zone and its records stay (11.1). */
+  stopSharing(zone: ZoneRef): Promise<void>
+  /** The invitation the AppDelegate hook stored, taken out of the slot (section 5). */
+  takePendingInvitation(): Promise<Invitation | null>
+  /** The paste-link fallback (section 5): the invitation a share link names, held like a tapped one. */
+  fetchInvitation(url: string): Promise<Invitation>
+  /** Accepts a held invitation, only after the person confirmed (7.4 step 3). */
+  acceptInvitation(id: string): Promise<ZoneRef>
+  /** A participant leaves the household's share (11.1). */
+  leaveShare(zone: ZoneRef): Promise<void>
+  /** A QR code of `text` as a PNG file (file:// URI), made on the device (7.3 step 3). */
+  qrCode(text: string, size: number): Promise<string>
+  /** Wakes the caller when a link is tapped while the app runs; the slot stays the source of truth. */
+  onInvitation(fn: () => void): () => void
+}
+
+/**
+ * A failed sharing call, with CloudKit's own code name (unknownItem,
+ * permissionFailure, networkUnavailable, ...) or one of the app's:
+ * `invalidLink` (not an iCloud share link), `notHousehold` (a share of another app
+ * or container), `notConfigured` (a build without household sync).
+ */
+export class SharingError extends Error {
+  readonly code: string
+  readonly retryAfterSeconds: number | undefined
+  constructor(code: string, message?: string, retryAfterSeconds?: number) {
+    super(message ?? code)
+    this.name = 'SharingError'
+    this.code = code
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}

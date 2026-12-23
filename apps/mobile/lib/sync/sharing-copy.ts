@@ -10,9 +10,9 @@
  */
 import { SYNC_TABLES } from './codec'
 import type { JoinResult, TurnOnResult } from './engine'
-import type { AppBusy, MarkerFailed, SyncView } from './runtime'
+import type { AppBusy, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
 import type { OffNotice, PauseReason, SyncStatus, UploadMarker } from './state'
-import { CONNECTION_CODES, RETRYABLE_CODES } from './types'
+import { CONNECTION_CODES, RETRYABLE_CODES, type Invitation, type Participant } from './types'
 
 export interface Message {
   title: string
@@ -28,7 +28,7 @@ export const SHARED_DATA =
 /** The explanation at the top of the screen (7.2 step 1, 15). */
 export const SHARING_EXPLANATION = [
   `Household sharing keeps ${SHARED_DATA} the same on your devices.`,
-  "It stores the household in your own iCloud account. For now it is shared only with devices signed in to the same Apple Account. Apple stores it. OpenSlate has no server and cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
+  "It stores the household in your own iCloud account and shares it only with your devices on the same Apple Account and the people you invite. Everyone you invite can see and change the whole household. Apple stores it. OpenSlate has no server and cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
   'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too.',
   "Photo albums and photos are not shared yet: each stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
 ]
@@ -40,7 +40,7 @@ export const WAITING_FOR_CONNECTION = 'Waiting for a connection. Changes stay on
 export function noticeText(notice: OffNotice): string {
   switch (notice) {
     case 'zone_gone':
-      return 'The household is no longer in iCloud, or no longer shared with this device. Sync is off on this device, and everything on it stays.'
+      return 'The household is no longer in iCloud, or no longer shared with this device (the owner removed it or stopped sharing). Sync is off on this device, and everything on it stays as its own household.'
     case 'upload_taken_over':
       return 'Another device replaced the household in iCloud. Sync is off on this device, and everything on it stays.'
     case 'device_copied':
@@ -188,6 +188,8 @@ export interface JoinImpact {
   /** This device's photo albums, and its photos and videos. */
   albums: number
   photos: number
+  /** This device has a household of its own (absent: assume it has). A fresh install has none: nothing is replaced. */
+  hasHousehold?: boolean
 }
 
 /** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
@@ -250,4 +252,134 @@ export function turnOffQuestion(info: { pending: number; uploading: boolean; sta
   const waiting = info.status.heldBack + (info.status.savesWaiting ?? 0) + (info.status.deletionsWaiting ?? 0)
   if (waiting > 0) parts.push(`That includes ${plural(waiting, 'change that iCloud refuses or that waits', 'changes that iCloud refuses or that wait')} for one.`)
   return { title: 'Turn off sharing on this device?', message: parts.join(' ') }
+}
+
+// --- Sharing across Apple IDs (phase 4, #280; 7.3, 7.4, 7.6, 11.1) -------------------------
+
+/** What the owner reads above the people and the invite buttons (7.1, 7.3). */
+export const PEOPLE_EXPLANATION =
+  "Invite the other parent by the email address or phone number of their Apple Account. Apple's sharing sheet sends the invitation from your own Messages or Mail; OpenSlate sends nothing. They need OpenSlate on their device, signed in to that Apple Account, and tap the link. Only the people you add can open the household: a forwarded link or a photographed QR code lets nobody else in."
+
+/** Next to the QR code (7.3 step 3). */
+export const QR_CODE_HINT =
+  'Scan this with the Camera app on the invited device. It holds the same link as the invitation: only people you added in the sharing sheet can open it.'
+
+/** A share that was public was set back to private (7.3 step 1). */
+export const PUBLIC_RESET_WARNING: Message = {
+  title: 'Household made private again',
+  message:
+    'The household was set so that anyone with the link could open it. OpenSlate set it back: only the people you invite can open the household. Check the people listed here.',
+}
+
+/** A person's line in the people list (7.6). */
+export function participantLine(p: Participant): { name: string; status: string } {
+  const name = p.name.trim() || (p.owner ? 'The owner' : 'Someone you invited')
+  if (p.owner) return { name, status: p.me ? 'Owner (this Apple Account)' : 'Owner' }
+  const status = p.status === 'joined' ? 'Joined' : p.status === 'invited' ? 'Invited, not joined yet' : p.status === 'removed' ? 'Removed' : 'Unknown'
+  return { name, status }
+}
+
+/** The question before Remove (11.1). */
+export function removeQuestion(name: string): Message {
+  const who = name.trim() || 'this person'
+  return {
+    title: `Remove ${who}?`,
+    message: `${who} can no longer see or change the household. Their device keeps the copy it has and stops syncing.`,
+  }
+}
+
+/** The question before Stop sharing with everyone (11.1). */
+export const STOP_SHARING_QUESTION: Message = {
+  title: 'Stop sharing with everyone?',
+  message:
+    "Everyone you invited loses access. Their devices keep the copy they have and stop syncing. This device, and your other devices on the same Apple Account, keep syncing. You can invite people again later.",
+}
+
+/** The question before Leave household on a participant's device (11.1). */
+export const LEAVE_QUESTION: Message = {
+  title: 'Leave the household?',
+  message:
+    "This device stops syncing and can no longer open the household in iCloud. Keep its data as this device's own household, or erase this device. The household stays in the owner's iCloud for everyone else.",
+}
+
+/** What an owner action means when it could not run on this device. */
+export function ownerMessage(r: NotOwner): Message {
+  return r.kind === 'not_ready'
+    ? { title: 'Not ready yet', message: 'The household is still uploading to iCloud. Invite people once the upload has finished.' }
+    : { title: 'Not available', message: 'Only the device that shares the household as its owner can do this.' }
+}
+
+/** The question before joining from an invitation (7.4 step 2). */
+export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { device?: string } = {}): Message & { backUp: string | null } {
+  const device = opts.device ?? 'this device'
+  const household = inv.title.trim() || 'a household'
+  const owner = inv.ownerName.trim() || 'an iCloud user'
+  const title = `Join ${household}?`
+  const shared = `Shared by ${owner}, as iCloud names the owner.`
+  if (impact.hasHousehold === false) {
+    return {
+      title,
+      message: `${shared} The household's calendar, chores, lists and meals come to ${device}. Photos are not shared yet. Everyone in the household can see and change it.`,
+      backUp: null,
+    }
+  }
+  const lost =
+    impact.pending > 0
+      ? ` ${plural(impact.pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost.`
+      : ''
+  const media = impact.albums + impact.photos > 0
+  const removed = media
+    ? ` This device's own household goes, with its ${plural(impact.albums, 'photo album', 'photo albums')} and ${plural(impact.photos, 'photo or video', 'photos and videos')} (photos are not shared yet). A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    : " This device's own household goes."
+  return {
+    title,
+    message: `${shared} The household's calendar, chores, lists and meals replace what is on ${device}.${removed} The PIN on ${device} stays.${lost}`,
+    backUp: media ? 'Back up first, with photos' : 'Back up first',
+  }
+}
+
+/** What joining from an invitation means when it did not simply finish. */
+export function invitationMessage(r: InvitationJoinResult): Message | null {
+  switch (r.kind) {
+    case 'own_household':
+      return {
+        title: 'This is your household',
+        message: 'This invitation is for the household this Apple Account owns. Turn on Household sharing on this device instead; it finds the household in your iCloud.',
+      }
+    case 'not_household':
+      return { title: 'Not a household invitation', message: 'This link is not an invitation to an OpenSlate household.' }
+    case 'already_joined':
+      return { title: 'Already in this household', message: 'This device already shares this household. It syncs now.' }
+    case 'app_busy':
+      return APP_BUSY
+    default:
+      return joinMessage(r)
+  }
+}
+
+/** Why a sharing call failed, in plain words (CloudKit's code, or the app's own). */
+export function sharingErrorText(code: string): string {
+  if (CONNECTION_CODES.has(code)) return 'There is no connection to iCloud. Connect to the internet and try again.'
+  switch (code) {
+    case 'invalidLink':
+      return 'That is not an iCloud invitation link. Copy the whole link from the invitation (it starts with https://www.icloud.com/share/) and paste it here.'
+    case 'notHousehold':
+      return 'This link is not an invitation to an OpenSlate household.'
+    case 'unknownItem':
+    case 'permissionFailure':
+      return "This invitation was withdrawn, or it is not for the Apple Account this device is signed in to. Ask the owner to add this device's Apple Account and send the invitation again."
+    case 'participantMayNeedVerification':
+      return 'iCloud needs to check this device. Open the invitation link from the message again.'
+    case 'notAuthenticated':
+    case 'accountChanged':
+      return 'This device is not signed in to iCloud. Sign in with your Apple Account in the Settings app, then try again.'
+    case 'quotaExceeded':
+      return "The owner's iCloud storage is full."
+    case 'tooManyParticipants':
+      return 'The household has as many people as iCloud allows.'
+    case 'notConfigured':
+      return 'This build of OpenSlate has no household sharing.'
+    default:
+      return RETRYABLE_CODES.has(code) ? 'iCloud is busy. Try again in a moment.' : `iCloud could not do this (${code}). Try again.`
+  }
 }

@@ -12,7 +12,7 @@ import { RECORD_TYPES, type MetaFields, type RowFields } from '../../lib/sync/ty
  * protocol's record types.
  */
 const MODULE_DIR = join(import.meta.dirname)
-const SWIFT_FILES = ['HouseholdSyncCloud.swift', 'HouseholdSyncCoding.swift', 'HouseholdSyncInvitations.swift', 'OpenSlateHouseholdSyncModule.swift']
+const SWIFT_FILES = ['HouseholdSyncCloud.swift', 'HouseholdSyncCoding.swift', 'HouseholdSyncInvitations.swift', 'HouseholdSyncSharing.swift', 'OpenSlateHouseholdSyncModule.swift']
 const REQUIRED = [
   'expo-module.config.json',
   'index.ts',
@@ -68,13 +68,28 @@ describe('openslate-household-sync native files', () => {
     expect(read('index.ts')).toContain("requireOptionalNativeModule<HouseholdSyncModule>('OpenSlateHouseholdSync')")
   })
 
-  it('every function the JS interface declares is defined in Swift, and no other', () => {
+  it('every function the JS interfaces declare is defined in Swift, and no other', () => {
     const swift = read('ios/OpenSlateHouseholdSyncModule.swift')
     const native = [...swift.matchAll(/(?:Async)?Function\("(\w+)"\)/g)].map((m) => m[1]).sort()
     const js = read('index.ts')
-    const block = js.slice(js.indexOf('export interface HouseholdSyncModule {'))
-    const declared = [...block.slice(0, block.indexOf('\n}\n')).matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1]).sort()
+    const declaredIn = (name: string) => {
+      const at = js.indexOf(`export interface ${name} {`)
+      expect(at, name).toBeGreaterThanOrEqual(0)
+      const block = js.slice(at)
+      return [...block.slice(0, block.indexOf('\n}\n')).matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1])
+    }
+    const declared = [...declaredIn('HouseholdSyncModule'), ...declaredIn('HouseholdSharingModule')].sort()
     expect(native).toEqual(declared)
+  })
+
+  it('the one event the wrapper names is the one the Swift module sends', () => {
+    const swift = read('ios/OpenSlateHouseholdSyncModule.swift')
+    expect(read('index.ts')).toContain("export const INVITATION_EVENT = 'onInvitation'")
+    expect([...swift.matchAll(/Events\(([^)]*)\)/g)].map((m) => m[1])).toEqual(['"onInvitation"'])
+    expect([...swift.matchAll(/sendEvent\("(\w+)"/g)].map((m) => m[1])).toEqual(['onInvitation'])
+    // The slot posts didHold, and the module observes it only while JavaScript listens.
+    expect(read('ios/HouseholdSyncInvitations.swift')).toContain('NotificationCenter.default.post(name: didHold, object: nil)')
+    expect(swift).toContain('forName: HouseholdSyncInvitations.didHold')
   })
 
   it('the podspec links only system frameworks and Expo, for iOS 15.1', () => {
@@ -82,7 +97,7 @@ describe('openslate-household-sync native files', () => {
     expect(podspec).toContain("s.name           = 'OpenSlateHouseholdSync'")
     expect(podspec).toContain(":ios => '15.1'")
     expect([...podspec.matchAll(/s\.dependency\s+'([^']+)'/g)].map((m) => m[1])).toEqual(['ExpoModulesCore'])
-    expect([...podspec.matchAll(/s\.frameworks?\s*=\s*(.+)/g)].map((m) => m[1].trim())).toEqual(["'CloudKit'"])
+    expect([...podspec.matchAll(/s\.frameworks?\s*=\s*(.+)/g)].map((m) => m[1].trim())).toEqual(["'CloudKit', 'CoreImage', 'UIKit'"])
     expect(podspec).not.toMatch(/vendored_|s\.libraries|\.xcframework/)
   })
 
@@ -106,6 +121,27 @@ describe('openslate-household-sync native files', () => {
     const calls = [...cloud.matchAll(/(?:\bdb|CloudDatabase)\.(allRecordZones|modifyRecordZones|databaseChanges|recordZoneChanges|modifyRecords|records|record)\(/g)]
     expect(calls.length).toBeGreaterThanOrEqual(9)
     for (const m of calls) expect(cloud.slice(Math.max(0, m.index - 90), m.index), m[0]).toMatch(/timed\(/)
+  })
+
+  it('every CloudKit call of the sharing code has a bounded timeout too', () => {
+    const sharing = read('ios/HouseholdSyncSharing.swift')
+    const calls = [...sharing.matchAll(/\bdb\.(modifyRecordZones|modifyRecords|record)\(/g)]
+    expect(calls.length).toBeGreaterThanOrEqual(4)
+    for (const m of calls) expect(sharing.slice(Math.max(0, m.index - 90), m.index), m[0]).toMatch(/timed\(/)
+    // The two operations that do not run on a database carry the same timeouts.
+    expect([...sharing.matchAll(/operation\.configuration = Self\.operationConfiguration\(\)/g)]).toHaveLength(2)
+    expect(sharing).toContain('configuration.timeoutIntervalForResource = resourceTimeout')
+    expect(sharing).not.toMatch(/\bcontainer\.(accept|shareMetadata|fetchShareMetadata)\(/)
+  })
+
+  it('the sharing sheet offers private, read-write participation only, and a new share is never public', () => {
+    const sharing = read('ios/HouseholdSyncSharing.swift')
+    expect([...sharing.matchAll(/availablePermissions = (.+)/g)].map((m) => m[1].trim())).toEqual(['[.allowPrivate, .allowReadWrite]'])
+    expect([...sharing.matchAll(/\.publicPermission = (.+)/g)].map((m) => m[1].trim())).toEqual(['.none', '.none', '.none'])
+    // Nothing is accepted before JavaScript asks (the person confirmed): one CKAcceptSharesOperation, in acceptInvitation.
+    expect([...sharing.matchAll(/CKAcceptSharesOperation\(/g)]).toHaveLength(1)
+    expect(sharing.indexOf('CKAcceptSharesOperation(')).toBeGreaterThan(sharing.indexOf('func acceptInvitation('))
+    expect(read('ios/HouseholdSyncInvitations.swift')).not.toMatch(/CKAcceptSharesOperation|\.accept\(/)
   })
 
   it('the module reads the container key the plugin writes', () => {

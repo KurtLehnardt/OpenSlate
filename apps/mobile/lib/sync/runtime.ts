@@ -31,6 +31,15 @@
  *   - `responseLost` is retried exactly as `networkUnavailable` (8.8, 8.9): the
  *     scheduler backs off on every error alike, and nothing here pauses or keeps
  *     an error state for either.
+ *   - Sharing across Apple IDs (phase 4, #280; 7.3, 7.4, 7.6, 11.1), through the
+ *     injected SharingApi: the owner invites (the zone-wide share, Apple's sharing
+ *     sheet, the QR code), sees who is in the household, removes a person or stops
+ *     sharing; a participant leaves. An invitation tapped on this device is taken
+ *     from the module's slot at start, on every return to the foreground and when
+ *     the module says a link was tapped; nothing is accepted until the person
+ *     confirms (joinInvitation), and the join goes through the engine (12.4). At the
+ *     start of every run on the owner's device the share's public permission is
+ *     read and set back to none if anything else made it public (7.3 step 1).
  */
 import { ALL_TABLES } from '../db/bus'
 import type { Driver } from '../db/driver'
@@ -42,6 +51,7 @@ import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
   compactTombstones,
   hasSyncState,
+  isSyncEnabled,
   kvDelete,
   kvRead,
   pendingChangeCount,
@@ -54,7 +64,18 @@ import {
   type SyncStatus,
   type UploadMarker,
 } from './state'
-import type { CloudKitCheckReport, Scope, SyncTransport, ZoneRef } from './types'
+import {
+  SharingError,
+  ZONE_NAME,
+  type CloudKitCheckReport,
+  type Invitation,
+  type Participant,
+  type Scope,
+  type ShareAnchor,
+  type SharingApi,
+  type SyncTransport,
+  type ZoneRef,
+} from './types'
 import type { JoinImpact } from './sharing-copy'
 
 /**
@@ -93,6 +114,8 @@ export interface SyncRuntimeDeps {
   onError?(err: unknown): void
   /** The development-only CloudKit check (16.5, item 16); absent in release builds. */
   cloudKitCheck?: () => Promise<CloudKitCheckReport>
+  /** The household share and the invitations (phase 4); absent: nothing here shares or joins across Apple IDs. */
+  sharing?: SharingApi
   /** Engine options for tests (batch sizes, a join lock of their own). */
   engine?: Partial<Omit<SyncEngineOptions, 'db' | 'transport' | 'now' | 'build' | 'osVersion' | 'emit' | 'emitAll'>>
 }
@@ -118,6 +141,37 @@ export type MarkerFailed = { kind: 'marker_failed' }
 
 /** A backup, restore, erase, join or photo import holds its lock: nothing was started. */
 export type AppBusy = { kind: 'app_busy' }
+
+/**
+ * An owner action on a device that cannot do it: it does not sync the household as its
+ * owner (sync off, or a participant), or the first upload has not finished (nobody can
+ * join a household that is not ready, 12.4).
+ */
+export type NotOwner = { kind: 'not_owner' } | { kind: 'not_ready' }
+
+/** Invite a parent (7.3): the sharing sheet closed; whether the share was public and was set back to none. */
+export type InviteResult = { kind: 'done'; changed: boolean; publicReset: boolean } | NotOwner
+
+/** What joining from an invitation did (7.4). */
+export type InvitationJoinResult =
+  | JoinResult
+  | MarkerFailed
+  | AppBusy
+  /** The invitation is for this Apple Account's own household: turn sharing on instead. */
+  | { kind: 'own_household' }
+  /** Not a household of this app (another zone). */
+  | { kind: 'not_household' }
+  /** This device already syncs that household: the invitation was accepted again (it lets iOS verify the device) and it syncs now. */
+  | { kind: 'already_joined' }
+
+/** The iCloud share link in pasted text (the whole invitation message, or the link alone), or null. */
+export function parseInvitationLink(text: string): string | null {
+  const m = /https:\/\/(?:www\.)?icloud\.com\/share\/\S+/i.exec(text)
+  return m ? m[0].replace(/[)\]}>.,;:!?'"]+$/, '') : null
+}
+
+/** Codes that mean the share or the zone is already gone for this device: leaving is done. */
+const ALREADY_LEFT: ReadonlySet<string> = new Set(['zoneNotFound', 'userDeletedZone', 'unknownItem'])
 
 export type CopyCheck =
   /** The marker names this database's device_id. */
@@ -210,6 +264,36 @@ export interface SyncRuntime {
    * device's own, so its albums and photos stay, or another, which removes them.
    */
   joinPreview(householdId: string | null): Promise<JoinImpact>
+
+  // Sharing across Apple IDs (phase 4, #280). Every owner action answers not_owner on a
+  // device that does not sync the household as its owner.
+
+  /** The people in the household's share (7.6), on the owner's device; null on any other. */
+  people(): Promise<Participant[] | null>
+  /** Invite a parent (7.3): the share (never public), Apple's sharing sheet, then the public-permission check. */
+  invite(anchor: ShareAnchor | null): Promise<InviteResult>
+  /** The share link as a QR code PNG (7.3 step 3), made on the device. */
+  inviteCode(size: number): Promise<{ kind: 'done'; uri: string } | NotOwner>
+  /** Remove a person (11.1): that device turns sync off with a notice and keeps its data. */
+  removePerson(participantId: string): Promise<{ kind: 'removed' } | NotOwner>
+  /** Stop sharing with everyone (11.1): the share goes, the zone stays, this device keeps syncing. */
+  stopSharing(): Promise<{ kind: 'stopped' } | NotOwner>
+  /** Leave the household (11.1), on a participant's device: sync turns off, local data stays. */
+  leave(): Promise<'left' | 'not_participant' | 'app_busy'>
+  /** The invitation waiting for the person's answer (tapped or pasted), or null. */
+  invitation(): Invitation | null
+  /** Called when the waiting invitation changes; returns the unsubscribe function. */
+  onInvitation(fn: (invitation: Invitation | null) => void): () => void
+  /** Take an invitation from the module's slot now (a link tapped before the app ran); the one already waiting when the slot is empty. */
+  checkInvitations(): Promise<Invitation | null>
+  /** The paste-link fallback (section 5): the invitation the pasted link names. Throws SharingError (invalidLink, unknownItem, ...). */
+  resolveInvitationLink(text: string): Promise<Invitation>
+  /** Forget the waiting invitation (Cancel); tapping the link again brings it back. */
+  dismissInvitation(): void
+  /** The person confirmed (7.4 step 2): accept the share, then join through the engine (12.4). */
+  joinInvitation(invitation: Invitation): Promise<InvitationJoinResult>
+  /** Forget the warning that the share was public and was set back to none. */
+  dismissShareWarning(): Promise<void>
 }
 
 export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
@@ -285,8 +369,28 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     return { ok: true, copied: c === 'copied' }
   }
 
-  /** The engine for the zone this device syncs (phase 3: the owner's private database, unless a zone says otherwise). */
+  /** The engine for the zone this device syncs: the owner's private database, or the shared one of a participant. */
   const current = async (): Promise<SyncEngine> => engine((await readZone(db))?.scope ?? 'private')
+
+  /**
+   * The owner's device, before each run (7.3 step 1): when the share is public (another
+   * build or device made it so), set it back to none and keep a warning for the screen.
+   * A failed check changes nothing; the run that follows reports a connection problem
+   * itself.
+   */
+  const checkSharePermission = async (zone: StoredZone): Promise<void> => {
+    if (!deps.sharing || (await readUploadMarker(db))) return
+    let answer: 'none' | 'reset' | 'no_share'
+    try {
+      answer = await deps.sharing.resetPublicPermission(zone)
+    } catch {
+      return
+    }
+    if (answer !== 'reset') return
+    await db.tx(async (t) => {
+      if (await isSyncEnabled(t)) await writeStatus(t, { shareReset: now().toISOString() })
+    })
+  }
 
   const scheduler: SyncScheduler = createSyncScheduler({
     db,
@@ -301,7 +405,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
           return { kind: 'error', code: 'keychainUnavailable' }
         }
         if (check.copied) return { kind: 'turned_off', notice: 'device_copied' }
-        return await (await current()).run()
+        const zone = await readZone(db)
+        if (zone?.scope === 'private') await checkSharePermission(zone)
+        return await engine(zone?.scope ?? 'private').run()
       } finally {
         running = false
         // The next timer is set from the result: slower while the screensaver is up.
@@ -351,6 +457,61 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
   const ready = () => started ?? Promise.resolve()
 
+  // --- sharing across Apple IDs (phase 4) ----------------------------------------------
+
+  let pendingInvitation: Invitation | null = null
+  const invitationListeners = new Set<(invitation: Invitation | null) => void>()
+  /** Invitations already accepted in this session whose join did not finish, by id: a retry joins without accepting again. */
+  const accepted = new Map<string, ZoneRef>()
+
+  const setInvitation = (next: Invitation | null) => {
+    pendingInvitation = next
+    for (const fn of [...invitationListeners]) {
+      try {
+        fn(next)
+      } catch (err) {
+        deps.onError?.(err)
+      }
+    }
+  }
+
+  /**
+   * Take an invitation out of the module's slot; a failure is reported and nothing
+   * changes. One take at a time, in turn: the start, a return to the foreground and the
+   * module's event can ask together, and a tap that lands while a take runs is found by
+   * the next one.
+   */
+  let takeQueue: Promise<unknown> = Promise.resolve()
+  const takeInvitation = (): Promise<Invitation | null> => {
+    const sharing = deps.sharing
+    if (!sharing || stopped) return Promise.resolve(null)
+    const next = takeQueue.then(async (): Promise<Invitation | null> => {
+      try {
+        const inv = await sharing.takePendingInvitation()
+        if (inv) setInvitation(inv)
+        return inv
+      } catch (err) {
+        deps.onError?.(err)
+        return null
+      }
+    })
+    takeQueue = next
+    return next
+  }
+
+  /** The zone this device owns and syncs, or why an owner action cannot run here. */
+  const ownedZone = async (): Promise<StoredZone | NotOwner> => {
+    const zone = await readZone(db)
+    if (!deps.sharing || !zone || zone.scope !== 'private' || !(await isSyncEnabled(db))) return { kind: 'not_owner' }
+    if (await readUploadMarker(db)) return { kind: 'not_ready' }
+    return zone
+  }
+
+  const isNotOwner = (z: StoredZone | NotOwner): z is NotOwner => 'kind' in z
+
+  /** The share's title: the household's name. */
+  const householdName = async (): Promise<string> => (await db.get<{ name: string }>('SELECT name FROM households'))?.name ?? ''
+
   return {
     start() {
       if (started) return started
@@ -363,14 +524,25 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         }
         if (stopped) return
         unsubscribe = [
-          deps.appState.subscribe((active) => (active ? scheduler.foreground() : scheduler.background())),
+          deps.appState.subscribe((active) => {
+            if (!active) {
+              scheduler.background()
+              return
+            }
+            scheduler.foreground()
+            // A link tapped while the app was in the background (section 5: the slot, checked on every return).
+            void takeInvitation()
+          }),
           deps.bus.subscribe((table) => {
             if (own.has(table)) return
             if (table === ALL_TABLES || isSyncTable(table)) scheduler.localWrite()
           }),
         ]
+        if (deps.sharing) unsubscribe.push(deps.sharing.onInvitation(() => void takeInvitation()))
         scheduler.setDimmed(deps.isDimmed())
         if (deps.appState.isActive()) scheduler.start()
+        // A link that launched the app: iOS held it before JavaScript ran.
+        void takeInvitation()
         notify()
       })()
       return started
@@ -480,7 +652,155 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         sameHousehold: householdId !== null && local === householdId,
         albums: await count('albums'),
         photos: await count('media'),
+        hasHousehold: local !== null,
       }
+    },
+
+    async people() {
+      await ready()
+      const zone = await ownedZone()
+      if (isNotOwner(zone)) return null
+      return deps.sharing!.participants(zone)
+    },
+
+    async invite(anchor) {
+      await ready()
+      const zone = await ownedZone()
+      if (isNotOwner(zone)) return zone
+      const sharing = deps.sharing!
+      try {
+        await sharing.ensureShare(zone, await householdName())
+        const { changed } = await sharing.presentShareSheet(zone, anchor)
+        // When the sheet closes (7.3 step 1): anything but none is set back, with a warning.
+        const after = await sharing.resetPublicPermission(zone)
+        return { kind: 'done', changed, publicReset: after === 'reset' }
+      } finally {
+        notify()
+      }
+    },
+
+    async inviteCode(size) {
+      await ready()
+      const zone = await ownedZone()
+      if (isNotOwner(zone)) return zone
+      const { url } = await deps.sharing!.ensureShare(zone, await householdName())
+      return { kind: 'done', uri: await deps.sharing!.qrCode(url, size) }
+    },
+
+    async removePerson(participantId) {
+      await ready()
+      const zone = await ownedZone()
+      if (isNotOwner(zone)) return zone
+      try {
+        await deps.sharing!.removeParticipant(zone, participantId)
+        return { kind: 'removed' }
+      } finally {
+        notify()
+      }
+    },
+
+    async stopSharing() {
+      await ready()
+      const zone = await ownedZone()
+      if (isNotOwner(zone)) return zone
+      try {
+        await deps.sharing!.stopSharing(zone)
+        return { kind: 'stopped' }
+      } finally {
+        notify()
+      }
+    },
+
+    async leave() {
+      await ready()
+      const zone = await readZone(db)
+      if (!deps.sharing || !zone || zone.scope !== 'shared') return 'not_participant'
+      if (deps.isBlocked()) return 'app_busy'
+      try {
+        await deps.sharing.leaveShare(zone)
+      } catch (err) {
+        if (!(err instanceof SharingError && ALREADY_LEFT.has(err.code))) throw err
+      }
+      // Local data stays as this device's own household (11.1); the epoch stops a run in flight (8.10).
+      await turnOffSync(db)
+      notify()
+      return 'left'
+    },
+
+    invitation() {
+      return pendingInvitation
+    },
+
+    onInvitation(fn) {
+      invitationListeners.add(fn)
+      return () => {
+        invitationListeners.delete(fn)
+      }
+    },
+
+    async checkInvitations() {
+      // What the slot held, or the invitation already waiting (a take that ran a moment ago found it).
+      return (await takeInvitation()) ?? pendingInvitation
+    },
+
+    async resolveInvitationLink(text) {
+      if (!deps.sharing) throw new SharingError('notConfigured')
+      const url = parseInvitationLink(text)
+      if (!url) throw new SharingError('invalidLink')
+      const inv = await deps.sharing.fetchInvitation(url)
+      setInvitation(inv)
+      return inv
+    },
+
+    dismissInvitation() {
+      setInvitation(null)
+    },
+
+    async joinInvitation(inv) {
+      await ready()
+      if (!deps.sharing) return { kind: 'not_household' }
+      if (inv.isOwner) return { kind: 'own_household' }
+      if (inv.zone.zoneName !== ZONE_NAME) return { kind: 'not_household' }
+      if (deps.isBlocked()) return { kind: 'app_busy' }
+      try {
+        const syncing = await readZone(db)
+        if (
+          syncing &&
+          (await isSyncEnabled(db)) &&
+          syncing.scope === 'shared' &&
+          syncing.zoneName === inv.zone.zoneName &&
+          syncing.ownerName === inv.zone.ownerName
+        ) {
+          // Already in this household: accepting the invitation again lets iOS verify this
+          // device (8.9, participantMayNeedVerification); then it syncs.
+          if (!accepted.has(inv.id)) await deps.sharing.acceptInvitation(inv.id)
+          setInvitation(null)
+          kick()
+          return { kind: 'already_joined' }
+        }
+        if (!(await ensureMarker())) return { kind: 'marker_failed' }
+        let zone = accepted.get(inv.id)
+        if (!zone) {
+          zone = await deps.sharing.acceptInvitation(inv.id)
+          accepted.set(inv.id, zone)
+        }
+        const r = await engine('shared').join(zone)
+        if (r.kind === 'joined') {
+          accepted.delete(inv.id)
+          if (pendingInvitation?.id === inv.id) setInvitation(null)
+          kick()
+        }
+        return r
+      } finally {
+        notify()
+      }
+    },
+
+    async dismissShareWarning() {
+      await db.tx(async (t) => {
+        if ((await isSyncEnabled(t)) && (await readStatus(t)).shareReset) await writeStatus(t, { shareReset: null })
+      })
+      notify()
     },
   }
 }

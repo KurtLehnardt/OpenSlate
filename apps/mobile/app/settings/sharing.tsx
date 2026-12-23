@@ -1,35 +1,60 @@
-import React, { useRef, useState } from 'react'
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { useHouseholdSyncView } from '../../hooks/useHouseholdSync'
+import { useHouseholdJoinPrompt } from '../../hooks/useHouseholdSyncFlags'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { sharingCopy, type CloudKitCheckReport, type ZoneRef } from '../../components/sync/syncRuntime'
+import { appEraseDeps } from '../../components/backup/restoreFlow'
+import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
+import { householdJoin } from '../../components/sync/syncStore'
+import {
+  sharingCopy,
+  SharingError,
+  type CloudKitCheckReport,
+  type Participant,
+  type ShareAnchor,
+  type ZoneRef,
+} from '../../components/sync/syncRuntime'
+import { eraseFlow } from '../../lib/backup/flows'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { logError } from '../../lib/logger'
+import { ONBOARDING_PATH } from '../../lib/shell/route'
 
 const {
   CHOOSE_TEXT,
   DELETE_QUESTION,
+  LEAVE_QUESTION,
+  PEOPLE_EXPLANATION,
+  PUBLIC_RESET_WARNING,
+  QR_CODE_HINT,
   REPLACE_QUESTION,
   SHARING_EXPLANATION,
   STALLED_CHANGED,
   STALLED_TEXT,
+  STOP_SHARING_QUESTION,
   countLines,
   errorText,
   joinMessage,
   joinQuestion,
   noticeText,
+  ownerMessage,
+  participantLine,
+  removeQuestion,
+  sharingErrorText,
   statusText,
   turnOffQuestion,
   turnOnMessage,
 } = sharingCopy
 
-type Busy = null | 'on' | 'join' | 'replace' | 'delete' | 'off' | 'sync' | 'check'
+type Busy = null | 'on' | 'join' | 'replace' | 'delete' | 'off' | 'sync' | 'check' | 'invite' | 'qr' | 'remove' | 'stop' | 'leave'
+
+/** The QR code's side in pixels (drawn on the device, shown at half that in points). */
+const QR_SIZE = 600
 type Choice = { kind: 'choose'; zone: ZoneRef; householdId: string } | { kind: 'stalled'; zone: ZoneRef } | null
 
 const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true
@@ -57,6 +82,21 @@ function ask<T extends string>(title: string, message: string, choices: { text: 
 
 const FAILED = { title: 'Something went wrong', message: 'Household sharing could not finish. Nothing on this device was lost. Try again.' }
 
+/** Where a view is on screen (window coordinates), for the sharing sheet's popover on iPad; null when it cannot be measured. */
+function measureAnchor(view: View | null): Promise<ShareAnchor | null> {
+  return new Promise((resolve) => {
+    if (!view || typeof view.measureInWindow !== 'function') {
+      resolve(null)
+      return
+    }
+    try {
+      view.measureInWindow((x, y, width, height) => resolve({ x, y, width, height }))
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
 /**
  * Settings, Household sharing (docs/specs/household-sync.md 7.2, 7.5, 11; issue
  * #279): turn on (the first upload), the choices when iCloud already has a
@@ -64,6 +104,11 @@ const FAILED = { title: 'Something went wrong', message: 'Household sharing coul
  * now and Turn off. An admin area behind the PIN, like Backup & Restore; every
  * action that changes something checks admin access again (the PIN unless its
  * unlock window is open, or an admin profile when no PIN is set).
+ *
+ * Phase 4 (#280; 7.3, 7.4, 7.6, 11.1): on the owner's device, the people in the
+ * household, Invite a parent (Apple's sharing sheet), Show QR code, Remove and Stop
+ * sharing with everyone; on an invited device, Leave the household; while off, Join a
+ * household (paste the invitation link) and the invitation waiting for an answer.
  *
  * Listed in Settings only in a build made with OPENSLATE_ICLOUD_SYNC=1; anywhere
  * else this screen only says that the build has no household sync.
@@ -81,6 +126,35 @@ export default function HouseholdSharingScreen() {
   const [busy, setBusy] = useState<Busy>(null)
   const [choice, setChoice] = useState<Choice>(null)
   const [check, setCheck] = useState<CloudKitCheckReport | null>(null)
+  const joinPrompt = useHouseholdJoinPrompt()
+  const [people, setPeople] = useState<Participant[] | null>(null)
+  const [peopleError, setPeopleError] = useState<string | null>(null)
+  const [qr, setQr] = useState<string | null>(null)
+  const inviteRef = useRef<View>(null)
+
+  const enabledNow = view?.enabled === true
+  const isOwner = enabledNow && view?.zone?.scope === 'private' && !view.upload
+  const isParticipant = enabledNow && view?.zone?.scope === 'shared'
+
+  /** The people in the household (7.6), read from iCloud on the owner's device. */
+  const loadPeople = useCallback(async () => {
+    if (!runtime) return
+    try {
+      setPeople(await runtime.people())
+      setPeopleError(null)
+    } catch (err) {
+      setPeopleError(sharingErrorText(err instanceof SharingError ? err.code : 'internalError'))
+      if (!(err instanceof SharingError)) logError('sync', err, { op: 'people' })
+    }
+  }, [runtime])
+
+  useEffect(() => {
+    if (isOwner) void loadPeople()
+    else {
+      setPeople(null)
+      setQr(null)
+    }
+  }, [isOwner, loadPeople])
 
   const formatTime = (iso: string) => {
     const d = new Date(iso)
@@ -96,8 +170,11 @@ export default function HouseholdSharingScreen() {
     try {
       await fn()
     } catch (err) {
-      logError('sync', err, { op: kind })
-      await alert(FAILED)
+      if (err instanceof SharingError) await alert({ title: 'Household sharing', message: sharingErrorText(err.code) })
+      else {
+        logError('sync', err, { op: kind })
+        await alert(FAILED)
+      }
     } finally {
       setBusy(null)
       await refresh()
@@ -205,6 +282,80 @@ export default function HouseholdSharingScreen() {
       setCheck(await runtime.cloudKitCheck())
     })
 
+  // --- Sharing across Apple IDs (phase 4) ---------------------------------------------
+
+  const invite = () =>
+    run('invite', async () => {
+      if (!(await mayAct('Invite a parent'))) return
+      const r = await runtime.invite(await measureAnchor(inviteRef.current))
+      if (r.kind !== 'done') {
+        await alert(ownerMessage(r))
+        return
+      }
+      await loadPeople()
+      if (r.publicReset) await alert(PUBLIC_RESET_WARNING)
+    })
+
+  const showQrCode = () =>
+    run('qr', async () => {
+      if (qr) {
+        setQr(null)
+        return
+      }
+      if (!(await mayAct('Show the invitation QR code'))) return
+      const r = await runtime.inviteCode(QR_SIZE)
+      if (r.kind !== 'done') {
+        await alert(ownerMessage(r))
+        return
+      }
+      setQr(r.uri)
+    })
+
+  const removePerson = (p: Participant) =>
+    run('remove', async () => {
+      const q = removeQuestion(participantLine(p).name)
+      if ((await ask(q.title, q.message, [{ text: 'Remove', value: 'yes', destructive: true }])) !== 'yes') return
+      if (!(await mayAct('Remove a person from the household'))) return
+      const r = await runtime.removePerson(p.id)
+      if (r.kind !== 'removed') await alert(ownerMessage(r))
+      await loadPeople()
+    })
+
+  const stopSharing = () =>
+    run('stop', async () => {
+      if ((await ask(STOP_SHARING_QUESTION.title, STOP_SHARING_QUESTION.message, [{ text: 'Stop sharing', value: 'yes', destructive: true }])) !== 'yes') return
+      if (!(await mayAct('Stop sharing the household'))) return
+      const r = await runtime.stopSharing()
+      if (r.kind !== 'stopped') await alert(ownerMessage(r))
+      setQr(null)
+      await loadPeople()
+    })
+
+  const leave = () =>
+    run('leave', async () => {
+      const pick = await ask(LEAVE_QUESTION.title, LEAVE_QUESTION.message, [
+        { text: 'Leave, keep the data', value: 'keep' },
+        { text: 'Leave and erase this device', value: 'erase', destructive: true },
+      ])
+      if (pick === null || !(await mayAct('Leave the household'))) return
+      const r = await runtime.leave()
+      if (r === 'app_busy') {
+        await alert(turnOnMessage({ kind: 'app_busy' })!)
+        return
+      }
+      if (r !== 'left') return
+      if (pick !== 'erase') return
+      // Erase all data, with its own questions and PIN (lib/backup/flows.ts), as Backup & Restore does.
+      if (await eraseFlow(appEraseDeps(() => memberRef.current), { stale: false })) {
+        resetKrogerClient()
+        sendGuard.acknowledge()
+        await refreshHousehold()
+        router.replace(ONBOARDING_PATH as never)
+      }
+    })
+
+  const dismissShareWarning = () => void runtime.dismissShareWarning()
+
   const enabled = view?.enabled === true
   const status = view?.status
   const disabled = busy !== null
@@ -255,6 +406,28 @@ export default function HouseholdSharingScreen() {
         </View>
       ) : null}
 
+      {joinPrompt.invitation && !joinPrompt.open ? (
+        <View style={[styles.nudge, { backgroundColor: colors.warningLight }]} accessibilityRole="alert">
+          <Ionicons name="mail-unread-outline" size={18} color={colors.warning} />
+          <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>
+            {`An invitation to join ${joinPrompt.invitation.title.trim() || 'a household'} is waiting for your answer.`}
+          </Text>
+          <TouchableOpacity onPress={() => householdJoin.reopen()} accessibilityRole="button" accessibilityLabel="Answer the invitation">
+            <Text style={[styles.link, { color: accent }]}>Answer</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {enabled && status?.shareReset ? (
+        <View style={[styles.nudge, { backgroundColor: colors.warningLight }]} accessibilityRole="alert">
+          <Ionicons name="warning-outline" size={18} color={colors.warning} />
+          <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>{PUBLIC_RESET_WARNING.message}</Text>
+          <TouchableOpacity onPress={dismissShareWarning} accessibilityRole="button" accessibilityLabel="Dismiss warning">
+            <Text style={[styles.link, { color: accent }]}>OK</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Status</Text>
         {view ? (
@@ -286,9 +459,67 @@ export default function HouseholdSharingScreen() {
             {button('Turn off on this device', turnOff, 'outline', 'off')}
           </>
         ) : choice === null ? (
-          button('Turn on', turnOn, 'primary', 'on')
+          <>
+            {button('Turn on', turnOn, 'primary', 'on')}
+            {/* 7.4 step 1: the paste-link fallback, for a device invited by another Apple Account. */}
+            {button('Join a household', () => householdJoin.openPaste(), 'outline', 'join')}
+          </>
         ) : null}
       </View>
+
+      {isOwner ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>People</Text>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>{PEOPLE_EXPLANATION}</Text>
+          {people === null && !peopleError ? <ActivityIndicator color={accent} /> : null}
+          {peopleError ? <Text style={[styles.hint, { color: colors.textSecondary }]}>{peopleError}</Text> : null}
+          {people && people.length === 0 ? (
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>Not shared with anyone yet.</Text>
+          ) : null}
+          {(people ?? []).map((p) => {
+            const line = participantLine(p)
+            return (
+              <View key={p.id || line.name} style={styles.person}>
+                <View style={styles.personText}>
+                  <Text style={[styles.body, { color: colors.textPrimary }]}>{line.name}</Text>
+                  <Text style={[styles.hint, { color: colors.textSecondary }]}>{line.status}</Text>
+                </View>
+                {!p.owner && p.status !== 'removed' ? (
+                  <TouchableOpacity
+                    onPress={() => removePerson(p)}
+                    disabled={busy !== null}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${line.name}`}
+                  >
+                    <Text style={[styles.link, { color: colors.danger }]}>Remove</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )
+          })}
+          <View ref={inviteRef} collapsable={false}>
+            {button('Invite a parent', invite, 'primary', 'invite')}
+          </View>
+          {button(qr ? 'Hide QR code' : 'Show QR code', showQrCode, 'outline', 'qr')}
+          {qr ? (
+            <View style={styles.qr}>
+              <Image source={{ uri: qr }} style={styles.qrImage} accessibilityLabel="Invitation QR code" resizeMode="contain" />
+              <Text style={[styles.hint, { color: colors.textSecondary }]}>{QR_CODE_HINT}</Text>
+            </View>
+          ) : null}
+          {people && people.some((p) => !p.owner) ? button('Stop sharing with everyone', stopSharing, 'danger', 'stop') : null}
+        </View>
+      ) : null}
+
+      {isParticipant ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Shared with you</Text>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            This household belongs to another Apple Account, which invited this device. It is stored in the owner&apos;s iCloud, and only the owner can invite or remove people.
+          </Text>
+          {button('Leave the household', leave, 'danger', 'leave')}
+        </View>
+      ) : null}
 
       {!enabled && choice?.kind === 'choose' ? (
         <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
@@ -353,6 +584,11 @@ const styles = StyleSheet.create({
   body: { fontSize: 16, lineHeight: 22 },
   hint: { fontSize: 14, lineHeight: 20 },
   mono: { fontSize: 13, lineHeight: 18, fontFamily: 'Menlo' },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  personText: { flex: 1, gap: 2 },
+  qr: { alignItems: 'center', gap: 8 },
+  // The PNG has its own white quiet zone (HouseholdSyncSharing.swift), so it scans in a dark theme too.
+  qrImage: { width: 300, height: 300 },
   nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, padding: 12 },
   nudgeText: { flex: 1, fontSize: 14, lineHeight: 20 },
   link: { fontSize: 15, fontWeight: '600', padding: 4 },

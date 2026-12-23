@@ -22,11 +22,25 @@
  * that takes the network down; and hooks that run inside a call, so a test can
  * erase or turn off a device while its request is in flight, or crash it
  * between a call and the transaction that records its result.
+ *
+ * Phase 4 (#280) adds the household share as the native module sees it
+ * (`sharing(user)`, a SharingApi): a zone-wide share with a link and a public
+ * permission, people the owner added in the sharing sheet (invited) and people who
+ * accepted (participants), a link tapped on a device (`tapLink`, the AppDelegate
+ * slot), a pasted link (fetchInvitation), acceptance, removal, Stop sharing and
+ * Leave. Sharing calls are logged in `sharingCalls`, not in `calls`, so `calls`
+ * stays the transport spy.
  */
 import {
   RECORD_TYPES,
+  SharingError,
   SyncTransportError,
   type AccountStatus,
+  type Invitation,
+  type Participant,
+  type PublicPermission,
+  type ShareAnchor,
+  type SharingApi,
   type BatchOp,
   type CreateMetaResult,
   type DatabaseChanges,
@@ -61,6 +75,10 @@ interface FakeZone {
   tokenEpoch: number
   participants: Set<string>
   deleted: boolean
+  /** The zone-wide share (phase 4): its link, title and public permission; null when not shared. */
+  shareState?: { url: string; title: string; publicPermission: PublicPermission } | null
+  /** People the owner added in the sharing sheet who have not accepted yet. */
+  invited?: Set<string>
 }
 
 export type FakeMethod =
@@ -74,6 +92,18 @@ export type FakeMethod =
   | 'createMeta'
   | 'fetchMeta'
   | 'saveMeta'
+  // Sharing (phase 4), logged in sharingCalls.
+  | 'ensureShare'
+  | 'resetPublicPermission'
+  | 'presentShareSheet'
+  | 'participants'
+  | 'removeParticipant'
+  | 'stopSharing'
+  | 'takePendingInvitation'
+  | 'fetchInvitation'
+  | 'acceptInvitation'
+  | 'leaveShare'
+  | 'qrCode'
 
 export interface FakeCall {
   user: string
@@ -119,6 +149,17 @@ export class FakeCloudKit {
   network = true
   /** Every call, in order (the "transport never called" spy). */
   readonly calls: FakeCall[] = []
+  /** Every sharing call (phase 4), in order: kept apart from the transport's calls. */
+  readonly sharingCalls: FakeCall[] = []
+  /** What the owner does in Apple's sharing sheet while it is open (add people, make the share public). */
+  onShareSheet: ((ref: ZoneRef, user: string) => void | Promise<void>) | null = null
+  /** Links tapped on each user's device, waiting in the AppDelegate slot. */
+  private readonly tapped = new Map<string, string>()
+  /** Invitations the module holds, by id. */
+  private readonly held = new Map<string, { user: string; url: string }>()
+  private readonly invitationListeners = new Map<string, Set<() => void>>()
+  private shareSeq = 0
+  private heldSeq = 0
   /** How often each answer that is not a plain success was given (the convergence test reports them). */
   readonly stats = { serverRecordChanged: 0, unknownItem: 0, changeTokenExpired: 0, recordFailures: 0 }
   private readonly zones = new Map<string, FakeZone>()
@@ -200,19 +241,47 @@ export class FakeCloudKit {
   /** Share the zone with `user` (zone-wide CKShare) and accept it for them. */
   share(ref: ZoneRef, user: string): void {
     const z = this.mustZone(ref)
-    if (!z.records.has('cloudkit.zoneshare')) {
-      const share: Stored = { name: 'cloudkit.zoneshare', type: RECORD_TYPES.share, changeTag: this.nextTag(), fields: { publicPermission: 'none' } }
-      z.records.set(share.name, share)
-      this.event(z, share.name, false)
-    }
+    this.ensureShareRecord(z)
     z.participants.add(user)
+    z.invited?.delete(user)
     this.dbEvent(user, 'shared', ref, 'changed')
   }
 
   removeParticipant(ref: ZoneRef, user: string): void {
     const z = this.mustZone(ref)
     z.participants.delete(user)
+    z.invited?.delete(user)
     this.dbEvent(user, 'shared', ref, 'deleted')
+  }
+
+  /** The owner adds `user` in the sharing sheet: invited, not joined yet (7.3 step 2). */
+  invite(ref: ZoneRef, user: string): void {
+    const z = this.mustZone(ref)
+    this.ensureShareRecord(z)
+    if (!z.participants.has(user)) (z.invited ??= new Set()).add(user)
+  }
+
+  /** The share's state (tests): its link and public permission, or null. */
+  shareOf(ref: ZoneRef): { url: string; title: string; publicPermission: PublicPermission } | null {
+    return this.zone(ref)?.shareState ?? null
+  }
+
+  /** Another build or device makes the share public (the reset must undo it, 7.3 step 1). */
+  setPublicPermission(ref: ZoneRef, permission: PublicPermission): void {
+    const z = this.mustZone(ref)
+    this.ensureShareRecord(z)
+    z.shareState!.publicPermission = permission
+  }
+
+  /** `user` taps an invitation link on their device: the AppDelegate hook fills the slot, and a running app is woken. */
+  tapLink(user: string, url: string): void {
+    this.tapped.set(user, url)
+    for (const fn of [...(this.invitationListeners.get(user) ?? [])]) fn()
+  }
+
+  /** The household's SharingApi as `user`'s device sees it. */
+  sharing(user: string): SharingApi {
+    return new FakeSharing(this, user)
   }
 
   /** The owner deletes the zone (Delete the household from iCloud, or iOS Settings). */
@@ -229,6 +298,17 @@ export class FakeCloudKit {
   }
 
   // --- internals ------------------------------------------------------------------
+
+  /** The zone-wide share and its record (in the zone change feed, as CloudKit reports it). */
+  private ensureShareRecord(z: FakeZone): void {
+    if (!z.records.has('cloudkit.zoneshare')) {
+      const share: Stored = { name: 'cloudkit.zoneshare', type: RECORD_TYPES.share, changeTag: this.nextTag(), fields: { publicPermission: 'none' } }
+      z.records.set(share.name, share)
+      this.event(z, share.name, false)
+    }
+    z.shareState ??= { url: `fake-share://${zoneKey(z.ref)}/${++this.shareSeq}`, title: '', publicPermission: 'none' }
+    z.invited ??= new Set()
+  }
 
   private nextTag(): string {
     return `tag${++this.tagSeq}`
@@ -530,6 +610,203 @@ export class FakeCloudKit {
     }
     await this.leave(call)
     return out
+  }
+
+  // --- sharing (phase 4) --------------------------------------------------------------
+
+  /** A sharing call: logged in sharingCalls, through the hooks, the network switch and whole-call injections. */
+  private async enterSharing(user: string, method: FakeMethod): Promise<FakeCall> {
+    const call: FakeCall = { user, scope: method === 'leaveShare' ? 'shared' : 'private', method }
+    this.sharingCalls.push(call)
+    if (this.before) await this.before(call)
+    if (!this.network) throw new SharingError('networkUnavailable')
+    const i = this.injections.findIndex((x) => x.method === method && (!x.user || x.user === user) && x.left > 0)
+    if (i >= 0) {
+      const inj = this.injections[i]
+      if (--inj.left <= 0) this.injections.splice(i, 1)
+      throw new SharingError(inj.code, inj.code, inj.retryAfterSeconds)
+    }
+    return call
+  }
+
+  /** The owner's own zone (private database), or the error CloudKit would give. */
+  private ownZone(user: string, ref: ZoneRef): FakeZone {
+    const z = this.zone(ref)
+    if (!z) throw new SharingError('zoneNotFound')
+    if (z.ref.ownerName !== user) throw new SharingError('permissionFailure')
+    return z
+  }
+
+  async ensureShareAs(user: string, ref: ZoneRef, title: string): Promise<{ url: string; publicPermission: PublicPermission }> {
+    const call = await this.enterSharing(user, 'ensureShare')
+    const z = this.ownZone(user, ref)
+    this.ensureShareRecord(z)
+    const s = z.shareState!
+    s.publicPermission = 'none'
+    if (title) s.title = title
+    await this.leave(call)
+    return { url: s.url, publicPermission: s.publicPermission }
+  }
+
+  async resetPublicPermissionAs(user: string, ref: ZoneRef): Promise<'none' | 'reset' | 'no_share'> {
+    const call = await this.enterSharing(user, 'resetPublicPermission')
+    const z = this.ownZone(user, ref)
+    let out: 'none' | 'reset' | 'no_share' = 'no_share'
+    if (z.shareState) {
+      out = z.shareState.publicPermission === 'none' ? 'none' : 'reset'
+      z.shareState.publicPermission = 'none'
+    }
+    await this.leave(call)
+    return out
+  }
+
+  async presentShareSheetAs(user: string, ref: ZoneRef): Promise<{ changed: boolean }> {
+    const call = await this.enterSharing(user, 'presentShareSheet')
+    const z = this.ownZone(user, ref)
+    if (!z.shareState) throw new SharingError('unknownItem')
+    const before = JSON.stringify([[...z.participants], [...(z.invited ?? [])], z.shareState])
+    if (this.onShareSheet) await this.onShareSheet(ref, user)
+    const after = JSON.stringify([[...z.participants], [...(z.invited ?? [])], this.zone(ref)?.shareState ?? null])
+    await this.leave(call)
+    return { changed: before !== after }
+  }
+
+  async participantsAs(user: string, ref: ZoneRef): Promise<Participant[]> {
+    const call = await this.enterSharing(user, 'participants')
+    const z = this.ownZone(user, ref)
+    const out: Participant[] = []
+    if (z.shareState) {
+      out.push({ id: z.ref.ownerName, name: z.ref.ownerName, owner: true, status: 'joined', me: user === z.ref.ownerName })
+      for (const p of [...(z.invited ?? [])].sort()) out.push({ id: p, name: p, owner: false, status: 'invited', me: p === user })
+      for (const p of [...z.participants].sort()) out.push({ id: p, name: p, owner: false, status: 'joined', me: p === user })
+    }
+    await this.leave(call)
+    return out
+  }
+
+  async removeParticipantAs(user: string, ref: ZoneRef, participantId: string): Promise<void> {
+    const call = await this.enterSharing(user, 'removeParticipant')
+    const z = this.ownZone(user, ref)
+    if (!z.shareState) throw new SharingError('unknownItem')
+    if (z.participants.has(participantId) || z.invited?.has(participantId)) this.removeParticipant(ref, participantId)
+    await this.leave(call)
+  }
+
+  async stopSharingAs(user: string, ref: ZoneRef): Promise<void> {
+    const call = await this.enterSharing(user, 'stopSharing')
+    const z = this.ownZone(user, ref)
+    if (z.records.delete('cloudkit.zoneshare')) this.event(z, 'cloudkit.zoneshare', true)
+    for (const p of z.participants) this.dbEvent(p, 'shared', ref, 'deleted')
+    z.participants.clear()
+    z.invited?.clear()
+    z.shareState = null
+    await this.leave(call)
+  }
+
+  /** The invitation a share link names, as the module would describe it to `user`. */
+  private invitationFor(user: string, url: string): Invitation {
+    const z = [...this.zones.values()].find((x) => !x.deleted && x.shareState?.url === url)
+    if (!z) throw new SharingError('unknownItem')
+    const isOwner = z.ref.ownerName === user
+    // A share is never public here: only the owner and the people added can open its link.
+    if (!isOwner && !z.participants.has(user) && !z.invited?.has(user) && z.shareState!.publicPermission === 'none') throw new SharingError('unknownItem')
+    const id = `inv${++this.heldSeq}`
+    this.held.set(id, { user, url })
+    return { id, title: z.shareState!.title, ownerName: `${z.ref.ownerName} (iCloud)`, url, zone: { ...z.ref }, isOwner }
+  }
+
+  async takePendingInvitationAs(user: string): Promise<Invitation | null> {
+    const call = await this.enterSharing(user, 'takePendingInvitation')
+    const url = this.tapped.get(user)
+    this.tapped.delete(user)
+    const out = url === undefined ? null : this.invitationFor(user, url)
+    await this.leave(call)
+    return out
+  }
+
+  async fetchInvitationAs(user: string, url: string): Promise<Invitation> {
+    const call = await this.enterSharing(user, 'fetchInvitation')
+    const out = this.invitationFor(user, url)
+    await this.leave(call)
+    return out
+  }
+
+  async acceptInvitationAs(user: string, id: string): Promise<ZoneRef> {
+    const call = await this.enterSharing(user, 'acceptInvitation')
+    const h = this.held.get(id)
+    if (!h || h.user !== user) throw new SharingError('unknownItem')
+    const z = [...this.zones.values()].find((x) => !x.deleted && x.shareState?.url === h.url)
+    if (!z) throw new SharingError('unknownItem')
+    if (z.ref.ownerName === user) throw new SharingError('invalidArguments')
+    if (!z.participants.has(user) && !z.invited?.has(user) && z.shareState!.publicPermission === 'none') throw new SharingError('unknownItem')
+    this.held.delete(id)
+    if (!z.participants.has(user)) this.share(z.ref, user)
+    await this.leave(call)
+    return { ...z.ref }
+  }
+
+  async leaveShareAs(user: string, ref: ZoneRef): Promise<void> {
+    const call = await this.enterSharing(user, 'leaveShare')
+    const z = this.zone(ref)
+    if (z && z.participants.has(user)) this.removeParticipant(ref, user)
+    await this.leave(call)
+  }
+
+  async qrCodeAs(user: string, text: string, size: number): Promise<string> {
+    const call = await this.enterSharing(user, 'qrCode')
+    await this.leave(call)
+    return `file:///fake-qr/${encodeURIComponent(text)}-${size}.png`
+  }
+
+  onInvitationAs(user: string, fn: () => void): () => void {
+    const set = this.invitationListeners.get(user) ?? new Set<() => void>()
+    set.add(fn)
+    this.invitationListeners.set(user, set)
+    return () => void set.delete(fn)
+  }
+}
+
+/** One device's handle on the fake's household share (phase 4). */
+class FakeSharing implements SharingApi {
+  constructor(
+    private readonly ck: FakeCloudKit,
+    private readonly user: string
+  ) {}
+  ensureShare(zone: ZoneRef, title: string) {
+    return this.ck.ensureShareAs(this.user, zone, title)
+  }
+  resetPublicPermission(zone: ZoneRef) {
+    return this.ck.resetPublicPermissionAs(this.user, zone)
+  }
+  presentShareSheet(zone: ZoneRef, _anchor: ShareAnchor | null) {
+    return this.ck.presentShareSheetAs(this.user, zone)
+  }
+  participants(zone: ZoneRef) {
+    return this.ck.participantsAs(this.user, zone)
+  }
+  removeParticipant(zone: ZoneRef, participantId: string) {
+    return this.ck.removeParticipantAs(this.user, zone, participantId)
+  }
+  stopSharing(zone: ZoneRef) {
+    return this.ck.stopSharingAs(this.user, zone)
+  }
+  takePendingInvitation() {
+    return this.ck.takePendingInvitationAs(this.user)
+  }
+  fetchInvitation(url: string) {
+    return this.ck.fetchInvitationAs(this.user, url)
+  }
+  acceptInvitation(id: string) {
+    return this.ck.acceptInvitationAs(this.user, id)
+  }
+  leaveShare(zone: ZoneRef) {
+    return this.ck.leaveShareAs(this.user, zone)
+  }
+  qrCode(text: string, size: number) {
+    return this.ck.qrCodeAs(this.user, text, size)
+  }
+  onInvitation(fn: () => void) {
+    return this.ck.onInvitationAs(this.user, fn)
   }
 }
 

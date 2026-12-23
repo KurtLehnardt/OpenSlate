@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import UIKit
 
 /// Household sync through the user's own iCloud (docs/specs/household-sync.md,
 /// sections 4.2 and 5). The JavaScript wrapper is ../index.ts, and
@@ -9,9 +10,34 @@ import ExpoModulesCore
 /// CloudKit's own name for it, which the transport maps to the engine's codes.
 /// A build made without OPENSLATE_ICLOUD_SYNC=1 answers `notConfigured` and
 /// never creates a CloudKit container.
+///
+/// Phase 4 adds the household share (owner), the invitations (a person joining
+/// from another Apple ID) and the onInvitation event, which only wakes
+/// JavaScript when a link is tapped while the app runs: the invitation itself
+/// stays in the slot (HouseholdSyncInvitations.swift).
 public class OpenSlateHouseholdSyncModule: Module {
+  /// Observes HouseholdSyncInvitations.didHold while JavaScript listens to onInvitation.
+  private var invitationObserver: NSObjectProtocol?
+
   public func definition() -> ModuleDefinition {
     Name("OpenSlateHouseholdSync")
+
+    Events("onInvitation")
+
+    OnStartObserving("onInvitation") { [weak self] in
+      guard let self, self.invitationObserver == nil else { return }
+      self.invitationObserver = NotificationCenter.default.addObserver(forName: HouseholdSyncInvitations.didHold, object: nil, queue: .main) { [weak self] _ in
+        self?.sendEvent("onInvitation", [:])
+      }
+    }
+
+    OnStopObserving("onInvitation") { [weak self] in
+      guard let self else { return }
+      if let observer = self.invitationObserver {
+        NotificationCenter.default.removeObserver(observer)
+      }
+      self.invitationObserver = nil
+    }
 
     // Whether the build has sync (the plugin wrote the container into Info.plist). Touches no CloudKit API.
     Function("isConfigured") { () -> Bool in
@@ -62,6 +88,66 @@ public class OpenSlateHouseholdSyncModule: Module {
 
     AsyncFunction("saveMeta") { (scope: String, zone: [String: Any], fields: [String: Any], systemFields: String) async -> [String: Any] in
       return await Self.run { cloud in try await cloud.saveMeta(scope, zone, fields, systemFields) }
+    }
+
+    // MARK: Sharing the household (phase 4; HouseholdSyncSharing.swift)
+
+    AsyncFunction("ensureShare") { (zone: [String: Any], title: String) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.ensureShare(zone, title) }
+    }
+
+    AsyncFunction("resetPublicPermission") { (zone: [String: Any]) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.resetPublicPermission(zone) }
+    }
+
+    AsyncFunction("presentShareSheet") { [weak self] (zone: [String: Any], anchor: [String: Double]) async -> [String: Any] in
+      return await Self.run { cloud in
+        let changed = try await cloud.presentShareSheet(zone, anchor: anchor) { [weak self] in
+          self?.appContext?.utilities?.currentViewController()
+        }
+        return ["changed": changed]
+      }
+    }
+
+    AsyncFunction("participants") { (zone: [String: Any]) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.participants(zone) }
+    }
+
+    AsyncFunction("removeParticipant") { (zone: [String: Any], participantId: String) async -> [String: Any] in
+      return await Self.run { cloud in
+        try await cloud.removeParticipant(zone, participantId)
+        return NSNull()
+      }
+    }
+
+    AsyncFunction("stopSharing") { (zone: [String: Any]) async -> [String: Any] in
+      return await Self.run { cloud in
+        try await cloud.stopSharing(zone)
+        return NSNull()
+      }
+    }
+
+    AsyncFunction("takePendingInvitation") { () async -> [String: Any] in
+      return await Self.run { cloud in try cloud.takePendingInvitation() }
+    }
+
+    AsyncFunction("fetchInvitation") { (url: String) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.fetchInvitation(url) }
+    }
+
+    AsyncFunction("acceptInvitation") { (id: String) async -> [String: Any] in
+      return await Self.run { cloud in try await cloud.acceptInvitation(id) }
+    }
+
+    AsyncFunction("leaveShare") { (zone: [String: Any]) async -> [String: Any] in
+      return await Self.run { cloud in
+        try await cloud.leaveShare(zone)
+        return NSNull()
+      }
+    }
+
+    AsyncFunction("qrCodePng") { (text: String, size: Int) async -> [String: Any] in
+      return await Self.run { _ in try HouseholdSyncCloud.qrCodePng(text, size) }
     }
   }
 
