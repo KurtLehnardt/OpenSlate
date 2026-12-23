@@ -101,6 +101,24 @@ function restoreDeps(ui: ReturnType<typeof makeUi>, text: string | null) {
 const householdName = async () => (await db.get<{ name: string }>('SELECT name FROM households'))?.name ?? null
 
 describe('restoreFlow', () => {
+  it('household sharing on: refused with the reason before the PIN or the picker, and nothing changes (sync spec 12.2)', async () => {
+    await seed()
+    await db.run(`INSERT INTO kv (key, value) VALUES ('sync.enabled', '1')`)
+    const ui = makeUi({ confirm: [true] })
+    const deps = restoreDeps(ui, await backupText())
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls).toEqual(['alert:Household sharing is on'])
+    expect(ui.alert.mock.calls[0][1]).toBe(
+      'Turn off household sharing on this device first. A restore would replace the household on every device that shares it.'
+    )
+    expect(await householdName()).toBe('Home')
+    // Turned off, the same restore goes ahead.
+    await db.run(`DELETE FROM kv WHERE key = 'sync.enabled'`)
+    calls = []
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).not.toBeNull()
+    expect(await householdName()).toBe('From backup')
+  })
+
   it('asks for the PIN before the picker, deletes the cached copy, confirms with counts, then replaces the data', async () => {
     await seed()
     const ui = makeUi({ confirm: [true] })

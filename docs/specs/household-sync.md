@@ -124,7 +124,7 @@ Components (all new unless noted):
 - `apps/mobile/lib/sync/cloudkit-transport.ts`: the only app file that imports the native module's wrapper.
 - `apps/mobile/lib/sync/testing/fake-cloudkit.ts`: an in-memory CloudKit with the same semantics, for the two-device tests (section 16).
 - `apps/mobile/modules/openslate-household-sync/`: the local Expo module in Swift, its `index.ts` wrapper (the only file that names the native module, with `requireOptionalNativeModule('OpenSlateHouseholdSync')`, null in Expo Go, on Android and in tests, as `modules/openslate-text-recognition/index.ts` does for its module), and its config plugin (section 5).
-- `apps/mobile/components/sync/syncRuntime.ts`: builds the engine with the CloudKit transport, as `weatherRuntime.ts` and `krogerRuntime.ts` do for their features.
+- `apps/mobile/components/sync/syncRuntime.ts`: builds the engine with the CloudKit transport, as `weatherRuntime.ts` and `krogerRuntime.ts` do for their features. Phase 3 puts the rules in `lib/sync/runtime.ts` (the scheduler bound to the app state, the db bus, the app's locks and the screensaver; the copied-device check; the startup tombstone compaction; the screen's actions) and the screen's wording in `lib/sync/sharing-copy.ts`; `syncRuntime.ts` only binds them to the platform, and does nothing at all in a build without `OPENSLATE_ICLOUD_SYNC=1`. `components/sync/syncStore.ts` holds the two flags other screens read (the build has sync; this device syncs) without loading the engine.
 - `apps/mobile/app/settings/sharing.tsx`: Settings, Household sharing (sections 7 and 11).
 - Changed: `lib/db/migrations.ts` (v10, the phase 5 `sync_files` step at the next free version, and the synced-row rule in its header, section 8.7), `lib/db/kv-keys.ts`, `lib/db/backup.ts` (device-only tables, an exported row validator, the restore guard), `lib/backup/busy.ts` (a `join` job, 12.4), `app/onboarding/index.tsx` (Join a household), `lib/no-cloud-code.test.ts`, `app.config.ts`, `scripts/ios-device-install.sh`, `PRIVACY.md`, `apps/mobile/store/data-safety.md`, `README.md`.
 
@@ -515,7 +515,7 @@ This is what lets a family phone send photos to the wall iPad (row 14 of the gap
 | kv `calendar.device.selected`, `.members`, `.target` | EventKit calendar ids are different on every device. Each person turns on their own iPadOS accounts on their own device. (A calendar subscription in `ics_subscriptions` does sync, so a feed added on either device shows on both.) |
 | kv `time_format`, `sleep.settings`, `tasks.timeBlocks`, `weather.settings` | Household-wide in spirit, but kv is not in `change_log`. In v1 they stay per device. Moving the household-wide ones into `households.settings` (a synced JSON column) is a later step (section 19). |
 | `notification_prefs`, `ics_feed_cache` | Device-local tables. Each device schedules its own reminders for the synced events and fetches subscribed feeds itself. |
-| kv `device_id`, `secure_reset_*`, `last_backup_at`, `file_erase_pending`, `pantry.keyVersion` and the new `sync.*` keys | This device's own state. |
+| kv `device_id`, `secure_reset_*`, `last_backup_at`, `file_erase_pending`, `pantry.keyVersion` and the new `sync.*` keys; the Keychain item `openslate.sync_device_marker` (14.4) | This device's own state. |
 
 ## 11. Turning sync off
 
@@ -696,7 +696,7 @@ All device state: none is added to `BACKUP_KV_KEYS`, and all are cleared when sy
 | `sync.quarantineChecked` | The app build and iOS version that last checked the quarantine, `<app build>\|<iOS version>` (8.6) | absent |
 | `sync.includeFiles` | `'1'` or `'0'` (phase 5) | `'1'` once sync is on |
 
-The existing `device_id` gets its intended use as the stamp's tie-break. No new SecureStore key: CloudKit authenticates through iOS, and change tokens are not secrets.
+The existing `device_id` gets its intended use as the stamp's tie-break. CloudKit authenticates through iOS, and change tokens are not secrets, so no secret goes in the Keychain. Phase 3 adds one Keychain item that is not a secret and not one of `SECURE_KEYS`: `openslate.sync_device_marker`, the `device_id` of the database this device made, saved "after first unlock, this device only" (#279, from the #277 review, F12). Items of that class never travel in an iOS restore or migration, so at start a database with sync state whose marker is missing or names another `device_id` is a copy from another device: it gets a new `device_id` and sync is turned off with the notice `device_copied` (one transaction; local data stays, and turning sync on again goes through the 11.2 choice). Erase and restore keep the marker, as they keep `device_id`; the marker is written again before any turn-on, join or Replace, which stop with "try again" when the Keychain cannot be written.
 
 ## 15. Privacy and security
 
@@ -841,7 +841,7 @@ Needs a build with `OPENSLATE_ICLOUD_SYNC=1` on the wall iPad (owner's Apple ID)
 13. Try to restore a backup while sync is on: refused with the message.
 14. Install an older build on the iPhone after the iPad has written records with a newer sync shape: the iPhone pauses with "Update OpenSlate".
 15. Turn on sync on a second device signed in to the owner's Apple ID: it offers to join the existing household; both converge.
-16. CloudKit check (phase 3). Development builds only, Household sharing, behind the PIN: in a throwaway zone `probe` the app saves a record, deletes it, saves it again with the old system fields, deletes a missing record in an atomic batch, and fetches the zone's changes since before the first save. It shows whether the save answered `unknownItem` or re-created the record, whether the delete answered `unknownItem`, and whether the feed reported the deletion (8.4; section 19), then deletes the zone. Record the answers in the phase 3 pull request.
+16. CloudKit check (phase 3; `runCloudKitCheck` in `lib/sync/cloudkit-transport.ts`, the "Run the CloudKit check" button). Development builds only, Household sharing, behind the PIN: in a throwaway zone `probe` the app saves a record, deletes it, saves it again with the old system fields, deletes a missing record in an atomic batch, and fetches the zone's changes since before the first save. It shows whether the save answered `unknownItem` or re-created the record, whether the delete answered `unknownItem`, and whether the feed reported the deletion (8.4; section 19), then deletes the zone. Record the answers in the phase 3 pull request.
 17. CloudKit check (phase 3), with item 16's probe zone: a deletion in an atomic batch never answers `invalidArguments`, `constraintViolation` or `limitExceeded` for its record. The push does not hold a deletion back, and pauses on one refused on 3 cycles (8.1, step 3). If CloudKit can refuse a deletion for good, record which code and when, and revisit 8.1 step 3 before sync can be turned on.
 
 ## 17. Build plan

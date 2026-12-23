@@ -205,12 +205,16 @@ export const PERMANENT_RECORD_CODES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Codes that only say "not now": the cycle waits at least retryAfterSeconds. Nothing
- * reads this set yet. The phase 3 runtime (#279) must treat `responseLost` exactly as
- * it treats `networkUnavailable`: back off and retry, no pause, no error state beyond
- * "not synced yet". The engine tells the two apart only for sync.inflight (8.3 rule 4).
+ * Codes that only say "not now": the cycle waits at least retryAfterSeconds. The
+ * runtime (./runtime.ts, through the scheduler) treats `responseLost` exactly as it
+ * treats `networkUnavailable`: the same backoff and retry, no pause, and no error
+ * state of its own (./sharing-copy.ts shows both as waiting for a connection). The
+ * engine tells the two apart only for sync.inflight (8.3 rule 4).
  */
 export const RETRYABLE_CODES: ReadonlySet<string> = new Set(['requestRateLimited', 'zoneBusy', 'serviceUnavailable', 'networkUnavailable', 'responseLost', 'internalError'])
+
+/** Codes the person sees as "waiting for a connection": no network, or an answer that never came (8.9). */
+export const CONNECTION_CODES: ReadonlySet<string> = new Set(['networkUnavailable', 'responseLost'])
 
 /**
  * Whole-call codes whose request saved nothing for sure: no network, or an answer
@@ -231,3 +235,26 @@ export const NOTHING_SAVED_CODES: ReadonlySet<string> = new Set([
   'zoneBusy',
   'serviceUnavailable',
 ])
+
+/**
+ * The answers of the development-only CloudKit check (16.5, items 16 and 17), run in a
+ * throwaway `probe` zone of the private database (runCloudKitCheck in
+ * ./cloudkit-transport.ts). An answer is the code CloudKit gave, `ok` for a plain
+ * success, or `not run` when an earlier step stopped the check.
+ */
+export interface CloudKitCheckReport {
+  /** A record saved, deleted, then saved again with its old system fields: `unknownItem`, or `ok` (CloudKit re-created it). */
+  saveAfterDelete: string
+  /** A delete of a record that does not exist, in one atomic batch with a new save: `unknownItem`, or `ok`. */
+  deleteMissing: string
+  /** What that batch's save answered (`batchRequestFailed` when the missing record's delete failed the batch). */
+  deleteMissingBatchSave: string
+  /** Whether the zone feed, fetched from before the first save, reported a record created and deleted since (null: not run). */
+  feedReportsDeletion: boolean | null
+  /** Every code the check's deletions answered (item 17: never invalidArguments, constraintViolation or limitExceeded). */
+  deletionCodes: string[]
+  /** Whether the probe zone was deleted at the end. */
+  zoneDeleted: boolean
+  /** What happened, step by step, to record in the pull request. */
+  steps: string[]
+}

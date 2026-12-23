@@ -23,6 +23,7 @@ import { loadTimeFormat } from '../time-format-store'
 import {
   BackupError,
   MAX_BACKUP_CHARS,
+  RESTORE_WHILE_SYNC_MESSAGE,
   assertRestorable,
   backupFileName,
   eraseAll,
@@ -37,7 +38,7 @@ import {
   type EraseResult,
   type ImportResult,
 } from '../db/backup'
-import { KV_KEYS, kvSet } from '../db/kv'
+import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import { recipeImageFileNameOf } from '../recipe-image'
 import { rewardImageFileNameOf } from '../reward-image'
 import {
@@ -269,7 +270,21 @@ export function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<ImportResult
   return withJob(deps, 'restore', null, () => restoreUnlocked(deps, gate))
 }
 
+/** The title of the refusal while household sharing is on (docs/specs/household-sync.md 12.2). */
+export const RESTORE_WHILE_SYNC_TITLE = 'Household sharing is on'
+
+/** Whether household sharing is on on this device: then a restore is refused (importBackup checks it again). */
+export async function isRestoreRefusedForSync(d: Driver): Promise<boolean> {
+  return (await kvGet(d, KV_KEYS.syncEnabled)) === '1'
+}
+
 async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportResult | null> {
+  // Household sharing on: refused before the PIN or the file picker, with the reason
+  // (12.2). importBackup refuses again inside its transaction.
+  if (await isRestoreRefusedForSync(await deps.getDb())) {
+    await deps.alert(RESTORE_WHILE_SYNC_TITLE, RESTORE_WHILE_SYNC_MESSAGE)
+    return null
+  }
   if (!(await passGate(deps, gate, 'Restore from backup'))) return null
   try {
     const picked = await deps.pickFile()

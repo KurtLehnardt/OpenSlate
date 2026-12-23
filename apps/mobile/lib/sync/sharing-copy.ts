@@ -1,0 +1,214 @@
+/**
+ * What Settings, Household sharing says (docs/specs/household-sync.md 7.2, 8.9,
+ * 11, 15): pure text for the sync status, the turn-on outcomes, the join and the
+ * warnings, so the wording is unit-tested and the screen stays thin. Device
+ * neutral: the app runs on iPhone and iPad alike.
+ *
+ * `responseLost` (an answer that never came) reads exactly as `networkUnavailable`
+ * (no network): both are "waiting for a connection" and neither is an error of its
+ * own (8.8, 8.9; #279 R2-4).
+ */
+import { SYNC_TABLES } from './codec'
+import type { JoinResult, TurnOnResult } from './engine'
+import type { MarkerFailed, SyncView } from './runtime'
+import type { OffNotice, PauseReason, SyncStatus, UploadMarker } from './state'
+import { CONNECTION_CODES, RETRYABLE_CODES } from './types'
+
+export interface Message {
+  title: string
+  message: string
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** What the household in iCloud holds, said once (G6; photos follow in a later version, section 9). */
+export const SHARED_DATA =
+  'the calendar (OpenSlate events), chores and routines, rewards, lists, meals, recipes, pantry, family members and calendar subscriptions'
+
+/** The explanation at the top of the screen (7.2 step 1, 15). */
+export const SHARING_EXPLANATION = [
+  `Household sharing keeps ${SHARED_DATA} the same on your devices.`,
+  "It stores the household in your own iCloud account. For now it is shared only with devices signed in to the same Apple Account. Apple stores it. OpenSlate has no server and cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
+  'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too. Photo albums and photos stay on this device for now.',
+]
+
+/** The connection wording, for no network and for an answer that never came alike. */
+export const WAITING_FOR_CONNECTION = 'Waiting for a connection. Changes stay on this device and are sent once it can reach iCloud.'
+
+/** Why the engine (or the copied-device check) turned sync off without being asked. */
+export function noticeText(notice: OffNotice): string {
+  switch (notice) {
+    case 'zone_gone':
+      return 'The household is no longer in iCloud, or no longer shared with this device. Sync is off on this device, and everything on it stays.'
+    case 'upload_taken_over':
+      return 'Another device replaced the household in iCloud. Sync is off on this device, and everything on it stays.'
+    case 'device_copied':
+      return 'This device was restored from another one. Turn sync on again to use the household in iCloud.'
+  }
+}
+
+/** Why sync is paused (8.9). */
+export function pauseText(reason: PauseReason, record?: string | null): string {
+  switch (reason) {
+    case 'newer_shape':
+      return 'Update OpenSlate on this device to keep syncing. Another device wrote the household with a newer version.'
+    case 'account_changed':
+      return 'Sync is paused: this device is not signed in to the iCloud account that holds the household. Sign in again in the Settings app, or turn sync off. Everything on this device stays.'
+    case 'quota':
+      return 'iCloud storage is full. Changes from this device wait until there is room; changes from other devices still arrive.'
+    case 'household_mismatch':
+      return 'This device belongs to a different household than the one in iCloud. Use the household in iCloud, or turn sync off.'
+    case 'needs_verification':
+      return 'iCloud needs to check this device. Open the invitation link again, then sync.'
+    case 'permission':
+      return 'This device can no longer make changes to the household in iCloud. Ask the owner to check the sharing.'
+    case 'deletion_refused':
+      return `iCloud keeps refusing to delete a record${record ? ` (${record})` : ''}. Sync is paused until it takes it.`
+  }
+}
+
+/** The last error of a run that did not pause. Connection problems read alike; other passing errors as "tries again". */
+export function errorText(code: string): string {
+  if (CONNECTION_CODES.has(code)) return WAITING_FOR_CONNECTION
+  if (code === 'internalError' || code === 'internal' || code === 'brokenReference') {
+    return 'Sync could not finish this time and tries again later. Changes stay on this device.'
+  }
+  if (RETRYABLE_CODES.has(code)) return 'iCloud is busy. Sync tries again shortly.'
+  if (code === 'changeTokenExpired') return 'Sync is catching up with iCloud and tries again shortly.'
+  return `Sync could not finish (${code}) and tries again later. Changes stay on this device.`
+}
+
+/** How far the first upload or a Replace has got (it runs table by table, 8.1 step 6). */
+export function uploadText(marker: UploadMarker): string {
+  const done = marker.table === null ? 0 : Math.max(0, SYNC_TABLES.indexOf(marker.table as (typeof SYNC_TABLES)[number]))
+  const what = marker.mode === 'replace' ? "Replacing the household in iCloud with this device's data" : 'Uploading the household to iCloud'
+  return `${what} (part ${Math.min(done + 1, SYNC_TABLES.length)} of ${SYNC_TABLES.length}). It goes on by itself, also after the app is closed and opened again.`
+}
+
+/** The counts the status shows (8.1 step 3, 8.6): held back, waiting for it, and held in quarantine. */
+export function countLines(status: SyncStatus): string[] {
+  const out: string[] = []
+  if (status.heldBack > 0) {
+    out.push(`${plural(status.heldBack, 'change on this device cannot', 'changes on this device cannot')} be shared. ${status.heldBack === 1 ? 'It is' : 'They are'} tried again after the next edit or an app update.`)
+  }
+  const waiting = (status.savesWaiting ?? 0) + (status.deletionsWaiting ?? 0)
+  if (waiting > 0) out.push(`${plural(waiting, 'more change waits', 'more changes wait')} for ${status.heldBack === 1 ? 'it' : 'them'}.`)
+  if (status.quarantined > 0) {
+    out.push(`${plural(status.quarantined, 'change from another device cannot', 'changes from other devices cannot')} be shown on this device yet. Updating OpenSlate may fix this.`)
+  }
+  return out
+}
+
+/** The status line: off, uploading, paused, waiting, or when it last synced. */
+export function statusText(view: SyncView, formatTime: (iso: string) => string): string {
+  if (!view.enabled) return 'Off on this device.'
+  if (view.status.paused) return pauseText(view.status.paused, view.status.pausedRecord)
+  if (view.upload) return uploadText(view.upload)
+  if (view.status.lastError) return errorText(view.status.lastError)
+  if (view.running) return 'Syncing...'
+  return view.status.lastSuccessAt ? `On. Last synced ${formatTime(view.status.lastSuccessAt)}.` : 'On. Not synced yet.'
+}
+
+/** What a turn-on, a Replace or a marker failure means, when it is not a success the screen shows by itself. */
+export function turnOnMessage(r: TurnOnResult | MarkerFailed): Message | null {
+  switch (r.kind) {
+    case 'uploading':
+    case 'already_on':
+    case 'choose':
+    case 'stalled':
+      return null
+    case 'no_account': {
+      const why =
+        r.status === 'restricted'
+          ? 'iCloud is restricted on this device (Screen Time or device management).'
+          : r.status === 'temporarilyUnavailable'
+            ? 'iCloud needs attention in the Settings app.'
+            : 'This device is not signed in to iCloud.'
+      return { title: 'Sign in to iCloud', message: `${why} Open the Settings app, sign in with your Apple Account and turn on iCloud, then try again.` }
+    }
+    case 'no_household':
+      return { title: 'No household yet', message: 'Set up the household first, then turn on sharing.' }
+    case 'not_owner':
+      return { title: 'Not available', message: 'Only the owner of the household can turn on sharing this way.' }
+    case 'busy':
+      return { title: 'Another device is uploading', message: 'Another device is uploading the household. Try again when it has finished.' }
+    case 'update_required':
+      return { title: 'Update OpenSlate first', message: 'The household in iCloud was written by a newer version of OpenSlate. Update OpenSlate on this device, then try again.' }
+    case 'conflict':
+      return { title: 'Choose again', message: 'Another device changed the household in iCloud at the same moment. Choose again.' }
+    case 'marker_failed':
+      return { title: 'Try again', message: 'This device could not save its sync marker in the Keychain. Unlock the device and try again.' }
+  }
+}
+
+/** What a join means when it did not simply finish. */
+export function joinMessage(r: JoinResult | MarkerFailed): Message | null {
+  switch (r.kind) {
+    case 'joined':
+      return r.quarantined > 0
+        ? {
+            title: 'Household joined',
+            message: `${plural(r.quarantined, 'change', 'changes')} from iCloud cannot be shown on this device yet. Updating OpenSlate may fix this.`,
+          }
+        : null
+    case 'cancelled':
+      return null
+    case 'busy':
+      return { title: 'Please wait', message: 'A backup, restore or erase is running. Try again when it has finished.' }
+    case 'not_ready':
+      return { title: 'Not ready yet', message: 'The household in iCloud is not ready: its first upload has not finished. Try again later.' }
+    case 'update_required':
+      return { title: 'Update OpenSlate first', message: 'The household in iCloud was written by a newer version of OpenSlate. Update OpenSlate on this device, then try again.' }
+    case 'household_invalid':
+      return { title: 'Update OpenSlate or iOS', message: `This device cannot use the household in iCloud yet (${r.detail}). Update OpenSlate or iOS on this device, then try again. Nothing on this device was changed.` }
+    case 'marker_failed':
+      return turnOnMessage(r)
+  }
+}
+
+/** The question before Use the household in iCloud (7.4 step 2, 11.2). */
+export function joinQuestion(pending: number): Message {
+  const lost = pending > 0 ? ` ${plural(pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost. Back up first to keep a copy.` : ''
+  return {
+    title: 'Use the household in iCloud?',
+    message: `The household in iCloud replaces ${SHARED_DATA} on this device. Photo albums and photos stay if it is the same household. The PIN stays.${lost}`,
+  }
+}
+
+/** The question before Replace iCloud with this device's data (11.2). */
+export const REPLACE_QUESTION: Message = {
+  title: "Replace iCloud with this device's data?",
+  message:
+    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted.",
+}
+
+/** The question before Delete the household from iCloud (7.2 step 4, 11.1). */
+export const DELETE_QUESTION: Message = {
+  title: 'Delete the household from iCloud?',
+  message: 'The household is deleted from iCloud. Every device stops syncing and keeps its own data. Turning sharing on again starts a new upload from this device.',
+}
+
+/** What the person chooses between when the zone already holds a ready household (11.2). */
+export const CHOOSE_TEXT = 'iCloud already has a household. Choose which copy to keep.'
+
+/** When another device's upload stopped (7.2 step 4): Replace or Delete; using it is not offered. */
+export const STALLED_TEXT =
+  "Another device started uploading the household to iCloud and stopped before it finished. Replace it with this device's data, or delete it from iCloud and start again."
+
+/** The warning before Turn off (11.1). */
+export function turnOffQuestion(info: { pending: number; uploading: boolean; status: SyncStatus }): Message {
+  const parts = ['Sync stops on this device. Everything on it stays, and other devices keep syncing with each other.']
+  if (info.uploading) {
+    parts.push(
+      'This device is still uploading the household. Turning off stops the upload, and the household in iCloud stays incomplete until this device turns sharing on again or it is deleted from iCloud.'
+    )
+  }
+  if (info.pending > 0) {
+    parts.push(
+      `${plural(info.pending, 'change on this device has', 'changes on this device have')} not been sent. They stay on this device, but if you later choose Use the household in iCloud they are replaced.`
+    )
+  }
+  const waiting = info.status.heldBack + (info.status.savesWaiting ?? 0) + (info.status.deletionsWaiting ?? 0)
+  if (waiting > 0) parts.push(`That includes ${plural(waiting, 'change that iCloud refuses or that waits', 'changes that iCloud refuses or that wait')} for one.`)
+  return { title: 'Turn off sharing on this device?', message: parts.join(' ') }
+}

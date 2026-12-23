@@ -9,8 +9,10 @@
  * a cycle (the engine's run()). A run never starts while a backup, restore,
  * erase, join or photo import holds its lock.
  *
- * Phase 1: nothing in the app creates a scheduler yet. Phase 3 binds it to the
- * app state, the db bus and the screensaver in components/sync/syncRuntime.ts.
+ * lib/sync/runtime.ts creates it and binds it to the app state, the db bus and
+ * the screensaver; components/sync/syncRuntime.ts gives it the platform's pieces.
+ * Every error result backs off the same way, so `responseLost` (an answer that
+ * never came) is retried exactly as `networkUnavailable` (no network), 8.8.
  */
 import { currentBackupJob } from '../backup/busy'
 import type { Driver } from '../db/driver'
