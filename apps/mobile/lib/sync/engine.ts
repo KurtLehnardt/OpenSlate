@@ -4,9 +4,10 @@
  * an expired change token, and join. Pure TypeScript over a Driver and a
  * SyncTransport, so it runs under vitest in node against FakeCloudKit.
  *
- * Phase 1: nothing in the app imports lib/sync yet, so sync stays off and no
- * CloudKit call is ever made. Phase 3 builds the engine in
- * components/sync/syncRuntime.ts with the CloudKit transport.
+ * The app builds it in one place: lib/sync/runtime.ts, bound to the platform and
+ * the CloudKit transport by components/sync/syncRuntime.ts, and only in a build
+ * made with OPENSLATE_ICLOUD_SYNC=1. Nothing calls CloudKit until a person turns
+ * sync on (G1).
  *
  * Every transaction a cycle runs (apply, acknowledge, conflict resolution,
  * quarantine recheck, upload marker) first checks that sync is still on under

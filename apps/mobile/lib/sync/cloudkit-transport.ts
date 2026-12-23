@@ -26,7 +26,10 @@
  *     applied), so a hung call never stalls a sync cycle; its late answer is dropped.
  *
  * Nothing here calls the network; the native module does, through CloudKit.
- * Phase 2 has no caller: components/sync/syncRuntime.ts arrives in phase 3.
+ * components/sync/syncRuntime.ts is the only file that imports this one (rule 5 of
+ * lib/no-cloud-code.test.ts), and only uses it in a build made with
+ * OPENSLATE_ICLOUD_SYNC=1. runCloudKitCheck below is the development-only CloudKit
+ * check (16.5, items 16 and 17).
  */
 import {
   getHouseholdSync,
@@ -41,6 +44,7 @@ import {
   RECORD_TYPES,
   SyncTransportError,
   type AccountStatus,
+  type CloudKitCheckReport,
   type BatchOp,
   type CreateMetaResult,
   type DatabaseChanges,
@@ -188,8 +192,15 @@ export function splitPoint(ops: readonly BatchOp[]): number | null {
 /** The request was too large for CloudKit: the caller halves it. */
 const TOO_LARGE = Symbol('limitExceeded')
 
-/** The longest a native call may take. The module's CloudKit timeouts (60 s a request, 120 s a call) answer first. */
-export const NATIVE_CALL_TIMEOUT_MS = 180_000
+/**
+ * The longest a native call may take before it fails as responseLost. CloudKit's own
+ * timeouts (60 s a request, 120 s an operation) answer first, but one native call can
+ * run two operations in a row (modifyAtomic and the fetch of a conflicting record,
+ * createMeta and saveMeta with theirs, findZones over both databases, a database feed
+ * of several pages), so this backstop leaves room for two and a half (#279, the
+ * round-2 review of #283). It only matters when CloudKit never answers.
+ */
+export const NATIVE_CALL_TIMEOUT_MS = 270_000
 
 class NativeCallTimedOut extends Error {}
 
@@ -417,3 +428,110 @@ export function createCloudKitTransport(scope: Scope, native: HouseholdSyncModul
   return new CloudKitTransport(native, scope)
 }
 
+
+/** The record names the CloudKit check uses in its throwaway zone. */
+const PROBE = { again: 'probe:again', gone: 'probe:gone', fresh: 'probe:fresh', missing: 'probe:missing' } as const
+
+/** A Row record for the probe zone, in the protocol's fields (the schema of cloudkit-schema.ckdb). */
+function probeSave(name: string, systemFields: string | null): NativeSave {
+  return {
+    name,
+    type: RECORD_TYPES.row,
+    fields: { t: 'probe', rid: name.slice('probe:'.length), shape: 1, stamp: '2026-01-01T00:00:00.000Z|probe', data: '{}' },
+    systemFields,
+  }
+}
+
+/**
+ * The development-only CloudKit check (docs/specs/household-sync.md 16.5, items 16
+ * and 17; section 19). In a throwaway zone `probe` of the private database it saves
+ * two records, deletes both, saves one again with its old system fields, deletes a
+ * record that does not exist in one atomic batch with a new save, and fetches the
+ * zone's changes since before the first save. It reports whether the save of the
+ * deleted record answered `unknownItem` or re-created it, whether the missing
+ * record's delete answered `unknownItem`, whether the feed reported the deletion of
+ * the record that stayed deleted, and every code a deletion answered. Then it
+ * deletes the zone. It reads and writes nothing else, and never the household zone.
+ *
+ * Settings, Household sharing offers it only in development builds, behind the PIN.
+ * Answers go straight from the native module, without the transport's unknownItem
+ * rules, so they are what CloudKit said.
+ */
+export async function runCloudKitCheck(native: HouseholdSyncModule | null = getHouseholdSync()): Promise<CloudKitCheckReport> {
+  const report: CloudKitCheckReport = {
+    saveAfterDelete: 'not run',
+    deleteMissing: 'not run',
+    deleteMissingBatchSave: 'not run',
+    feedReportsDeletion: null,
+    deletionCodes: [],
+    zoneDeleted: false,
+    steps: [],
+  }
+  const step = (text: string) => report.steps.push(text)
+  if (!native || !native.isConfigured()) {
+    step('This build has no household sync (OPENSLATE_ICLOUD_SYNC is not 1).')
+    return report
+  }
+  const failedOf = (res: NativeResult<unknown>) => (res.error ? res.error.code : null)
+  const itemCode = (res: NativeResult<{ saved: { name: string }[]; deleted: string[]; failures: NativeItemFailure[] }>, name: string, op: 'save' | 'delete') => {
+    if (res.error) return res.error.code
+    const v = res.value
+    if (!isObject(v)) return 'malformed'
+    const failures = Array.isArray(v.failures) ? (v.failures as NativeItemFailure[]) : []
+    const f = failures.find((x) => x.name === name && x.op === op)
+    if (f) return f.code
+    const done = op === 'save' ? (Array.isArray(v.saved) ? v.saved.some((x) => x.name === name) : false) : Array.isArray(v.deleted) && v.deleted.includes(name)
+    return done ? 'ok' : 'not reported'
+  }
+  const created = await native.createZone('probe')
+  if (created.error || !created.value) {
+    step(`createZone(probe): ${created.error?.code ?? 'no zone'}`)
+    return report
+  }
+  const zone = created.value
+  step('createZone(probe): ok')
+  try {
+    const start = await native.fetchZoneChanges('private', zone, null, 100)
+    if (start.error || !start.value) {
+      step(`fetchZoneChanges(from the start): ${failedOf(start) ?? 'no answer'}`)
+      return report
+    }
+    const token = start.value.token
+    step('fetchZoneChanges(from the start): ok')
+
+    const first = await native.modifyAtomic('private', zone, [probeSave(PROBE.again, null), probeSave(PROBE.gone, null)], [])
+    step(`save ${PROBE.again} and ${PROBE.gone}: ${itemCode(first, PROBE.again, 'save')}, ${itemCode(first, PROBE.gone, 'save')}`)
+    const saved = first.value && Array.isArray(first.value.saved) ? first.value.saved.find((x) => x.name === PROBE.again) : undefined
+    if (!saved) return report
+    const oldFields = saved.systemFields
+
+    const del = await native.modifyAtomic('private', zone, [], [PROBE.again, PROBE.gone])
+    const delCodes = [itemCode(del, PROBE.again, 'delete'), itemCode(del, PROBE.gone, 'delete')]
+    report.deletionCodes.push(...delCodes)
+    step(`delete ${PROBE.again} and ${PROBE.gone}: ${delCodes.join(', ')}`)
+
+    const again = await native.modifyAtomic('private', zone, [probeSave(PROBE.again, oldFields)], [])
+    report.saveAfterDelete = itemCode(again, PROBE.again, 'save')
+    step(`save ${PROBE.again} again with its old system fields: ${report.saveAfterDelete}`)
+
+    const missing = await native.modifyAtomic('private', zone, [probeSave(PROBE.fresh, null)], [PROBE.missing])
+    report.deleteMissing = itemCode(missing, PROBE.missing, 'delete')
+    report.deleteMissingBatchSave = itemCode(missing, PROBE.fresh, 'save')
+    report.deletionCodes.push(report.deleteMissing)
+    step(`one atomic batch, save ${PROBE.fresh} and delete ${PROBE.missing}: save ${report.deleteMissingBatchSave}, delete ${report.deleteMissing}`)
+
+    const feed = await native.fetchZoneChanges('private', zone, token, 100)
+    if (feed.error || !feed.value) {
+      step(`fetchZoneChanges(since before the first save): ${failedOf(feed) ?? 'no answer'}`)
+    } else {
+      const deleted = Array.isArray(feed.value.deleted) ? feed.value.deleted : []
+      report.feedReportsDeletion = deleted.includes(PROBE.gone)
+      step(`fetchZoneChanges(since before the first save): deletions [${deleted.join(', ')}]`)
+    }
+    return report
+  } finally {
+    const gone = await native.deleteZone('private', zone)
+    report.zoneDeleted = !gone.error
+    step(`deleteZone(probe): ${gone.error?.code ?? 'ok'}`)
+  }
+}

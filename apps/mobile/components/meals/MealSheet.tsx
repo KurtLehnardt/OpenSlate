@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
@@ -50,7 +50,36 @@ export interface MealSheetProps {
   onSetMembers?: (memberIds: string[]) => void;
   /** The meal has a linked calendar event, whose members follow the chips: a note under them says so. */
   hasCalendarEvent?: boolean;
+  /** The heading; default "Dinner · Tuesday 23 December". */
+  title?: string;
+  /** The header's leading button (default "Done"), which calls onClose. */
+  closeLabel?: string;
+  /** A header button after the title (a draft's Save). */
+  onSave?: () => void;
+  saveLabel?: string;
+  /** False: the slot has no meal of its own (only repeats fall on it). The sheet offers "Plan a meal" instead of dishes. */
+  planned?: boolean;
+  /** With planned false: opens the picker to plan the slot's own meal. */
+  onPlanMeal?: () => void;
+  /** The only dish cannot be removed (a repeat's draft: Stop repeating removes it); its Remove button is disabled. */
+  keepLastDish?: boolean;
+  /** The removal button's words (default "Remove meal"). */
+  removeMealLabel?: string;
+  /** False: the removal button calls onRemoveMeal at once, for a caller that asks its own question. */
+  confirmRemoval?: boolean;
+  /** The meal's repeat (P6), before the removal button. */
+  mealRepeat?: ReactNode;
+  /** More sections after the meal: the repeats that fall on the day (P6). */
+  children?: ReactNode;
+  /** The Save and removal buttons, for an action sheet to point at on a regular-width screen. */
+  saveRef?: Ref<ButtonHandle>;
+  removeRef?: Ref<ButtonHandle>;
 }
+
+type ButtonHandle = React.ComponentRef<typeof TouchableOpacity>;
+
+/** Read on the only dish's Remove button in a repeat's draft. */
+export const KEEP_LAST_DISH_HINT = 'A repeating meal keeps at least one dish. Use Stop repeating to remove it.';
 
 /**
  * The meal sheet (docs/specs/meal-planner-depth.md 10.2): a planned meal's
@@ -81,6 +110,19 @@ export function MealSheet({
   memberIds = [],
   onSetMembers,
   hasCalendarEvent = false,
+  title,
+  closeLabel = 'Done',
+  onSave,
+  saveLabel = 'Save',
+  planned = true,
+  onPlanMeal,
+  keepLastDish = false,
+  removeMealLabel = 'Remove meal',
+  confirmRemoval = true,
+  mealRepeat,
+  children,
+  saveRef,
+  removeRef,
 }: MealSheetProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeMealSheetStyles(colors), [colors]);
@@ -102,6 +144,7 @@ export function MealSheet({
     if (next && onSetMembers) onSetMembers(next);
   };
   const full = dishes.length >= MAX_DISHES;
+  const keepOnly = keepLastDish && dishes.length === 1;
 
   const saveRename = async () => {
     if (!editing) return;
@@ -126,6 +169,10 @@ export function MealSheet({
   };
 
   const removeMeal = () => {
+    if (!confirmRemoval) {
+      onRemoveMeal();
+      return;
+    }
     const prompt = removeMealPrompt(dishes.length, categoryName, dayLabel);
     Alert.alert(prompt.title, prompt.message, [
       { text: 'Cancel', style: 'cancel' },
@@ -141,16 +188,30 @@ export function MealSheet({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.headerButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Done">
-          <Text style={styles.headerButtonText}>Done</Text>
+        <TouchableOpacity style={styles.headerButton} onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel}>
+          <Text style={styles.headerButtonText}>{closeLabel}</Text>
         </TouchableOpacity>
         <View style={[styles.titleBox, { backgroundColor: categoryTint }]}>
           <View style={[styles.titleDot, { backgroundColor: categoryColor }]} />
           <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
-            {mealSheetTitle(categoryName, dayLabel)}
+            {title ?? mealSheetTitle(categoryName, dayLabel)}
           </Text>
         </View>
-        <View style={styles.headerButton} />
+        {onSave ? (
+          <TouchableOpacity
+            ref={saveRef}
+            style={[styles.headerButton, busy && styles.wideButtonDisabled]}
+            onPress={onSave}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel={saveLabel}
+            accessibilityState={{ disabled: busy }}
+          >
+            <Text style={[styles.headerButtonText, styles.saveText]}>{saveLabel}</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.headerButton} />
+        )}
       </View>
 
       {error ? (
@@ -160,6 +221,21 @@ export function MealSheet({
       ) : null}
 
       <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        {planned ? null : (
+          <TouchableOpacity
+            style={[styles.wideButton, styles.addButton, busy && styles.wideButtonDisabled]}
+            onPress={onPlanMeal}
+            disabled={busy || !onPlanMeal}
+            accessibilityRole="button"
+            accessibilityLabel={`Plan a meal for ${categoryName} on ${dayLabel}`}
+            accessibilityState={{ disabled: busy || !onPlanMeal }}
+          >
+            <Ionicons name="add" size={18} color={colors.textPrimary} />
+            <Text style={styles.wideButtonText}>Plan a meal</Text>
+          </TouchableOpacity>
+        )}
+        {planned ? (
+          <>
         {dishes.map((dish, i) => {
           const labels = dishActionLabels(dish.title);
           const isEditing = editing?.id === dish.id;
@@ -269,12 +345,13 @@ export function MealSheet({
                     <TouchableOpacity
                       style={styles.action}
                       onPress={() => removeDish(dish)}
-                      disabled={busy}
+                      disabled={busy || keepOnly}
                       accessibilityRole="button"
                       accessibilityLabel={labels.remove}
-                      accessibilityState={{ disabled: busy }}
+                      accessibilityHint={keepOnly ? KEEP_LAST_DISH_HINT : undefined}
+                      accessibilityState={{ disabled: busy || keepOnly }}
                     >
-                      <Ionicons name="trash-outline" size={18} color={colors.dangerText} />
+                      <Ionicons name="trash-outline" size={18} color={keepOnly ? colors.textTertiary : colors.dangerText} />
                     </TouchableOpacity>
                   </View>
                 </>
@@ -329,16 +406,22 @@ export function MealSheet({
           </View>
         ) : null}
 
+        {mealRepeat}
+
         <TouchableOpacity
+          ref={removeRef}
           style={[styles.wideButton, styles.removeButton, busy && styles.wideButtonDisabled]}
           onPress={removeMeal}
           disabled={busy}
           accessibilityRole="button"
-          accessibilityLabel="Remove meal"
+          accessibilityLabel={removeMealLabel}
           accessibilityState={{ disabled: busy }}
         >
-          <Text style={[styles.wideButtonText, { color: colors.dangerText }]}>Remove meal</Text>
+          <Text style={[styles.wideButtonText, { color: colors.dangerText }]}>{removeMealLabel}</Text>
         </TouchableOpacity>
+          </>
+        ) : null}
+        {children}
       </ScrollView>
     </View>
   );
@@ -360,6 +443,7 @@ export const makeMealSheetStyles = (colors: Palette) =>
     },
     headerButton: { minWidth: 60, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
     headerButtonText: { fontSize: 16, fontWeight: '600', color: colors.textSecondary },
+    saveText: { color: colors.textPrimary, textAlign: 'right' },
     titleBox: {
       flex: 1,
       flexDirection: 'row',

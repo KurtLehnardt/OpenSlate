@@ -29,6 +29,13 @@
  *     depth, docs/specs/meal-planner-depth.md section 9).
  *   - A replaced meal gets the planned recipe as its only dish: `upsertSlot`
  *     clears its extra dishes and keeps its members.
+ *   - A repeating meal (meal_series, P6) counts as a meal in each slot it falls
+ *     on. A slot that holds only repeats, the oldest of which has the planned
+ *     recipe as its first linked dish, is `unchanged`. Any other repeat is the
+ *     user's (`existing_meal`) unless `replace` allows it; a replace adds the
+ *     day to the repeat's skipped days (meal_series.skipDay), in this
+ *     transaction, and writes the meal. A plan that follows its own earlier
+ *     meal (`previous`) writes the meal and leaves the repeats as they are.
  *   - Applying never deletes a meal, an event or a list item.
  *
  * Idempotent: applying the same plan again changes nothing. Meals are
@@ -54,7 +61,7 @@ import { PLAN_SLOTS, type MealPlan, type PlannerPantryItem, type PlannerRecipe, 
 import { emit } from '../db/bus'
 import { effectiveStaples, resolveMealPlanSettings } from './settings'
 import type { Repos } from '../db/repos/types'
-import type { EventRecord, ListItemRecord, MealRecord, RecipeRecord } from '../db/rows'
+import type { EventRecord, ListItemRecord, MealRecord, MealSeriesRecord, RecipeRecord } from '../db/rows'
 import {
   groceryAdditions,
   type GroceryAddition,
@@ -65,6 +72,7 @@ import {
 } from './grocery'
 import { mealCalendarEvent, type HouseholdSettings } from './calendar'
 import { linkedRecipeIds } from '../meal-dishes'
+import { seriesOccurrences } from '../meal-series'
 
 /** A slot of the plan: `YYYY-MM-DD` plus meal slot. */
 export interface SlotRef {
@@ -274,10 +282,22 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
   // --- Meals --------------------------------------------------------------------------------------
   const dates = plan.slots.map((s) => s.date).sort()
   const existing = new Map<string, MealRecord>()
+  /** The repeating meals that fall in each slot (P6), oldest first; a skipped day has none. */
+  const repeating = new Map<string, MealSeriesRecord[]>()
   if (dates.length > 0) {
-    for (const m of await r.meals.listRange(householdId, dates[0], dates[dates.length - 1])) {
+    const [from, to] = [dates[0], dates[dates.length - 1]]
+    for (const m of await r.meals.listRange(householdId, from, to)) {
       existing.set(slotKey(m.date, m.meal_type), m)
     }
+    for (const o of seriesOccurrences(await r.mealSeries.listRange(householdId, from, to), from, to)) {
+      const key = slotKey(o.date, o.series.meal_type)
+      repeating.set(key, [...(repeating.get(key) ?? []), o.series])
+    }
+  }
+  /** Every linked dish of a slot: its meal's, then each repeat's (design section 9). */
+  const slotRecipeIds = (key: string): string[] => {
+    const meal = existing.get(key)
+    return [...(meal ? linkedRecipeIds(meal) : []), ...(repeating.get(key) ?? []).flatMap((s) => linkedRecipeIds(s))]
   }
   // Only what the planner PLANNED is ours. A locked slot of the previous plan is a meal the user
   // (or an earlier plan) had before, so it is never treated as written by this feature.
@@ -291,6 +311,8 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
   /** The meals this call created or changed, and the ones that were already right. */
   const changed: { meal: MealRecord; recipe: RecipeRecord }[] = []
   const unchanged: { meal: MealRecord; recipe: RecipeRecord }[] = []
+  /** Slots left as they are because a repeat already plans the recipe there (no meals row, so no event). */
+  const unchangedRepeats: string[] = []
 
   for (const s of plan.slots) {
     const key = slotKey(s.date, s.slot)
@@ -309,16 +331,32 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
       continue
     }
     const meal = existing.get(key)
+    const repeats = repeating.get(key) ?? []
     if (meal && meal.recipe_id === recipe.id) {
       slots.push({ ...base, status: 'unchanged', mealId: meal.id, title: meal.title })
       unchanged.push({ meal, recipe })
       continue
     }
-    if (meal) {
-      const ours = meal.recipe_id !== null && previousRecipe.get(key) === meal.recipe_id
+    // Only repeats fall on the day, and the oldest one's first linked dish is the planned recipe: nothing is written.
+    if (!meal && repeats.length > 0 && linkedRecipeIds(repeats[0])[0] === recipe.id) {
+      slots.push({ ...base, status: 'unchanged', title: repeats[0].title })
+      unchangedRepeats.push(key)
+      continue
+    }
+    if (meal || repeats.length > 0) {
+      // A repeat is never ours: only meals rows come from a plan.
+      const ours = !!meal && meal.recipe_id !== null && previousRecipe.get(key) === meal.recipe_id
       if (!ours && !replaceAll && !replaceSlots.has(key)) {
-        slots.push({ ...base, status: 'skipped', reason: 'existing_meal', mealId: meal.id, title: meal.title })
+        slots.push({ ...base, status: 'skipped', reason: 'existing_meal', mealId: meal?.id, title: meal?.title ?? repeats[0].title })
         continue
+      }
+    }
+    // Replacing a day a repeat falls on skips that day of the repeat, in this transaction (design section 9). Only a
+    // replace the family chose does: a plan following its own earlier meal (`previous`) leaves the repeats alone.
+    if (replaceAll || replaceSlots.has(key)) {
+      for (const series of repeats) {
+        await r.mealSeries.skipDay(series.id, s.date)
+        touched.add('meal_series')
       }
     }
     const written = await r.meals.upsertSlot({
@@ -332,7 +370,16 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
     slots.push(
       meal
         ? { ...base, status: 'replaced', mealId: written.id, title: written.title, previousRecipeId: meal.recipe_id, previousTitle: meal.title }
-        : { ...base, status: 'created', mealId: written.id, title: written.title }
+        : repeats.length > 0
+          ? {
+              ...base,
+              status: 'replaced',
+              mealId: written.id,
+              title: written.title,
+              previousRecipeId: linkedRecipeIds(repeats[0])[0] ?? null,
+              previousTitle: repeats[0].title,
+            }
+          : { ...base, status: 'created', mealId: written.id, title: written.title }
     )
     changed.push({ meal: written, recipe })
   }
@@ -373,14 +420,17 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
     // A created or replaced meal has one dish, the planned recipe. A meal already in place buys every
     // linked dish, its extra dishes too (design section 9).
     const wanted: { date: string; recipeIds: string[] }[] = changed.map(({ meal, recipe }) => ({ date: meal.date, recipeIds: [recipe.id] }))
+    // A slot already in place buys every linked dish of its meal and of every repeat that falls on it (P6).
     if (wantGroceries.includeUnchanged) {
-      for (const { meal } of unchanged) wanted.push({ date: meal.date, recipeIds: linkedRecipeIds(meal) })
+      for (const { meal } of unchanged) wanted.push({ date: meal.date, recipeIds: slotRecipeIds(slotKey(meal.date, meal.meal_type)) })
+      for (const key of unchangedRepeats) wanted.push({ date: key.split('\u0000')[0], recipeIds: slotRecipeIds(key) })
     }
     if (wantLocked) {
       for (const sl of plan.slots) {
         if (sl.source !== 'locked') continue
-        const meal = existing.get(slotKey(sl.date, sl.slot))
-        wanted.push({ date: sl.date, recipeIds: meal ? linkedRecipeIds(meal) : sl.recipeId ? [sl.recipeId] : [] })
+        const key = slotKey(sl.date, sl.slot)
+        const inPlace = existing.has(key) || repeating.has(key)
+        wanted.push({ date: sl.date, recipeIds: inPlace ? slotRecipeIds(key) : sl.recipeId ? [sl.recipeId] : [] })
       }
     }
     // Extra dishes' recipes were not read with the plan's.

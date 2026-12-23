@@ -3,8 +3,9 @@
  *
  * Three steps, so nothing is written until the user confirms:
  *   1. `buildWeekGroceries` (PURE) turns the week's meals into preview rows.
- *      Every linked dish of a meal counts, the extra dishes too (meal planner
- *      depth, docs/specs/meal-planner-depth.md section 9).
+ *      Every linked dish of a meal counts, the extra dishes too, and every
+ *      day a repeating meal falls on counts as a meal (meal planner depth,
+ *      docs/specs/meal-planner-depth.md section 9).
  *   2. `loadWeekGroceries` reads the database and calls step 1.
  *   3. `addWeekToList` writes the rows the user left ticked in ONE `repos.tx`
  *      (which also writes change_log, through the table triggers), and
@@ -50,6 +51,7 @@ import {
 } from './grocery'
 import { categoriesOf, isHidden } from './categories'
 import { linkedRecipeIds } from '../meal-dishes'
+import { seriesOccurrences } from '../meal-series'
 import { effectiveStaples, resolveMealPlanSettings } from './settings'
 
 /** One line of the preview sheet. */
@@ -262,12 +264,23 @@ export async function loadWeekGroceries(options: WeekOptions): Promise<WeekPrevi
   // A hidden meal category stays in the database but is not shown and not shopped for (design 5.2, the owner's decision).
   const categories = categoriesOf(household.settings)
   const meals = (await repos.meals.listRange(household.id, options.startDate, options.endDate)).filter((m) => !isHidden(categories, m.meal_type))
-  // Every linked dish of every meal, the first and the extra ones (design section 9); a typed dish adds nothing.
-  const recipeIds = [...new Set(meals.flatMap(linkedRecipeIds))]
+  // Every day a repeating meal falls on in the week counts as a meal (P6): skipped days are not occurrences, and a
+  // hidden category's repeats are left out like its meals.
+  const repeats = seriesOccurrences(
+    await repos.mealSeries.listRange(household.id, options.startDate, options.endDate),
+    options.startDate,
+    options.endDate
+  ).filter((o) => !isHidden(categories, o.series.meal_type))
+  const days: { date: string; recipeIds: string[] }[] = [
+    ...meals.map((m) => ({ date: m.date, recipeIds: linkedRecipeIds(m) })),
+    ...repeats.map((o) => ({ date: o.date, recipeIds: linkedRecipeIds(o.series) })),
+  ]
+  // Every linked dish of every meal and repeat, the first and the extra ones (design section 9); a typed dish adds nothing.
+  const recipeIds = [...new Set(days.flatMap((d) => d.recipeIds))]
   const recipes = new Map((await repos.recipes.getMany(recipeIds)).map((r) => [r.id, r]))
   let mealCount = 0
-  const planned: GroceryMeal[] = meals.flatMap((m) => {
-    const found = linkedRecipeIds(m).flatMap((id) => {
+  const planned: GroceryMeal[] = days.flatMap((m) => {
+    const found = m.recipeIds.flatMap((id) => {
       const recipe = recipes.get(id)
       return recipe ? [{ recipe: toPlannerRecipe(recipe), date: m.date }] : []
     })

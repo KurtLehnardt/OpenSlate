@@ -1,0 +1,168 @@
+/**
+ * The platform binding of household sync (components/sync/syncRuntime.ts; issue
+ * #279): a build without OPENSLATE_ICLOUD_SYNC=1 behaves exactly as before (no
+ * database access, no Keychain item, no listener, no CloudKit call, no Household
+ * sharing row), and with the flag but sync off, the real runtime over the real
+ * CloudKit transport calls nothing but isConfigured (16.2, the sync-off spy test).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Driver } from '../../lib/db/driver'
+
+const state = vi.hoisted(() => ({
+  native: null as unknown,
+  db: null as unknown,
+  appListeners: [] as ((s: string) => void)[],
+  secure: new Map<string, string>(),
+}))
+
+const AppState = vi.hoisted(() => ({
+  currentState: 'active',
+  addEventListener: vi.fn((_event: string, fn: (s: string) => void) => {
+    state.appListeners.push(fn)
+    return { remove: () => void (state.appListeners = state.appListeners.filter((f) => f !== fn)) }
+  }),
+}))
+const secureStore = vi.hoisted(() => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlockThisDeviceOnly',
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'whenUnlockedThisDeviceOnly',
+  getItemAsync: vi.fn(async (key: string) => state.secure.get(key) ?? null),
+  setItemAsync: vi.fn(async (key: string, value: string) => void state.secure.set(key, value)),
+  deleteItemAsync: vi.fn(async (key: string) => void state.secure.delete(key)),
+}))
+const getDb = vi.hoisted(() => vi.fn(async () => state.db))
+
+vi.mock('react-native', () => ({ AppState, Platform: { OS: 'ios', Version: '18.2' } }))
+vi.mock('expo-secure-store', () => secureStore)
+vi.mock('expo', () => ({ requireOptionalNativeModule: () => state.native }))
+vi.mock('../../lib/db/client', () => ({ getDb }))
+vi.mock('../../lib/app-info', () => ({ getAppVersionInfo: () => ({ version: '1.0.0', build: '7' }) }))
+
+const { openNodeDriver } = await import('../../lib/db/testing/node-driver')
+const { MIGRATIONS, runMigrations } = await import('../../lib/db/migrations')
+
+/** Fresh copies of the binding, the flags and the bus: the module wrapper caches the native module it found. */
+async function load() {
+  vi.resetModules()
+  return {
+    runtimeModule: await import('./syncRuntime'),
+    householdSyncFlags: (await import('./syncStore')).householdSyncFlags,
+    emit: (await import('../../lib/db/bus')).emit,
+  }
+}
+let loaded: Awaited<ReturnType<typeof load>> | null = null
+
+const METHODS = [
+  'isConfigured',
+  'accountStatus',
+  'findZones',
+  'createZone',
+  'deleteZone',
+  'fetchDatabaseChanges',
+  'fetchZoneChanges',
+  'modifyAtomic',
+  'fetchMeta',
+  'createMeta',
+  'saveMeta',
+] as const
+
+/** A native module whose every method is a spy; only isConfigured answers. */
+function spyModule(configured: boolean) {
+  const calls: string[] = []
+  const mod: Record<string, unknown> = {}
+  for (const m of METHODS) {
+    mod[m] = vi.fn((..._args: unknown[]) => {
+      calls.push(m)
+      if (m === 'isConfigured') return configured
+      return Promise.resolve({ error: { code: 'internalError', message: 'not expected in this test' } })
+    })
+  }
+  return { mod, calls }
+}
+
+async function freshDb(): Promise<Driver & { close(): void }> {
+  const db = openNodeDriver()
+  await runMigrations(db, MIGRATIONS)
+  return db
+}
+
+const kvDump = (db: Driver) => db.all<{ key: string; value: string | null }>('SELECT key, value FROM kv ORDER BY key')
+
+beforeEach(() => {
+  state.secure.clear()
+  state.appListeners = []
+  AppState.addEventListener.mockClear()
+  secureStore.getItemAsync.mockClear()
+  secureStore.setItemAsync.mockClear()
+  secureStore.deleteItemAsync.mockClear()
+  getDb.mockClear()
+})
+
+afterEach(() => {
+  loaded?.runtimeModule.resetHouseholdSyncForTests()
+  loaded = null
+  vi.useRealTimers()
+})
+
+describe('a build without household sync behaves exactly as before', () => {
+  it.each([
+    ['no native module (Expo Go, Android, the web)', null],
+    ['the module, but built without OPENSLATE_ICLOUD_SYNC=1', 'unconfigured'],
+  ] as const)('%s: nothing is read, written, listened to or called', async (_name, kind) => {
+    const spy = spyModule(false)
+    state.native = kind === null ? null : spy.mod
+    const db = await freshDb()
+    state.db = db
+    const before = await kvDump(db)
+    loaded = await load()
+    const { runtimeModule, householdSyncFlags, emit } = loaded
+
+    expect(await runtimeModule.startHouseholdSync()).toBeNull()
+    expect(runtimeModule.householdSyncRuntime()).toBeNull()
+    emit('list_items')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(getDb).not.toHaveBeenCalled()
+    expect(secureStore.getItemAsync).not.toHaveBeenCalled()
+    expect(secureStore.setItemAsync).not.toHaveBeenCalled()
+    expect(AppState.addEventListener).not.toHaveBeenCalled()
+    expect(await kvDump(db)).toEqual(before)
+    expect(spy.calls.filter((m) => m !== 'isConfigured')).toEqual([])
+    // No Household sharing row, no picture placeholder, no restore note: the flags stay off.
+    expect(householdSyncFlags.get()).toEqual({ available: false, enabled: false })
+  })
+})
+
+describe('a build with household sync, sync off', () => {
+  it('app start, foreground, local writes and ten minutes of timers make no CloudKit call (the real runtime and transport)', async () => {
+    vi.useFakeTimers()
+    const spy = spyModule(true)
+    state.native = spy.mod
+    const db = await freshDb()
+    state.db = db
+    const deviceId = (await db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'device_id'`))!.value
+    loaded = await load()
+    const { runtimeModule, householdSyncFlags, emit } = loaded
+
+    const rt = await runtimeModule.startHouseholdSync()
+    expect(rt).not.toBeNull()
+    expect(householdSyncFlags.get()).toEqual({ available: true, enabled: false })
+    // No marker yet: the database gets a device_id of its own, and the marker names it, saved this device only.
+    const newId = (await db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'device_id'`))!.value
+    expect(newId).not.toBe(deviceId)
+    expect(secureStore.setItemAsync).toHaveBeenCalledWith(runtimeModule.SYNC_DEVICE_MARKER_KEY, newId, {
+      keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+    })
+
+    for (const fn of state.appListeners) fn('background')
+    for (const fn of state.appListeners) fn('active')
+    emit('list_items')
+    emit('tasks')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(await rt!.syncNow()).toBeNull()
+
+    expect(spy.calls.filter((m) => m !== 'isConfigured')).toEqual([])
+    expect((await rt!.view()).enabled).toBe(false)
+    // Nothing of sync's own was written: no sync.* key.
+    expect((await kvDump(db)).filter((r) => r.key.startsWith('sync.'))).toEqual([])
+  })
+})

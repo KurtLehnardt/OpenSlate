@@ -95,6 +95,7 @@ vi.mock('../../app/settings/household', () => ({
     createElement('div', { 'data-testid': 'pane-household', 'data-active': String(embedded?.active) }),
 }))
 
+const { householdSyncFlags } = await import('../sync/syncStore')
 const { default: MoreScreen } = await import('../../app/(tabs)/more/index')
 const { default: SettingsCategoryScreen } = await import('../../app/settings/menu/[category]')
 const menu = await import('../../lib/settings/menu')
@@ -167,6 +168,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  householdSyncFlags.reset()
   document.body.innerHTML = ''
 })
 
@@ -208,7 +210,16 @@ describe('More: categories', () => {
     expect(new Set(routes).size).toBe(routes.length)
   })
 
-  it('the Labs Kroger row keeps its condition (useKrogerGroceryRow) and is the only conditional row', () => {
+  it('Household sharing is listed only in a build that has household sync (OPENSLATE_ICLOUD_SYNC=1)', () => {
+    state.kroger = true
+    expect(reachableRows().has('Household sharing')).toBe(false)
+    householdSyncFlags.set({ available: true, enabled: false })
+    expect(reachableRows().get('Household sharing')).toEqual({ route: '/settings/sharing', category: 'Security & data' })
+    const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.householdSync)
+    expect(conditional.map((i) => i.route)).toEqual(['/settings/sharing'])
+  })
+
+  it('the Labs Kroger row keeps its condition (useKrogerGroceryRow), and it and Household sharing are the only conditional rows', () => {
     state.kroger = false
     const hidden = reachableRows()
     expect(hidden.has('Grocery store')).toBe(false)
@@ -219,6 +230,9 @@ describe('More: categories', () => {
 
     const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.krogerLabs)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/grocery'])
+    // Every other row is shown whatever the device: only the Kroger and sharing rows have a condition.
+    const keys = new Set(menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).flatMap((i) => Object.keys(i)))
+    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['householdSync', 'krogerLabs'])
   })
 
   it('rows keep their subtitles as VoiceOver hints, live ones filled in', () => {
@@ -430,6 +444,7 @@ describe('More: routes, gates and copy', () => {
       'labs',
       'security',
       'household',
+      'sharing',
     ]) {
       expect(src(`app/settings/${screen}.tsx`), screen).toMatch(/useAdminGate\(/)
     }

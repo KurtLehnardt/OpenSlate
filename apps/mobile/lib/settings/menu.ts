@@ -26,6 +26,8 @@ export interface SettingsItem {
   live?: 'member' | 'household' | 'version'
   /** Labs: shown only while useKrogerGroceryRow() is true. */
   krogerLabs?: boolean
+  /** Household sharing: shown only in a build that has household sync (OPENSLATE_ICLOUD_SYNC=1). */
+  householdSync?: boolean
 }
 
 export interface SettingsCategory {
@@ -101,6 +103,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     items: [
       { label: 'Security PIN', subtitle: 'Set, change or reset the PIN', route: '/settings/security' },
       { label: 'Backup & Restore', subtitle: 'Back up, restore or erase all data', route: '/settings/data' },
+      // Only in a build made with household sync (OPENSLATE_ICLOUD_SYNC=1); other builds never show it.
+      { label: 'Household sharing', subtitle: 'Sync this household through your iCloud', route: '/settings/sharing', householdSync: true },
     ],
   },
   {
@@ -141,12 +145,15 @@ export interface ItemContext {
   householdName: string
   appVersion: string
   krogerGroceryRow: boolean
+  /** The build has household sync (components/sync/syncStore.ts). */
+  householdSyncRow: boolean
 }
 
-/** A category's rows as this device shows them: live subtitles filled in, the Kroger row only while allowed. */
+/** A category's rows as this device shows them: live subtitles filled in, the Kroger and sharing rows only while allowed. */
 export function visibleItems(category: SettingsCategory, ctx: ItemContext): SettingsItem[] {
   return category.items
     .filter((item) => !item.krogerLabs || ctx.krogerGroceryRow)
+    .filter((item) => !item.householdSync || ctx.householdSyncRow)
     .map((item) => {
       if (item.live === 'member') return { ...item, subtitle: ctx.memberName }
       if (item.live === 'household') return { ...item, subtitle: ctx.householdName }

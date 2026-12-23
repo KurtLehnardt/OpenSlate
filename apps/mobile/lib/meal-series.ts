@@ -249,10 +249,24 @@ const LOOKAHEAD_DAYS = MAX_SKIP_DATES + 366 * 2
 
 /** Whether the lineage of `root` shows on any day after `day` (within about three years). */
 export function lineageHasOccurrenceAfter(rows: readonly SeriesLike[], root: string, day: string): boolean {
+  return nextOccurrenceAfter(rows, root, day) !== null
+}
+
+/**
+ * The first day after `day` the lineage of `root` shows on, with the member
+ * that shows it (within about three years), or null. That member is the one a
+ * meal's own repeat edits from the meal's sheet (5.3, 10.2).
+ */
+export function nextOccurrenceAfter<S extends SeriesLike>(rows: readonly S[], root: string, day: string): SeriesOccurrence<S> | null {
   const lineage = lineageOf(rows, root)
   const from = addDays(day, 1)
   const to = addDays(day, LOOKAHEAD_DAYS)
-  return lineage.some((s) => seriesDays(s, lineage, from, to).length > 0)
+  let best: SeriesOccurrence<S> | null = null
+  for (const s of lineage) {
+    const first = seriesDays(s, lineage, from, to)[0]
+    if (first !== undefined && (best === null || first < best.date)) best = { series: s, date: first }
+  }
+  return best
 }
 
 // ---------------------------------------------------------------------------
@@ -340,8 +354,8 @@ export function stopWrites(rows: readonly MealSeriesRecord[], x: MealSeriesRecor
  * with nothing changed, carrying only the skips from `day` on) and `day` is
  * skipped there. When that member would itself be full (every skip lies after
  * `day`, always the case when `day` is X's own first day), the member starts on
- * the first skipped day after `day` instead, takes the skips from there on, and
- * X keeps the skips before it plus `day`.
+ * the first skipped day after `day` instead and takes every live skip, and X
+ * keeps only `day` (no live skip of X lies before that member's start).
  */
 export function skipWrites(rows: readonly MealSeriesRecord[], x: MealSeriesRecord, day: string): SeriesWrite[] {
   if (x.skip_dates.includes(day)) return []
@@ -384,25 +398,53 @@ export type RepeatSource = Pick<
 > & { id: string; date: string }
 
 /**
+ * The skipped days of R when "make this meal repeat" writes it again over an
+ * earlier lineage of M (#329 review, F1): M's own date, then every later day
+ * the new rule falls on that is
+ * - skipped by the old lineage (on R or on a member it deletes), or
+ * - a day with a meal in M's slot (`mealDays`): a "this day only" meal or a
+ *   Plan my week replace, whose skip a stop may have dropped (the repository
+ *   keeps only the skips inside a series' days, spec 5.6) or that a deleted
+ *   member held.
+ * So a day the family changed never shows two menus. The first day of an
+ * emptied member is skipped only to empty it (emptiedRow), so that skip alone
+ * does not count. Every other day of the old lineage was the old repeat's own
+ * menu, which the new repeat replaces. Capped at MAX_SKIP_DATES, keeping M's
+ * date and the newest days. A function of the rows only, so two devices with
+ * the same rows write the same row.
+ */
+export function remadeSkipDates(mealDate: string, rule: string, lineage: readonly SeriesLike[], mealDays: readonly string[] = []): string[] {
+  const held = normaliseSkipDates(
+    [...lineage.flatMap((s) => (isEmptied(s) ? s.skip_dates.filter((d) => d !== s.start_date) : s.skip_dates)), ...mealDays],
+    addDays(mealDate, 1),
+    null
+  )
+  if (held.length === 0) return [mealDate]
+  const onRule = new Set(ruleDays(rule, mealDate, held[0], held[held.length - 1]))
+  const kept = held.filter((d) => onRule.has(d))
+  return [mealDate, ...kept.slice(Math.max(0, kept.length - (MAX_SKIP_DATES - 1)))]
+}
+
+/**
  * Make meal M repeat with `rule`. `rows` holds R's lineage as stored (R and
  * the series split from it). `createdAt` is the timestamp a new R takes; an
- * existing R keeps its own.
+ * existing R keeps its own. `mealDays`: the days after M's that have a meal in
+ * M's slot for R's members (remadeSkipDates); used only on a rewrite over an
+ * earlier lineage, never on a first write.
  */
 export function makeRepeatPlan(
   meal: RepeatSource,
   rule: string,
   rows: readonly MealSeriesRecord[],
-  createdAt: string
+  createdAt: string,
+  mealDays: readonly string[] = []
 ): MakeRepeatPlan {
   const rootId = repeatSeriesId(meal.id)
   const lineage = lineageOf(rows, rootId)
-  if (lineage.some((s) => s.id === rootId) && lineageHasOccurrenceAfter(lineage, rootId, meal.date)) {
-    const next = lineage
-      .flatMap((s) => seriesDays(s, lineage, addDays(meal.date, 1), addDays(meal.date, LOOKAHEAD_DAYS)).slice(0, 1).map((d) => ({ s, d })))
-      .sort((a, b) => (a.d < b.d ? -1 : 1))[0]
-    return { kind: 'existing', rootId, member: next?.s ?? null }
-  }
+  const next = lineage.some((s) => s.id === rootId) ? nextOccurrenceAfter(lineage, rootId, meal.date) : null
+  if (next) return { kind: 'existing', rootId, member: next.series }
   const existing = lineage.find((s) => s.id === rootId)
+  const recurrence = withStartWeekday(rule, meal.date)
   const row: MealSeriesRecord = {
     id: rootId,
     household_id: meal.household_id,
@@ -412,10 +454,11 @@ export function makeRepeatPlan(
     first_dish_id: meal.first_dish_id ?? meal.id,
     extra_dishes: meal.extra_dishes.map((d) => ({ ...d })),
     member_ids: [...meal.member_ids],
-    recurrence: withStartWeekday(rule, meal.date),
+    recurrence,
     start_date: meal.date,
     end_date: null,
-    skip_dates: [meal.date],
+    // A first write skips M's date only (spec 5.3): a meal already planned on a later day shows with the repeat.
+    skip_dates: remadeSkipDates(meal.date, recurrence, lineage, lineage.length > 0 ? mealDays : []),
     split_from: null,
     created_at: existing?.created_at ?? createdAt,
     updated_at: existing?.updated_at ?? createdAt,

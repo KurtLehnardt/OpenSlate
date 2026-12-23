@@ -124,13 +124,13 @@ If you have a backup, use "Have a backup? Restore from a backup file" on the Wel
 
 ### Your data
 
-- Everything lives in a local database in the app's private storage on the device. There is no account and no server copy.
+- Everything lives in a local database in the app's private storage on the device. There is no account and no server copy. (Household sharing, only in builds made with household sync and only once you turn it on, also keeps the household in your own iCloud.)
 - Backups are files you create yourself in Settings > Security & data > Backup & Restore.
 - To erase everything: Settings > Security & data > Backup & Restore > Erase all data, or delete the app from the device.
 
 ### Known limitations
 
-- No sync between devices yet. Each device has its own data; move data with backup and restore.
+- No sync between devices in the builds published so far: each device has its own data; move data with backup and restore. Household sharing through your own iCloud is being built ([#244](https://github.com/KurtLehnardt/OpenSlate/issues/244)). A build made with `OPENSLATE_ICLOUD_SYNC=1` (see `scripts/ios-device-install.sh`; it needs a paid Apple Developer team, the iCloud container and its CloudKit schema, `docs/specs/household-sync.md` section 18) has Settings > Security & data > Household sharing, which keeps devices signed in to the same Apple Account in step. Inviting another Apple Account and sharing photos come later.
 - Optional features such as AI meal planning, Kroger and grocery cart, and calendar sync are planned but not built. See [open issues labeled `ai`, `kroger`, `cart`](https://github.com/KurtLehnardt/skylite/issues?q=is%3Aissue+is%3Aopen+label%3Aai%2Ckroger%2Ccart) and the [mobile issue list](https://github.com/KurtLehnardt/skylite/issues?q=is%3Aissue+is%3Aopen+label%3Amobile).
 - Not on the App Store or TestFlight yet. There is no prebuilt IPA, so installing means building from source.
 - Only a paid-account install on an iPad has been verified by the maintainer.

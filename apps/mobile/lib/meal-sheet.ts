@@ -26,6 +26,8 @@ export interface DishView {
   recipeId: string | null
   /** Why the dish's recipe breaks the household's dietary restrictions, or null. */
   problem: string | null
+  /** The dish comes from a repeating meal (meal_series, P6): the cell draws the repeat glyph. */
+  repeat?: boolean
 }
 
 /**
@@ -79,17 +81,20 @@ export const dishWarningSentence = (dish: Pick<DishView, 'title' | 'problem'>): 
  * A filled cell as one sentence (10.5): "Dinner, Tuesday 23 December: Tacos,
  * rice and beans." then "For Ann and Bo." when the meal is for some members
  * (`memberNames`, the meal's active members; none means the whole family and
- * says nothing), then one warning per flagged dish.
+ * says nothing), then one sentence per repeating meal on the day
+ * (`repeats`, lib/meal-repeat.ts repeatSentence: "Taco night repeats every
+ * week on Tue."), then one warning per flagged dish.
  */
 export function cellSentence(
   categoryName: string,
   dayLabel: string,
   dishes: readonly Pick<DishView, 'title' | 'problem'>[],
-  memberNames: readonly string[] = []
+  memberNames: readonly string[] = [],
+  repeats: readonly string[] = []
 ): string {
   const head = `${categoryName}, ${dayLabel}: ${joinNames(dishes.map((d) => d.title))}.`
   const warnings = dishes.filter((d) => d.problem).map(dishWarningSentence)
-  return [head, mealForSentence(memberNames), ...warnings].filter((s) => s !== '').join(' ')
+  return [head, mealForSentence(memberNames), ...repeats, ...warnings].filter((s) => s !== '').join(' ')
 }
 
 /** An empty cell: "Add Dinner for Tuesday 23 December". */

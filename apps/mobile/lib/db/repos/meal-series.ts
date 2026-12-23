@@ -335,6 +335,22 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
         if (!row) throw new Error('This meal is no longer planned.')
         const meal = decodeRow('meals', row)
         const rows = await readLineage(t, repeatSeriesId(meal.id))
+        // On a rewrite over an earlier lineage, the later days that have a meal in this slot for the repeat's members
+        // (a meal for everyone, or one sharing a member with it) stay skipped, so none shows twice (#329 review, F1).
+        // A first write reads none: it skips the meal's own date only (spec 5.3).
+        const mealDays =
+          rows.length === 0
+            ? []
+            : decodeRows(
+                'meals',
+                await t.all<Record<string, unknown>>('SELECT * FROM meals WHERE household_id = ? AND meal_type = ? AND date > ? ORDER BY date', [
+                  meal.household_id,
+                  meal.meal_type,
+                  meal.date,
+                ])
+              )
+                .filter((m) => m.member_ids.length === 0 || meal.member_ids.length === 0 || m.member_ids.some((id) => meal.member_ids.includes(id)))
+                .map((m) => m.date)
         const plan = makeRepeatPlan(
           {
             id: meal.id,
@@ -349,7 +365,8 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
           },
           rule,
           rows,
-          new Date().toISOString()
+          new Date().toISOString(),
+          mealDays
         )
         if (plan.kind === 'existing') return { created: false, id: plan.member?.id ?? plan.rootId }
         await applyWrites(t, [...plan.deleteIds.map((id) => ({ kind: 'delete' as const, id })), { kind: 'upsert', row: plan.row }])
