@@ -46,8 +46,9 @@ import type { ApplyOptions, ApplySummary, AppliedSlot, SkipReason, SlotRef } fro
 import { groceriesTarget, isShoppingList } from '../list-types'
 import { effectiveSlots, categoriesFromOverrides } from './categories'
 import type { MealPlanSettings } from './settings'
-import type { MealRecord } from '../db/rows'
+import type { MealRecord, MealSeriesRecord } from '../db/rows'
 import { dishesOf, linkedRecipeIds } from '../meal-dishes'
+import { occurrencesBySlot } from '../meal-repeat'
 import { joinNames } from '../member-assign'
 
 // --- Keys and labels -------------------------------------------------------------------------------
@@ -97,6 +98,43 @@ export interface ExistingMeal {
 export function existingMealOf(meal: Pick<MealRecord, 'id' | 'title' | 'recipe_id' | 'first_dish_id' | 'extra_dishes'>): ExistingMeal {
   const dishes = dishesOf(meal)
   return { id: meal.id, recipeId: meal.recipe_id, title: joinNames(dishes.map((d) => d.title)), linkedRecipeIds: linkedRecipeIds(meal) }
+}
+
+type ExistingRow = Pick<MealRecord, 'id' | 'date' | 'meal_type' | 'title' | 'recipe_id' | 'first_dish_id' | 'extra_dishes'>
+
+/**
+ * The week's existing slots for planning (meal planner depth P6, design
+ * section 9): a slot counts as existing when it has a meals row or a repeating
+ * meal occurs in it (seriesOccurrences, so a skipped day is not existing). Its
+ * recipe (what a proposal of the same recipe leaves unchanged) is the meal's
+ * first dish's, or, when only repeats fall on the day, the first linked dish of
+ * the oldest one. Every linked dish of the meal and of every occurrence is in
+ * `linkedRecipeIds`, so the planner sees them all (fixedMeals, sideDishes,
+ * pastMeals) and "include existing meals" buys them all.
+ */
+export function existingSlots(
+  meals: readonly ExistingRow[],
+  series: readonly MealSeriesRecord[],
+  from: string,
+  to: string
+): Map<SlotKey, ExistingMeal> {
+  const occurring = occurrencesBySlot(series, from, to)
+  const mealAt = new Map(meals.map((m) => [slotKey(m.date, m.meal_type), m]))
+  const out = new Map<SlotKey, ExistingMeal>()
+  for (const key of new Set([...mealAt.keys(), ...occurring.keys()])) {
+    const meal = mealAt.get(key) ?? null
+    const repeats = occurring.get(key) ?? []
+    const rows = [...(meal ? [meal] : []), ...repeats]
+    const titles = rows.flatMap((r) => dishesOf(r).map((d) => d.title))
+    const linked = rows.flatMap((r) => linkedRecipeIds(r))
+    out.set(key, {
+      id: meal?.id ?? repeats[0].id,
+      recipeId: meal ? meal.recipe_id : (linkedRecipeIds(repeats[0])[0] ?? null),
+      title: joinNames(titles),
+      linkedRecipeIds: linked,
+    })
+  }
+  return out
 }
 
 /** Every linked dish's recipe of an existing meal, in dish order (meal planner depth, design section 9). */
