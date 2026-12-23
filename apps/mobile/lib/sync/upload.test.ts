@@ -558,6 +558,49 @@ describe('Replace iCloud with this device\'s data', () => {
     expect(ck.rowNames(z)).not.toContain('events:S')
   })
 
+  // The other direction of the narrowing (#342): only an override keeps the events deletions back. A held-back
+  // series master's record in the zone names no master, so the Replace still deletes the old master of a split
+  // made while off (deleted in step 4, after the moved override is saved: its zone version names that master).
+  it("a held-back series master whose record stays in the zone does not keep back the events deletions: the old master of a split made while off is deleted by the Replace (#342)", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone: z } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+        await d.insert('events', { id: 'O', household_id: 'h1', title: 'Far field', start_time: '2026-12-09T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' })
+        await d.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+        await d.insert('events', { id: 'T', household_id: 'h1', title: 'Swim', start_time: '2026-12-03T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      },
+    })
+    await turnOffSync(ipad.db)
+    // While off: a split that deletes S and moves O to N, and an edit of another series T.
+    await ipad.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-01T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await ipad.update('events', 'O', { recurrence_parent_id: 'N', original_start: '2026-12-08T17:00:00' })
+    await ipad.remove('events', 'S')
+    await ipad.update('events', 'T', { title: 'Swim (pool B)' })
+    expect(await ipad.engine.replace(z)).toEqual({ kind: 'uploading', mode: 'replace' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:T', op: 'save', times: 1_000_000 })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(Object.keys(JSON.parse((await ipad.kv('sync.heldBack')) ?? '{}'))).toEqual(['events:T'])
+    expect(ck.rows(z)['events:T']).toMatchObject({ title: 'Swim' })
+    expect(ck.rows(z)['events:O']).toMatchObject({ recurrence_parent_id: 'N' })
+    // S's deletion went in the Replace itself, not left in the log for the push.
+    expect(ck.rowNames(z)).not.toContain('events:S')
+    expect((await ipad.changeLog()).filter((e) => e.table_name === 'events' && e.row_id === 'S')).toEqual([])
+    await syncUntilQuiet([phone, ipad])
+    expect((await phone.all('events')).map((e) => `${e.id}<${e.recurrence_parent_id ?? '-'}`)).toEqual(['N<-', 'O<N', 'T<-'])
+    expect(await phone.get('event_members', 'emO')).not.toBeNull()
+    // Once T goes (after the update), every device has the iPad's data.
+    ck.clearInjections()
+    ipad.remake({ build: '2' })
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect((await d.all('events')).map((e) => `${e.id}<${e.recurrence_parent_id ?? '-'}:${e.title}`), d.name).toEqual(['N<-:Soccer', 'O<N:Far field', 'T<-:Swim (pool B)'])
+      expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['emO'])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+    expect(await ipad.changeLog()).toEqual([])
+  })
+
   it('a Replace that stops and runs again: what another device changed between the runs in rows already saved still reaches this device (the first run\'s token stays)', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck, { ipad: { engine: { batchSize: 1 } } })

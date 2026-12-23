@@ -1557,3 +1557,124 @@ describe('an override that arrives under a master this device deletes, its delet
     expect(held).toEqual(['event_members:emO', 'events:O'])
   })
 })
+
+// A split's old series ends before the new series starts at split time only (#317 compares the two). An edit
+// made afterwards, while the new master N is held back, can move N earlier or the old series' end later; the
+// old series must keep waiting for N all the same (review of #336, #342). The push remembers each such wait
+// (kv sync.seriesWaits) while N is held back or waits.
+describe("a split's old series keeps waiting for its held-back new master after either series moves (#342)", () => {
+  const heldBack = async (d: SimDevice) => Object.keys(JSON.parse((await d.kv('sync.heldBack')) ?? '{}'))
+  const seriesWaits = async (d: SimDevice) => JSON.parse((await d.kv('sync.seriesWaits')) ?? 'null') as Record<string, string[]> | null
+
+  /** A weekly series S on Wednesdays from 2 December, on both devices. */
+  async function weekly(ck: FakeCloudKit, rule: string) {
+    return makePair(ck, {
+      seed: async (d) => {
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', end_time: '2026-12-02T18:00:00', recurrence_rule: rule })
+      },
+    })
+  }
+
+  for (const how of ['refused for good', 'too large'] as const) {
+    it(`split at 16 December, the new master ${how}, then the whole new series moved a day earlier: the old series' end still waits for it, and all of it goes once it does`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await weekly(ck, 'RRULE:FREQ=WEEKLY')
+      phone.tick(60_000)
+      const repos = createRepos(phone.db)
+      const description = how === 'too large' ? 'x'.repeat(1_050_000) : undefined
+      const res = await updateEvent(repos, { id: 'S~20261216T170000', editMode: 'thisAndFollowing', fields: { title: 'Soccer (new coach)', ...(description ? { description } : {}) } })
+      const n = res.id.split('~')[0]
+      expect((await phone.get('events', 'S'))?.recurrence_rule).toBe('RRULE:FREQ=WEEKLY;UNTIL=20261215T235959Z')
+      if (how === 'refused for good') ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: `events:${n}`, op: 'save', user: 'parent2', times: 1_000_000 })
+      phone.tick(60_000)
+      await phone.sync()
+      expect(await heldBack(phone)).toEqual([`events:${n}`])
+      expect(await seriesWaits(phone)).toEqual({ 'events:S': [`events:${n}`] })
+      const cloud = () => ck.rows(zone) as Record<string, { recurrence_rule?: string }>
+      expect(cloud()['events:S'].recurrence_rule).toBe('RRULE:FREQ=WEEKLY')
+      // Edit all of the new series: from Wednesdays to Tuesdays. It now starts before the old series' UNTIL.
+      await updateEvent(repos, { id: res.id, editMode: 'all', fields: { start_time: '2026-12-15T17:00:00', end_time: '2026-12-15T18:00:00' } })
+      for (let i = 0; i < 2; i++) {
+        phone.tick(60_000)
+        await phone.sync()
+      }
+      expect(await heldBack(phone)).toEqual([`events:${n}`])
+      expect(cloud()['events:S'].recurrence_rule, 'the old series ended in the cloud without the new one').toBe('RRULE:FREQ=WEEKLY')
+      expect(`events:${n}` in cloud()).toBe(false)
+      expect((await ipad.sync()).kind).toBe('ok')
+      expect((await ipad.get('events', 'S'))?.recurrence_rule).toBe('RRULE:FREQ=WEEKLY')
+      // N goes: shortened, or after the update.
+      ck.clearInjections()
+      if (how === 'too large') await phone.update('events', n, { description: 'Bring water' })
+      phone.remake({ build: '2' })
+      await syncUntilQuiet([phone, ipad])
+      for (const d of [ipad, phone]) {
+        expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe('RRULE:FREQ=WEEKLY;UNTIL=20261215T235959Z')
+        expect(await d.get('events', n), d.name).toMatchObject({ title: 'Soccer (new coach)', start_time: '2026-12-15T17:00:00', recurrence_rule: 'RRULE:FREQ=WEEKLY' })
+      }
+      expect(await seriesWaits(phone)).toBeNull()
+      expect(await phone.changeLog()).toEqual([])
+    })
+  }
+
+  it("a COUNT series split, its new master refused for good, then the whole old series moved later so that it ends after the new one starts: the old series' end still waits", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await weekly(ck, 'FREQ=WEEKLY;COUNT=10')
+    phone.tick(60_000)
+    const repos = createRepos(phone.db)
+    const res = await updateEvent(repos, { id: 'S~20261216T170000', editMode: 'thisAndFollowing', fields: { title: 'Soccer (new coach)' } })
+    const n = res.id.split('~')[0]
+    expect((await phone.get('events', 'S'))?.recurrence_rule).toBe('FREQ=WEEKLY;COUNT=2')
+    expect((await phone.get('events', n))?.recurrence_rule).toBe('FREQ=WEEKLY;COUNT=8')
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: `events:${n}`, op: 'save', user: 'parent2', times: 1_000_000 })
+    phone.tick(60_000)
+    await phone.sync()
+    expect(await seriesWaits(phone)).toEqual({ 'events:S': [`events:${n}`] })
+    // Edit all of the old series, 8 days later: 10 and 17 December, the second after N starts (16 December).
+    await updateEvent(repos, { id: 'S~20261202T170000', editMode: 'all', fields: { start_time: '2026-12-10T17:00:00', end_time: '2026-12-10T18:00:00' } })
+    expect(await phone.get('events', 'S')).toMatchObject({ start_time: '2026-12-10T17:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=2' })
+    for (let i = 0; i < 2; i++) {
+      phone.tick(60_000)
+      await phone.sync()
+    }
+    const cloud = ck.rows(zone) as Record<string, { recurrence_rule?: string; start_time?: string }>
+    expect(cloud['events:S'], 'the old series ended in the cloud without the new one').toMatchObject({ recurrence_rule: 'FREQ=WEEKLY;COUNT=10', start_time: '2026-12-02T17:00:00' })
+    expect(`events:${n}` in cloud).toBe(false)
+    ck.clearInjections()
+    phone.remake({ build: '2' })
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect(await d.get('events', 'S'), d.name).toMatchObject({ start_time: '2026-12-10T17:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=2' })
+      expect(await d.get('events', n), d.name).toMatchObject({ start_time: '2026-12-16T17:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=8' })
+    }
+    expect(await seriesWaits(phone)).toBeNull()
+    expect(await phone.changeLog()).toEqual([])
+  })
+
+  // Residual, accepted (8.1 step 3): a wait is remembered from the first push that finds the new master held
+  // back. A new series moved earlier before that push is compared as it is then, so its old series' end goes.
+  it("residual: the new series moved earlier before the push that first finds its master held back: the old series' end lands without it, and every device converges once it goes", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await weekly(ck, 'RRULE:FREQ=WEEKLY')
+    phone.tick(60_000)
+    const repos = createRepos(phone.db)
+    const res = await updateEvent(repos, { id: 'S~20261216T170000', editMode: 'thisAndFollowing', fields: { title: 'Soccer (new coach)' } })
+    const n = res.id.split('~')[0]
+    await updateEvent(repos, { id: res.id, editMode: 'all', fields: { start_time: '2026-12-15T17:00:00', end_time: '2026-12-15T18:00:00' } })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: `events:${n}`, op: 'save', user: 'parent2', times: 1_000_000 })
+    phone.tick(60_000)
+    await phone.sync()
+    expect(await heldBack(phone)).toEqual([`events:${n}`])
+    expect(await seriesWaits(phone)).toBeNull()
+    const cloud = ck.rows(zone) as Record<string, { recurrence_rule?: string }>
+    expect(cloud['events:S'].recurrence_rule).toBe('RRULE:FREQ=WEEKLY;UNTIL=20261215T235959Z')
+    expect(`events:${n}` in cloud).toBe(false)
+    ck.clearInjections()
+    phone.remake({ build: '2' })
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe('RRULE:FREQ=WEEKLY;UNTIL=20261215T235959Z')
+      expect(await d.get('events', n), d.name).toMatchObject({ start_time: '2026-12-15T17:00:00' })
+    }
+  })
+})

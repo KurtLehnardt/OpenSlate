@@ -10,7 +10,7 @@
  */
 import { SYNC_TABLES } from './codec'
 import type { JoinResult, TurnOnResult } from './engine'
-import type { AppBusy, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
+import type { AppBusy, HeldBackItem, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
 import type { OffNotice, PauseReason, SyncStatus, UploadMarker } from './state'
 import { CONNECTION_CODES, RETRYABLE_CODES, type Invitation, type Participant } from './types'
 
@@ -105,6 +105,51 @@ export function countLines(status: SyncStatus): string[] {
     out.push(`${plural(status.quarantined, 'change from another device cannot', 'changes from other devices cannot')} be shown on this device yet. Updating OpenSlate may fix this.`)
   }
   return out
+}
+
+/**
+ * What kind of row a held-back change is, for every table but events (#342). Only the kind: a
+ * member's name, a calendar subscription's address or anything else in the row is never shown.
+ */
+const ROW_KINDS: Readonly<Record<string, string>> = {
+  households: 'The household itself',
+  members: 'A family member',
+  tasks: 'A chore or routine',
+  task_completions: 'A chore marked done',
+  lists: 'A list',
+  list_items: 'An item on a list',
+  recipes: 'A recipe',
+  meals: 'A planned meal',
+  events: 'An event',
+  rewards: 'A reward',
+  reward_redemptions: 'A reward redeemed',
+  pantry_items: 'A pantry item',
+  event_members: 'Who goes to an event',
+  task_members: 'Who does a chore',
+  albums: 'A photo album',
+  media: 'A photo or video',
+  ics_subscriptions: 'A calendar subscription',
+  meal_series: 'A repeating meal',
+}
+
+/**
+ * How the screen names one change that cannot be shared (8.1 step 3, #342): an event by its title
+ * and when it is (a series by its first start, which `formatWhen` formats for this device), any
+ * other row by its kind only.
+ */
+export function heldBackLabel(item: HeldBackItem, formatWhen: (start: string, allDay: boolean) => string): string {
+  if (item.event) {
+    const title = item.event.title.trim()
+    const when = formatWhen(item.event.start, item.event.allDay)
+    const what = title ? `"${title}"` : 'An event without a title'
+    return item.event.recurring ? `${what}, repeating from ${when}` : `${what}, ${when}`
+  }
+  return ROW_KINDS[item.table] ?? 'A change on this device'
+}
+
+/** The held-back changes the screen does not name one by one (it names the first few). */
+export function moreHeldBack(n: number): string | null {
+  return n > 0 ? `And ${plural(n, 'other change', 'other changes')} that cannot be shared.` : null
 }
 
 /** The status line: off, uploading, paused, waiting, or when it last synced. */

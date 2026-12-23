@@ -49,6 +49,7 @@ import {
   deleteLogEntries,
   EpochChangedError,
   forgetSends,
+  heldBackRecords,
   kvDelete,
   kvRead,
   kvReadJson,
@@ -397,7 +398,7 @@ export class SyncEngine {
    * not counted as quarantined: it goes with a deleted parent and waits only for that
    * deletion to be sent (8.4, 8.6, #321), it is not a change waiting to be shown here.
    */
-  private async counts(t: Driver): Promise<{ quarantined: number; heldBack: number }> {
+  private async counts(t: Driver): Promise<{ quarantined: number; heldBack: number; heldBackRecords: string[] }> {
     let q = (await t.get<{ n: number }>('SELECT count(*) AS n FROM sync_quarantine'))!.n
     const waiting = await t.all<{ table_name: string; row_id: string }>(`SELECT table_name, row_id FROM sync_quarantine WHERE reason = 'parent_unknown'`)
     if (waiting.length > 0) {
@@ -413,7 +414,8 @@ export class SyncEngine {
       )
       q -= waiting.filter((e) => deleting.has(recordName(e.table_name, e.row_id))).length
     }
-    return { quarantined: q, heldBack: Object.keys(await readHeldBack(t)).length }
+    const hb = await readHeldBack(t)
+    return { quarantined: q, heldBack: Object.keys(hb).length, heldBackRecords: heldBackRecords(hb) }
   }
 
   private async recordError(ctx: Ctx, code: string, retryAfterSeconds?: number, paused?: PauseReason, record?: string): Promise<CycleResult> {
@@ -730,18 +732,17 @@ export class SyncEngine {
     /** Every pending save of this push, sent, held back or waiting. */
     const pendingSaves = new Set<string>()
     /**
-     * events: the pending saves of series masters (whether in the cloud, whether the series ends and when at the
-     * latest, and where it starts), and of overrides.
+     * events: the pending saves of series masters (whether in the cloud, whether the series ends, its rule and
+     * where it starts), and of overrides.
      */
-    const masterSaves = new Map<string, { live: boolean; ends: boolean; bound: string | null; start: string }>()
+    const masterSaves = new Map<string, { live: boolean; ends: boolean; rule: string; start: string }>()
     const overrideSaves: { live: boolean; master: string }[] = []
     const noteSave = (name: string, table: string, live: boolean, ev: Readonly<Record<string, unknown>> | null) => {
       pendingSaves.add(name)
       if (table !== 'events' || !ev) return
       if (ev.recurrence_rule !== null && ev.recurrence_rule !== undefined) {
-        const [rule, start] = [String(ev.recurrence_rule), String(ev.start_time)]
-        const ends = seriesEnds(rule)
-        masterSaves.set(name, { live, ends, bound: ends ? seriesEndBound(rule, start) : null, start })
+        const rule = String(ev.recurrence_rule)
+        masterSaves.set(name, { live, ends: seriesEnds(rule), rule, start: String(ev.start_time) })
       }
       if (ev.recurrence_parent_id !== null && ev.recurrence_parent_id !== undefined) overrideSaves.push({ live, master: recordName('events', String(ev.recurrence_parent_id)) })
     }
@@ -845,16 +846,50 @@ export class SyncEngine {
     //    other devices until the new master goes. The old series need not be in the cloud: the
     //    new master of an earlier split that deleted a series in the cloud, split again here,
     //    still ends at the cut.
+    //    That holds at split time only: an edit of the new series that moves it earlier, or of
+    //    the old one that moves its end later, can put the old series' end after the new start.
+    //    So each such wait is remembered (kv sync.seriesWaits, #342), and the series keeps
+    //    waiting for that master whenever it is held back or waits, whatever the two series'
+    //    times are then, until the master is in the cloud or no longer a pending series save.
+    //    The bound is read only while some new master is held back or waits: a COUNT rule can
+    //    take seconds to expand (#342).
     const masterLive = new Map<string, boolean>()
     await this.readLive(overrideSaves.map((o) => o.master), masterLive)
     /** New masters (not in the cloud, their save pending here) that a pending override in the cloud moves to: a split's. */
     const moved = new Set(overrideSaves.filter((o) => o.live && !masterLive.get(o.master) && pendingSaves.has(o.master)).map((o) => o.master))
-    /** A series master not in the cloud, held back or waiting, that starts after `bound` (any, when the bound is unknown). */
-    const newMasterAfter = (bound: string | null) => [...masterSaves].some(([name, s]) => !s.live && notSent.has(name) && (bound === null || s.start > bound))
+    /** Whether `name` is a pending save of a series master not in the cloud. */
+    const newMaster = (name: string) => masterSaves.get(name)?.live === false
+    /** The series masters not in the cloud, held back or waiting, in this plan. */
+    const newMastersHeld = () => [...masterSaves].filter(([name, s]) => !s.live && notSent.has(name))
+    const bounds = new Map<string, string | null>()
+    /** The latest time the series can have an occurrence (seriesEndBound), read once per plan. */
+    const boundOf = (name: string, s: { rule: string; start: string }) => {
+      if (!bounds.has(name)) bounds.set(name, seriesEndBound(s.rule, s.start))
+      return bounds.get(name) ?? null
+    }
+    const storedWaits = (await kvReadJson<Record<string, unknown>>(this.db, KV_KEYS.syncSeriesWaits)) ?? {}
+    /** The waits remembered in earlier plans (kv sync.seriesWaits), series to new masters. */
+    const rememberedWaits: Record<string, string[]> = Object.fromEntries(
+      Object.entries(storedWaits).map(([k, v]) => [k, Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []])
+    )
+    /** Waits found by the bound in this plan, series to new masters. */
+    const foundWaits = new Map<string, Set<string>>()
+    /** Whether a series that ends waits for a new master held back or waiting (#317, #342). */
+    const waitsForNewMaster = (name: string, m: { rule: string; start: string }): boolean => {
+      if ((rememberedWaits[name] ?? []).some((n) => newMaster(n) && notSent.has(n))) return true
+      const held = newMastersHeld()
+      if (held.length === 0) return false
+      const bound = boundOf(name, m)
+      const after = held.filter(([, s]) => bound === null || s.start > bound)
+      if (after.length === 0) return false
+      // A series whose end cannot be read waits for any of them; only a compared end is remembered.
+      if (bound !== null) for (const [n] of after) foundWaits.set(name, (foundWaits.get(name) ?? new Set()).add(n))
+      return true
+    }
     const waitsForMaster = (item: PushItem): boolean => {
       if (item.table !== 'events') return false
       const m = masterSaves.get(item.name)
-      if (!item.master && m?.ends && newMasterAfter(m.bound)) return true
+      if (!item.master && m?.ends && waitsForNewMaster(item.name, m)) return true
       if (!masterHeld) return false
       if (item.master) return pendingSaves.has(item.master) || !masterLive.get(item.master)
       return !!m && moved.size > 0 && (moved.has(item.name) || (m.live && m.ends))
@@ -918,6 +953,16 @@ export class SyncEngine {
     }
     const deletionsWaiting = ordered.filter((item) => item.op.kind === 'delete' && keep.has(item.table)).length
     const savesWaiting = waiting.size
+    // The waits to remember (#342): those found now and those remembered, while the series has a
+    // pending save and the new master is still a pending series save not in the cloud.
+    const nextWaits: Record<string, string[]> = {}
+    for (const name of new Set([...Object.keys(rememberedWaits), ...foundWaits.keys()])) {
+      if (!masterSaves.has(name)) continue
+      const masters = [...new Set([...(rememberedWaits[name] ?? []), ...(foundWaits.get(name) ?? [])])].filter(newMaster).sort()
+      if (masters.length > 0) nextWaits[name] = masters
+    }
+    const canonical = (w: Record<string, string[]>) => JSON.stringify(Object.keys(w).sort().map((k) => [k, [...w[k]].sort()]))
+    const waitsChanged = canonical(nextWaits) !== canonical(rememberedWaits)
 
     const status = await readStatus(this.db)
     const inflight = await readInflight(this.db)
@@ -931,6 +976,7 @@ export class SyncEngine {
       localAcks.length > 0 ||
       staleInflight.length > 0 ||
       refusedGone ||
+      waitsChanged ||
       (status.deletionsWaiting ?? 0) !== deletionsWaiting ||
       (status.savesWaiting ?? 0) !== savesWaiting
     ) {
@@ -943,6 +989,10 @@ export class SyncEngine {
         await this.ackDeletes(t, localAcks, high)
         if (staleInflight.length > 0) await clearInflight(t, staleInflight)
         if (refusedGone) await kvDelete(t, KV_KEYS.syncRefusedDeletion)
+        if (waitsChanged) {
+          if (Object.keys(nextWaits).length > 0) await kvWriteJson(t, KV_KEYS.syncSeriesWaits, nextWaits)
+          else await kvDelete(t, KV_KEYS.syncSeriesWaits)
+        }
         await writeStatus(t, { ...(await this.counts(t)), savesWaiting, deletionsWaiting })
       })
     }

@@ -50,6 +50,8 @@ function runtimeFor(ck: FakeCloudKit, d: SimDevice) {
   let marker: string | null = d.deviceId
   const keychain: DeviceMarker = { read: async () => marker, write: async (v) => void (marker = v) }
   const errors: unknown[] = []
+  /** The app's locks (a backup, restore, erase, join or photo import): none unless a test takes one. */
+  const lock = { held: () => false }
   const rt = createSyncRuntime({
     db: d.db,
     transport: (scope) => ck.transport(d.user, scope),
@@ -61,7 +63,7 @@ function runtimeFor(ck: FakeCloudKit, d: SimDevice) {
     bus,
     emit: bus.emit,
     emitAll: bus.emitAll,
-    isBlocked: () => false,
+    isBlocked: () => lock.held(),
     isDimmed: () => false,
     now: () => new Date(d.clock),
     setTimer: () => 0,
@@ -69,7 +71,7 @@ function runtimeFor(ck: FakeCloudKit, d: SimDevice) {
     onError: (err) => errors.push(err),
   })
   runtimes.push(rt)
-  return { rt, app, bus, errors }
+  return { rt, app, bus, errors, lock }
 }
 
 /** The owner's wall iPad: the seed household, sync on and the first upload finished, through the runtime. */
@@ -634,6 +636,43 @@ describe('review round 2 (#335)', () => {
   })
 })
 
+describe('the held-back record is named on the screen (#342)', () => {
+  it('sync.status keeps only the record names; the view reads the title and start from the row here', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, owner } = await ownerOnline(ck)
+    ipad.tick(60_000)
+    await ipad.insert('events', {
+      id: 'X',
+      household_id: 'h1',
+      title: 'Grandparents visit',
+      description: 'x'.repeat(1_050_000),
+      start_time: '2026-12-27T15:00:00',
+      recurrence_rule: 'FREQ=WEEKLY',
+    })
+    await ipad.insert('members', { id: 'm9', household_id: 'h1', name: 'Gran', role: 'child', color: '#123456' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'members:m9', op: 'save', user: 'owner', times: 1_000_000 })
+    expect((await owner.rt.syncNow())?.kind).toBe('ok')
+    const raw = (await ipad.kv('sync.status'))!
+    expect(JSON.parse(raw)).toMatchObject({ heldBack: 2, heldBackRecords: ['events:X', 'members:m9'] })
+    // Nothing of the rows is kept: no title, no name.
+    expect(raw).not.toContain('Grandparents')
+    expect(raw).not.toContain('Gran')
+    expect((await owner.rt.view()).heldBack).toEqual([
+      { table: 'events', id: 'X', exists: true, event: { title: 'Grandparents visit', start: '2026-12-27T15:00:00', allDay: false, recurring: true } },
+      { table: 'members', id: 'm9', exists: true },
+    ])
+    // Renamed here: the view reads the new title; shortened, it goes and nothing is named.
+    await ipad.update('events', 'X', { title: 'Grandparents (Sunday)' })
+    expect((await owner.rt.view()).heldBack[0].event?.title).toBe('Grandparents (Sunday)')
+    await ipad.update('events', 'X', { description: 'Bring photos' })
+    ck.clearInjections()
+    await ipad.update('members', 'm9', { color: '#654321' })
+    expect((await owner.rt.syncNow())?.kind).toBe('ok')
+    expect(JSON.parse((await ipad.kv('sync.status'))!)).toMatchObject({ heldBack: 0, heldBackRecords: [] })
+    expect((await owner.rt.view()).heldBack).toEqual([])
+  })
+})
+
 describe('the automatic re-accept never trusts what a run could not check (#338)', () => {
   /** parent2 joined and synced; then CloudKit asked her device to wait two minutes (sync.status.retryAt). */
   async function joinedThenToldToWait() {
@@ -680,7 +719,7 @@ describe('the automatic re-accept never trusts what a run could not check (#338)
     const ck = new FakeCloudKit()
     const { owner, zone } = await ownerOnline(ck)
     await inviteBySheet(ck, owner.rt, 'parent2')
-    const { phone, rt } = await invitedPhone(ck)
+    const { phone, rt, lock } = await invitedPhone(ck)
     ck.tapLink('parent2', ck.shareOf(zone)!.url)
     expect(await rt.joinInvitation((await rt.checkInvitations())!)).toMatchObject({ kind: 'joined' })
     expect((await rt.syncNow())?.kind).toBe('ok')
@@ -689,7 +728,7 @@ describe('the automatic re-accept never trusts what a run could not check (#338)
     ck.tapLink('parent2', ck.shareOf(zone)!.url)
     const inv = (await rt.checkInvitations())!
     expect(await rt.previewInvitation(inv)).toEqual({ kind: 'already_joined' })
-    return { ck, zone, phone, rt, inv }
+    return { ck, zone, phone, rt, inv, lock }
   }
 
   it.each(['responseLost', 'networkUnavailable', 'zoneBusy', 'internalError'])(
@@ -710,6 +749,55 @@ describe('the automatic re-accept never trusts what a run could not check (#338)
       expect(acceptCalls(ck, 'parent2')).toBe(accepts)
       expect(await phone.kv('sync.enabled')).toBeNull()
       expect((await rt.previewInvitation(inv)).kind).toBe('ask')
+    }
+  )
+
+  // The run's database fetch failed with the account signed out or changed: a pause, but the change feed that
+  // reports a removal was not read, so nothing is accepted (#342). A household_mismatch or newer_shape pause
+  // comes after a fetch that succeeded, and iCloud verifying the device is what the re-accept is for (below).
+  it.each(['notAuthenticated', 'accountChanged'])(
+    'removed and re-invited, and the run before the re-accept pauses because the database fetch fails with %s (account_changed): ask_again, nothing accepted',
+    async (code) => {
+      const { ck, zone, phone, rt, inv } = await removedAndTapped()
+      const accepts = acceptCalls(ck, 'parent2')
+      ck.inject({ method: 'fetchDatabaseChanges', code, user: 'parent2' })
+      expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+      expect(acceptCalls(ck, 'parent2')).toBe(accepts)
+      expect(ck.zone(zone)!.participants.has('parent2')).toBe(false)
+      expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: 'account_changed', lastError: code })
+      expect(await phone.kv('sync.enabled')).toBe('1')
+      // Signed in again: the next run finds the removal and turns sync off; then the question.
+      expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+      expect(acceptCalls(ck, 'parent2')).toBe(accepts)
+      expect(await phone.kv('sync.enabled')).toBeNull()
+      expect((await rt.previewInvitation(inv)).kind).toBe('ask')
+    }
+  )
+
+  // The run the re-accept waits for never happens: an app lock taken after the re-accept's own isBlocked check
+  // and before the run, or a scheduler already stopped. Both are a run that did not reach iCloud (#338, #342).
+  it.each(['an app lock taken between the check and the run', 'the scheduler stopped'] as const)(
+    'removed and re-invited, %s: ask_again, nothing accepted and no call; the next run finds the removal',
+    async (why) => {
+      const { ck, zone, phone, rt, inv, lock } = await removedAndTapped()
+      const accepts = acceptCalls(ck, 'parent2')
+      const calls = ck.calls.length
+      if (why === 'the scheduler stopped') rt.stop()
+      else {
+        // The re-accept's own check passes; the lock is held by the time the scheduler's run looks.
+        let checks = 0
+        lock.held = () => checks++ > 0
+      }
+      expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+      expect(acceptCalls(ck, 'parent2')).toBe(accepts)
+      expect(ck.zone(zone)!.participants.has('parent2')).toBe(false)
+      expect(ck.calls.length).toBe(calls)
+      expect(await phone.kv('sync.enabled')).toBe('1')
+      if (why === 'the scheduler stopped') return
+      lock.held = () => false
+      expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
+      expect(acceptCalls(ck, 'parent2')).toBe(accepts)
+      expect(await phone.kv('sync.enabled')).toBeNull()
     }
   )
 

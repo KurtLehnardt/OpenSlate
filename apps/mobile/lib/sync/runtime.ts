@@ -45,7 +45,7 @@ import { ALL_TABLES } from '../db/bus'
 import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
-import { isSyncTable } from './codec'
+import { isSyncTable, parseRecordName } from './codec'
 import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
@@ -140,6 +140,45 @@ export interface SyncView {
    * upload sends every row, and counting scans the whole change log every second.
    */
   pending: number
+  /**
+   * The held-back changes sync.status names (8.1 step 3, #342), with what this device has of
+   * each, read from its row when the view is read: sync.status keeps only the record names.
+   */
+  heldBack: HeldBackItem[]
+}
+
+/** A held-back change as the screen names it (#342). */
+export interface HeldBackItem {
+  table: string
+  id: string
+  /** Whether the row is on this device (the screen opens it only then). */
+  exists: boolean
+  /** An event's title and start (a series' first start), read from the row here; never stored. */
+  event?: { title: string; start: string; allDay: boolean; recurring: boolean }
+}
+
+/** What this device has of each held-back record sync.status names: an event's title and start, else only whether its row is here. */
+async function heldBackItems(db: Driver, names: readonly string[]): Promise<HeldBackItem[]> {
+  const out: HeldBackItem[] = []
+  for (const name of names) {
+    const p = parseRecordName(name)
+    if (!p || !isSyncTable(p.table)) continue
+    if (p.table === 'events') {
+      const ev = await db.get<{ title: string; start_time: string; all_day: number; recurrence_rule: string | null }>(
+        'SELECT title, start_time, all_day, recurrence_rule FROM events WHERE id = ?',
+        [p.rowId]
+      )
+      out.push({
+        table: p.table,
+        id: p.rowId,
+        exists: !!ev,
+        ...(ev ? { event: { title: ev.title, start: ev.start_time, allDay: ev.all_day === 1, recurring: ev.recurrence_rule !== null } } : {}),
+      })
+      continue
+    }
+    out.push({ table: p.table, id: p.rowId, exists: !!(await db.get(`SELECT 1 AS x FROM "${p.table}" WHERE id = ?`, [p.rowId])) })
+  }
+  return out
 }
 
 /** The marker could not be written to the Keychain (the device is locked): nothing was turned on. */
@@ -663,7 +702,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     async view() {
       const [enabled, status, upload, zone] = await Promise.all([kvRead(db, KV_KEYS.syncEnabled), readStatus(db), readUploadMarker(db), readZone(db)])
       const pending = upload ? 0 : await pendingChangeCount(db)
-      return { enabled: enabled === '1', running, status, upload, zone, pending }
+      const heldBack = enabled === '1' && status.heldBack > 0 ? await heldBackItems(db, status.heldBackRecords ?? []) : []
+      return { enabled: enabled === '1', running, status, upload, zone, pending, heldBack }
     },
 
     subscribe(fn) {
@@ -880,9 +920,14 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         // A removal is seen only by a run that reached iCloud. One that did not happen (CloudKit asked
         // the app to wait, a lock was taken meanwhile) or failed (no answer, iCloud busy, the
         // Keychain) leaves what this device knows unchecked: the automatic path never trusts it, and
-        // the sheet asks again instead (#338). A pause (iCloud must verify the device) still
-        // re-accepts: that is what the automatic path is for.
-        if (opts.onlyRejoin && (run === null || run.kind === 'error')) return { kind: 'ask_again' }
+        // the sheet asks again instead (#338). So does a pause because the iCloud account is signed
+        // out or changed (account_changed), which comes from a call that failed, often the database
+        // fetch itself, so the change feed that reports a removal was not read (#342). Other pauses
+        // still re-accept: iCloud must verify the device is what the automatic path is for, and a
+        // household_mismatch or newer_shape pause comes after a fetch that succeeded.
+        if (opts.onlyRejoin && (run === null || run.kind === 'error' || (run.kind === 'paused' && run.reason === 'account_changed'))) {
+          return { kind: 'ask_again' }
+        }
         kind = await classifyInvitation(inv)
       }
       // The automatic path asked no question: it never joins, only re-accepts.

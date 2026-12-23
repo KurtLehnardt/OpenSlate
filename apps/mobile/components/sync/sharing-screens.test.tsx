@@ -655,3 +655,61 @@ describe('Settings, Household sharing, review follow-ups (#331)', () => {
     m.unmount()
   })
 })
+
+describe('Settings, Household sharing names what cannot be shared (#342)', () => {
+  const heldBackView = (heldBack: unknown[], count = heldBack.length) => ({
+    ...OFF_VIEW,
+    enabled: true,
+    pending: 0,
+    zone: { scope: 'private', zoneName: 'household', ownerName: 'owner' },
+    status: { ...OFF_VIEW.status, lastSuccessAt: '2026-12-22T10:00:00.000Z', heldBack: count, savesWaiting: 2 },
+    heldBack,
+  })
+
+  it('an event by its title and when it is, opened by a tap; another row by its kind only, not opened; the rest counted', async () => {
+    const rt = fakeRuntime()
+    rt.setView(
+      heldBackView(
+        [
+          { table: 'events', id: 'ev 1', exists: true, event: { title: 'Soccer (new coach)', start: '2026-12-16T17:00:00', allDay: false, recurring: true } },
+          { table: 'members', id: 'm7', exists: true },
+          { table: 'events', id: 'ev2', exists: true, event: { title: 'Fair', start: '2026-12-20T00:00:00', allDay: true, recurring: false } },
+          { table: 'lists', id: 'l9', exists: true },
+        ],
+        6
+      )
+    )
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    const page = text(m.host)
+    expect(page).toContain('6 changes on this device cannot be shared')
+    expect(page).toContain(`"Soccer (new coach)", repeating from ${new Date('2026-12-16T17:00:00').toISOString()}`)
+    expect(page).toContain('A family member')
+    expect(page).toContain('"Fair", Sunday 20 December')
+    // The first three are named; the fourth and the two status does not name are counted.
+    expect(page).not.toContain('A list')
+    expect(page).toContain('And 3 other changes that cannot be shared.')
+    const opens = Array.from(m.host.querySelectorAll('[role="button"]'))
+      .map((b) => b.getAttribute('aria-label'))
+      .filter((l) => l?.startsWith('Open '))
+    expect(opens).toEqual([`Open "Soccer (new coach)", repeating from ${new Date('2026-12-16T17:00:00').toISOString()}`, 'Open "Fair", Sunday 20 December'])
+    await press(m.host, opens[0]!)
+    expect(state.pushed).toEqual(['/event/ev%201'])
+    m.unmount()
+  })
+
+  it('a held-back row no longer on this device is named but not opened; nothing is named while sync is off', async () => {
+    const rt = fakeRuntime()
+    rt.setView(heldBackView([{ table: 'events', id: 'gone', exists: false }]))
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(text(m.host)).toContain('An event')
+    expect(Array.from(m.host.querySelectorAll('[role="button"]')).some((b) => b.getAttribute('aria-label')?.startsWith('Open '))).toBe(false)
+    act(() => rt.setView({ ...heldBackView([{ table: 'events', id: 'gone', exists: false }]), enabled: false }))
+    await settle()
+    expect(text(m.host)).not.toContain('An event')
+    m.unmount()
+  })
+})
