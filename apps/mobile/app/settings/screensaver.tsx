@@ -6,6 +6,7 @@ import { useAdminGate } from '../../hooks/useAdminGate'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
 import { useScreensaver } from '../../components/display/ScreensaverProvider'
 import { PhotoSourceSettings } from '../../components/display/PhotoSourceSettings'
+import { ClockOverlaySettings } from '../../components/display/ClockOverlaySettings'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
@@ -174,6 +175,11 @@ export default function ScreensaverSettingsScreen() {
           {SOURCE_ORDER.map((s) => chip(SOURCE_LABELS[s], settings.source === s, () => void change({ source: s }), s))}
         </View>
         {settings.source === 'photos' && <PhotoSourceSettings settings={settings} change={(patch) => void change(patch)} disabled={saving} />}
+      </View>
+
+      <View style={[styles.section, !settings.enabled && styles.dimmed]}>
+        <Text style={styles.sectionTitle}>Clock look</Text>
+        <ClockOverlaySettings settings={settings} change={(patch) => void change(patch)} disabled={saving} />
       </View>
 
       <View style={styles.section}>

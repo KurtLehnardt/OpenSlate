@@ -48,6 +48,18 @@ describe('screensaver settings (kv)', () => {
     expect(await loadScreensaverSettings(db)).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true })
   })
 
+  it('saves the clock look with the other settings, in the same key, clamped', async () => {
+    const saved = await patchScreensaverSettings(db, { clockPosition: 'bottom-left', clockScalePercent: 150, clockTextTransparency: 100 })
+    expect(saved).toMatchObject({ clockPosition: 'bottom-left', clockScalePercent: 150, clockTextTransparency: 80 })
+    expect(await loadScreensaverSettings(db)).toEqual(saved)
+    expect(JSON.parse((await kvGet(db, KV_KEYS.screensaverSettings))!)).toMatchObject({ clockPosition: 'bottom-left', clockTextTransparency: 80 })
+  })
+
+  it('an install saved before the clock look existed reads with the old look', async () => {
+    await kvSet(db, KV_KEYS.screensaverSettings, JSON.stringify({ enabled: true, idleMinutes: 10, source: 'photos' }))
+    expect(await loadScreensaverSettings(db)).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 10, source: 'photos' })
+  })
+
   it('is a device preference: not carried by backups', () => {
     expect((BACKUP_KV_KEYS as readonly string[]).includes(KV_KEYS.screensaverSettings)).toBe(false)
   })
