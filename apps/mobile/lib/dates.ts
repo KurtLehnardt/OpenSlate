@@ -53,6 +53,24 @@ export function householdDateKey(date: Date, timezone?: string | null): string {
   }
 }
 
+const LONG_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+/**
+ * "Tuesday 23 December" for a household day key (`YYYY-MM-DD`), as the meal
+ * planner names a day (docs/specs/meal-planner-depth.md 10.2, 10.5). Pure
+ * calendar arithmetic on a UTC anchor, so no time zone or clock is involved.
+ * A key that is not a real date comes back unchanged.
+ */
+export function dayKeyLabel(key: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key)
+  if (!m) return key
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const date = new Date(Date.UTC(y, mo - 1, d))
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return key
+  return `${LONG_WEEKDAYS[date.getUTCDay()]} ${d} ${LONG_MONTHS[mo - 1]}`
+}
+
 /** Today's `YYYY-MM-DD` in the household's timezone. */
 export function householdTodayKey(timezone?: string | null): string {
   return householdDateKey(new Date(), timezone)

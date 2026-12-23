@@ -76,9 +76,18 @@ export function slotName(date: string, slot: PlanSlot, names?: Readonly<Partial<
 /** A meal already in a slot (a meals row, reduced). */
 export interface ExistingMeal {
   id: string
+  /** The first dish's recipe (meals.recipe_id): what a proposal of the same recipe leaves unchanged. */
   recipeId: string | null
   title: string
+  /**
+   * The recipe of every linked dish, in dish order, the first dish's included
+   * (lib/meal-dishes.ts linkedRecipeIds). Absent: only `recipeId`.
+   */
+  linkedRecipeIds?: readonly string[]
 }
+
+/** Every linked dish's recipe of an existing meal, in dish order (meal planner depth, design section 9). */
+export const linkedOf = (meal: ExistingMeal): readonly string[] => meal.linkedRecipeIds ?? (meal.recipeId ? [meal.recipeId] : [])
 
 /** What the planner and the previews read. Loaded by the sheet, never changed by the reducer. */
 export interface ReviewData {
@@ -354,7 +363,9 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
  */
 export function planKey(state: ReviewState, data: ReviewData): string {
   const o = state.options
-  const existing = [...data.existing].map(([k, m]) => `${k}=${m.recipeId ?? m.title}`).sort()
+  const existing = [...data.existing]
+    .map(([k, m]) => `${k}=${m.recipeId ?? m.title}${m.linkedRecipeIds?.length ? `+${m.linkedRecipeIds.join(',')}` : ''}`)
+    .sort()
   return JSON.stringify([
     o.startDate,
     o.includePast,
@@ -373,16 +384,36 @@ export function planKey(state: ReviewState, data: ReviewData): string {
   ])
 }
 
-/** Meals of days before the planned range that still count for repeats and variety. */
+/** Meals of days before the planned range that still count for repeats and variety: every linked dish of each. */
 export function pastMeals(state: ReviewState, data: ReviewData): { date: string; recipeId: string }[] {
   const from = planStart(state.options, data.today)
   const out: { date: string; recipeId: string }[] = []
   for (const [key, meal] of data.existing) {
     const date = key.split('|')[0]
-    if (date < from && meal.recipeId) out.push({ date, recipeId: meal.recipeId })
+    if (date < from) for (const recipeId of linkedOf(meal)) out.push({ date, recipeId })
   }
   return out
 }
+
+/**
+ * The other linked dishes of the meals inside the planned range (design
+ * section 9): the planner takes one recipe per slot (the first linked dish,
+ * through fixedMeals), so every later one goes to `recentlyEaten` with its
+ * date, and the no-repeat window counts it on both sides: a side planned on
+ * Monday is not proposed on Tuesday.
+ */
+export function sideDishes(state: ReviewState, data: ReviewData): { date: string; recipeId: string }[] {
+  const from = planStart(state.options, data.today)
+  const out: { date: string; recipeId: string }[] = []
+  for (const [key, meal] of data.existing) {
+    const date = key.split('|')[0]
+    if (date >= from) for (const recipeId of linkedOf(meal).slice(1)) out.push({ date, recipeId })
+  }
+  return out
+}
+
+/** What the planner's no-repeat window counts besides the slots: past meals and side dishes. */
+const eatenMeals = (state: ReviewState, data: ReviewData) => [...pastMeals(state, data), ...sideDishes(state, data)]
 
 /** Slots held fixed while planning: existing meals not opened, pinned proposals, skipped slots. */
 export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] {
@@ -393,7 +424,8 @@ export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] 
     if (state.opened[key]) continue
     const [date, slot] = key.split('|')
     if (date < from) continue
-    out.push({ date, slot: slot as PlanSlot, recipeId: meal.recipeId })
+    // The planner takes one recipe per slot: the first linked dish (the others are sideDishes).
+    out.push({ date, slot: slot as PlanSlot, recipeId: linkedOf(meal)[0] ?? null })
   }
   for (const key of Object.keys(state.pinned)) {
     const entry = planned.get(key)
@@ -434,7 +466,7 @@ export function planWeekInput(state: ReviewState, data: ReviewData): PlanInput {
   return {
     ...baseInput(state, data),
     seed: `week-${state.seed}`,
-    constraints: { ...constraintsOf(state, data), alreadyPlanned: fixedMeals(state, data), recentlyEaten: pastMeals(state, data) },
+    constraints: { ...constraintsOf(state, data), alreadyPlanned: fixedMeals(state, data), recentlyEaten: eatenMeals(state, data) },
   }
 }
 
@@ -477,12 +509,12 @@ export function swapSlot(state: ReviewState, key: SlotKey, data: ReviewData): Sw
   // Meals of meal types that are not planned still count for repeats and variety.
   for (const [k, meal] of data.existing) {
     const [date, slot] = k.split('|')
-    if (!plannedSlots(state.options, data).includes(slot as PlanSlot)) held.push({ date, slot: slot as PlanSlot, recipeId: meal.recipeId })
+    if (!plannedSlots(state.options, data).includes(slot as PlanSlot)) held.push({ date, slot: slot as PlanSlot, recipeId: linkedOf(meal)[0] ?? null })
   }
   const next = planMeals({
     ...baseInput(state, data),
     seed: `swap-${state.seed}-${key}-${avoid.length}`,
-    constraints: { ...constraintsOf(state, data), excludeRecipeIds: avoid, alreadyPlanned: held, recentlyEaten: pastMeals(state, data) },
+    constraints: { ...constraintsOf(state, data), excludeRecipeIds: avoid, alreadyPlanned: held, recentlyEaten: eatenMeals(state, data) },
   })
   const fresh = next.slots.find((s) => slotKey(s.date, s.slot) === key)
   if (!fresh || fresh.source !== 'planned' || !fresh.recipeId || fresh.recipeId === current.recipeId) {
@@ -788,15 +820,21 @@ export function shoppingPreview(
   const recipes = new Map(data.recipes.map((r) => [r.id, r]))
   const titles = new Map(data.recipes.map((r) => [r.id, r.title]))
   const meals: { recipe: PlannerRecipe; date: string }[] = []
+  const buy = (date: string, ids: readonly string[]) => {
+    for (const id of ids) {
+      const recipe = recipes.get(id)
+      if (recipe) meals.push({ recipe, date })
+    }
+  }
   for (const s of plan.slots) {
-    const recipe = s.recipeId ? recipes.get(s.recipeId) : undefined
-    if (!recipe) continue
     const existing = data.existing.get(slotKey(s.date, s.slot))
-    if (s.source === 'planned') {
+    if (s.source === 'planned' && s.recipeId) {
       const unchanged = !!existing && existing.recipeId === s.recipeId
-      if (!unchanged || state.options.includeExisting) meals.push({ recipe, date: s.date })
+      // A meal already in place buys every linked dish, its extra dishes too (as applyMealPlan does).
+      if (!unchanged) buy(s.date, [s.recipeId])
+      else if (state.options.includeExisting) buy(s.date, linkedOf(existing))
     } else if (s.source === 'locked' && state.options.includeExisting) {
-      meals.push({ recipe, date: s.date })
+      buy(s.date, existing ? linkedOf(existing) : s.recipeId ? [s.recipeId] : [])
     }
   }
   const result: GroceryResult = groceryAdditions({

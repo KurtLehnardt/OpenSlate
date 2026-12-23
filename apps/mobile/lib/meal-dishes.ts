@@ -224,6 +224,15 @@ export function linkedRecipe<R extends { id: string }>(dish: Pick<Dish, 'recipe_
   return dish.recipe_id ? recipesById.get(dish.recipe_id) ?? null : null
 }
 
+/**
+ * The recipe ids of a row's linked dishes, in dish order (the first dish, then
+ * the extra ones). An id can name no recipe (5.6): callers look each one up
+ * and skip what they do not find.
+ */
+export function linkedRecipeIds(row: DishRow): string[] {
+  return dishesOf(row).flatMap((d) => (d.recipe_id ? [d.recipe_id] : []))
+}
+
 /** The diet problem of each linked dish that has one, by dish id (recipeDietProblem). */
 export function dishDietProblems(
   dishes: readonly Dish[],

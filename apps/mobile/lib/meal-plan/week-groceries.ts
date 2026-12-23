@@ -3,6 +3,8 @@
  *
  * Three steps, so nothing is written until the user confirms:
  *   1. `buildWeekGroceries` (PURE) turns the week's meals into preview rows.
+ *      Every linked dish of a meal counts, the extra dishes too (meal planner
+ *      depth, docs/specs/meal-planner-depth.md section 9).
  *   2. `loadWeekGroceries` reads the database and calls step 1.
  *   3. `addWeekToList` writes the rows the user left ticked in ONE `repos.tx`
  *      (which also writes change_log, through the table triggers), and
@@ -47,6 +49,7 @@ import {
   type GroceryUnparseable,
 } from './grocery'
 import { categoriesOf, isHidden } from './categories'
+import { linkedRecipeIds } from '../meal-dishes'
 import { effectiveStaples, resolveMealPlanSettings } from './settings'
 
 /** One line of the preview sheet. */
@@ -259,11 +262,17 @@ export async function loadWeekGroceries(options: WeekOptions): Promise<WeekPrevi
   // A hidden meal category stays in the database but is not shown and not shopped for (design 5.2, the owner's decision).
   const categories = categoriesOf(household.settings)
   const meals = (await repos.meals.listRange(household.id, options.startDate, options.endDate)).filter((m) => !isHidden(categories, m.meal_type))
-  const recipeIds = [...new Set(meals.flatMap((m) => (m.recipe_id ? [m.recipe_id] : [])))]
+  // Every linked dish of every meal, the first and the extra ones (design section 9); a typed dish adds nothing.
+  const recipeIds = [...new Set(meals.flatMap(linkedRecipeIds))]
   const recipes = new Map((await repos.recipes.getMany(recipeIds)).map((r) => [r.id, r]))
+  let mealCount = 0
   const planned: GroceryMeal[] = meals.flatMap((m) => {
-    const recipe = m.recipe_id ? recipes.get(m.recipe_id) : undefined
-    return recipe ? [{ recipe: toPlannerRecipe(recipe), date: m.date }] : []
+    const found = linkedRecipeIds(m).flatMap((id) => {
+      const recipe = recipes.get(id)
+      return recipe ? [{ recipe: toPlannerRecipe(recipe), date: m.date }] : []
+    })
+    if (found.length > 0) mealCount++
+    return found
   })
 
   const pantryRows = await repos.pantry.list(household.id)
@@ -284,7 +293,7 @@ export async function loadWeekGroceries(options: WeekOptions): Promise<WeekPrevi
     items,
   })
   if (!built.ok) return built
-  return { ...built, mealCount: planned.length, recipeCount: new Set(planned.map((m) => m.recipe.id)).size }
+  return { ...built, mealCount, recipeCount: new Set(planned.map((m) => m.recipe.id)).size }
 }
 
 export type WeekApplyError = { code: 'household_missing' | 'list_missing' | 'list_not_shopping'; message: string }

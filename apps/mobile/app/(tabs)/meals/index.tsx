@@ -1,5 +1,5 @@
 import { usePresented } from '../../../hooks/usePresented';
-import React, { useMemo, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -24,24 +24,35 @@ import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
 import { getColumns } from '../../../lib/layout';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
-import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
+import { useEditMealDishes, usePlanMeal, useRemoveMeal } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
+import { MealSheet } from '../../../components/meals/MealSheet';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
 import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet';
 import { PantryToast } from '../../../components/pantry/PantryToast';
 import { useAddedToast } from '../../../hooks/useAddedToast';
-import { householdTodayKey } from '../../../lib/dates';
+import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
+import { dishViews, mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
 import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
-import { categoriesOf, categoryColor, categoryName, shownCategories } from '../../../lib/meal-plan/categories';
+import { categoriesOf, categoryColor, categoryName, categoryTint, shownCategories } from '../../../lib/meal-plan/categories';
 import type { MealType, Recipe } from '@skylite/shared';
 
-/** The diet problem of a meal, for its cell. */
-const dietProblemOf = (meal: MealWithRecipe | undefined, problems: ReadonlyMap<string, string>) => (meal ? problems.get(meal.id) : undefined);
-
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+const slotId = (date: string, mealType: string) => `${date}|${mealType}`;
+
+/**
+ * What the page sheet over the grid shows for a slot: the meal sheet of a
+ * planned meal, the picker that plans an empty slot, or the picker in add mode,
+ * which appends a dish to the slot's meal (docs/specs/meal-planner-depth.md
+ * 10.2). One Modal holds all three, so adding a dish never stacks two sheets.
+ */
+type Panel = { date: string; mealType: MealType; view: 'sheet' | 'plan' | 'add' };
+
+const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
 export default function MealsScreen() {
   const router = useRouter();
@@ -66,6 +77,8 @@ export default function MealsScreen() {
   const { data: meals, isLoading, refetch } = useMealsQuery(startDate, endDate);
   const { data: recipes } = useRecipesQuery();
   const planMeal = usePlanMeal();
+  const editDishes = useEditMealDishes();
+  const removeMeal = useRemoveMeal();
   // Names, colours and hidden flags of the meal categories (Settings > Tasks & meals > Meal categories).
   const allCategories = useMemo(() => categoriesOf(household?.settings), [household?.settings]);
   const columns = useMemo(() => shownCategories(allCategories), [allCategories]);
@@ -73,45 +86,101 @@ export default function MealsScreen() {
   const [showPlanWeek, setShowPlanWeek] = useState(false);
   const [showWeekToList, setShowWeekToList] = useState(false);
   const { toast, dismiss: dismissToast, onAdded: handleWeekAdded } = useAddedToast();
-  const [showPicker, setShowPicker] = useState(false);
-  const pickerVisible = usePresented(showPicker);
-  const [pickerDate, setPickerDate] = useState('');
-  const [pickerMealType, setPickerMealType] = useState<MealType>('dinner');
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const pickerVisible = usePresented(panel !== null);
   const [customTitle, setCustomTitle] = useState('');
 
-  const getMeal = useCallback(
-    (date: string, mealType: MealType): MealWithRecipe | undefined => {
-      return meals?.find((m) => m.date === date && m.meal_type === mealType);
-    },
-    [meals]
-  );
+  const mealsBySlot = useMemo(() => {
+    const out = new Map<string, MealWithRecipe>();
+    for (const m of meals ?? []) out.set(slotId(m.date, m.meal_type), m);
+    return out;
+  }, [meals]);
+  const getMeal = useCallback((date: string, mealType: MealType) => mealsBySlot.get(slotId(date, mealType)), [mealsBySlot]);
+
+  // Every recipe by id: a later dish's link is not a foreign key, so an id that names no recipe reads as no link (5.6).
+  const recipesById = useMemo(() => new Map((recipes ?? []).map((r) => [r.id, r])), [recipes]);
+
+  // Each slot's dishes with their links and diet problems, computed over every linked dish and kept per slot (10.1).
+  // One array per slot, stable between renders, so the memoised cells only re-render when their slot changes.
+  const slotDishes = useMemo(() => {
+    const out = new Map<string, DishView[]>();
+    for (const [key, meal] of mealsBySlot) out.set(key, dishViews(meal, recipesById, household?.settings));
+    return out;
+  }, [mealsBySlot, recipesById, household?.settings]);
 
   // Stable: MealCell is memoised and the grid renders 28 of them.
   const handleAddMeal = useCallback((date: string, mealType: MealType) => {
-    setPickerDate(date);
-    setPickerMealType(mealType);
     setCustomTitle('');
-    setShowPicker(true);
+    setPanel({ date, mealType, view: 'plan' });
+  }, []);
+  const handleOpenMeal = useCallback((date: string, mealType: MealType) => {
+    setPanel({ date, mealType, view: 'sheet' });
   }, []);
 
   const planningRef = useRef(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
 
-  const closePicker = useCallback(() => {
-    setShowPicker(false);
+  const closePanel = useCallback(() => {
+    setPanel(null);
     setCustomTitle('');
     setPickerError(null);
+    setSheetError(null);
   }, []);
 
-  // One tap on a recipe plans the slot (re-planning replaces it) and closes the picker.
-  // A recipe that breaks the household's dietary restrictions asks first, naming the problem.
+  /** Leave the picker: back to the meal sheet in add mode, closed otherwise. */
+  const closePicker = useCallback(() => {
+    setCustomTitle('');
+    setPickerError(null);
+    setPanel((p) => (p && p.view === 'add' ? { ...p, view: 'sheet' } : null));
+  }, []);
+
+  const panelMeal = panel ? getMeal(panel.date, panel.mealType) : undefined;
+  const panelDishes = panel ? slotDishes.get(slotId(panel.date, panel.mealType)) ?? [] : [];
+
+  // The meal sheet of a meal that is gone (its last dish removed, or removed on another device) closes.
+  useEffect(() => {
+    if (panel?.view === 'sheet' && meals !== undefined && !panelMeal) closePanel();
+  }, [panel?.view, meals, panelMeal, closePanel]);
+
+  /** Plan the empty slot (plan mode), or append a dish to its meal (add mode), then leave the picker. */
+  const savePicked = useCallback(
+    async (dish: { title: string; recipeId?: string }) => {
+      if (!panel) return;
+      const save =
+        panel.view === 'add'
+          ? async () => {
+              if (!panelMeal) throw new Error('This meal is no longer planned.');
+              await editDishes.mutateAsync({ kind: 'add', mealId: panelMeal.id, title: dish.title, recipeId: dish.recipeId ?? null });
+            }
+          : () => planMeal.mutateAsync({ date: panel.date, mealType: panel.mealType, title: dish.title, recipeId: dish.recipeId });
+      let failure: unknown = null;
+      const outcome = await planAndClose(
+        planningRef,
+        async () => {
+          try {
+            await save();
+          } catch (err) {
+            failure = err;
+            throw err;
+          }
+        },
+        closePicker
+      );
+      if (outcome === 'failed') {
+        setPickerError(panel.view === 'add' ? errorText(failure, 'Could not add the dish. Please try again.') : 'Could not save the meal. Please try again.');
+      }
+    },
+    [panel, panelMeal, editDishes, planMeal, closePicker]
+  );
+
+  // One tap on a recipe plans the slot, or adds it as a dish in add mode, and leaves the picker.
+  // A recipe that breaks the household's dietary restrictions asks first, naming the problem (in both modes).
   const handleSelectRecipe = useCallback(
     async (recipe: Recipe) => {
-      const input = recipePlanInput({ date: pickerDate, mealType: pickerMealType }, recipe);
-      const save = async () => {
-        const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
-        if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
-      };
+      if (!panel) return;
+      const input = recipePlanInput({ date: panel.date, mealType: panel.mealType }, recipe);
+      const save = () => savePicked({ title: input.title, recipeId: input.recipeId });
       const problem = recipeDietProblem(recipe, household?.settings);
       if (problem) {
         Alert.alert('Check this recipe', dietWarningText(recipe.title, problem), [
@@ -122,27 +191,55 @@ export default function MealsScreen() {
       }
       await save();
     },
-    [pickerDate, pickerMealType, planMeal, closePicker, household?.settings]
+    [panel, savePicked, household?.settings]
   );
 
-  // Meals already in the plan that break the restrictions (kept, never removed), for a badge on their cell.
-  const dietProblems = useMemo(() => {
-    const out = new Map<string, string>();
-    for (const m of meals ?? []) {
-      if (!m.recipe) continue;
-      const problem = recipeDietProblem(m.recipe, household?.settings);
-      if (problem) out.set(m.id, problem);
-    }
-    return out;
-  }, [meals, household?.settings]);
-
   const handleCustomMeal = async () => {
-    const input = customPlanInput({ date: pickerDate, mealType: pickerMealType }, customTitle);
+    if (!panel) return;
+    const input = customPlanInput({ date: panel.date, mealType: panel.mealType }, customTitle);
     if (!input) return;
-    const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
-    if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
+    await savePicked({ title: input.title });
   };
 
+  /** One dish change from the meal sheet; a refusal (a limit, a dish gone) is shown in the sheet. */
+  const changeDishes = useCallback(
+    async (change: Parameters<typeof editDishes.mutateAsync>[0]): Promise<boolean> => {
+      setSheetError(null);
+      try {
+        await editDishes.mutateAsync(change);
+        return true;
+      } catch (err) {
+        setSheetError(errorText(err, 'Could not save the change. Please try again.'));
+        return false;
+      }
+    },
+    [editDishes]
+  );
+
+  const handleRemoveMeal = useCallback(async () => {
+    if (!panelMeal) return;
+    setSheetError(null);
+    try {
+      await removeMeal.mutateAsync(panelMeal.id);
+      closePanel();
+    } catch (err) {
+      setSheetError(errorText(err, 'Could not remove the meal. Please try again.'));
+    }
+  }, [panelMeal, removeMeal, closePanel]);
+
+  const handleOpenRecipe = useCallback(
+    (recipeId: string) => {
+      // The recipe screen opens under the page sheet, so the sheet closes first.
+      closePanel();
+      router.push(`/recipe/${recipeId}`);
+    },
+    [closePanel, router]
+  );
+
+  const panelCategory = panel ? allCategories.find((c) => c.key === panel.mealType) : undefined;
+  const panelName = panel ? categoryName(allCategories, panel.mealType) : '';
+  const panelDay = panel ? dayKeyLabel(panel.date) : '';
+  const adding = panel?.view === 'add';
 
   if (householdLoading) {
     return (
@@ -228,13 +325,14 @@ export default function MealsScreen() {
               {columns.map((c) => (
                 <MealCell
                   key={`${date}-${c.key}`}
-                  meal={getMeal(date, c.key)}
+                  dishes={slotDishes.get(slotId(date, c.key))}
                   date={date}
+                  dayLabel={dayKeyLabel(date)}
                   mealType={c.key}
                   categoryName={c.name}
                   stripeColor={categoryColor(colors, c)}
                   onAddMeal={handleAddMeal}
-                  dietProblem={dietProblemOf(getMeal(date, c.key), dietProblems)}
+                  onOpenMeal={handleOpenMeal}
                 />
               ))}
             </View>
@@ -290,20 +388,46 @@ export default function MealsScreen() {
       ) : null}
       <PantryToast toast={toast} onDismiss={dismissToast} />
 
-      {/* Meal picker modal */}
-      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
+      {/* One page sheet: the meal sheet of a planned meal, or the picker (plan an empty slot, or add a dish) */}
+      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={panel?.view === 'add' ? closePicker : closePanel}>
+        {panel?.view === 'sheet' ? (
+          panelMeal ? (
+          <MealSheet
+            categoryName={panelName}
+            categoryColor={panelCategory ? categoryColor(colors, panelCategory) : colors.border}
+            categoryTint={panelCategory ? categoryTint(colors, panelCategory) : colors.surface}
+            dayLabel={panelDay}
+            dishes={panelDishes}
+            busy={editDishes.isPending || removeMeal.isPending}
+            error={sheetError}
+            onClose={closePanel}
+            onOpenRecipe={handleOpenRecipe}
+            onAddDish={() => {
+              setSheetError(null);
+              setCustomTitle('');
+              setPanel({ ...panel, view: 'add' });
+            }}
+            onRename={(dishId, title) => changeDishes({ kind: 'rename', mealId: panelMeal.id, dishId, title })}
+            onReorder={(orderedIds) => void changeDishes({ kind: 'reorder', mealId: panelMeal.id, orderedIds })}
+            onRemoveDish={(dishId) => void changeDishes({ kind: 'remove', mealId: panelMeal.id, dishId })}
+            onRemoveMeal={() => void handleRemoveMeal()}
+          />
+          ) : (
+            <View style={styles.pickerContainer} />
+          )
+        ) : (
         <View style={styles.pickerContainer} onLayout={onPickerLayout}>
           <View style={styles.pickerHeader}>
             <TouchableOpacity
               onPress={closePicker}
               style={styles.pickerCloseButton}
               accessibilityRole="button"
-              accessibilityLabel="Close"
+              accessibilityLabel={adding ? 'Back to the meal' : 'Close'}
             >
-              <Text style={styles.pickerCloseText}>Cancel</Text>
+              <Text style={styles.pickerCloseText}>{adding ? 'Back' : 'Cancel'}</Text>
             </TouchableOpacity>
-            <Text style={styles.pickerTitle}>
-              {categoryName(allCategories, pickerMealType)} - {pickerDate}
+            <Text style={styles.pickerTitle} accessibilityRole="header" numberOfLines={1}>
+              {adding ? `Add a dish: ${mealSheetTitle(panelName, panelDay)}` : mealSheetTitle(panelName, panelDay)}
             </Text>
             <View style={styles.pickerCloseButton} />
           </View>
@@ -314,16 +438,16 @@ export default function MealsScreen() {
               style={styles.customMealInput}
               value={customTitle}
               onChangeText={setCustomTitle}
-              placeholder="Or type a meal name..."
+              placeholder={adding ? 'Or type a dish name...' : 'Or type a meal name...'}
               placeholderTextColor={colors.placeholder}
-              accessibilityLabel="Custom meal name"
+              accessibilityLabel={adding ? 'Custom dish name' : 'Custom meal name'}
               onSubmitEditing={handleCustomMeal}
             />
             <TouchableOpacity
               style={[styles.customMealButton, { backgroundColor: accent }, !customTitle.trim() && styles.customMealButtonDisabled]}
               onPress={handleCustomMeal}
               accessibilityRole="button"
-              accessibilityLabel="Add custom meal"
+              accessibilityLabel={adding ? 'Add custom dish' : 'Add custom meal'}
               disabled={!customTitle.trim()}
             >
               <Text style={styles.customMealButtonText}>Add</Text>
@@ -351,6 +475,7 @@ export default function MealsScreen() {
             }
           />
         </View>
+        )}
       </Modal>
     </ScreenContainer>
     </SafeAreaView>
@@ -493,6 +618,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.textSecondary,
   },
   pickerTitle: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: 17,
     fontWeight: '600',
     color: colors.textPrimary,
