@@ -462,6 +462,44 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     return a.master > b.master ? a.master : b.master
   }
 
+  /** The records a version (as stored: its data and shape) references through ON DELETE CASCADE, as this build reads it. */
+  const cascadeParentsOf = async (table: string, data: string, shape: number): Promise<string[]> => {
+    let row: Record<string, unknown>
+    try {
+      const parsed: unknown = JSON.parse(data)
+      if (!isPlainObject(parsed) || shape > env.codec.shape) return []
+      row = upgradeRow(table, parsed, shape, env.codec)
+    } catch {
+      return []
+    }
+    return (await foreignKeys(table))
+      .filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && row[fk.from] !== null && row[fk.from] !== undefined)
+      .map((fk) => recordName(fk.table, String(row[fk.from])))
+  }
+  /**
+   * Deletions derived from a deleted parent (8.4, #291, #321): the pending deletion of a
+   * record this device holds only in quarantine (no row here and no live sync_records
+   * entry: no person here ever had it), whose version there references a row known to be
+   * deleted here through ON DELETE CASCADE. It is not a local deletion of the record, so a
+   * newer version is decided without it (step 4.1); the deletion stays only while the
+   * record still goes with a deleted parent (step 6). An override that a series split
+   * elsewhere moved to a master that holds is therefore not deleted after the move.
+   */
+  const derived = new Set<string>()
+  for (const e of quarantineAtStart) {
+    if (pending.get(e.record_name) !== 'D' || !isSyncTable(e.table_name)) continue
+    const k = known.get(e.record_name)
+    if ((k && !k.deleted) || (await rowExists(e.table_name, e.row_id))) continue
+    for (const p of await cascadeParentsOf(e.table_name, e.data, e.shape)) {
+      if (await knownDeleted(p)) {
+        derived.add(e.record_name)
+        break
+      }
+    }
+  }
+  /** Overrides held in quarantine by the orphan rule until their deletion is sent, and their member rows (step 4.3, #321). */
+  const heldOrphans = new Set<string>()
+
   // --- steps 3 and 4.1: decode, the conflict rule, validation -------------------
   for (const c of candidates) {
     const rec = c.rec
@@ -496,7 +534,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       localUpdatedAt: local?.updated_at,
       localExists: !!local,
       localMatches: !!local && isPlainObject(decoded.data) && sameColumns(local, atCodecShape(table, decoded.data, shape, env.codec)),
-      pendingOp: pending.get(rec.name) ?? null,
+      pendingOp: derived.has(rec.name) ? null : (pending.get(rec.name) ?? null),
       deviceId: env.deviceId,
       ownSend: inflight[rec.name]?.includes(stamp) ?? false,
     })
@@ -841,7 +879,30 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // this device cannot apply that version yet. The child waits for it.
         const tombstone = (await knownOf(parent))?.deleted === true && !waiting(parent)
         const absent = inZone !== null && isSyncTable(fk.table) && !inZone.has(parent)
-        if (!unknownParents.has(parent) && (lost.has(parent) || tombstone || absent || pending.get(parent) === 'D')) {
+        const gone = !unknownParents.has(parent) && (lost.has(parent) || tombstone || absent || pending.get(parent) === 'D')
+        if (
+          input.mode !== 'join' &&
+          !w.before &&
+          fk.on_delete.toUpperCase() === 'CASCADE' &&
+          (heldOrphans.has(parent) || (gone && w.table === 'events' && fk.from === 'recurrence_parent_id')) &&
+          (await knownOf(w.name))?.deleted !== false
+        ) {
+          // The orphan rule for an override this device does not have (no row here and no live
+          // sync_records entry), under a master known to be deleted, and for the member rows of
+          // such an override (8.4, #321): not written, and
+          // its deletion is logged (once), but its version is kept in quarantine until that
+          // deletion is sent. A series split elsewhere can still move it to a master that holds
+          // before then (the deletion can wait behind a refused one); the version that moves it
+          // is then written, and the deletion dropped (step 6), with the member rows kept here.
+          toWrite.delete(w.name)
+          hold(w.rec, w.table, w.id, 'parent_unknown', `going with its deleted ${fk.table.replace(/_/g, ' ')} row`, w.firstSeenAt)
+          unknownParents.add(w.name)
+          heldOrphans.add(w.name)
+          if (pending.get(w.name) !== 'D') await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'D')`, [w.table, w.id])
+          changed = true
+          break
+        }
+        if (gone) {
           // A move survives (8.4, #288): an override whose version names a master known to be
           // deleted, while this device's row of it is under another master that holds (a series
           // split moved it here, and the version was edited without that move), keeps this
@@ -1165,6 +1226,37 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     release(w.name)
   }
   await deleteLogEntries(t, echoes, { above: startSeq })
+  // A derived deletion (above) stays only while its record still goes with a deleted parent
+  // here (#321): a version written (under parents that hold) drops it, and so does a version
+  // held in quarantine for another reason (a stricter build, a parent not here yet), whether
+  // this batch held it or it was held already, that references no deleted row. One the orphan
+  // rule holds again keeps it. Settled to a fixpoint: a parent whose own derived deletion is
+  // dropped here (a moved override waiting for its new master) is not deleted, so its member
+  // rows keep theirs no longer either.
+  {
+    const atStart = new Map(quarantineAtStart.map((e) => [e.record_name, { table: e.table_name, data: e.data, shape: e.shape }]))
+    const dropped = new Set([...derived].filter((name) => writtenNow.has(name)))
+    for (let changed = true; changed; ) {
+      changed = false
+      for (const name of derived) {
+        if (dropped.has(name) || heldOrphans.has(name)) continue
+        const held = quarantineOut.get(name) ?? (quarantineDrop.has(name) ? undefined : atStart.get(name))
+        if (!held) continue
+        let goes = false
+        for (const p of await cascadeParentsOf(held.table, held.data, held.shape)) {
+          if (!writtenNow.has(p) && !dropped.has(p) && (heldOrphans.has(p) || (await knownDeleted(p)))) {
+            goes = true
+            break
+          }
+        }
+        if (!goes) {
+          dropped.add(name)
+          changed = true
+        }
+      }
+    }
+    for (const name of dropped) dropEntries.add(name)
+  }
   const named = (names: Iterable<string>) =>
     [...names].map((n) => parseRecordName(n)!).map((p) => ({ table: p.table, id: p.rowId }))
   await deleteLogEntries(t, named(dropEntries), { upTo: dropUpTo })

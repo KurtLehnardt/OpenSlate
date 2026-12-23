@@ -387,8 +387,27 @@ export class SyncEngine {
     })
   }
 
+  /**
+   * The status counts. A `parent_unknown` entry whose own last log entry is a deletion is
+   * not counted as quarantined: it goes with a deleted parent and waits only for that
+   * deletion to be sent (8.4, 8.6, #321), it is not a change waiting to be shown here.
+   */
   private async counts(t: Driver): Promise<{ quarantined: number; heldBack: number }> {
-    const q = (await t.get<{ n: number }>('SELECT count(*) AS n FROM sync_quarantine'))!.n
+    let q = (await t.get<{ n: number }>('SELECT count(*) AS n FROM sync_quarantine'))!.n
+    const waiting = await t.all<{ table_name: string; row_id: string }>(`SELECT table_name, row_id FROM sync_quarantine WHERE reason = 'parent_unknown'`)
+    if (waiting.length > 0) {
+      // GROUP BY, not a correlated subquery: change_log has no (table_name, row_id) index.
+      const deleting = new Set(
+        (
+          await t.all<{ table_name: string; row_id: string }>(
+            `SELECT c.table_name, c.row_id FROM change_log c
+               JOIN (SELECT max(seq) AS seq FROM change_log GROUP BY table_name, row_id) last ON last.seq = c.seq
+              WHERE c.op = 'D'`
+          )
+        ).map((r) => recordName(r.table_name, r.row_id))
+      )
+      q -= waiting.filter((e) => deleting.has(recordName(e.table_name, e.row_id))).length
+    }
     return { quarantined: q, heldBack: Object.keys(await readHeldBack(t)).length }
   }
 
