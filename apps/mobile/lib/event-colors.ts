@@ -8,6 +8,8 @@
  * the hex string; null means "use the member's colour".
  */
 import { MEMBER_COLORS } from './member-colors'
+import type { Palette } from '../theme/colors'
+import { SWATCH_TOKENS, type SwatchKey } from './meal-plan/categories'
 
 /**
  * One spoken name per MEMBER_COLORS entry, same order. Kept as one string so
@@ -47,15 +49,22 @@ export function eventColorName(value: string | null | undefined): string {
   return eventColorOption(value)?.name ?? 'Custom color'
 }
 
+const isSwatch = (v: unknown): v is SwatchKey => typeof v === 'string' && Object.prototype.hasOwnProperty.call(SWATCH_TOKENS, v)
+
 /**
- * The colour an event is drawn in: its own colour when it has a usable one,
- * else its member's, else `fallback` (the theme accent, passed in so this file
- * holds no theme colours).
+ * The colour an event is drawn in: a meal category's swatch resolved in
+ * `palette` when the event carries one (a repeating meal, docs/specs/meal-planner-depth.md
+ * 10.7) and the view passes its theme, else its own colour when it has a usable
+ * one, else its member's, else `fallback` (the theme accent, passed in so this
+ * file holds no theme colours). The views pass `useAppTheme().colors`, so a
+ * theme change recolours a swatch event without reading it again.
  */
 export function resolveEventColor(
-  event: { color_override?: string | null; members?: { color?: string | null } | null },
-  fallback: string
+  event: { color_override?: string | null; members?: { color?: string | null } | null; swatch?: string | null },
+  fallback: string,
+  palette?: Palette
 ): string {
+  if (palette && isSwatch(event.swatch)) return palette[SWATCH_TOKENS[event.swatch].color]
   if (isEventColor(event.color_override)) return event.color_override.trim()
   return event.members?.color || fallback
 }

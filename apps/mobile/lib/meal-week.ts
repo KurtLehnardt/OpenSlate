@@ -87,3 +87,26 @@ export function weekRangeLabel(keys: readonly string[]): string {
   if (keys.length === 0) return ''
   return `${shortDateLabel(keys[0])} - ${shortDateLabel(keys[keys.length - 1])}`
 }
+
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * How many weeks the week holding `day` ('YYYY-MM-DD') is from the week
+ * containing `now` in `tz` (negative for an earlier week): the offset the
+ * meal planner grid takes. Null for a string that is not a real calendar day
+ * or an invalid `now`. Used when a repeating meal on the calendar opens the
+ * Meals tab at its week (docs/specs/meal-planner-depth.md 8).
+ */
+export function weekOffsetOf(
+  day: string,
+  now: Date,
+  tz: string | null | undefined,
+  weekStartsOn: WeekStartsOn = 1
+): number | null {
+  if (!DATE_KEY.test(day) || formatAnchor(anchor(parseKey(day))) !== day) return null
+  const current = weekStart(now, tz, weekStartsOn)
+  if (!current) return null
+  const dow = anchor(parseKey(day)).getUTCDay()
+  const first = addDaysToKey(day, -((dow - weekStartsOn + 7) % 7))
+  return Math.round((anchor(parseKey(first)).getTime() - anchor(parseKey(current)).getTime()) / (7 * 86_400_000))
+}

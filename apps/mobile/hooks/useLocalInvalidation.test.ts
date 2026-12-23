@@ -3,6 +3,9 @@ import { ALL_TABLES, ICS_STATUS_TABLE, createBus } from '../lib/db/bus'
 import { SYNCED_TABLES } from '../lib/db/migrations'
 import {
   HOUSEHOLD_CONTEXT_TABLES,
+  MEAL_CALENDAR_TOKEN,
+  invalidationFilter,
+  isMealCalendarQuery,
   LOCAL_TABLE_QUERY_KEYS,
   createInvalidationBatcher,
   planInvalidation,
@@ -53,8 +56,8 @@ describe('planInvalidation (local table -> query keys)', () => {
     for (const key of ['events', 'event', 'star-balances', 'task-completions']) expect(plan.keys).toContain(key)
   })
 
-  it('flags HouseholdContext for households, which has no query keys', () => {
-    expect(planInvalidation(['households'])).toEqual({ keys: [], household: true })
+  it('flags HouseholdContext for households and refreshes the calendar, whose meal provider reads the settings (P7)', () => {
+    expect(planInvalidation(['households'])).toEqual({ keys: [MEAL_CALENDAR_TOKEN], household: true })
   })
 
   it('ignores tables nobody queries', () => {
@@ -89,10 +92,21 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect(plan.household).toBe(true)
   })
 
-  it('meal_series (v11, repeating meals) refreshes the meal planner', () => {
+  it('meal_series (v11, repeating meals) refreshes the meal planner and the calendar without waiting for the poll (P7)', () => {
     expect(SYNCED_TABLES).toContain('meal_series')
-    expect(planInvalidation(['meal_series'])).toEqual({ keys: ['meals'], household: false })
-    expect(sorted(planInvalidation(['meal_series', 'meals']).keys)).toEqual(['event', 'events', 'meals'])
+    expect(planInvalidation(['meal_series'])).toEqual({ keys: ['meals', MEAL_CALENDAR_TOKEN], household: false })
+    expect(sorted(planInvalidation(['meal_series', 'meals']).keys)).toEqual(sorted(['event', 'events', MEAL_CALENDAR_TOKEN, 'meals']))
+  })
+
+  it('the meal calendar token stands for the meal provider queries and the active check only (PR #332 review, B2)', () => {
+    expect(isMealCalendarQuery(['external-events', 1, 2, 'meal_series'])).toBe(true)
+    expect(isMealCalendarQuery(['external-events', 'active'])).toBe(true)
+    expect(isMealCalendarQuery(['external-events', 1, 2, 'device'])).toBe(false)
+    expect(isMealCalendarQuery(['external-events', 1, 2, 'ics'])).toBe(false)
+    expect(isMealCalendarQuery(['external-events', 'none', 'meal_series'])).toBe(false)
+    expect(isMealCalendarQuery(['meals', 1, 2, 'meal_series'])).toBe(false)
+    expect(invalidationFilter('meals')).toEqual({ queryKey: ['meals'] })
+    expect(typeof invalidationFilter(MEAL_CALENDAR_TOKEN).predicate).toBe('function')
   })
 
   it('covers every synced local table', () => {
