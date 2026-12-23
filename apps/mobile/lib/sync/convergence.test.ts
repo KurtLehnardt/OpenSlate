@@ -17,7 +17,8 @@
  * failed batches and fetches, rate limits, crashes before the acknowledgement,
  * expired change tokens (reconcile), saves of records deleted meanwhile
  * (unknownItem), records CloudKit refuses for good (parents and children, saves
- * and deletions), and sync turned off mid-run (often while rows are held back)
+ * and deletions, and single events records, most often a split's new master),
+ * groups larger than one request (one device's), and sync turned off mid-run (often while rows are held back)
  * and the household joined again, or, on an owner device whose data drifted
  * while it was off, replaced with its data (Replace, often with saves CloudKit
  * refuses while it runs, and deletions it refuses for good, and turned off part
@@ -27,6 +28,14 @@
  * through a free day. One device has a stricter
  * validator, on list names, on rows of the natural-key tables and on half the
  * masters splits make, that is later updated.
+ *
+ * During the run, after every request: no split that keeps its old series has
+ * that series' end in the cloud without its new series while the new series is
+ * held back on the splitting device; and after every sync that ends ok, none
+ * has that end put there by that sync while the new series is still pending
+ * and was never sent (held back, or waiting for a new member CloudKit refuses)
+ * (#317). The end alone is accepted only for the reasons 8.1 lists: the new
+ * series deleted, a Replace, or the end and the new series in different batches.
  *
  * When every device then syncs until quiet:
  *   - the three databases export (exportBackup, device-only kv left out) to the
@@ -330,10 +339,12 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         break
       }
       case 24: {
-        // A weekly series with an edited occurrence or two (overrides), now and then with a member on one.
+        // A weekly series with up to four edited occurrences (overrides), now and then with a member on one. A
+        // split of one with many moves can make a group larger than one request (#319).
         const s = id('s')
         await d.insert('events', { id: s, household_id: hh, title: `Series ${n}`, start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
-        for (let k = 1; k <= 1 + r.int(2); k++) {
+        const count = 1 + r.int(4)
+        for (let k = 1; k <= count; k++) {
           const at = `2026-12-${String(2 + 7 * k).padStart(2, '0')}T17:00:00`
           await d.insert('events', { id: `${s}-o${k}`, household_id: hh, title: `Override ${n}`, start_time: at, recurrence_parent_id: s, original_start: at })
           const m = await any('members')
@@ -350,10 +361,12 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         const master = await any('events', 'recurrence_rule IS NOT NULL')
         if (!master) break
         const start = (await d.db.get<{ start_time: string }>('SELECT start_time FROM events WHERE id = ?', [master]))!.start_time
-        const cuts = ['2026-12-09T17:00:00', '2026-12-16T17:00:00'].filter((x) => x > start)
         const split = id('sn')
         const shift = (wall: string, days: number) => new Date(Date.parse(`${wall}Z`) + days * 86_400_000).toISOString().slice(0, 19)
-        if (cuts.length === 0 || r.chance(0.3)) {
+        // A forward cut is an occurrence of the series, as lib/event-series.ts makes it, so the new master
+        // generates the moved overrides' slots (a series a backward split moved runs on another weekday).
+        const cuts = [7, 14].map((days) => shift(start, days))
+        if (r.chance(0.3)) {
           await d.insert('events', { id: split, household_id: hh, title: `Split ${n}`, start_time: shift(start, -2), recurrence_rule: 'FREQ=WEEKLY' })
           for (const o of await d.db.all<{ id: string; original_start: string }>('SELECT id, original_start FROM events WHERE recurrence_parent_id = ? ORDER BY id', [master])) {
             await d.update('events', o.id, { recurrence_parent_id: split, original_start: shift(o.original_start, -2) })
@@ -362,7 +375,13 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
           break
         }
         const cut = r.pick(cuts)
-        await d.insert('events', { id: split, household_id: hh, title: `Split ${n}`, start_time: cut, recurrence_rule: 'FREQ=WEEKLY' })
+        // Now and then the new series goes to a new member (a parent of the new master, which may then wait, #317).
+        let member: string | null = null
+        if (r.chance(0.2)) {
+          member = id('mb')
+          await d.insert('members', { id: member, household_id: hh, name: `Member ${n}`, role: 'child', color: '#123456' })
+        }
+        await d.insert('events', { id: split, household_id: hh, title: `Split ${n}`, start_time: cut, recurrence_rule: 'FREQ=WEEKLY', member_id: member })
         for (const o of await d.db.all<{ id: string }>('SELECT id FROM events WHERE recurrence_parent_id = ? AND original_start >= ? ORDER BY id', [master, cut])) {
           await d.update('events', o.id, { recurrence_parent_id: split })
         }
@@ -671,8 +690,8 @@ class Ledger {
     }
   }
 
-  /** Run a person's operation on `d`: rows that appear were created, rows that go were deleted by that person. */
-  async userOp(d: SimDevice, op: () => Promise<void>): Promise<void> {
+  /** Run a person's operation on `d`: rows that appear were created, rows that go were deleted by that person. Returns the rows before and after. */
+  async userOp(d: SimDevice, op: () => Promise<void>): Promise<{ before: Map<string, Record<string, unknown>>; after: Map<string, Record<string, unknown>> }> {
     const quarantined = (await d.quarantine()).map((q) => q.record_name)
     const rowsBefore = await syncedRows(d)
     const pendingBefore = new Set((await d.changeLog()).map((e: { table_name: string; row_id: string }) => `${e.table_name}:${e.row_id}`))
@@ -691,6 +710,7 @@ class Ledger {
       set.add(d.name)
       this.deletedBy.set(n, set)
     }
+    return { before: rowsBefore, after: rowsAfter }
   }
 
   /**
@@ -888,6 +908,13 @@ interface SeedStats {
   detachedSaves: number
   /** Saves of an override sent while its device held back the save of another series master in the cloud (R2-1). */
   heldMasterOverrides: number
+  /** Splits that keep the old series (#317), and those whose end reached the cloud without the new series for an accepted reason. */
+  keptSplits: number
+  endWithoutNewAccepted: number
+  /** Single events records CloudKit refuses for good (#317). */
+  refusedEvents: number
+  /** Calls with a group larger than one request of the fake, which it refuses as one (#319: the group is dropped). */
+  oversizedGroups: number
   /** In the converged household: meals with extra dishes or members, repeating meals, and lineage members (split_from set). Schema v11. */
   mealsWithDishesOrMembers: number
   mealSeries: number
@@ -903,8 +930,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   ck.separateHalves = r.chance(0.5)
   const ledger = new Ledger()
   const onFold = (f: Fold) => ledger.fold(f)
-  // maxGroup: one request of the fake (itemLimit), as MAX_GROUP is one CloudKit request.
-  const a = await makeDevice(ck, { name: 'a', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, maxGroup: 7, onFold } })
+  // maxGroup: one request of the fake (itemLimit) on b, as MAX_GROUP is one CloudKit request. On a and c it is
+  // larger, as a group of large records can be for CloudKit: the fake refuses such a group as one request
+  // (limitExceeded for each), and the device sends it again without the group (#319).
+  const a = await makeDevice(ck, { name: 'a', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, maxGroup: 16, onFold } })
   const b = await makeDevice(ck, {
     name: 'b',
     user: 'p2',
@@ -915,7 +944,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     engine: { batchSize: 12, pageSize: 9, maxGroup: 7, onFold, extraValidate: stricter },
   })
   // c pushes two records per batch: many batch boundaries, with other devices syncing between them (#292).
-  const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 2, pageSize: 9, maxGroup: 7, onFold } })
+  const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 2, pageSize: 9, maxGroup: 16, onFold } })
   // Clocks that disagree: b is ten minutes behind.
   b.clock -= 10 * 60_000
   await seedHousehold(a)
@@ -926,6 +955,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const devices = [a, b, c]
   // The device whose sync (or upload) is running, so a hook knows who sent a call.
   let syncing: SimDevice | null = null
+  /** Per device whose sync is running, the records its requests carried so far (#317). */
+  const sentDuring = new Map<SimDevice, Set<string>>()
+  /** Runs after a sync that ended ok, with what it sent (set below, once the household exists). */
+  let afterOkSync: ((d: SimDevice, sent: ReadonlySet<string>, replacing: boolean) => Promise<void>) | null = null
   for (const d of devices) {
     for (const method of ['sync', 'upload'] as const) {
       const run = d[method].bind(d)
@@ -936,9 +969,15 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         const outer = ledger.createdDuringSync.get(d)
         const during = new Set<string>()
         ledger.createdDuringSync.set(d, during)
+        const sent = new Set<string>()
+        sentDuring.set(d, sent)
+        const replacing = (await d.kv('sync.upload')) !== null
         try {
-          return await run()
+          const res = await run()
+          if (res.kind === 'ok' && afterOkSync) await afterOkSync(d, sent, replacing || (await d.kv('sync.upload')) !== null)
+          return res
         } finally {
+          sentDuring.delete(d)
           syncing = prev
           if (outer) {
             for (const n of during) outer.add(n)
@@ -980,6 +1019,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     detached: 0,
     detachedSaves: 0,
     heldMasterOverrides: 0,
+    keptSplits: 0,
+    endWithoutNewAccepted: 0,
+    refusedEvents: 0,
+    oversizedGroups: 0,
     mealsWithDishesOrMembers: 0,
     mealSeries: 0,
     lineageMembers: 0,
@@ -1005,12 +1048,111 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     stats.turnOffs++
   }
   const splitCount = async (d: SimDevice) => (await d.db.get<{ n: number }>(`SELECT count(*) AS n FROM events WHERE id LIKE 'sn-%'`))!.n
+  const uploadMode = async (d: SimDevice) => (JSON.parse((await d.kv('sync.upload')) ?? 'null') as { mode: string } | null)?.mode ?? null
+  /**
+   * Splits that keep the old series (#317): in one operation on `d`, the old master S got an end
+   * (UNTIL) and a new series N was created. After every request, S's end as `d` wrote it is in the
+   * cloud only with N there (checkKeptSplits), unless for an accepted reason (acceptedEndWithoutNew).
+   */
+  interface KeptSplit {
+    d: SimDevice
+    s: string
+    end: string
+    n: string
+    settled: boolean
+    /** What the sync of `d` that put the end in the cloud has sent so far (that sync's set). */
+    landedIn?: ReadonlySet<string>
+  }
+  const keptSplits: KeptSplit[] = []
+  const endWithoutNew: string[] = []
+  const noteKeptSplits = async (d: SimDevice, before: Map<string, Record<string, unknown>>, after: Map<string, Record<string, unknown>>) => {
+    for (const [s, row] of after) {
+      const was = before.get(s)
+      const rule = row.recurrence_rule
+      if (!s.startsWith('events:') || !was || typeof rule !== 'string' || rule === was.recurrence_rule || !rule.includes('UNTIL=')) continue
+      for (const [n, x] of after) {
+        if (!n.startsWith('events:') || before.has(n) || x.recurrence_rule === null) continue
+        keptSplits.push({ d, s, end: rule, n, settled: false })
+        stats.keptSplits++
+        // Now and then CloudKit refuses the new master for good while the rest of the split is accepted, or the
+        // new member the new master names, which the new master then waits for.
+        if (r.chance(0.2)) {
+          ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: n, op: 'save', user: d.user, times: 1_000_000 })
+          stats.refusedEvents++
+        } else if (typeof x.member_id === 'string' && !before.has(`members:${x.member_id}`) && r.chance(0.5)) {
+          ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: `members:${x.member_id}`, op: 'save', user: d.user, times: 1_000_000 })
+          stats.refusedEvents++
+        }
+      }
+    }
+  }
+  /**
+   * Why S's end may be in the cloud without N (a reason), or null when it may not:
+   *   - N is gone: a person deleted it, a join dropped it before it was sent, a Replace deleted it;
+   *   - `d`'s own Replace sent the end (it sends every row it can, 11.2);
+   *   - N was still to go when the end landed: the end and N went in different batches (a split
+   *     that moves no override in the cloud is not sent as one group, and a group too large for one
+   *     request goes one by one, 8.1 step 2), and another device pulls in between or a failure
+   *     stops the push between them.
+   * N held back (refused for good, or too large) is not a reason (#317): the end waits with it.
+   */
+  const acceptedEndWithoutNew = async (sp: KeptSplit): Promise<string | null> => {
+    const nId = sp.n.slice('events:'.length)
+    if (!(await sp.d.get('events', nId)) || (ledger.deletedBy.get(sp.n)?.size ?? 0) > 0 || ledger.discarded.has(sp.n) || ledger.replacedAway.has(sp.n)) return 'new master gone'
+    if ((await uploadMode(sp.d)) === 'replace') return 'replace'
+    if (!Object.keys(JSON.parse((await sp.d.kv('sync.heldBack')) ?? '{}') as Record<string, unknown>).includes(sp.n)) return 'new master still to go'
+    return null
+  }
+  /** After every request: no split that keeps its old series has S's end in the cloud without N (#317, F5). */
+  const checkKeptSplits = async () => {
+    for (const sp of keptSplits) {
+      if (sp.settled) continue
+      const s = ck.record(zone, sp.s)?.fields
+      if (!s || typeof s.data !== 'string' || !String(s.stamp).endsWith(`|${sp.d.deviceId}`)) continue
+      if ((JSON.parse(s.data) as { recurrence_rule?: unknown }).recurrence_rule !== sp.end) continue
+      sp.settled = true
+      if (ck.record(zone, sp.n)) continue
+      sp.landedIn = sentDuring.get(sp.d)
+      if (await acceptedEndWithoutNew(sp)) stats.endWithoutNewAccepted++
+      else endWithoutNew.push(`${sp.s} ended (split on ${sp.d.name}) without its new series ${sp.n}, held back there`)
+    }
+  }
+  /**
+   * After a sync of `d` that ended ok: a split whose end that sync put in the cloud without N, while N is still
+   * here and pending and that sync never sent it, kept N back (held back or waiting) and let the end go. N sent
+   * and refused after the end landed is the residual of 8.1 step 2, and a failure between them ends the sync
+   * with an error.
+   */
+  afterOkSync = async (d, sent, replacing) => {
+    for (const sp of keptSplits) {
+      if (sp.d !== d || sp.landedIn !== sent || replacing || ck.record(zone, sp.n) || sent.has(sp.n)) continue
+      const nId = sp.n.slice('events:'.length)
+      if (!(await d.get('events', nId)) || !(await d.changeLog()).some((e) => e.table_name === 'events' && e.row_id === nId)) continue
+      const message = `${sp.s} ended (split on ${d.name}) while its new series ${sp.n} was kept back there`
+      if (!endWithoutNew.some((x) => x.startsWith(`${sp.s} ended (split on ${d.name})`))) endWithoutNew.push(message)
+    }
+  }
   const op = async (d: SimDevice, n: number) => {
     const before = await splitCount(d)
-    await ledger.userOp(d, () => randomOp(d, r, n))
+    const rows = await ledger.userOp(d, () => randomOp(d, r, n))
     if ((await splitCount(d)) > before) stats.splits++
+    await noteKeptSplits(d, rows.before, rows.after)
   }
-  const uploadMode = async (d: SimDevice) => (JSON.parse((await d.kv('sync.upload')) ?? 'null') as { mode: string } | null)?.mode ?? null
+  /**
+   * An events record with a pending save on `d`: most of the time the new master of a split that
+   * is not in the cloud yet, else another series master not in the cloud yet, else any.
+   */
+  const pendingEvent = async (d: SimDevice): Promise<string | null> => {
+    const rows = await d.db.all<{ id: string; fresh: number }>(
+      `SELECT e.id, (e.recurrence_rule IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM sync_records s WHERE s.table_name = 'events' AND s.row_id = e.id AND s.deleted = 0)) AS fresh
+         FROM events e WHERE EXISTS (SELECT 1 FROM change_log c WHERE c.table_name = 'events' AND c.row_id = e.id) ORDER BY e.id`
+    )
+    const fresh = rows.filter((x) => x.fresh === 1)
+    const splits = fresh.filter((x) => x.id.startsWith('sn-'))
+    const pool = splits.length > 0 && r.chance(0.9) ? splits : fresh.length > 0 && r.chance(0.8) ? fresh : rows
+    return pool.length > 0 ? `events:${r.pick(pool).id}` : null
+  }
 
   /** An owner device that is off chooses Replace iCloud with this device's data (11.2); the scheduler runs the upload. */
   const replace = async (d: SimDevice) => {
@@ -1071,7 +1213,15 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   // or sync is turned off on it.
   let current: SimDevice | null = null
   let nested = false
+  /** What each device's running sync sends (checkKeptSplits, afterOkSync). */
+  const noteSends = (call: FakeCall) => {
+    if (call.method !== 'modifyAtomic' || !syncing) return
+    const sent = sentDuring.get(syncing)
+    for (const n of call.names ?? []) sent?.add(n)
+  }
   ck.onBefore(async (call) => {
+    noteSends(call)
+    if (call.method === 'modifyAtomic' && (call.largestGroup ?? 0) > ck.itemLimit) stats.oversizedGroups++
     if (nested || !current || (call.method !== 'modifyAtomic' && call.method !== 'fetchChanges')) return
     const self = current
     nested = true
@@ -1197,6 +1347,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       ledger.noteSaved((call.saves ?? []).map((n) => ({ name: n, data: ck.record(zone, n)?.fields.data })))
     }
     await noteSent(call)
+    if (call.method === 'modifyAtomic') await checkKeptSplits()
     if (crashArmed && call.method === 'modifyAtomic' && call.user === crashArmed) {
       crashArmed = null
       throw new Error('simulated crash before the acknowledgement')
@@ -1235,8 +1386,17 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         else if (kind < 0.8) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, op: 'save', user: d.user, times: 1_000_000 })
         else ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, op: 'delete', user: d.user, times: 2 + r.int(6) })
       }
-      else if (failure < 0.24) ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: d.user })
-      else if (failure < 0.29) crashArmed = d.user
+      // A single events record CloudKit refuses for good until the app update, most often a split's
+      // new master, while the rest of its split is accepted (#317).
+      else if (failure < 0.26) {
+        const one = await pendingEvent(d)
+        if (one) {
+          ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: one, op: 'save', user: d.user, times: 1_000_000 })
+          stats.refusedEvents++
+        }
+      }
+      else if (failure < 0.3) ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: d.user })
+      else if (failure < 0.35) crashArmed = d.user
       if (r.chance(0.03)) {
         ck.expireTokens(zone)
         stats.expired++
@@ -1278,8 +1438,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       ledger.noteSaved((call.saves ?? []).map((n) => ({ name: n, data: ck.record(zone, n)?.fields.data })))
     }
     await noteSent(call)
+    if (call.method === 'modifyAtomic') await checkKeptSplits()
   })
-  ck.onBefore(null)
+  ck.onBefore(async (call) => noteSends(call))
   // A Replace still running, or stopped by a turn-off: its device finishes it before the others join.
   const meta = ck.meta(zone)
   if (meta && meta.ready !== 1) {
@@ -1304,6 +1465,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   await syncUntilQuiet(devices, 30)
   await settleReplaces()
 
+  expect(endWithoutNew, `seed ${seed}: an old series ended in the cloud without its new series (#317)`).toEqual([])
   const ea = await exported(a)
   expect(await exported(b), `seed ${seed}: b differs from a`).toEqual(ea)
   expect(await exported(c), `seed ${seed}: c differs from a`).toEqual(ea)
@@ -1413,6 +1575,9 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.keyGroups)).toBeGreaterThan(0)
     expect(total((s) => s.detached)).toBeGreaterThan(0)
     expect(total((s) => s.heldMasterOverrides)).toBeGreaterThan(0)
+    expect(total((s) => s.keptSplits)).toBeGreaterThan(0)
+    expect(total((s) => s.refusedEvents)).toBeGreaterThan(0)
+    expect(total((s) => s.oversizedGroups)).toBeGreaterThan(0)
     expect(total((s) => s.mealsWithDishesOrMembers)).toBeGreaterThan(0)
     expect(total((s) => s.mealSeries)).toBeGreaterThan(0)
     expect(total((s) => s.lineageMembers)).toBeGreaterThan(0)
