@@ -110,6 +110,11 @@ export type EventView = EventRecord & {
   memberIds: string[]
   /** The same members with name and color, in the same order. */
   members: EventMember[]
+  /**
+   * The meal_type of the linked meal (events.meal_id), or null for an event with no meal. Read by listRange only
+   * (meal planner depth 10.4: the calendar views leave out the meal events of a hidden category).
+   */
+  mealType?: string | null
 }
 
 /**

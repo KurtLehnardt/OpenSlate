@@ -1,6 +1,31 @@
 import { useEffect, useRef } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type InvalidateQueryFilters, type QueryClient } from '@tanstack/react-query'
 import { ALL_TABLES, ICS_STATUS_TABLE, subscribe, type BusListener } from '../lib/db/bus'
+import { EXTERNAL_EVENTS_KEY } from '../lib/external-calendar/refresh'
+
+/**
+ * Not a query key prefix: the token for the repeating meals provider's calendar queries
+ * (['external-events', start, end, 'meal_series']) and the providers' ['external-events', 'active'] check, and
+ * nothing else. A meal or settings write refreshes those at once, but never re-reads the device calendars or
+ * re-expands the subscribed ones, which run on the JS thread (PR #332 review, B2).
+ */
+export const MEAL_CALENDAR_TOKEN = 'external-events:meal_series'
+
+/** True for a query the meal calendar token stands for. */
+export function isMealCalendarQuery(queryKey: readonly unknown[]): boolean {
+  return queryKey[0] === EXTERNAL_EVENTS_KEY && (queryKey[3] === 'meal_series' || queryKey[1] === 'active')
+}
+
+/** The invalidateQueries filter of one planned key: a prefix, or the predicate of a token. */
+export function invalidationFilter(key: string): InvalidateQueryFilters {
+  if (key === MEAL_CALENDAR_TOKEN) return { predicate: (query) => isMealCalendarQuery(query.queryKey) }
+  return { queryKey: [key] }
+}
+
+/** Invalidates each planned key once (what the hook does after a bus flush). */
+export function invalidatePlan(queryClient: QueryClient, plan: InvalidationPlan): void {
+  for (const key of plan.keys) void queryClient.invalidateQueries(invalidationFilter(key))
+}
 
 /**
  * Query key prefixes that read each local table. The local successor of
@@ -21,6 +46,13 @@ import { ALL_TABLES, ICS_STATUS_TABLE, subscribe, type BusListener } from '../li
  *     (ON DELETE CASCADE) with its meal
  *   - pantry_items -> 'pantry' (v2)
  *   - meal_series -> 'meals' (v11): repeating meals show on the meal planner
+ *   - meal_series and households -> MEAL_CALENDAR_TOKEN (meal planner depth
+ *     P7): repeating meals show on the calendar through a read-only provider
+ *     (lib/external-calendar/meals/provider.ts) that reads the series and the
+ *     meal plan settings (add to calendar, meal times, hidden categories), so a
+ *     skip, an edit or a settings change shows at once instead of on the
+ *     five-minute poll (lib/external-calendar/refresh.ts). Only that
+ *     provider's queries are refreshed, not the device or ICS ones.
  *
  * Keys in use (hooks/queries/*, app/task/[id].tsx):
  *   ['events', householdId, start, end]   ['event', id]
@@ -65,8 +97,10 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   ics_subscriptions: ['ics-subscriptions', 'external-events'],
   // Only the update status moved (a 304, an error): the settings list, not the events.
   [ICS_STATUS_TABLE]: ['ics-subscriptions'],
-  // Schema v11 repeating meals: the meal planner reads them with the meals.
-  meal_series: ['meals'],
+  // Schema v11 repeating meals: the meal planner reads them with the meals, the calendar through its meal provider.
+  meal_series: ['meals', MEAL_CALENDAR_TOKEN],
+  // HouseholdContext holds the household; the calendar's meal provider reads its meal plan settings itself.
+  households: [MEAL_CALENDAR_TOKEN],
 }
 
 /**
@@ -77,7 +111,7 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
 export const HOUSEHOLD_CONTEXT_TABLES: readonly string[] = ['households', 'members', 'kv']
 
 export interface InvalidationPlan {
-  /** Query key prefixes to invalidate, each once. */
+  /** Query key prefixes (or MEAL_CALENDAR_TOKEN) to invalidate, each once. */
   keys: string[]
   /** True when HouseholdContext must refetch. */
   household: boolean
@@ -155,7 +189,7 @@ export function useLocalInvalidation(opts: LocalInvalidationOptions = {}): void 
 
   useEffect(() => {
     const batcher = createInvalidationBatcher((plan) => {
-      for (const key of plan.keys) void queryClient.invalidateQueries({ queryKey: [key] })
+      invalidatePlan(queryClient, plan)
       if (plan.household) onHouseholdChangeRef.current?.()
     })
     const unsubscribe = subscribe(batcher.listener)
