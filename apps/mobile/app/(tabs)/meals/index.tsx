@@ -15,6 +15,7 @@ import {
   AccessibilityInfo,
   ActionSheetIOS,
   Platform,
+  findNodeHandle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -65,7 +66,10 @@ import {
   draftChange,
   draftOf,
   endOfCustom,
+  endPastNextProblem,
+  firstRepeatDayAfter,
   mealOwnRepeat,
+  ownStopDay,
   mealRepeatValueProblem,
   occurrencesBySlot,
   removeDraftDish,
@@ -268,7 +272,11 @@ export default function MealsScreen() {
   const lineageRoots = panel
     ? [...(panelMeal ? [repeatSeriesId(panelMeal.id)] : []), ...panelSeries.map(lineageRoot), ...(editSeries ? [lineageRoot(editSeries)] : [])]
     : [];
-  const { data: lineageRows } = useSeriesLineagesQuery(lineageRoots);
+  const lineageQuery = useSeriesLineagesQuery(lineageRoots);
+  const lineageRows = lineageQuery.data;
+  // Until the whole lineages have loaded (not a previous sheet's, kept while the next loads), the effective end and
+  // the meal's own repeat are not known for sure, so the repeat buttons wait (#329 review, F7).
+  const lineageReady = lineageRoots.length === 0 || (lineageQuery.data !== undefined && !lineageQuery.isPlaceholderData);
   const lineageFor = useCallback(
     (x: MealSeriesRecord): MealSeriesRecord[] => {
       const root = lineageRoot(x);
@@ -278,7 +286,10 @@ export default function MealsScreen() {
     [lineageRows, seriesRows]
   );
   // The meal's own repeat (5.3): its series still shows after the meal's day. Editing it edits that series (N1).
-  const ownRepeat = panelMeal ? mealOwnRepeat(panelMeal, lineageRows ?? seriesRows ?? []) : null;
+  const ownRepeat = useMemo(
+    () => (panelMeal ? mealOwnRepeat(panelMeal, lineageRows ?? seriesRows ?? []) : null),
+    [panelMeal, lineageRows, seriesRows]
+  );
 
   // The meal sheet of a slot that is empty now (its last dish removed, its repeat skipped or stopped, or a change on
   // another device) closes; an edit of a repeat that is gone goes back to the sheet.
@@ -439,11 +450,19 @@ export default function MealsScreen() {
    * "This day only" or "This and future days" (10.3), with the shapes of lib/event-edit-prompt.ts: an action sheet
    * on iOS, an alert elsewhere. Cancel does nothing.
    */
-  const askWhichDays = useCallback((prompt: ReturnType<typeof repeatChangePrompt>, run: (mode: 'this' | 'thisAndFollowing') => void) => {
+  const saveButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
+  const removeButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
+  const askWhichDays = useCallback((
+    prompt: ReturnType<typeof repeatChangePrompt>,
+    run: (mode: 'this' | 'thisAndFollowing') => void,
+    anchorRef: { current: React.ComponentRef<typeof TouchableOpacity> | null }
+  ) => {
     const choose = (mode: string | null) => {
       if (mode === 'this' || mode === 'thisAndFollowing') run(mode);
     };
     if (Platform.OS === 'ios') {
+      // On a regular-width screen the sheet is a popover: it points at the button that asked, as the event form's does.
+      const anchor = Platform.isPad ? (findNodeHandle(anchorRef.current) ?? undefined) : undefined;
       ActionSheetIOS.showActionSheetWithOptions(
         {
           title: prompt.title,
@@ -451,6 +470,7 @@ export default function MealsScreen() {
           options: [...prompt.labels, 'Cancel'],
           cancelButtonIndex: prompt.cancelIndex,
           destructiveButtonIndex: prompt.destructiveIndex,
+          anchor,
         },
         (index) => choose(modeForButton(prompt, index))
       );
@@ -499,7 +519,7 @@ export default function MealsScreen() {
             : await runRepeat({ kind: 'editFrom', seriesId, day, change: made.change });
         if (ok) backToSheet();
       })();
-    });
+    }, saveButtonRef);
   }, [panel, draft, editSeries, lineageFor, askWhichDays, isFirstDay, runRepeat, backToSheet]);
 
   const removeDraftDay = useCallback(() => {
@@ -511,7 +531,7 @@ export default function MealsScreen() {
         const ok = await runRepeat(mode === 'this' ? { kind: 'skipDay', seriesId, day } : { kind: 'stopFrom', seriesId, day });
         if (ok) backToSheet();
       })();
-    });
+    }, removeButtonRef);
   }, [panel, editSeries, askWhichDays, isFirstDay, runRepeat, backToSheet]);
 
   // The draft's dishes as the meal sheet shows them, each with its diet problem (10.1).
@@ -541,7 +561,12 @@ export default function MealsScreen() {
 
   const saveRule = useCallback(async () => {
     if (!panelMeal || !ruleDraft) return;
-    const problem = mealRepeatValueProblem(ruleDraft.custom, ruleDraft.anchor);
+    const problem =
+      mealRepeatValueProblem(ruleDraft.custom, ruleDraft.anchor, firstRepeatDayAfter(ruleDraft.custom, ruleDraft.anchor, panelMeal.date)) ??
+      // An end raised past a later member of the lineage would do nothing (#329 review, F6).
+      (ruleDraft.seriesId && ownRepeat && endOfCustom(ruleDraft.custom) !== ruleDraft.shownEnd
+        ? endPastNextProblem(ownRepeat.member, ownRepeat.lineage, endOfCustom(ruleDraft.custom))
+        : null);
     if (problem) {
       setSheetError(problem);
       return;
@@ -570,13 +595,16 @@ export default function MealsScreen() {
       action = { kind: 'makeRepeat', mealId: panelMeal.id, rule, endDate: end };
     }
     if (await runRepeat(action)) backToSheet();
-  }, [panelMeal, ruleDraft, runRepeat, backToSheet]);
+  }, [panelMeal, ruleDraft, runRepeat, backToSheet, ownRepeat]);
 
   const panelCategory = panel ? allCategories.find((c) => c.key === panel.mealType) : undefined;
   const panelName = panel ? categoryName(allCategories, panel.mealType) : '';
   const panelDay = panel ? dayKeyLabel(panel.date) : '';
   const adding = panel?.view === 'add';
   const sheetBusy = editDishes.isPending || removeMeal.isPending || setMealMembers.isPending || seriesAction.isPending;
+  const repeatBusy = sheetBusy || !lineageReady;
+  // The meal's own Stop starts the day after the meal, or today for an older meal, so past days stay (#329 review, F5).
+  const ownStop = panelMeal ? ownStopDay(panelMeal.date, todayKey) : null;
   const headerColor = panelCategory ? categoryColor(colors, panelCategory) : colors.border;
   const headerTint = panelCategory ? categoryTint(colors, panelCategory) : colors.surface;
 
@@ -590,7 +618,7 @@ export default function MealsScreen() {
           dishes={panelView?.rows.find((r) => r.kind === 'series' && r.id === x.id)?.dishes ?? []}
           dayLabel={panelDay}
           firstDay={isFirstDay(x, panel.date)}
-          busy={sheetBusy}
+          busy={repeatBusy}
           onOpenRecipe={handleOpenRecipe}
           onSkip={() => void runRepeat({ kind: 'skipDay', seriesId: x.id, day: panel.date })}
           onEdit={() => handleEditOccurrence(x)}
@@ -808,11 +836,12 @@ export default function MealsScreen() {
                   title={panelMeal.title}
                   dayLabel={panelDay}
                   repeatText={ownRepeat ? repeatsText(ownRepeat.member.recurrence, ownRepeat.end) : null}
-                  busy={sheetBusy}
+                  stopFromLabel={ownStop && ownStop !== addDays(panelMeal.date, 1) ? dayKeyLabel(ownStop) : null}
+                  busy={repeatBusy}
                   onMake={openRuleEditor}
                   onChange={openRuleEditor}
                   onStop={() =>
-                    ownRepeat && void runRepeat({ kind: 'stopFrom', seriesId: ownRepeat.member.id, day: addDays(panelMeal.date, 1) })
+                    ownRepeat && ownStop && void runRepeat({ kind: 'stopFrom', seriesId: ownRepeat.member.id, day: ownStop })
                   }
                 />
               ) : null
@@ -837,6 +866,8 @@ export default function MealsScreen() {
             closeLabel="Cancel"
             onClose={backToSheet}
             onSave={saveDraft}
+            saveRef={saveButtonRef}
+            removeRef={removeButtonRef}
             onOpenRecipe={handleOpenRecipe}
             onAddDish={() => {
               setSheetError(null);
@@ -865,6 +896,7 @@ export default function MealsScreen() {
             title={ruleDraft.seriesId ? `Change how ${panelMeal.title} repeats` : `Make ${panelMeal.title} repeat`}
             value={ruleDraft.custom}
             anchor={ruleDraft.anchor}
+            minEnd={firstRepeatDayAfter(ruleDraft.custom, ruleDraft.anchor, panelMeal.date)}
             onChange={(custom) => setRuleDraft({ ...ruleDraft, custom })}
             onCancel={backToSheet}
             onSave={() => void saveRule()}

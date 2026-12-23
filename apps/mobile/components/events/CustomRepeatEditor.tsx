@@ -40,6 +40,8 @@ interface CustomRepeatEditorProps {
    * for a repeat that must start on an occurrence (a meal, spec 5.3).
    */
   lockedDay?: WeekdayCode
+  /** The date "On date" starts from (default the start date). A meal's own repeat starts it on its first shown day. */
+  defaultEndDate?: string
 }
 
 const FREQ_LABEL: Record<RepeatFreq, { name: string; unit: [string, string] }> = {
@@ -72,6 +74,7 @@ export function CustomRepeatEditor({
   maxInterval,
   endKinds,
   lockedDay,
+  defaultEndDate,
 }: CustomRepeatEditorProps) {
   const { accent, colors } = useAppTheme()
   const startDay = weekdayOf(startDate)
@@ -219,7 +222,7 @@ export function CustomRepeatEditor({
               onPress={() => {
                 if (selected) return
                 if (e.kind === 'never') onChange({ ...value, end: { kind: 'never' } })
-                else if (e.kind === 'until') onChange({ ...value, end: { kind: 'until', date: startDate } })
+                else if (e.kind === 'until') onChange({ ...value, end: { kind: 'until', date: defaultEndDate ?? startDate } })
                 else onChange({ ...value, end: { kind: 'count', count: 10 } })
               }}
               accessibilityRole="button"

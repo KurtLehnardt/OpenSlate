@@ -88,8 +88,6 @@ export interface ExistingMeal {
    * (lib/meal-dishes.ts linkedRecipeIds). Absent: only `recipeId`.
    */
   linkedRecipeIds?: readonly string[]
-  /** The repeating meals (meal_series ids) that fall in the slot that day, oldest first (P6). */
-  seriesIds?: readonly string[]
 }
 
 /**
@@ -134,7 +132,6 @@ export function existingSlots(
       recipeId: meal ? meal.recipe_id : (linkedRecipeIds(repeats[0])[0] ?? null),
       title: joinNames(titles),
       linkedRecipeIds: linked,
-      ...(repeats.length > 0 ? { seriesIds: repeats.map((s) => s.id) } : {}),
     })
   }
   return out

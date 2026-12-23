@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import type { MealSeriesRecord } from './db/rows'
 import { modeForButton } from './event-edit-prompt'
-import { repeatSeriesId, splitSeriesId, REPEAT_SUBSET_MESSAGE } from './meal-series'
+import { remadeSkipDates, repeatSeriesId, splitSeriesId, REPEAT_SUBSET_MESSAGE } from './meal-series'
+import { MAX_SKIP_DATES } from './db/row-validator'
 import { addDays } from './task-schedule'
 import {
   addDraftDish,
@@ -15,6 +16,8 @@ import {
   draftChange,
   draftOf,
   endOfCustom,
+  endPastNextProblem,
+  firstRepeatDayAfter,
   mealMaxInterval,
   mealOwnRepeat,
   mealRepeatValueProblem,
@@ -22,6 +25,7 @@ import {
   MEAL_REPEAT_FREQS,
   newDraftDishId,
   occurrencesBySlot,
+  ownStopDay,
   removeDraftDish,
   renameDraftDish,
   reorderDraftDishes,
@@ -265,5 +269,61 @@ describe('a draft of a repeat', () => {
     for (let i = 0; i < 6; i++) full = addDraftDish(full, { title: `Side ${i}` }, i)
     expect(full.dishes).toHaveLength(8)
     expect(() => addDraftDish(full, { title: 'One more' }, 9)).toThrow(/at most 8 dishes/)
+  })
+})
+
+describe('the #329 review fixes', () => {
+  const R = repeatSeriesId('m1')
+
+  it('a meal\'s own repeat has to show at least once: an end before its first shown day is refused (F3)', () => {
+    const weekly = defaultMealRepeat(TUE)
+    expect(firstRepeatDayAfter(weekly, TUE, TUE)).toBe('2027-01-12')
+    expect(firstRepeatDayAfter({ ...weekly, freq: 'DAILY', byDay: [] }, TUE, TUE)).toBe('2027-01-06')
+    expect(firstRepeatDayAfter({ ...weekly, interval: 3 }, TUE, TUE)).toBe('2027-01-26')
+    // A later member starts on a shown day of its own.
+    expect(firstRepeatDayAfter(weekly, '2027-01-19', TUE)).toBe('2027-01-19')
+    expect(firstRepeatDayAfter({ ...weekly, interval: 9 }, TUE, TUE)).toBeNull()
+    expect(mealRepeatValueProblem({ ...weekly, end: { kind: 'until', date: TUE } }, TUE, '2027-01-12')).toBe(
+      'End on Tuesday 12 January or later, so the meal repeats at least once.'
+    )
+    expect(mealRepeatValueProblem({ ...weekly, end: { kind: 'until', date: '2027-01-12' } }, TUE, '2027-01-12')).toBeNull()
+  })
+
+  it('an end raised past a later member is refused, since that member already ends it (F6)', () => {
+    const root = series({ id: R, skip_dates: [TUE] })
+    const later = series({ id: splitSeriesId(R, '2027-01-26'), split_from: R, start_date: '2027-01-26' })
+    const msg = 'This repeat ends on Monday 25 January, where a later change to it starts, so it cannot end later. Pick that day or an earlier one.'
+    expect(endPastNextProblem(root, [root, later], null)).toBe(msg)
+    expect(endPastNextProblem(root, [root, later], '2027-01-26')).toBe(msg)
+    expect(endPastNextProblem(root, [root, later], '2027-01-25')).toBeNull()
+    expect(endPastNextProblem(later, [root, later], null)).toBeNull()
+    const d = draftOf(root, [root, later])
+    expect(() => draftChange(root, [root, later], { ...d, custom: { ...d.custom, end: { kind: 'never' } } }, '2027-01-12')).toThrow(msg)
+    expect(draftChange(root, [root, later], { ...d, custom: { ...d.custom, end: { kind: 'until', date: '2027-01-19' } } }, '2027-01-12').change).toEqual({
+      end_date: '2027-01-19',
+    })
+  })
+
+  it('a meal\'s own Stop starts the day after the meal, or today for an older meal, and says so (F5)', () => {
+    expect(ownStopDay(TUE, '2027-01-01')).toBe('2027-01-06')
+    expect(ownStopDay(TUE, '2027-03-02')).toBe('2027-03-02')
+    expect(stopOwnRepeatPrompt('Tacos', 'Tuesday 5 January', 'Tuesday 2 March').message).toBe(
+      'Tacos will not repeat from Tuesday 2 March on. The days before it, and the meal on Tuesday 5 January, stay.'
+    )
+  })
+
+  it('a rewrite keeps the old skips and the days with a meal, on the new rule, capped keeping the meal day and the newest (F1)', () => {
+    const rule = 'RRULE:FREQ=WEEKLY;BYDAY=TU'
+    const old = series({ id: R, skip_dates: [TUE, '2027-01-12'], end_date: '2027-01-12' })
+    const emptied = series({ id: splitSeriesId(R, '2027-01-19'), split_from: R, start_date: '2027-01-19', end_date: '2027-01-19', skip_dates: ['2027-01-19'] })
+    expect(remadeSkipDates(TUE, rule, [old, emptied])).toEqual([TUE, '2027-01-12'])
+    // A meal on the emptied member's first day keeps it skipped; a meal off the rule does not matter.
+    expect(remadeSkipDates(TUE, rule, [old, emptied], ['2027-01-19', '2027-01-20'])).toEqual([TUE, '2027-01-12', '2027-01-19'])
+    expect(remadeSkipDates(TUE, rule, [])).toEqual([TUE])
+    const many = Array.from({ length: MAX_SKIP_DATES + 20 }, (_, i) => addDays(TUE, 7 * (i + 1)))
+    const capped = remadeSkipDates(TUE, rule, [series({ id: R, skip_dates: [TUE] })], many)
+    expect(capped).toHaveLength(MAX_SKIP_DATES)
+    expect(capped[0]).toBe(TUE)
+    expect(capped[capped.length - 1]).toBe(many[many.length - 1])
   })
 })

@@ -32,9 +32,10 @@
  *   - A repeating meal (meal_series, P6) counts as a meal in each slot it falls
  *     on. A slot that holds only repeats, the oldest of which has the planned
  *     recipe as its first linked dish, is `unchanged`. Any other repeat is the
- *     user's (`existing_meal`) unless `replace` allows it; replacing it adds
- *     the day to the repeat's skipped days (meal_series.skipDay), in this
- *     transaction, and writes the meal.
+ *     user's (`existing_meal`) unless `replace` allows it; a replace adds the
+ *     day to the repeat's skipped days (meal_series.skipDay), in this
+ *     transaction, and writes the meal. A plan that follows its own earlier
+ *     meal (`previous`) writes the meal and leaves the repeats as they are.
  *   - Applying never deletes a meal, an event or a list item.
  *
  * Idempotent: applying the same plan again changes nothing. Meals are
@@ -350,10 +351,13 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
         continue
       }
     }
-    // Replacing a day a repeat falls on skips that day of the repeat, in this transaction (design section 9).
-    for (const series of repeats) {
-      await r.mealSeries.skipDay(series.id, s.date)
-      touched.add('meal_series')
+    // Replacing a day a repeat falls on skips that day of the repeat, in this transaction (design section 9). Only a
+    // replace the family chose does: a plan following its own earlier meal (`previous`) leaves the repeats alone.
+    if (replaceAll || replaceSlots.has(key)) {
+      for (const series of repeats) {
+        await r.mealSeries.skipDay(series.id, s.date)
+        touched.add('meal_series')
+      }
     }
     const written = await r.meals.upsertSlot({
       household_id: householdId,

@@ -16,6 +16,7 @@
  * PURE: no React, no database, no clock.
  */
 import { dayKeyLabel } from './dates'
+import { addDays, ruleDays } from './task-schedule'
 import {
   describeCustomRepeat,
   sameRule,
@@ -34,6 +35,7 @@ import {
   buildMealRule,
   effectiveEnd,
   lineageOf,
+  lineageRoot,
   nextOccurrenceAfter,
   parseMealRule,
   repeatSeriesId,
@@ -76,13 +78,48 @@ export function customOfRule(rule: string, end: string | null): CustomRepeat {
 /** The last day of an editor value, or null for never. */
 export const endOfCustom = (custom: CustomRepeat): string | null => (custom.end.kind === 'until' ? custom.end.date : null)
 
-/** Why the editor's value cannot be saved for a repeat from `anchor` (its first changed day), or null. */
-export function mealRepeatValueProblem(custom: CustomRepeat, anchor: string): string | null {
+/**
+ * Why the editor's value cannot be saved for a repeat from `anchor` (its first
+ * changed day), or null. `minEnd`: the earliest end that still shows a day, for
+ * a meal's own repeat, whose first day is the meal's and always skipped
+ * (firstRepeatDayAfter; #329 review, F3).
+ */
+export function mealRepeatValueProblem(custom: CustomRepeat, anchor: string, minEnd: string | null = null): string | null {
   if (!MEAL_REPEAT_FREQS.includes(custom.freq) || custom.end.kind === 'count') return REPEAT_SUBSET_MESSAGE
   if (!Number.isInteger(custom.interval) || custom.interval < 1 || custom.interval > mealMaxInterval(custom.freq)) return REPEAT_SUBSET_MESSAGE
   const end = endOfCustom(custom)
   if (end !== null && end < anchor) return `The repeat cannot end before ${dayKeyLabel(anchor)}.`
+  if (end !== null && minEnd !== null && end < minEnd) return `End on ${dayKeyLabel(minEnd)} or later, so the meal repeats at least once.`
   return null
+}
+
+/**
+ * The first day the repeat of an editor value would show after the meal's own
+ * day `mealDate` (and on or after `anchor`, the member's first day), or null
+ * when the value is outside the subset. A meal's own repeat skips the meal's
+ * day, so an end before this day would leave it with nothing to show.
+ */
+export function firstRepeatDayAfter(custom: CustomRepeat, anchor: string, mealDate: string): string | null {
+  let rule: string
+  try {
+    rule = ruleOfCustom(custom, anchor)
+  } catch {
+    return null
+  }
+  const from = anchor > mealDate ? anchor : addDays(mealDate, 1)
+  return ruleDays(rule, anchor, from, addDays(from, 7 * (MAX_MEAL_REPEAT_WEEKS + 1)))[0] ?? null
+}
+
+/**
+ * Why a new end of `series` does nothing, or null (#329 review, F6): a later
+ * member of its lineage already ends it the day before that member starts, so
+ * an end on or after that start (or never) cannot make it run longer.
+ */
+export function endPastNextProblem(series: SeriesLike, lineage: readonly SeriesLike[], end: string | null): string | null {
+  const ordered = lineageOf(lineage.some((r) => r.id === series.id) ? lineage : [...lineage, series], lineageRoot(series))
+  const next = ordered[ordered.findIndex((r) => r.id === series.id) + 1]
+  if (!next || (end !== null && end < next.start_date)) return null
+  return `This repeat ends on ${dayKeyLabel(addDays(next.start_date, -1))}, where a later change to it starts, so it cannot end later. Pick that day or an earlier one.`
 }
 
 /**
@@ -144,15 +181,28 @@ export const stopRepeatPrompt = (title: string, dayLabel: string, firstDay: bool
   confirm: 'Stop repeating',
 })
 
-/** "Stop repeating" in a meal's own sheet: the meal stays, its later days go. */
-export const stopOwnRepeatPrompt = (title: string, dayLabel: string): RemovalPrompt => ({
+/**
+ * The first day a meal's own Stop removes (#329 review, F5): the day after the
+ * meal, or today when the meal is older, so past days of the repeat stay.
+ */
+export const ownStopDay = (mealDate: string, today: string): string => {
+  const next = addDays(mealDate, 1)
+  return today > next ? today : next
+}
+
+/**
+ * "Stop repeating" in a meal's own sheet: the meal stays, its later days go.
+ * `fromLabel`: the day the stop starts when it is not the day after the meal
+ * (ownStopDay), null otherwise.
+ */
+export const stopOwnRepeatPrompt = (title: string, dayLabel: string, fromLabel: string | null = null): RemovalPrompt => ({
   title: 'Stop repeating?',
-  message: `${title} will not repeat after ${dayLabel}. The meal on ${dayLabel} stays.`,
+  message:
+    fromLabel === null
+      ? `${title} will not repeat after ${dayLabel}. The meal on ${dayLabel} stays.`
+      : `${title} will not repeat from ${fromLabel} on. The days before it, and the meal on ${dayLabel}, stay.`,
   confirm: 'Stop repeating',
 })
-
-/** Shown in the editor when a series' rule is outside what the editor can show (from a newer build). */
-export const RULE_KEPT_NOTE = 'This repeat was made in a newer version of the app, so it cannot be changed here.'
 
 // ---------------------------------------------------------------------------
 // The "which days" prompt (10.3), in the shape of lib/event-edit-prompt.ts
@@ -374,7 +424,11 @@ export function draftChange(series: DraftSeries, lineage: readonly SeriesLike[],
     if (!sameRule(rule, series.recurrence)) change.recurrence = rule
   }
   const end = endOfCustom(draft.custom)
-  if (end !== endOfCustom(before.custom)) change.end_date = end
+  if (end !== endOfCustom(before.custom)) {
+    const past = endPastNextProblem(series, lineage, end)
+    if (past) throw new Error(past)
+    change.end_date = end
+  }
   const keys = Object.keys(change)
   return { change, empty: keys.length === 0, dishesOnly: keys.length === 1 && keys[0] === 'dishes' }
 }

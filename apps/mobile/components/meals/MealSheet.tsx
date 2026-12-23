@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, type ReactNode } from 'react';
+import React, { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
@@ -71,7 +71,12 @@ export interface MealSheetProps {
   mealRepeat?: ReactNode;
   /** More sections after the meal: the repeats that fall on the day (P6). */
   children?: ReactNode;
+  /** The Save and removal buttons, for an action sheet to point at on a regular-width screen. */
+  saveRef?: Ref<ButtonHandle>;
+  removeRef?: Ref<ButtonHandle>;
 }
+
+type ButtonHandle = React.ComponentRef<typeof TouchableOpacity>;
 
 /** Read on the only dish's Remove button in a repeat's draft. */
 export const KEEP_LAST_DISH_HINT = 'A repeating meal keeps at least one dish. Use Stop repeating to remove it.';
@@ -116,6 +121,8 @@ export function MealSheet({
   confirmRemoval = true,
   mealRepeat,
   children,
+  saveRef,
+  removeRef,
 }: MealSheetProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeMealSheetStyles(colors), [colors]);
@@ -192,6 +199,7 @@ export function MealSheet({
         </View>
         {onSave ? (
           <TouchableOpacity
+            ref={saveRef}
             style={[styles.headerButton, busy && styles.wideButtonDisabled]}
             onPress={onSave}
             disabled={busy}
@@ -401,6 +409,7 @@ export function MealSheet({
         {mealRepeat}
 
         <TouchableOpacity
+          ref={removeRef}
           style={[styles.wideButton, styles.removeButton, busy && styles.wideButtonDisabled]}
           onPress={removeMeal}
           disabled={busy}

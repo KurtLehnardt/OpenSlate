@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { MealSeriesRecord } from '../../lib/db/rows';
@@ -40,5 +40,7 @@ export function useSeriesLineagesQuery(rootIds: readonly string[]) {
       return (await Promise.all(ids.map((id) => repo.lineage(id)))).flat();
     },
     enabled: !!household?.id && ids.length > 0,
+    // The previous lineages stay while the next ones load; callers wait on isPlaceholderData before acting on them.
+    placeholderData: keepPreviousData,
   });
 }

@@ -11,6 +11,11 @@ export interface MealRepeatEditorProps {
   /** The first day the repeat applies to ('YYYY-MM-DD'): its weekday is shown selected and locked. */
   anchor: string;
   onChange: (next: CustomRepeat) => void;
+  /**
+   * The earliest end that still shows a day (a meal's own repeat, whose first day is skipped;
+   * lib/meal-repeat.ts firstRepeatDayAfter). "On a date" starts there, and an earlier end is refused.
+   */
+  minEnd?: string | null;
 }
 
 /**
@@ -20,10 +25,10 @@ export interface MealRepeatEditorProps {
  * in end_date, and the first day's weekday selected and locked. Under it, the
  * repeat in words (describeCustomRepeat) and the reason it cannot be saved.
  */
-export function MealRepeatEditor({ value, anchor, onChange }: MealRepeatEditorProps) {
+export function MealRepeatEditor({ value, anchor, onChange, minEnd = null }: MealRepeatEditorProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const problem = mealRepeatValueProblem(value, anchor);
+  const problem = mealRepeatValueProblem(value, anchor, minEnd);
   const end = endOfCustom(value);
   const summary = `${describeCustomRepeat({ ...value, end: { kind: 'never' } })}${end ? `, until ${dayKeyLabel(end)}` : ''}`;
   return (
@@ -39,6 +44,7 @@ export function MealRepeatEditor({ value, anchor, onChange }: MealRepeatEditorPr
         maxInterval={mealMaxInterval}
         endKinds={MEAL_REPEAT_END_KINDS}
         lockedDay={weekdayOf(anchor)}
+        defaultEndDate={minEnd ?? undefined}
       />
       <Text style={styles.summary} testID="meal-repeat-summary">
         {summary}

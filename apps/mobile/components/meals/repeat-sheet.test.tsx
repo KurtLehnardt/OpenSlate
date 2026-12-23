@@ -261,3 +261,31 @@ describe('sizes', () => {
     expect(rule.headerButton.minHeight).toBeGreaterThanOrEqual(44)
   })
 })
+
+describe('the event form\'s repeat editor, untrimmed', () => {
+  it('still offers four frequencies, an interval up to 99, a count end, and no locked weekday', async () => {
+    const { CustomRepeatEditor } = await import('../events/CustomRepeatEditor')
+    const changes: unknown[] = []
+    const { host } = mount(
+      createElement(CustomRepeatEditor, {
+        value: { freq: 'WEEKLY', interval: 98, byDay: ['TU', 'TH'], end: { kind: 'never' } },
+        startDate: '2027-01-05',
+        onChange: (next: unknown) => void changes.push(next),
+      })
+    )
+    expect(labels(host).filter((l) => /^Repeat (daily|weekly|monthly|yearly)$/.test(l ?? ''))).toEqual([
+      'Repeat daily',
+      'Repeat weekly',
+      'Repeat monthly',
+      'Repeat yearly',
+    ])
+    expect(labels(host)).toEqual(expect.arrayContaining(['Never ends', 'Ends on a date', 'Ends after a number of times']))
+    byLabel(host, 'Increase Repeat interval in weeks').click()
+    expect(changes.at(-1)).toMatchObject({ interval: 99 })
+    expect(byLabel(host, 'Tuesday').getAttribute('aria-disabled')).toBeNull()
+    byLabel(host, 'Tuesday').click()
+    expect(changes.at(-1)).toMatchObject({ byDay: ['TH'] })
+    byLabel(host, 'Ends on a date').click()
+    expect(changes.at(-1)).toMatchObject({ end: { kind: 'until', date: '2027-01-05' } })
+  })
+})

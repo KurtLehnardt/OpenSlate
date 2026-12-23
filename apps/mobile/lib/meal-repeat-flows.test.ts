@@ -240,6 +240,88 @@ describe('"Add week to shopping list" with repeats (section 9)', () => {
   })
 })
 
+/** Day -> what the dinner slot shows: the meal's dishes, then each repeat. */
+async function grid(from: string, to: string): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {}
+  for (const m of await repos.meals.listRange('h1', from, to)) (out[m.date] ??= []).push(`MEAL:${dishesOf(m).map((d) => d.title).join('+')}`)
+  for (const o of await repos.mealSeries.occurrences('h1', from, to)) (out[o.date] ??= []).push(`REP:${o.series.title}`)
+  return out
+}
+
+describe('making a meal repeat again after a stop (#329 review, F1)', () => {
+  const weeklyTue = 'RRULE:FREQ=WEEKLY;BYDAY=TU'
+
+  it('a day Plan my week replaced keeps its meal only: the old lineage\'s skip carries over', async () => {
+    const meal = await repos.meals.upsertSlot({ household_id: 'h1', date: TUE, meal_type: 'dinner', title: 'Tacos', recipe_id: 'tacos' })
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: null })
+    await applyMealPlan(plan([slot('2027-01-19', 'dinner', 'soup')]), { repos, calendar: false, replace: [{ date: '2027-01-19', slot: 'dinner' }] })
+    await runSeriesAction(repos.mealSeries, { kind: 'stopFrom', seriesId: repeatSeriesId(meal.id), day: '2027-01-12' })
+    expect(mealOwnRepeat(meal, await repos.mealSeries.lineage(repeatSeriesId(meal.id)))).toBeNull()
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: null })
+    const g = await grid(TUE, '2027-02-02')
+    expect(g[TUE]).toEqual(['MEAL:Tacos'])
+    expect(g['2027-01-12']).toEqual(['REP:Tacos'])
+    expect(g['2027-01-19']).toEqual(['MEAL:Soup'])
+    expect(g['2027-01-26']).toEqual(['REP:Tacos'])
+  })
+
+  it('a "this day only" meal held by a member it deletes, after the meal\'s own Stop, shows once', async () => {
+    const meal = await repos.meals.upsertSlot({ household_id: 'h1', date: TUE, meal_type: 'dinner', title: 'Tacos', recipe_id: 'tacos' })
+    const R = repeatSeriesId(meal.id)
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: null })
+    // A change from Jan 19 on: a member that holds the later skips.
+    await runSeriesAction(repos.mealSeries, { kind: 'editFrom', seriesId: R, day: '2027-01-19', change: { dishes: [{ title: 'Tacos' }, { title: 'Rice' }] } })
+    await runSeriesAction(repos.mealSeries, { kind: 'skipDay', seriesId: R, day: '2027-01-12' })
+    await runSeriesAction(repos.mealSeries, { kind: 'editDay', seriesId: R, day: '2027-01-26', dishes: [{ title: 'Fish tacos' }] })
+    // The meal's own Stop, then Make again: the member from Jan 19 is deleted.
+    await runSeriesAction(repos.mealSeries, { kind: 'stopFrom', seriesId: R, day: WED })
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: null })
+    expect(await seriesCount()).toBe(1)
+    const g = await grid(TUE, '2027-02-02')
+    // The Stop dropped Jan 12's skip (a series keeps only the skips inside its days, spec 5.6), so the new repeat
+    // shows that day; the emptied member's first day (Jan 19) is the new repeat's too.
+    expect(g['2027-01-12']).toEqual(['REP:Tacos'])
+    expect(g['2027-01-19']).toEqual(['REP:Tacos'])
+    expect(g['2027-01-26']).toEqual(['MEAL:Fish tacos'])
+    expect(g['2027-02-02']).toEqual(['REP:Tacos'])
+    expect((await repos.mealSeries.get(R))!.skip_dates).toEqual([TUE, '2027-01-26'])
+  })
+
+  it('skips the old lineage still holds carry over when the repeat is made again', async () => {
+    const meal = await repos.meals.upsertSlot({ household_id: 'h1', date: TUE, meal_type: 'dinner', title: 'Tacos', recipe_id: 'tacos' })
+    const R = repeatSeriesId(meal.id)
+    // A repeat that ends on Jan 12, and Jan 12 skipped: no later day, so the sheet offers Make again.
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: '2027-01-12' })
+    await runSeriesAction(repos.mealSeries, { kind: 'skipDay', seriesId: R, day: '2027-01-12' })
+    expect(mealOwnRepeat(meal, await repos.mealSeries.lineage(R))).toBeNull()
+    await runSeriesAction(repos.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: null })
+    const g = await grid(TUE, '2027-01-26')
+    expect(g['2027-01-12']).toBeUndefined()
+    expect(g['2027-01-19']).toEqual(['REP:Tacos'])
+  })
+
+  it('make-repeat and the end it sets are one transaction: a refused end leaves no repeat', async () => {
+    const meal = await repos.meals.upsertSlot({ household_id: 'h1', date: TUE, meal_type: 'dinner', title: 'Tacos', recipe_id: 'tacos' })
+    await expect(
+      repos.tx((r) => runSeriesAction(r.mealSeries, { kind: 'makeRepeat', mealId: meal.id, rule: weeklyTue, endDate: '2027-01-01' }))
+    ).rejects.toThrow()
+    expect(await seriesCount()).toBe(0)
+  })
+})
+
+describe('Plan my week following its own earlier meal (#329 review, F4)', () => {
+  it('writes the meal and leaves the repeats in the slot alone when no replace was chosen', async () => {
+    const first = await applyMealPlan(plan([slot(WED, 'dinner', 'soup')]), { repos, calendar: false })
+    expect(first.ok).toBe(true)
+    const s = await repos.mealSeries.create({ household_id: 'h1', meal_type: 'dinner', dishes: [{ title: 'Salad' }], recurrence: 'RRULE:FREQ=DAILY', start_date: MON })
+    const previous = plan([slot(WED, 'dinner', 'soup')])
+    const res = await applyMealPlan(plan([slot(WED, 'dinner', 'tacos')]), { repos, calendar: false, previous })
+    expect(res.ok && res.summary.slots[0].status).toBe('replaced')
+    expect((await repos.mealSeries.get(s.id))!.skip_dates).toEqual([])
+    expect((await grid(WED, WED))[WED]).toEqual(['MEAL:Tacos', 'REP:Salad'])
+  })
+})
+
 describe('series through backup and restore', () => {
   it('a lineage with skips, a split and an emptied member restores with the same occurrences', async () => {
     const s = await tacosDaily({ member_ids: ['ann'] })

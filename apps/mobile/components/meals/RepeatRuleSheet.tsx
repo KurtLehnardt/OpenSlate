@@ -11,6 +11,8 @@ export interface RepeatRuleSheetProps {
   /** The repeat's first day: its weekday is locked. */
   anchor: string;
   onChange: (next: CustomRepeat) => void;
+  /** The earliest end that still shows a day (MealRepeatEditor). */
+  minEnd?: string | null;
   onCancel: () => void;
   onSave: () => void;
   busy?: boolean;
@@ -24,7 +26,7 @@ export interface RepeatRuleSheetProps {
  * repeat still has later days (that series is changed in place). Drawn in the
  * Meals tab's page sheet, like the meal sheet.
  */
-export function RepeatRuleSheet({ title, value, anchor, onChange, onCancel, onSave, busy = false, error = null }: RepeatRuleSheetProps) {
+export function RepeatRuleSheet({ title, value, anchor, onChange, minEnd = null, onCancel, onSave, busy = false, error = null }: RepeatRuleSheetProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeRepeatRuleSheetStyles(colors), [colors]);
   // accessibilityLiveRegion only speaks on Android, so VoiceOver is told; TalkBack is not told twice.
@@ -57,7 +59,7 @@ export function RepeatRuleSheet({ title, value, anchor, onChange, onCancel, onSa
         </Text>
       ) : null}
       <ScrollView contentContainerStyle={styles.body}>
-        <MealRepeatEditor value={value} anchor={anchor} onChange={onChange} />
+        <MealRepeatEditor value={value} anchor={anchor} onChange={onChange} minEnd={minEnd} />
       </ScrollView>
     </View>
   );

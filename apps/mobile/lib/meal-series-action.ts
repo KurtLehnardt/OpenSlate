@@ -8,6 +8,8 @@
  *   device made it repeat, or the sheet was a moment out of date), the series
  *   it returns is changed in place with update, never a second series; an end
  *   date chosen in the editor is set the same way (makeRepeat has no end).
+ *   Callers run the whole action in one repos.tx (useMealSeriesAction), so
+ *   the repeat and its end commit together.
  * - update: the whole series in place, for a meal's own repeat edited from
  *   the meal's sheet (#322 review, N1: never editFrom on the meal's own day,
  *   which the series skips).
@@ -37,6 +39,9 @@ export async function runSeriesAction(repo: SeriesRepo, action: MealSeriesAction
       if (!series) throw new Error('This meal is no longer planned.')
       const change: MealSeriesChange = {}
       // An existing repeat takes the rule the family chose, with its own start weekday kept.
+      // Only reached in a race (the sheet offers Make only when the meal does not repeat). Accepted as last write
+      // wins (spec 7.6): when the member to edit is a split that starts on another weekday, withStartWeekday adds
+      // that weekday, which the family did not pick; and endDate null clears an end another device set.
       if (!created) change.recurrence = withStartWeekday(action.rule, series.start_date)
       if (action.endDate !== null || !created) change.end_date = action.endDate
       if (Object.keys(change).length === 0) return series

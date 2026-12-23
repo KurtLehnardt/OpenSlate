@@ -197,7 +197,8 @@ export type { MealSeriesAction } from '../../lib/meal-series-action';
  * The meal sheet's repeating-meal operations (meal planner depth P6, issue
  * #310), through the meal_series repository (P2): make a meal repeat, change a
  * repeat in place, "This and future days", "This day only", skip a day and
- * stop repeating (lib/meal-series-action.ts). Each runs in one transaction and
+ * stop repeating (lib/meal-series-action.ts). Each action runs in one
+ * transaction (repos.tx), including make-repeat with the end it sets, and
  * refuses with a message fit to show. "This day only" can create a meal and
  * its linked event, so the events refresh too.
  *
@@ -209,7 +210,8 @@ export function useMealSeriesAction() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async (action: MealSeriesAction) => runSeriesAction((await getRepos()).mealSeries, action),
+    // One transaction for the whole action: makeRepeat and the end it sets commit together, or not at all.
+    mutationFn: async (action: MealSeriesAction) => (await getRepos()).tx((r) => runSeriesAction(r.mealSeries, action)),
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ['meals', household?.id] }),

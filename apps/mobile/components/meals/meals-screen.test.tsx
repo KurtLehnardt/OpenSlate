@@ -28,8 +28,10 @@ const state = vi.hoisted(() => ({
   hasEvent: false,
   eventQueries: [] as unknown[],
   series: [] as unknown[],
-  sheets: [] as { opts: { options: string[]; title?: string; cancelButtonIndex?: number }; cb: (i: number) => void }[],
+  sheets: [] as { opts: { options: string[]; title?: string; cancelButtonIndex?: number; anchor?: number }; cb: (i: number) => void }[],
   os: 'ios' as string,
+  isPad: false,
+  lineagePlaceholder: false,
 }))
 
 vi.mock('react-native', async () => {
@@ -53,7 +55,11 @@ vi.mock('react-native', async () => {
       get OS() {
         return state.os
       },
+      get isPad() {
+        return state.isPad
+      },
     },
+    findNodeHandle: (ref: unknown) => (ref ? 7 : null),
   }
 })
 vi.mock('react-native-safe-area-context', () => ({
@@ -90,7 +96,7 @@ vi.mock('../../hooks/queries/useRecipesQuery', () => ({ useRecipesQuery: () => (
 vi.mock('../../hooks/queries/useMealSeriesQuery', () => ({
   useMealSeriesQuery: () => ({ data: state.series }),
   // Every series the test holds: lineageOf picks each lineage out of them.
-  useSeriesLineagesQuery: () => ({ data: state.series }),
+  useSeriesLineagesQuery: () => ({ data: state.series, isPlaceholderData: state.lineagePlaceholder }),
 }))
 vi.mock('../../hooks/queries/useMealHasEventQuery', () => ({
   useMealHasEventQuery: (mealId: string | null | undefined) => {
@@ -173,6 +179,8 @@ beforeEach(() => {
   state.series = []
   state.sheets = []
   state.os = 'ios'
+  state.isPad = false
+  state.lineagePlaceholder = false
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -500,6 +508,8 @@ const { addDays } = await import('../../lib/task-schedule')
 const { formatChipDate } = await import('../../lib/date-chips')
 
 const MONDAY = WEEK[0]
+const { householdTodayKey } = await import('../../lib/dates')
+const TODAY = householdTodayKey('UTC')
 /** A repeating dinner: every day from Monday unless `over` says otherwise. */
 const series = (over: Record<string, unknown> = {}) => ({
   id: 's1',
@@ -812,10 +822,11 @@ describe('the Meals tab with repeating meals', () => {
     await settle(act)
     expect(seriesCalls()).toEqual([])
     act(() => byLabel(host, 'Change how Tacos repeats').click())
+    // "On a date" starts on the first day the repeat shows, never the meal's own (skipped) day (#329 review, F3).
     act(() => byLabel(host, 'Ends on a date').click())
     act(() => byLabel(host, 'Save').click())
     await settle(act)
-    expect(seriesCalls()).toEqual([{ kind: 'update', seriesId: R, change: { end_date: TUESDAY } }])
+    expect(seriesCalls()).toEqual([{ kind: 'update', seriesId: R, change: { end_date: addDays(TUESDAY, 7) } }])
   })
 
   it('the repeat shows its effective end, not end_date, after a later member was emptied (N2)', () => {
@@ -842,9 +853,15 @@ describe('the Meals tab with repeating meals', () => {
     const { host, act } = mount(createElement(MealsScreen))
     act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
     act(() => byLabel(host, 'Stop repeating Tacos').click())
-    expect(state.alerts.at(-1)!.message).toBe(`Tacos will not repeat after ${DAY}. The meal on ${DAY} stays.`)
+    // From the day after the meal, or from today when the meal is older (#329 review, F5).
+    const from = TODAY > addDays(TUESDAY, 1) ? TODAY : addDays(TUESDAY, 1)
+    expect(state.alerts.at(-1)!.message).toBe(
+      from === addDays(TUESDAY, 1)
+        ? `Tacos will not repeat after ${DAY}. The meal on ${DAY} stays.`
+        : `Tacos will not repeat from ${dayKeyLabel(from)} on. The days before it, and the meal on ${DAY}, stay.`
+    )
     await pressAlert(act, 'Stop repeating')
-    expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: R, day: addDays(TUESDAY, 1) }])
+    expect(seriesCalls()).toEqual([{ kind: 'stopFrom', seriesId: R, day: from }])
   })
 
   it('under the member filter each row shows by its own members', () => {
@@ -858,5 +875,66 @@ describe('the Meals tab with repeating meals', () => {
     expect(byLabel(host, `Dinner, ${DAY}: Tacos, Rice and Taco night. For Ann and Bo. Taco night repeats every day.`)).toBeTruthy()
     act(() => byLabel(host, 'Bo').click())
     expect(byLabel(host, `Dinner, ${DAY}: Taco night. For Bo. Taco night repeats every day.`)).toBeTruthy()
+  })
+
+  it('an end before the first day the repeat shows is refused with a message, and nothing is saved (F3)', async () => {
+    state.meals = [meal()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    act(() => byLabel(host, 'Make this meal repeat').click())
+    act(() => byLabel(host, 'Ends on a date').click())
+    expect(byLabel(host, formatChipDate(addDays(TUESDAY, 7))).getAttribute('aria-selected')).toBe('true')
+    act(() => byLabel(host, formatChipDate(TUESDAY)).click())
+    const message = `End on ${dayKeyLabel(addDays(TUESDAY, 7))} or later, so the meal repeats at least once.`
+    expect(host.textContent).toContain(message)
+    act(() => byLabel(host, 'Save').click())
+    await settle(act)
+    expect(seriesCalls()).toEqual([])
+    expect(sheetHeaders(host)[0]).toBe('Make Tacos repeat')
+  })
+
+  it('an end raised past a later change is refused with a message (F6)', async () => {
+    const R = repeatSeriesId('m1')
+    const cut = addDays(TUESDAY, 14)
+    state.meals = [meal()]
+    state.series = [
+      series({ id: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: TUESDAY, skip_dates: [TUESDAY] }),
+      series({ id: splitSeriesId(R, cut), split_from: R, title: 'Tacos', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=TU', start_date: cut, end_date: cut, skip_dates: [cut] }),
+    ]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    act(() => byLabel(host, 'Change how Tacos repeats').click())
+    act(() => byLabel(host, 'Never ends').click())
+    act(() => byLabel(host, 'Save').click())
+    await settle(act)
+    expect(seriesCalls()).toEqual([])
+    expect(host.textContent).toContain(`This repeat ends on ${dayKeyLabel(addDays(cut, -1))}, where a later change to it starts, so it cannot end later.`)
+  })
+
+  it('the repeat buttons wait until the whole lineage has loaded (F7)', () => {
+    state.lineagePlaceholder = true
+    state.meals = [meal()]
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos, Rice and Taco night. Taco night repeats every day.`).click())
+    for (const label of ['Make this meal repeat', `Skip Taco night on ${DAY}`, `Edit Taco night on ${DAY}`, `Stop repeating Taco night from ${DAY}`]) {
+      expect(byLabel(host, label).getAttribute('aria-disabled'), label).toBe('true')
+    }
+    // The meal's own dishes do not wait.
+    expect(byLabel(host, 'Add dish').getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('on a regular-width screen the action sheet points at the button that asked (F9)', async () => {
+    state.isPad = true
+    state.series = [series()]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, OCCURRENCE).click())
+    act(() => byLabel(host, `Edit Taco night on ${DAY}`).click())
+    act(() => byLabel(host, 'Remove this repeating meal').click())
+    expect(state.sheets.at(-1)!.opts.anchor).toBe(7)
+    state.isPad = false
+    await pressSheet(act, 'Cancel')
+    act(() => byLabel(host, 'Remove this repeating meal').click())
+    expect(state.sheets.at(-1)!.opts.anchor).toBeUndefined()
   })
 })
