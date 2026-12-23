@@ -6,8 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, seedHousehold } from './testing/device'
-import { createSyncScheduler, FOREGROUND_INTERVAL_MS, LOCAL_WRITE_DELAY_MS, DIMMED_INTERVAL_MS } from './scheduler'
-import { turnOffSync } from './state'
+import { createSyncScheduler, FOREGROUND_INTERVAL_MS, LOCAL_WRITE_DELAY_MS, DIMMED_INTERVAL_MS, MAX_BACKOFF_MS } from './scheduler'
+import { turnOffSync, writeStatus } from './state'
 import type { CycleResult } from './engine'
 
 /** A manual timer queue. */
@@ -29,6 +29,10 @@ function timers() {
     async fireAll(settle: () => Promise<unknown>) {
       for (const t of queue.splice(0)) t.fn()
       await settle()
+    },
+    /** Wait until a run that started by itself (the foreground) has set the next timer. */
+    async untilScheduled() {
+      for (let i = 0; i < 50 && queue.length === 0; i++) await new Promise((r) => setTimeout(r, 0))
     },
   }
 }
@@ -152,8 +156,8 @@ describe('when sync runs', () => {
   })
 })
 
-describe('waiting after an error (8.8, #330 N1)', () => {
-  it('a local write or the foreground never shortens the backoff; CloudKit\'s retryAfterSeconds holds for every run, Sync now included', async () => {
+describe('waiting after an error (8.8, #330 N1, #331)', () => {
+  it('a local write never shortens the backoff; CloudKit\'s retryAfterSeconds holds for every run, the foreground and Sync now included', async () => {
     const ck = new FakeCloudKit()
     const { phone } = await makePair(ck)
     const t = timers()
@@ -168,10 +172,6 @@ describe('waiting after an error (8.8, #330 N1)', () => {
     const before = ck.calls.length
     s.localWrite()
     expect(t.queue.map((q) => q.ms)).toEqual([5_000])
-    s.background()
-    s.foreground()
-    await Promise.resolve()
-    expect(t.queue.map((q) => q.ms)).toEqual([5_000])
     expect(ck.calls.length).toBe(before)
     ck.network = true
     ck.inject({ method: 'fetchDatabaseChanges', code: 'requestRateLimited', retryAfterSeconds: 120 })
@@ -179,17 +179,88 @@ describe('waiting after an error (8.8, #330 N1)', () => {
     expect(t.queue.map((q) => q.ms)).toEqual([120_000])
     s.localWrite()
     expect(t.queue.map((q) => q.ms)).toEqual([120_000])
+    // The foreground inside the window makes no call: the timer is set for its end.
+    const from = ck.calls.length
     s.background()
+    expect(t.queue).toEqual([])
     s.foreground()
+    await t.untilScheduled()
+    expect(ck.calls.length).toBe(from)
     expect(t.queue.map((q) => q.ms)).toEqual([120_000])
     // Sync now inside the window makes no call: sync.status.retryAt is honoured, and the timer is set for its end.
-    const from = ck.calls.length
     phone.clock += 30_000
     expect(await s.runNow()).toBeNull()
     expect(ck.calls.length).toBe(from)
     expect(t.queue.map((q) => q.ms)).toEqual([90_000])
     // Once it has passed, it runs.
     phone.clock += 91_000
+    expect((await s.runNow())?.kind).toBe('ok')
+    expect(ck.calls.length).toBeGreaterThan(from)
+    s.stop()
+  })
+
+  it('#331 item 1: after a run of failures offline (a 15-minute backoff), back on a network the foreground syncs at once and pushes the edits made meanwhile', async () => {
+    const ck = new FakeCloudKit()
+    const { phone, zone } = await makePair(ck)
+    const t = timers()
+    const s = createSyncScheduler({ db: phone.db, run: () => phone.engine.run(), isBlocked: () => false, setTimer: t.setTimer, clearTimer: t.clearTimer, now: () => phone.clock })
+    s.foreground()
+    await s.runNow()
+    ck.network = false
+    for (let i = 0; i < 9; i++) {
+      expect((await s.runNow())?.kind).toBe('error')
+      phone.clock += 1_000
+    }
+    expect(t.queue.map((q) => q.ms)).toEqual([MAX_BACKOFF_MS])
+    // An edit made offline: a local write still waits for the backoff.
+    await phone.insert('list_items', { id: 'li-offline', list_id: 'l1', text: 'Made offline' })
+    s.localWrite()
+    expect(t.queue[0].ms).toBeGreaterThan(14 * 60_000)
+    // The app goes to the background; back on Wi-Fi, it is opened again.
+    s.background()
+    ck.network = true
+    const from = ck.calls.length
+    s.foreground()
+    await t.untilScheduled()
+    expect(ck.calls.length).toBeGreaterThan(from)
+    expect(ck.rowNames(zone)).toContain('list_items:li-offline')
+    // It succeeded: no backoff left, the ordinary interval follows, and a local write runs about 3 s later again.
+    expect(t.queue.map((q) => q.ms)).toEqual([FOREGROUND_INTERVAL_MS])
+    s.localWrite()
+    expect(t.queue.map((q) => q.ms)).toEqual([LOCAL_WRITE_DELAY_MS])
+    s.stop()
+  })
+
+  it('#331 item 2: a retryAt further ahead than an hour (the clock was moved back after it was written) holds no run; one within the hour still does', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await makePair(ck)
+    const t = timers()
+    const s = createSyncScheduler({ db: phone.db, run: () => phone.engine.run(), isBlocked: () => false, setTimer: t.setTimer, clearTimer: t.clearTimer, now: () => phone.clock })
+    s.foreground()
+    await s.runNow()
+    ck.inject({ method: 'fetchDatabaseChanges', code: 'requestRateLimited', retryAfterSeconds: 60 })
+    expect((await s.runNow())?.kind).toBe('error')
+    expect(JSON.parse((await phone.kv('sync.status'))!).retryAt).toBe(new Date(phone.clock + 60_000).toISOString())
+    // Still inside CloudKit's wait: Sync now makes no call.
+    let from = ck.calls.length
+    expect(await s.runNow()).toBeNull()
+    expect(ck.calls.length).toBe(from)
+    // The clock is moved back two days: retryAt is now two days ahead and is ignored, so Sync now runs.
+    phone.clock -= 2 * 24 * 60 * 60_000
+    from = ck.calls.length
+    expect((await s.runNow())?.kind).toBe('ok')
+    expect(ck.calls.length).toBeGreaterThan(from)
+    // A retryAt written within the hour is still honoured, by every trigger.
+    await writeStatus(phone.db, { retryAt: new Date(phone.clock + 59 * 60_000).toISOString() })
+    from = ck.calls.length
+    expect(await s.runNow()).toBeNull()
+    s.background()
+    s.foreground()
+    await t.untilScheduled()
+    expect(ck.calls.length).toBe(from)
+    expect(t.queue.map((q) => q.ms)).toEqual([59 * 60_000])
+    // One more than an hour ahead: ignored.
+    await writeStatus(phone.db, { retryAt: new Date(phone.clock + 61 * 60_000).toISOString() })
     expect((await s.runNow())?.kind).toBe('ok')
     expect(ck.calls.length).toBeGreaterThan(from)
     s.stop()
@@ -217,6 +288,38 @@ describe('waiting after an error (8.8, #330 N1)', () => {
     await s2.runNow()
     expect(t.queue.map((q) => q.ms)).toEqual([LOCAL_WRITE_DELAY_MS])
     s2.stop()
+  })
+})
+
+describe('the screensaver going away (#330 N3)', () => {
+  it('cuts a 5-minute timer to what is left of the foreground interval; a backoff or CloudKit\'s wait is never cut', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await makePair(ck)
+    const t = timers()
+    const s = createSyncScheduler({ db: phone.db, run: () => phone.engine.run(), isBlocked: () => false, setTimer: t.setTimer, clearTimer: t.clearTimer, now: () => phone.clock })
+    s.setDimmed(true)
+    s.foreground()
+    await s.runNow()
+    expect(t.queue.map((q) => q.ms)).toEqual([DIMMED_INTERVAL_MS])
+    phone.clock += 20_000
+    s.setDimmed(false)
+    expect(t.queue.map((q) => q.ms)).toEqual([FOREGROUND_INTERVAL_MS - 20_000])
+    // Dimmed again and woken again: still counted from when that timer was first set.
+    s.setDimmed(true)
+    phone.clock += 50_000
+    s.setDimmed(false)
+    expect(t.queue.map((q) => q.ms)).toEqual([0])
+    // Waking with no change, or with a backoff timer waiting, changes nothing.
+    s.setDimmed(false)
+    expect(t.queue.map((q) => q.ms)).toEqual([0])
+    t.queue.splice(0)
+    s.setDimmed(true)
+    ck.network = false
+    expect((await s.runNow())?.kind).toBe('error')
+    const backoff = t.queue.map((q) => q.ms)
+    s.setDimmed(false)
+    expect(t.queue.map((q) => q.ms)).toEqual(backoff)
+    s.stop()
   })
 })
 

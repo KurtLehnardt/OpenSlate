@@ -111,6 +111,8 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
       emitAll,
       isBlocked: appLocksHeld,
       isDimmed: () => presentation.isOverlayActive(),
+      // The overlay going away cuts the 5-minute timer short (#330 N3). Subscribed only here, in a build with sync.
+      subscribeDimmed: (fn) => presentation.subscribeOverlay(fn),
       onError: (err) => logError('sync', err),
       cloudKitCheck: isDevBuild() ? () => runCloudKitCheck() : undefined,
       sharing: createCloudKitSharing() ?? undefined,

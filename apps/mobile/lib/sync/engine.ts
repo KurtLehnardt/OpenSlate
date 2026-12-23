@@ -158,6 +158,8 @@ export type JoinResult =
   | { kind: 'update_required' }
   /** The households record named by Meta fails validation here (7.4 step 3). */
   | { kind: 'household_invalid'; detail: string }
+  /** Meta names another household than the one the person was asked about (another device ran Replace meanwhile): nothing was written. */
+  | { kind: 'changed' }
 
 interface Ctx {
   epoch: string
@@ -2049,8 +2051,12 @@ export class SyncEngine {
    * Join the household in `zone` through the pull pipeline: the synced tables
    * are replaced, invalid records and orphans go to quarantine, the PIN and
    * every Keychain item stay. Holds the busy lock ('join') throughout.
+   *
+   * With `householdId` (the household the question was about, which decided what it
+   * said about albums and photos), a Meta that names another household answers
+   * 'changed' before anything local changes (#331 item 3).
    */
-  async join(zone: ZoneRef): Promise<JoinResult> {
+  async join(zone: ZoneRef, opts: { householdId?: string | null } = {}): Promise<JoinResult> {
     if (!this.joinLock.tryStart()) return { kind: 'busy' }
     const token = newEpoch()
     try {
@@ -2065,6 +2071,7 @@ export class SyncEngine {
       const meta = readMeta(metaRec)
       if (meta.proto > SYNC_PROTOCOL_VERSION) return { kind: 'update_required' }
       if (meta.ready !== 1) return { kind: 'not_ready' }
+      if (opts.householdId != null && meta.householdId !== opts.householdId) return { kind: 'changed' }
       const fetched = await this.fetchAll(null, zone, null, stillOurs)
       if (fetched.records.some((r) => isNewerShape(r, this.codec))) {
         return { kind: 'update_required' }

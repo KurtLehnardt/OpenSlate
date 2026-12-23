@@ -359,3 +359,27 @@ describe('presentation gate: a request while the overlay is showing (deep link, 
     expect(nav).toEqual(['/event/42', '/task/7'])
   })
 })
+
+describe('subscribeOverlay (household sync, #330 N3)', () => {
+  it('tells its listeners when the overlay starts and stops being active, not on every step of the dismissal', () => {
+    const { gate, clock } = setup()
+    const seen: boolean[] = []
+    const off = gate.subscribeOverlay(() => seen.push(gate.isOverlayActive()))
+    gate.overlayShown()
+    expect(seen).toEqual([true])
+    // Hidden but still being dismissed: still active, no call.
+    gate.overlayHidden()
+    expect(seen).toEqual([true])
+    gate.overlayDismissed()
+    clock.advance(1)
+    expect(seen).toEqual([true, false])
+    // Shown again; the fallback ends a dismissal whose onDismiss never comes.
+    gate.overlayShown()
+    gate.overlayHidden()
+    clock.advance(700)
+    expect(seen).toEqual([true, false, true, false])
+    off()
+    gate.overlayShown()
+    expect(seen).toEqual([true, false, true, false])
+  })
+})

@@ -588,3 +588,70 @@ describe('Settings, Household sharing, review round 1 (#335)', () => {
     m.unmount()
   })
 })
+
+describe('Settings, Household sharing, review follow-ups (#331)', () => {
+  const zone = { zoneName: 'household', ownerName: 'owner' }
+  const buttons = (host: HTMLElement) => Array.from(host.querySelectorAll('[role="button"]')).map((b) => b.getAttribute('aria-label'))
+
+  it('item 3: Use the household in iCloud passes the household the question was about; "changed" says so, joins nothing and goes back to Turn on', async () => {
+    const rt = fakeRuntime({
+      useHouseholdInICloud: async (_zone: unknown, householdId: string | null) => {
+        rt.calls.push(`join:${householdId}`)
+        return { kind: 'changed' }
+      },
+    })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    state.answers = ['Use the household in iCloud', 'OK']
+    await press(m.host, 'Use the household in iCloud')
+    expect(rt.calls).toEqual(['turnOn', 'preview:h1', 'join:h1'])
+    expect(state.alerts.at(-1)?.title).toBe('The household in iCloud changed')
+    expect(state.alerts.at(-1)?.message).toContain('nothing on this device was changed')
+    expect(text(m.host)).not.toContain('iCloud already has a household. Choose which copy to keep.')
+    expect(buttons(m.host)).toEqual(['Turn on', 'Join a household'])
+    m.unmount()
+  })
+
+  it('a household_mismatch pause passes no household id (the question already assumed another household)', async () => {
+    const rt = fakeRuntime({
+      useHouseholdInICloud: async (_zone: unknown, householdId: string | null) => {
+        rt.calls.push(`join:${householdId}`)
+        return { kind: 'joined', quarantined: 0 }
+      },
+    })
+    rt.setView({ ...OFF_VIEW, enabled: true, zone: { scope: 'private', ...zone }, status: { ...OFF_VIEW.status, paused: 'household_mismatch' } })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    state.answers = ['Use the household in iCloud']
+    await press(m.host, 'Use the household in iCloud')
+    expect(rt.calls).toEqual(['preview:null', 'join:null'])
+    m.unmount()
+  })
+
+  it('Delete after Meta went away says the household is no longer in iCloud, not that the upload went on', async () => {
+    const rt = fakeRuntime({
+      turnOn: async () => {
+        rt.calls.push('turnOn')
+        return { kind: 'stalled', zone }
+      },
+      deleteFromICloud: async () => {
+        rt.calls.push('delete')
+        return 'gone'
+      },
+    })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    state.answers = ['Delete from iCloud', 'OK']
+    await press(m.host, 'Delete the household from iCloud')
+    expect(rt.calls).toEqual(['turnOn', 'delete'])
+    expect(state.alerts.at(-1)?.message).toContain('The household is no longer in iCloud')
+    expect(state.alerts.at(-1)?.message).not.toContain('went on with its upload')
+    expect(buttons(m.host)).toEqual(['Turn on', 'Join a household'])
+    m.unmount()
+  })
+})

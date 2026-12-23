@@ -21,6 +21,12 @@ export interface Message {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+/** This device's albums and photos, naming only what it has: never "0 photo albums" (#331). */
+const mediaPhrase = (albums: number, photos: number): string =>
+  [albums > 0 ? plural(albums, 'photo album', 'photo albums') : null, photos > 0 ? plural(photos, 'photo or video', 'photos and videos') : null]
+    .filter((p): p is string => p !== null)
+    .join(' and ')
+
 /** What the household in iCloud holds, said once (G6; photos follow in a later version, section 9). */
 export const SHARED_DATA =
   'the calendar (OpenSlate events), chores and routines, rewards, lists, meals, recipes, pantry, family members and calendar subscriptions'
@@ -111,9 +117,11 @@ export function statusText(view: SyncView, formatTime: (iso: string) => string):
   return view.status.lastSuccessAt ? `On. Last synced ${formatTime(view.status.lastSuccessAt)}.` : 'On. Not synced yet.'
 }
 
-/** What a turn-on, a Replace or a marker failure means, when it is not a success the screen shows by itself. */
 /** A backup, restore, erase, join or photo import is running (the app's locks). */
-const APP_BUSY: Message = { title: 'Please wait', message: 'A backup, restore, erase or photo import is running. Try again when it has finished.' }
+const APP_BUSY: Message = {
+  title: 'Please wait',
+  message: 'A backup, restore, erase, household join or photo import is running. Try again when it has finished.',
+}
 
 /** Another device's upload resumed or finished while the question was open: nothing was deleted. */
 export const STALLED_CHANGED: Message = {
@@ -121,6 +129,13 @@ export const STALLED_CHANGED: Message = {
   message: 'The other device went on with its upload meanwhile, so nothing was deleted. Turn on again to see the choices.',
 }
 
+/** Delete found no household in iCloud any more (Meta is gone: deleted or started over on another device): nothing was deleted. */
+export const STALLED_GONE: Message = {
+  title: 'The household in iCloud changed',
+  message: 'The household is no longer in iCloud: another device deleted it or is starting over. Nothing was deleted. Turn on again to see where it stands.',
+}
+
+/** What a turn-on, a Replace or a marker failure means, when it is not a success the screen shows by itself. */
 export function turnOnMessage(r: TurnOnResult | MarkerFailed | AppBusy): Message | null {
   switch (r.kind) {
     case 'uploading':
@@ -155,7 +170,7 @@ export function turnOnMessage(r: TurnOnResult | MarkerFailed | AppBusy): Message
 }
 
 /** What a join means when it did not simply finish. */
-export function joinMessage(r: JoinResult | MarkerFailed): Message | null {
+export function joinMessage(r: JoinResult | MarkerFailed | AppBusy): Message | null {
   switch (r.kind) {
     case 'joined':
       return r.quarantined > 0
@@ -174,7 +189,13 @@ export function joinMessage(r: JoinResult | MarkerFailed): Message | null {
       return { title: 'Update OpenSlate first', message: 'The household in iCloud was written by a newer version of OpenSlate. Update OpenSlate on this device, then try again.' }
     case 'household_invalid':
       return { title: 'Update OpenSlate or iOS', message: `This device cannot use the household in iCloud yet (${r.detail}). Update OpenSlate or iOS on this device, then try again. Nothing on this device was changed.` }
+    case 'changed':
+      return {
+        title: 'The household in iCloud changed',
+        message: 'Another device replaced the household in iCloud while you were deciding, so nothing on this device was changed. Turn on again to see the choices.',
+      }
     case 'marker_failed':
+    case 'app_busy':
       return turnOnMessage(r)
   }
 }
@@ -207,7 +228,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
   }
   const media = impact.albums + impact.photos > 0
   const removed = media
-    ? ` This device's own household is removed, with its ${plural(impact.albums, 'photo album', 'photo albums')} and ${plural(impact.photos, 'photo or video', 'photos and videos')}. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    ? ` This device's own household is removed, with its ${mediaPhrase(impact.albums, impact.photos)}. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
     : " This device's own household is removed."
   return {
     title: 'Use a different household?',
@@ -332,7 +353,7 @@ export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { 
       : ''
   const media = impact.albums + impact.photos > 0
   const removed = media
-    ? ` This device's own household goes, with its ${plural(impact.albums, 'photo album', 'photo albums')} and ${plural(impact.photos, 'photo or video', 'photos and videos')} (photos are not shared yet). A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    ? ` This device's own household goes, with its ${mediaPhrase(impact.albums, impact.photos)} (photos are not shared yet). A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
     : " This device's own household goes."
   return {
     title,
@@ -404,3 +425,10 @@ export const JOIN_NOT_ALLOWED =
 
 /** What the join question could not read (joinPreview failed); Retry reads it again. */
 export const JOIN_PREVIEW_FAILED = 'OpenSlate could not read what joining would change on this device. Try again.'
+
+/**
+ * The automatic re-accept could not check that this device is still in the household (CloudKit
+ * asked the app to wait, #338), and it is not tried again by itself; Retry tries once more.
+ */
+export const REJOIN_WAIT =
+  'iCloud asked OpenSlate to wait a little, so it cannot check yet whether this device is still in this household. Nothing was accepted. Try again in a few minutes.'
