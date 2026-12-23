@@ -1,12 +1,15 @@
 /**
- * The seam between the calendar screens and anything that supplies events from
- * outside OpenSlate's own database: the iPad's calendars (EventKit, kind
- * 'device') and, in separate work, subscribed ICS calendars (kind 'ics').
+ * The seam between the calendar screens and anything that supplies events that
+ * are not rows of OpenSlate's own events table: the iPad's calendars (EventKit, kind
+ * 'device'), subscribed ICS calendars (kind 'ics') and the household's
+ * repeating meals (kind 'meal_series', meals/provider.ts).
  *
  * A provider reads live for the range the screen shows and never copies events
  * into SQLite. Registering one is a single entry in providers.ts.
  */
-export type ExternalSourceKind = 'device' | 'ics'
+import type { SwatchKey } from '../meal-plan/categories'
+
+export type ExternalSourceKind = 'device' | 'ics' | 'meal_series'
 
 /**
  * All-day convention, for every provider: an all-day event starts at 00:00:00
@@ -31,6 +34,12 @@ export interface ExternalEvent {
   notes: string | null
   /** Source colour, as data. */
   color: string | null
+  /**
+   * A meal category's swatch key (lib/meal-plan/categories.ts), for a source whose colour must follow the theme.
+   * The calendar views resolve it with useAppTheme() (resolveEventColor), so a theme change recolours the event
+   * without a refetch. A provider sets it instead of `color`, never both.
+   */
+  swatch?: SwatchKey | null
   memberIds: string[]
   readOnly: boolean
 }

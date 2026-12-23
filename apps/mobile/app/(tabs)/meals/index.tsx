@@ -18,7 +18,7 @@ import {
   findNodeHandle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useAppTheme, withAlpha, type Palette } from '../../../theme';
@@ -50,7 +50,7 @@ import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet
 import { PantryToast } from '../../../components/pantry/PantryToast';
 import { useAddedToast } from '../../../hooks/useAddedToast';
 import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
-import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
+import { weekDateKeys, weekOffsetOf, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
 import { mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
 import { dishDietProblems, dishTitleProblem, linkedRecipe, normaliseDishTitle } from '../../../lib/meal-dishes';
@@ -130,7 +130,17 @@ export default function MealsScreen() {
   const roomy = bp !== 'compact';
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
   const pickerCols = getColumns(pickerWidth, 240, 2);
-  const [weekOffset, setWeekOffset] = useState(0);
+  // A ?week=YYYY-MM-DD param (a repeating meal tapped on the calendar, P7) shows the week holding that day. It is
+  // read in the initializer, so a first open draws that week at once, and by the effect for a later link while the
+  // tab is mounted; then it is cleared so the same link works again later (as the Tasks tab's ?segment= does).
+  const { week: weekParam } = useLocalSearchParams<{ week?: string }>();
+  const [weekOffset, setWeekOffset] = useState(() => (weekParam ? weekOffsetOf(weekParam, new Date(), timezone) ?? 0 : 0));
+  useEffect(() => {
+    if (weekParam === undefined) return;
+    const offset = weekOffsetOf(weekParam, new Date(), timezone);
+    if (offset !== null) setWeekOffset(offset);
+    router.setParams({ week: undefined });
+  }, [weekParam, timezone, router]);
   // Household calendar day; also re-keys the memo so the grid rolls over at
   // household midnight instead of showing a stale week.
   const todayKey = householdTodayKey(timezone);

@@ -7,6 +7,7 @@ import {
   memberChipLabel,
   toggleActiveMember,
   toggleFilterMember,
+  withoutHiddenMealEvents,
 } from './calendar-filter'
 
 const ACTIVE = ['ann', 'bo', 'cy']
@@ -99,5 +100,23 @@ describe('labels', () => {
     expect(filterSummary([])).toBe('Showing all members')
     expect(filterSummary(['Ann'])).toBe('Showing events for Ann')
     expect(filterSummary(['Ann', 'Bo', 'Cy'])).toBe('Showing events for Ann, Bo and Cy')
+  })
+})
+
+describe('withoutHiddenMealEvents (meal planner depth 10.4)', () => {
+  type Ev = { id: string; meal_type?: string }
+  const dinner: Ev = { id: 'dinner', meal_type: 'dinner' }
+  const snack: Ev = { id: 'snack', meal_type: 'snack' }
+  const plain: Ev = { id: 'plain' }
+
+  it('leaves out the meal events of a hidden category and keeps every other event', () => {
+    expect(ids(withoutHiddenMealEvents([dinner, snack, plain], new Set(['snack'])))).toEqual(['dinner', 'plain'])
+    expect(ids(withoutHiddenMealEvents([dinner, snack, plain], new Set(['snack', 'dinner'])))).toEqual(['plain'])
+  })
+
+  it('returns the same array when nothing is hidden or nothing is left out (no new array for the views)', () => {
+    const events = [dinner, snack, plain]
+    expect(withoutHiddenMealEvents(events, new Set())).toBe(events)
+    expect(withoutHiddenMealEvents(events, new Set(['lunch']))).toBe(events)
   })
 })

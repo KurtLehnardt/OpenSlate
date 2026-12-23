@@ -53,6 +53,8 @@ interface CalendarEvent {
   isSynced?: boolean
   /** The device calendar an external event comes from, named in its VoiceOver label. */
   sourceName?: string
+  /** A repeating meal's category swatch key, resolved with the theme (getEventColor). */
+  swatch?: string | null
 }
 
 interface MonthViewProps {
@@ -114,8 +116,9 @@ function formatDateLabel(date: Date, eventCount: number): string {
   return `${months[date.getMonth()]} ${date.getDate()}, ${eventCount} ${suffix}`
 }
 
-function getEventColor(event: CalendarEvent, fallback: string): string {
-  return resolveEventColor(event, fallback)
+/** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
+function getEventColor(event: CalendarEvent, fallback: string, palette: Palette): string {
+  return resolveEventColor(event, fallback, palette)
 }
 
 function MonthView({
@@ -487,7 +490,7 @@ function MonthView({
                         height: barHeight,
                         left: bar.startCol * cellWidth + 2,
                         width: Math.max(0, bar.span * cellWidth - 4),
-                        backgroundColor: getEventColor(bar.event, accent),
+                        backgroundColor: getEventColor(bar.event, accent, colors),
                       },
                       bar.continuesBefore && styles.barContinuesBefore,
                       bar.continuesAfter && styles.barContinuesAfter,
@@ -502,7 +505,7 @@ function MonthView({
                     <Text
                       style={[
                         styles.multiDayBarText,
-                        { fontSize: smallFont, color: readableOnLoose(getEventColor(bar.event, accent)) },
+                        { fontSize: smallFont, color: readableOnLoose(getEventColor(bar.event, accent, colors)) },
                       ]}
                       numberOfLines={1}
                     >
@@ -562,13 +565,13 @@ function MonthView({
                           key={event.id}
                           style={[
                             styles.titleChip,
-                            { backgroundColor: getEventColor(event, accent) },
+                            { backgroundColor: getEventColor(event, accent, colors) },
                           ]}
                         >
                           <Text
                             style={[
                               styles.titleChipText,
-                              { color: readableOnLoose(getEventColor(event, accent)) },
+                              { color: readableOnLoose(getEventColor(event, accent, colors)) },
                             ]}
                             numberOfLines={1}
                           >
@@ -584,7 +587,7 @@ function MonthView({
                           key={event.id}
                           style={[
                             styles.eventDot,
-                            { backgroundColor: getEventColor(event, accent) },
+                            { backgroundColor: getEventColor(event, accent, colors) },
                           ]}
                         />
                       ))}

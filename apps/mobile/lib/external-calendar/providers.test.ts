@@ -22,6 +22,13 @@ describe('provider registry (the shared seam)', () => {
     expect(ics.routeFor?.({ key: 'ics:s:u:2026-12-01T10:00:00.000Z' } as never)).toBe('/event/external?key=ics%3As%3Au%3A2026-12-01T10%3A00%3A00.000Z')
   })
 
+  it('holds the repeating meals provider (P7), which opens its occurrences on the Meals tab at their week', () => {
+    const meals = EXTERNAL_PROVIDERS.find((p) => p.kind === 'meal_series')!
+    expect(meals).toBeTruthy()
+    expect(typeof meals.isActive).toBe('function')
+    expect(routeForExternalEvent({ sourceKind: 'meal_series', eventId: 's1:2027-01-06' } as never)).toBe('/(tabs)/meals?week=2027-01-06')
+  })
+
   it('has one provider per kind', () => {
     const kinds = EXTERNAL_PROVIDERS.map((p) => p.kind)
     expect(new Set(kinds).size).toBe(kinds.length)

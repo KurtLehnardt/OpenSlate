@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDaysToKey, weekDateKeys, weekRangeLabel, weekStart } from './meal-week'
+import { addDaysToKey, weekDateKeys, weekOffsetOf, weekRangeLabel, weekStart } from './meal-week'
 
 const LA = 'America/Los_Angeles'
 const NY = 'America/New_York'
@@ -105,5 +105,38 @@ describe('addDaysToKey / weekRangeLabel', () => {
   it('labels a week range from its keys', () => {
     expect(weekRangeLabel(weekDateKeys(new Date('2026-12-30T20:00:00Z'), NY))).toBe('Dec 28 - Jan 3')
     expect(weekRangeLabel([])).toBe('')
+  })
+})
+
+describe('weekOffsetOf (a repeating meal on the calendar opens the Meals tab at its week, P7)', () => {
+  // Wednesday 2026-12-23, 10:00 in New York.
+  const now = new Date('2026-12-23T15:00:00Z')
+  const tz = 'America/New_York'
+
+  it('is 0 for any day of the current week, Monday to Sunday', () => {
+    for (const day of ['2026-12-21', '2026-12-23', '2026-12-27']) expect(weekOffsetOf(day, now, tz), day).toBe(0)
+  })
+
+  it('counts whole weeks forward and back, across a month and a year', () => {
+    expect(weekOffsetOf('2026-12-28', now, tz)).toBe(1)
+    expect(weekOffsetOf('2027-01-10', now, tz)).toBe(2)
+    expect(weekOffsetOf('2026-12-20', now, tz)).toBe(-1)
+    expect(weekOffsetOf('2026-11-30', now, tz)).toBe(-3)
+  })
+
+  it('agrees with weekDateKeys: the week at that offset holds the day, also over a DST change', () => {
+    for (const day of ['2027-03-14', '2027-03-15', '2027-11-07', '2026-06-01']) {
+      const offset = weekOffsetOf(day, now, tz)!
+      expect(weekDateKeys(now, tz, offset), day).toContain(day)
+    }
+  })
+
+  it('uses the household day of `now`, not UTC', () => {
+    // 01:00 UTC on Monday 2026-12-28 is still Sunday 2026-12-27 in New York.
+    expect(weekOffsetOf('2026-12-28', new Date('2026-12-28T01:00:00Z'), tz)).toBe(1)
+  })
+
+  it('is null for a string that is not a real day', () => {
+    for (const day of ['', 'next week', '2026-02-30', '2026-13-01', '2026-1-5']) expect(weekOffsetOf(day, now, tz), day).toBeNull()
   })
 })

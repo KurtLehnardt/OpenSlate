@@ -68,6 +68,8 @@ export function externalToCalendarEvent(event: ExternalEvent, ctx: ExternalAdapt
         ? { name: joinNames(assignees.map((a) => a.name)), color: assignees[0].color }
         : { name: FAMILY_LABEL, color: '' },
     isSynced: false,
+    // A meal category's swatch key: the views resolve it with the current theme (resolveEventColor).
+    ...(event.swatch ? { swatch: event.swatch } : {}),
     external: event,
     sourceName: event.sourceName,
     readOnly: event.readOnly,
