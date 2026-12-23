@@ -4,6 +4,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { cellLines, cellSentence, emptyCellLabel, type DishView } from '../../lib/meal-sheet';
+import { filteredOutCellLabel } from '../../lib/meal-members';
+import type { AssignableMember } from '../../lib/member-assign';
+import { MemberAvatarStack } from '../household/MemberAvatarStack';
 import type { MealType } from '@skylite/shared';
 
 interface MealCellProps {
@@ -21,6 +24,10 @@ interface MealCellProps {
   categoryName: string;
   /** The category's theme colour, drawn as an edge stripe (graphics only; the name is always spoken). */
   stripeColor: string;
+  /** Who the meal is for: its active members, in its order. Empty or absent: the whole family (no avatars). */
+  members?: readonly AssignableMember[];
+  /** The slot holds a meal the grid's member filter leaves out: no dishes are shown, and it is never offered as empty. */
+  filteredOut?: boolean;
 }
 
 /**
@@ -30,11 +37,40 @@ interface MealCellProps {
  * any linked dish breaks a restriction, and the cell reads as one sentence
  * that ends with a warning per flagged dish.
  */
-function MealCellComponent({ dishes, date, dayLabel, mealType, onAddMeal, onOpenMeal, categoryName, stripeColor }: MealCellProps) {
+function MealCellComponent({
+  dishes,
+  date,
+  dayLabel,
+  mealType,
+  onAddMeal,
+  onOpenMeal,
+  categoryName,
+  stripeColor,
+  members,
+  filteredOut = false,
+}: MealCellProps) {
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+
+  // Planned, but not for the members the grid is filtered by (10.1). Tapping opens the meal, never the picker,
+  // because planning the slot again would replace that meal.
+  if (filteredOut) {
+    return (
+      <TouchableOpacity
+        style={[styles.cell, roomy && styles.cellRoomy, styles.otherCell]}
+        onPress={() => onOpenMeal(date, mealType)}
+        accessibilityRole="button"
+        accessibilityLabel={filteredOutCellLabel(categoryName, dayLabel)}
+        accessibilityHint="Opens the meal"
+      >
+        <Text style={[styles.otherText, roomy && styles.textRoomy]} numberOfLines={2}>
+          For others
+        </Text>
+      </TouchableOpacity>
+    );
+  }
 
   if (!dishes || dishes.length === 0) {
     return (
@@ -57,7 +93,7 @@ function MealCellComponent({ dishes, date, dayLabel, mealType, onAddMeal, onOpen
       style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell, styles.stripe, { borderLeftColor: stripeColor }]}
       onPress={() => onOpenMeal(date, mealType)}
       accessibilityRole="button"
-      accessibilityLabel={cellSentence(categoryName, dayLabel, dishes)}
+      accessibilityLabel={cellSentence(categoryName, dayLabel, dishes, (members ?? []).map((m) => m.name))}
       accessibilityHint="Opens the meal"
     >
       {lines.map((title, i) => (
@@ -70,6 +106,12 @@ function MealCellComponent({ dishes, date, dayLabel, mealType, onAddMeal, onOpen
           <Text style={roomy ? styles.moreText : styles.countText} numberOfLines={1}>
             {moreText}
           </Text>
+        </View>
+      ) : null}
+      {members && members.length > 0 ? (
+        // The cell's sentence names the members ("For Ann and Bo."), so the avatars are not read again.
+        <View style={styles.avatars} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden testID="meal-cell-avatars">
+          <MemberAvatarStack members={members} size={roomy ? 22 : 18} max={3} />
         </View>
       ) : null}
       {flagged ? (
@@ -116,6 +158,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     borderColor: withAlpha(colors.success, 0.4),
   },
   stripe: { borderLeftWidth: 4 },
+  otherCell: {
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  otherText: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  avatars: { marginTop: 4 },
   addText: {
     fontSize: 14,
     color: colors.textTertiary,

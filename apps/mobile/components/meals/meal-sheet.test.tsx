@@ -3,6 +3,7 @@
  * Several dishes per meal (#308), rendered: the meal sheet's dish rows and buttons, the confirmations before a
  * removal, rename, the per-dish diet warning, and the grid cell (three lines or one with a count, the diet badge and
  * the VoiceOver sentence). docs/specs/meal-planner-depth.md 10.1, 10.2 and 10.5.
+ * Meals for some members (#309): the sheet's "For" chips, and the cell's avatars, sentence and filtered-out state.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
@@ -13,6 +14,7 @@ const state = vi.hoisted(() => ({
   alerts: [] as { title: string; message?: string; buttons?: { text: string; style?: string; onPress?: () => void }[] }[],
   breakpoint: 'regular' as string,
   announced: [] as string[],
+  os: 'ios' as string,
 }))
 
 vi.mock('react-native', async () => {
@@ -20,6 +22,11 @@ vi.mock('react-native', async () => {
   return {
     ...reactNativeMock,
     AccessibilityInfo: { ...reactNativeMock.AccessibilityInfo, announceForAccessibility: (m: string) => void state.announced.push(m) },
+    Platform: {
+      get OS() {
+        return state.os
+      },
+    },
     Alert: {
       alert: (title: string, message?: string, buttons?: { text: string; style?: string; onPress?: () => void }[]) =>
         state.alerts.push({ title, message, buttons }),
@@ -30,6 +37,7 @@ vi.mock('@expo/vector-icons', () => ({ Ionicons: ({ name }: { name: string }) =>
 vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
   withAlpha: (c: string) => c,
+  readableOnLoose: (_c: string, fallback: string) => fallback,
   MIN_TAP_TARGET: 44,
 }))
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1000, breakpoint: state.breakpoint }) }))
@@ -43,6 +51,12 @@ const DISHES: DishView[] = [
   { id: 'd3', title: 'Satay sauce', recipeId: 'satay', problem: 'Possibly contains peanut' },
 ]
 
+const MEMBERS = [
+  { id: 'ann', name: 'Ann', color: 'memberRed' },
+  { id: 'bo', name: 'Bo', color: 'memberGreen' },
+  { id: 'cy', name: 'Cy', color: 'memberBlue' },
+]
+
 const all = (host: HTMLElement, role: string) => Array.from(host.querySelectorAll<HTMLElement>(`[role="${role}"]`))
 const byLabel = (host: HTMLElement, label: string) => {
   const el = host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
@@ -53,6 +67,7 @@ const disabled = (el: HTMLElement) => el.getAttribute('aria-disabled') === 'true
 
 function sheet(over: Partial<Parameters<typeof MealSheet>[0]> = {}) {
   const calls = {
+    members: [] as string[][],
     close: 0,
     add: 0,
     removeMeal: 0,
@@ -78,6 +93,9 @@ function sheet(over: Partial<Parameters<typeof MealSheet>[0]> = {}) {
       onReorder: (ids: string[]) => void calls.reorder.push(ids),
       onRemoveDish: (id: string, confirmedLast: boolean) => void calls.remove.push([id, confirmedLast]),
       onRemoveMeal: () => void calls.removeMeal++,
+      members: MEMBERS,
+      memberIds: [],
+      onSetMembers: (ids: string[]) => void calls.members.push(ids),
       ...over,
     })
   )
@@ -88,6 +106,7 @@ beforeEach(() => {
   state.alerts = []
   state.breakpoint = 'regular'
   state.announced = []
+  state.os = 'ios'
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -96,7 +115,7 @@ afterEach(() => {
 describe('the meal sheet', () => {
   it('is headed with the category name and the day, and lists every dish with its buttons in reading order', () => {
     const { host } = sheet()
-    expect(all(host, 'header').map((h) => h.textContent)).toEqual(['Supper · Tuesday 22 December'])
+    expect(all(host, 'header').map((h) => h.textContent)).toEqual(['Supper · Tuesday 22 December', 'For'])
     const row = host.querySelector<HTMLElement>('[data-testid="dish-d2"]')!
     expect(Array.from(row.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label'))).toEqual([
       'Rename Rice',
@@ -225,6 +244,98 @@ describe('the meal sheet', () => {
       expect(styles[name].minHeight).toBeGreaterThanOrEqual(44)
     }
     for (const name of ['headerButton', 'dishTitleButton', 'renameInput']) expect(styles[name].minHeight).toBeGreaterThanOrEqual(44)
+    expect(styles.chip.minWidth).toBeGreaterThanOrEqual(44)
+    expect(styles.chip.minHeight).toBeGreaterThanOrEqual(44)
+  })
+
+  it('does not announce an error a second time on Android, where the live region already reads it', () => {
+    state.os = 'android'
+    const { host } = sheet({ error: 'That dish is no longer in this meal.' })
+    expect(host.textContent).toContain('That dish is no longer in this meal.')
+    expect(state.announced).toEqual([])
+  })
+})
+
+describe('the meal sheet\'s "For" chips', () => {
+  const selected = (el: HTMLElement) => el.getAttribute('aria-selected') === 'true'
+
+  it('offer "Everyone" and one chip per active member, as labelled buttons with their selected state', () => {
+    const { host } = sheet()
+    const section = host.querySelector<HTMLElement>('[data-testid="meal-for"]')!
+    expect(Array.from(section.querySelectorAll('[role="header"]')).map((h) => h.textContent)).toEqual(['For'])
+    const chips = Array.from(section.querySelectorAll<HTMLElement>('[role="button"]'))
+    expect(chips.map((c) => c.getAttribute('aria-label'))).toEqual(['For everyone', 'For Ann', 'For Bo', 'For Cy'])
+    expect(chips.map(selected)).toEqual([true, false, false, false])
+    expect(chips[0].getAttribute('data-hint')).toBe('This meal is for the whole family')
+    expect(chips[2].getAttribute('data-hint')).toBe('Plans this meal for Bo')
+  })
+
+  it('sit after the dishes and "Add dish" and before "Remove meal" in reading order', () => {
+    const { host } = sheet()
+    const labels = Array.from(host.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label'))
+    const at = (l: string) => labels.indexOf(l)
+    expect(at('Remove Satay sauce')).toBeLessThan(at('Add dish'))
+    expect(at('Add dish')).toBeLessThan(at('For everyone'))
+    expect(at('For Cy')).toBeLessThan(at('Remove meal'))
+  })
+
+  it('select several members at once', () => {
+    const { host, calls } = sheet({ memberIds: ['bo'] })
+    expect(selected(byLabel(host, 'For everyone'))).toBe(false)
+    expect(selected(byLabel(host, 'For Bo'))).toBe(true)
+    expect(byLabel(host, 'For Bo').getAttribute('data-hint')).toBe('Takes Bo off this meal')
+    expect(byLabel(host, 'For Ann').getAttribute('data-hint')).toBe('Adds Ann to this meal')
+    byLabel(host, 'For Ann').click()
+    expect(calls.members).toEqual([['bo', 'ann']])
+  })
+
+  it('"Everyone", or taking the last member off, makes it the whole family\'s meal again', () => {
+    const { host, calls } = sheet({ memberIds: ['bo', 'cy'] })
+    byLabel(host, 'For everyone').click()
+    expect(calls.members).toEqual([[]])
+    document.body.innerHTML = ''
+    const one = sheet({ memberIds: ['bo'] })
+    byLabel(one.host, 'For Bo').click()
+    expect(one.calls.members).toEqual([[]])
+  })
+
+  it('"Everyone" on a meal for everyone saves nothing', () => {
+    const { host, calls } = sheet()
+    byLabel(host, 'For everyone').click()
+    expect(calls.members).toEqual([])
+  })
+
+  it('a meal whose members were all removed reads as for everyone', () => {
+    const { host } = sheet({ memberIds: ['gone'] })
+    expect(selected(byLabel(host, 'For everyone'))).toBe(true)
+    expect(host.querySelectorAll('[data-testid="meal-for"] [aria-selected="true"]')).toHaveLength(1)
+  })
+
+  it('wait while a change is saved', () => {
+    const { host, calls } = sheet({ busy: true })
+    for (const label of ['For everyone', 'For Ann']) expect(disabled(byLabel(host, label))).toBe(true)
+    byLabel(host, 'For Ann').click()
+    expect(calls.members).toEqual([])
+  })
+
+  it('keep a member the sheet cannot show (still in sync quarantine) when a member is added', () => {
+    const { host, calls } = sheet({ memberIds: ['bo', 'newkid'] })
+    byLabel(host, 'For Cy').click()
+    expect(calls.members).toEqual([['bo', 'cy', 'newkid']])
+  })
+
+  it('say under them that the calendar event follows, only when the meal has one', () => {
+    const note = "This meal has a calendar event. Changing who it is for changes the event's people too."
+    const { host } = sheet({ hasCalendarEvent: true })
+    expect(host.querySelector('[data-testid="meal-for"]')!.textContent).toContain(note)
+    document.body.innerHTML = ''
+    const none = sheet()
+    expect(none.host.textContent).not.toContain(note)
+  })
+
+  it('are not shown in a household without members', () => {
+    const { host } = sheet({ members: [] })
+    expect(host.querySelector('[data-testid="meal-for"]')).toBeNull()
   })
 })
 
@@ -236,11 +347,12 @@ describe('the grid cell', () => {
     { id: 'd', title: 'Satay sauce', problem: 'Possibly contains peanut' },
     { id: 'e', title: 'Salsa', problem: null },
   ]
-  function cell(dishes?: typeof FIVE) {
+  function cell(dishes?: typeof FIVE, over: Partial<Parameters<typeof MealCell>[0]> = {}) {
     const calls = { add: [] as string[], open: [] as string[] }
     const m = mount(
       createElement(MealCell, {
         dishes,
+        ...over,
         date: '2026-12-22',
         dayLabel: 'Tuesday 22 December',
         mealType: 'dinner',
@@ -272,6 +384,38 @@ describe('the grid cell', () => {
     )
     const clean = cell(FIVE.filter((d) => !d.problem))
     expect(texts(clean.button)).not.toContain('Check diet')
+  })
+
+  it('a meal for some members shows their avatars, up to three then "+N", and names them in its sentence', () => {
+    const two = cell(FIVE.slice(0, 2), { members: MEMBERS.slice(0, 2) })
+    const avatars = two.host.querySelector<HTMLElement>('[data-testid="meal-cell-avatars"]')!
+    expect(texts(avatars)).toEqual(['A', 'B'])
+    expect(two.button.getAttribute('aria-label')).toBe('Supper, Tuesday 22 December: Tacos and Rice. For Ann and Bo.')
+    document.body.innerHTML = ''
+    const four = cell(FIVE.slice(0, 1), { members: [...MEMBERS, { id: 'dee', name: 'Dee', color: 'memberPink' }] })
+    expect(texts(four.host.querySelector<HTMLElement>('[data-testid="meal-cell-avatars"]')!)).toEqual(['A', 'B', '+2'])
+    expect(four.button.getAttribute('aria-label')).toBe('Supper, Tuesday 22 December: Tacos. For Ann, Bo, Cy and Dee.')
+  })
+
+  it('a meal for the whole family shows no avatars and names nobody', () => {
+    const { host, button } = cell(FIVE.slice(0, 1), { members: [] })
+    expect(host.querySelector('[data-testid="meal-cell-avatars"]')).toBeNull()
+    expect(button.getAttribute('aria-label')).toBe('Supper, Tuesday 22 December: Tacos.')
+  })
+
+  it('the warnings still end the sentence after the members', () => {
+    const { button } = cell(FIVE.slice(3, 4), { members: MEMBERS.slice(1, 2) })
+    expect(button.getAttribute('aria-label')).toBe(
+      'Supper, Tuesday 22 December: Satay sauce. For Bo. Warning: Satay sauce: Possibly contains peanut.'
+    )
+  })
+
+  it('a slot the member filter leaves out shows no dishes and opens the meal, never the picker', () => {
+    const { button, calls } = cell(undefined, { filteredOut: true })
+    expect(button.getAttribute('aria-label')).toBe('Supper, Tuesday 22 December: planned for other members.')
+    expect(texts(button)).toEqual(['For others'])
+    button.click()
+    expect(calls).toEqual({ add: [], open: ['2026-12-22 dinner'] })
   })
 
   it('a filled cell opens the meal sheet; an empty one opens the picker', () => {

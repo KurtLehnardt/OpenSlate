@@ -17,14 +17,30 @@ interface Props {
   currentMemberId?: string | null
   onToggle: (memberId: string) => void
   onClear: () => void
+  /** What the bar filters, read before its chips. Defaults to the Calendar's wording. */
+  label?: string
+  /** Hint of the "All" chip. */
+  allHint?: string
+  /** Hint of a member chip, by its selected state. */
+  memberHint?: (selected: boolean) => string
 }
 
 /**
  * The Calendar's member filter: an "All" chip plus one chip per active member
  * in their colour. Chips are toggles (several can be on); with none on, "All"
- * is on and every event shows. Each chip is at least 44pt tall.
+ * is on and every event shows. Each chip is at least 44pt tall. The Meals tab
+ * reuses it with its own wording (label, allHint, memberHint).
  */
-export default function MemberFilterBar({ members, selected, currentMemberId, onToggle, onClear }: Props) {
+export default function MemberFilterBar({
+  members,
+  selected,
+  currentMemberId,
+  onToggle,
+  onClear,
+  label = 'Filter events by member',
+  allHint = 'Tap to show events for every member',
+  memberHint = memberChipHint,
+}: Props) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   if (members.length === 0) return null
@@ -36,14 +52,14 @@ export default function MemberFilterBar({ members, selected, currentMemberId, on
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.bar}
-        accessibilityLabel="Filter events by member"
+        accessibilityLabel={label}
       >
         <TouchableOpacity
           style={[styles.chip, allOn && { borderColor: accent, backgroundColor: accent }]}
           onPress={onClear}
           accessibilityRole="button"
           accessibilityLabel="All members"
-          accessibilityHint="Tap to show events for every member"
+          accessibilityHint={allHint}
           accessibilityState={{ selected: allOn }}
         >
           <Text style={[styles.chipName, allOn && { color: colors.textOnAccent, fontWeight: '700' }]}>All</Text>
@@ -57,7 +73,7 @@ export default function MemberFilterBar({ members, selected, currentMemberId, on
               onPress={() => onToggle(m.id)}
               accessibilityRole="button"
               accessibilityLabel={memberChipLabel(m.name, m.id === currentMemberId)}
-              accessibilityHint={memberChipHint(on)}
+              accessibilityHint={memberHint(on)}
               accessibilityState={{ selected: on }}
             >
               <View style={[styles.dot, { backgroundColor: m.color }]} />

@@ -51,7 +51,6 @@ import {
   assertValidMealRow,
   categoryFallback,
   emitMealWrite,
-  followEventMembers,
   insertMeal,
   preparedDishes,
   readMealAt,
@@ -317,14 +316,10 @@ export function createMealSeriesRepo(d: Driver): MealSeriesRepo {
         }
         // The day stays on the calendar only when it was there (spec 8):
         // "Add to calendar" on and the category shown.
+        // A new event takes the meal's members itself (upsertForMeal), and emits event_members.
         if (resolveMealPlanSettings(settings).addToCalendar && !isHidden(categoriesOf(settings), x.meal_type)) {
-          const had = await t.get('SELECT 1 FROM events WHERE meal_id = ?', [id])
           await createEventsRepo(t).upsertForMeal(id)
           result.events = true
-          if (!had) {
-            const members = meal ? meal.member_ids : x.member_ids
-            result.eventMembers = (await followEventMembers(t, id, members)) || result.eventMembers
-          }
         }
         return id
       })

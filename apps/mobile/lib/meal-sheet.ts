@@ -14,6 +14,7 @@
 import type { RecipeRecord } from './db/rows'
 import { dishDietProblems, dishesOf, linkedRecipe, type Dish } from './meal-dishes'
 import { joinNames } from './member-assign'
+import { mealForSentence } from './meal-members'
 
 type RecipeForDiet = Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>
 
@@ -76,12 +77,19 @@ export const dishWarningSentence = (dish: Pick<DishView, 'title' | 'problem'>): 
 
 /**
  * A filled cell as one sentence (10.5): "Dinner, Tuesday 23 December: Tacos,
- * rice and beans." then one warning per flagged dish.
+ * rice and beans." then "For Ann and Bo." when the meal is for some members
+ * (`memberNames`, the meal's active members; none means the whole family and
+ * says nothing), then one warning per flagged dish.
  */
-export function cellSentence(categoryName: string, dayLabel: string, dishes: readonly Pick<DishView, 'title' | 'problem'>[]): string {
+export function cellSentence(
+  categoryName: string,
+  dayLabel: string,
+  dishes: readonly Pick<DishView, 'title' | 'problem'>[],
+  memberNames: readonly string[] = []
+): string {
   const head = `${categoryName}, ${dayLabel}: ${joinNames(dishes.map((d) => d.title))}.`
   const warnings = dishes.filter((d) => d.problem).map(dishWarningSentence)
-  return [head, ...warnings].join(' ')
+  return [head, mealForSentence(memberNames), ...warnings].filter((s) => s !== '').join(' ')
 }
 
 /** An empty cell: "Add Dinner for Tuesday 23 December". */

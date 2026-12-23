@@ -12,6 +12,7 @@ import {
   FlatList,
   ActivityIndicator,
   Alert,
+  AccessibilityInfo,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -24,9 +25,11 @@ import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
 import { getColumns } from '../../../lib/layout';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
-import { useEditMealDishes, usePlanMeal, useRemoveMeal } from '../../../hooks/mutations/useMealMutations';
+import { useMealHasEventQuery } from '../../../hooks/queries/useMealHasEventQuery';
+import { useEditMealDishes, usePlanMeal, useRemoveMeal, useSetMealMembers } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { MealSheet } from '../../../components/meals/MealSheet';
+import MemberFilterBar from '../../../components/calendar/MemberFilterBar';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
 import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet';
@@ -36,7 +39,15 @@ import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
 import { dishViews, mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
-import { normaliseDishTitle } from '../../../lib/meal-dishes';
+import { mealMatchesFilter, normaliseDishTitle } from '../../../lib/meal-dishes';
+import { effectiveSelection, toggleActiveMember } from '../../../lib/calendar-filter';
+import {
+  MEAL_FILTER_ALL_HINT,
+  MEAL_FILTER_LABEL,
+  mealFilterChipHint,
+  mealFilterSummary,
+  mealMembersOf,
+} from '../../../lib/meal-members';
 import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
 import { categoriesOf, categoryColor, categoryName, categoryTint, shownCategories } from '../../../lib/meal-plan/categories';
 import type { MealType, Recipe } from '@skylite/shared';
@@ -57,7 +68,7 @@ const errorText = (err: unknown, fallback: string) => (err instanceof Error && e
 
 export default function MealsScreen() {
   const router = useRouter();
-  const { household, isLoading: householdLoading, timezone } = useHousehold();
+  const { household, members, currentMember, isLoading: householdLoading, timezone } = useHousehold();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint: bp } = useBreakpoint();
@@ -80,6 +91,7 @@ export default function MealsScreen() {
   const planMeal = usePlanMeal();
   const editDishes = useEditMealDishes();
   const removeMeal = useRemoveMeal();
+  const setMealMembers = useSetMealMembers();
   // Names, colours and hidden flags of the meal categories (Settings > Tasks & meals > Meal categories).
   const allCategories = useMemo(() => categoriesOf(household?.settings), [household?.settings]);
   const columns = useMemo(() => shownCategories(allCategories), [allCategories]);
@@ -108,6 +120,49 @@ export default function MealsScreen() {
     for (const [key, meal] of mealsBySlot) out.set(key, dishViews(meal, recipesById, household?.settings));
     return out;
   }, [mealsBySlot, recipesById, household?.settings]);
+
+  // Who each slot's meal is for: its active members, in its order (none: the whole family, no avatars).
+  const slotMembers = useMemo(() => {
+    const out = new Map<string, typeof members>();
+    for (const [key, meal] of mealsBySlot) {
+      const forWhom = mealMembersOf(meal.member_ids, members);
+      if (forWhom.length > 0) out.set(key, forWhom);
+    }
+    return out;
+  }, [mealsBySlot, members]);
+
+  // The member filter (10.1), with the Calendar's selection logic (lib/calendar-filter.ts): no chip on shows every
+  // meal; with chips on, a meal shows when it is for one of them or for the whole family. Kept for the session only.
+  const [storedFilter, setStoredFilter] = useState<string[]>([]);
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
+  const filterSelection = useMemo(() => effectiveSelection(storedFilter, activeMemberIds), [storedFilter, activeMemberIds]);
+  const hiddenSlots = useMemo(() => {
+    const out = new Set<string>();
+    if (filterSelection.length === 0) return out;
+    for (const [key, meal] of mealsBySlot) {
+      if (!mealMatchesFilter(meal.member_ids, filterSelection, activeMemberIds)) out.add(key);
+    }
+    return out;
+  }, [mealsBySlot, filterSelection, activeMemberIds]);
+  const announceFilter = useCallback(
+    (next: readonly string[]) => {
+      const names = members.filter((m) => next.includes(m.id)).map((m) => m.name);
+      AccessibilityInfo.announceForAccessibility(mealFilterSummary(names));
+    },
+    [members]
+  );
+  const handleToggleFilter = useCallback(
+    (memberId: string) => {
+      const next = toggleActiveMember(storedFilter, memberId, activeMemberIds);
+      setStoredFilter(next);
+      announceFilter(next);
+    },
+    [storedFilter, activeMemberIds, announceFilter]
+  );
+  const handleClearFilter = useCallback(() => {
+    setStoredFilter([]);
+    announceFilter([]);
+  }, [announceFilter]);
 
   // Stable: MealCell is memoised and the grid renders 28 of them.
   const handleAddMeal = useCallback((date: string, mealType: MealType) => {
@@ -138,6 +193,7 @@ export default function MealsScreen() {
 
   const panelMeal = panel ? getMeal(panel.date, panel.mealType) : undefined;
   const panelDishes = panel ? slotDishes.get(slotId(panel.date, panel.mealType)) ?? [] : [];
+  const { data: panelHasEvent } = useMealHasEventQuery(panel?.view === 'sheet' ? panelMeal?.id : null);
 
   // The meal sheet of a meal that is gone (its last dish removed, or removed on another device) closes.
   useEffect(() => {
@@ -221,6 +277,20 @@ export default function MealsScreen() {
     [editDishes]
   );
 
+  /** Who the meal is for, from the sheet's "For" chips; a refusal is shown in the sheet. */
+  const changeMembers = useCallback(
+    async (memberIds: string[]) => {
+      if (!panelMeal) return;
+      setSheetError(null);
+      try {
+        await setMealMembers.mutateAsync({ mealId: panelMeal.id, memberIds });
+      } catch (err) {
+        setSheetError(errorText(err, 'Could not save who the meal is for. Please try again.'));
+      }
+    },
+    [panelMeal, setMealMembers]
+  );
+
   const handleRemoveMeal = useCallback(async () => {
     if (!panelMeal) return;
     setSheetError(null);
@@ -299,6 +369,18 @@ export default function MealsScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Member filter: All plus each active member; several can be on (10.1, 10.6: scrolls sideways when narrow). */}
+      <MemberFilterBar
+        members={members}
+        selected={filterSelection}
+        currentMemberId={currentMember?.id}
+        onToggle={handleToggleFilter}
+        onClear={handleClearFilter}
+        label={MEAL_FILTER_LABEL}
+        allHint={MEAL_FILTER_ALL_HINT}
+        memberHint={mealFilterChipHint}
+      />
+
       {/* Meal grid */}
       <ScrollView
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
@@ -327,19 +409,25 @@ export default function MealsScreen() {
                 <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
                 <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
               </View>
-              {columns.map((c) => (
-                <MealCell
-                  key={`${date}-${c.key}`}
-                  dishes={slotDishes.get(slotId(date, c.key))}
-                  date={date}
-                  dayLabel={dayKeyLabel(date)}
-                  mealType={c.key}
-                  categoryName={c.name}
-                  stripeColor={categoryColor(colors, c)}
-                  onAddMeal={handleAddMeal}
-                  onOpenMeal={handleOpenMeal}
-                />
-              ))}
+              {columns.map((c) => {
+                const key = slotId(date, c.key);
+                const filteredOut = hiddenSlots.has(key);
+                return (
+                  <MealCell
+                    key={`${date}-${c.key}`}
+                    dishes={filteredOut ? undefined : slotDishes.get(key)}
+                    members={filteredOut ? undefined : slotMembers.get(key)}
+                    filteredOut={filteredOut}
+                    date={date}
+                    dayLabel={dayKeyLabel(date)}
+                    mealType={c.key}
+                    categoryName={c.name}
+                    stripeColor={categoryColor(colors, c)}
+                    onAddMeal={handleAddMeal}
+                    onOpenMeal={handleOpenMeal}
+                  />
+                );
+              })}
             </View>
           );
         })}
@@ -403,7 +491,7 @@ export default function MealsScreen() {
             categoryTint={panelCategory ? categoryTint(colors, panelCategory) : colors.surface}
             dayLabel={panelDay}
             dishes={panelDishes}
-            busy={editDishes.isPending || removeMeal.isPending}
+            busy={editDishes.isPending || removeMeal.isPending || setMealMembers.isPending}
             error={sheetError}
             onClose={closePanel}
             onOpenRecipe={handleOpenRecipe}
@@ -416,6 +504,10 @@ export default function MealsScreen() {
             onReorder={(orderedIds) => void changeDishes({ kind: 'reorder', mealId: panelMeal.id, orderedIds })}
             onRemoveDish={(dishId, confirmedLast) => void changeDishes({ kind: 'remove', mealId: panelMeal.id, dishId, confirmedLast })}
             onRemoveMeal={() => void handleRemoveMeal()}
+            members={members}
+            memberIds={panelMeal.member_ids}
+            onSetMembers={(ids) => void changeMembers(ids)}
+            hasCalendarEvent={panelHasEvent === true}
           />
           ) : (
             <View style={styles.pickerContainer} />

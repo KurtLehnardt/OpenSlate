@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { dishTitleProblem, MAX_DISHES, TOO_MANY_DISHES_MESSAGE } from '../../lib/meal-dishes';
@@ -12,6 +12,8 @@ import {
   removeMealPrompt,
   type DishView,
 } from '../../lib/meal-sheet';
+import { FOR_FOLLOWS_EVENT_NOTE, forChipHint, forChipLabel, mealMembersOf, nextMealMembers } from '../../lib/meal-members';
+import type { AssignableMember } from '../../lib/member-assign';
 
 export interface MealSheetProps {
   /** The household's name for the category (lib/meal-plan/categories.ts). */
@@ -40,13 +42,23 @@ export interface MealSheetProps {
   onRemoveDish: (dishId: string, confirmedLast: boolean) => void;
   /** Called after the confirmation. */
   onRemoveMeal: () => void;
+  /** The household's active members, for the "For" chips. None: the section is not shown. */
+  members?: readonly AssignableMember[];
+  /** The meal's member_ids as stored (empty, or no active member: the whole family). */
+  memberIds?: readonly string[];
+  /** Saves who the meal is for (meals.setMembers); [] is the whole family. Without it there are no "For" chips. */
+  onSetMembers?: (memberIds: string[]) => void;
+  /** The meal has a linked calendar event, whose members follow the chips: a note under them says so. */
+  hasCalendarEvent?: boolean;
 }
 
 /**
  * The meal sheet (docs/specs/meal-planner-depth.md 10.2): a planned meal's
  * dishes, each with Rename, Move up, Move down and Remove buttons (buttons,
  * not drag and drop, so VoiceOver can reorder), the diet warning of its
- * recipe, and the recipe it opens; then "Add dish" and "Remove meal". Drawn
+ * recipe, and the recipe it opens; then "Add dish", the "For" chips (P5:
+ * "Everyone" and one chip per active member, several at once) and "Remove
+ * meal". Drawn
  * inside the Meals tab's page sheet, which also holds the picker, so adding a
  * dish never stacks a second modal.
  */
@@ -65,20 +77,30 @@ export function MealSheet({
   onReorder,
   onRemoveDish,
   onRemoveMeal,
+  members = [],
+  memberIds = [],
+  onSetMembers,
+  hasCalendarEvent = false,
 }: MealSheetProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeMealSheetStyles(colors), [colors]);
   const [editing, setEditing] = useState<{ id: string; text: string; problem: string | null } | null>(null);
   const ids = dishes.map((d) => d.id);
 
-  // accessibilityLiveRegion only speaks on Android: VoiceOver is told each new message.
+  // accessibilityLiveRegion only speaks on Android, so VoiceOver is told each new message; Android is not told
+  // again, or TalkBack would read it twice.
   const renameProblem = editing?.problem ?? null;
   useEffect(() => {
-    if (error) AccessibilityInfo.announceForAccessibility(error);
+    if (error && Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(error);
   }, [error]);
   useEffect(() => {
-    if (renameProblem) AccessibilityInfo.announceForAccessibility(renameProblem);
+    if (renameProblem && Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(renameProblem);
   }, [renameProblem]);
+  const forWhom = mealMembersOf(memberIds, members).map((m) => m.id);
+  const tapFor = (memberId: string | null) => {
+    const next = nextMealMembers(memberIds, memberId, members);
+    if (next && onSetMembers) onSetMembers(next);
+  };
   const full = dishes.length >= MAX_DISHES;
 
   const saveRename = async () => {
@@ -275,6 +297,38 @@ export function MealSheet({
         </TouchableOpacity>
         {full ? <Text style={styles.hint}>{TOO_MANY_DISHES_MESSAGE}</Text> : null}
 
+        {onSetMembers && members.length > 0 ? (
+          <View style={styles.forSection} testID="meal-for">
+            <Text style={styles.sectionTitle} accessibilityRole="header">
+              For
+            </Text>
+            <View style={styles.chips}>
+              {[{ id: null, name: null, color: null }, ...members].map((m) => {
+                const on = m.id === null ? forWhom.length === 0 : forWhom.includes(m.id);
+                return (
+                  <TouchableOpacity
+                    key={m.id ?? 'everyone'}
+                    style={[styles.chip, on && styles.chipOn]}
+                    onPress={() => tapFor(m.id)}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel={forChipLabel(m.name)}
+                    accessibilityHint={forChipHint(m.name, on, forWhom.length > 0)}
+                    accessibilityState={{ selected: on, disabled: busy }}
+                  >
+                    {on ? <Ionicons name="checkmark" size={16} color={colors.textPrimary} /> : null}
+                    {m.color ? <View style={[styles.chipDot, { backgroundColor: m.color }]} /> : null}
+                    <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
+                      {m.name ?? 'Everyone'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {hasCalendarEvent ? <Text style={styles.hint}>{FOR_FOLLOWS_EVENT_NOTE}</Text> : null}
+          </View>
+        ) : null}
+
         <TouchableOpacity
           style={[styles.wideButton, styles.removeButton, busy && styles.wideButtonDisabled]}
           onPress={removeMeal}
@@ -378,5 +432,26 @@ export const makeMealSheetStyles = (colors: Palette) =>
     wideButtonDisabled: { opacity: 0.5 },
     wideButtonText: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
     hint: { fontSize: 13, color: colors.textSecondary, textAlign: 'center' },
+    forSection: { gap: 8 },
+    sectionTitle: { fontSize: 15, fontWeight: '600', color: colors.textSecondary },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      minHeight: MIN_TAP_TARGET,
+      minWidth: MIN_TAP_TARGET,
+      maxWidth: '100%',
+      paddingHorizontal: 14,
+      borderRadius: 22,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    chipOn: { borderColor: colors.primary, backgroundColor: colors.surfaceSecondary },
+    chipDot: { width: 12, height: 12, borderRadius: 6 },
+    chipText: { flexShrink: 1, fontSize: 15, color: colors.textPrimary },
+    chipTextOn: { fontWeight: '700' },
     error: { fontSize: 14, color: colors.dangerText, paddingHorizontal: 16, paddingTop: 8 },
   });

@@ -1,6 +1,8 @@
 /**
  * The member sets of events and tasks (schema v4: event_members,
- * task_members), shared by the events and tasks repositories.
+ * task_members), shared by the events and tasks repositories, and the meals
+ * and meal series repositories, whose linked events follow the meal's members
+ * (followEventMembers, at the end).
  *
  * The join table holds the member set. The legacy single-member column
  * (events.member_id, tasks.assigned_member_id) is kept in sync as the
@@ -242,4 +244,26 @@ export function memberSetFromInput(
   if (legacy === undefined) return undefined
   if (legacy === (currentPrimary ?? null) && currentPrimary !== undefined) return undefined
   return legacy === null ? [] : [legacy]
+}
+
+/**
+ * Set the members of meal `mealId`'s linked event (if it has one) to the
+ * meal's members, copying only ids that name an active (not removed) member
+ * of the household, as the meal planner reads them (5.4):
+ * a member id can arrive by sync while its member record waits in quarantine,
+ * and setMembers refuses unknown ids (docs/specs/meal-planner-depth.md 8).
+ * Resolves whether anything changed.
+ */
+export async function followEventMembers(d: Driver, mealId: string, memberIds: readonly string[]): Promise<boolean> {
+  const event = await d.get<{ id: string; household_id: string }>('SELECT id, household_id FROM events WHERE meal_id = ?', [mealId])
+  if (!event) return false
+  let known = new Set<string>()
+  if (memberIds.length > 0) {
+    const rows = await d.all<{ id: string }>(
+      `SELECT id FROM members WHERE household_id = ? AND deleted_at IS NULL AND id IN (${memberIds.map(() => '?').join(', ')})`,
+      [event.household_id, ...memberIds]
+    )
+    known = new Set(rows.map((r) => r.id))
+  }
+  return writeMembers(d, EVENT_ASSIGNEES, event.id, memberIds.filter((id) => known.has(id)))
 }

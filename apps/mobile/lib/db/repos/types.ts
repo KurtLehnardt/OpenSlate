@@ -270,7 +270,9 @@ export interface EventsRepo extends CrudRepo<EventWithMembers, EventCreate> {
    * they are the same on a DST-change day and in every device timezone. A
    * slot time that the household's DST jump skips is resolved forward
    * (02:30 becomes 03:30) and the end is counted from that (see
-   * lib/meal-event-time.ts).
+   * lib/meal-event-time.ts). A new event is for the meal's members, those
+   * that name an active member of the household (followEventMembers, spec 8);
+   * it then also emits 'event_members'.
    *
    * Existing event (replan): ONLY the title follows the meal. Times, reminder,
    * description, member and everything else the user edited stay, including a
@@ -545,7 +547,7 @@ export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   /**
    * Who the meal is for (empty: the whole family; at most 100 ids). The linked
    * event's members follow in the same transaction, copying only ids that
-   * name a member row of the household.
+   * name an active member of the household.
    */
   setMembers(mealId: string, memberIds: readonly string[]): Promise<MealRecord | null>
 }
