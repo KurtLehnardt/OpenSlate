@@ -46,6 +46,9 @@ import type { ApplyOptions, ApplySummary, AppliedSlot, SkipReason, SlotRef } fro
 import { groceriesTarget, isShoppingList } from '../list-types'
 import { effectiveSlots, categoriesFromOverrides } from './categories'
 import type { MealPlanSettings } from './settings'
+import type { MealRecord } from '../db/rows'
+import { dishesOf, linkedRecipeIds } from '../meal-dishes'
+import { joinNames } from '../member-assign'
 
 // --- Keys and labels -------------------------------------------------------------------------------
 
@@ -84,6 +87,16 @@ export interface ExistingMeal {
    * (lib/meal-dishes.ts linkedRecipeIds). Absent: only `recipeId`.
    */
   linkedRecipeIds?: readonly string[]
+}
+
+/**
+ * A meals row as the review reads it. The title names every dish ("Tacos,
+ * rice and beans"), so a row that keeps or replaces the meal says what a
+ * Replace drops: a replaced meal keeps only the planned recipe (design section 9).
+ */
+export function existingMealOf(meal: Pick<MealRecord, 'id' | 'title' | 'recipe_id' | 'first_dish_id' | 'extra_dishes'>): ExistingMeal {
+  const dishes = dishesOf(meal)
+  return { id: meal.id, recipeId: meal.recipe_id, title: joinNames(dishes.map((d) => d.title)), linkedRecipeIds: linkedRecipeIds(meal) }
 }
 
 /** Every linked dish's recipe of an existing meal, in dish order (meal planner depth, design section 9). */
@@ -406,6 +419,8 @@ export function sideDishes(state: ReviewState, data: ReviewData): { date: string
   const from = planStart(state.options, data.today)
   const out: { date: string; recipeId: string }[] = []
   for (const [key, meal] of data.existing) {
+    // An opened slot is being replaced, which clears its extra dishes: they no longer count.
+    if (state.opened[key]) continue
     const date = key.split('|')[0]
     if (date >= from) for (const recipeId of linkedOf(meal).slice(1)) out.push({ date, recipeId })
   }

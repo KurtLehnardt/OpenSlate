@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   meals: [] as unknown[],
   push: [] as string[],
   calls: [] as { hook: string; input: unknown }[],
+  pending: false,
+  fail: null as string | null,
 }))
 
 vi.mock('react-native', async () => {
@@ -61,9 +63,10 @@ vi.mock('../../hooks/queries/useMealsQuery', () => ({
 vi.mock('../../hooks/queries/useRecipesQuery', () => ({ useRecipesQuery: () => ({ data: RECIPES }) }))
 vi.mock('../../hooks/mutations/useMealMutations', () => {
   const mutation = (hook: string) => () => ({
-    isPending: false,
+    isPending: state.pending,
     mutateAsync: async (input: unknown) => {
       state.calls.push({ hook, input })
+      if (state.fail) throw new Error(state.fail)
       return null
     },
   })
@@ -80,6 +83,7 @@ vi.mock('../pantry/PantryToast', () => ({ PantryToast: () => null }))
 const RECIPES = vi.hoisted(() => [
   { id: 'tacos', household_id: 'h1', title: 'Tacos', ingredients: ['8 tortillas'], tags: [] },
   { id: 'satay', household_id: 'h1', title: 'Satay sauce', ingredients: ['2 tbsp peanut butter'], tags: [] },
+  { id: 'long', household_id: 'h1', title: 'Long '.repeat(50), ingredients: ['1 egg'], tags: [] },
 ])
 
 const { default: MealsScreen } = await import('../../app/(tabs)/meals/index')
@@ -117,6 +121,8 @@ beforeEach(() => {
   state.push = []
   state.calls = []
   state.meals = [meal()]
+  state.pending = false
+  state.fail = null
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -219,5 +225,94 @@ describe('the Meals tab with several dishes per meal', () => {
     const cell = host.querySelector<HTMLElement>(`[aria-label^="Dinner, ${DAY}: Tacos and Satay sauce."]`)!
     expect(cell.getAttribute('aria-label')).toMatch(/ Warning: Satay sauce: .*peanut.*\.$/i)
     expect(cell.textContent).toContain('Check diet')
+  })
+
+  it('a linked dish with a warning reads its link, then its warning, then its buttons', () => {
+    state.meals = [meal({ extra_dishes: [{ id: 'd2', title: 'Satay sauce', recipe_id: 'satay' }] })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => host.querySelector<HTMLElement>(`[aria-label^="Dinner, ${DAY}: Tacos and Satay sauce."]`)!.click())
+    const row = host.querySelector<HTMLElement>('[data-testid="dish-d2"]')!
+    const labels = Array.from(row.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label')!)
+    expect(labels[0]).toBe('Open the recipe for Satay sauce')
+    expect(labels[1]).toMatch(/^Warning: Satay sauce: .*peanut/i)
+    expect(labels.slice(2)).toEqual(['Rename Satay sauce', 'Move Satay sauce up', 'Move Satay sauce down', 'Remove Satay sauce'])
+  })
+
+  it('removing the last dish through the screen asks first, then sends the confirmation with the removal', async () => {
+    state.meals = [meal({ extra_dishes: [] })]
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos.`).click())
+    act(() => byLabel(host, 'Remove Tacos').click())
+    expect(state.calls).toEqual([])
+    expect(state.alerts.map((a) => a.title)).toEqual(['Remove this meal?'])
+    await act(async () => {
+      state.alerts[0].buttons!.find((b) => b.text === 'Remove meal')!.onPress!()
+      await flush()
+    })
+    expect(state.calls).toEqual([{ hook: 'dishes', input: { kind: 'remove', mealId: 'm1', dishId: 'm1', confirmedLast: true } }])
+  })
+
+  it('removing one of several dishes goes at once, unconfirmed, so a stale last dish is still refused', async () => {
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    await act(async () => {
+      byLabel(host, 'Remove Rice').click()
+      await flush()
+    })
+    expect(state.alerts).toEqual([])
+    expect(state.calls).toEqual([{ hook: 'dishes', input: { kind: 'remove', mealId: 'm1', dishId: 'd2', confirmedLast: false } }])
+  })
+
+  it('every sheet control waits while a change is saved (until the refetch lands)', () => {
+    state.pending = true
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    for (const label of ['Remove Rice', 'Move Rice up', 'Rename Tacos', 'Add dish', 'Remove meal']) {
+      expect(byLabel(host, label).getAttribute('aria-disabled')).toBe('true')
+    }
+  })
+
+  it('a refused change is shown in the sheet, which stays open', async () => {
+    state.fail = "That is now this meal's only dish. Remove it again to remove the meal."
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    await act(async () => {
+      byLabel(host, 'Remove Rice').click()
+      await flush()
+    })
+    expect(host.textContent).toContain("That is now this meal's only dish.")
+    expect(headers(host)).toContain(`Dinner · ${DAY}`)
+  })
+
+  it('the sheet closes when its meal is gone (its last dish removed, or removed on another device)', () => {
+    const m = mount(createElement(MealsScreen))
+    m.act(() => byLabel(m.host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    expect(headers(m.host)).toContain(`Dinner · ${DAY}`)
+    state.meals = []
+    m.rerender(createElement(MealsScreen))
+    expect(headers(m.host)).not.toContain(`Dinner · ${DAY}`)
+    expect(byLabel(m.host, `Add Dinner for ${DAY}`)).toBeTruthy()
+  })
+
+  it('the sheet closes rather than going blank when the week is not loaded (a failed query, a week rollover)', () => {
+    const m = mount(createElement(MealsScreen))
+    m.act(() => byLabel(m.host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    state.meals = undefined as never
+    m.rerender(createElement(MealsScreen))
+    expect(headers(m.host)).not.toContain(`Dinner · ${DAY}`)
+    expect(m.host.querySelector('[data-modal]')).toBeNull()
+  })
+
+  it('a recipe title longer than a dish name allows is cut to 200 characters in add mode', async () => {
+    const { host, act } = mount(createElement(MealsScreen))
+    act(() => byLabel(host, `Dinner, ${DAY}: Tacos and Rice.`).click())
+    act(() => byLabel(host, 'Add dish').click())
+    await act(async () => {
+      byLabel(host, `Recipe ${'Long '.repeat(50)}`).click()
+      await flush()
+    })
+    const input = state.calls[0].input as { title: string; recipeId: string }
+    expect(input.recipeId).toBe('long')
+    expect(input.title).toBe('Long '.repeat(40).trim())
   })
 })

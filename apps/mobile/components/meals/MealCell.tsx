@@ -61,7 +61,7 @@ function MealCellComponent({ dishes, date, dayLabel, mealType, onAddMeal, onOpen
       accessibilityHint="Opens the meal"
     >
       {lines.map((title, i) => (
-        <Text key={`${i}-${title}`} style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy ? 1 : 2}>
+        <Text key={`${i}-${title}`} style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
           {title}
         </Text>
       ))}

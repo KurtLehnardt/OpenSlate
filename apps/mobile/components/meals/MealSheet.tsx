@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { dishTitleProblem, MAX_DISHES, TOO_MANY_DISHES_MESSAGE } from '../../lib/meal-dishes';
@@ -36,8 +36,8 @@ export interface MealSheetProps {
   onRename: (dishId: string, title: string) => Promise<boolean>;
   /** The whole new order, for meals.reorderDishes. */
   onReorder: (orderedIds: string[]) => void;
-  /** Called after the confirmation when it is the last dish. */
-  onRemoveDish: (dishId: string) => void;
+  /** confirmedLast: it was the last dish and the family confirmed removing the meal. */
+  onRemoveDish: (dishId: string, confirmedLast: boolean) => void;
   /** Called after the confirmation. */
   onRemoveMeal: () => void;
 }
@@ -70,6 +70,15 @@ export function MealSheet({
   const styles = useMemo(() => makeMealSheetStyles(colors), [colors]);
   const [editing, setEditing] = useState<{ id: string; text: string; problem: string | null } | null>(null);
   const ids = dishes.map((d) => d.id);
+
+  // accessibilityLiveRegion only speaks on Android: VoiceOver is told each new message.
+  const renameProblem = editing?.problem ?? null;
+  useEffect(() => {
+    if (error) AccessibilityInfo.announceForAccessibility(error);
+  }, [error]);
+  useEffect(() => {
+    if (renameProblem) AccessibilityInfo.announceForAccessibility(renameProblem);
+  }, [renameProblem]);
   const full = dishes.length >= MAX_DISHES;
 
   const saveRename = async () => {
@@ -85,12 +94,12 @@ export function MealSheet({
   const removeDish = (dish: DishView) => {
     const prompt = removeDishPrompt(dishes.length, dish.title, categoryName, dayLabel);
     if (!prompt) {
-      onRemoveDish(dish.id);
+      onRemoveDish(dish.id, false);
       return;
     }
     Alert.alert(prompt.title, prompt.message, [
       { text: 'Cancel', style: 'cancel' },
-      { text: prompt.confirm, style: 'destructive', onPress: () => onRemoveDish(dish.id) },
+      { text: prompt.confirm, style: 'destructive', onPress: () => onRemoveDish(dish.id, true) },
     ]);
   };
 
@@ -128,7 +137,7 @@ export function MealSheet({
         </Text>
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.list}>
+      <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         {dishes.map((dish, i) => {
           const labels = dishActionLabels(dish.title);
           const isEditing = editing?.id === dish.id;

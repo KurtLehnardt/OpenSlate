@@ -10,7 +10,9 @@ import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 import type { Repos } from '../db/repos/types'
 import { dishesOf, linkedRecipeIds } from '../meal-dishes'
+import { LAST_DISH_MESSAGE, runDishChange } from '../meal-dish-change'
 import {
+  existingMealOf,
   fixedMeals,
   initialOptions,
   initialState,
@@ -94,6 +96,33 @@ describe('the meal sheet and the picker in add mode', () => {
     await repos.meals.addDish(byHand.id, { title: 'Slaw', recipe_id: 'slaw' })
     await repos.meals.renameDish(byHand.id, byHand.id, 'Beef stew')
     expect(await eventTitles()).toEqual(['Pasta, Rice'])
+  })
+})
+
+describe('removing a dish from the sheet (runDishChange)', () => {
+  it('refuses an unconfirmed removal of what is now the last dish, and removes it once confirmed', async () => {
+    const meal = await handPlanned('2026-12-07', 'Tacos')
+    const two = await repos.meals.addDish(meal.id, { title: 'Rice' })
+    const rice = dishesOf(two!)[1].id
+    // The sheet showed two dishes, so it did not ask: Rice goes.
+    expect(dishesOf((await runDishChange(repos.meals, { kind: 'remove', mealId: meal.id, dishId: rice, confirmedLast: false }))!)).toHaveLength(1)
+    // A second tap on the stale list: Tacos is now the last dish, and nobody confirmed removing the meal.
+    await expect(runDishChange(repos.meals, { kind: 'remove', mealId: meal.id, dishId: meal.id, confirmedLast: false })).rejects.toThrow(LAST_DISH_MESSAGE)
+    expect(await repos.meals.get(meal.id)).not.toBeNull()
+    expect(await runDishChange(repos.meals, { kind: 'remove', mealId: meal.id, dishId: meal.id, confirmedLast: true })).toBeNull()
+    expect(await repos.meals.get(meal.id)).toBeNull()
+  })
+
+  it('passes add, rename and reorder to the repository', async () => {
+    const meal = await handPlanned('2026-12-07', 'Tacos')
+    const added = await runDishChange(repos.meals, { kind: 'add', mealId: meal.id, title: 'Rice', recipeId: 'rice' })
+    const rice = dishesOf(added!)[1].id
+    await runDishChange(repos.meals, { kind: 'rename', mealId: meal.id, dishId: rice, title: 'Brown rice' })
+    const after = await runDishChange(repos.meals, { kind: 'reorder', mealId: meal.id, orderedIds: [rice, meal.id] })
+    expect(dishesOf(after!).map((d) => [d.id, d.title, d.recipe_id])).toEqual([
+      [rice, 'Brown rice', 'rice'],
+      [meal.id, 'Tacos', null],
+    ])
   })
 })
 
@@ -204,6 +233,21 @@ describe('the planner sees every linked dish', () => {
     const list = { id: 'groc', list_type: 'shopping' }
     expect(shoppingPreview(withPlan(false), d, list, []).additions).not.toContain('2 cups rice')
     expect(shoppingPreview(withPlan(true), d, list, []).additions).toEqual(expect.arrayContaining(['2 cups rice', '3 eggs']))
+  })
+
+  it('a slot opened for Replace no longer counts its extra dishes, since the replace clears them', () => {
+    const d = data(monday(['pasta', 'rice']))
+    expect(sideDishes(stateWithSeed(1), d)).toEqual([{ date: START, recipeId: 'rice' }])
+    const opened = reviewReducer(stateWithSeed(1), { type: 'toggleOpen', key: slotKey(START, 'dinner') })
+    expect(sideDishes(opened, d)).toEqual([])
+  })
+
+  it('the review names every dish of an existing meal, so a Replace shows what it drops', async () => {
+    const meal = await handPlanned('2026-12-07', 'Tacos', 'pasta')
+    await repos.meals.addDish(meal.id, { title: 'Rice', recipe_id: 'rice' })
+    const after = await repos.meals.addDish(meal.id, { title: 'Beans' })
+    expect(existingMealOf(after!)).toEqual({ id: meal.id, recipeId: 'pasta', title: 'Tacos, Rice and Beans', linkedRecipeIds: ['pasta', 'rice'] })
+    expect(existingMealOf(meal).title).toBe('Tacos')
   })
 
   it('linkedRecipeIds lists every linked dish of a meal in order', async () => {

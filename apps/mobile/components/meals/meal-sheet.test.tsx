@@ -12,12 +12,14 @@ import type { DishView } from '../../lib/meal-sheet'
 const state = vi.hoisted(() => ({
   alerts: [] as { title: string; message?: string; buttons?: { text: string; style?: string; onPress?: () => void }[] }[],
   breakpoint: 'regular' as string,
+  announced: [] as string[],
 }))
 
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
   return {
     ...reactNativeMock,
+    AccessibilityInfo: { ...reactNativeMock.AccessibilityInfo, announceForAccessibility: (m: string) => void state.announced.push(m) },
     Alert: {
       alert: (title: string, message?: string, buttons?: { text: string; style?: string; onPress?: () => void }[]) =>
         state.alerts.push({ title, message, buttons }),
@@ -56,7 +58,7 @@ function sheet(over: Partial<Parameters<typeof MealSheet>[0]> = {}) {
     removeMeal: 0,
     open: [] as string[],
     reorder: [] as string[][],
-    remove: [] as string[],
+    remove: [] as [string, boolean][],
     rename: [] as [string, string][],
   }
   const m = mount(
@@ -74,7 +76,7 @@ function sheet(over: Partial<Parameters<typeof MealSheet>[0]> = {}) {
         return true
       },
       onReorder: (ids: string[]) => void calls.reorder.push(ids),
-      onRemoveDish: (id: string) => void calls.remove.push(id),
+      onRemoveDish: (id: string, confirmedLast: boolean) => void calls.remove.push([id, confirmedLast]),
       onRemoveMeal: () => void calls.removeMeal++,
       ...over,
     })
@@ -85,6 +87,7 @@ function sheet(over: Partial<Parameters<typeof MealSheet>[0]> = {}) {
 beforeEach(() => {
   state.alerts = []
   state.breakpoint = 'regular'
+  state.announced = []
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -141,7 +144,8 @@ describe('the meal sheet', () => {
   it('removes a dish at once while others remain', () => {
     const { host, calls } = sheet()
     byLabel(host, 'Remove Rice').click()
-    expect(calls.remove).toEqual(['d2'])
+    // Not confirmed as a last dish: the mutation re-reads the meal and refuses if it is the last one by then.
+    expect(calls.remove).toEqual([['d2', false]])
     expect(state.alerts).toEqual([])
   })
 
@@ -155,7 +159,7 @@ describe('the meal sheet', () => {
     state.alerts[0].buttons!.find((b) => b.text === 'Cancel')!.onPress?.()
     expect(calls.remove).toEqual([])
     state.alerts[0].buttons!.find((b) => b.text === 'Remove meal')!.onPress!()
-    expect(calls.remove).toEqual(['d2'])
+    expect(calls.remove).toEqual([['d2', true]])
   })
 
   it('"Remove meal" asks first', () => {
@@ -185,6 +189,7 @@ describe('the meal sheet', () => {
     await act(async () => byLabel(host, 'Save the new name for Rice').click())
     expect(calls.rename).toEqual([])
     expect(host.textContent).toContain('A dish needs a name.')
+    expect(state.announced).toEqual(['A dish needs a name.'])
     type('Brown rice')
     await act(async () => byLabel(host, 'Save the new name for Rice').click())
     expect(calls.rename).toEqual([['d2', 'Brown rice']])
@@ -209,6 +214,8 @@ describe('the meal sheet', () => {
     const { host } = sheet({ busy: true, error: 'That dish is no longer in this meal.' })
     for (const label of ['Rename Rice', 'Move Rice up', 'Remove Rice', 'Add dish', 'Remove meal']) expect(disabled(byLabel(host, label))).toBe(true)
     expect(host.textContent).toContain('That dish is no longer in this meal.')
+    // VoiceOver hears it too (accessibilityLiveRegion only speaks on Android).
+    expect(state.announced).toEqual(['That dish is no longer in this meal.'])
   })
 
   it('every control is at least 44 by 44 points', () => {

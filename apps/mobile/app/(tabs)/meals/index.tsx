@@ -36,6 +36,7 @@ import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
 import { dishViews, mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
+import { normaliseDishTitle } from '../../../lib/meal-dishes';
 import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
 import { categoriesOf, categoryColor, categoryName, categoryTint, shownCategories } from '../../../lib/meal-plan/categories';
 import type { MealType, Recipe } from '@skylite/shared';
@@ -101,7 +102,7 @@ export default function MealsScreen() {
   const recipesById = useMemo(() => new Map((recipes ?? []).map((r) => [r.id, r])), [recipes]);
 
   // Each slot's dishes with their links and diet problems, computed over every linked dish and kept per slot (10.1).
-  // One array per slot, stable between renders, so the memoised cells only re-render when their slot changes.
+  // One array per slot, rebuilt when the week's meals, the recipes or the settings change (then every cell re-renders once).
   const slotDishes = useMemo(() => {
     const out = new Map<string, DishView[]>();
     for (const [key, meal] of mealsBySlot) out.set(key, dishViews(meal, recipesById, household?.settings));
@@ -140,8 +141,9 @@ export default function MealsScreen() {
 
   // The meal sheet of a meal that is gone (its last dish removed, or removed on another device) closes.
   useEffect(() => {
-    if (panel?.view === 'sheet' && meals !== undefined && !panelMeal) closePanel();
-  }, [panel?.view, meals, panelMeal, closePanel]);
+    // Also when the week's meals are not loaded (a failed query, or a new key at a week rollover): never a blank sheet.
+    if (panel?.view === 'sheet' && !panelMeal) closePanel();
+  }, [panel?.view, panelMeal, closePanel]);
 
   /** Plan the empty slot (plan mode), or append a dish to its meal (add mode), then leave the picker. */
   const savePicked = useCallback(
@@ -151,7 +153,10 @@ export default function MealsScreen() {
         panel.view === 'add'
           ? async () => {
               if (!panelMeal) throw new Error('This meal is no longer planned.');
-              await editDishes.mutateAsync({ kind: 'add', mealId: panelMeal.id, title: dish.title, recipeId: dish.recipeId ?? null });
+              // A recipe's title is stored as a dish name the way Plan my week stores it, cut to the dish limit (5.6);
+              // a typed name is checked, and a refusal is shown.
+              const title = dish.recipeId ? normaliseDishTitle(dish.title, categoryName(allCategories, panel.mealType)) : dish.title;
+              await editDishes.mutateAsync({ kind: 'add', mealId: panelMeal.id, title, recipeId: dish.recipeId ?? null });
             }
           : () => planMeal.mutateAsync({ date: panel.date, mealType: panel.mealType, title: dish.title, recipeId: dish.recipeId });
       let failure: unknown = null;
@@ -171,7 +176,7 @@ export default function MealsScreen() {
         setPickerError(panel.view === 'add' ? errorText(failure, 'Could not add the dish. Please try again.') : 'Could not save the meal. Please try again.');
       }
     },
-    [panel, panelMeal, editDishes, planMeal, closePicker]
+    [panel, panelMeal, editDishes, planMeal, closePicker, allCategories]
   );
 
   // One tap on a recipe plans the slot, or adds it as a dish in add mode, and leaves the picker.
@@ -409,7 +414,7 @@ export default function MealsScreen() {
             }}
             onRename={(dishId, title) => changeDishes({ kind: 'rename', mealId: panelMeal.id, dishId, title })}
             onReorder={(orderedIds) => void changeDishes({ kind: 'reorder', mealId: panelMeal.id, orderedIds })}
-            onRemoveDish={(dishId) => void changeDishes({ kind: 'remove', mealId: panelMeal.id, dishId })}
+            onRemoveDish={(dishId, confirmedLast) => void changeDishes({ kind: 'remove', mealId: panelMeal.id, dishId, confirmedLast })}
             onRemoveMeal={() => void handleRemoveMeal()}
           />
           ) : (

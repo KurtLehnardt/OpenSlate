@@ -7,7 +7,6 @@ import { useRecipesQuery } from './queries/useRecipesQuery';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
-import { linkedRecipeIds } from '../lib/meal-dishes';
 import { shoppingListsOnly } from '../lib/list-types';
 import { categoriesFromOverrides, categoryNames as categoryNamesOf_ } from '../lib/meal-plan/categories';
 import { effectiveStaples, resolveMealPlanSettings } from '../lib/meal-plan/settings';
@@ -18,6 +17,7 @@ import {
   buildRows,
   debounceDelay,
   emptyPreview,
+  existingMealOf,
   optionsFromSettings,
   resolveTargetListId,
   initialState,
@@ -93,7 +93,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     const map = new Map<SlotKey, ExistingMeal>();
     for (const m of mealsQuery.data ?? []) {
       // Every linked dish counts: the first goes to the planner as the slot's recipe, the others as eaten that day (design section 9).
-      map.set(slotKey(m.date, m.meal_type), { id: m.id, recipeId: m.recipe_id, title: m.title, linkedRecipeIds: linkedRecipeIds(m) });
+      map.set(slotKey(m.date, m.meal_type), existingMealOf(m));
     }
     return map;
   }, [mealsQuery.data]);

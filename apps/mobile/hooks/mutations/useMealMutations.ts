@@ -3,6 +3,7 @@ import { getDb, getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import type { Json, MealType } from '@skylite/shared';
+import { runDishChange, type MealDishChange } from '../../lib/meal-dish-change';
 
 export function usePlanMeal() {
   const queryClient = useQueryClient();
@@ -53,41 +54,26 @@ export function useRemoveMeal() {
   });
 }
 
-/** One change to a planned meal's dishes, from the meal sheet (docs/specs/meal-planner-depth.md 10.2). */
-export type MealDishChange =
-  | { kind: 'add'; mealId: string; title: string; recipeId?: string | null }
-  | { kind: 'rename'; mealId: string; dishId: string; title: string }
-  | { kind: 'reorder'; mealId: string; orderedIds: readonly string[] }
-  | { kind: 'remove'; mealId: string; dishId: string }
+export type { MealDishChange } from '../../lib/meal-dish-change';
 
 /**
  * The meal sheet's dish operations, through the meals repository (P2): each
  * runs in one transaction, keeps dish ids, refuses a limit with a message fit
  * to show, retitles an existing linked event when the dish titles change and
- * never creates one. Removing the last dish removes the meal. Resolves the
+ * never creates one. Removing the last dish removes the meal, and is refused
+ * unless the family confirmed it (lib/meal-dish-change.ts). Resolves the
  * meal, or null when it was removed.
+ *
+ * onSettled returns the refetch, so isPending lasts until the sheet shows the
+ * new dishes: a second tap never acts on the list from before the change.
  */
 export function useEditMealDishes() {
   const queryClient = useQueryClient();
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async (change: MealDishChange) => {
-      const repos = await getRepos();
-      switch (change.kind) {
-        case 'add':
-          return repos.meals.addDish(change.mealId, { title: change.title, recipe_id: change.recipeId ?? null });
-        case 'rename':
-          return repos.meals.renameDish(change.mealId, change.dishId, change.title);
-        case 'reorder':
-          return repos.meals.reorderDishes(change.mealId, change.orderedIds);
-        case 'remove':
-          return repos.meals.removeDish(change.mealId, change.dishId);
-      }
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
-    },
+    mutationFn: async (change: MealDishChange) => runDishChange((await getRepos()).meals, change),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['meals', household?.id] }),
   });
 }
 
