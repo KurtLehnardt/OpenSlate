@@ -151,6 +151,10 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
     },
     dismissNotice: async () => void calls.push('dismiss'),
     cloudKitCheck: async () => null,
+    joinPreview: async (householdId: string | null) => {
+      calls.push(`preview:${householdId}`)
+      return { pending: 3, sameHousehold: householdId === 'h1', albums: 2, photos: 41 }
+    },
     ...over,
   }
   return rt
@@ -211,16 +215,58 @@ describe('Settings, Household sharing', () => {
     state.answers = ['Back up first']
     await press(m.host, 'Use the household in iCloud')
     expect(state.pushed).toEqual(['/settings/data'])
-    expect(rt.calls).toEqual(['turnOn'])
+    // The same household (the zone's household id is this device's): the question is read fresh from the runtime.
+    expect(rt.calls).toEqual(['turnOn', 'preview:h1'])
     expect(state.alerts[0].title).toBe('Use the household in iCloud?')
     expect(state.alerts[0].message).toContain('3 changes on this device have not reached iCloud and will be lost')
+    expect(state.alerts[0].message).toContain('the photo albums and photos on this device stay')
     expect(state.alerts[0].buttons.map((b) => b.text)).toEqual(['Cancel', 'Back up first', 'Use the household in iCloud'])
 
     state.answers = ['Use the household in iCloud']
     await press(m.host, 'Use the household in iCloud')
-    expect(rt.calls).toEqual(['turnOn', 'join'])
+    expect(rt.calls).toEqual(['turnOn', 'preview:h1', 'preview:h1', 'join'])
     expect(text(m.host)).toContain('On. Last synced')
     expect(Array.from(m.host.querySelectorAll('[role="button"]')).map((b) => b.getAttribute('aria-label'))).toEqual(['Sync now', 'Turn off on this device'])
+    m.unmount()
+  })
+
+  it('iCloud holds another household: the question says this device\'s albums and photos are removed, with the counts, and offers a backup with photos', async () => {
+    const zone = { zoneName: 'household', ownerName: 'owner' }
+    const rt = fakeRuntime({
+      turnOn: async () => {
+        rt.calls.push('turnOn')
+        return { kind: 'choose', zone, householdId: 'h-other' }
+      },
+    })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    state.answers = ['Back up first, with photos']
+    await press(m.host, 'Use the household in iCloud')
+    expect(rt.calls).toEqual(['turnOn', 'preview:h-other'])
+    expect(state.alerts[0].title).toBe('Use a different household?')
+    expect(state.alerts[0].message).toContain("This device's own household is removed, with its 2 photo albums and 41 photos and videos.")
+    expect(state.alerts[0].buttons.map((b) => b.text)).toEqual(['Cancel', 'Back up first, with photos', 'Use the household in iCloud'])
+    expect(state.pushed).toEqual(['/settings/data'])
+    m.unmount()
+  })
+
+  it('a household_mismatch pause: Use the household in iCloud is always another household', async () => {
+    const rt = fakeRuntime()
+    rt.setView({
+      ...OFF_VIEW,
+      enabled: true,
+      zone: { scope: 'private', zoneName: 'household', ownerName: 'owner' },
+      status: { ...OFF_VIEW.status, paused: 'household_mismatch' },
+    })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    state.answers = ['Cancel']
+    await press(m.host, 'Use the household in iCloud')
+    expect(rt.calls).toEqual(['preview:null'])
+    expect(state.alerts[0].title).toBe('Use a different household?')
     m.unmount()
   })
 
@@ -273,7 +319,7 @@ describe('Settings, Household sharing', () => {
     state.runtime = rt
     const m = mount(createElement(HouseholdSharingScreen))
     await settle()
-    expect(text(m.host)).toContain('This device was restored from another one. Turn sync on again to use the household in iCloud.')
+    expect(text(m.host)).toContain('This device looks like a copy of another one')
     await press(m.host, 'Dismiss notice')
     expect(rt.calls).toEqual(['dismiss'])
     m.unmount()

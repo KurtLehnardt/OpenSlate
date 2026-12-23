@@ -148,7 +148,8 @@ export default function RecipeFormScreen() {
   // asks before it is replaced or removed, since that change reaches every device (lib/picture-elsewhere.ts).
   const sharingOn = useHouseholdSyncFlags().enabled;
   const shown = photoView(photo);
-  const photoElsewhere = shown.kind === 'stored' && isPictureElsewhere(sharingOn, shown.name, recipeImageUri(shown.name) !== null);
+  // sharingOn first: a build without household sharing makes no file check here.
+  const photoElsewhere = sharingOn && shown.kind === 'stored' && isPictureElsewhere(sharingOn, shown.name, recipeImageUri(shown.name) !== null);
   const askIfElsewhere = (action: 'change' | 'remove', go: () => void) => {
     if (!photoElsewhere) {
       go();

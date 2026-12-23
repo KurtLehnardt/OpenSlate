@@ -333,6 +333,46 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     expect(await a.kv('sync.status')).toBeNull()
   })
 
+  it('the other upload resumed while the question was open: Delete deletes nothing and Replace claims nothing (#330 N2)', async () => {
+    const ck = new FakeCloudKit()
+    const { a, ha } = await stalledUpload(ck)
+    const b = await owner(ck, 'phone', new Date(a.clock + STALE_UPLOAD_MS + 60_000).toISOString())
+    const hb = harness(ck, b)
+    await hb.rt.start()
+    const stalled = await hb.rt.turnOn()
+    if (stalled.kind !== 'stalled') throw new Error(JSON.stringify(stalled))
+    // The first device shows a fresh heartbeat again (its upload goes on).
+    const zone = ownerZone('owner')
+    const meta = ck.meta(zone)!
+    ck.put(zone, 'meta', 'Meta', { ...meta, heartbeatAt: b.iso() })
+    expect(await hb.rt.deleteFromICloud(stalled.zone)).toBe('changed')
+    expect(ck.zone(zone)?.deleted ?? false).toBe(false)
+    expect(await hb.rt.replace(stalled.zone)).toEqual({ kind: 'busy' })
+    expect(ck.meta(zone)?.uploader).toBe(a.deviceId)
+    // It finished meanwhile: Delete still deletes nothing.
+    ha.rt.stop()
+    a.clock = b.clock
+    const ha2 = harness(ck, a, { engine: { batchSize: 1 } })
+    await ha2.rt.start()
+    await ha2.rt.syncNow()
+    expect(ck.meta(zone)?.ready).toBe(1)
+    expect(await hb.rt.deleteFromICloud(stalled.zone)).toBe('changed')
+    expect(ck.zone(zone)?.deleted ?? false).toBe(false)
+  })
+
+  it('a backup, restore, erase or photo import holding its lock: Turn on, Replace and Delete start nothing', async () => {
+    const ck = new FakeCloudKit()
+    const d = await owner(ck)
+    const h = harness(ck, d)
+    await h.rt.start()
+    h.flags.blocked = true
+    const from = ck.calls.length
+    expect(await h.rt.turnOn()).toEqual({ kind: 'app_busy' })
+    expect(await h.rt.replace(ownerZone('owner'))).toEqual({ kind: 'app_busy' })
+    expect(await h.rt.deleteFromICloud(ownerZone('owner'))).toBe('app_busy')
+    expect(ck.calls.length).toBe(from)
+  })
+
   it('Delete the household from iCloud: the zone goes, sync stays off, and Turn on starts afresh', async () => {
     const ck = new FakeCloudKit()
     const { a } = await stalledUpload(ck)
@@ -341,7 +381,7 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     await hb.rt.start()
     const stalled = await hb.rt.turnOn()
     if (stalled.kind !== 'stalled') throw new Error(JSON.stringify(stalled))
-    await hb.rt.deleteFromICloud(stalled.zone)
+    expect(await hb.rt.deleteFromICloud(stalled.zone)).toBe('deleted')
     expect(ck.zone(ownerZone('owner'))?.deleted ?? true).toBe(true)
     expect((await hb.rt.view()).enabled).toBe(false)
     await turnOnAndUpload(hb)
@@ -386,6 +426,40 @@ describe('turning on again, and a second device on the same Apple ID (11.2, 7.5)
     expect(names).toContain('list_items:li-off')
     expect(names).not.toContain('tasks:t1')
     expect(ck.meta(ownerZone('owner'))?.ready).toBe(1)
+  })
+
+  it('what joining does here, read now: unsent changes, and whether the household in iCloud is this device\'s own (#330 B3)', async () => {
+    const ck = new FakeCloudKit()
+    const a = await owner(ck, 'ipad')
+    const ha = harness(ck, a)
+    await ha.rt.start()
+    await a.insert('albums', { id: 'al1', household_id: 'h1', title: 'Trip' })
+    expect(await ha.rt.joinPreview('h1')).toEqual({ pending: expect.any(Number), sameHousehold: true, albums: 1, photos: 0 })
+    expect((await ha.rt.joinPreview('h1')).pending).toBeGreaterThan(0)
+    expect((await ha.rt.joinPreview('h-other')).sameHousehold).toBe(false)
+    // Not known (a household_mismatch pause): always another household.
+    expect((await ha.rt.joinPreview(null)).sameHousehold).toBe(false)
+  })
+
+  it('while the first upload runs, the view does not count the change log (#330 N9)', async () => {
+    const ck = new FakeCloudKit()
+    const d = await owner(ck)
+    const h = harness(ck, d, { engine: { batchSize: 1 } })
+    await h.rt.start()
+    ck.onAfter(async (c) => {
+      if (c.method === 'modifyAtomic') ck.network = false
+    })
+    expect((await h.rt.turnOn()).kind).toBe('uploading')
+    await h.rt.syncNow()
+    ck.onAfter(null)
+    ck.network = true
+    const during = await h.rt.view()
+    expect(during.upload).not.toBeNull()
+    expect(during.pending).toBe(0)
+    expect((await d.changeLog()).length).toBeGreaterThan(0)
+    await h.rt.syncNow()
+    await d.insert('list_items', { id: 'li-after', list_id: 'l1', text: 'After' })
+    expect(await h.rt.view()).toMatchObject({ upload: null, pending: 1 })
   })
 
   it('a second device signed in to the owner\'s Apple ID offers to join, joins, and both converge', async () => {
@@ -574,6 +648,8 @@ describe('a device restored or migrated from another (#279 F12)', () => {
     expect(await hc.rt.syncNow()).toEqual({ kind: 'error', code: 'keychainUnavailable' })
     expect(ck.calls.length).toBe(from)
     expect(await c.kv('device_id')).toBe(a.deviceId)
+    // The screen says why nothing syncs (#330 N7).
+    expect((await hc.rt.view()).status.lastError).toBe('keychainUnavailable')
     // An action while the Keychain is still locked stops before anything, and never marks the copy as the original.
     expect(await hc.rt.useHouseholdInICloud(ownerZone('owner'))).toEqual({ kind: 'marker_failed' })
     expect(hc.marker.value).toBeNull()
@@ -609,13 +685,42 @@ describe('a device restored or migrated from another (#279 F12)', () => {
     expect(String(ck.record(ownerZone('owner'), 'list_items:li-copy')?.fields.stamp)).toContain(`|${newId}`)
   })
 
-  it('no sync state: the marker is (re)written and nothing else changes; an unreadable Keychain changes nothing', async () => {
+  it('no sync state, the marker missing or another id\'s: a new device_id and a marker for it, nothing else; the next start is "same"', async () => {
     const ck = new FakeCloudKit()
     const d = await owner(ck)
-    const marker = memoryMarker('someone-else')
-    expect(await checkDeviceCopy(d.db, marker)).toBe('fresh')
-    expect(marker.value).toBe(d.deviceId)
-    expect(await d.kv('device_id')).toBe(d.deviceId)
+    for (const start of [null, 'someone-else']) {
+      const before = await d.kv('device_id')
+      const marker = memoryMarker(start)
+      expect(await checkDeviceCopy(d.db, marker)).toBe('fresh')
+      const after = await d.kv('device_id')
+      expect(after).not.toBe(before)
+      expect(marker.value).toBe(after)
+      expect(await d.kv('sync.status')).toBeNull()
+      expect(await checkDeviceCopy(d.db, marker)).toBe('same')
+      expect(await d.kv('device_id')).toBe(after)
+    }
+    // A marker that cannot be written: the id moves anyway, and the check answers 'unknown' (nothing runs yet).
+    const locked = memoryMarker(null)
+    locked.failWrites = true
+    const before = await d.kv('device_id')
+    expect(await checkDeviceCopy(d.db, locked)).toBe('unknown')
+    expect(await d.kv('device_id')).not.toBe(before)
+  })
+
+  it('a copy made while sync was off (same device_id, no sync state): both devices end up with ids of their own', async () => {
+    const ck = new FakeCloudKit()
+    const a = await owner(ck, 'ipad')
+    const c = await cloneOf(ck, a, 'new-ipad')
+    expect(await c.kv('device_id')).toBe(await a.kv('device_id'))
+    // Each device's Keychain has no marker yet: the first start with household sync.
+    expect(await checkDeviceCopy(a.db, memoryMarker(null))).toBe('fresh')
+    expect(await checkDeviceCopy(c.db, memoryMarker(null))).toBe('fresh')
+    expect(await c.kv('device_id')).not.toBe(await a.kv('device_id'))
+  })
+
+  it('an unreadable Keychain changes nothing', async () => {
+    const ck = new FakeCloudKit()
+    const d = await owner(ck)
     const broken: DeviceMarker = {
       read: async () => {
         throw new Error('locked')
@@ -628,11 +733,15 @@ describe('a device restored or migrated from another (#279 F12)', () => {
     expect(await d.kv('device_id')).toBe(d.deviceId)
   })
 
-  it('a notice left after a turn-off is not sync state: no second new device_id at the next start', async () => {
+  it('a notice left after a turn-off is not sync state: the next start (a marker write that failed) is "fresh", not a second turn-off', async () => {
     const ck = new FakeCloudKit()
     const d = await owner(ck)
-    await d.db.run(`INSERT INTO kv (key, value) VALUES ('sync.status', '{"notice":"device_copied"}')`)
-    expect(await checkDeviceCopy(d.db, memoryMarker(null))).toBe('fresh')
-    expect(await d.kv('device_id')).toBe(d.deviceId)
+    const notice = '{"notice":"device_copied"}'
+    await d.db.run(`INSERT INTO kv (key, value) VALUES ('sync.status', ?)`, [notice])
+    const marker = memoryMarker(null)
+    expect(await checkDeviceCopy(d.db, marker)).toBe('fresh')
+    expect(marker.value).toBe(await d.kv('device_id'))
+    // The notice stays for the screen; nothing was turned off again.
+    expect(await d.kv('sync.status')).toBe(notice)
   })
 })

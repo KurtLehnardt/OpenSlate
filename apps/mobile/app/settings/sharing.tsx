@@ -17,6 +17,7 @@ const {
   DELETE_QUESTION,
   REPLACE_QUESTION,
   SHARING_EXPLANATION,
+  STALLED_CHANGED,
   STALLED_TEXT,
   countLines,
   errorText,
@@ -29,7 +30,7 @@ const {
 } = sharingCopy
 
 type Busy = null | 'on' | 'join' | 'replace' | 'delete' | 'off' | 'sync' | 'check'
-type Choice = { kind: 'choose' | 'stalled'; zone: ZoneRef } | null
+type Choice = { kind: 'choose'; zone: ZoneRef; householdId: string } | { kind: 'stalled'; zone: ZoneRef } | null
 
 const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true
 
@@ -61,7 +62,8 @@ const FAILED = { title: 'Something went wrong', message: 'Household sharing coul
  * #279): turn on (the first upload), the choices when iCloud already has a
  * household or another device's upload stopped, the status with what waits, Sync
  * now and Turn off. An admin area behind the PIN, like Backup & Restore; every
- * action asks for the PIN again (or an admin profile when no PIN is set).
+ * action that changes something checks admin access again (the PIN unless its
+ * unlock window is open, or an admin profile when no PIN is set).
  *
  * Listed in Settings only in a build made with OPENSLATE_ICLOUD_SYNC=1; anywhere
  * else this screen only says that the build has no household sync.
@@ -126,8 +128,12 @@ export default function HouseholdSharingScreen() {
     run('on', async () => {
       if (!(await mayAct('Turn on household sharing'))) return
       const r = await runtime.turnOn()
-      if (r.kind === 'choose' || r.kind === 'stalled') {
-        setChoice({ kind: r.kind, zone: r.zone })
+      if (r.kind === 'choose') {
+        setChoice({ kind: 'choose', zone: r.zone, householdId: r.householdId })
+        return
+      }
+      if (r.kind === 'stalled') {
+        setChoice({ kind: 'stalled', zone: r.zone })
         return
       }
       setChoice(null)
@@ -135,11 +141,13 @@ export default function HouseholdSharingScreen() {
       if (m) await alert(m)
     })
 
-  const useHouseholdInICloud = (zone: ZoneRef) =>
+  /** `householdId`: the household in iCloud, when known; null (a household_mismatch pause) means another household. */
+  const useHouseholdInICloud = (zone: ZoneRef, householdId: string | null) =>
     run('join', async () => {
-      const q = joinQuestion(view?.pending ?? 0)
+      // Read now, not from the last view: the count of changes it loses, and whether it removes this device's photos.
+      const q = joinQuestion(await runtime.joinPreview(householdId))
       const pick = await ask(q.title, q.message, [
-        { text: 'Back up first', value: 'backup' },
+        { text: q.backUp, value: 'backup' },
         { text: 'Use the household in iCloud', value: 'join', destructive: true },
       ])
       if (pick === 'backup') {
@@ -170,8 +178,10 @@ export default function HouseholdSharingScreen() {
     run('delete', async () => {
       if ((await ask(DELETE_QUESTION.title, DELETE_QUESTION.message, [{ text: 'Delete from iCloud', value: 'yes', destructive: true }])) !== 'yes') return
       if (!(await mayAct('Delete the household from iCloud'))) return
-      await runtime.deleteFromICloud(zone)
+      const r = await runtime.deleteFromICloud(zone)
       setChoice(null)
+      if (r === 'changed') await alert(STALLED_CHANGED)
+      else if (r === 'app_busy') await alert(turnOnMessage({ kind: 'app_busy' })!)
     })
 
   const turnOff = () =>
@@ -271,7 +281,7 @@ export default function HouseholdSharingScreen() {
           : null}
         {enabled ? (
           <>
-            {mismatch && view?.zone ? button('Use the household in iCloud', () => useHouseholdInICloud(view.zone!), 'primary', 'join') : null}
+            {mismatch && view?.zone ? button('Use the household in iCloud', () => useHouseholdInICloud(view.zone!, null), 'primary', 'join') : null}
             {button('Sync now', syncNow, mismatch ? 'outline' : 'primary', 'sync')}
             {button('Turn off on this device', turnOff, 'outline', 'off')}
           </>
@@ -283,7 +293,7 @@ export default function HouseholdSharingScreen() {
       {!enabled && choice?.kind === 'choose' ? (
         <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
           <Text style={[styles.body, { color: colors.textPrimary }]}>{CHOOSE_TEXT}</Text>
-          {button('Use the household in iCloud', () => useHouseholdInICloud(choice.zone), 'primary', 'join')}
+          {button('Use the household in iCloud', () => useHouseholdInICloud(choice.zone, choice.householdId), 'primary', 'join')}
           {button("Replace iCloud with this device's data", () => replace(choice.zone), 'outline', 'replace')}
           {button('Cancel', () => setChoice(null), 'outline', 'on')}
         </View>

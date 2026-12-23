@@ -40,7 +40,7 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
   it('has words for every notice and pause, and a pause wins over everything else', () => {
     const notices: OffNotice[] = ['zone_gone', 'upload_taken_over', 'device_copied']
     for (const n of notices) expect(noticeText(n).length).toBeGreaterThan(20)
-    expect(noticeText('device_copied')).toBe('This device was restored from another one. Turn sync on again to use the household in iCloud.')
+    expect(noticeText('device_copied')).toMatch(/copy of another one.*turn sync on again to use the household in iCloud/)
     const pauses: PauseReason[] = ['newer_shape', 'account_changed', 'quota', 'household_mismatch', 'needs_verification', 'permission', 'deletion_refused']
     for (const p of pauses) expect(pauseText(p).length).toBeGreaterThan(20)
     expect(pauseText('newer_shape')).toMatch(/^Update OpenSlate on this device/)
@@ -77,9 +77,25 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
   })
 
   it('asks before Use the household in iCloud, with the changes that will be lost (11.2)', () => {
-    expect(joinQuestion(0).message).not.toMatch(/will be lost/)
-    expect(joinQuestion(1).message).toContain('1 change on this device has not reached iCloud and will be lost. Back up first to keep a copy.')
-    expect(joinQuestion(5).message).toContain('The PIN stays.')
+    const same = { pending: 0, sameHousehold: true, albums: 2, photos: 40 }
+    expect(joinQuestion(same).message).not.toMatch(/will be lost/)
+    expect(joinQuestion(same).message).toContain('It is the same household, so the photo albums and photos on this device stay.')
+    expect(joinQuestion({ ...same, pending: 1 }).message).toContain('1 change on this device has not reached iCloud and will be lost. Back up first to keep a copy.')
+    expect(joinQuestion({ ...same, pending: 5 }).message).toContain('The PIN stays.')
+  })
+
+  it('another household: says plainly that this device\'s household, albums and photos are removed, with the counts, and offers a backup with photos (7.4 step 2)', () => {
+    const q = joinQuestion({ pending: 3, sameHousehold: false, albums: 2, photos: 41 })
+    expect(q.title).toBe('Use a different household?')
+    expect(q.message).toContain('The household in iCloud is not the one on this device.')
+    expect(q.message).toContain("This device's own household is removed, with its 2 photo albums and 41 photos and videos.")
+    expect(q.message).toContain('back up first with Include photos turned on')
+    expect(q.message).toContain('3 changes on this device have not reached iCloud and will be lost.')
+    expect(q.backUp).toBe('Back up first, with photos')
+    const none = joinQuestion({ pending: 0, sameHousehold: false, albums: 0, photos: 0 })
+    expect(none.message).not.toMatch(/photo/)
+    expect(none.backUp).toBe('Back up first')
+    expect(joinQuestion({ pending: 0, sameHousehold: false, albums: 1, photos: 1 }).message).toContain('1 photo album and 1 photo or video')
   })
 
   it('explains each turn-on and join outcome that needs words, and none that the screen shows by itself', () => {

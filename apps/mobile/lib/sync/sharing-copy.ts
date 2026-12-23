@@ -10,7 +10,7 @@
  */
 import { SYNC_TABLES } from './codec'
 import type { JoinResult, TurnOnResult } from './engine'
-import type { MarkerFailed, SyncView } from './runtime'
+import type { AppBusy, MarkerFailed, SyncView } from './runtime'
 import type { OffNotice, PauseReason, SyncStatus, UploadMarker } from './state'
 import { CONNECTION_CODES, RETRYABLE_CODES } from './types'
 
@@ -29,7 +29,8 @@ export const SHARED_DATA =
 export const SHARING_EXPLANATION = [
   `Household sharing keeps ${SHARED_DATA} the same on your devices.`,
   "It stores the household in your own iCloud account. For now it is shared only with devices signed in to the same Apple Account. Apple stores it. OpenSlate has no server and cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
-  'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too. Photo albums and photos stay on this device for now.',
+  'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too.',
+  "Photo albums and photos are not shared yet: each stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
 ]
 
 /** The connection wording, for no network and for an answer that never came alike. */
@@ -43,7 +44,7 @@ export function noticeText(notice: OffNotice): string {
     case 'upload_taken_over':
       return 'Another device replaced the household in iCloud. Sync is off on this device, and everything on it stays.'
     case 'device_copied':
-      return 'This device was restored from another one. Turn sync on again to use the household in iCloud.'
+      return 'This device looks like a copy of another one (restored, moved to new hardware or reinstalled). Sync is off on it; turn sync on again to use the household in iCloud.'
   }
 }
 
@@ -70,6 +71,7 @@ export function pauseText(reason: PauseReason, record?: string | null): string {
 /** The last error of a run that did not pause. Connection problems read alike; other passing errors as "tries again". */
 export function errorText(code: string): string {
   if (CONNECTION_CODES.has(code)) return WAITING_FOR_CONNECTION
+  if (code === 'keychainUnavailable') return "Sync waits: this device's Keychain cannot be read yet. Unlock the device, and sync goes on by itself."
   if (code === 'internalError' || code === 'internal' || code === 'brokenReference') {
     return 'Sync could not finish this time and tries again later. Changes stay on this device.'
   }
@@ -110,7 +112,16 @@ export function statusText(view: SyncView, formatTime: (iso: string) => string):
 }
 
 /** What a turn-on, a Replace or a marker failure means, when it is not a success the screen shows by itself. */
-export function turnOnMessage(r: TurnOnResult | MarkerFailed): Message | null {
+/** A backup, restore, erase, join or photo import is running (the app's locks). */
+const APP_BUSY: Message = { title: 'Please wait', message: 'A backup, restore, erase or photo import is running. Try again when it has finished.' }
+
+/** Another device's upload resumed or finished while the question was open: nothing was deleted. */
+export const STALLED_CHANGED: Message = {
+  title: 'The household in iCloud changed',
+  message: 'The other device went on with its upload meanwhile, so nothing was deleted. Turn on again to see the choices.',
+}
+
+export function turnOnMessage(r: TurnOnResult | MarkerFailed | AppBusy): Message | null {
   switch (r.kind) {
     case 'uploading':
     case 'already_on':
@@ -138,6 +149,8 @@ export function turnOnMessage(r: TurnOnResult | MarkerFailed): Message | null {
       return { title: 'Choose again', message: 'Another device changed the household in iCloud at the same moment. Choose again.' }
     case 'marker_failed':
       return { title: 'Try again', message: 'This device could not save its sync marker in the Keychain. Unlock the device and try again.' }
+    case 'app_busy':
+      return APP_BUSY
   }
 }
 
@@ -154,7 +167,7 @@ export function joinMessage(r: JoinResult | MarkerFailed): Message | null {
     case 'cancelled':
       return null
     case 'busy':
-      return { title: 'Please wait', message: 'A backup, restore or erase is running. Try again when it has finished.' }
+      return APP_BUSY
     case 'not_ready':
       return { title: 'Not ready yet', message: 'The household in iCloud is not ready: its first upload has not finished. Try again later.' }
     case 'update_required':
@@ -166,12 +179,38 @@ export function joinMessage(r: JoinResult | MarkerFailed): Message | null {
   }
 }
 
-/** The question before Use the household in iCloud (7.4 step 2, 11.2). */
-export function joinQuestion(pending: number): Message {
-  const lost = pending > 0 ? ` ${plural(pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost. Back up first to keep a copy.` : ''
+/** What joining the household in iCloud does to this device (runtime joinPreview). */
+export interface JoinImpact {
+  /** Local changes not in iCloud yet: lost by the join. */
+  pending: number
+  /** The household in iCloud is this device's own household (same id): albums and photos stay. */
+  sameHousehold: boolean
+  /** This device's photo albums, and its photos and videos. */
+  albums: number
+  photos: number
+}
+
+/** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
+export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
+  const lost =
+    impact.pending > 0
+      ? ` ${plural(impact.pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost.`
+      : ''
+  if (impact.sameHousehold) {
+    return {
+      title: 'Use the household in iCloud?',
+      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the photo albums and photos on this device stay. The PIN stays.${lost}${lost ? ' Back up first to keep a copy.' : ''}`,
+      backUp: 'Back up first',
+    }
+  }
+  const media = impact.albums + impact.photos > 0
+  const removed = media
+    ? ` This device's own household is removed, with its ${plural(impact.albums, 'photo album', 'photo albums')} and ${plural(impact.photos, 'photo or video', 'photos and videos')}. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    : " This device's own household is removed."
   return {
-    title: 'Use the household in iCloud?',
-    message: `The household in iCloud replaces ${SHARED_DATA} on this device. Photo albums and photos stay if it is the same household. The PIN stays.${lost}`,
+    title: 'Use a different household?',
+    message: `The household in iCloud is not the one on this device. It replaces ${SHARED_DATA} on this device.${removed} The PIN stays.${lost}${!media && lost ? ' Back up first to keep a copy.' : ''}`,
+    backUp: media ? 'Back up first, with photos' : 'Back up first',
   }
 }
 

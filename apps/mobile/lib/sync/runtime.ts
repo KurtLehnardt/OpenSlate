@@ -14,12 +14,13 @@
  * What it adds to the engine:
  *   - At start, before any engine exists: the copied-device check (#279 F12). A
  *     database copied from another device by an iOS restore or migration keeps
- *     that device's device_id and sync state. Keychain items saved "this device
- *     only" do not travel in a restore or migration, so a database with sync
- *     state whose device marker (its device_id, in this device's Keychain) is
- *     missing or different is a copy: it gets a new device_id and sync is turned
- *     off with a notice, in one transaction. Local data stays, and turning sync
- *     on again goes through the 11.2 choice.
+ *     that device's device_id (and its sync state, if sync was on). Keychain items
+ *     saved "this device only" do not travel in a restore or migration, so when
+ *     the device marker (the device_id, in this device's Keychain) is missing or
+ *     different, the database gets a new device_id and then the marker; with sync
+ *     state it is a copy, and sync is turned off with a notice in the same
+ *     transaction. Local data stays, and turning sync on again goes through the
+ *     11.2 choice.
  *   - The startup tombstone compaction (8.4), which the engine also runs after a
  *     successful cycle at most once a day.
  *   - The scheduler (./scheduler.ts) bound to the app state (start, foreground,
@@ -36,7 +37,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { isSyncTable } from './codec'
-import { SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
+import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
   compactTombstones,
@@ -54,6 +55,7 @@ import {
   type UploadMarker,
 } from './state'
 import type { CloudKitCheckReport, Scope, SyncTransport, ZoneRef } from './types'
+import type { JoinImpact } from './sharing-copy'
 
 /**
  * This device's marker in the Keychain: the device_id the database had when it
@@ -104,17 +106,23 @@ export interface SyncView {
   /** The first upload or a Replace that is under way (its resume marker). */
   upload: UploadMarker | null
   zone: StoredZone | null
-  /** Local changes not in iCloud yet (11.1). */
+  /**
+   * Local changes not in iCloud yet (11.1). Not counted while an upload runs (0): the
+   * upload sends every row, and counting scans the whole change log every second.
+   */
   pending: number
 }
 
 /** The marker could not be written to the Keychain (the device is locked): nothing was turned on. */
 export type MarkerFailed = { kind: 'marker_failed' }
 
+/** A backup, restore, erase, join or photo import holds its lock: nothing was started. */
+export type AppBusy = { kind: 'app_busy' }
+
 export type CopyCheck =
   /** The marker names this database's device_id. */
   | 'same'
-  /** No sync state: the marker was (re)written for this database. */
+  /** No sync state, and the marker was missing or named another id: a new device_id, then the marker for it. */
   | 'fresh'
   /** A copy: new device_id, sync off with the device_copied notice. */
   | 'copied'
@@ -123,7 +131,16 @@ export type CopyCheck =
 
 /**
  * The copied-device check (#279 F12). Never throws for a Keychain problem: then it
- * changes nothing and answers 'unknown' (the next start checks again).
+ * answers 'unknown' and nothing syncs until it can answer (the next run or action
+ * checks again).
+ *
+ * A marker that is missing or names another id means this database may be a copy,
+ * whether or not it has sync state: a copy made while sync was off (a restore or a
+ * Quick Start to a new device while the old one is kept) has the same device_id and
+ * no sync state, and both devices would otherwise claim that id. So the database gets
+ * a new device_id either way, and the marker is written for it. Without sync state
+ * nothing else changes (a stamp lives only in sync_records, which is sync state);
+ * with it, sync is turned off with the device_copied notice in the same transaction.
  */
 export async function checkDeviceCopy(d: Driver, marker: DeviceMarker, onError?: (err: unknown) => void): Promise<CopyCheck> {
   const deviceId = await kvRead(d, KV_KEYS.deviceId)
@@ -136,27 +153,21 @@ export async function checkDeviceCopy(d: Driver, marker: DeviceMarker, onError?:
     return 'unknown'
   }
   if (stored === deviceId) return 'same'
-  if (!(await hasSyncState(d))) {
-    try {
-      await marker.write(deviceId)
-    } catch (err) {
-      onError?.(err)
-      return 'unknown'
-    }
-    return 'fresh'
-  }
   const next = generateId()
-  await d.tx(async (t) => {
+  const copied = await d.tx(async (t) => {
+    const withState = await hasSyncState(t)
     await t.run('UPDATE kv SET value = ? WHERE key = ?', [next, KV_KEYS.deviceId])
-    await turnOffSync(t, { notice: 'device_copied' })
+    if (withState) await turnOffSync(t, { notice: 'device_copied' })
+    return withState
   })
   try {
     await marker.write(next)
   } catch (err) {
-    // The next start finds no sync state (only the notice) and writes it then.
+    // No sync state is left: the next check gives the database another new id and tries again.
     onError?.(err)
+    return copied ? 'copied' : 'unknown'
   }
-  return 'copied'
+  return copied ? 'copied' : 'fresh'
 }
 
 export interface SyncRuntime {
@@ -168,13 +179,22 @@ export interface SyncRuntime {
   /** Called after every run and action; returns the unsubscribe function. */
   subscribe(fn: () => void): () => void
   /** Turn on (7.2): the first upload, or what the person has to choose. */
-  turnOn(): Promise<TurnOnResult | MarkerFailed>
+  turnOn(): Promise<TurnOnResult | MarkerFailed | AppBusy>
   /** Use the household in iCloud (11.2, 7.5): join through the engine (12.4). */
   useHouseholdInICloud(zone: ZoneRef): Promise<JoinResult | MarkerFailed>
-  /** Replace iCloud with this device's data (11.2); the caller asked for confirmation and the PIN. */
-  replace(zone: ZoneRef): Promise<TurnOnResult | MarkerFailed>
-  /** Delete the household from iCloud (7.2 step 4, 11.1); the caller asked for confirmation and the PIN. */
-  deleteFromICloud(zone: ZoneRef): Promise<void>
+  /**
+   * Replace iCloud with this device's data (11.2); the caller asked for confirmation
+   * and the PIN. Meta is read again first: an upload that another device resumed
+   * meanwhile (fresh heartbeat) answers busy and nothing is claimed.
+   */
+  replace(zone: ZoneRef): Promise<TurnOnResult | MarkerFailed | AppBusy>
+  /**
+   * Delete the household from iCloud after another device's upload stopped (7.2 step
+   * 4); the caller asked for confirmation and the PIN. Meta is read again first, and
+   * the zone is deleted only if that upload is still stopped: 'changed' otherwise (it
+   * resumed or finished meanwhile), and nothing is deleted.
+   */
+  deleteFromICloud(zone: ZoneRef): Promise<'deleted' | 'changed' | 'app_busy'>
   /** Turn off sync on this device (11.1): local data stays. */
   turnOff(): Promise<void>
   /** Sync now: a run at once, or the one under way. Null when nothing ran (sync off, or a lock held). */
@@ -183,6 +203,13 @@ export interface SyncRuntime {
   dismissNotice(): Promise<void>
   /** The development-only CloudKit check; null when this build has none. */
   cloudKitCheck(): Promise<CloudKitCheckReport | null>
+  /**
+   * What Use the household in iCloud would do here, read now: the unsent changes it
+   * loses, and whether the household in iCloud (`householdId`; null when not known, as
+   * after a household_mismatch pause, which is always another household) is this
+   * device's own, so its albums and photos stay, or another, which removes them.
+   */
+  joinPreview(householdId: string | null): Promise<JoinImpact>
 }
 
 export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
@@ -268,7 +295,11 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       notify()
       try {
         const check = await settleCopyCheck()
-        if (!check.ok) return { kind: 'error', code: 'keychainUnavailable' }
+        if (!check.ok) {
+          // Shown on the screen: nothing syncs until the Keychain can be read (the device unlocked).
+          await writeStatus(db, { lastError: 'keychainUnavailable' }).catch((err: unknown) => deps.onError?.(err))
+          return { kind: 'error', code: 'keychainUnavailable' }
+        }
         if (check.copied) return { kind: 'turned_off', notice: 'device_copied' }
         return await (await current()).run()
       } finally {
@@ -281,8 +312,20 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     isBlocked: deps.isBlocked,
     setTimer: deps.setTimer,
     clearTimer: deps.clearTimer,
+    now: () => now().getTime(),
     onError: deps.onError,
   })
+
+  /** Where the upload in the zone stands, read now (7.2 step 4). */
+  const uploadState = async (zone: ZoneRef): Promise<'none' | 'ready' | 'mine' | 'busy' | 'stalled'> => {
+    const rec = await deps.transport('private').fetchMeta(zone)
+    if (!rec) return 'none'
+    const meta = readMeta(rec)
+    if (meta.ready === 1) return 'ready'
+    if (meta.uploader === (await kvRead(db, KV_KEYS.deviceId))) return 'mine'
+    const beat = Date.parse(meta.heartbeatAt)
+    return !Number.isNaN(beat) && now().getTime() - beat < STALE_UPLOAD_MS ? 'busy' : 'stalled'
+  }
 
   /**
    * Make sure the Keychain names this database before sync state is written (a
@@ -341,13 +384,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     },
 
     async view() {
-      const [enabled, status, upload, zone, pending] = await Promise.all([
-        kvRead(db, KV_KEYS.syncEnabled),
-        readStatus(db),
-        readUploadMarker(db),
-        readZone(db),
-        pendingChangeCount(db),
-      ])
+      const [enabled, status, upload, zone] = await Promise.all([kvRead(db, KV_KEYS.syncEnabled), readStatus(db), readUploadMarker(db), readZone(db)])
+      const pending = upload ? 0 : await pendingChangeCount(db)
       return { enabled: enabled === '1', running, status, upload, zone, pending }
     },
 
@@ -360,6 +398,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
     async turnOn() {
       await ready()
+      if (deps.isBlocked()) return { kind: 'app_busy' }
       if (!(await ensureMarker())) return { kind: 'marker_failed' }
       try {
         const r = await engine('private').turnOn()
@@ -384,8 +423,10 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
     async replace(zone) {
       await ready()
+      if (deps.isBlocked()) return { kind: 'app_busy' }
       if (!(await ensureMarker())) return { kind: 'marker_failed' }
       try {
+        if ((await uploadState(zone)) === 'busy') return { kind: 'busy' }
         const r = await engine('private').replace(zone)
         if (r.kind === 'uploading') kick()
         return r
@@ -396,8 +437,11 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
     async deleteFromICloud(zone) {
       await ready()
+      if (deps.isBlocked()) return 'app_busy'
       try {
+        if ((await uploadState(zone)) !== 'stalled') return 'changed'
         await engine('private').deleteHouseholdFromCloud(zone)
+        return 'deleted'
       } finally {
         notify()
       }
@@ -408,7 +452,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       notify()
     },
 
-    syncNow() {
+    async syncNow() {
+      // Not before the start's copied-device check has run: a second check alongside it would move device_id twice.
+      await ready()
       return scheduler.runNow()
     },
 
@@ -424,6 +470,17 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
     async cloudKitCheck() {
       return deps.cloudKitCheck ? deps.cloudKitCheck() : null
+    },
+
+    async joinPreview(householdId) {
+      const local = (await db.get<{ id: string }>('SELECT id FROM households'))?.id ?? null
+      const count = async (table: 'albums' | 'media') => (await db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))?.n ?? 0
+      return {
+        pending: await pendingChangeCount(db),
+        sameHousehold: householdId !== null && local === householdId,
+        albums: await count('albums'),
+        photos: await count('media'),
+      }
     },
   }
 }

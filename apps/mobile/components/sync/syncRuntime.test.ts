@@ -146,8 +146,10 @@ describe('a build with household sync, sync off', () => {
     const rt = await runtimeModule.startHouseholdSync()
     expect(rt).not.toBeNull()
     expect(householdSyncFlags.get()).toEqual({ available: true, enabled: false })
-    // The device marker names this database, saved this device only.
-    expect(secureStore.setItemAsync).toHaveBeenCalledWith(runtimeModule.SYNC_DEVICE_MARKER_KEY, deviceId, {
+    // No marker yet: the database gets a device_id of its own, and the marker names it, saved this device only.
+    const newId = (await db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'device_id'`))!.value
+    expect(newId).not.toBe(deviceId)
+    expect(secureStore.setItemAsync).toHaveBeenCalledWith(runtimeModule.SYNC_DEVICE_MARKER_KEY, newId, {
       keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
     })
 

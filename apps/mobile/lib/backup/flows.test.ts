@@ -105,7 +105,7 @@ describe('restoreFlow', () => {
     await seed()
     await db.run(`INSERT INTO kv (key, value) VALUES ('sync.enabled', '1')`)
     const ui = makeUi({ confirm: [true] })
-    const deps = restoreDeps(ui, await backupText())
+    const deps = { ...restoreDeps(ui, await backupText()), isSyncAvailable: () => true }
     expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
     expect(calls).toEqual(['alert:Household sharing is on'])
     expect(ui.alert.mock.calls[0][1]).toBe(
@@ -117,6 +117,57 @@ describe('restoreFlow', () => {
     calls = []
     expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).not.toBeNull()
     expect(await householdName()).toBe('From backup')
+  })
+
+  it('a build without household sync reads nothing new before the PIN; importBackup still refuses while sync.enabled is set', async () => {
+    await seed()
+    await db.run(`INSERT INTO kv (key, value) VALUES ('sync.enabled', '1')`)
+    const ui = makeUi({ confirm: [true] })
+    const base = restoreDeps(ui, await backupText())
+    const queries: string[] = []
+    const spyDb = new Proxy(db, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop)
+        if (typeof v !== 'function') return v
+        return (...args: unknown[]) => {
+          // The SQL and its bound values (kvGet binds the key).
+          queries.push(JSON.stringify(args.slice(0, 2)))
+          return v.apply(target, args)
+        }
+      },
+    })
+    let firstDb = -1
+    const deps = {
+      ...base,
+      getDb: vi.fn(async () => {
+        if (firstDb < 0) firstDb = calls.length
+        return spyDb
+      }),
+    }
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    // The database is first asked for after the PIN and the picker, as before household sync.
+    expect(calls.slice(0, 2)).toEqual(['pin:Restore from backup', 'pick'])
+    expect(firstDb).toBeGreaterThanOrEqual(2)
+    // No statement outside importBackup's own transaction names sync.enabled.
+    expect(queries.length).toBeGreaterThan(0)
+    expect(queries.some((q) => q.includes('sync.enabled'))).toBe(false)
+    // The refusal inside importBackup's transaction still holds.
+    expect(ui.alert.mock.calls.at(-1)?.[0]).toBe('Cannot restore')
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('a build with household sync: a database that cannot be opened gives the normal "Cannot restore" alert', async () => {
+    const ui = makeUi({ confirm: [true] })
+    const deps = {
+      ...restoreDeps(ui, await backupText()),
+      isSyncAvailable: () => true,
+      getDb: async () => {
+        throw new Error('database is locked')
+      },
+    }
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls).toEqual(['alert:Cannot restore'])
+    expect(ui.alert.mock.calls[0][1]).toBe('database is locked')
   })
 
   it('asks for the PIN before the picker, deletes the cached copy, confirms with counts, then replaces the data', async () => {
