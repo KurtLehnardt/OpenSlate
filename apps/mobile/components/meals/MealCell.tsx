@@ -1,64 +1,78 @@
 import React, { useMemo } from 'react';
 import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
 import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
-import type { MealWithRecipe } from '../../hooks/queries/useMealsQuery';
+import { cellLines, cellSentence, emptyCellLabel, type DishView } from '../../lib/meal-sheet';
 import type { MealType } from '@skylite/shared';
 
 interface MealCellProps {
-  meal?: MealWithRecipe;
+  /** The slot's dishes in order (lib/meal-sheet.ts dishViews), each with its diet problem. Empty or absent: an empty cell. */
+  dishes?: readonly Pick<DishView, 'id' | 'title' | 'problem'>[];
   date: string;
+  /** "Tuesday 23 December" (lib/dates.ts dayKeyLabel), for the label. */
+  dayLabel: string;
   mealType: MealType;
+  /** An empty cell: opens the picker. */
   onAddMeal: (date: string, mealType: MealType) => void;
-  /** Why this meal breaks the household's dietary restrictions (lib/meal-plan/diet-check.ts), if it does. Shows a badge. */
-  dietProblem?: string;
+  /** A filled cell: opens the meal sheet. */
+  onOpenMeal: (date: string, mealType: MealType) => void;
   /** The household's name for the category (lib/meal-plan/categories.ts), for the label. */
   categoryName: string;
   /** The category's theme colour, drawn as an edge stripe (graphics only; the name is always spoken). */
   stripeColor: string;
 }
 
-function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem, categoryName, stripeColor }: MealCellProps) {
-  const router = useRouter();
+/**
+ * One slot of the meal grid (docs/specs/meal-planner-depth.md 10.1, 10.5).
+ * Regular width lists up to three dishes, then "+N more"; compact shows the
+ * first dish on up to two lines and a "+N" badge. The diet badge shows when
+ * any linked dish breaks a restriction, and the cell reads as one sentence
+ * that ends with a warning per flagged dish.
+ */
+function MealCellComponent({ dishes, date, dayLabel, mealType, onAddMeal, onOpenMeal, categoryName, stripeColor }: MealCellProps) {
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
-  const handlePress = () => {
-    if (meal?.recipe_id) {
-      router.push(`/recipe/${meal.recipe_id}`);
-    } else if (!meal) {
-      onAddMeal(date, mealType);
-    }
-  };
-
-  if (!meal) {
+  if (!dishes || dishes.length === 0) {
     return (
       <TouchableOpacity
         style={[styles.cell, roomy && styles.cellRoomy, styles.emptyCell]}
-        onPress={handlePress}
+        onPress={() => onAddMeal(date, mealType)}
         accessibilityRole="button"
-        accessibilityLabel={`Add ${categoryName} for ${date}`}
+        accessibilityLabel={emptyCellLabel(categoryName, dayLabel)}
       >
         <Text style={[styles.addText, roomy && styles.textRoomy]}>+ Add</Text>
       </TouchableOpacity>
     );
   }
 
+  const { lines, moreText } = cellLines(dishes.map((d) => d.title), roomy);
+  const flagged = dishes.some((d) => d.problem);
+
   return (
     <TouchableOpacity
       style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell, styles.stripe, { borderLeftColor: stripeColor }]}
-      onPress={handlePress}
+      onPress={() => onOpenMeal(date, mealType)}
       accessibilityRole="button"
-      accessibilityLabel={dietProblem ? `${categoryName}: ${meal.title}. Warning: ${dietProblem}` : `${categoryName}: ${meal.title}`}
+      accessibilityLabel={cellSentence(categoryName, dayLabel, dishes)}
+      accessibilityHint="Opens the meal"
     >
-      <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={2}>
-        {meal.title}
-      </Text>
-      {dietProblem ? (
+      {lines.map((title, i) => (
+        <Text key={`${i}-${title}`} style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
+          {title}
+        </Text>
+      ))}
+      {moreText ? (
+        <View style={roomy ? undefined : styles.countBadge}>
+          <Text style={roomy ? styles.moreText : styles.countText} numberOfLines={1}>
+            {moreText}
+          </Text>
+        </View>
+      ) : null}
+      {flagged ? (
         <View style={styles.badge} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
           <Ionicons name="warning" size={12} color={colors.textPrimary} />
           <Text style={styles.badgeText} numberOfLines={1}>
@@ -126,5 +140,23 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '500',
     color: colors.successText,
     textAlign: 'center',
+  },
+  moreText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.successText,
+    marginTop: 2,
+  },
+  countBadge: {
+    marginTop: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+  },
+  countText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textPrimary,
   },
 });

@@ -3,6 +3,7 @@ import { getDb, getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import type { Json, MealType } from '@skylite/shared';
+import { runDishChange, type MealDishChange } from '../../lib/meal-dish-change';
 
 export function usePlanMeal() {
   const queryClient = useQueryClient();
@@ -50,6 +51,29 @@ export function useRemoveMeal() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
     },
+  });
+}
+
+export type { MealDishChange } from '../../lib/meal-dish-change';
+
+/**
+ * The meal sheet's dish operations, through the meals repository (P2): each
+ * runs in one transaction, keeps dish ids, refuses a limit with a message fit
+ * to show, retitles an existing linked event when the dish titles change and
+ * never creates one. Removing the last dish removes the meal, and is refused
+ * unless the family confirmed it (lib/meal-dish-change.ts). Resolves the
+ * meal, or null when it was removed.
+ *
+ * onSettled returns the refetch, so isPending lasts until the sheet shows the
+ * new dishes: a second tap never acts on the list from before the change.
+ */
+export function useEditMealDishes() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async (change: MealDishChange) => runDishChange((await getRepos()).meals, change),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['meals', household?.id] }),
   });
 }
 

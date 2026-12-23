@@ -24,7 +24,11 @@
  *     be told from `previous`; no seed or planner version is stored (the issue
  *     does not ask for it, and meals has no column for it).
  *   - An existing meal with the same recipe is `unchanged`: not written, and its
- *     title (which the user may have edited) is left alone.
+ *     title (which the user may have edited) is left alone. The same recipe
+ *     means the meal's first dish; its extra dishes do not matter (meal planner
+ *     depth, docs/specs/meal-planner-depth.md section 9).
+ *   - A replaced meal gets the planned recipe as its only dish: `upsertSlot`
+ *     clears its extra dishes and keeps its members.
  *   - Applying never deletes a meal, an event or a list item.
  *
  * Idempotent: applying the same plan again changes nothing. Meals are
@@ -60,6 +64,7 @@ import {
   type GroceryUnparseable,
 } from './grocery'
 import { mealCalendarEvent, type HouseholdSettings } from './calendar'
+import { linkedRecipeIds } from '../meal-dishes'
 
 /** A slot of the plan: `YYYY-MM-DD` plus meal slot. */
 export interface SlotRef {
@@ -78,13 +83,19 @@ export interface ApplyOptions {
     listId: string
     /** People to feed; quantities scale by householdSize / servings (recipes carry no servings locally, so they are used as written). */
     householdSize?: number | null
-    /** Also buy for meals that were already in place (unchanged). Default false: only meals created or changed by this call. */
+    /**
+     * Also buy for meals that were already in place (unchanged), every linked
+     * dish of each (the extra dishes too). Default false: only meals created or
+     * changed by this call.
+     */
     includeUnchanged?: boolean
     /**
      * Also buy for the plan's `locked` slots (meals already planned or locked
      * by the user, whose recipe is known). Default false, like `planMeals`, whose
      * own shopping list leaves already planned slots out. #80: pass true when the
      * user wants the whole week's groceries and not only the new proposals.
+     * A locked slot that holds a meal buys every linked dish of that meal, its
+     * extra dishes too: the same set "Add week to shopping list" buys.
      */
     includeLocked?: boolean
   }
@@ -359,15 +370,28 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
   // --- Groceries ----------------------------------------------------------------------------------
   let groceries: ApplySummary['groceries'] = null
   if (wantGroceries) {
-    const buyFor: { date: string; recipe: RecipeRecord }[] = (wantGroceries.includeUnchanged ? [...changed, ...unchanged] : changed).map(
-      ({ meal, recipe }) => ({ date: meal.date, recipe })
-    )
+    // A created or replaced meal has one dish, the planned recipe. A meal already in place buys every
+    // linked dish, its extra dishes too (design section 9).
+    const wanted: { date: string; recipeIds: string[] }[] = changed.map(({ meal, recipe }) => ({ date: meal.date, recipeIds: [recipe.id] }))
+    if (wantGroceries.includeUnchanged) {
+      for (const { meal } of unchanged) wanted.push({ date: meal.date, recipeIds: linkedRecipeIds(meal) })
+    }
     if (wantLocked) {
       for (const sl of plan.slots) {
-        const recipe = sl.source === 'locked' && sl.recipeId ? recipes.get(sl.recipeId) : undefined
-        if (recipe) buyFor.push({ date: sl.date, recipe })
+        if (sl.source !== 'locked') continue
+        const meal = existing.get(slotKey(sl.date, sl.slot))
+        wanted.push({ date: sl.date, recipeIds: meal ? linkedRecipeIds(meal) : sl.recipeId ? [sl.recipeId] : [] })
       }
     }
+    // Extra dishes' recipes were not read with the plan's.
+    const unread = [...new Set(wanted.flatMap((w) => w.recipeIds))].filter((id) => !recipes.has(id))
+    for (const x of await r.recipes.getMany(unread)) recipes.set(x.id, x)
+    const buyFor: { date: string; recipe: RecipeRecord }[] = wanted.flatMap(({ date, recipeIds }) =>
+      recipeIds.flatMap((id) => {
+        const recipe = recipes.get(id)
+        return recipe ? [{ date, recipe }] : []
+      })
+    )
     const pantryRows = await r.pantry.list(householdId)
     const pantry: PlannerPantryItem[] = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
     // The same staples the Plan my week preview skipped: names saved in the meal planning settings plus pantry staples.

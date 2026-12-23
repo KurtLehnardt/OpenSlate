@@ -1,0 +1,382 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
+import { dishTitleProblem, MAX_DISHES, TOO_MANY_DISHES_MESSAGE } from '../../lib/meal-dishes';
+import {
+  dishActionLabels,
+  dishWarningSentence,
+  mealSheetTitle,
+  movedDishIds,
+  removeDishPrompt,
+  removeMealPrompt,
+  type DishView,
+} from '../../lib/meal-sheet';
+
+export interface MealSheetProps {
+  /** The household's name for the category (lib/meal-plan/categories.ts). */
+  categoryName: string;
+  /** The category colour, for the header dot only (graphics, never text). */
+  categoryColor: string;
+  /** The category tint, behind the header text (only textPrimary is drawn on it). */
+  categoryTint: string;
+  /** "Tuesday 23 December" (lib/dates.ts dayKeyLabel). */
+  dayLabel: string;
+  /** The meal's dishes in order (lib/meal-sheet.ts dishViews). */
+  dishes: readonly DishView[];
+  /** A change is being saved: every control waits. */
+  busy?: boolean;
+  /** The last save's error, shown and announced. */
+  error?: string | null;
+  onClose: () => void;
+  onOpenRecipe: (recipeId: string) => void;
+  /** Opens the picker in add mode (it appends a dish). */
+  onAddDish: () => void;
+  /** Resolves whether the new name was saved. */
+  onRename: (dishId: string, title: string) => Promise<boolean>;
+  /** The whole new order, for meals.reorderDishes. */
+  onReorder: (orderedIds: string[]) => void;
+  /** confirmedLast: it was the last dish and the family confirmed removing the meal. */
+  onRemoveDish: (dishId: string, confirmedLast: boolean) => void;
+  /** Called after the confirmation. */
+  onRemoveMeal: () => void;
+}
+
+/**
+ * The meal sheet (docs/specs/meal-planner-depth.md 10.2): a planned meal's
+ * dishes, each with Rename, Move up, Move down and Remove buttons (buttons,
+ * not drag and drop, so VoiceOver can reorder), the diet warning of its
+ * recipe, and the recipe it opens; then "Add dish" and "Remove meal". Drawn
+ * inside the Meals tab's page sheet, which also holds the picker, so adding a
+ * dish never stacks a second modal.
+ */
+export function MealSheet({
+  categoryName,
+  categoryColor,
+  categoryTint,
+  dayLabel,
+  dishes,
+  busy = false,
+  error = null,
+  onClose,
+  onOpenRecipe,
+  onAddDish,
+  onRename,
+  onReorder,
+  onRemoveDish,
+  onRemoveMeal,
+}: MealSheetProps) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeMealSheetStyles(colors), [colors]);
+  const [editing, setEditing] = useState<{ id: string; text: string; problem: string | null } | null>(null);
+  const ids = dishes.map((d) => d.id);
+
+  // accessibilityLiveRegion only speaks on Android: VoiceOver is told each new message.
+  const renameProblem = editing?.problem ?? null;
+  useEffect(() => {
+    if (error) AccessibilityInfo.announceForAccessibility(error);
+  }, [error]);
+  useEffect(() => {
+    if (renameProblem) AccessibilityInfo.announceForAccessibility(renameProblem);
+  }, [renameProblem]);
+  const full = dishes.length >= MAX_DISHES;
+
+  const saveRename = async () => {
+    if (!editing) return;
+    const problem = dishTitleProblem(editing.text);
+    if (problem) {
+      setEditing({ ...editing, problem });
+      return;
+    }
+    if (await onRename(editing.id, editing.text)) setEditing(null);
+  };
+
+  const removeDish = (dish: DishView) => {
+    const prompt = removeDishPrompt(dishes.length, dish.title, categoryName, dayLabel);
+    if (!prompt) {
+      onRemoveDish(dish.id, false);
+      return;
+    }
+    Alert.alert(prompt.title, prompt.message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: prompt.confirm, style: 'destructive', onPress: () => onRemoveDish(dish.id, true) },
+    ]);
+  };
+
+  const removeMeal = () => {
+    const prompt = removeMealPrompt(dishes.length, categoryName, dayLabel);
+    Alert.alert(prompt.title, prompt.message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: prompt.confirm, style: 'destructive', onPress: onRemoveMeal },
+    ]);
+  };
+
+  const move = (dishId: string, delta: -1 | 1) => {
+    const next = movedDishIds(ids, dishId, delta);
+    if (next) onReorder(next);
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity style={styles.headerButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Done">
+          <Text style={styles.headerButtonText}>Done</Text>
+        </TouchableOpacity>
+        <View style={[styles.titleBox, { backgroundColor: categoryTint }]}>
+          <View style={[styles.titleDot, { backgroundColor: categoryColor }]} />
+          <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+            {mealSheetTitle(categoryName, dayLabel)}
+          </Text>
+        </View>
+        <View style={styles.headerButton} />
+      </View>
+
+      {error ? (
+        <Text style={styles.error} accessibilityLiveRegion="polite" accessibilityRole="alert">
+          {error}
+        </Text>
+      ) : null}
+
+      <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        {dishes.map((dish, i) => {
+          const labels = dishActionLabels(dish.title);
+          const isEditing = editing?.id === dish.id;
+          return (
+            <View key={dish.id} style={styles.row} testID={`dish-${dish.id}`}>
+              {isEditing ? (
+                <View style={styles.renameBox}>
+                  <TextInput
+                    style={styles.renameInput}
+                    value={editing.text}
+                    onChangeText={(text) => setEditing({ id: dish.id, text, problem: null })}
+                    onSubmitEditing={() => void saveRename()}
+                    accessibilityLabel={`New name for ${dish.title}`}
+                    placeholder={dish.title}
+                    placeholderTextColor={colors.placeholder}
+                    autoFocus
+                    editable={!busy}
+                  />
+                  {editing.problem ? (
+                    <Text style={styles.error} accessibilityLiveRegion="polite">
+                      {editing.problem}
+                    </Text>
+                  ) : null}
+                  <View style={styles.actions}>
+                    <TouchableOpacity
+                      style={styles.action}
+                      onPress={() => setEditing(null)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Cancel renaming ${dish.title}`}
+                    >
+                      <Text style={styles.actionText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.action}
+                      onPress={() => void saveRename()}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Save the new name for ${dish.title}`}
+                      accessibilityState={{ disabled: busy }}
+                    >
+                      <Text style={styles.actionText}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  {dish.recipeId ? (
+                    <TouchableOpacity
+                      style={styles.dishTitleButton}
+                      onPress={() => onOpenRecipe(dish.recipeId!)}
+                      accessibilityRole="link"
+                      accessibilityLabel={labels.open}
+                    >
+                      <Ionicons name="book-outline" size={16} color={colors.textSecondary} />
+                      <Text style={[styles.dishTitle, styles.dishTitleLinked]} numberOfLines={2}>
+                        {dish.title}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={styles.dishTitleButton}>
+                      <Text style={styles.dishTitle} numberOfLines={2}>
+                        {dish.title}
+                      </Text>
+                    </View>
+                  )}
+                  {dish.problem ? (
+                    <View style={styles.warning} accessible accessibilityLabel={dishWarningSentence(dish)}>
+                      <Ionicons name="warning" size={14} color={colors.textPrimary} />
+                      <Text style={styles.warningText}>{dish.problem}</Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.actions}>
+                    <TouchableOpacity
+                      style={styles.action}
+                      onPress={() => setEditing({ id: dish.id, text: dish.title, problem: null })}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel={labels.rename}
+                      accessibilityState={{ disabled: busy }}
+                    >
+                      <Ionicons name="pencil" size={18} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.action}
+                      onPress={() => move(dish.id, -1)}
+                      disabled={busy || i === 0}
+                      accessibilityRole="button"
+                      accessibilityLabel={labels.up}
+                      accessibilityState={{ disabled: busy || i === 0 }}
+                    >
+                      <Ionicons name="arrow-up" size={18} color={i === 0 ? colors.textTertiary : colors.textSecondary} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.action}
+                      onPress={() => move(dish.id, 1)}
+                      disabled={busy || i === dishes.length - 1}
+                      accessibilityRole="button"
+                      accessibilityLabel={labels.down}
+                      accessibilityState={{ disabled: busy || i === dishes.length - 1 }}
+                    >
+                      <Ionicons
+                        name="arrow-down"
+                        size={18}
+                        color={i === dishes.length - 1 ? colors.textTertiary : colors.textSecondary}
+                      />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.action}
+                      onPress={() => removeDish(dish)}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel={labels.remove}
+                      accessibilityState={{ disabled: busy }}
+                    >
+                      <Ionicons name="trash-outline" size={18} color={colors.dangerText} />
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+            </View>
+          );
+        })}
+
+        <TouchableOpacity
+          style={[styles.wideButton, styles.addButton, (busy || full) && styles.wideButtonDisabled]}
+          onPress={onAddDish}
+          disabled={busy || full}
+          accessibilityRole="button"
+          accessibilityLabel="Add dish"
+          accessibilityHint={full ? TOO_MANY_DISHES_MESSAGE : undefined}
+          accessibilityState={{ disabled: busy || full }}
+        >
+          <Ionicons name="add" size={18} color={colors.textPrimary} />
+          <Text style={styles.wideButtonText}>Add dish</Text>
+        </TouchableOpacity>
+        {full ? <Text style={styles.hint}>{TOO_MANY_DISHES_MESSAGE}</Text> : null}
+
+        <TouchableOpacity
+          style={[styles.wideButton, styles.removeButton, busy && styles.wideButtonDisabled]}
+          onPress={removeMeal}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel="Remove meal"
+          accessibilityState={{ disabled: busy }}
+        >
+          <Text style={[styles.wideButtonText, { color: colors.dangerText }]}>Remove meal</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  );
+}
+
+/** Exported so the render test can check every control is at least MIN_TAP_TARGET points. */
+export const makeMealSheetStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    headerButton: { minWidth: 60, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
+    headerButtonText: { fontSize: 16, fontWeight: '600', color: colors.textSecondary },
+    titleBox: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    titleDot: { width: 10, height: 10, borderRadius: 5 },
+    title: { flexShrink: 1, fontSize: 17, fontWeight: '600', color: colors.textPrimary },
+    list: { padding: 16, gap: 12 },
+    row: {
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 12,
+      gap: 8,
+    },
+    dishTitleButton: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: MIN_TAP_TARGET },
+    dishTitle: { flexShrink: 1, fontSize: 16, fontWeight: '500', color: colors.textPrimary },
+    dishTitleLinked: { textDecorationLine: 'underline' },
+    warning: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      alignSelf: 'flex-start',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+      backgroundColor: colors.warningLight,
+    },
+    warningText: { flexShrink: 1, fontSize: 13, fontWeight: '600', color: colors.textPrimary },
+    actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+    action: {
+      minWidth: MIN_TAP_TARGET,
+      minHeight: MIN_TAP_TARGET,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceSecondary,
+    },
+    actionText: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
+    renameBox: { gap: 8 },
+    renameInput: {
+      minHeight: MIN_TAP_TARGET,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      paddingHorizontal: 12,
+      fontSize: 16,
+      color: colors.textPrimary,
+    },
+    wideButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      minHeight: MIN_TAP_TARGET,
+      minWidth: MIN_TAP_TARGET,
+      borderRadius: 12,
+      paddingVertical: 12,
+    },
+    addButton: { backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
+    removeButton: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+    wideButtonDisabled: { opacity: 0.5 },
+    wideButtonText: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+    hint: { fontSize: 13, color: colors.textSecondary, textAlign: 'center' },
+    error: { fontSize: 14, color: colors.dangerText, paddingHorizontal: 16, paddingTop: 8 },
+  });
