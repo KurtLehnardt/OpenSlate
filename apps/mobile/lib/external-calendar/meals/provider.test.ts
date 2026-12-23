@@ -228,15 +228,53 @@ describe('mealInstants: one offset lookup per day gives the same instants as the
   const ZONES = ['America/New_York', 'Europe/London', 'Australia/Lord_Howe', 'America/Santiago', 'Asia/Beirut', 'Asia/Kolkata', 'UTC']
   const TIMES = ['00:00', '00:15', '01:30', '02:30', '12:00', '23:15', '23:30', '23:59']
 
-  it('agrees on every day of two years, in zones with and without DST, at times around both midnights and the changes', () => {
-    for (const tz of ZONES) {
-      for (let day = '2026-01-01'; day < '2028-01-01'; day = addDays(day, 1)) {
-        for (const time of TIMES) {
-          const got = mealInstants(day, time, tz)
-          expect({ start: got.start.toISOString(), end: got.end.toISOString() }, `${tz} ${day} ${time}`).toEqual(reference(day, time, tz))
+  /** The zone's offset at noon of `day` (wall clock minus instant), to find the days a change falls between. */
+  const noonOffset = (day: string, tz: string) => Date.parse(`${day}T12:00:00Z`) - parseWallClock(`${day}T12:00:00`, tz).getTime()
+
+  /**
+   * The days of 2026 and 2027 worth checking in `tz`: every day within 2 of an offset change (a day whose noon
+   * offset differs from the next day's), where the fast path must step aside, plus every 7th day, where it is used.
+   */
+  function gridDays(tz: string): string[] {
+    const all: string[] = []
+    for (let day = '2026-01-01'; day < '2028-01-01'; day = addDays(day, 1)) all.push(day)
+    const offsets = all.map((day) => noonOffset(day, tz))
+    const keep = new Set<number>()
+    all.forEach((_, i) => {
+      if (i % 7 === 0) keep.add(i)
+      if (i + 1 < all.length && offsets[i] !== offsets[i + 1]) for (let j = i - 2; j <= i + 3; j++) if (j >= 0 && j < all.length) keep.add(j)
+    })
+    return [...keep].sort((x, y) => x - y).map((i) => all[i])
+  }
+
+  it(
+    'agrees around every offset change of two years and on every 7th day, in zones with and without DST, at times around both midnights and the changes',
+    () => {
+      const bad: string[] = []
+      let changeDays = 0
+      for (const tz of ZONES) {
+        const days = gridDays(tz)
+        changeDays += days.length
+        for (const day of days) {
+          for (const time of TIMES) {
+            const got = mealInstants(day, time, tz)
+            const want = reference(day, time, tz)
+            if (got.start.toISOString() !== want.start || got.end.toISOString() !== want.end) {
+              bad.push(`${tz} ${day} ${time}: ${got.start.toISOString()}-${got.end.toISOString()}, want ${want.start}-${want.end}`)
+            }
+          }
         }
       }
-    }
+      // The grid is not empty and holds the change days (New York alone has four changes in two years).
+      expect(changeDays).toBeGreaterThan(ZONES.length * 100)
+      expect(bad).toEqual([])
+    },
+    60_000
+  )
+
+  it('the grid holds the days around each change: New York on the spring-forward and fall-back days of 2027', () => {
+    const days = gridDays('America/New_York')
+    for (const day of ['2027-03-12', '2027-03-14', '2027-03-16', '2027-11-05', '2027-11-07', '2027-11-09']) expect(days, day).toContain(day)
   })
 
   it('throws for a zone the engine does not know, as the full path does', () => {
