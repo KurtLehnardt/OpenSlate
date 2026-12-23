@@ -47,6 +47,8 @@ export interface CalendarEventData {
   assignees?: { id: string; name: string; color: string }[]
   series_id?: string
   occurrence_start?: string
+  /** The linked meal's category key, for a meal's calendar event (hidden categories are left out of the calendar). */
+  meal_type?: string
   [key: string]: unknown
 }
 
@@ -82,6 +84,7 @@ export function toCalendarEvent(e: Occurrence<EventView>): CalendarEventData {
         : null,
     memberIds: e.memberIds,
     assignees: e.members,
+    ...(e.mealType ? { meal_type: e.mealType } : {}),
   }
 }
 

@@ -28,7 +28,7 @@ import { getRepos } from '../db/client'
 import { deviceProvider } from './device/provider'
 import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
 import { createMealSeriesProvider } from './meals/provider'
-import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
+import { collectEvents, listFromProvider, mergeExternalEvents, shareExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 import { calSpan, dayToken, rangeDays, traceWord } from '../calendar-trace'
@@ -116,6 +116,8 @@ export function providerEventsQuery(provider: ExternalEventProvider, range: Exte
     },
     retry: false,
     gcTime: PREFETCH_GC_TIME_MS,
+    // A read that finds the same events keeps the cached array, so the screen does not merge and draw them again.
+    structuralSharing: (previous: unknown, next: unknown) => shareExternalEvents(previous, next as ExternalEvent[]),
   }
 }
 
@@ -150,7 +152,8 @@ export interface ProviderListResult {
  * has no range.
  *
  * The merge (a sort of the whole range) runs only when a provider's list changed, not on each fetch-state change
- * that makes TanStack call `combine` again.
+ * that makes TanStack call `combine` again. An empty list that becomes another empty list is no change, and a
+ * revalidation that reads the same events keeps its cached array (shareExternalEvents), so neither runs it.
  */
 export function createExternalCombine(hold: () => boolean): (results: readonly ProviderListResult[]) => ExternalEvent[] {
   const last: (ExternalEvent[] | undefined)[] = []
@@ -169,7 +172,9 @@ export function createExternalCombine(hold: () => boolean): (results: readonly P
       return NONE
     })
     const previous = lastLists
-    if (previous === null || previous.length !== lists.length || lists.some((list, i) => list !== previous[i])) {
+    // Two empty lists are the same list (a provider with nothing to show answers a new [] each time).
+    const changed = (list: ExternalEvent[], i: number) => list !== previous![i] && (list.length > 0 || previous![i].length > 0)
+    if (previous === null || previous.length !== lists.length || lists.some(changed)) {
       const next = mergeExternalEvents(lists)
       merged = next.length === 0 ? NONE : next
       lastLists = lists

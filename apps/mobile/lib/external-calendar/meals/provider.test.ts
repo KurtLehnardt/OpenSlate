@@ -5,10 +5,13 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { MealSeriesRecord } from '../../db/rows'
+import { mealEventTimes } from '../../meal-event-time'
+import { addDays } from '../../task-schedule'
 import { parseWallClock } from '../../wallclock'
 import {
   createMealSeriesProvider,
   dayOfMealSeriesEventId,
+  mealInstants,
   mealSeriesEvents,
   mealWeekRoute,
   routeForMealSeriesEvent,
@@ -201,16 +204,42 @@ describe('createMealSeriesProvider', () => {
     expect(off.calls).toEqual([])
   })
 
-  it('is active only with "Add to calendar" on and a repeating meal to show', async () => {
-    expect(await make(household(), [series()]).provider.isActive()).toBe(true)
-    expect(await make(household(), []).provider.isActive()).toBe(false)
-    expect(await make(household({ meal_plan: { add_to_calendar: false } }), [series()]).provider.isActive()).toBe(false)
-    expect(await make(null, [series()]).provider.isActive()).toBe(false)
+  it('is never active, so it never turns on the poll (its changes refresh it through the invalidation)', async () => {
+    const { provider, calls } = make(household(), [series()])
+    expect(await provider.isActive()).toBe(false)
+    expect(calls).toEqual([])
   })
 
   it('routes its own events', () => {
     const { provider } = make(household(), [])
     expect(provider.kind).toBe('meal_series')
     expect(provider.routeFor({ eventId: 's1:2027-01-04' } as never)).toBe('/(tabs)/meals?week=2027-01-04')
+  })
+})
+
+describe('mealInstants: one offset lookup per day gives the same instants as the full path', () => {
+  /** The reference: what the provider did per meal before (mealEventTimes, then parseWallClock twice). */
+  const reference = (day: string, time: string, tz: string) => {
+    const wall = mealEventTimes(day, time, tz)
+    return { start: parseWallClock(wall.start, tz).toISOString(), end: parseWallClock(wall.end, tz).toISOString() }
+  }
+  // New York and London (02:00 / 01:00 changes), Lord Howe (a 30-minute change), Santiago and Beirut (changes at
+  // midnight), Kolkata (no DST) and UTC.
+  const ZONES = ['America/New_York', 'Europe/London', 'Australia/Lord_Howe', 'America/Santiago', 'Asia/Beirut', 'Asia/Kolkata', 'UTC']
+  const TIMES = ['00:00', '00:15', '01:30', '02:30', '12:00', '23:15', '23:30', '23:59']
+
+  it('agrees on every day of two years, in zones with and without DST, at times around both midnights and the changes', () => {
+    for (const tz of ZONES) {
+      for (let day = '2026-01-01'; day < '2028-01-01'; day = addDays(day, 1)) {
+        for (const time of TIMES) {
+          const got = mealInstants(day, time, tz)
+          expect({ start: got.start.toISOString(), end: got.end.toISOString() }, `${tz} ${day} ${time}`).toEqual(reference(day, time, tz))
+        }
+      }
+    }
+  })
+
+  it('throws for a zone the engine does not know, as the full path does', () => {
+    expect(() => mealInstants('2027-01-04', '18:00', 'Not/AZone')).toThrow()
   })
 })

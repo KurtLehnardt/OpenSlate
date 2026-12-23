@@ -233,7 +233,7 @@ export default function ScheduleView({
         </TouchableOpacity>
       )
     },
-    [onSelectEvent, accent, styles, eventTimes]
+    [onSelectEvent, accent, colors, styles, eventTimes]
   )
 
   const renderFooter = useCallback(() => {

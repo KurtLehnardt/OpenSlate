@@ -130,10 +130,11 @@ export default function MealsScreen() {
   const roomy = bp !== 'compact';
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
   const pickerCols = getColumns(pickerWidth, 240, 2);
-  const [weekOffset, setWeekOffset] = useState(0);
-  // A ?week=YYYY-MM-DD param (a repeating meal tapped on the calendar, P7) shows the week holding that day, then is
-  // cleared so the same link works again later (as the Tasks tab's ?segment= does).
+  // A ?week=YYYY-MM-DD param (a repeating meal tapped on the calendar, P7) shows the week holding that day. It is
+  // read in the initializer, so a first open draws that week at once, and by the effect for a later link while the
+  // tab is mounted; then it is cleared so the same link works again later (as the Tasks tab's ?segment= does).
   const { week: weekParam } = useLocalSearchParams<{ week?: string }>();
+  const [weekOffset, setWeekOffset] = useState(() => (weekParam ? weekOffsetOf(weekParam, new Date(), timezone) ?? 0 : 0));
   useEffect(() => {
     if (weekParam === undefined) return;
     const offset = weekOffsetOf(weekParam, new Date(), timezone);

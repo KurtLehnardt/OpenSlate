@@ -18,6 +18,40 @@ export function mergeExternalEvents(lists: readonly (readonly ExternalEvent[])[]
   return out.sort((a, b) => a.start.getTime() - b.start.getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 }
 
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i])
+
+/** True when two events read the same: every field, Dates by their instant. */
+export function sameExternalEvent(a: ExternalEvent, b: ExternalEvent): boolean {
+  return (
+    a.key === b.key &&
+    a.sourceKind === b.sourceKind &&
+    a.sourceId === b.sourceId &&
+    a.sourceName === b.sourceName &&
+    a.eventId === b.eventId &&
+    a.title === b.title &&
+    a.start.getTime() === b.start.getTime() &&
+    a.end.getTime() === b.end.getTime() &&
+    a.allDay === b.allDay &&
+    a.location === b.location &&
+    a.notes === b.notes &&
+    a.color === b.color &&
+    (a.swatch ?? null) === (b.swatch ?? null) &&
+    a.readOnly === b.readOnly &&
+    sameIds(a.memberIds, b.memberIds)
+  )
+}
+
+/**
+ * A provider's new list, or the old one when they read the same (TanStack's structuralSharing). Its default,
+ * replaceEqualDeep, never keeps a list of events because a Date is not a plain object, so every revalidation of an
+ * unchanged range gave the screen a new array, and the merge and the views' pass ran again for nothing (#270).
+ */
+export function shareExternalEvents(previous: unknown, next: ExternalEvent[]): ExternalEvent[] {
+  if (!Array.isArray(previous) || previous.length !== next.length) return next
+  const old = previous as ExternalEvent[]
+  return next.every((e, i) => sameExternalEvent(old[i], e)) ? old : next
+}
+
 /** How long one provider may take before its events are given up on, so a hung one cannot hold up the rest. */
 export const PROVIDER_TIMEOUT_MS = 10_000
 

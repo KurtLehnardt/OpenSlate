@@ -24,7 +24,8 @@ import ScheduleView from '../../../components/calendar/ScheduleView'
 import { useWeather } from '../../../hooks/useWeather'
 import { WeatherChip } from '../../../components/weather/WeatherChip'
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
-import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
+import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember, withoutHiddenMealEvents } from '../../../lib/calendar-filter'
+import { categoriesOf } from '../../../lib/meal-plan/categories'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
@@ -75,6 +76,9 @@ function adaptExternal(
   return events.map((e) => externalToCalendarEvent(e, { tz, members }))
 }
 
+/** The empty events list, one array, so a screen with no events keeps the same value between renders. */
+const NO_EVENTS: never[] = []
+
 function getWeekStart(date: Date): Date {
   const d = new Date(date)
   d.setDate(d.getDate() - d.getDay())
@@ -121,7 +125,15 @@ export default function CalendarScreen() {
     return { start: localDayStart(start), end: localDayStart(end) }
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
-  const { data: localEvents = [] } = useEventsQuery(dateRange.start, dateRange.end)
+  const { data: localEventsAll = NO_EVENTS } = useEventsQuery(dateRange.start, dateRange.end)
+  // Meal events of a hidden meal category are left out, as the meal planner leaves those meals out (spec 10.4).
+  // Keyed on the hidden keys, not the settings object, so an unrelated settings change keeps the same arrays.
+  const hiddenMealKey = useMemo(
+    () => categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join(','),
+    [household?.settings]
+  )
+  const hiddenMealTypes = useMemo(() => new Set(hiddenMealKey ? hiddenMealKey.split(',') : []), [hiddenMealKey])
+  const localEvents = useMemo(() => withoutHiddenMealEvents(localEventsAll, hiddenMealTypes), [localEventsAll, hiddenMealTypes])
 
   // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
   // visible range and merged with OpenSlate's own. Nothing is copied into the database.
@@ -194,7 +206,11 @@ export default function CalendarScreen() {
     [splitMonth, selectedDate, dateRange]
   )
   const dayQuery = dayQueryRange ?? dateRange
-  const { data: dayQueryLocal } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const { data: dayQueryLocalAll } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const dayQueryLocal = useMemo(
+    () => (dayQueryLocalAll ? withoutHiddenMealEvents(dayQueryLocalAll, hiddenMealTypes) : undefined),
+    [dayQueryLocalAll, hiddenMealTypes]
+  )
   // The same for the iPad's calendars: in the split view, while the month covers the selected day, the pane's
   // external reads observe the month's own entries (deduped). So when the next month no longer covers the day,
   // the hook keeps those events (createExternalCombine) until the day's own reads answer, as the local read

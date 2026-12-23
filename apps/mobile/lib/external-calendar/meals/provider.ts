@@ -29,8 +29,8 @@
  */
 import type { MealSeriesRecord } from '../../db/rows'
 import { householdDateKey } from '../../dates'
-import { mealEventTimes, mealEventTitle, mealSlotTime, isMealSlot } from '../../meal-event-time'
-import { categoriesOf, categoryName } from '../../meal-plan/categories'
+import { MEAL_EVENT_MINUTES, mealEventTimes, mealEventTitle, mealSlotTime, isMealSlot } from '../../meal-event-time'
+import { categoriesOf, type SwatchKey } from '../../meal-plan/categories'
 import { resolveMealPlanSettings } from '../../meal-plan/settings'
 import { seriesOccurrences } from '../../meal-series'
 import { addDays } from '../../task-schedule'
@@ -76,6 +76,66 @@ export function routeForMealSeriesEvent(event: Pick<ExternalEvent, 'eventId'>): 
   return day ? mealWeekRoute(day) : '/(tabs)/meals'
 }
 
+const MINUTE_MS = 60_000
+const MEAL_MS = MEAL_EVENT_MINUTES * MINUTE_MS
+const DAY_MINUTES = 24 * 60
+
+/** Midnight UTC of a 'YYYY-MM-DD' day, plus `minutes`, in ms: the wall clock read as if it were UTC. */
+function wallMs(day: string, minutes = 0): number {
+  return Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) + minutes * MINUTE_MS
+}
+
+/** The day after `day`, without a Date string round trip. */
+function nextDay(day: string): string {
+  return new Date(wallMs(day) + 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * The zone offset (wall clock minus instant, in ms) at local midnight of each day, memoised: a zone's offset on
+ * a given day does not change, so scrolling the calendar back and forth looks each day up once. Null for a zone
+ * the engine does not know. Cleared when it grows past MAX_OFFSET_DAYS entries.
+ */
+const midnightOffsets = new Map<string, number | null>()
+const MAX_OFFSET_DAYS = 4096
+
+function midnightOffset(day: string, tz: string): number | null {
+  const key = `${tz}|${day}`
+  const hit = midnightOffsets.get(key)
+  if (hit !== undefined) return hit
+  let offset: number | null
+  try {
+    offset = wallMs(day) - parseWallClock(`${day}T00:00:00`, tz).getTime()
+  } catch {
+    offset = null
+  }
+  if (midnightOffsets.size >= MAX_OFFSET_DAYS) midnightOffsets.clear()
+  midnightOffsets.set(key, offset)
+  return offset
+}
+
+/**
+ * The start and end instants of a meal on `day` at `time` ('HH:mm') in `tz`: the same answer as
+ * mealEventTimes + parseWallClock, with one memoised offset lookup per day instead of several Intl calls per meal.
+ * When the zone's offset is the same at midnight before and after every day the meal touches, no DST change falls
+ * inside it, so wall clock minus that offset is the instant and the end is 45 minutes later. Otherwise (a DST change
+ * day, or a meal that runs into one) it takes the full mealEventTimes path, which resolves a skipped start and keeps
+ * 45 wall-clock minutes. Throws for a zone the engine does not know.
+ */
+export function mealInstants(day: string, time: string, tz: string): { start: Date; end: Date } {
+  const minutes = Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
+  const next = nextDay(day)
+  const o0 = midnightOffset(day, tz)
+  const o1 = midnightOffset(next, tz)
+  // A meal that ends on or after midnight must also see no change on the next day.
+  const o2 = minutes + MEAL_EVENT_MINUTES >= DAY_MINUTES ? midnightOffset(nextDay(next), tz) : o1
+  if (o0 !== null && o0 === o1 && o1 === o2 && /^\d{2}:\d{2}$/.test(time)) {
+    const start = wallMs(day, minutes) - o0
+    return { start: new Date(start), end: new Date(start + MEAL_MS) }
+  }
+  const wall = mealEventTimes(day, time, tz)
+  return { start: parseWallClock(wall.start, tz), end: parseWallClock(wall.end, tz) }
+}
+
 /**
  * The occurrences of `rows` that overlap `range`, as read-only external events,
  * sorted by start then key. Empty while "Add to calendar" is off. Pure.
@@ -85,39 +145,47 @@ export function mealSeriesEvents({ household, rows, range }: MealSeriesEventsInp
   if (!resolveMealPlanSettings(settings).addToCalendar) return []
   const from = householdDateKey(range.start, tz)
   const to = householdDateKey(range.end, tz)
-  if (!from || !to || range.end.getTime() <= range.start.getTime()) return []
+  const rangeStart = range.start.getTime()
+  const rangeEnd = range.end.getTime()
+  if (!from || !to || rangeEnd <= rangeStart) return []
+  // Per category, once: shown or not, its time, name and swatch.
   const categories = categoriesOf(settings)
-  const hidden = new Set(categories.filter((c) => c.hidden).map((c) => c.key))
+  const byType = new Map<string, { time: string; name: string; swatch: SwatchKey }>()
+  for (const c of categories) if (!c.hidden) byType.set(c.key, { time: mealSlotTime(settings, c.key), name: c.name, swatch: c.color })
+  const titles = new Map<string, string>()
   const out: ExternalEvent[] = []
   // From the day before: an occurrence late in the evening can run past midnight into the range.
   for (const { series, date } of seriesOccurrences(rows, addDays(from, -1), to)) {
-    if (!isMealSlot(series.meal_type) || hidden.has(series.meal_type)) continue
+    const category = isMealSlot(series.meal_type) ? byType.get(series.meal_type) : undefined
+    if (!category) continue
     let start: Date
     let end: Date
     try {
-      const wall = mealEventTimes(date, mealSlotTime(settings, series.meal_type), tz)
-      start = parseWallClock(wall.start, tz)
-      end = parseWallClock(wall.end, tz)
+      ;({ start, end } = mealInstants(date, category.time, tz))
     } catch {
       continue
     }
-    if (end.getTime() <= range.start.getTime() || start.getTime() >= range.end.getTime()) continue
-    const name = categoryName(categories, series.meal_type)
+    if (end.getTime() <= rangeStart || start.getTime() >= rangeEnd) continue
+    let title = titles.get(series.id)
+    if (title === undefined) {
+      title = mealEventTitle(series, category.name)
+      titles.set(series.id, title)
+    }
     const eventId = mealSeriesEventId(series.id, date)
     out.push({
       key: `${MEAL_SERIES_KIND}:${household.id}:${eventId}:${start.toISOString()}`,
       sourceKind: MEAL_SERIES_KIND,
       sourceId: household.id,
-      sourceName: mealSeriesSourceName(name),
+      sourceName: mealSeriesSourceName(category.name),
       eventId,
-      title: mealEventTitle(series, name),
+      title,
       start,
       end,
       allDay: false,
       location: null,
       notes: null,
       color: null,
-      swatch: categories.find((c) => c.key === series.meal_type)?.color ?? null,
+      swatch: category.swatch,
       memberIds: [...series.member_ids],
       readOnly: true,
     })
@@ -138,23 +206,15 @@ export type MealSeriesProvider = ExternalEventProvider & {
   isActive(): Promise<boolean>
 }
 
-/** The last day listSeries is asked about when the provider only needs to know whether any series exists. */
-const ANY_DAY = '9999-12-31'
-
 export function createMealSeriesProvider(deps: MealSeriesProviderDeps): MealSeriesProvider {
   return {
     kind: MEAL_SERIES_KIND,
     routeFor: routeForMealSeriesEvent,
     /**
-     * Active while "Add to calendar" is on and the household has a repeating meal. Its events change only when the
-     * series or the settings do, and those refresh the calendar at once (hooks/useLocalInvalidation.ts), so it never
-     * needs the poll for itself; this only keeps it from turning the poll on for a household with nothing to show.
+     * Never active: its events change only when the series or the settings do, and those refresh its queries at once
+     * (hooks/useLocalInvalidation.ts), so it never turns on the five-minute poll or the foreground refresh.
      */
-    async isActive() {
-      const household = await deps.getHousehold()
-      if (!household || !resolveMealPlanSettings(household.settings).addToCalendar) return false
-      return (await deps.listSeries(household.id, ANY_DAY, ANY_DAY)).length > 0
-    },
+    isActive: async () => false,
     async list(range) {
       const household = await deps.getHousehold()
       if (!household || !resolveMealPlanSettings(household.settings).addToCalendar) return []
