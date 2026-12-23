@@ -1150,6 +1150,80 @@ describe('a split whose own new master is held back (#317)', () => {
     }
   }
 
+  // The new master waits rather than being held back itself: it names a new member whose save CloudKit refuses
+  // for good (review of #336, P2). A waiting new master keeps the end back as a held-back one does.
+  it('a split that moves nothing, its new master waiting for a new member CloudKit refuses: the old series end waits with it', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck)
+    phone.tick(60_000)
+    await phone.insert('members', { id: 'm3', household_id: 'h1', name: 'Gran', role: 'admin', color: '#123456' })
+    await phone.insert('events', { id: 'N', household_id: 'h1', member_id: 'm3', title: 'Soccer', start_time: '2026-12-16T17:00:00', end_time: '2026-12-16T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261215T235959Z' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'members:m3', op: 'save', user: 'parent2', times: 1_000_000 })
+    for (let i = 0; i < 3; i++) {
+      phone.tick(60_000)
+      await phone.sync()
+    }
+    expect(Object.keys(JSON.parse((await phone.kv('sync.heldBack')) ?? '{}'))).toEqual(['members:m3'])
+    const cloud = ck.rows(zone) as Record<string, { recurrence_rule?: string }>
+    expect(cloud['events:S'].recurrence_rule, 'the end waits with N').toBe('FREQ=WEEKLY')
+    expect('events:N' in cloud).toBe(false)
+    ck.clearInjections()
+    phone.remake({ build: '2' })
+    await syncUntilQuiet([phone, ipad])
+    expect(await events(ipad)).toEqual(['N<-', 'O<S', 'S<-'])
+    expect((await ipad.get('events', 'S'))?.recurrence_rule).toBe('FREQ=WEEKLY;UNTIL=20261215T235959Z')
+  })
+
+  // What one unrelated held-back new series master X still keeps back (review of #336, P1 and P3). Only a
+  // series that ends before X starts waits: its end could be a split's at X's cut. A series that ends later,
+  // a single event's deletion, dinner moves and new dinners go.
+  it('an unrelated new series held back keeps back only the saves of series that end before it starts', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('events', { id: 'E', household_id: 'h1', title: 'Swim', start_time: '2026-12-03T17:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=10' })
+        await d.insert('events', { id: 'F', household_id: 'h1', title: 'Choir', start_time: '2026-12-04T17:00:00', recurrence_rule: 'FREQ=WEEKLY;UNTIL=20270630T235959Z' })
+        await d.insert('events', { id: 'Z', household_id: 'h1', title: 'Dentist', start_time: '2026-12-04T09:00:00' })
+        await d.insert('meals', { id: 'D1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+        await d.insert('events', { id: 'EM', household_id: 'h1', title: 'Tacos', start_time: '2026-12-07T18:00:00', meal_id: 'D1' })
+      },
+    })
+    phone.tick(60_000)
+    await phone.insert('events', { id: 'X', household_id: 'h1', title: 'Huge', description: 'x'.repeat(1_050_000), start_time: '2027-03-01T09:00:00', recurrence_rule: 'FREQ=MONTHLY' })
+    await phone.update('events', 'EM', { start_time: '2026-12-08T18:00:00' })
+    await phone.update('events', 'E', { title: 'Swim (pool B)' })
+    await phone.update('events', 'F', { title: 'Choir (hall)' })
+    await phone.remove('events', 'Z')
+    await phone.update('meals', 'D1', { date: '2026-12-08' })
+    await phone.insert('meals', { id: 'D2', household_id: 'h1', date: '2026-12-09', meal_type: 'dinner', title: 'Soup' })
+    // New series that end: Y after X starts (with an edited occurrence), Y4 before.
+    await phone.insert('events', { id: 'Y', household_id: 'h1', title: 'Piano', start_time: '2026-12-05T10:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=30' })
+    await phone.insert('events', { id: 'Yo', household_id: 'h1', title: 'Piano (recital)', start_time: '2026-12-12T15:00:00', recurrence_parent_id: 'Y', original_start: '2026-12-12T10:00:00' })
+    await phone.insert('events', { id: 'Y4', household_id: 'h1', title: 'Course', start_time: '2026-12-05T12:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=4' })
+    for (let i = 0; i < 3; i++) {
+      phone.tick(3_600_000)
+      expect((await phone.sync()).kind).toBe('ok')
+    }
+    const cloud = ck.rows(zone) as Record<string, { title?: string; date?: string; start_time?: string }>
+    expect('events:Z' in cloud, 'the deletion of a single event goes').toBe(false)
+    expect(cloud['meals:D1'].date, 'a dinner move goes').toBe('2026-12-08')
+    expect(cloud['events:EM'].start_time, "and its meal's event").toBe('2026-12-08T18:00:00')
+    expect('meals:D2' in cloud, 'a new dinner goes').toBe(true)
+    expect(cloud['events:F'].title, 'a series that ends after X starts goes').toBe('Choir (hall)')
+    expect(['events:Y', 'events:Yo'].every((n) => n in cloud), 'a new series that ends after X starts goes').toBe(true)
+    // The cost that remains: series that end before X starts wait for X.
+    expect(cloud['events:E'].title).toBe('Swim')
+    expect('events:Y4' in cloud).toBe(false)
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1, savesWaiting: 2, deletionsWaiting: 0 })
+    // X shortened: everything goes.
+    await phone.update('events', 'X', { description: 'Monthly meeting' })
+    await syncUntilQuiet([phone, ipad])
+    expect((await ipad.get('events', 'E'))?.title).toBe('Swim (pool B)')
+    expect((await ipad.all('events')).map((e) => e.id)).toEqual(['E', 'EM', 'F', 'X', 'Y', 'Y4', 'Yo'])
+    expect(await phone.changeLog()).toEqual([])
+  })
+
   // The fuzz's seed 45 shape: a split that deletes S moves O to a new master N1, and a second split
   // keeps N1, ending it at a later cut, with a new master N2 that is held back. N1 is not in the cloud,
   // but it ends where N2 begins: it waits with N2, and so do O's move and S's deletion.
@@ -1261,19 +1335,23 @@ describe('an override that arrives under a master this device deletes, its delet
     expect(held).toEqual(HELD)
   })
 
-  // #324: the split lands in the cloud after the iPad's pull and before its push. The push fetches
-  // the zone again right before the batch with the deletions it derived, so the move is applied and
-  // those deletions are dropped (8.2 steps 4.1 and 6).
+  // #324: the split lands in the cloud after the iPad's pull, while its push sends an earlier batch.
+  // The push fetches the zone again right before the batch with the deletions it derived, so the move
+  // is applied and those deletions are dropped (8.2 steps 4.1 and 6).
   for (const kind of ['deletes', 'keeps'] as const) {
-    it(`the split (it ${kind} S) lands between the iPad's pull and its push: the push fetches again before it sends the derived deletions, so the moved override and its member survive (#324)`, async () => {
+    it(`the split (it ${kind} S) lands after the iPad's pull, while its push sends an earlier batch: the push fetches again before it sends the derived deletions, so the moved override and its member survive (#324)`, async () => {
       const ck = new FakeCloudKit()
       const { ipad, phone, zone, held } = await orphaned(ck)
       ck.clearInjections()
+      // An edit here goes in a batch of its own ahead of the deletions.
+      ipad.remake({ batchSize: 1 })
+      await ipad.update('list_items', 'li1', { text: 'Oat milk' })
       let landed = false
       ck.onAfter(async (call) => {
-        if (landed || call.method !== 'fetchChanges' || call.user !== 'owner') return
+        if (landed || call.method !== 'modifyAtomic' || call.user !== 'owner') return
         landed = true
-        // The iPad's pull has its answer; the split goes before the iPad pushes.
+        expect(call.saves).toEqual(['list_items:li1'])
+        // The iPad's first batch is in; the split goes before its next one.
         if (kind === 'deletes') await split(phone)
         else {
           await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })

@@ -250,6 +250,29 @@ export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'rec
   }
 }
 
+/** At most this many occurrences are expanded to find where a COUNT series ends. */
+const END_BOUND_LIMIT = 5000
+
+/**
+ * The latest wall-clock time at which a series that ends (UNTIL or COUNT) can
+ * have an occurrence: its last occurrence's start for a COUNT, else its UNTIL.
+ * Null when the rule does not end or cannot be read (or a COUNT is too long to
+ * expand). A split's old series (splitRule) ends before the cut, and the cut is
+ * not after the new series' start (lib/event-series.ts updateFollowing), so the
+ * old series' bound is always before the new series starts.
+ */
+export function seriesEndBound(rule: string, seriesStart: string): string | null {
+  try {
+    const opts = RRule.fromString(rule).origOptions
+    if (opts.count === undefined || opts.count === null) return opts.until ? fromFloating(opts.until) : null
+    if (opts.count > END_BOUND_LIMIT) return null
+    const all = new RRule({ ...opts, dtstart: floating(seriesStart) }).all((_, i) => i < END_BOUND_LIMIT)
+    return all.length > 0 ? fromFloating(all[all.length - 1]) : seriesStart
+  } catch {
+    return null
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Rule editing
 // ---------------------------------------------------------------------------

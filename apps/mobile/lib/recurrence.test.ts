@@ -11,6 +11,7 @@ import {
   occurrenceId,
   parseOccurrenceId,
   rangeBoundToWallClock,
+  seriesEndBound,
   shiftWallClock,
   splitRule,
 } from './recurrence'
@@ -178,6 +179,28 @@ describe('splitRule', () => {
 
   it('leaves nothing before a split at the series start', () => {
     expect(splitRule('RRULE:FREQ=WEEKLY', '2026-01-01T09:00:00', '2026-01-01T09:00:00').before).toBeNull()
+  })
+})
+
+describe('seriesEndBound', () => {
+  it('is the UNTIL, or the last occurrence of a COUNT; null for a series that does not end or a rule it cannot read', () => {
+    expect(seriesEndBound('RRULE:FREQ=DAILY;UNTIL=20260109T235959Z', '2026-01-01T09:00:00')).toBe('2026-01-09T23:59:59')
+    expect(seriesEndBound('FREQ=WEEKLY;COUNT=10', '2026-12-03T17:00:00')).toBe('2027-02-04T17:00:00')
+    expect(seriesEndBound('FREQ=WEEKLY;COUNT=2;UNTIL=20270101T000000Z', '2026-12-03T17:00:00')).toBe('2026-12-10T17:00:00')
+    expect(seriesEndBound('RRULE:FREQ=WEEKLY', '2026-12-03T17:00:00')).toBeNull()
+    expect(seriesEndBound('FREQ=DAILY;COUNT=1000000', '2026-12-03T17:00:00')).toBeNull()
+    expect(seriesEndBound('nonsense', '2026-12-03T17:00:00')).toBeNull()
+  })
+
+  it("puts a split's old series before the new series starts, for UNTIL and COUNT, also when the edit moves the slot earlier", () => {
+    for (const rule of ['RRULE:FREQ=WEEKLY', 'RRULE:FREQ=WEEKLY;COUNT=20']) {
+      // Cut at the edited slot (8 Jan), or at its new, earlier start (6 Jan): updateFollowing cuts at the earlier.
+      for (const newStart of ['2026-01-08T09:00:00', '2026-01-06T07:00:00']) {
+        const cut = newStart < '2026-01-08T09:00:00' ? newStart : '2026-01-08T09:00:00'
+        const before = splitRule(rule, '2026-01-01T09:00:00', cut).before!
+        expect(seriesEndBound(before, '2026-01-01T09:00:00')! < newStart, `${rule} ${newStart}`).toBe(true)
+      }
+    }
   })
 })
 
