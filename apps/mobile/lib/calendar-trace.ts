@@ -62,7 +62,7 @@ export const TRACE_STEPS = [
 export type TraceStep = (typeof TRACE_STEPS)[number]
 
 /** The fixed words a detail value can be besides months and dates. */
-export const TRACE_WORDS = ['device', 'ics', 'view', 'prefetch'] as const
+export const TRACE_WORDS = ['device', 'ics', 'meal_series', 'view', 'prefetch'] as const
 export type TraceWord = (typeof TRACE_WORDS)[number]
 
 /** Lines kept in memory and written to the file. */

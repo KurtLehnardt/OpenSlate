@@ -84,3 +84,16 @@ export function memberChipHint(selected: boolean): string {
 export function filterSummary(selectedNames: readonly string[]): string {
   return selectedNames.length === 0 ? 'Showing all members' : `Showing events for ${joinNames(selectedNames)}`
 }
+
+/**
+ * The events without the calendar events of meals in a hidden meal category
+ * (docs/specs/meal-planner-depth.md 10.4), so the calendar matches the meal
+ * planner. `meal_type` is the linked meal's category (events.listRange); an
+ * event with none is kept. Returns the same array when nothing is left out, so
+ * a household that hides nothing pays one size check.
+ */
+export function withoutHiddenMealEvents<T extends { meal_type?: unknown }>(events: T[], hidden: ReadonlySet<string>): T[] {
+  if (hidden.size === 0 || events.length === 0) return events
+  const kept = events.filter((e) => typeof e.meal_type !== 'string' || !hidden.has(e.meal_type))
+  return kept.length === events.length ? events : kept
+}

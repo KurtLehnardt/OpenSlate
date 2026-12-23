@@ -220,9 +220,11 @@ export function createEventsRepo(d: Driver): EventsRepo {
         end, start, start, // overrides in range
       ]
       const raws = await d.all<Raw>(
-        `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color, ${assignedMembersSql(A, 'e')} AS assigned
+        `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color, ${assignedMembersSql(A, 'e')} AS assigned,
+                ml.meal_type AS ml_meal_type
            FROM events e
            LEFT JOIN members m ON m.id = e.member_id
+           LEFT JOIN meals ml ON ml.id = e.meal_id
           WHERE e.household_id = ?
             AND (
               (e.recurrence_rule IS NULL AND e.recurrence_parent_id IS NULL AND ${OVERLAPS})
@@ -236,7 +238,8 @@ export function createEventsRepo(d: Driver): EventsRepo {
           ORDER BY e.start_time, e.id`,
         params
       )
-      return raws.map(toView)
+      // The linked meal's category (meal planner depth 10.4): the calendar hides a hidden category's meal events.
+      return raws.map((raw) => ({ ...toView(raw), mealType: (raw.ml_meal_type as string | null | undefined) ?? null }))
     },
 
     async addExdate(masterId, occurrenceStart) {

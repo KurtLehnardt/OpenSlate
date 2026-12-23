@@ -200,4 +200,39 @@ describe('createExternalCombine', () => {
     expect(combine([result(device), result(ics)])).toBe(first)
     expect(combine([result(device), result([])])).toEqual([DEC22_DEVICE])
   })
+
+  it('treats a new empty list as no change (a provider with nothing to show answers a new [] each read)', () => {
+    const combine = createExternalCombine(() => true)
+    const device = [DEC22_DEVICE]
+    const first = combine([result(device), result([]), result([])])
+    expect(combine([result(device), result([]), result([])])).toBe(first)
+    // A list that goes from empty to holding an event is a change.
+    expect(combine([result(device), result([DEC22_ICS]), result([])])).not.toBe(first)
+  })
+})
+
+describe('a revalidation that reads the same events keeps the cached array (PR #332 review, B1)', () => {
+  it('keeps the same list, so the combine does not merge again, and takes a changed one', async () => {
+    const c = client()
+    const p = providers()
+    // Equal content, new objects and new Dates on every read.
+    let title = 'dentist'
+    const read = () => [{ ...DEC22_DEVICE, title, start: new Date(DEC22_DEVICE.start), end: new Date(DEC22_DEVICE.end) }]
+    p.list[0] = { kind: 'device', list: async () => read() }
+    p.answered('ics', DEC, [])
+    const view = instance(c, p.list, DEC)
+    await settle()
+    const first = view.events()
+    expect(first.map((e) => e.title)).toEqual(['dentist'])
+
+    await c.refetchQueries({ queryKey: ['external-events'] })
+    await settle()
+    expect(view.events()).toBe(first)
+
+    title = 'dentist (moved)'
+    await c.refetchQueries({ queryKey: ['external-events'] })
+    await settle()
+    expect(view.events().map((e) => e.title)).toEqual(['dentist (moved)'])
+    view.unsubscribe()
+  })
 })

@@ -39,6 +39,8 @@ interface CalendarEvent {
   isSynced?: boolean
   /** The device calendar an external event comes from, named in its VoiceOver label. */
   sourceName?: string
+  /** A repeating meal's category swatch key, resolved with the theme (getEventColor). */
+  swatch?: string | null
 }
 
 interface WeekViewProps {
@@ -75,8 +77,9 @@ function isSameDay(a: Date, b: Date): boolean {
   )
 }
 
-function getEventColor(event: CalendarEvent, fallback: string): string {
-  return resolveEventColor(event, fallback)
+/** The event's colour; a repeating meal's swatch key is resolved in the current theme's `palette`. */
+function getEventColor(event: CalendarEvent, fallback: string, palette: Palette): string {
+  return resolveEventColor(event, fallback, palette)
 }
 
 function formatShortDay(date: Date): string {
@@ -362,7 +365,7 @@ export default function WeekView({
                   hitSlop={CHIP_HIT_SLOP}
                   style={[
                     styles.allDayChip,
-                    { backgroundColor: getEventColor(event, accent) },
+                    { backgroundColor: getEventColor(event, accent, colors) },
                   ]}
                   accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
                   accessibilityRole="button"
@@ -370,7 +373,7 @@ export default function WeekView({
                   <Text
                     style={[
                       styles.allDayChipText,
-                      { fontSize: labelFont, color: readableOnLoose(getEventColor(event, accent)) },
+                      { fontSize: labelFont, color: readableOnLoose(getEventColor(event, accent, colors)) },
                     ]}
                     numberOfLines={1}
                   >
@@ -423,7 +426,7 @@ export default function WeekView({
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
-              const eventColor = getEventColor(event, accent)
+              const eventColor = getEventColor(event, accent, colors)
               const onEvent = readableOnLoose(eventColor)
               const continuation = continuesBefore
                 ? ', continued from previous day'

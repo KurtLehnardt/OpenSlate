@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { mount } from '../testing/mount'
-import { weekDateKeys } from '../../lib/meal-week'
+import { weekDateKeys, weekRangeLabel } from '../../lib/meal-week'
 
 const state = vi.hoisted(() => ({
   alerts: [] as { title: string; message?: string; buttons?: { text: string; onPress?: () => void }[] }[],
@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
   os: 'ios' as string,
   isPad: false,
   lineagePlaceholder: false,
+  params: {} as { week?: string },
+  setParams: [] as unknown[],
 }))
 
 vi.mock('react-native', async () => {
@@ -65,7 +67,19 @@ vi.mock('react-native', async () => {
 vi.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
 }))
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: (r: string) => state.push.push(r) }) }))
+vi.mock('expo-router', () => ({
+  useRouter: () => ROUTER,
+  useLocalSearchParams: () => state.params,
+}))
+// One router object, as expo-router gives, so an effect that depends on it does not run on every render.
+const ROUTER = vi.hoisted(() => ({
+  push: (r: string) => void state.push.push(r),
+  setParams: (p: { week?: string }) => {
+    state.setParams.push(p)
+    // expo-router clears the param.
+    if ('week' in p) state.params = {}
+  },
+}))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
@@ -181,6 +195,8 @@ beforeEach(() => {
   state.os = 'ios'
   state.isPad = false
   state.lineagePlaceholder = false
+  state.params = {}
+  state.setParams = []
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -963,5 +979,26 @@ describe('the Meals tab with repeating meals', () => {
     await pressSheet(act, 'Cancel')
     act(() => byLabel(host, 'Remove this repeating meal').click())
     expect(state.sheets.at(-1)!.opts.anchor).toBeUndefined()
+  })
+})
+
+describe('opening the Meals tab at a week (a repeating meal tapped on the calendar, P7)', () => {
+  it('a ?week= param shows the week holding that day, then is cleared so the same link works again', () => {
+    const later = weekDateKeys(new Date(), 'UTC', 3)
+    state.params = { week: later[4] }
+    const { host } = mount(createElement(MealsScreen))
+    expect(headers(host)).toContain(weekRangeLabel(later))
+    expect(state.setParams).toEqual([{ week: undefined }])
+  })
+
+  it('an earlier week works too, and a param that is not a day leaves the current week', () => {
+    const earlier = weekDateKeys(new Date(), 'UTC', -2)
+    state.params = { week: earlier[0] }
+    expect(headers(mount(createElement(MealsScreen)).host)).toContain(weekRangeLabel(earlier))
+    document.body.innerHTML = ''
+    state.params = { week: 'soon' }
+    state.setParams = []
+    expect(headers(mount(createElement(MealsScreen)).host)).toContain(weekRangeLabel(WEEK))
+    expect(state.setParams).toEqual([{ week: undefined }])
   })
 })
