@@ -147,3 +147,44 @@ describe('sharing across Apple IDs (phase 4)', async () => {
     expect(copy.SHARING_EXPLANATION.join(' ')).not.toContain('For now it is shared only')
   })
 })
+
+describe('review follow-ups (#331, #338)', async () => {
+  const copy = await import('./sharing-copy')
+  const inv = { id: 'i', title: 'Home', ownerName: 'Alex', url: 'u', zone: { zoneName: 'household', ownerName: '_o' }, isOwner: false }
+
+  it('never says "0 photo albums" or "0 photos": only what the device has is named', () => {
+    const photosOnly = joinQuestion({ pending: 0, sameHousehold: false, albums: 0, photos: 3 }).message
+    expect(photosOnly).toContain("This device's own household is removed, with its 3 photos and videos.")
+    expect(photosOnly).not.toMatch(/\b0 photo/)
+    const albumsOnly = joinQuestion({ pending: 0, sameHousehold: false, albums: 1, photos: 0 }).message
+    expect(albumsOnly).toContain('with its 1 photo album.')
+    expect(albumsOnly).not.toMatch(/\b0 photo/)
+    const invited = copy.invitationQuestion(inv, { pending: 0, sameHousehold: false, albums: 0, photos: 1, hasHousehold: true }).message
+    expect(invited).toContain("This device's own household goes, with its 1 photo or video (photos are not shared yet).")
+    expect(invited).not.toMatch(/\b0 photo/)
+  })
+
+  it('the busy message names a join among the app locks, wherever it is shown', () => {
+    const busy = 'A backup, restore, erase, household join or photo import is running. Try again when it has finished.'
+    expect(turnOnMessage({ kind: 'app_busy' })?.message).toBe(busy)
+    expect(joinMessage({ kind: 'app_busy' })?.message).toBe(busy)
+    expect(joinMessage({ kind: 'busy' })?.message).toBe(busy)
+    expect(copy.invitationMessage({ kind: 'app_busy' })?.message).toBe(busy)
+  })
+
+  it('a join refused because another household is in iCloud by now, and a Delete that found no household, say what happened', () => {
+    const changed = joinMessage({ kind: 'changed' })
+    expect(changed?.title).toBe('The household in iCloud changed')
+    expect(changed?.message).toContain('nothing on this device was changed')
+    expect(copy.STALLED_GONE.message).toContain('no longer in iCloud')
+    expect(copy.STALLED_GONE.message).toContain('Nothing was deleted.')
+    expect(copy.STALLED_GONE.message).not.toContain('went on with its upload')
+  })
+
+  it('the re-accept that could not check says so and that nothing was accepted (#338)', () => {
+    expect(copy.REJOIN_WAIT).toContain('could not check with iCloud')
+    expect(copy.REJOIN_WAIT).toContain('nothing was accepted')
+    // Not only CloudKit's wait (a failed run too), and the wait can be up to an hour: no promise of minutes.
+    expect(copy.REJOIN_WAIT).not.toMatch(/asked OpenSlate to wait|minute/)
+  })
+})

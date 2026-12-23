@@ -15,7 +15,7 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { householdSyncRuntime, sharingCopy, SharingError, type Invitation, type JoinImpact } from './syncRuntime'
 import { householdJoin } from './syncStore'
 
-const { JOIN_NOT_ALLOWED, JOIN_PREVIEW_FAILED, invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
+const { JOIN_NOT_ALLOWED, JOIN_PREVIEW_FAILED, REJOIN_WAIT, invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
 
 /** Where the sheet is: asking (the paste field, or the question), waiting for the PIN, joining, or asking who you are. */
 type Phase = 'ask' | 'pin' | 'joining' | 'who'
@@ -64,6 +64,16 @@ export function HouseholdJoinHost() {
   const joinRef = useRef<(inv: Invitation, opts?: { onlyRejoin?: boolean }) => Promise<void>>(async () => undefined)
   const phaseRef = useRef<Phase>(phase)
   phaseRef.current = phase
+  /**
+   * The invitation whose automatic re-accept answered ask_again. If its preview still says this
+   * device syncs that household (the run could not check with iCloud: CloudKit asked the app to
+   * wait, or the run failed), it is not re-accepted again by itself: that would go round and round
+   * (#338). Retry tries once more.
+   */
+  const askedAgainRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!prompt.open) askedAgainRef.current = null
+  }, [prompt.open])
 
   // What the invitation is for this device, read when it is shown and before any question or PIN
   // (#335 N3): its own household, one this device already syncs (then it is accepted again at once,
@@ -84,6 +94,12 @@ export function HouseholdJoinHost() {
           return
         }
         if (p.kind === 'already_joined') {
+          // The re-accept answered ask_again and nothing changed since: say why, offer Retry (#338).
+          if (askedAgainRef.current === invitation.id) {
+            setPreviewFailed(true)
+            setError(REJOIN_WAIT)
+            return
+          }
           // Only while the question would show: never over "Who are you?" or a join under way (#335 r2 N3).
           // It can only accept again: if this device turns out not to sync that household after
           // all (removed meanwhile), the runtime answers ask_again and the question follows (B2).
@@ -130,6 +146,7 @@ export function HouseholdJoinHost() {
   }, [phase, joinedTitle])
 
   const finish = () => {
+    askedAgainRef.current = null
     setPhase('ask')
     setLink('')
     setError(null)
@@ -184,7 +201,9 @@ export function HouseholdJoinHost() {
     try {
       const r = await rt.joinInvitation(inv, opts)
       if (r.kind === 'ask_again') {
-        // Not in that household any more: read it again, which now shows the question and asks for the PIN.
+        // Not in that household any more, or it could not be checked: read it again, which shows the
+        // question (and asks for the PIN), or says to try again later; never a second automatic try (#338).
+        if (opts.onlyRejoin) askedAgainRef.current = inv.id
         setPhase('ask')
         setPreviewTry((n) => n + 1)
         return
@@ -255,6 +274,12 @@ export function HouseholdJoinHost() {
       return
     }
     void join(inv)
+  }
+
+  /** Read the preview again; an automatic re-accept that answered ask_again may run once more. */
+  const retry = () => {
+    askedAgainRef.current = null
+    setPreviewTry((n) => n + 1)
   }
 
   const backUpFirst = () => {
@@ -412,7 +437,7 @@ export function HouseholdJoinHost() {
           {q?.title ?? `Join ${invitation.title.trim() || 'a household'}?`}
         </Text>
         {q ? <Text style={styles.body}>{q.message}</Text> : previewFailed ? null : <ActivityIndicator color={accent} />}
-        {previewFailed ? button('Retry', () => setPreviewTry((n) => n + 1), 'primary', busy) : null}
+        {previewFailed ? button('Retry', retry, 'primary', busy) : null}
         {button('Join', confirmJoin, 'primary', !q || busy)}
         {q?.backUp && onboardingComplete ? button(q.backUp, backUpFirst, 'outline', busy) : null}
         {button('Cancel', cancel, 'outline', busy)}

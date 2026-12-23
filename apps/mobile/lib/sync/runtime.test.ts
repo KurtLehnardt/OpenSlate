@@ -97,6 +97,8 @@ interface Harness {
   marker: ReturnType<typeof memoryMarker>
   errors: unknown[]
   flags: { blocked: boolean; dimmed: boolean }
+  /** Set the screensaver state and tell the runtime, as the presentation gate does. */
+  dim(dimmed: boolean): void
 }
 
 const runtimes: SyncRuntime[] = []
@@ -115,6 +117,7 @@ function harness(
   const marker = memoryMarker(opts.marker === undefined ? d.deviceId : opts.marker)
   const errors: unknown[] = []
   const flags = { blocked: false, dimmed: false }
+  const dimListeners = new Set<() => void>()
   const rt = createSyncRuntime({
     db: d.db,
     transport: (scope) => ck.transport(d.user, scope),
@@ -127,6 +130,10 @@ function harness(
     emitAll: bus.emitAll,
     isBlocked: () => flags.blocked,
     isDimmed: () => flags.dimmed,
+    subscribeDimmed: (fn) => {
+      dimListeners.add(fn)
+      return () => void dimListeners.delete(fn)
+    },
     now: () => new Date(d.clock),
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer,
@@ -134,7 +141,11 @@ function harness(
     engine: opts.engine,
   })
   runtimes.push(rt)
-  return { rt, timers, app, bus, marker, errors, flags }
+  const dim = (dimmed: boolean) => {
+    flags.dimmed = dimmed
+    for (const fn of [...dimListeners]) fn()
+  }
+  return { rt, timers, app, bus, marker, errors, flags, dim }
 }
 
 const callsOf = (ck: FakeCloudKit, user: string, from = 0) => ck.calls.slice(from).filter((c) => c.user === user)
@@ -370,7 +381,23 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     expect(await h.rt.turnOn()).toEqual({ kind: 'app_busy' })
     expect(await h.rt.replace(ownerZone('owner'))).toEqual({ kind: 'app_busy' })
     expect(await h.rt.deleteFromICloud(ownerZone('owner'))).toBe('app_busy')
+    // Use the household in iCloud too (#331).
+    expect(await h.rt.useHouseholdInICloud(ownerZone('owner'), 'h1')).toEqual({ kind: 'app_busy' })
     expect(ck.calls.length).toBe(from)
+  })
+
+  it('Delete when Meta is gone meanwhile (another device deleted the household or is starting over): \'gone\', and nothing is deleted (#331)', async () => {
+    const ck = new FakeCloudKit()
+    const { a } = await stalledUpload(ck)
+    const b = await owner(ck, 'phone', new Date(a.clock + STALE_UPLOAD_MS + 60_000).toISOString())
+    const hb = harness(ck, b)
+    await hb.rt.start()
+    const stalled = await hb.rt.turnOn()
+    if (stalled.kind !== 'stalled') throw new Error(JSON.stringify(stalled))
+    ck.remove(ownerZone('owner'), 'meta')
+    expect(await hb.rt.deleteFromICloud(stalled.zone)).toBe('gone')
+    expect(ck.zone(ownerZone('owner'))?.deleted ?? false).toBe(false)
+    expect((await hb.rt.view()).enabled).toBe(false)
   })
 
   it('Delete the household from iCloud: the zone goes, sync stays off, and Turn on starts afresh', async () => {
@@ -439,6 +466,41 @@ describe('turning on again, and a second device on the same Apple ID (11.2, 7.5)
     expect((await ha.rt.joinPreview('h-other')).sameHousehold).toBe(false)
     // Not known (a household_mismatch pause): always another household.
     expect((await ha.rt.joinPreview(null)).sameHousehold).toBe(false)
+  })
+
+  it('#331 item 3: another device ran Replace with another household while the question and the PIN were up: \'changed\', and this device\'s albums and photos stay', async () => {
+    const ck = new FakeCloudKit()
+    const a = await owner(ck, 'ipad')
+    const ha = harness(ck, a)
+    await ha.rt.start()
+    await turnOnAndUpload(ha)
+    await ha.rt.turnOff()
+    await a.insert('albums', { id: 'al1', household_id: 'h1', title: 'Trip' })
+    const choice = await ha.rt.turnOn()
+    if (choice.kind !== 'choose') throw new Error(JSON.stringify(choice))
+    // The question is about h1, this device's own household: its albums and photos stay.
+    expect((await ha.rt.joinPreview(choice.householdId)).sameHousehold).toBe(true)
+    // Meanwhile another device on the same Apple ID replaces iCloud with another household.
+    const other = await makeDevice(ck, { name: 'mac', user: 'owner', scope: 'private', start: new Date(a.clock + 2_000).toISOString() })
+    await seedHousehold(other, 'h-other')
+    const ho = harness(ck, other)
+    await ho.rt.start()
+    const theirs = await ho.rt.turnOn()
+    if (theirs.kind !== 'choose') throw new Error(JSON.stringify(theirs))
+    expect(await ho.rt.replace(theirs.zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    for (let i = 0; i < 10 && (await other.kv('sync.upload')); i++) await ho.rt.syncNow()
+    expect(ck.meta(ownerZone('owner'))).toMatchObject({ ready: 1, householdId: 'h-other' })
+    // The person answers the question (and the PIN) now: nothing is joined, nothing deleted.
+    expect(await ha.rt.useHouseholdInICloud(choice.zone, choice.householdId)).toEqual({ kind: 'changed' })
+    expect((await a.all('albums')).map((r) => r.id)).toEqual(['al1'])
+    expect((await a.all('households')).map((r) => r.id)).toEqual(['h1'])
+    expect(await a.kv('sync.enabled')).toBeNull()
+    // Asked again about the household now in iCloud, the join goes ahead.
+    const again = await ha.rt.turnOn()
+    if (again.kind !== 'choose') throw new Error(JSON.stringify(again))
+    expect(again.householdId).toBe('h-other')
+    expect((await ha.rt.useHouseholdInICloud(again.zone, again.householdId)).kind).toBe('joined')
+    expect((await a.all('households')).map((r) => r.id)).toEqual(['h-other'])
   })
 
   it('while the first upload runs, the view does not count the change log (#330 N9)', async () => {
@@ -539,6 +601,25 @@ describe('the scheduler binding', () => {
     ha.flags.dimmed = true
     await ha.rt.syncNow()
     expect(ha.timers.pending()).toEqual([DIMMED_INTERVAL_MS])
+  })
+
+  it('the screensaver going away cuts the 5-minute timer to the foreground interval at once, not after the next run (#330 N3)', async () => {
+    const ck = new FakeCloudKit()
+    const a = await owner(ck, 'ipad')
+    const ha = harness(ck, a)
+    await ha.rt.start()
+    await turnOnAndUpload(ha)
+    ha.dim(true)
+    await ha.rt.syncNow()
+    expect(ha.timers.pending()).toEqual([DIMMED_INTERVAL_MS])
+    a.clock += 15_000
+    ha.dim(false)
+    expect(ha.timers.pending()).toEqual([FOREGROUND_INTERVAL_MS - 15_000])
+    // Stopped: no timer, and the screensaver schedules nothing more.
+    ha.rt.stop()
+    ha.dim(true)
+    ha.dim(false)
+    expect(ha.timers.pending()).toEqual([])
   })
 })
 
@@ -683,6 +764,85 @@ describe('a device restored or migrated from another (#279 F12)', () => {
     await c.insert('list_items', { id: 'li-copy', list_id: 'l1', text: 'From the copy' })
     await hc.rt.syncNow()
     expect(String(ck.record(ownerZone('owner'), 'list_items:li-copy')?.fields.stamp)).toContain(`|${newId}`)
+  })
+
+  it('#331 item 4: a scheduled run and "Use the household in iCloud" asking together share one check: device_id moves once, and the join stays on', async () => {
+    const ck = new FakeCloudKit()
+    const a = await owner(ck, 'ipad')
+    const ha = harness(ck, a)
+    await ha.rt.start()
+    await turnOnAndUpload(ha)
+    const c = await cloneOf(ck, a, 'new-phone')
+    const hc = harness(ck, c, { marker: null })
+    let locked = true
+    // The first read after the unlock is slow (the run's), the others answer at once.
+    let slow: (() => void) | null = null
+    let slowUsed = false
+    const read = hc.marker.read
+    hc.marker.read = async () => {
+      if (locked) throw new Error('the Keychain is locked')
+      if (!slowUsed) {
+        slowUsed = true
+        await new Promise<void>((r) => (slow = r))
+      }
+      return read()
+    }
+    const writes: string[] = []
+    const write = hc.marker.write
+    hc.marker.write = async (v) => {
+      writes.push(v)
+      return write(v)
+    }
+    await hc.rt.start()
+    // The start's own run finds the Keychain locked and backs off.
+    await settle()
+    locked = false
+    const run = hc.rt.syncNow()
+    await settle()
+    expect(slow).not.toBeNull()
+    const join = hc.rt.useHouseholdInICloud(ownerZone('owner'), 'h1')
+    await settle()
+    slow!()
+    expect(await run).toEqual({ kind: 'turned_off', notice: 'device_copied' })
+    expect((await join).kind).toBe('joined')
+    // One check: one new device_id, one marker write for it, and the join that followed is still on.
+    expect(writes).toHaveLength(1)
+    expect(await c.kv('device_id')).toBe(writes[0])
+    expect(hc.marker.value).toBe(writes[0])
+    expect(await c.kv('sync.enabled')).toBe('1')
+    expect((await hc.rt.view()).status.notice ?? null).toBeNull()
+    // The engines were made again for the new device_id: the copy stamps its saves with it.
+    await c.insert('list_items', { id: 'li-copy', list_id: 'l1', text: 'From the copy' })
+    await hc.rt.syncNow()
+    expect(String(ck.record(ownerZone('owner'), 'list_items:li-copy')?.fields.stamp)).toContain(`|${writes[0]}`)
+  })
+
+  it('a Keychain still unreadable when a run ends after a turn-off: the turned-off device gets no keychainUnavailable status (#331)', async () => {
+    const ck = new FakeCloudKit()
+    const a = await owner(ck, 'ipad')
+    const ha = harness(ck, a)
+    await ha.rt.start()
+    await turnOnAndUpload(ha)
+    const c = await cloneOf(ck, a, 'new-phone')
+    const hc = harness(ck, c, { marker: null })
+    let release: (() => void) | null = null
+    let hold = false
+    hc.marker.read = async () => {
+      if (hold) await new Promise<void>((r) => (release = r))
+      throw new Error('the Keychain is locked')
+    }
+    await hc.rt.start()
+    await settle()
+    expect(JSON.parse((await c.kv('sync.status'))!).lastError).toBe('keychainUnavailable')
+    hold = true
+    const run = hc.rt.syncNow()
+    await settle()
+    expect(release).not.toBeNull()
+    await hc.rt.turnOff()
+    release!()
+    expect(await run).toEqual({ kind: 'error', code: 'keychainUnavailable' })
+    expect(await c.kv('sync.status')).toBeNull()
+    expect(await c.kv('sync.enabled')).toBeNull()
   })
 
   it('no sync state, the marker missing or another id\'s: a new device_id and a marker for it, nothing else; the next start is "same"', async () => {

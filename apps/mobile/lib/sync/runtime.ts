@@ -109,6 +109,11 @@ export interface SyncRuntimeDeps {
   isBlocked(): boolean
   /** True while the screensaver or sleep mode is up: the timer slows down. */
   isDimmed(): boolean
+  /**
+   * Called when isDimmed() may have changed (the screensaver or sleep mode came or went); returns
+   * the unsubscribe function. Absent: the change is seen after the next run only.
+   */
+  subscribeDimmed?(fn: () => void): () => void
   now?: () => Date
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
@@ -171,8 +176,10 @@ export type InvitationJoinResult =
   | { kind: 'sync_on' }
   /**
    * Asked to re-accept only (`onlyRejoin`, the sheet's automatic path): this device no longer
-   * syncs that household (a run turned it off meanwhile: the person was removed). Nothing was
-   * joined; the person gets the question, and the PIN, before anything else happens.
+   * syncs that household (a run turned it off meanwhile: the person was removed), or it could
+   * not check with iCloud: the run did not happen (CloudKit asked the app to wait) or failed
+   * (#338). Nothing was accepted or joined; the person gets the question, and the PIN, before
+   * anything else happens, or is told to try again later.
    */
   | { kind: 'ask_again' }
 
@@ -256,8 +263,14 @@ export interface SyncRuntime {
   subscribe(fn: () => void): () => void
   /** Turn on (7.2): the first upload, or what the person has to choose. */
   turnOn(): Promise<TurnOnResult | MarkerFailed | AppBusy>
-  /** Use the household in iCloud (11.2, 7.5): join through the engine (12.4). */
-  useHouseholdInICloud(zone: ZoneRef): Promise<JoinResult | MarkerFailed>
+  /**
+   * Use the household in iCloud (11.2, 7.5): join through the engine (12.4). `householdId` is
+   * the household the question was about (the turn-on choice's): when Meta names another one
+   * by then (another device ran Replace meanwhile), nothing is joined and the answer is
+   * 'changed' (#331 item 3). Null or absent: not known, and the question assumed another
+   * household already.
+   */
+  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null): Promise<JoinResult | MarkerFailed | AppBusy>
   /**
    * Replace iCloud with this device's data (11.2); the caller asked for confirmation
    * and the PIN. Meta is read again first: an upload that another device resumed
@@ -268,9 +281,10 @@ export interface SyncRuntime {
    * Delete the household from iCloud after another device's upload stopped (7.2 step
    * 4); the caller asked for confirmation and the PIN. Meta is read again first, and
    * the zone is deleted only if that upload is still stopped: 'changed' otherwise (it
-   * resumed or finished meanwhile), and nothing is deleted.
+   * resumed or finished meanwhile), or 'gone' when Meta is no longer there (another
+   * device deleted the household or is starting over), and nothing is deleted.
    */
-  deleteFromICloud(zone: ZoneRef): Promise<'deleted' | 'changed' | 'app_busy'>
+  deleteFromICloud(zone: ZoneRef): Promise<'deleted' | 'changed' | 'gone' | 'app_busy'>
   /** Turn off sync on this device (11.1): local data stays. */
   turnOff(): Promise<void>
   /** Sync now: a run at once, or the one under way. Null when nothing ran (sync off, or a lock held). */
@@ -321,7 +335,9 @@ export interface SyncRuntime {
   /**
    * The person confirmed (7.4 step 2): accept the share, then join through the engine (12.4).
    * With `onlyRejoin` (the sheet's automatic path for a household this device already syncs, which
-   * asked no question) it only ever accepts again: anything else answers ask_again (#335 B2).
+   * asked no question) it only ever accepts again: anything else answers ask_again (#335 B2), and
+   * so does a run that did not happen (CloudKit's wait, sync.status.retryAt; a lock taken meanwhile)
+   * or failed, which leaves what this device knows unchecked (#338).
    */
   joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean }): Promise<InvitationJoinResult>
   /** Forget the warning that the share was public and was set back to none. */
@@ -339,6 +355,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
   // The copied-device check has answered (same, fresh or copied). Until it has (the
   // Keychain could not be read at start), every run checks again first and calls nothing.
   let copyChecked = false
+  // The copied-device check under way: a run and an action that ask together share it.
+  let copyCheckRunning: Promise<CopyCheck> | null = null
   let unsubscribe: (() => void)[] = []
 
   const notify = () => {
@@ -388,16 +406,36 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
   }
 
   /**
+   * The copied-device check, one at a time (#331 item 4): a scheduled run and "Use the
+   * household in iCloud" can both ask while the Keychain was unreadable at start, and two
+   * checks would move device_id twice; the second could then turn off a join that the
+   * first let through. Any answer but 'same' may have given the database a new device_id,
+   * so the engines, which keep it, are made again.
+   */
+  const runCopyCheck = (): Promise<CopyCheck> => {
+    if (copyCheckRunning) return copyCheckRunning
+    const running = (async () => {
+      try {
+        const c = await checkDeviceCopy(db, deps.marker, deps.onError)
+        if (c !== 'unknown') copyChecked = true
+        if (c !== 'same') engines.clear()
+        return c
+      } finally {
+        copyCheckRunning = null
+      }
+    })()
+    copyCheckRunning = running
+    return running
+  }
+
+  /**
    * Answer the copied-device check if start could not (the Keychain was unreadable):
-   * false while it still cannot. A copy found now is turned off, and the engines,
-   * which keep the device_id, are made again.
+   * false while it still cannot. A copy found now is turned off.
    */
   const settleCopyCheck = async (): Promise<{ ok: boolean; copied: boolean }> => {
     if (copyChecked) return { ok: true, copied: false }
-    const c = await checkDeviceCopy(db, deps.marker, deps.onError)
+    const c = await runCopyCheck()
     if (c === 'unknown') return { ok: false, copied: false }
-    copyChecked = true
-    if (c === 'copied') engines.clear()
     return { ok: true, copied: c === 'copied' }
   }
 
@@ -430,10 +468,16 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       running = true
       notify()
       try {
+        // The session this run belongs to: a turn-off or a join while the check waits for the Keychain gets no status of it.
+        const epoch = await currentEpoch(db)
         const check = await settleCopyCheck()
         if (!check.ok) {
           // Shown on the screen: nothing syncs until the Keychain can be read (the device unlocked).
-          await writeStatus(db, { lastError: 'keychainUnavailable' }).catch((err: unknown) => deps.onError?.(err))
+          await db
+            .tx(async (t) => {
+              if (epoch !== null && (await currentEpoch(t)) === epoch) await writeStatus(t, { lastError: 'keychainUnavailable' })
+            })
+            .catch((err: unknown) => deps.onError?.(err))
           return { kind: 'error', code: 'keychainUnavailable' }
         }
         if (check.copied) return { kind: 'turned_off', notice: 'device_copied' }
@@ -576,7 +620,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       if (started) return started
       started = (async () => {
         try {
-          copyChecked = (await checkDeviceCopy(db, deps.marker, deps.onError)) !== 'unknown'
+          await runCopyCheck()
           await compactTombstones(db, now())
         } catch (err) {
           deps.onError?.(err)
@@ -598,6 +642,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
           }),
         ]
         if (deps.sharing) unsubscribe.push(deps.sharing.onInvitation(() => void takeInvitation()))
+        // The screensaver going away cuts a slow timer short (#330 N3).
+        if (deps.subscribeDimmed) unsubscribe.push(deps.subscribeDimmed(() => scheduler.setDimmed(deps.isDimmed())))
         scheduler.setDimmed(deps.isDimmed())
         if (deps.appState.isActive()) scheduler.start()
         // A link that launched the app: iOS held it before JavaScript ran.
@@ -640,11 +686,12 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       }
     },
 
-    async useHouseholdInICloud(zone) {
+    async useHouseholdInICloud(zone, householdId) {
       await ready()
+      if (deps.isBlocked()) return { kind: 'app_busy' }
       if (!(await ensureMarker())) return { kind: 'marker_failed' }
       try {
-        const r = await (await current()).join(zone)
+        const r = await (await current()).join(zone, { householdId: householdId ?? null })
         if (r.kind === 'joined') kick()
         return r
       } finally {
@@ -670,7 +717,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       await ready()
       if (deps.isBlocked()) return 'app_busy'
       try {
-        if ((await uploadState(zone)) !== 'stalled') return 'changed'
+        const state = await uploadState(zone)
+        if (state === 'none') return 'gone'
+        if (state !== 'stalled') return 'changed'
         await engine('private').deleteHouseholdFromCloud(zone)
         return 'deleted'
       } finally {
@@ -827,7 +876,13 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         // The local state may be stale: the run that coming to the front started (with the tap
         // that brought this invitation) may be about to find this device removed and turn sync
         // off. Wait for any run in flight, then look again (#335 B2).
-        await scheduler.runNow()
+        const run = await scheduler.runNow()
+        // A removal is seen only by a run that reached iCloud. One that did not happen (CloudKit asked
+        // the app to wait, a lock was taken meanwhile) or failed (no answer, iCloud busy, the
+        // Keychain) leaves what this device knows unchecked: the automatic path never trusts it, and
+        // the sheet asks again instead (#338). A pause (iCloud must verify the device) still
+        // re-accepts: that is what the automatic path is for.
+        if (opts.onlyRejoin && (run === null || run.kind === 'error')) return { kind: 'ask_again' }
         kind = await classifyInvitation(inv)
       }
       // The automatic path asked no question: it never joins, only re-accepts.

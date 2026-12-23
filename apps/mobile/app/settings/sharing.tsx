@@ -36,6 +36,7 @@ const {
   REPLACE_QUESTION,
   SHARING_EXPLANATION,
   STALLED_CHANGED,
+  STALLED_GONE,
   STALLED_TEXT,
   STOP_SHARING_QUESTION,
   countLines,
@@ -242,11 +243,14 @@ export default function HouseholdSharingScreen() {
         return
       }
       if (pick !== 'join' || !(await mayAct('Use the household in iCloud'))) return
-      const r = await runtime.useHouseholdInICloud(zone)
+      // The household the question was about: another one in iCloud by now answers 'changed', and nothing is joined (#331 item 3).
+      const r = await runtime.useHouseholdInICloud(zone, householdId)
       if (r.kind === 'joined') {
         setChoice(null)
         await refreshHousehold()
       }
+      // Another device replaced the household meanwhile: back to Turn on, which shows the choices again.
+      if (r.kind === 'changed') setChoice(null)
       const m = joinMessage(r)
       if (m) await alert(m)
     })
@@ -272,6 +276,7 @@ export default function HouseholdSharingScreen() {
         setQr(null)
       }
       if (r === 'changed') await alert(STALLED_CHANGED)
+      else if (r === 'gone') await alert(STALLED_GONE)
       else if (r === 'app_busy') await alert(turnOnMessage({ kind: 'app_busy' })!)
     })
 

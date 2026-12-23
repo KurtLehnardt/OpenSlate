@@ -541,7 +541,7 @@ describe('the join sheet, review round 2 (#335)', () => {
     // A result that is not a join (busy) offers Retry too.
     fail = { kind: 'app_busy' }
     await press(m.host, 'Retry')
-    expect(text(m.host)).toContain('Please wait. A backup, restore, erase or photo import is running.')
+    expect(text(m.host)).toContain('Please wait. A backup, restore, erase, household join or photo import is running.')
     expect(labels(m.host)).toEqual(['Retry', 'Join', 'Cancel'])
 
     fail = null
@@ -572,6 +572,72 @@ describe('the join sheet, review round 2 (#335)', () => {
     expect(text(m.host)).toContain('Who are you?')
     await press(m.host, 'Choose Alex')
     expect(state.chosen).toEqual(['m1'])
+    m.unmount()
+  })
+})
+
+describe('the join sheet, the re-accept could not check with iCloud (#338)', () => {
+  /** The preview keeps saying this device syncs that household; the automatic re-accept answers `answer.value`. */
+  function waitingRuntime() {
+    const rt = fakeRuntime()
+    rt.preview = { kind: 'already_joined' }
+    const answer = { value: { kind: 'ask_again' } as Record<string, unknown> }
+    rt.joinInvitation = async (inv: { id: string }, opts: { onlyRejoin?: boolean } = {}) => {
+      rt.calls.push(`${opts.onlyRejoin ? 'rejoin' : 'join'}:${inv.id}`)
+      return answer.value
+    }
+    return { rt, answer }
+  }
+
+  it('ask_again while the preview still says "already joined": no second try by itself (no loop); the sheet says why and Retry tries once more', async () => {
+    const { rt, answer } = waitingRuntime()
+    state.runtime = rt
+    state.onboardingComplete = true
+    state.household = { id: 'h1', name: 'The Doe Home', timezone: 'UTC' }
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    // One automatic re-accept, one preview after it, then it stops.
+    expect(rt.calls).toEqual(['rejoin:i1'])
+    expect(rt.previews).toBe(2)
+    await settle()
+    expect(rt.calls).toEqual(['rejoin:i1'])
+    expect(rt.previews).toBe(2)
+    expect(text(m.host)).toContain('OpenSlate could not check with iCloud whether this device is still in this household, so nothing was accepted.')
+    expect(labels(m.host)).toEqual(['Retry', 'Join', 'Cancel'])
+    // Join stays unavailable: there is no question to answer, and no PIN is asked.
+    await press(m.host, 'Join')
+    expect(rt.calls).toEqual(['rejoin:i1'])
+    expect(state.admin).toEqual([])
+
+    // Retry: one more automatic try, which still has to wait.
+    await press(m.host, 'Retry')
+    expect(rt.calls).toEqual(['rejoin:i1', 'rejoin:i1'])
+    expect(rt.previews).toBe(4)
+    expect(text(m.host)).toContain('could not check with iCloud')
+
+    // The wait is over: Retry accepts again.
+    answer.value = { kind: 'already_joined' }
+    await press(m.host, 'Retry')
+    expect(rt.calls).toEqual(['rejoin:i1', 'rejoin:i1', 'rejoin:i1', 'dismiss'])
+    expect(text(m.host)).toContain('Already in this household')
+    expect(state.admin).toEqual([])
+    m.unmount()
+  })
+
+  it('after Cancel, the same invitation offered again gets its one automatic try again', async () => {
+    const { rt } = waitingRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(rt.calls).toEqual(['rejoin:i1'])
+    await press(m.host, 'Cancel')
+    expect(rt.calls).toEqual(['rejoin:i1', 'dismiss'])
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(rt.calls).toEqual(['rejoin:i1', 'dismiss', 'rejoin:i1'])
+    expect(text(m.host)).toContain('could not check with iCloud')
     m.unmount()
   })
 })

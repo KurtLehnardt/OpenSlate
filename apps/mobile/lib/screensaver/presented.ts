@@ -71,6 +71,8 @@ export interface PresentationGate {
   overlayDismissed(): void
   /** The overlay is up or still being dismissed: presenting now would be refused. */
   isOverlayActive(): boolean
+  /** Called when isOverlayActive() changes (household sync slows its timer while the overlay is up). */
+  subscribeOverlay(listener: () => void): () => void
   /** How the gate takes the overlay down when a request needs the screen (the idle store's dismiss). */
   setDismissHandler(handler: (() => void) | null): void
   /**
@@ -95,7 +97,23 @@ export function createPresentationGate(
   const queue: Array<() => void> = []
   const listeners = new Set<() => void>()
   const changeListeners = new Set<() => void>()
+  const overlayListeners = new Set<() => void>()
   let lastBlocked = false
+
+  /** Move the overlay to `next`, telling the overlay listeners when it starts or stops being active. */
+  const setPhase = (next: OverlayPhase) => {
+    const was = phase !== 'none'
+    phase = next
+    if (was === (next !== 'none')) return
+    // One listener that throws never stops the others, nor the queued presentations finish() runs next.
+    overlayListeners.forEach((l) => {
+      try {
+        l()
+      } catch (err) {
+        console.error('presentation overlay listener failed', err)
+      }
+    })
+  }
 
   const blocked = () => count > 0 || routeModal
   const notifyIfChanged = () => {
@@ -113,7 +131,7 @@ export function createPresentationGate(
 
   function finish() {
     if (phase !== 'dismissing') return
-    phase = 'none'
+    setPhase('none')
     const pending = queue.splice(0)
     for (const fn of pending) fn()
   }
@@ -151,14 +169,14 @@ export function createPresentationGate(
     },
 
     overlayShown() {
-      phase = 'up'
+      setPhase('up')
       afterDismiss.cancel()
       // Requests that arrived while it was coming back: take it down again.
       if (queue.length > 0) dismissHandler?.()
     },
     overlayHidden() {
       if (phase !== 'up') return
-      phase = 'dismissing'
+      setPhase('dismissing')
       afterDismiss.arm(finish)
     },
     overlayDismissed() {
@@ -167,6 +185,12 @@ export function createPresentationGate(
       timers.set(() => afterDismiss.dismissed(), 0)
     },
     isOverlayActive: () => phase !== 'none',
+    subscribeOverlay(listener) {
+      overlayListeners.add(listener)
+      return () => {
+        overlayListeners.delete(listener)
+      }
+    },
     setDismissHandler(handler) {
       dismissHandler = handler
     },

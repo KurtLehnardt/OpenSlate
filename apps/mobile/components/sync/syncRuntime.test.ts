@@ -43,10 +43,15 @@ const { MIGRATIONS, runMigrations } = await import('../../lib/db/migrations')
 /** Fresh copies of the binding, the flags and the bus: the module wrapper caches the native module it found. */
 async function load() {
   vi.resetModules()
+  const presentation = (await import('../../lib/screensaver/presented')).presentation
+  // Whether anything listens to the screensaver coming and going (#330 N3): only a build with sync.
+  const subscribeOverlay = vi.spyOn(presentation, 'subscribeOverlay')
   return {
     runtimeModule: await import('./syncRuntime'),
     householdSyncFlags: (await import('./syncStore')).householdSyncFlags,
     emit: (await import('../../lib/db/bus')).emit,
+    presentation,
+    subscribeOverlay,
   }
 }
 let loaded: Awaited<ReturnType<typeof load>> | null = null
@@ -151,6 +156,8 @@ describe('a build without household sync behaves exactly as before', () => {
     expect(spy.calls.filter((m) => m !== 'isConfigured')).toEqual([])
     // Phase 4: no invitation slot read and no event listener either.
     expect(spy.mod.addListener).not.toHaveBeenCalled()
+    // #330 N3: nothing listens to the screensaver either.
+    expect(loaded.subscribeOverlay).not.toHaveBeenCalled()
     expect(runtimeModule.householdSyncRuntime()).toBeNull()
     // No Household sharing row, no picture placeholder, no restore note: the flags stay off.
     expect(householdSyncFlags.get()).toEqual({ available: false, enabled: false })
@@ -182,7 +189,15 @@ describe('a build with household sync, sync off', () => {
     for (const fn of state.appListeners) fn('active')
     emit('list_items')
     emit('tasks')
+    // The screensaver comes and goes (#330 N3: the runtime listens to it now).
+    expect(loaded.subscribeOverlay).toHaveBeenCalledTimes(1)
+    loaded.presentation.overlayShown()
+    await vi.advanceTimersByTimeAsync(6 * 60_000)
+    loaded.presentation.overlayHidden()
+    loaded.presentation.overlayDismissed()
+    expect(loaded.presentation.isOverlayActive()).toBe(true)
     await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(loaded.presentation.isOverlayActive()).toBe(false)
     expect(await rt!.syncNow()).toBeNull()
 
     expect(cloudCalls(spy.calls)).toEqual([])
@@ -193,6 +208,42 @@ describe('a build with household sync, sync off', () => {
     expect((await rt!.view()).enabled).toBe(false)
     // Nothing of sync's own was written: no sync.* key.
     expect((await kvDump(db)).filter((r) => r.key.startsWith('sync.'))).toEqual([])
+  })
+})
+
+describe('a build with household sync: what counts as a return to the foreground (#341 N2)', () => {
+  it("only 'active' after the background (through 'inactive' or not); 'inactive' and back (Face ID, Control Center) is not one", async () => {
+    const spy = spyModule(true)
+    state.native = spy.mod
+    state.db = await freshDb()
+    loaded = await load()
+    await loaded.runtimeModule.startHouseholdSync()
+    // The invitation slot is read on every return to the foreground (section 5): it counts them here.
+    const takes = () => spy.calls.filter((m) => m === 'takePendingInvitation').length
+    const send = (s: string) => {
+      for (const fn of state.appListeners) fn(s)
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    await settle()
+    const start = takes()
+    send('inactive')
+    send('active')
+    send('inactive')
+    send('active')
+    await settle()
+    expect(takes()).toBe(start)
+    send('inactive')
+    send('background')
+    send('inactive')
+    send('active')
+    await settle()
+    expect(takes()).toBe(start + 1)
+    send('background')
+    send('active')
+    send('active')
+    await settle()
+    expect(takes()).toBe(start + 2)
+    expect(cloudCalls(spy.calls)).toEqual([])
   })
 })
 

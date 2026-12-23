@@ -96,6 +96,13 @@ export interface SyncStatus {
 
 export const EMPTY_STATUS: SyncStatus = { lastSuccessAt: null, lastError: null, paused: null, quarantined: 0, heldBack: 0 }
 
+/**
+ * The longest wait honoured, from CloudKit's retryAfterSeconds or from the backoff (8.8). The
+ * engine caps sync.status.retryAt at this when it writes it, so a retryAt further ahead can only
+ * mean the device clock was moved back afterwards; the scheduler then ignores it (#331 item 2).
+ */
+export const MAX_RETRY_WAIT_MS = 60 * 60_000
+
 export async function readStatus(d: Driver): Promise<SyncStatus> {
   return { ...EMPTY_STATUS, ...((await kvReadJson<Partial<SyncStatus>>(d, KV_KEYS.syncStatus)) ?? {}) }
 }
