@@ -1,6 +1,6 @@
 import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
-import { decodeRow, decodeRows, encodeRow, type RecipeRecord } from '../rows'
+import { decodeRow, decodeRows, encodeRow, parseJson, type RecipeRecord } from '../rows'
 import { generateId } from '../../utils'
 import { checkSourceUrl } from '../../recipe-source-url'
 import type { Patch, RecipesRepo } from './types'
@@ -77,10 +77,33 @@ export function createRecipesRepo(d: Driver): RecipesRepo {
     },
 
     async remove(id) {
-      const res = await d.run('DELETE FROM recipes WHERE id = ?', [id])
-      if (res.changes === 0) return false
+      // One transaction: the recipe goes, and so do its links inside extra
+      // dishes, which are not foreign keys (docs/specs/meal-planner-depth.md
+      // 5.6). Each cleared row is an ordinary logged edit, so other devices
+      // receive it. The first dish's link (recipe_id) is cleared by the FK.
+      let series = false
+      const removed = await d.tx(async (t) => {
+        const res = await t.run('DELETE FROM recipes WHERE id = ?', [id])
+        if (res.changes === 0) return false
+        for (const table of ['meals', 'meal_series'] as const) {
+          const rows = await t.all<{ id: string; extra_dishes: string }>(
+            `SELECT id, extra_dishes FROM ${table}
+              WHERE EXISTS (SELECT 1 FROM json_each(${table}.extra_dishes) j WHERE json_extract(j.value, '$.recipe_id') = ?)`,
+            [id]
+          )
+          for (const row of rows) {
+            const dishes = parseJson<{ id: string; title: string; recipe_id: string | null }[]>(row.extra_dishes, [])
+            const cleared = dishes.map((dish) => (dish.recipe_id === id ? { ...dish, recipe_id: null } : dish))
+            await t.run(`UPDATE ${table} SET extra_dishes = ? WHERE id = ?`, [JSON.stringify(cleared), row.id])
+            if (table === 'meal_series') series = true
+          }
+        }
+        return true
+      })
+      if (!removed) return false
       emit('recipes')
       emit('meals')
+      if (series) emit('meal_series')
       return true
     },
 
