@@ -16,8 +16,9 @@
  * (v5-schema.json) in migrations-v5.test.ts, v6 (v6-schema.json) in
  * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, v8
  * (v8-schema.json) in migrations-v8.test.ts, v9 (v9-schema.json) in
- * migrations-v9.test.ts, v10 (v10-schema.json) in migrations-v10.test.ts, and
- * v11 (v11-schema.json) in migrations-v11.test.ts.
+ * migrations-v9.test.ts, v10 (v10-schema.json) in migrations-v10.test.ts, v11
+ * (v11-schema.json) in migrations-v11.test.ts, and v12 (v12-schema.json) in
+ * migrations-v12.test.ts.
  *
  * House rule for synced rows (from v10 on; docs/specs/household-sync.md 8.7):
  * migrations never write change_log because every device runs the same steps,
@@ -35,7 +36,9 @@
  * change without it. A device-only step (v10 is one) bumps SCHEMA_VERSION
  * only, never the shape. v11 (meal_planner_depth) is the first step under
  * this rule that changes synced tables: sync shape 2, with v11MealRow as its
- * row function.
+ * row function. v12 (sync_files) is device-only again: SCHEMA_VERSION only.
+ * Sync shape 3 (albums and media joining the synced set, lib/sync/codec.ts)
+ * changed no table, so it needed no step of its own.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -1123,6 +1126,48 @@ async function installV11Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'meal_series')
 }
 
+/**
+ * v12: household sync files (docs/specs/household-sync.md, sections 9 and
+ * 14.2; the queue is lib/sync/files.ts).
+ *
+ * One new DEVICE-ONLY table, created with CREATE TABLE only: no synced table is
+ * rebuilt or altered, no row is copied, deleted or rewritten, nothing is
+ * back-filled, no trigger is regenerated and the step does not need fkOff. So
+ * it does not change the sync shape, and an app build from before v12 still
+ * opens a v12 database: it never reads the table. Like sync_records it has no
+ * updated_at trigger and no change_log entries, is never in a backup
+ * (DEVICE_ONLY_TABLES in lib/db/backup.ts), and is wiped by eraseAll and when
+ * sync is turned off on this device.
+ *
+ * One entry per file a synced row names (media.file_name, kind 'photo'; a
+ * reward's or a recipe's `file:<name>` picture, kinds 'reward' and 'recipe'):
+ * the queue state of its `File` record (`file:<kind>:<name>`). 'upload': the
+ * file is here and its record is not saved yet; 'download': the row is here and
+ * the file is not; 'done': both; 'too_large': over MAX_SYNC_FILE_BYTES, so it
+ * stays on the device that has it. system_fields are the `File` record's
+ * encoded system fields once this device saved it or saw it in the zone (NULL:
+ * not known to be in iCloud). attempts and last_error count failed transfers
+ * (last_error is a CloudKit code, never file content).
+ */
+const V12 = `
+CREATE TABLE sync_files (
+  kind TEXT NOT NULL CHECK (kind IN ('photo', 'reward', 'recipe')),
+  name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('upload', 'download', 'done', 'too_large')),
+  system_fields TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  last_error TEXT,
+  PRIMARY KEY (kind, name)
+) WITHOUT ROWID;
+`
+
+/**
+ * The device-only tables of household sync (v10 sync_records and
+ * sync_quarantine, v12 sync_files): never in a backup, wiped by eraseAll and
+ * by turning sync off. lib/db/backup.ts lists them in DEVICE_ONLY_TABLES.
+ */
+export const SYNC_DEVICE_TABLES = ['sync_records', 'sync_quarantine', 'sync_files'] as const
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -1136,6 +1181,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 9, name: 'task_scheduling', sql: V9, run: installV9Triggers },
   { v: 10, name: 'household_sync', sql: V10 },
   { v: 11, name: 'meal_planner_depth', sql: V11, run: installV11Triggers },
+  { v: 12, name: 'sync_files', sql: V12 },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

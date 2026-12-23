@@ -292,6 +292,7 @@ export async function turnOffSync(d: Driver, opts: { notice?: OffNotice; epoch?:
     await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     await t.run('DELETE FROM sync_records')
     await t.run('DELETE FROM sync_quarantine')
+    await t.run('DELETE FROM sync_files')
     if (opts.notice) await kvWriteJson(t, KV_KEYS.syncStatus, { ...EMPTY_STATUS, notice: opts.notice })
     return true
   })

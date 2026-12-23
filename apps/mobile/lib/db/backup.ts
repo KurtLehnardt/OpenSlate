@@ -86,7 +86,7 @@ import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
-import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v11MealRow, v6SourceFromDescription } from './migrations'
+import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, SYNC_DEVICE_TABLES, v11MealRow, v6SourceFromDescription } from './migrations'
 import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
 import { BackupError, checkSemantics, checkType, columnsOf, type BackupRow } from './row-validator'
 
@@ -114,10 +114,11 @@ export type BackupTable = (typeof BACKUP_TABLES)[number]
  * Device-only tables: never in a backup, kept by a restore, wiped by eraseAll.
  * ics_feed_cache holds the downloaded copy of each subscribed calendar and its update status (last success, last error, validators),
  * so after a restore every subscription reads "Not updated yet" until it is refreshed.
- * sync_records and sync_quarantine (v10) are this device's household sync bookkeeping (lib/sync): a backup never
- * carries sync state, and a restore is refused while sync is on (importBackup), so they never describe restored rows.
+ * sync_records and sync_quarantine (v10) and sync_files (v12) are this device's household sync bookkeeping
+ * (lib/sync; SYNC_DEVICE_TABLES in migrations.ts): a backup never carries sync state, and a restore is refused while
+ * sync is on (importBackup), so they never describe restored rows.
  */
-export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache', 'sync_records', 'sync_quarantine'] as const
+export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache', ...SYNC_DEVICE_TABLES] as const
 
 /** kv keys that travel with a backup. See the header comment. */
 export const BACKUP_KV_KEYS = [
@@ -242,6 +243,9 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // value a row already has is kept), and the missing table restores as
   // empty, which is what that data means (the app could not repeat a meal yet).
   11: (tables) => withMealRowsV11(tables),
+  // v12 added sync_files, a device-only table that is never in a backup
+  // (DEVICE_ONLY_TABLES), and changed no backed-up table. Nothing to rewrite.
+  12: (tables) => tables,
 }
 
 /**

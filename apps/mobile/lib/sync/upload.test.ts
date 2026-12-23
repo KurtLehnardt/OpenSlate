@@ -656,14 +656,14 @@ describe('Replace iCloud with this device\'s data', () => {
     }
   })
 
-  it('records of tables outside the synced set (a later phase\'s albums) are never deleted by Replace (F4)', async () => {
+  it('records of tables outside the synced set (a later build\'s table) are never deleted by Replace (F4)', async () => {
     const ck = new FakeCloudKit()
     const { ipad } = await makePair(ck)
-    putRow(ck, zone, 'albums', { id: 'al1', household_id: 'h1', name: 'Trip' }, `2026-12-01T12:00:00.000Z|dev-new`)
+    putRow(ck, zone, 'gadgets', { id: 'g1', household_id: 'h1', name: 'Trip' }, `2026-12-01T12:00:00.000Z|dev-new`)
     await turnOffSync(ipad.db)
     expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
     expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
-    expect(ck.rowNames(zone)).toContain('albums:al1')
+    expect(ck.rowNames(zone)).toContain('gadgets:g1')
   })
 
   it('after restoring an older backup while the cloud has newer edits: the cloud equals this device, records it lacks are deleted, others converge', async () => {
