@@ -36,6 +36,45 @@ export const MAX_CHOSEN_ALBUMS = 200
 export const HOURS_MODES = ['always', 'night', 'custom'] as const
 export type HoursMode = (typeof HOURS_MODES)[number]
 
+/**
+ * Where the clock sits (#333): 'auto' keeps today's behaviour (it moves to a
+ * new place every few minutes, lib/screensaver/burnin.ts); the other nine pin
+ * it in one place of a three by three grid, row first.
+ */
+export const CLOCK_POSITIONS = [
+  'auto',
+  'top-left',
+  'top-center',
+  'top-right',
+  'middle-left',
+  'middle-center',
+  'middle-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+] as const
+export type ClockPosition = (typeof CLOCK_POSITIONS)[number]
+
+/** The clock text shadow: Off, Soft (today's look over photos) or Strong. */
+export const CLOCK_SHADOWS = ['off', 'soft', 'strong'] as const
+export type ClockShadow = (typeof CLOCK_SHADOWS)[number]
+
+/** Clock size, in percent of today's size. */
+export const CLOCK_SCALE_MIN = 50
+export const CLOCK_SCALE_MAX = 200
+export const CLOCK_SCALE_STEP = 10
+
+/** The panel behind the clock over photos: how see-through it is, in percent (today's panel is 60 percent opaque). */
+export const CLOCK_BACKGROUND_TRANSPARENCY_MIN = 0
+export const CLOCK_BACKGROUND_TRANSPARENCY_MAX = 100
+export const CLOCK_BACKGROUND_TRANSPARENCY_STEP = 10
+
+/** The clock text may be at most 80 percent see-through: it is never less than 20 percent opaque, so it cannot vanish. */
+export const CLOCK_TEXT_MIN_OPACITY_PERCENT = 20
+export const CLOCK_TEXT_TRANSPARENCY_MIN = 0
+export const CLOCK_TEXT_TRANSPARENCY_MAX = 100 - CLOCK_TEXT_MIN_OPACITY_PERCENT
+export const CLOCK_TEXT_TRANSPARENCY_STEP = 10
+
 export interface ScreensaverSettings {
   enabled: boolean
   /** One of IDLE_MINUTES_OPTIONS. */
@@ -56,6 +95,15 @@ export interface ScreensaverSettings {
   shuffle: boolean
   /** Photos source: show each photo's caption. */
   showCaption: boolean
+  /** The clock's place: 'auto' (it moves every few minutes) or one of nine fixed places. */
+  clockPosition: ClockPosition
+  /** The clock's size in percent of today's size, a whole number from CLOCK_SCALE_MIN to CLOCK_SCALE_MAX. */
+  clockScalePercent: number
+  clockShadow: ClockShadow
+  /** How see-through the panel behind the clock is over photos, whole percent 0 to 100. */
+  clockBackgroundTransparency: number
+  /** How see-through the clock text is, whole percent 0 to CLOCK_TEXT_TRANSPARENCY_MAX. */
+  clockTextTransparency: number
 }
 
 /** An hour (0-23) as the 'HH:mm' value the time picker uses. Stored settings stay whole hours. */
@@ -85,6 +133,12 @@ export const SCREENSAVER_DEFAULTS: Readonly<ScreensaverSettings> = Object.freeze
   intervalSeconds: 20,
   shuffle: true,
   showCaption: false,
+  // These five reproduce the overlay as it was before they existed (#333).
+  clockPosition: 'auto',
+  clockScalePercent: 100,
+  clockShadow: 'soft',
+  clockBackgroundTransparency: 40,
+  clockTextTransparency: 0,
 })
 
 function isHour(v: unknown): v is number {
@@ -93,6 +147,12 @@ function isHour(v: unknown): v is number {
 
 function oneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v)
+}
+
+/** A whole number clamped into [min, max]; a missing or non-numeric value is the default (a number that is not whole is rounded). */
+function clampedInt(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback
+  return Math.min(max, Math.max(min, Math.round(v)))
 }
 
 /** A list of distinct non-empty ids; anything else is dropped (and a non-array is an empty list). */
@@ -133,6 +193,16 @@ export function normalizeSettings(raw: unknown): ScreensaverSettings {
     intervalSeconds: (INTERVAL_SECONDS_OPTIONS as readonly unknown[]).includes(s.intervalSeconds) ? (s.intervalSeconds as number) : d.intervalSeconds,
     shuffle: typeof s.shuffle === 'boolean' ? s.shuffle : d.shuffle,
     showCaption: typeof s.showCaption === 'boolean' ? s.showCaption : d.showCaption,
+    clockPosition: oneOf(CLOCK_POSITIONS, s.clockPosition) ? s.clockPosition : d.clockPosition,
+    clockScalePercent: clampedInt(s.clockScalePercent, CLOCK_SCALE_MIN, CLOCK_SCALE_MAX, d.clockScalePercent),
+    clockShadow: oneOf(CLOCK_SHADOWS, s.clockShadow) ? s.clockShadow : d.clockShadow,
+    clockBackgroundTransparency: clampedInt(
+      s.clockBackgroundTransparency,
+      CLOCK_BACKGROUND_TRANSPARENCY_MIN,
+      CLOCK_BACKGROUND_TRANSPARENCY_MAX,
+      d.clockBackgroundTransparency
+    ),
+    clockTextTransparency: clampedInt(s.clockTextTransparency, CLOCK_TEXT_TRANSPARENCY_MIN, CLOCK_TEXT_TRANSPARENCY_MAX, d.clockTextTransparency),
   }
 }
 
