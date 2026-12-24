@@ -241,6 +241,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />
           <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
           <Stack.Screen name="settings/screensaver" options={{ title: 'Screensaver' }} />
+          <Stack.Screen name="settings/screensaver-albums" options={{ title: 'Albums from Photos' }} />
           <Stack.Screen name="settings/sleep" options={{ title: 'Sleep mode' }} />
           <Stack.Screen name="settings/routines" options={{ title: 'Routines' }} />
           <Stack.Screen name="settings/calendars" options={{ title: 'Calendars' }} />

@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Animated, Easing, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 import { Image } from 'expo-image'
-import { incomingSlot, initialLayers, layersReducer, videoLayerLingers } from '../../lib/screensaver/layers'
+import {
+  LIBRARY_PHOTO_LOAD_TIMEOUT_MS,
+  incomingSlot,
+  initialLayers,
+  isLibraryUri,
+  layersReducer,
+  videoLayerLingers,
+} from '../../lib/screensaver/layers'
 import { REST_PATH, motionPath, type MotionPath, type Size } from '../../lib/screensaver/photo-motion'
 import type { PhotoMotion } from '../../lib/screensaver/settings'
 import type { Slide } from '../../lib/screensaver/slideshow'
@@ -147,6 +154,19 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
   }, [current.id, current.kind])
   const lingering = videoLayerLingers(lastVideo, current, state)
   const videoSlide = current.kind === 'video' ? current : lingering ? lastVideo : null
+
+  // A Photos library photo whose turn it is but that has not appeared (its iCloud download stalled) is skipped after a while.
+  // Files in the app's own storage load at once and are left as they always were.
+  const currentShown = state.slots[state.front]?.id === current.id
+  const waitingLibraryPhoto = current.kind === 'photo' && isLibraryUri(current.uri) && !currentShown
+  const onFailedRef = useRef(onFailed)
+  onFailedRef.current = onFailed
+  useEffect(() => {
+    if (!waitingLibraryPhoto) return
+    const id = current.id
+    const t = setTimeout(() => onFailedRef.current(id), LIBRARY_PHOTO_LOAD_TIMEOUT_MS)
+    return () => clearTimeout(t)
+  }, [waitingLibraryPhoto, current.id])
 
   // The incoming photo is loaded: fade it in. The old photo stays fully visible underneath until the new one is opaque: no dip to black.
   const incoming = current.kind === 'video' ? null : incomingSlot(state, current)

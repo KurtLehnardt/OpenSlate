@@ -46,13 +46,34 @@ export const initialLayers: LayersState = { slots: [null, null], front: 0, loade
 
 export const backOf = (front: SlotIndex): SlotIndex => (front === 0 ? 1 : 0)
 
+/** A Photos library asset uri (iOS), which expo-image loads through PhotoKit (from iCloud when it has to). */
+export const isLibraryUri = (uri: string): boolean => uri.startsWith('ph://')
+
+/**
+ * How long a Photos library photo that is on turn may take to appear (an iCloud
+ * download that stalls): after this the slideshow skips it, so it never waits on one.
+ * The download starts earlier, while the photo before it shows (the hidden next layer).
+ */
+export const LIBRARY_PHOTO_LOAD_TIMEOUT_MS = 30_000
+
 /**
  * A key for a photo uri that survives how the platform reports it back:
  * percent-encoding, the scheme and any query differ, the last path segment (the
  * photo's file name, unique in the photos folder) does not.
+ *
+ * A Photos library uri (`ph://<asset id>/L0/001`) is keyed by the whole uri: its
+ * last segment is the same for every asset, so it would let a late load event of
+ * one library photo start the fade of another.
  */
 export function uriKey(uri: string): string {
   const path = uri.split(/[?#]/)[0]
+  if (isLibraryUri(path)) {
+    try {
+      return decodeURIComponent(path)
+    } catch {
+      return path
+    }
+  }
   const last = path.split('/').filter(Boolean).pop() ?? path
   try {
     return decodeURIComponent(last)

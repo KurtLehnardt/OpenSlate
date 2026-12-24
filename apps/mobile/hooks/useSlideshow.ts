@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
 import { mediaFileUri } from '../lib/media-files'
+import { libraryPort } from '../lib/photos-library/native'
+import { createLibraryPrefetcher, type LibraryPrefetcher } from '../lib/photos-library/prefetch'
 import type { PlaylistEntry } from '../lib/screensaver/playlist'
 import { createSlideshow, type Arrange, type Slideshow, type SlideshowSnapshot } from '../lib/screensaver/slideshow'
 
@@ -9,6 +11,10 @@ import { createSlideshow, type Arrange, type Slideshow, type SlideshowSnapshot }
  * store lives as long as the overlay content does: it starts on mount and
  * stops (timer released, listeners gone) on unmount. It pauses while the app
  * is not active (the video layer pauses its player at the same moment), and applies a new playlist or interval without restarting.
+ *
+ * Photos library entries (docs/specs/photos-library-albums.md) resolve through the
+ * prefetcher: a photo to its `ph://` uri, a video to its file once fetched (one
+ * ahead, lib/photos-library/prefetch). With no library entries it is never used.
  */
 export function useSlideshow(
   entries: readonly PlaylistEntry[],
@@ -26,9 +32,21 @@ export function useSlideshow(
   /** A swipe the other way: the previous slide (wrapping), with a full interval. */
   showPrevious: () => void
 } {
-  const [store] = useState<Slideshow>(() =>
-    createSlideshow({ resolveUri: (e) => mediaFileUri(e.fileName), arrange }, intervalMs, { startId })
-  )
+  const [{ store, prefetcher }] = useState<{ store: Slideshow; prefetcher: LibraryPrefetcher }>(() => {
+    // The prefetcher's callbacks run after a fetch settles, when the store exists.
+    const ref: { store: Slideshow | null } = { store: null }
+    const p = createLibraryPrefetcher({
+      getLocalUri: (assetId) => libraryPort.getLocalUri(assetId),
+      onReady: () => ref.store?.refreshFiles(),
+      onFailed: (id) => ref.store?.reportFailed(id),
+    })
+    ref.store = createSlideshow(
+      { resolveUri: (e) => (e.assetId !== undefined ? p.uriOf(e) : mediaFileUri(e.fileName)), arrange, prefetch: p.prefetch },
+      intervalMs,
+      { startId }
+    )
+    return { store: ref.store, prefetcher: p }
+  })
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
 
   useEffect(() => {
@@ -54,8 +72,9 @@ export function useSlideshow(
     return () => {
       sub.remove()
       store.stop()
+      prefetcher.stop()
     }
-  }, [store])
+  }, [store, prefetcher])
 
   const reportFailed = useCallback((id: string) => store.reportFailed(id), [store])
   const reportVideoEnded = useCallback((id: string) => store.reportVideoEnded(id), [store])

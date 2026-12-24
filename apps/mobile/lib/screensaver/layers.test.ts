@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backOf, incomingSlot, initialLayers, layersReducer, uriKey, videoLayerLingers, type LayersAction, type LayersState } from './layers'
+import { backOf, incomingSlot, initialLayers, isLibraryUri, layersReducer, uriKey, videoLayerLingers, type LayersAction, type LayersState } from './layers'
 import type { Slide } from './slideshow'
 
 const slide = (id: string): Slide => ({ id, uri: `file:///photos/${id}.jpg`, caption: null, kind: 'photo', durationSeconds: null })
@@ -109,6 +109,14 @@ describe('late load events', () => {
     let s = run([{ type: 'sync', current: odd, next: null }])
     s = run([{ type: 'loaded', slot: 1, uri: '/var/mobile/Documents/photos/my pic.jpg' }], s)
     expect(incomingSlot(s, odd)).toBe(1)
+  })
+
+  it('a Photos library uri is keyed whole: every one ends in the same segment, so a late load of one never matches another', () => {
+    expect(isLibraryUri('ph://ABC-1/L0/001')).toBe(true)
+    expect(isLibraryUri('file:///photos/a.jpg')).toBe(false)
+    expect(uriKey('ph://ABC-1/L0/001')).toBe('ph://ABC-1/L0/001')
+    expect(uriKey('ph://ABC-1/L0/001')).not.toBe(uriKey('ph://XYZ-2/L0/001'))
+    expect(uriKey('ph://ABC%2D1/L0/001?x=1')).toBe('ph://ABC-1/L0/001')
   })
 
   it('uriKey takes the file name and drops the query', () => {

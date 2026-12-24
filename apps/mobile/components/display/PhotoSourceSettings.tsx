@@ -1,7 +1,8 @@
 import React, { useMemo } from 'react'
-import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
+import { Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { useAlbumsQuery } from '../../hooks/queries/usePhotosQuery'
 import { photoCountLabel } from '../../lib/photo-albums'
+import { albumKindLabel, albumTitle, withoutAlbum } from '../../lib/photos-library/albums'
 import { useReduceMotion } from '../../hooks/useReduceMotion'
 import {
   INTERVAL_SECONDS_OPTIONS,
@@ -19,6 +20,8 @@ interface Props {
   /** Saves a patch (the screen's admin-checked change). */
   change: (patch: Partial<ScreensaverSettings>) => void
   disabled?: boolean
+  /** Opens the Photos library album picker (app/settings/screensaver-albums). */
+  onAddAlbums?: () => void
 }
 
 const MODE_LABELS: Record<AlbumMode, string> = { marked: 'Albums marked for the screensaver', chosen: 'Choose albums' }
@@ -36,6 +39,15 @@ const TRANSITION_HINTS: Record<PhotoTransition, string> = {
   cut: 'The next photo replaces the last one at once',
 }
 
+/** Under the Photos library heading: what it is, and that it is this device's own choice. */
+export const LIBRARY_HINT =
+  'Show albums straight from the Photos app, including photos and videos in iCloud Photos. Nothing is imported or copied: ' +
+  'the albums are read on this device each time the screensaver starts, so new photos in them show up by themselves. ' +
+  'Each device chooses its own albums; the choice is not shared with other devices.'
+export const LIBRARY_VIDEO_HINT =
+  'Videos from Photos longer than 2 minutes, and slow-motion videos, are not shown. If access to Photos is turned off in iOS Settings, these albums are skipped.'
+export const IMPORTED_HINT = 'Copies kept in OpenSlate, added on the Photos screen. They play together with the albums from Photos.'
+
 /** Under the motion and transition choices: what Reduce Motion does to them. */
 export const REDUCE_MOTION_HINT = 'With Reduce Motion on in iOS Settings, photos do not move and every change is a cut, whatever is chosen here.'
 export const REDUCE_MOTION_ON_NOTE = 'Reduce Motion is on, so photos are not moving and changes are cuts.'
@@ -43,10 +55,14 @@ export const REDUCE_MOTION_ON_NOTE = 'Reduce Motion is on, so photos are not mov
 /**
  * The photo slideshow options of the screensaver settings (#178): which
  * albums, how long each photo stays, shuffle and captions. Rendered by
- * app/settings/screensaver.tsx when the source is Photos. "Use for
- * screensaver" is the switch on each album (albums.is_screensaver).
+ * app/settings/screensaver.tsx when the source is Photos.
+ *
+ * Albums from the Photos library come first (docs/specs/photos-library-albums.md):
+ * read in place, chosen with Add albums (the picker screen) and removed here.
+ * The imported albums follow, as before: "Use for screensaver" is the switch on
+ * each album (albums.is_screensaver).
  */
-export function PhotoSourceSettings({ settings, change, disabled = false }: Props) {
+export function PhotoSourceSettings({ settings, change, disabled = false, onAddAlbums }: Props) {
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { albums } = useAlbumsQuery()
@@ -74,17 +90,71 @@ export function PhotoSourceSettings({ settings, change, disabled = false }: Prop
 
   const markedCount = albums.filter((a) => a.is_screensaver).length
   const chosenCount = albums.filter((a) => settings.albumIds.includes(a.id)).length
-  const empty = settings.albumMode === 'marked' ? markedCount === 0 : chosenCount === 0
+  const importedEmpty = settings.albumMode === 'marked' ? markedCount === 0 : chosenCount === 0
+  // Albums from Photos are iOS only (PhotoKit and iCloud Photos; Android declares no media permission).
+  const libraryOffered = Platform.OS === 'ios'
+  const library = libraryOffered ? settings.libraryAlbums : []
+  const empty = importedEmpty && library.length === 0
 
   return (
     <View>
-      <Text style={[styles.title, styles.spaced]}>Photos from</Text>
+      {libraryOffered && (
+        <View testID="library-section">
+          <Text style={[styles.title, styles.spaced]}>Albums from Photos</Text>
+          <Text style={styles.hint}>{LIBRARY_HINT}</Text>
+          {library.length === 0 ? (
+            <Text style={styles.hint}>No albums from Photos yet.</Text>
+          ) : (
+            <View style={styles.gap} testID="library-albums">
+              {library.map((ref) => {
+                const title = albumTitle(ref.title)
+                return (
+                  <View key={ref.id} style={styles.row}>
+                    <View style={styles.rowText}>
+                      <Text style={styles.label} numberOfLines={1}>
+                        {title}
+                      </Text>
+                      <Text style={styles.hint}>{albumKindLabel(ref)}</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.textButton}
+                      onPress={() => change({ libraryAlbums: withoutAlbum(library, ref.id) })}
+                      disabled={disabled}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${title}`}
+                      accessibilityHint="The screensaver stops showing this album. Nothing is deleted from Photos."
+                      accessibilityState={{ disabled }}
+                    >
+                      <Text style={[styles.textButtonText, { color: accent }]}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                )
+              })}
+            </View>
+          )}
+          <TouchableOpacity
+            style={[styles.button, styles.gap, { backgroundColor: accent }]}
+            onPress={onAddAlbums}
+            disabled={disabled || !onAddAlbums}
+            accessibilityRole="button"
+            accessibilityLabel="Add albums from Photos"
+            accessibilityHint="Lists the albums in the Photos app on this device"
+            accessibilityState={{ disabled: disabled || !onAddAlbums }}
+          >
+            <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Add albums…</Text>
+          </TouchableOpacity>
+          <Text style={styles.hint}>{LIBRARY_VIDEO_HINT}</Text>
+        </View>
+      )}
+
+      <Text style={[styles.title, styles.spaced]}>{libraryOffered ? 'Imported albums' : 'Photos from'}</Text>
+      {libraryOffered && <Text style={[styles.hint, styles.below]}>{IMPORTED_HINT}</Text>}
       <View style={styles.chipRow} accessibilityRole="radiogroup">
         {MODES.map((m) => chip(MODE_LABELS[m], settings.albumMode === m, () => change({ albumMode: m }), m))}
       </View>
       {settings.albumMode === 'chosen' &&
         (albums.length === 0 ? (
-          <Text style={styles.hint}>There are no albums yet. Create one in Photos.</Text>
+          <Text style={styles.hint}>There are no imported albums yet. Create one on the Photos screen of OpenSlate.</Text>
         ) : (
           <View style={[styles.chipRow, styles.gap]}>
             {albums.map((a) =>
@@ -95,8 +165,8 @@ export function PhotoSourceSettings({ settings, change, disabled = false }: Prop
       {settings.albumMode === 'marked' && (
         <Text style={styles.hint}>
           {markedCount === 0
-            ? 'No album is marked yet. Turn on Use for screensaver on an album in Photos.'
-            : `${markedCount} ${markedCount === 1 ? 'album is' : 'albums are'} marked in Photos.`}
+            ? 'No imported album is marked yet. Turn on Use for screensaver on an album on the Photos screen.'
+            : `${markedCount} ${markedCount === 1 ? 'album is' : 'albums are'} marked on the Photos screen.`}
         </Text>
       )}
       {empty && <Text style={styles.hint}>With no photos or videos to show, the screensaver shows the clock alone.</Text>}
@@ -172,4 +242,9 @@ const makeStyles = (colors: Palette) =>
       justifyContent: 'center',
     },
     chipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+    below: { marginTop: 0, marginBottom: 12 },
+    button: { minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+    buttonText: { fontSize: 16, fontWeight: '700' },
+    textButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 8 },
+    textButtonText: { fontSize: 15, fontWeight: '600' },
   })
