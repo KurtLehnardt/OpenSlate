@@ -5,9 +5,16 @@
  * on the home tab, and a cold start goes straight there.
  */
 import { describe, expect, it } from 'vitest'
-import { renderApp } from '../harness/app'
+import { renderApp, type App } from '../harness/app'
 import { KV_KEYS } from '../../lib/db/kv-keys'
 import { SECURE_KEYS } from '../../lib/db/kv'
+
+/** No Modal is up (the profile picker, a PIN prompt, a join sheet) and no Alert is open. */
+function expectNothingPresented(app: App) {
+  expect(app.screen.dialogs()).toEqual([])
+  expect(app.screen.queryByText('Switch profile')).toBeNull()
+  expect(app.natives.alerts.filter((a) => a.open)).toEqual([])
+}
 
 describe('J1 onboarding (fresh install)', () => {
   it('creates the household through the wizard and lands on the home tab', async () => {
@@ -53,13 +60,15 @@ describe('J1 onboarding (fresh install)', () => {
     expect(app.db.all('SELECT id FROM households')).toEqual([])
     await app.press('Finish setup')
 
-    // Home: the Calendar tab of the tab shell, with the rail's Calendar item selected.
+    // Home: the Calendar tab of the tab shell, with the rail's Calendar item selected, and nothing
+    // over it: the wizard chose the current profile, so the "Switch profile" picker stays down.
     expect(app.route()).toMatchObject({ pathname: '/calendar', segments: ['(tabs)', 'calendar'], stack: ['(tabs)'] })
+    expectNothingPresented(app)
     expect(app.screen.getByLabel('Calendar tab').getAttribute('aria-selected')).toBe('true')
     expect(app.screen.queryByText('Welcome to OpenSlate')).toBeNull()
     // The calendar shows the new members (its member filter).
-    expect(app.screen.has('Mom')).toBe(true)
-    expect(app.screen.has('Bo')).toBe(true)
+    expect(app.screen.getByText('Mom')).toBeTruthy()
+    expect(app.screen.getByText('Bo')).toBeTruthy()
 
     // The rows the wizard wrote, in one household.
     const households = app.db.all<{ id: string; name: string; timezone: string }>('SELECT id, name, timezone FROM households')
@@ -76,15 +85,14 @@ describe('J1 onboarding (fresh install)', () => {
     expect(kv[KV_KEYS.onboardingComplete]).toBe('1')
     expect(kv[KV_KEYS.currentMemberId]).toBe(members[0].id)
 
-    // The change log has an insert for the household and each member (what household sync would push).
-    const log = app.db.all<{ table_name: string; row_id: string; op: string }>("SELECT table_name, row_id, op FROM change_log WHERE table_name IN ('households', 'members') ORDER BY seq")
-    expect(log).toEqual(
-      expect.arrayContaining([
-        { table_name: 'households', row_id: households[0].id, op: 'I' },
-        { table_name: 'members', row_id: members[0].id, op: 'I' },
-        { table_name: 'members', row_id: members[1].id, op: 'I' },
-      ])
-    )
+    // The change log (what household sync would push) is exactly one insert for the household and
+    // one per member, parent first: no duplicates, no stray updates.
+    const log = app.db.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log ORDER BY seq')
+    expect(log).toEqual([
+      { table_name: 'households', row_id: households[0].id, op: 'I' },
+      { table_name: 'members', row_id: members[0].id, op: 'I' },
+      { table_name: 'members', row_id: members[1].id, op: 'I' },
+    ])
 
     // The PIN is in the Keychain as a PBKDF2 record, never as the digits.
     const pin = app.natives.keychain.get(SECURE_KEYS.pinHash)
@@ -97,8 +105,9 @@ describe('J1 onboarding (fresh install)', () => {
     // A cold start on the same database and Keychain: straight to the calendar, no profile picker.
     await app.relaunch()
     expect(app.route()).toMatchObject({ pathname: '/calendar', stack: ['(tabs)'] })
+    expectNothingPresented(app)
     expect(app.screen.queryByText('Welcome to OpenSlate')).toBeNull()
-    expect(app.screen.queryByText('Who is using OpenSlate?')).toBeNull()
+    expect(app.screen.getByLabel('Calendar tab').getAttribute('aria-selected')).toBe('true')
     expect(app.natives.keychain.get(SECURE_KEYS.pinHash)).toBe(pin)
   })
 })

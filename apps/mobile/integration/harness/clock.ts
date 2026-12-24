@@ -1,10 +1,14 @@
 /**
- * The fake clock: vitest's fake timers (Date, setTimeout/setInterval,
- * requestAnimationFrame) starting at the journey's `now`, plus the creation
- * stack of every timer, so the leak guard can say where a timer that outlived
- * the app was set. Microtasks, setImmediate and process.nextTick stay real:
- * the database driver is synchronous under async functions, so a write and
- * its promise chain settle without time passing.
+ * The fake clock: vitest's fake timers (Date, performance.now, Intl's
+ * "now", setTimeout/setInterval, requestAnimationFrame) starting at the
+ * journey's `now`, plus the creation stack of every timer, so the leak guard
+ * can say where a timer that outlived the app was set. Microtasks,
+ * setImmediate and process.nextTick stay real: the database driver is
+ * synchronous under async functions, so a write and its promise chain settle
+ * without time passing.
+ *
+ * performance.now() is faked because the PIN lockout countdown and the admin
+ * unlock window (lib/pin.ts, lib/pin-guard.ts) run on it.
  */
 import { vi } from 'vitest'
 
@@ -33,6 +37,12 @@ export interface FakeClock {
   now(): Date
   /** Milliseconds until the next timer fires (Infinity when none). */
   nextDue(): number
+  /**
+   * Milliseconds to the next timer that settling should run: one due within 1 ms (a zero-delay
+   * timer set while timers run is due 1 ms later) or an animation frame (due within a frame).
+   * Infinity when none.
+   */
+  nextSettle(): number
   pending(): PendingTimer[]
   uninstall(): void
 }
@@ -41,17 +51,18 @@ export interface FakeClock {
 const idOf = (handle: unknown): number => Number(handle)
 
 /** The frames of a creation stack that belong to the app (not node_modules, vitest or this harness). */
-function appFrames(stack: string | undefined): string {
+export function appFrames(stack: string | undefined): string {
   const lines = (stack ?? '').split('\n').slice(1).map((l) => l.trim())
   const app = lines.filter((l) => /apps\/mobile\/(app|components|hooks|lib|contexts|theme|modules)\//.test(l))
-  return (app.length > 0 ? app : lines.filter((l) => !l.includes('/integration/harness/clock'))).slice(0, 4).join('\n      ')
+  // Otherwise the first frames outside the harness itself and node_modules (a journey or self-test).
+  const rest = lines.filter((l) => !l.includes('/node_modules/') && !l.includes('node:') && (!l.includes('/integration/harness/') || l.includes('.test.')))
+  return (app.length > 0 ? app : rest).slice(0, 4).join('\n      ')
 }
 
 export function installClock(now: Date): FakeClock {
-  vi.useFakeTimers({
-    now,
-    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'],
-  })
+  // 'Intl' is supported by vitest's bundled fake-timers but missing from its FakeMethod type.
+  const toFake = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance', 'Intl', 'requestAnimationFrame', 'cancelAnimationFrame']
+  vi.useFakeTimers({ now, toFake: toFake as NonNullable<Parameters<typeof vi.useFakeTimers>[0]>['toFake'] })
   const g = globalThis as unknown as Record<string, ((...a: unknown[]) => unknown) & { clock?: SinonClock }>
   const clock = g.setTimeout.clock
   if (!clock) throw new Error('integration clock: fake timers did not install (no setTimeout.clock)')
@@ -72,6 +83,11 @@ export function installClock(now: Date): FakeClock {
   return {
     now: () => new Date(clock.now),
     nextDue: () => timers().reduce((min, t) => Math.min(min, t.callAt - clock.now), Infinity),
+    nextSettle: () =>
+      timers().reduce((min, t) => {
+        const dueIn = t.callAt - clock.now
+        return dueIn <= 1 || t.type === 'AnimationFrame' ? Math.min(min, Math.max(0, dueIn)) : min
+      }, Infinity),
     pending: () =>
       timers().map((t) => ({ type: t.type, dueIn: t.callAt - clock.now, interval: t.interval, createdBy: stacks.has(t.id) ? appFrames(stacks.get(t.id)) : `(no stack) ${String((t as unknown as { func: unknown }).func).slice(0, 300)}` })),
     uninstall: () => {

@@ -19,7 +19,7 @@
  */
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useSyncExternalStore } from 'react'
 import { reactNativeMock } from '../../components/testing/rn-dom-mock'
-import { world, type AlertButton } from './world'
+import { addListener, world, type AlertButton } from './world'
 
 type Props = Record<string, unknown> & { children?: React.ReactNode; ref?: React.Ref<unknown> }
 type Comp = (props: Props) => React.ReactNode
@@ -384,11 +384,7 @@ function windowDims(): WindowDims {
   }
   return dims
 }
-const subscribeWindow = (fn: () => void) => {
-  const set = world().windowListeners
-  set.add(fn)
-  return () => void set.delete(fn)
-}
+const subscribeWindow = (fn: () => void) => addListener(world().windowListeners, fn)
 
 const Dimensions = {
   get: (_which: 'window' | 'screen') => windowDims(),
@@ -407,9 +403,7 @@ const AppState = {
   isAvailable: true,
   addEventListener: (type: string, fn: (s: string) => void) => {
     if (type !== 'change') return remover
-    const set = world().appState.listeners
-    set.add(fn)
-    return { remove: () => void set.delete(fn) }
+    return { remove: addListener(world().appState.listeners, fn) }
   },
 }
 

@@ -45,7 +45,7 @@ export interface DeviceSpec {
   width: number
   height: number
   insets: { top: number; bottom: number; left: number; right: number }
-  /** What Intl reports as the device zone. The process zone is fixed by the config (TZ). */
+  /** The system appearance (useColorScheme, Appearance). The device zone is the process zone, TZ in the config. */
   colorScheme: 'light' | 'dark'
 }
 
@@ -95,6 +95,13 @@ export interface World {
   unroutedFetches: string[]
   /** Windows-size listeners (Dimensions, useWindowDimensions). */
   windowListeners: Set<() => void>
+  /**
+   * Where each AppState, window and notification-response listener was added (its stack), so the
+   * leak guard can name a component that never removed one.
+   */
+  listenerOrigins: Map<unknown, string>
+  /** Native modules the app required that no fake answers (the leak guard fails on them). */
+  unmappedRequires: string[]
   /** The database file the app opens (expo-sqlite stands in as node:sqlite on this file). */
   dbPath: string
   dbDir: string
@@ -137,6 +144,8 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     fetchCalls: [],
     unroutedFetches: [],
     windowListeners: new Set(),
+    listenerOrigins: new Map(),
+    unmappedRequires: [],
     dbDir,
     dbPath,
     drivers: new Set(),
@@ -159,6 +168,15 @@ export function world(): World {
 
 export function hasWorld(): boolean {
   return (globalThis as Holder)[KEY] !== undefined
+}
+
+/** Add a native listener and remember where it was added. Returns the remover. */
+export function addListener<T>(set: Set<T>, fn: T): () => void {
+  set.add(fn)
+  world().listenerOrigins.set(fn, new Error().stack ?? '')
+  return () => {
+    set.delete(fn)
+  }
 }
 
 export function setWorld(w: World | null): void {

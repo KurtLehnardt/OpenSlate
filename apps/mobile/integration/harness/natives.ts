@@ -8,7 +8,7 @@
  * `app.natives` before or during the run.
  */
 import React from 'react'
-import { world, type PermissionAnswer, type ScheduledNotification } from './world'
+import { addListener, world, type PermissionAnswer, type ScheduledNotification } from './world'
 
 const permission = (state: PermissionAnswer) => ({
   status: state,
@@ -71,11 +71,7 @@ export const notifications = {
     n.scheduled.set(identifier, { identifier, content: req.content, trigger: req.trigger })
     return identifier
   },
-  addNotificationResponseReceivedListener: (fn: (r: unknown) => void) => {
-    const set = world().notifications.responseListeners
-    set.add(fn)
-    return { remove: () => void set.delete(fn) }
-  },
+  addNotificationResponseReceivedListener: (fn: (r: unknown) => void) => ({ remove: addListener(world().notifications.responseListeners, fn) }),
   addNotificationReceivedListener: () => ({ remove: () => {} }),
   getLastNotificationResponse: () => world().notifications.lastResponse,
   getLastNotificationResponseAsync: async () => world().notifications.lastResponse,

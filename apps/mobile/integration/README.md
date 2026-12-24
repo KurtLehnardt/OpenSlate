@@ -67,10 +67,16 @@ Rules of thumb:
 - **Assert both sides.** Check what is on screen (`app.screen`) and what is stored (`app.db`, a
   separate read connection to the database file, so it sees committed rows only). Check
   `change_log` when the write should reach household sync.
-- **Never wait by hand.** Every helper returns once the app is idle: no timer due now, no query
-  fetching, no mutation pending. Time moves only with `app.advance(ms)`.
+- **Never wait by hand.** Every helper returns once the app is idle: no timer due now, no animation
+  frame pending, no query fetching, no mutation pending. App time (`Date`, `performance.now()`,
+  `Intl`'s "now") moves only with `app.advance(ms)`.
 - **Find things the way VoiceOver does.** Prefer accessibility labels. A screen the router keeps
-  mounted under the top one, or an inactive tab, is `hidden` and ignored by every query.
+  mounted under the top one, or an inactive tab, is `hidden` and ignored by every query. While a
+  Modal is up (a sheet, the PIN prompt, the profile picker), only the topmost one is in scope, as on
+  iOS, where it takes every touch. While an Alert is open, `press`, `type` and `submit` throw until
+  the journey answers it with `answerAlert`.
+- **Check that nothing is presented** when a screen should be bare: `app.screen.dialogs()` lists
+  the Modals that are up.
 - **One file per area, about a second or two per journey.** A launch costs about 100 to 300 ms once
   the first one in a file has loaded the module graph.
 
@@ -87,16 +93,16 @@ Rules of thumb:
 
 | Member | |
 |---|---|
-| `screen` | `text()`, `has()`, `getByText`, `getByLabel`, `getByTestId`, their `query*` and `getAll*` forms, `buttons()` |
-| `press(target)` | Tap by label or text (or an element). Fails when nothing matches, several things match, or it is disabled |
-| `type(field, text)` / `submit(field)` | Replace a field's text / press return |
+| `screen` | `text()`, `has()`, `getByText`, `getByLabel`, `getByTestId`, their `query*` and `getAll*` forms, `fields()`, `buttons()`, `dialogs()` |
+| `press(target)` | Tap by label or text (or an element): `touchstart` and `touchend` (bubbling, so the screensaver's idle reset and sleep wake see them), then `click`. Fails when nothing matches, several things match, it is disabled, or an Alert is open |
+| `type(field, text)` / `submit(field)` | Replace a field's text, cut to its `maxLength` as the keyboard would / press return |
 | `navigate(href)` | Push a route from outside the UI (a deep link, a notification tap) |
 | `route()` | `{ file, segments, pathname, params, stack }` of the focused screen |
 | `waitForIdle()` / `advance(ms)` | Settle now / move the clock and fire what falls due |
 | `answerAlert(button)` | Press a button of the newest open `Alert.alert` (`natives.alerts` keeps them all) |
 | `repos()` | The running app's own repositories, so a write emits on its change bus |
 | `db.all(sql, ...)` / `db.get(sql, ...)` | Read the database file |
-| `natives` | The device: `keychain`, `notifications` (permission, scheduled), `alerts`, `actionSheets`, `haptics`, `openedUrls`, `shares`, `announcements`, `scrolls`, `appState`, `fetchRoutes`, `nativeModules` |
+| `natives` | The device: `keychain`, `notifications` (permission, scheduled), `alerts`, `actionSheets`, `haptics`, `openedUrls`, `shares`, `announcements`, `scrolls`, `appState`, `fetchRoutes`, `nativeModules`, `queryClients` |
 | `relaunch()` | Unmount, run the leak guard, reset the module graph and launch again on the same file and device |
 | `allowConsoleError(re)` | Let an expected `console.error` pass the leak guard |
 
@@ -120,15 +126,19 @@ Rules of thumb:
 
 `require()` does not go through `vi.mock`, so `setup.ts` also answers the modules the app requires
 lazily (`expo-notifications`, react-native's `AppState`, `expo-file-system`, ...) with the same fakes.
+A native package that app code requires with no fake fails the test, instead of letting the app
+quietly take its "module unavailable" path.
 
 ## The clock
 
-`vi.useFakeTimers` fakes `Date`, `setTimeout`, `setInterval` and `requestAnimationFrame` from `now`.
+`vi.useFakeTimers` fakes `Date`, `performance.now()`, `Intl`'s "now" (a `format()` with no date),
+`setTimeout`, `setInterval` and `requestAnimationFrame` from `now`. `performance.now()` matters: the
+PIN lockout countdown (`lib/pin.ts`) and the admin unlock window (`lib/pin-guard.ts`) run on it.
 Microtasks, `setImmediate` and `process.nextTick` stay real: the database is synchronous under async
 functions, so a write and everything chained to it settle without time passing. The change bus
-flushes on a zero-delay timer, so `waitForIdle()` delivers it, the invalidations and the refetches.
-The screensaver idle timer, the minute tick and the day rollover fire only when a journey calls
-`advance()`.
+flushes on a zero-delay timer, so `waitForIdle()` delivers it, the invalidations and the refetches;
+it also runs pending animation frames (moving the clock by up to a frame). The screensaver idle
+timer, the minute tick and the day rollover fire only when a journey calls `advance()`.
 
 ## The leak guard
 
@@ -137,13 +147,19 @@ the way a process exit drops it, and the test fails when:
 
 - a timer is still pending, with the file and line that set it (this makes the
   `DayView` scroll-timer class of flake deterministic);
+- an AppState, window-size or notification-response listener is still registered, with the line
+  that added it;
 - a query is still fetching or a mutation is still pending;
+- an Alert is still open;
 - `console.error` was called (act warnings, key warnings, an error boundary that caught a render
   error, anything the app logged with `logError`), unless the journey allowed it;
-- a fetch had no route.
+- a fetch had no route, or app code required a native module no fake answers.
 
-Timers that live as long as the process, not a screen, are listed in `PROCESS_LIFETIME_TIMERS` in
-`harness/leaks.ts`, each with the reason. Today that is only the calendar trace's file writer.
+Timers and listeners that live as long as the process, not a screen, are listed in
+`PROCESS_LIFETIME_TIMERS` and `PROCESS_LIFETIME_LISTENERS` in `harness/leaks.ts`, each with the
+reason: today the calendar trace's file writer and the device time zone watch. A stopped launch
+drops every listener, as a process exit would, so a dead module graph never hears the next one's
+AppState changes.
 
 ## What the harness cannot see
 
@@ -155,11 +171,17 @@ It runs React DOM on V8, not React Native on Fabric and Hermes. Use a simulator 
   before the next render (`native-driver-animated.tsx` models one case for unit tests).
 - **Fabric's rules.** A React-set transform on a view Animated has written to is applied here and
   ignored on the device.
-- **Gestures and the responder system.** Taps are DOM clicks. Swipes, long presses and a drag that
-  ends on a Pressable are not modelled, and swipe actions stay closed.
+- **Gestures and the responder system.** A tap is a touchstart, a touchend and a click on the
+  element. Swipes, long presses and a drag that ends on a Pressable are not modelled, and swipe
+  actions stay closed.
 - **iOS presentation.** A `Modal` is a `div`: a second modal over the first is not refused, and
   `onDismiss` comes on the next tick, not after an animation.
-- **Navigation details.** No transitions and no swipe back. A tab's screen stays mounted once
-  visited, like bottom tabs; there are no nested stacks inside groups (`app/` has none).
+- **Navigation details.** The router follows expo-router 6: `navigate` pushes unless the route is
+  already focused, and `dismissTo` pops back merging params. It has no transitions and no swipe back,
+  never reads `unstable_settings.initialRouteName` (it only orders tab history, and back never moves
+  between tabs here), and supports no nested stacks inside groups (`app/` has none). A tab's screen
+  stays mounted once visited, like bottom tabs.
+- **Text input details.** `type()` replaces the field's text; it honours `maxLength` but not iOS
+  auto-capitalisation, autocorrect or the keyboard type.
 - **Hermes and the real expo-sqlite driver**, release builds, and the system UI (permission prompts,
   the share sheet, iCloud sharing).

@@ -21,8 +21,18 @@
  * useIsFocused, useNavigation (setOptions, addListener incl. beforeRemove,
  * dispatch, navigate, goBack), Redirect and Link.
  *
- * Not modelled: transitions, gestures (swipe back), deep-link URL parsing
- * beyond path + query, nested stacks inside groups (none exist in app/).
+ * Semantics follow expo-router 6 (React Navigation 7): `navigate` pushes unless
+ * the route is already the focused one (then it updates its params), and
+ * `dismissTo` pops back to an earlier screen, merging params, or replaces when
+ * the route is not in the stack.
+ *
+ * Differences from expo-router, none of which app/ depends on today:
+ *   - `unstable_settings.initialRouteName` is not read. It only decides which
+ *     tab sits first in a tab navigator's history, and this router has no
+ *     back behaviour between tabs (back pops the deepest stack only).
+ *   - No transitions, no gestures (swipe back), no deep-link URL parsing
+ *     beyond path and query, and no nested stacks inside groups (app/ has
+ *     none).
  */
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { Text, TouchableOpacity, View } from 'react-native'
@@ -116,7 +126,9 @@ export function buildRouteTable(glob: Record<string, () => Promise<unknown>>): R
 }
 
 /** Every file under app/, as expo-router sees them (lazy: loadRouteModules imports them). */
-export const appRouteFiles = (): Record<string, () => Promise<unknown>> => import.meta.glob('../../app/**/*.tsx')
+export const appRouteFiles = (): Record<string, () => Promise<unknown>> =>
+  // A local cast (Vite's type is not in the app's tsconfig, and must not be: Metro has no glob).
+  (import.meta as unknown as { glob: (pattern: string) => Record<string, () => Promise<unknown>> }).glob('../../app/**/*.tsx')
 
 export async function loadRouteModules(table: RouteTable): Promise<void> {
   await Promise.all(
@@ -209,7 +221,7 @@ function build(chain: ChildNode[], params: Params): Entry {
 
 const sameParams = (a: Params, b: Params) => JSON.stringify(a) === JSON.stringify(b)
 
-/** Apply a navigation to `state` for `chain`, immutably. Returns null when nothing changes. */
+/** Apply a navigation to `state` for `chain`, immutably (the same state when nothing changes). */
 function apply(state: NavState, chain: ChildNode[], params: Params, mode: Mode): NavState {
   const [head, ...rest] = chain
   const focused = state.entries[state.index]
@@ -227,15 +239,8 @@ function apply(state: NavState, chain: ChildNode[], params: Params, mode: Mode):
   }
   // A stack.
   if (focused && focused.node.name === head.name && head.kind === 'layout') return descend(state.index)
-  if (mode === 'navigate') {
-    for (let i = state.entries.length - 1; i >= 0; i--) {
-      const e = state.entries[i]
-      if (e.node.name !== head.name) continue
-      if (head.kind === 'leaf' && !sameParams(e.params, params)) continue
-      const popped = { ...state, entries: state.entries.slice(0, i + 1), index: i }
-      return rest.length === 0 ? popped : apply(popped, chain, params, 'replace')
-    }
-  }
+  // expo-router 6: navigate to the focused route updates it in place; anywhere else it pushes.
+  if (mode === 'navigate' && focused && focused.node.name === head.name) return descend(state.index)
   if (mode === 'replace' && focused && focused.node.name === head.name && head.kind === 'leaf' && sameParams(focused.params, params)) return state
   const entry = build(chain, params)
   if (mode === 'replace' && state.entries.length > 0) {
@@ -336,7 +341,8 @@ export class RouterStore {
 
   dispatch(action: Action, force = false) {
     if (action.type === 'NAVIGATE') return this.navigate((action as { href: Href }).href, (action as { mode: Mode }).mode, force)
-    if (action.type === 'GO_BACK' || action.type === 'POP') return this.back(force)
+    if (action.type === 'GO_BACK') return this.back(force)
+    if (action.type === 'POP') return this.back(force, Number((action as { count?: number }).count ?? 1))
     if (action.type === 'POP_TO_TOP') return this.dismissAll(force)
   }
 
@@ -356,12 +362,20 @@ export class RouterStore {
     this.set(next)
   }
 
-  back(force = false) {
-    const popped = popDeepest(this.state)
-    if (!popped) return
-    if (!force && !this.allowRemove([popped.removed], { type: 'GO_BACK' })) return
-    this.log.push('back')
-    this.set(popped.state)
+  /** Pop `count` screens off the deepest stacks of the focused chain. */
+  back(force = false, count = 1) {
+    let state = this.state
+    const removed: Entry[] = []
+    for (let n = 0; n < count; n++) {
+      const popped = popDeepest(state)
+      if (!popped) break
+      state = popped.state
+      removed.push(popped.removed)
+    }
+    if (removed.length === 0) return
+    if (!force && !this.allowRemove(removed, count > 1 ? { type: 'POP', count } : { type: 'GO_BACK' })) return
+    this.log.push(count > 1 ? `back ${removed.length}` : 'back')
+    this.set(state)
   }
 
   canGoBack(): boolean {
@@ -410,9 +424,7 @@ export class RouterStore {
     back: () => this.back(),
     canGoBack: () => this.canGoBack(),
     canDismiss: () => this.state.entries.length > 1,
-    dismiss: (count = 1) => {
-      for (let i = 0; i < count; i++) this.back()
-    },
+    dismiss: (count = 1) => this.back(false, count),
     dismissAll: () => this.dismissAll(),
     dismissTo: (href: Href) => {
       const target = resolveHref(this.table, href)
@@ -421,8 +433,12 @@ export class RouterStore {
       if (i < 0) return this.navigate(href, 'replace')
       const removed = this.state.entries.slice(i + 1)
       if (removed.length > 0 && !this.allowRemove(removed, { type: 'POP', count: removed.length })) return
-      this.set({ ...this.state, entries: this.state.entries.slice(0, i + 1), index: i })
-      if (target.chain.length > 1) this.navigate(href, 'navigate')
+      const entries = this.state.entries.slice(0, i + 1)
+      // Like React Navigation's POP_TO: the screen it returns to gets the href's params.
+      if (target.chain.length === 1) entries[i] = { ...entries[i], params: { ...entries[i].params, ...target.params } }
+      this.log.push(`dismissTo ${typeof href === 'string' ? href : href.pathname}`)
+      this.set({ ...this.state, entries, index: i })
+      if (target.chain.length > 1) this.navigate(href, 'navigate', true)
     },
     home: () => this.dismissAll(),
     setParams: (params: Record<string, unknown>) => this.setParams(params),

@@ -80,8 +80,13 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 // require() is not routed through vi.mock. The app requires a few native modules lazily
 // (expo-notifications in app/_layout.tsx and the scheduler, react-native's AppState in
 // lib/wallclock.ts, expo-file-system for traces): answer those with the same fakes.
+//
+// These are the objects of the first module graph in the file, and every later launch gets the same
+// ones. That is safe because they keep no state of their own: everything they touch is read from the
+// current device (harness/world.ts) at call time.
 const natives = await import('./harness/natives')
 const files = await import('./harness/files')
+const { world } = await import('./harness/world')
 const rn = (await import('./harness/rn')).reactNative
 const required: Record<string, () => unknown> = {
   'react-native': () => rn,
@@ -92,11 +97,16 @@ const required: Record<string, () => unknown> = {
   'expo-secure-store': () => natives.secureStore,
   'react-native/Libraries/Components/Clipboard/Clipboard': () => ({ default: { setString: () => {}, getString: async () => '' } }),
 }
-const loader = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown }
+/** A native package. Required from app code with no fake, it would fail under Node and the app would quietly take its "unavailable" path. */
+const NATIVE = /^(expo($|[-/])|@expo\/|react-native($|[-/]))/
+const loader = Module as unknown as { _load: (request: string, parent: { filename?: string } | null, isMain: boolean) => unknown }
 const originalLoad = loader._load
 loader._load = function (request, parent, isMain) {
   const fake = required[request]
-  return fake ? fake() : originalLoad.call(this, request, parent, isMain)
+  if (fake) return fake()
+  const from = parent?.filename ?? ''
+  if (NATIVE.test(request) && from.includes('/apps/mobile/') && !from.includes('/node_modules/')) world().unmappedRequires.push(`${request} (from ${from.replace(/^.*\/apps\/mobile\//, '')})`)
+  return originalLoad.call(this, request, parent, isMain)
 }
 
 // Plain fetch goes through the same router as expo/fetch: no network in a journey.

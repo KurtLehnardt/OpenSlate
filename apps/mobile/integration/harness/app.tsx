@@ -24,8 +24,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 import type { QueryClient } from '@tanstack/react-query'
 import { installClock, type FakeClock } from './clock'
-import { captureConsoleErrors, formatLeaks, inFlight, type ConsoleCapture } from './leaks'
-import { createScreen, describeMatcher, isHidden, type Matcher, type Screen } from './screen'
+import { captureConsoleErrors, formatLeaks, inFlight, leftListeners, type ConsoleCapture } from './leaks'
+import { createScreen, describeMatcher, type Matcher, type Screen } from './screen'
 import { seedDatabase, type Seed } from './seed'
 import { createWorld, DEVICES, hasWorld, setWorld, type DeviceSpec, type World } from './world'
 import type { Href, RouteInfo, RouterStore } from './router'
@@ -44,9 +44,13 @@ export interface RenderAppOptions {
 
 export interface App {
   screen: Screen
-  /** Tap a button, radio, switch or tab by its accessibility label, or by the text inside it. */
+  /**
+   * Tap a button, radio, switch or tab by its accessibility label, or by the text inside it: a
+   * touchstart and touchend (bubbling, so root touch listeners see them), then a click. While a Modal
+   * is up only its contents can be pressed; while an Alert is open nothing can.
+   */
   press(target: Matcher | HTMLElement): Promise<void>
-  /** Replace a text field's text (found by label or placeholder), as typing would. */
+  /** Replace a text field's text (found by label or placeholder), cut to its maxLength as typing would. */
   type(field: Matcher, text: string): Promise<void>
   /** Press return in a text field (onSubmitEditing). */
   submit(field: Matcher): Promise<void>
@@ -106,19 +110,15 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
   const device = typeof opts.device === 'object' ? opts.device : DEVICES[opts.device ?? 'ipad']
   const dbDir = mkdtempSync(join(tmpdir(), 'openslate-it-'))
   const w = createWorld(device, dbDir, join(dbDir, 'openslate.db'))
-  setWorld(w)
-  const fs = await import('./files')
-  fs.fakeFs().reset()
-
-  const clock = installClock(typeof opts.now === 'object' ? opts.now : new Date(opts.now ?? '2026-12-01T09:00:00'))
-  const consoleCapture: ConsoleCapture = captureConsoleErrors()
-  opts.natives?.(w)
-
+  // Everything below is undone by teardown(), whatever step fails.
+  let clock: FakeClock | null = null
+  let consoleCapture: ConsoleCapture | null = null
   let launch: Launch | null = null
   let reader: DatabaseSync | null = null
   const problems: string[] = []
 
   const clients = (): QueryClient[] => w.queryClients
+  const theClock = () => clock!
 
   const waitForIdle = async () => {
     let quiet = 0
@@ -127,11 +127,12 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
         await vi.advanceTimersByTimeAsync(0)
         await realTick()
       })
-      // A zero-delay timer set while timers run is due 1 ms later (fake-timers' rule).
-      const due = clock.nextDue()
-      if (due <= 1) {
+      // Run what is due now: a zero-delay timer set while timers ran (due 1 ms later, fake-timers'
+      // rule) or an animation frame (rAF-driven focus and scrolling settle like any other work).
+      const settle = theClock().nextSettle()
+      if (settle !== Infinity) {
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(Math.max(0, due))
+          await vi.advanceTimersByTimeAsync(settle)
         })
         quiet = 0
         continue
@@ -145,9 +146,9 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     }
     const { fetching, mutating } = inFlight(clients())
     throw new Error(
-      `waitForIdle: the app did not settle (fetching ${fetching.join(', ') || 'nothing'}, ${mutating} mutating, timers due in ${clock
+      `waitForIdle: the app did not settle (fetching ${fetching.join(', ') || 'nothing'}, ${mutating} mutating, timers due in ${theClock()
         .pending()
-        .filter((t) => t.dueIn <= 1)
+        .filter((t) => t.dueIn <= 1 || t.type === 'AnimationFrame')
         .map((t) => `${t.dueIn} ms from ${t.createdBy}`)
         .join('; ')})`
     )
@@ -201,12 +202,22 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     })
     for (const d of w.drivers) d.close()
     w.drivers.clear()
+    const listenerSets = { 'AppState change': w.appState.listeners, 'window size': w.windowListeners, 'notification response': w.notifications.responseListeners }
+    const listeners = leftListeners(listenerSets, w.listenerOrigins)
+    // An exit drops every listener, module-level ones included: the next launch starts with none.
+    for (const set of Object.values(listenerSets)) set.clear()
+    w.listenerOrigins.clear()
+    const openAlerts = w.alerts.filter((a) => a.open).map((a) => a.title)
+    for (const a of w.alerts) a.open = false
     return formatLeaks({
-      timers: clock.pending(),
+      timers: theClock().pending(),
+      listeners,
       fetching,
       mutating,
-      consoleErrors: consoleCapture.unexpected().splice(0),
+      openAlerts,
+      consoleErrors: consoleCapture!.unexpected().splice(0),
       unroutedFetches: w.unroutedFetches.splice(0),
+      unmappedRequires: w.unmappedRequires.splice(0),
     })
   }
 
@@ -218,8 +229,8 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     } finally {
       reader?.close()
       reader = null
-      consoleCapture.restore()
-      clock.uninstall()
+      consoleCapture?.restore()
+      clock?.uninstall()
       setWorld(null)
       rmSync(dbDir, { recursive: true, force: true })
     }
@@ -232,17 +243,26 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     return launch
   }
 
+  /** An iOS alert takes every touch until it is answered. */
+  const noOpenAlert = (action: string) => {
+    const open = w.alerts.filter((a) => a.open)
+    if (open.length > 0)
+      throw new Error(`${action}: the alert "${open[open.length - 1].title}" is open and takes every touch; answer it with app.answerAlert(button) first`)
+  }
+
   const findPressable = (target: Matcher | HTMLElement): HTMLElement => {
     if (typeof target !== 'string' && !(target instanceof RegExp)) return target
     const hits = app.screen.getAllPressable(target)
     if (hits.length === 1) return hits[0]
     if (hits.length === 0)
-      throw new Error(`press: nothing to press matches ${describeMatcher(target)}.\nButtons on screen: ${app.screen.buttons().join(' | ')}`)
+      throw new Error(
+        `press: nothing to press matches ${describeMatcher(target)}${app.screen.dialogs().length > 0 ? ' in the topmost Modal' : ''}.\nButtons on screen: ${app.screen.buttons().join(' | ')}`
+      )
     throw new Error(`press: ${hits.length} pressables match ${describeMatcher(target)}: ${hits.map((h) => h.getAttribute('aria-label') ?? h.textContent).join(' | ')}`)
   }
 
   const findField = (field: Matcher): HTMLInputElement => {
-    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input,textarea')).filter((el) => !isHidden(el))
+    const inputs = app.screen.fields()
     const want = (v: string | null) => (typeof field === 'string' ? v === field : v !== null && field.test(v))
     const hits = inputs.filter((el) => want(el.getAttribute('aria-label'))).concat(inputs.filter((el) => !want(el.getAttribute('aria-label')) && want(el.getAttribute('placeholder'))))
     if (hits.length !== 1)
@@ -253,30 +273,44 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     return hits[0]
   }
 
+  /** A finger down and up on `el` (bubbling, so root touch listeners such as the screensaver's idle reset see it). */
+  const touch = (el: HTMLElement) => {
+    const make = (type: string) => (typeof TouchEvent === 'function' ? new TouchEvent(type, { bubbles: true, cancelable: true }) : new Event(type, { bubbles: true, cancelable: true }))
+    el.dispatchEvent(make('touchstart'))
+    el.dispatchEvent(make('touchend'))
+  }
+
   const app: App = {
     screen: createScreen(() => current().host),
     async press(target) {
       current()
+      noOpenAlert('press')
       const el = findPressable(target)
       if (el.getAttribute('aria-disabled') === 'true') throw new Error(`press: ${describeMatcher(target as Matcher)} is disabled`)
       await act(async () => {
+        touch(el)
         el.click()
       })
       await waitForIdle()
     },
     async type(field, text) {
       current()
+      noOpenAlert('type')
       const el = findField(field)
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      // The native field stops at maxLength, as typing would.
+      const value = el.maxLength > 0 ? text.slice(0, el.maxLength) : text
       await act(async () => {
+        touch(el)
         el.focus()
-        Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, text)
+        Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
         el.dispatchEvent(new Event('input', { bubbles: true }))
       })
       await waitForIdle()
     },
     async submit(field) {
       current()
+      noOpenAlert('submit')
       const el = findField(field)
       await act(async () => {
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -327,8 +361,10 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
       return client.getRepos()
     },
     natives: w,
-    clock,
-    allowConsoleError: (p) => consoleCapture.allow(p),
+    get clock() {
+      return theClock()
+    },
+    allowConsoleError: (p) => consoleCapture!.allow(p),
     async relaunch() {
       const leaks = await stop()
       if (leaks) problems.push(`Before relaunch: ${leaks}`)
@@ -343,6 +379,12 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
 
   active = { teardown }
   try {
+    setWorld(w)
+    const fs = await import('./files')
+    fs.fakeFs().reset()
+    clock = installClock(typeof opts.now === 'object' ? opts.now : new Date(opts.now ?? '2026-12-01T09:00:00'))
+    consoleCapture = captureConsoleErrors()
+    opts.natives?.(w)
     await seedDatabase(w.dbPath, opts.seed ?? 'household')
     await start()
   } catch (err) {
