@@ -143,6 +143,11 @@ export interface UploadMarker {
   afterId: string | null
   /** Natural-key tables whose rows that hold a key wait for a held-back row of the zone (Replace, 8.1 step 3). */
   waitTables?: string[]
+  /**
+   * The sync shape of the build that started the upload (phase 5). Absent: a build before shape 3, whose Replace
+   * question did not name photos, so a Replace resumed on a later build never deletes albums or media from the zone.
+   */
+  shape?: number
 }
 
 export const readUploadMarker = (d: Driver) => kvReadJson<UploadMarker>(d, KV_KEYS.syncUpload)

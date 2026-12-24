@@ -31,6 +31,7 @@ import { seriesEndBound } from '../recurrence'
 import { applyBatch, ForeignKeyCheckError, type ApplyEnv, type ApplyInput, type ApplyResult, type Fold } from './apply'
 import {
   DEFAULT_CODEC,
+  MEDIA_SYNC_SHAPE,
   encodeRow,
   holdBackReason,
   isSyncTable,
@@ -80,6 +81,7 @@ import {
 import {
   NOTHING_SAVED_CODES,
   PERMANENT_RECORD_CODES,
+  RETRYABLE_CODES,
   RECORD_TYPES,
   SyncTransportError,
   ZONE_NAME,
@@ -234,6 +236,8 @@ interface UploadRun {
   handled: Set<string>
   /** Replace: records whose deletion CloudKit refused for good, and their parents', left to the ordinary push (#290). */
   deferred: Set<string>
+  /** Replace: tables whose records this run never deletes (albums and media, for a Replace started before phase 5). */
+  keepTables: ReadonlySet<string>
 }
 
 /** A row the upload walks: its table, the row, its sort key, and the atomic group it must not be split from. */
@@ -406,14 +410,15 @@ export class SyncEngine {
         applied += second.applied
       }
       // The files (section 9): downloads always; deletions and uploads only when the push went through. A file
-      // step that fails (no network, a file this device cannot write) does not fail the cycle: the rows went, and the
-      // next cycle tries the files again (#345 M2).
+      // step that fails for a moment (no network, no answer, iCloud busy) does not fail the cycle: the rows went, and
+      // the next cycle tries the files again (#345 M2). The zone, the account or the permission going away is handled
+      // as for any call of the cycle (8.9).
       let files: { stop?: { code: string; retryAfterSeconds?: number } } = {}
       if (this.files) {
         try {
           files = await this.files.run(ctx.zone, ctx.epoch, () => this.guard(ctx), { uploads: !push.stop })
         } catch (err) {
-          if (!(err instanceof SyncTransportError)) throw err
+          if (!(err instanceof SyncTransportError) || !RETRYABLE_CODES.has(err.code)) throw err
         }
       }
       if (!push.stop && files.stop) push.stop = { ...files.stop, paused: 'quota' }
@@ -1434,7 +1439,7 @@ export class SyncEngine {
       // The upload sends every albums and media row too (phase 5).
       await markMediaBaseline(t)
       await kvWriteJson(t, KV_KEYS.syncZone, { scope: this.transport.scope, zoneName: zone.zoneName, ownerName: zone.ownerName } satisfies StoredZone)
-      const marker: UploadMarker = { mode, high: await this.maxSeq(t), table: null, afterId: null }
+      const marker: UploadMarker = { mode, high: await this.maxSeq(t), table: null, afterId: null, shape: this.codec.shape }
       await kvWriteJson(t, KV_KEYS.syncUpload, marker)
       await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
     })
@@ -1568,6 +1573,12 @@ export class SyncEngine {
     const ctx: Ctx = { epoch, zone }
     const deviceId = await this.deviceId()
     try {
+      // An upload a build before phase 5 started and this one resumes: the albums and media entries logged before
+      // it are dropped now, not when it ends, so none logged on this build is dropped later (section 9).
+      await this.db.tx(async (t) => {
+        await assertEpoch(t, ctx.epoch)
+        await startMediaBaseline(t)
+      })
       await this.guard(ctx)
       const metaRec = await this.transport.fetchMeta(zone)
       if (!metaRec) return this.turnOffWithNotice(ctx, 'zone_gone')
@@ -1629,6 +1640,8 @@ export class SyncEngine {
         queue: [],
         handled: new Set(),
         deferred: new Set(),
+        // A Replace a build before shape 3 chose: its question did not name photos, so it deletes none.
+        keepTables: (marker0.shape ?? 0) < MEDIA_SYNC_SHAPE ? new Set(['albums', 'media']) : new Set(),
       }
       const waitTables = () => (run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {})
       for (;;) {
@@ -2150,7 +2163,15 @@ export class SyncEngine {
     heartbeat: () => Promise<void>,
     run: UploadRun
   ): Promise<CycleResult | null> {
-    const names = await this.lackedRecords(zoneRecords, (_, name) => !run.deferred.has(name))
+    // Kept records this device lacks (albums and media of a Replace started before phase 5) are in the zone before
+    // this run's token, so the pull after it would never bring them: it fetches the whole zone again (a reconcile).
+    if (run.keepTables.size > 0 && (await this.lackedRecords(zoneRecords, (table) => run.keepTables.has(table))).length > 0) {
+      await this.db.tx(async (t) => {
+        await assertEpoch(t, ctx.epoch)
+        await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
+      })
+    }
+    const names = await this.lackedRecords(zoneRecords, (table, name) => !run.deferred.has(name) && !run.keepTables.has(table))
     if (names.length === 0) return null
     const notSentInCloud = new Set(
       (

@@ -31,6 +31,9 @@ export const SYNC_PROTOCOL_VERSION = 1
 /** The sync shape this build writes and understands (8.7). */
 export const SYNC_SHAPE_VERSION = 3
 
+/** The shape at which albums and media joined the synced set (phase 5, section 9). */
+export const MEDIA_SYNC_SHAPE = 3
+
 export type RowUpgrade = (table: string, row: Record<string, unknown>) => Record<string, unknown>
 
 /**
@@ -54,10 +57,11 @@ export const SYNC_ROW_UPGRADES: Readonly<Record<number, RowUpgrade>> = {
  * The synced set, parents before children (foreign-key order): every logged
  * table. Shape 2 added meal_series (schema v11), which comes after its parents;
  * shape 3 added albums and media, which joined with their files in phase 5
- * (section 9). Until then their change_log entries waited, and the first cycle
- * of a shape 3 build sends them (./files.ts, the one-time upload). An album and
- * its cover photo reference each other; the push sends a pending pair in one
- * atomic group (./engine.ts, 8.1 step 2).
+ * (section 9). Until then their change_log entries waited; the first cycle of a
+ * shape 3 build drops them and logs every albums or media row that is not in
+ * iCloud once (./files.ts, the one-time upload). An album and its cover photo
+ * reference each other; the push sends a pending pair in one atomic group
+ * (./engine.ts, 8.1 step 2).
  */
 export const SYNC_TABLES: readonly SyncedTable[] = SYNCED_TABLES
 

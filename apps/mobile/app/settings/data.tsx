@@ -14,7 +14,7 @@ import {
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
-import { useFocusEffect, useRouter } from 'expo-router'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
@@ -96,15 +96,20 @@ export default function DataSettingsScreen() {
     return subscribe(() => void loadLastBackup())
   }, [loadLastBackup])
 
+  // Opened from Household sharing's "Back up first, with photos" (includePhotos=1): Include photos is turned on, as
+  // that question asks (#345 round 2).
+  const { includePhotos: presetPhotos } = useLocalSearchParams<{ includePhotos?: string }>()
   useEffect(() => {
     void (async () => {
       try {
-        setIncludePhotosState(await getIncludePhotos(await getDb()))
+        const d = await getDb()
+        if (presetPhotos === '1' && !(await getIncludePhotos(d))) await setIncludePhotos(d, true)
+        setIncludePhotosState(await getIncludePhotos(d))
       } catch {
         setIncludePhotosState(false)
       }
     })()
-  }, [])
+  }, [presetPhotos])
 
   // The extra size, shown under the switch while it is on. Worked out when the
   // switch turns on and each time the screen gains focus (photos may have

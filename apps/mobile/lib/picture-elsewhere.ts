@@ -76,6 +76,20 @@ export function pictureElsewhereQuestion(action: 'change' | 'remove'): { title: 
 export const deviceWord = (isPad: boolean): string => (isPad ? 'iPad' : 'iPhone')
 
 /**
+ * How many of the photos asked about are not on this device yet, said as the delete
+ * questions say it: "This photo is not on this iPhone yet.", "1 of them is not on this
+ * iPad yet.", "They are not on this iPhone yet." `count` of `total`.
+ */
+export function notHereSentence(opts: { isPad: boolean; kind?: 'photo' | 'video'; count?: number; total?: number }): string {
+  const device = deviceWord(opts.isPad)
+  const total = opts.total ?? 1
+  const count = opts.count ?? 1
+  if (total === 1) return `This ${opts.kind === 'video' ? 'video' : 'photo'} is not on this ${device} yet.`
+  const some = count === 1 ? '1 of them is' : count === total ? 'They are' : `${count} of them are`
+  return `${some} not on this ${device} yet.`
+}
+
+/**
  * The question before deleting photos or videos whose file is not on this device yet
  * (section 9): "This photo is not on this iPhone yet. Delete it on every device?"
  * `count` is how many of the selected ones are not here, of `total`.
@@ -85,17 +99,10 @@ export function photoNotHereQuestion(opts: { isPad: boolean; kind?: 'photo' | 'v
   message: string
   confirm: string
 } {
-  const device = deviceWord(opts.isPad)
   const total = opts.total ?? 1
-  const count = opts.count ?? 1
   if (total === 1) {
     const one = opts.kind === 'video' ? 'video' : 'photo'
-    return { title: `Delete this ${one}?`, message: `This ${one} is not on this ${device} yet. Delete it on every device?`, confirm: 'Delete everywhere' }
+    return { title: `Delete this ${one}?`, message: `${notHereSentence(opts)} Delete it on every device?`, confirm: 'Delete everywhere' }
   }
-  const some = count === 1 ? '1 of them is' : count === total ? 'They are' : `${count} of them are`
-  return {
-    title: `Delete ${total} photos?`,
-    message: `${some} not on this ${device} yet. Delete ${total === 1 ? 'it' : 'them'} on every device?`,
-    confirm: 'Delete everywhere',
-  }
+  return { title: `Delete ${total} photos?`, message: `${notHereSentence(opts)} Delete them on every device?`, confirm: 'Delete everywhere' }
 }

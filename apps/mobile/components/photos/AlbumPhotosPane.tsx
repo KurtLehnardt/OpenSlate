@@ -100,8 +100,8 @@ const cellStyles = StyleSheet.create({
 /**
  * The photos of one album (or All photos) as a lazy, virtualised grid, with
  * add, select (move, delete), the full-screen viewer, and album management.
- * Delete confirmations follow the #175 copy: removed from this iPad, not
- * recoverable from a backup.
+ * Delete confirmations follow the #175 copy: removed from this device (from
+ * every device while household sharing is on), not recoverable from a backup.
  */
 export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhotosPaneProps) {
   const { colors, accent } = useAppTheme()
@@ -234,7 +234,12 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
     if (!album) return
     // The PIN comes first: its prompt is a modal and must not meet an alert.
     if (!(await requireAdminAccess('Delete album'))) return
-    const plan = planAlbumDelete(album.title, album.mediaCount)
+    // With sharing on it reaches every device: the question says so, and names the photos not here yet (section 9).
+    const plan = planAlbumDelete(album.title, album.mediaCount, {
+      sharingOn,
+      notHere: media.filter((m) => mediaFileUri(m.file_name) === null).length,
+      isPad: Platform.OS === 'ios' && Platform.isPad,
+    })
     const run = async (deleteMedia: boolean) => {
       try {
         await (await getRepos()).albums.remove(album.id, { deleteMedia })

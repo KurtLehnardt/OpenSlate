@@ -286,7 +286,10 @@ export function HouseholdJoinHost() {
     // The invitation stays: Settings, Household sharing offers it again after the backup.
     setPhase('ask')
     householdJoin.close()
-    afterDismiss.arm(() => router.push('/settings/data' as never))
+    // "Back up first, with photos" opens Backup & Restore with Include photos turned on (#345 round 2).
+    const label = invitation && impact ? invitationQuestion(invitation, impact).backUp : null
+    const route = sharingCopy.backUpRoute(label ?? '')
+    afterDismiss.arm(() => router.push(route as never))
   }
 
   const chooseMember = async (id: string) => {

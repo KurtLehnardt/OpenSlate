@@ -5,6 +5,8 @@
  * acceptance scenarios of section 17's phase 5 row, plus the rules they rest on.
  */
 import { describe, expect, it } from 'vitest'
+import { createAlbumsRepo } from '../db/repos/albums'
+import { planAlbumDelete } from '../photo-albums'
 import { MEDIA_NAME_TAKEN_DETAIL } from './apply'
 import { SYNC_ROW_UPGRADES, SYNC_SHAPE_VERSION, type SyncCodec } from './codec'
 import { groupAlbumCovers } from './engine'
@@ -170,6 +172,26 @@ describe('deleting a photo (section 9)', () => {
     expect(ck.fileNames(zone)).toEqual([])
     expect((await phone.sync()).kind).toBe('ok')
     expect(await phone.get('media', 'x1')).toBeNull()
+  })
+
+  it('an album deleted with its photos on a device without their files removes them on every device, which its question now says (#345 round 2)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await ipad.insert('albums', { id: 'a1', household_id: 'h1', title: 'Wall', is_screensaver: 1 })
+    const name = await ipad.addPhoto('x1', { album: 'a1' })
+    await syncUntilQuiet([ipad, phone])
+    phone.disk.remove(phone.filePath('photo', name))
+    // The question the phone shows for it (components/photos/AlbumPhotosPane.tsx).
+    const plan = planAlbumDelete('Wall', 1, { sharingOn: true, notHere: phone.hasFile('photo', name) ? 0 : 1, isPad: false })
+    expect(plan.message).toContain('This photo is not on this iPhone yet.')
+    expect(plan.message).toContain('removed from every device in the household')
+    await createAlbumsRepo(phone.db).remove('a1', { deleteMedia: true })
+    await syncUntilQuiet([phone, ipad])
+    expect(await ipad.get('media', 'x1')).toBeNull()
+    expect(await ipad.get('albums', 'a1')).toBeNull()
+    expect(ck.fileNames(zone)).toEqual([])
+    // The iPad's file is left to the sweep (photos-trash, 30 days).
+    expect(ipad.hasFile('photo', name)).toBe(true)
   })
 
   it('a picture replaced on a reward deletes the old File record and shares the new one', async () => {
@@ -441,6 +463,29 @@ describe('entries logged before phase 5 are never replayed (#345 round 1, B1)', 
     expect(phone.hasFile('photo', 'x2.jpg')).toBe(true)
   })
 
+  it('a Replace chosen on a build before phase 5 and resumed on this one deletes no album or photo from the zone, and drops its old entries at once (#345 round 2)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await phone.insert('albums', { id: 'a5', household_id: 'h1', title: 'From the phone' })
+    await phone.addPhoto('p1', { album: 'a5' })
+    expect((await phone.sync()).kind).toBe('ok')
+    await turnOffSync(ipad.db)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    // As the phase 4 build left it: no shape in the marker, no baseline, an old album entry waiting.
+    const marker = JSON.parse((await ipad.kv('sync.upload'))!) as Record<string, unknown>
+    delete marker.shape
+    await ipad.db.run(`UPDATE kv SET value = ? WHERE key = 'sync.upload'`, [JSON.stringify(marker)])
+    await asPhase4(ipad)
+    await ipad.db.run(`INSERT INTO change_log (table_name, row_id, op) VALUES ('albums', 'gone', 'D')`)
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(await ipad.kv('sync.mediaBaseline')).not.toBeNull()
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['albums:a5', 'media:p1']))
+    await syncUntilQuiet([ipad, phone])
+    expect(await phone.get('media', 'p1')).not.toBeNull()
+    expect(await ipad.get('media', 'p1')).not.toBeNull()
+    expect(ck.fileNames(zone)).toEqual(['file:photo:p1.jpg'])
+  })
+
   it('the baseline runs once, before the first pull of a device that synced before phase 5; the first upload and a join set it', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck)
@@ -542,6 +587,17 @@ describe('downloads never overwrite, and one file never stalls the rest (#345 ro
     phone.remake({ build: '2' })
     expect((await phone.sync()).kind).toBe('ok')
     expect(phone.hasFile('photo', bad)).toBe(true)
+  })
+
+  it('a file step that meets a removed participant or a lost permission is handled like any call (#345 round 2): turned off, or paused', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    await ipad.addPhoto('x1')
+    await ipad.sync()
+    ck.inject({ method: 'downloadFile', code: 'permissionFailure', user: 'parent2' })
+    expect(await phone.sync()).toEqual({ kind: 'paused', reason: 'permission' })
+    ck.inject({ method: 'downloadFile', code: 'zoneNotFound', user: 'parent2' })
+    expect(await phone.sync()).toEqual({ kind: 'turned_off', notice: 'zone_gone' })
   })
 
   it('an answer that only says "not now" (serverRejectedRequest) is not counted', async () => {

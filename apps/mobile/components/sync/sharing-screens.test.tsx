@@ -24,6 +24,9 @@ const state = vi.hoisted(() => ({
   /** Include photos and videos on this device (phase 5), and the file counts the screen shows. */
   includeFiles: true,
   includeWrites: [] as boolean[],
+  /** Backup & Restore's route params, and its Include photos setting (#345 round 2). */
+  params: {} as Record<string, string>,
+  backupPhotos: false,
   files: { uploading: 0, downloading: 0, tooLarge: 0 },
 }))
 
@@ -54,6 +57,7 @@ vi.mock('expo-router', async () => {
   const { useEffect } = await import('react')
   return {
     useRouter: () => ({ push: (r: string) => state.pushed.push(r), replace: () => {}, back: () => {}, canGoBack: () => false }),
+    useLocalSearchParams: () => state.params,
     useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
   }
 })
@@ -81,7 +85,11 @@ vi.mock('../backup/restoreFlow', () => ({
 vi.mock('../../lib/backup/archive', () => ({ estimatePhotoBackup: async () => ({ bytes: 0, count: 0 }), formatBytes: () => '0 B' }))
 const deleteInviteQrCodes = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }), deleteInviteQrCodes }))
-vi.mock('../../lib/backup/include-photos', () => ({ INCLUDE_PHOTOS_HINT: 'hint', getIncludePhotos: async () => false, setIncludePhotos: async () => undefined }))
+vi.mock('../../lib/backup/include-photos', () => ({
+  INCLUDE_PHOTOS_HINT: 'hint',
+  getIncludePhotos: async () => state.backupPhotos,
+  setIncludePhotos: async (_d: unknown, on: boolean) => void (state.backupPhotos = on),
+}))
 vi.mock('../grocery/krogerRuntime', () => ({ resetKrogerClient: () => {}, sendGuard: { acknowledge: () => {} } }))
 vi.mock('../../hooks/useAdminGate', () => ({ usePinSet: () => true, useAdminGate: () => ({ allowed: true, pinSet: true }) }))
 vi.mock('../../lib/pin-guard', () => ({
@@ -214,6 +222,8 @@ beforeEach(() => {
   state.answers = []
   state.pushed = []
   state.admin = []
+  state.params = {}
+  state.backupPhotos = false
   state.runtime = null
 })
 afterEach(() => {
@@ -300,8 +310,21 @@ describe('Settings, Household sharing', () => {
     expect(state.alerts[0].title).toBe('Use a different household?')
     expect(state.alerts[0].message).toContain("This device's own household is removed, with its 2 photo albums and 41 photos and videos.")
     expect(state.alerts[0].buttons.map((b) => b.text)).toEqual(['Cancel', 'Back up first, with photos', 'Use the household in iCloud'])
-    expect(state.pushed).toEqual(['/settings/data'])
+    // Backup & Restore opens with Include photos turned on (#345 round 2).
+    expect(state.pushed).toEqual(['/settings/data?includePhotos=1'])
     m.unmount()
+  })
+
+  it('Backup & Restore opened with includePhotos=1 turns Include photos on; opened plainly it keeps the setting', async () => {
+    const plain = mount(createElement(DataSettingsScreen))
+    await settle()
+    expect(state.backupPhotos).toBe(false)
+    plain.unmount()
+    state.params = { includePhotos: '1' }
+    const preset = mount(createElement(DataSettingsScreen))
+    await settle()
+    expect(state.backupPhotos).toBe(true)
+    preset.unmount()
   })
 
   it('a household_mismatch pause: Use the household in iCloud is always another household', async () => {

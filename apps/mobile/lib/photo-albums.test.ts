@@ -66,6 +66,20 @@ describe('planAlbumDelete', () => {
   it('says 1 photo in the singular', () => {
     expect(planAlbumDelete('A', 1).message).toContain('1 photo.')
   })
+  it('with household sharing on, says the album and deleted photos go from every device, and names the photos not here (#345 round 2)', () => {
+    const p = planAlbumDelete('Trip', 12, { sharingOn: true, notHere: 3, isPad: false })
+    expect(p.message).toContain('It has 12 photos. 3 of them are not on this iPhone yet.')
+    expect(p.message).toContain('The album is removed from every device in the household.')
+    expect(p.message).toContain('deleted photos are removed from every device in the household and cannot be recovered from a backup')
+    expect(p.message).not.toContain('from this device')
+    expect(p.choices.map((c) => c.label)).toEqual(['Cancel', 'Keep photos', 'Delete album and 12 photos everywhere'])
+    expect(planAlbumDelete('Trip', 2, { sharingOn: true, notHere: 2, isPad: true }).message).toContain('They are not on this iPad yet.')
+    expect(planAlbumDelete('Trip', 2, { sharingOn: true, notHere: 1, isPad: true }).message).toContain('1 of them is not on this iPad yet.')
+    expect(planAlbumDelete('Trip', 2, { sharingOn: true, notHere: 0, isPad: true }).message).not.toContain('not on this')
+    expect(planAlbumDelete('Old', 0, { sharingOn: true })).toMatchObject({ message: 'The album is empty. It is removed from every device in the household.' })
+    // Sharing off: as before, whatever is missing.
+    expect(planAlbumDelete('Trip', 12, { sharingOn: false, notHere: 12 })).toEqual(planAlbumDelete('Trip', 12))
+  })
 })
 
 describe('copy and counts', () => {

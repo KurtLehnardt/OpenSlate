@@ -44,6 +44,7 @@ const {
   STALLED_GONE,
   STALLED_TEXT,
   STOP_SHARING_QUESTION,
+  backUpRoute,
   countLines,
   errorText,
   fileCountLines,
@@ -281,7 +282,8 @@ export default function HouseholdSharingScreen() {
         { text: 'Use the household in iCloud', value: 'join', destructive: true },
       ])
       if (pick === 'backup') {
-        router.push('/settings/data' as never)
+        // "Back up first, with photos" opens Backup & Restore with Include photos turned on.
+        router.push(backUpRoute(q.backUp) as never)
         return
       }
       if (pick !== 'join' || !(await mayAct('Use the household in iCloud'))) return

@@ -39,6 +39,12 @@ export const SHARING_EXPLANATION = [
   "Photos and videos are stored in the household's iCloud too, and count against the owner's iCloud storage, also the ones the people you invite add. Turn off Include photos and videos on a device to keep its files on it. A file over 100 MB stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
 ]
 
+/** The Back up first button that opens Backup & Restore with Include photos turned on (#345 round 2). */
+export const BACK_UP_WITH_PHOTOS = 'Back up first, with photos'
+
+/** Where Back up first goes: Backup & Restore, with Include photos turned on for the label that asks for photos. */
+export const backUpRoute = (label: string): string => (label === BACK_UP_WITH_PHOTOS ? '/settings/data?includePhotos=1' : '/settings/data')
+
 /** The setting of section 9, on by default once sync is on. */
 export const INCLUDE_FILES_LABEL = 'Include photos and videos'
 
@@ -256,7 +262,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
       return {
         title: 'Use the household in iCloud?',
         message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the albums and photos in iCloud come back with it, but this device's ${mediaPhrase(unsentAlbums, unsentPhotos)} that ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} not in iCloud yet ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} removed. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them. The PIN stays.${lost}`,
-        backUp: 'Back up first, with photos',
+        backUp: BACK_UP_WITH_PHOTOS,
       }
     }
     return {
@@ -272,7 +278,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
   return {
     title: 'Use a different household?',
     message: `The household in iCloud is not the one on this device. It replaces ${SHARED_DATA} on this device.${removed} The PIN stays.${lost}${!media && lost ? ' Back up first to keep a copy.' : ''}`,
-    backUp: media ? 'Back up first, with photos' : 'Back up first',
+    backUp: media ? BACK_UP_WITH_PHOTOS : 'Back up first',
   }
 }
 
@@ -397,7 +403,7 @@ export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { 
   return {
     title,
     message: `${shared} The household's calendar, chores, lists and meals replace what is on ${device}.${removed} The PIN on ${device} stays.${lost}`,
-    backUp: media ? 'Back up first, with photos' : 'Back up first',
+    backUp: media ? BACK_UP_WITH_PHOTOS : 'Back up first',
   }
 }
 

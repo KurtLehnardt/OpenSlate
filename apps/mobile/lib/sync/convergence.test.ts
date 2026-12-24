@@ -1604,6 +1604,8 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.deletionPauses)).toBeGreaterThan(0)
     expect(total((s) => s.folds)).toBeGreaterThan(0)
     expect(total((s) => s.splits)).toBeGreaterThan(0)
+    // Phase 5: the file checks are live only if photos were made (an addPhoto failing inside randomOp would hide them).
+    expect(total((s) => s.photos ?? 0)).toBeGreaterThan(0)
     expect(total((s) => s.replaces)).toBeGreaterThan(0)
     expect(total((s) => s.replaceHolds)).toBeGreaterThan(0)
     expect(total((s) => s.replaceRefusals)).toBeGreaterThan(0)
