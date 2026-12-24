@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { getRepos } from '../../lib/db/client';
+import { getDb, getRepos } from '../../lib/db/client';
+import { storedDeviceMode } from '../../lib/device-mode-store';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
 import { householdTodayKey } from '../../lib/dates';
 import { completeTaskFor, memberDueToday, skipTaskFor, undoSkipFor } from '../../lib/mark-done-for';
-import type { TaskScheduleFields } from '../../lib/db/rows';
+import type { TaskCompletionRecord, TaskScheduleFields } from '../../lib/db/rows';
 import { requireAdminAccess } from '../../lib/pin-guard';
 import { buildTaskPatch } from './taskPatch';
 import type { Task } from '@skylite/shared';
@@ -99,6 +100,10 @@ type CompletableTask = Task & { memberIds?: readonly string[] | null };
  * onceSinceIso (completeTaskFor): at most one completion per member and
  * household day, so a double tap (or a second device) cannot award the stars
  * twice.
+ *
+ * The device mode (issue #366) is read from kv when the completion runs, not
+ * from screen state, like every other access decision: on a shared display a
+ * completion for any member needs no PIN.
  */
 function useCompleteRunner() {
   const queryClient = useQueryClient();
@@ -106,7 +111,9 @@ function useCompleteRunner() {
 
   const run = async (task: CompletableTask, memberId: string) => {
     const repos = await getRepos();
+    const deviceMode = await storedDeviceMode(await getDb());
     return completeTaskFor(task, memberId, {
+      deviceMode,
       actorId: currentMember?.id,
       // Only the stored profile is recorded as completed_by, never the fallback.
       actorIsStored: currentMemberStored,
@@ -150,7 +157,14 @@ function useCompleteRunner() {
       queryClient.invalidateQueries({ queryKey: ['task-completions', task.id] }),
     ]);
 
-  return { run, skip, unskip, refresh, currentMember };
+  /**
+   * Undo of a completion from its toast (issue #366): removes exactly that
+   * completion row by id, only while it is a 'done' row and its stars are not
+   * spent (repos.tasks.undoCompletion).
+   */
+  const undoCompletion = async (completionId: string) => (await getRepos()).tasks.undoCompletion(completionId);
+
+  return { run, skip, unskip, undoCompletion, refresh, currentMember };
 }
 
 /**
@@ -182,6 +196,26 @@ export function useCompleteTaskFor() {
   return useMutation({
     mutationFn: ({ task, memberId }: { task: CompletableTask; memberId: string }) => run(task, memberId),
     onSuccess: (_completion, { task }) => refresh(task),
+  });
+}
+
+/**
+ * Undo from the completion toast (issue #366): takes back exactly the
+ * completion the toast announced (by id), while the toast is up. Free on a
+ * shared display (undoCompletionAccess); the toast is only offered there.
+ * Resolves 'removed', 'gone' (undone or deleted elsewhere meanwhile) or
+ * 'spent' (its stars are already spent, for example on a pending reward:
+ * nothing is changed, so a balance never goes below zero).
+ */
+export function useUndoCompletion() {
+  const { undoCompletion, refresh } = useCompleteRunner();
+
+  return useMutation({
+    mutationFn: ({ completion }: { task: { id: string }; completion: Pick<TaskCompletionRecord, 'id' | 'status'> }) => {
+      if (completion.status === 'skipped') throw new Error('A skip is undone with Undo skip');
+      return undoCompletion(completion.id);
+    },
+    onSuccess: (_result, { task }) => refresh(task),
   });
 }
 

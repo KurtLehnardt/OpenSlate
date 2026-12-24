@@ -31,6 +31,10 @@ import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
 import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment'
 import { completedByLabel, historyMemberHeading } from '../../lib/completion-actor'
+import { confirmDelete } from '../../lib/delete-guard'
+import { useDeviceMode } from '../../hooks/useDeviceMode'
+import { useCompletionUndo } from '../../hooks/useCompletionUndo'
+import { PantryToast } from '../../components/pantry/PantryToast'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
@@ -52,6 +56,9 @@ export default function TaskDetailScreen() {
   const skipTask = useSkipTask()
   const undoSkip = useUndoSkip()
   const today = useHouseholdToday()
+  // Shared family display (issue #366): Mark Done asks who did it, with no PIN, and Undo follows.
+  const { mode: deviceMode, shared } = useDeviceMode()
+  const { toast, dismiss: dismissToast, onCompleted } = useCompletionUndo()
   const [showEdit, setShowEdit] = useState(false)
   // Whether "Mark done for…" is open, and who it highlights. The sheet gets the live task (markDoneTask).
   const [markDoneFor, setMarkDoneFor] = useState<{ preselectId: string | null } | null>(null)
@@ -196,7 +203,7 @@ export default function TaskDetailScreen() {
     if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete || notDue || scheduleLoading) return
     // A chore assigned to someone else must not credit the viewer (a parent on
     // a child's task): open "Mark done for…" with the sole assignee preselected.
-    const route = markDoneRoute(task, currentMember?.id, members.map((m) => m.id))
+    const route = markDoneRoute(task, currentMember?.id, members.map((m) => m.id), deviceMode)
     if (route.kind === 'sheet') {
       setMarkDoneFor({ preselectId: route.preselectId })
       return
@@ -213,28 +220,27 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday, canComplete, notDue, scheduleLoading, currentMember?.id, members])
+  }, [task, completeTask, completedToday, canComplete, notDue, scheduleLoading, currentMember?.id, members, deviceMode])
 
+  // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = useCallback(() => {
     if (!task) return
-    Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          deleteTask.mutate(task.id, {
-            onSuccess: () => router.back(),
-            onError: (error) => {
-              Alert.alert(
-                'Could not delete task',
-                error instanceof Error ? error.message : 'Please try again.'
-              )
-            },
-          })
-        },
+    void confirmDelete(
+      'task',
+      { title: 'Delete Task', message: `Are you sure you want to delete "${task.title}"?` },
+      () => {
+        deleteTask.mutate(task.id, {
+          onSuccess: () => router.back(),
+          onError: (error) => {
+            Alert.alert(
+              'Could not delete task',
+              error instanceof Error ? error.message : 'Please try again.'
+            )
+          },
+        })
       },
-    ])
+      { alert: Alert.alert }
+    )
   }, [task, deleteTask, router])
 
   const handleCloseEdit = useCallback(() => {
@@ -528,8 +534,10 @@ export default function TaskDetailScreen() {
         task={markDoneFor ? markDoneTask : null}
         preselectId={markDoneFor?.preselectId}
         onClose={() => setMarkDoneFor(null)}
+        onCompleted={shared ? onCompleted : undefined}
       />
       <TaskForm visible={showEdit} onClose={handleCloseEdit} editTask={task} />
+      <PantryToast toast={toast} onDismiss={dismissToast} />
     </View>
   )
 }

@@ -17,6 +17,8 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { usePresented } from '../../hooks/usePresented'
+import { createAfterDismiss } from '../../lib/after-dismiss'
+import { deleteAccessNow, requireDeleteAccess } from '../../lib/delete-guard'
 import { getRepos } from '../../lib/db/client'
 import type { MediaRecord } from '../../lib/db/rows'
 import type { AlbumSummary } from '../../lib/db/repos/types'
@@ -60,6 +62,9 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
   const [moving, setMoving] = useState(false)
   const [draft, setDraft] = useState('')
   const [captionError, setCaptionError] = useState<string | null>(null)
+  // A delete that needs the PIN runs once the viewer is gone (a PIN modal cannot open over it).
+  const [afterClose] = useState(() => createAfterDismiss())
+  useEffect(() => () => afterClose.cancel(), [afterClose])
 
   const current = items[clampIndex(index, items.length)]
 
@@ -136,13 +141,13 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
     }
   }
 
-  const confirmDelete = () => {
-    if (!current) return
+  /** The delete question, then the delete of `item` (shown at page `at`). */
+  const askAndDelete = (item: MediaRecord, at: number) => {
     const { title, message, confirm } = photoDeleteQuestion({
       count: 1,
-      kind: current.type === 'video' ? 'video' : 'photo',
+      kind: item.type === 'video' ? 'video' : 'photo',
       sharingOn,
-      notHere: mediaFileUri(current.file_name) === null ? 1 : 0,
+      notHere: mediaFileUri(item.file_name) === null ? 1 : 0,
       isPad: Platform.OS === 'ios' && Platform.isPad,
     })
     Alert.alert(title, message, [
@@ -151,10 +156,9 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
         text: confirm,
         style: 'destructive',
         onPress: () => {
-          const at = index
           void (async () => {
             try {
-              await (await getRepos()).media.remove(current.id)
+              await (await getRepos()).media.remove(item.id)
               setIndex(indexAfterRemoval(at, items.length))
             } catch (err) {
               Alert.alert('Could not delete', err instanceof Error ? err.message : 'Please try again.')
@@ -163,6 +167,31 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
         },
       },
     ])
+  }
+
+  /*
+   * Deleting asks for the Security PIN when one is set, on every device
+   * (issue #366, lib/delete-guard.ts). Within the unlock window, or with no
+   * PIN, the question shows here as before. Otherwise the viewer closes (a
+   * PIN modal cannot open over it), the PIN is asked once it is gone, and the
+   * question follows; a cancelled PIN deletes nothing.
+   */
+  const confirmDelete = () => {
+    if (!current) return
+    const item = current
+    const at = index
+    void (async () => {
+      if (await deleteAccessNow()) {
+        askAndDelete(item, at)
+        return
+      }
+      afterClose.arm(() => {
+        void (async () => {
+          if (await requireDeleteAccess('photo')) askAndDelete(item, at)
+        })()
+      })
+      onClose()
+    })()
   }
 
   const moveTo = async (albumId: string | null) => {
@@ -176,7 +205,13 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
   }
 
   return (
-    <Modal visible={modalVisible} animationType="fade" presentationStyle="fullScreen" onRequestClose={() => (moving ? setMoving(false) : onClose())}>
+    <Modal
+      visible={modalVisible}
+      animationType="fade"
+      presentationStyle="fullScreen"
+      onRequestClose={() => (moving ? setMoving(false) : onClose())}
+      onDismiss={() => afterClose.dismissed()}
+    >
       <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <FlatList
           // A new width (rotation) needs a new list: pages are one window wide.

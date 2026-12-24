@@ -1,6 +1,7 @@
 /**
  * J1, onboarding on a fresh install (docs: the test strategy, 3b). The wizard
- * is walked through the UI only: household, members, PIN, notifications.
+ * is walked through the UI only: household, members, PIN, where the device
+ * lives (shared family display or personal, issue #366), notifications.
  * Then the rows, the Keychain and the change log are checked, the app lands
  * on the home tab, and a cold start goes straight there.
  */
@@ -26,7 +27,7 @@ describe('J1 onboarding (fresh install)', () => {
     // No database yet: the first-run gate sends a fresh install to the wizard.
     expect(app.route().pathname).toBe('/onboarding')
     expect(app.screen.has('Welcome to OpenSlate')).toBe(true)
-    expect(app.screen.has('Step 1 of 4')).toBe(true)
+    expect(app.screen.has('Step 1 of 5')).toBe(true)
 
     // Step 1: the household, in the device's zone (selected already).
     await app.type('Household name', 'Home')
@@ -38,7 +39,7 @@ describe('J1 onboarding (fresh install)', () => {
     await app.type('Member name', 'Mom')
     await app.press('Add member')
     await app.type('Member name', 'Bo')
-    expect(app.screen.getByLabel('Child. Limited access, earns stars for tasks').getAttribute('aria-checked')).toBe('true')
+    expect(app.screen.getByLabel('Child. Earns stars for chores and redeems rewards').getAttribute('aria-checked')).toBe('true')
     await app.press('Add member')
     expect(app.screen.has('Mom Admin')).toBe(true)
     expect(app.screen.has('Bo Child')).toBe(true)
@@ -50,7 +51,12 @@ describe('J1 onboarding (fresh install)', () => {
     await app.type('Enter the PIN again', '1234')
     await app.press('Set PIN')
 
-    // Step 4: ask for notifications; the system prompt is answered with no.
+    // Step 4: where the device lives (issue #366). This is an iPad, so "On the wall (shared)" is preselected.
+    expect(app.screen.has('Where will this device live?')).toBe(true)
+    expect(app.screen.getByLabel(/^On the wall \(shared\)\./).getAttribute('aria-checked')).toBe('true')
+    await app.press('Next')
+
+    // Step 5: ask for notifications; the system prompt is answered with no.
     expect(app.screen.has('Reminders')).toBe(true)
     await app.press('Turn on notifications')
     expect(app.natives.notifications.requests).toBe(1)
@@ -84,6 +90,9 @@ describe('J1 onboarding (fresh install)', () => {
     const kv = Object.fromEntries(app.db.all<{ key: string; value: string }>('SELECT key, value FROM kv').map((r) => [r.key, r.value]))
     expect(kv[KV_KEYS.onboardingComplete]).toBe('1')
     expect(kv[KV_KEYS.currentMemberId]).toBe(members[0].id)
+    // The wizard's answer, on this device only (kv never reaches the change log below), with no notice owed.
+    expect(kv[KV_KEYS.deviceMode]).toBe('shared')
+    expect(kv[KV_KEYS.deviceModeNotice]).toBeUndefined()
 
     // The change log (what household sync would push) is exactly one insert for the household and
     // one per member, parent first: no duplicates, no stray updates.

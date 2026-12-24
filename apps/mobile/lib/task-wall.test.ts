@@ -132,10 +132,15 @@ describe('wallTapRoute', () => {
 })
 
 describe('wallItemLabel', () => {
-  it('reads title, column, stars and state', () => {
-    expect(wallItemLabel('Bins', 2, false, 'Ann')).toBe('Bins, Ann, 2 stars, not done')
-    expect(wallItemLabel('Bins', 1, true, 'Ann')).toBe('Bins, Ann, 1 star, done today')
-    expect(wallItemLabel('Bins', -3, false, 'Ann')).toBe('Bins, Ann, 0 stars, not done')
+  it("reads title, whose chore it is, stars and state (issue #366)", () => {
+    expect(wallItemLabel('Bins', 2, false, 'Ann')).toBe("Bins, Ann's chore, 2 stars, not done")
+    expect(wallItemLabel('Bins', 1, true, 'Ann')).toBe("Bins, Ann's chore, 1 star, done today")
+    expect(wallItemLabel('Bins', -3, false, 'Ann')).toBe("Bins, Ann's chore, 0 stars, not done")
+  })
+  it('names the Anyone column and a name ending in s', () => {
+    expect(wallItemLabel('Bins', 2, false, 'Anyone')).toBe("Bins, anyone's chore, 2 stars, not done")
+    expect(wallItemLabel('Bins', 2, false, 'James')).toBe("Bins, James' chore, 2 stars, not done")
+    expect(wallItemLabel('Bins', 2, false, '  ')).toBe("Bins, Someone's chore, 2 stars, not done")
   })
 })
 
@@ -167,6 +172,11 @@ describe('wallTapHint', () => {
     expect(wallTapHint({ kind: 'complete', memberId: 'ann' })).toBe('Double tap to mark done')
     expect(wallTapHint({ kind: 'sheet', preselectId: 'ann' })).toMatch(/choose who did it.*PIN/)
     expect(wallTapHint({ kind: 'ignore', reason: 'done' })).toBeUndefined()
+  })
+  it('names the member, and never mentions a PIN on a shared display (issue #366)', () => {
+    expect(wallTapHint({ kind: 'complete', memberId: 'ann' }, { memberName: 'Ann', deviceMode: 'shared' })).toBe('Double tap to mark done for Ann')
+    expect(wallTapHint({ kind: 'sheet', preselectId: null }, { deviceMode: 'shared' })).toBe('Double tap to choose who did it')
+    expect(wallTapHint({ kind: 'sheet', preselectId: null }, { deviceMode: 'personal' })).toMatch(/PIN/)
   })
 })
 
@@ -235,7 +245,7 @@ describe('skipped chores on the wall (schema v9)', () => {
     expect(byId.ben.items.map((i) => [i.task.id, i.done, i.skipped])).toEqual([['s1', true, false]])
     // A skip of an unassigned chore handles it for the skipper only (review M4): still open for Anyone.
     expect(byId[ANYONE_COLUMN_ID].items.map((i) => [i.done, i.skipped])).toEqual([[false, false]])
-    expect(wallItemLabel('Bins', 2, true, 'Ann', true)).toBe('Bins, Ann, 2 stars, skipped today')
+    expect(wallItemLabel('Bins', 2, true, 'Ann', true)).toBe("Bins, Ann's chore, 2 stars, skipped today")
   })
 })
 
