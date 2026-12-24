@@ -209,8 +209,23 @@ step "build identity: number ${OPENSLATE_BUILD_NUMBER:-1 (not set)}, commit ${OP
 # 1. Dependencies
 # ---------------------------------------------------------------------------
 cd "$REPO_ROOT"
-step "pnpm install"
-pnpm install --frozen-lockfile >"$LOG_DIR/pnpm.log" 2>&1 || fail_with_log "$LOG_DIR/pnpm.log" "pnpm install failed"
+# Aikido safe-chain checks every downloaded package for known malware, as CI
+# does. It is optional here, so a contributor without it can still build; when
+# it is installed but broken, stop instead of installing unchecked.
+# safe-chain sets this for its children; inherited, it makes the binary read
+# its first argument as a script path. safe-chain's own wrappers unset it too.
+unset PKG_EXECPATH
+SAFE_CHAIN="$(command -v safe-chain || true)"
+[[ -n "$SAFE_CHAIN" || ! -e "$HOME/.safe-chain/bin/safe-chain" ]] || SAFE_CHAIN="$HOME/.safe-chain/bin/safe-chain"
+PNPM=(pnpm)
+if [[ -n "$SAFE_CHAIN" ]]; then
+  "$SAFE_CHAIN" --version >/dev/null 2>&1 || die "safe-chain is installed at $SAFE_CHAIN but does not run. Reinstall it (see README, Security checks)."
+  PNPM=("$SAFE_CHAIN" pnpm)
+  step "pnpm install (downloads checked by safe-chain)"
+else
+  step "pnpm install (NOT checked for malware: safe-chain is not installed, see README, Security checks)"
+fi
+"${PNPM[@]}" install --frozen-lockfile >"$LOG_DIR/pnpm.log" 2>&1 || fail_with_log "$LOG_DIR/pnpm.log" "pnpm install failed"
 
 # ---------------------------------------------------------------------------
 # 2. Generate the native iOS project
