@@ -27,17 +27,47 @@ const mediaPhrase = (albums: number, photos: number): string =>
     .filter((p): p is string => p !== null)
     .join(' and ')
 
-/** What the household in iCloud holds, said once (G6; photos follow in a later version, section 9). */
+/** What the household in iCloud holds, said once (G6; photos and videos from phase 5, section 9). */
 export const SHARED_DATA =
-  'the calendar (OpenSlate events), chores and routines, rewards, lists, meals, recipes, pantry, family members and calendar subscriptions'
+  'the calendar (OpenSlate events), chores and routines, rewards, lists, meals, recipes, pantry, family members, photo albums, photos and videos, and calendar subscriptions'
 
 /** The explanation at the top of the screen (7.2 step 1, 15). */
 export const SHARING_EXPLANATION = [
   `Household sharing keeps ${SHARED_DATA} the same on your devices.`,
   "It stores the household in your own iCloud account and shares it only with your devices on the same Apple Account and the people you invite. Everyone you invite can see and change the whole household. Apple stores it. OpenSlate has no server and cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
   'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too.',
-  "Photo albums and photos are not shared yet: each stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
+  "Photos and videos are stored in the household's iCloud too, and count against the owner's iCloud storage, also the ones the people you invite add. Turn off Include photos and videos on a device to keep its files on it. A file over 100 MB stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
 ]
+
+/** The Back up first button that opens Backup & Restore with Include photos turned on (#345 round 2). */
+export const BACK_UP_WITH_PHOTOS = 'Back up first, with photos'
+
+/** Where Back up first goes: Backup & Restore, with Include photos turned on for the label that asks for photos. */
+export const backUpRoute = (label: string): string => (label === BACK_UP_WITH_PHOTOS ? '/settings/data?includePhotos=1' : '/settings/data')
+
+/** The setting of section 9, on by default once sync is on. */
+export const INCLUDE_FILES_LABEL = 'Include photos and videos'
+
+/** What the setting does, with the iCloud storage note (section 9). */
+export const INCLUDE_FILES_NOTE =
+  "Shares this device's photos and videos, and its reward and recipe pictures, with the household. They are stored in the owner's iCloud and count against that iCloud storage, also the ones the people you invite add. Turned off, this device's new files stay on it and the other devices show \u201cNot shared yet\u201d; files it already shared stay in iCloud, and photos from the other devices still come to this one. Turning sharing off and on again turns this back on."
+
+/** The file lines of the status (section 9): files waiting to go up or come down, and files too large to share. */
+export function fileCountLines(c: { uploading: number; downloading: number; tooLarge: number }, includeFiles: boolean): string[] {
+  const lines: string[] = []
+  if (c.uploading > 0) {
+    lines.push(
+      includeFiles
+        ? `${plural(c.uploading, 'file on this device is', 'files on this device are')} waiting to be shared.`
+        : `${plural(c.uploading, 'file on this device is', 'files on this device are')} not shared (Include photos and videos is off).`
+    )
+  }
+  if (c.downloading > 0) lines.push(`${plural(c.downloading, 'file is', 'files are')} not on this device yet.`)
+  if (c.tooLarge > 0) {
+    lines.push(`${plural(c.tooLarge, 'file is', 'files are')} too large to share (over 100 MB): ${c.tooLarge === 1 ? 'it stays on the device that has it' : 'they stay on the devices that have them'}.`)
+  }
+  return lines
+}
 
 /** The connection wording, for no network and for an answer that never came alike. */
 export const WAITING_FOR_CONNECTION = 'Waiting for a connection. Changes stay on this device and are sent once it can reach iCloud.'
@@ -256,6 +286,12 @@ export interface JoinImpact {
   photos: number
   /** This device has a household of its own (absent: assume it has). A fresh install has none: nothing is replaced. */
   hasHousehold?: boolean
+  /**
+   * Albums and photos here with a change not sent to iCloud (added or edited while sharing was off; phase 5): joining
+   * even the same household removes them, since the household in iCloud replaces the albums and photos here.
+   */
+  unsentAlbums?: number
+  unsentPhotos?: number
 }
 
 /** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
@@ -265,9 +301,18 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
       ? ` ${plural(impact.pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost.`
       : ''
   if (impact.sameHousehold) {
+    const unsentAlbums = impact.unsentAlbums ?? 0
+    const unsentPhotos = impact.unsentPhotos ?? 0
+    if (unsentAlbums + unsentPhotos > 0) {
+      return {
+        title: 'Use the household in iCloud?',
+        message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the albums and photos in iCloud come back with it, but this device's ${mediaPhrase(unsentAlbums, unsentPhotos)} that ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} not in iCloud yet ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} removed. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them. The PIN stays.${lost}`,
+        backUp: BACK_UP_WITH_PHOTOS,
+      }
+    }
     return {
       title: 'Use the household in iCloud?',
-      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the photo albums and photos on this device stay. The PIN stays.${lost}${lost ? ' Back up first to keep a copy.' : ''}`,
+      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so its albums and photos in iCloud come back with it. The PIN stays.${lost}${lost ? ' Back up first to keep a copy.' : ''}`,
       backUp: 'Back up first',
     }
   }
@@ -278,7 +323,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
   return {
     title: 'Use a different household?',
     message: `The household in iCloud is not the one on this device. It replaces ${SHARED_DATA} on this device.${removed} The PIN stays.${lost}${!media && lost ? ' Back up first to keep a copy.' : ''}`,
-    backUp: media ? 'Back up first, with photos' : 'Back up first',
+    backUp: media ? BACK_UP_WITH_PHOTOS : 'Back up first',
   }
 }
 
@@ -286,7 +331,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
 export const REPLACE_QUESTION: Message = {
   title: "Replace iCloud with this device's data?",
   message:
-    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted.",
+    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted, photos and videos included.",
 }
 
 /** The question before Delete the household from iCloud (7.2 step 4, 11.1). */
@@ -388,7 +433,7 @@ export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { 
   if (impact.hasHousehold === false) {
     return {
       title,
-      message: `${shared} The household's calendar, chores, lists and meals come to ${device}. Photos are not shared yet. Everyone in the household can see and change it.`,
+      message: `${shared} The household's calendar, chores, lists, meals and photos come to ${device}. Everyone in the household can see and change it.`,
       backUp: null,
     }
   }
@@ -398,12 +443,12 @@ export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { 
       : ''
   const media = impact.albums + impact.photos > 0
   const removed = media
-    ? ` This device's own household goes, with its ${mediaPhrase(impact.albums, impact.photos)} (photos are not shared yet). A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    ? ` This device's own household goes, with its ${mediaPhrase(impact.albums, impact.photos)}. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
     : " This device's own household goes."
   return {
     title,
     message: `${shared} The household's calendar, chores, lists and meals replace what is on ${device}.${removed} The PIN on ${device} stays.${lost}`,
-    backUp: media ? 'Back up first, with photos' : 'Back up first',
+    backUp: media ? BACK_UP_WITH_PHOTOS : 'Back up first',
   }
 }
 

@@ -57,10 +57,10 @@ const pragma = async (name: string) =>
   Object.values((await db.get<Record<string, unknown>>(`PRAGMA ${name}`)) ?? {})[0]
 
 describe('schema', () => {
-  it('reaches user_version = 11 on a fresh database', async () => {
-    expect(SCHEMA_VERSION).toBe(11)
-    expect(MIGRATIONS.map((m) => m.v)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
-    expect(await pragma('user_version')).toBe(11)
+  it('reaches user_version = 12 on a fresh database', async () => {
+    expect(SCHEMA_VERSION).toBe(12)
+    expect(MIGRATIONS.map((m) => m.v)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(await pragma('user_version')).toBe(12)
   })
 
   it('creates every table', async () => {
@@ -69,7 +69,7 @@ describe('schema', () => {
     )
     const names = rows.map((r) => r.name).sort()
     expect(names).toEqual(
-      [...SYNCED_TABLES, 'ics_feed_cache', 'notification_prefs', 'kv', 'change_log', 'sync_records', 'sync_quarantine'].sort()
+      [...SYNCED_TABLES, 'ics_feed_cache', 'notification_prefs', 'kv', 'change_log', 'sync_records', 'sync_quarantine', 'sync_files'].sort()
     )
     // v11 (meal planner depth): the repeating meals, a synced table.
     expect(SYNCED_TABLES).toContain('meal_series')

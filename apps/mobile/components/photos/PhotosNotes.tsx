@@ -1,15 +1,18 @@
 import React, { useMemo } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
-import { PHOTOS_BACKUP_NOTE, PHOTOS_STAY_NOTE } from '../../lib/photo-albums'
+import { PHOTOS_BACKUP_NOTE, photosStayNote } from '../../lib/photo-albums'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 import { useAppTheme, type Palette } from '../../theme'
 
 /** Where the photos live and how backups treat them (the #175 copy). */
 export function PhotosNotes() {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  // A build without household sync says what it always said.
+  const stay = photosStayNote(useHouseholdSyncFlags().available)
   return (
-    <View style={styles.box} accessibilityLabel={`${PHOTOS_STAY_NOTE} ${PHOTOS_BACKUP_NOTE}`} accessible>
-      <Text style={styles.strong}>{PHOTOS_STAY_NOTE}</Text>
+    <View style={styles.box} accessibilityLabel={`${stay} ${PHOTOS_BACKUP_NOTE}`} accessible>
+      <Text style={styles.strong}>{stay}</Text>
       <Text style={styles.text}>{PHOTOS_BACKUP_NOTE}</Text>
     </View>
   )

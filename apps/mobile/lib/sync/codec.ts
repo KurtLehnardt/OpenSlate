@@ -11,7 +11,10 @@
  * (v10) bump SCHEMA_VERSION but not the shape, so they never pause other
  * devices. lib/sync/shape.test.ts pins the synced tables of each shape. Shape
  * 2 is schema v11 (meal planner depth): meals gained extra_dishes,
- * first_dish_id and member_ids, and meal_series joined the synced set.
+ * first_dish_id and member_ids, and meal_series joined the synced set. Shape 3
+ * (household sync phase 5, section 9) adds albums and media to the synced set,
+ * with their files as `File` records (./files.ts); no column changed, and the
+ * v12 step (sync_files) is device-only.
  *
  * Row upgrades: a record from an older shape is upgraded with
  * SYNC_ROW_UPGRADES[shape], a function of one row (the migrations.ts house
@@ -26,7 +29,10 @@ import type { RemoteRecord, RowFields } from './types'
 export const SYNC_PROTOCOL_VERSION = 1
 
 /** The sync shape this build writes and understands (8.7). */
-export const SYNC_SHAPE_VERSION = 2
+export const SYNC_SHAPE_VERSION = 3
+
+/** The shape at which albums and media joined the synced set (phase 5, section 9). */
+export const MEDIA_SYNC_SHAPE = 3
 
 export type RowUpgrade = (table: string, row: Record<string, unknown>) => Record<string, unknown>
 
@@ -41,15 +47,23 @@ export const SYNC_ROW_UPGRADES: Readonly<Record<number, RowUpgrade>> = {
   // apply too). No other shape 1 table changed; meal_series is new in shape 2,
   // so no shape 1 record of it exists.
   2: (table, row) => (table === 'meals' ? v11MealRow(row) : row),
+  // Shape 3 added albums and media to the synced set and changed no column of a
+  // shape 2 table, so no shape 2 record changes; no shape 2 record of albums or
+  // media exists.
+  3: (_table, row) => row,
 }
 
 /**
  * The synced set, parents before children (foreign-key order): every logged
- * table but albums and media, which join with their files in phase 5 (section
- * 9). Their change_log entries wait meanwhile. Shape 2 added meal_series
- * (schema v11), which comes after its parents.
+ * table. Shape 2 added meal_series (schema v11), which comes after its parents;
+ * shape 3 added albums and media, which joined with their files in phase 5
+ * (section 9). Until then their change_log entries waited; the first cycle of a
+ * shape 3 build drops them and logs every albums or media row that is not in
+ * iCloud once (./files.ts, the one-time upload). An album and its cover photo
+ * reference each other; the push sends a pending pair in one atomic group
+ * (./engine.ts, 8.1 step 2).
  */
-export const SYNC_TABLES: readonly SyncedTable[] = SYNCED_TABLES.filter((t) => t !== 'albums' && t !== 'media')
+export const SYNC_TABLES: readonly SyncedTable[] = SYNCED_TABLES
 
 const SYNC_TABLE_SET: ReadonlySet<string> = new Set(SYNC_TABLES)
 

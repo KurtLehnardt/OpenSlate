@@ -138,21 +138,22 @@ describe('backup, restore and erase with sync on', () => {
   })
 })
 
-describe('albums and media stay out of the synced set (phases 1 to 4)', () => {
-  it('their rows are neither pushed nor applied; their log entries stay', async () => {
+describe('albums and media are in the synced set (phase 5, section 9)', () => {
+  it('their rows are pushed and applied; a table outside the synced set (a newer build) is still not applied', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck)
     await phone.insert('albums', { id: 'a1', household_id: 'h1', title: 'Summer' })
     await phone.insert('media', { id: 'x1', household_id: 'h1', album_id: 'a1', file_name: 'x1.jpg' })
     const from = ck.calls.length
     await phone.sync()
-    expect(savedNames(ck, 'parent2', from)).toEqual([])
-    expect((await phone.changeLog()).map((e) => e.table_name)).toEqual(['albums', 'media'])
-    // A record for them (another build) is not applied.
-    putRow(ck, zone, 'albums', await ipad.fullRow('albums', { id: 'a9', household_id: 'h1', title: 'Other' }), '2026-12-02T00:00:00.000Z|x')
+    expect(savedNames(ck, 'parent2', from)).toEqual(['albums:a1', 'media:x1'])
+    expect(await phone.changeLog()).toEqual([])
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await ipad.get('media', 'x1')).toMatchObject({ album_id: 'a1', file_name: 'x1.jpg' })
+    // A record of a table this build does not sync (a later build's) is not applied.
+    putRow(ck, zone, 'gadgets', { id: 'g9', household_id: 'h1', title: 'Other' }, '2026-12-02T00:00:00.000Z|x')
     await ipad.sync()
-    expect(await ipad.get('albums', 'a9')).toBeNull()
-    expect((await ipad.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([['albums:a9', 'invalid']])
+    expect((await ipad.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([['gadgets:g9', 'invalid']])
   })
 })
 

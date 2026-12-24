@@ -157,10 +157,10 @@ describe('sync shape 2 (schema v11: dishes, members and repeating meals)', () =>
     expect(sentNames(ck, 'parent2', from)).toEqual([])
     expect(await phone.changeLog()).toEqual([])
     expect(ck.record(zone, 'meals:ml1')?.fields.shape).toBe(1)
-    // Edited here, it goes back at shape 2 with the new columns, and the other device of shape 2 applies it.
+    // Edited here, it goes back at this build's shape with the new columns, and the other device of that shape applies it.
     await phone.update('meals', 'ml1', { extra_dishes: DISHES, member_ids: '["m2"]' })
     expect((await phone.sync()).kind).toBe('ok')
-    expect(ck.record(zone, 'meals:ml1')?.fields.shape).toBe(2)
+    expect(ck.record(zone, 'meals:ml1')?.fields.shape).toBe(SYNC_SHAPE_VERSION)
     expect((await ipad.sync()).kind).toBe('ok')
     expect(await ipad.get('meals', 'ml1')).toMatchObject({ title: v10Meal.title, recipe_id: 'r1', extra_dishes: DISHES, first_dish_id: null, member_ids: '["m2"]' })
   })

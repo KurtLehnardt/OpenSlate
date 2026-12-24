@@ -146,12 +146,12 @@ describe('backup format 11', () => {
     expect(BACKUP_UPGRADES[11](none)).toBe(none)
   })
 
-  it('exports at format 11 with the new meal columns and meal_series', async () => {
+  it('exports at the current format (11 and later) with the new meal columns and meal_series', async () => {
     await seedHousehold(db)
     await seedV11(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(11)
-    expect(backup).toMatchObject({ format: BACKUP_FORMAT, schemaVersion: 11 })
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(11)
+    expect(backup).toMatchObject({ format: BACKUP_FORMAT, schemaVersion: SCHEMA_VERSION })
     expect(BACKUP_TABLES).toContain('meal_series')
     expect(backup.tables.meals!.find((m) => m.id === 'ml1')).toMatchObject({ extra_dishes: JSON.stringify(DISHES), first_dish_id: 'd1', member_ids: '["m2"]' })
     expect(backup.tables.meals!.find((m) => m.id === 'ml2')).toMatchObject({ extra_dishes: '[]', first_dish_id: null, member_ids: '[]' })

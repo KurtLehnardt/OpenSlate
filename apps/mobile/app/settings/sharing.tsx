@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
@@ -13,6 +13,9 @@ import { appEraseDeps } from '../../components/backup/restoreFlow'
 import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
 import { householdJoin } from '../../components/sync/syncStore'
 import {
+  getIncludePhotosAndVideos,
+  setIncludePhotosAndVideos,
+  sharedFileCounts,
   sharingCopy,
   SharingError,
   type CloudKitCheckReport,
@@ -31,6 +34,8 @@ import { ONBOARDING_PATH } from '../../lib/shell/route'
 const {
   CHOOSE_TEXT,
   DELETE_QUESTION,
+  INCLUDE_FILES_LABEL,
+  INCLUDE_FILES_NOTE,
   LEAVE_QUESTION,
   PEOPLE_EXPLANATION,
   PUBLIC_RESET_WARNING,
@@ -41,8 +46,10 @@ const {
   STALLED_GONE,
   STALLED_TEXT,
   STOP_SHARING_QUESTION,
+  backUpRoute,
   countLines,
   errorText,
+  fileCountLines,
   heldBackLabel,
   joinMessage,
   joinQuestion,
@@ -161,8 +168,44 @@ export default function HouseholdSharingScreen() {
   const [peopleError, setPeopleError] = useState<string | null>(null)
   const [qr, setQr] = useState<string | null>(null)
   const inviteRef = useRef<View>(null)
+  const [includeFiles, setIncludeFiles] = useState<boolean | null>(null)
+  const [files, setFiles] = useState<{ uploading: number; downloading: number; tooLarge: number } | null>(null)
 
   const enabledNow = view?.enabled === true
+
+  // Include photos and videos and the file counts (section 9), read again with every new view (after each run).
+  useEffect(() => {
+    if (!enabledNow) {
+      setIncludeFiles(null)
+      setFiles(null)
+      return
+    }
+    let live = true
+    void (async () => {
+      try {
+        const [on, counts] = await Promise.all([getIncludePhotosAndVideos(), sharedFileCounts()])
+        if (!live) return
+        setIncludeFiles(on)
+        setFiles(counts)
+      } catch (err) {
+        logError('sync', err, { op: 'files' })
+      }
+    })()
+    return () => {
+      live = false
+    }
+  }, [enabledNow, view])
+
+  /** Include photos and videos on or off on this device; the next run follows it. */
+  const toggleIncludeFiles = () => {
+    if (includeFiles === null) return
+    const next = !includeFiles
+    setIncludeFiles(next)
+    void setIncludePhotosAndVideos(next).catch((err: unknown) => {
+      logError('sync', err, { op: 'includeFiles' })
+      setIncludeFiles(!next)
+    })
+  }
   const isOwner = enabledNow && view?.zone?.scope === 'private' && !view.upload
   const isParticipant = enabledNow && view?.zone?.scope === 'shared'
 
@@ -261,7 +304,8 @@ export default function HouseholdSharingScreen() {
         { text: 'Use the household in iCloud', value: 'join', destructive: true },
       ])
       if (pick === 'backup') {
-        router.push('/settings/data' as never)
+        // "Back up first, with photos" opens Backup & Restore with Include photos turned on.
+        router.push(backUpRoute(q.backUp) as never)
         return
       }
       if (pick !== 'join' || !(await mayAct('Use the household in iCloud'))) return
@@ -545,6 +589,37 @@ export default function HouseholdSharingScreen() {
           </>
         ) : null}
       </View>
+
+      {enabled && includeFiles !== null ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Photos and videos</Text>
+          <TouchableOpacity
+            style={styles.person}
+            onPress={toggleIncludeFiles}
+            accessibilityRole="switch"
+            accessibilityLabel={INCLUDE_FILES_LABEL}
+            accessibilityState={{ checked: includeFiles }}
+          >
+            <View style={styles.personText}>
+              <Text style={[styles.body, { color: colors.textPrimary }]}>{INCLUDE_FILES_LABEL}</Text>
+            </View>
+            <Switch
+              value={includeFiles}
+              onValueChange={toggleIncludeFiles}
+              trackColor={{ false: colors.border, true: accent }}
+              accessible={false}
+              importantForAccessibility="no"
+              pointerEvents="none"
+            />
+          </TouchableOpacity>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>{INCLUDE_FILES_NOTE}</Text>
+          {(files ? fileCountLines(files, includeFiles) : []).map((line) => (
+            <Text key={line} style={[styles.hint, { color: colors.textPrimary }]}>
+              {line}
+            </Text>
+          ))}
+        </View>
+      ) : null}
 
       {isOwner ? (
         <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>

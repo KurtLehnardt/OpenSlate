@@ -183,12 +183,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
        * when it asks for access to the photo library or the camera. The camera
        * opens only when the user taps "Take a photo" on the recipe import
        * screen. The microphone is declared unused (false) so no microphone
-       * string or Android permission is added.
+       * string or Android permission is added. Only a build with household sync
+       * (OPENSLATE_ICLOUD_SYNC=1) says that Household sharing can store photos in
+       * the household's iCloud; every other build says what it always said.
        */
       'expo-image-picker',
       {
-        photosPermission:
-          'OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device and are never uploaded.',
+        photosPermission: householdSync().enabled
+          ? "OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account."
+          : 'OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device and are never uploaded.',
         cameraPermission:
           'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
         microphonePermission: false,

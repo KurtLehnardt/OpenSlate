@@ -3,8 +3,9 @@ import { Image, StyleSheet, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { DEFAULT_REWARD_ICON, parseRewardImage, type RewardIcon } from '../../lib/reward-image'
 import { rewardImageUri } from '../../lib/reward-image-files'
-import { isPictureElsewhere } from '../../lib/picture-elsewhere'
+import { FILE_STATE_LABELS, isPictureElsewhere } from '../../lib/picture-elsewhere'
 import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
+import { useSharedFile } from '../../hooks/useSharedFile'
 import { PictureElsewhere } from '../sync/PictureElsewhere'
 
 interface RewardImageProps {
@@ -38,12 +39,16 @@ export function RewardIconBadge({ icon, size = 80 }: { icon: RewardIcon; size?: 
 function RewardImageComponent({ value, size = 80, label }: RewardImageProps) {
   const parsed = useMemo(() => parseRewardImage(value), [value])
   const [failed, setFailed] = useState(false)
-  const fileUri = useMemo(() => (parsed.kind === 'file' ? rewardImageUri(parsed.name) : null), [parsed])
+  const [here, setHere] = useState(true)
+  const shared = useSharedFile('reward', parsed.kind === 'file' ? parsed.name : null, here)
+  // Resolved again when the shared files change: a picture that was downloading may be here now.
+  const fileUri = useMemo(() => (parsed.kind === 'file' ? rewardImageUri(parsed.name) : null), [parsed, shared.version])
+  if (parsed.kind === 'file' && (fileUri !== null) !== here) setHere(fileUri !== null)
   const sharingOn = useHouseholdSyncFlags().enabled
 
   if (parsed.kind === 'icon') return <RewardIconBadge icon={parsed.icon} size={size} />
   if (parsed.kind === 'file' && isPictureElsewhere(sharingOn, parsed.name, fileUri !== null)) {
-    return <PictureElsewhere style={{ width: size, height: size }} compact={size < 64} />
+    return <PictureElsewhere style={{ width: size, height: size }} compact={size < 64} label={shared.state ? FILE_STATE_LABELS[shared.state] : undefined} />
   }
 
   const uri = parsed.kind === 'file' ? fileUri : parsed.kind === 'url' ? parsed.url : null
