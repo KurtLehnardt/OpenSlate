@@ -34,6 +34,11 @@
 #                  OPENSLATE_ICLOUD_SYNC=1 and a custom BUNDLE_ID: the default
 #                  container iCloud.com.openslate.app belongs to
 #                  com.openslate.app.
+#   OPENSLATE_BUILD_NUMBER  (optional) The build number (CFBundleVersion).
+#                  Default: the commit count, `git rev-list --count HEAD`. The
+#                  script also records the short commit (with "-dirty" when the
+#                  tree has changes) and the UTC build time, shown in Settings >
+#                  About, so household sync sees every new build as an update.
 #   EXPO_PUBLIC_EAS_PROJECT_ID  Any valid UUID for local builds (default below).
 #   LOG_DIR        Where logs and build output go.
 #                  Default: ${TMPDIR:-/tmp}/openslate-ios-install
@@ -141,6 +146,30 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 [[ -d "$REPO_ROOT/apps/mobile" ]] || die "apps/mobile not found under $REPO_ROOT"
 
 # ---------------------------------------------------------------------------
+# Build identity, read by apps/mobile/app.config.ts (buildIdentity). Without it
+# every build reported build "1", and household sync, which rechecks its
+# quarantine and retries held-back records and files when the build changes,
+# never saw an update. Taken before prebuild, which edits package.json.
+# ---------------------------------------------------------------------------
+OPENSLATE_BUILD_TIME="$(date -u +%Y%m%dT%H%M%SZ)"
+OPENSLATE_BUILD_SHA=""
+if git -C "$REPO_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  OPENSLATE_BUILD_NUMBER="${OPENSLATE_BUILD_NUMBER:-$(git -C "$REPO_ROOT" rev-list --count HEAD)}"
+  OPENSLATE_BUILD_SHA="$(git -C "$REPO_ROOT" rev-parse --short=7 HEAD)"
+  if [[ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]]; then
+    OPENSLATE_BUILD_SHA="$OPENSLATE_BUILD_SHA-dirty"
+  fi
+else
+  echo "warning: not a git checkout; the build is told apart by its build time only." >&2
+fi
+OPENSLATE_BUILD_NUMBER="${OPENSLATE_BUILD_NUMBER:-}"
+[[ -z "$OPENSLATE_BUILD_NUMBER" || "$OPENSLATE_BUILD_NUMBER" =~ ^[1-9][0-9]{0,9}$ ]] \
+  || die "OPENSLATE_BUILD_NUMBER must be a whole number, 1 or more, got '$OPENSLATE_BUILD_NUMBER'."
+export OPENSLATE_BUILD_TIME OPENSLATE_BUILD_SHA
+if [[ -n "$OPENSLATE_BUILD_NUMBER" ]]; then export OPENSLATE_BUILD_NUMBER; else unset OPENSLATE_BUILD_NUMBER; fi
+if [[ -z "$OPENSLATE_BUILD_SHA" ]]; then unset OPENSLATE_BUILD_SHA; fi
+
+# ---------------------------------------------------------------------------
 # Prerequisites
 # ---------------------------------------------------------------------------
 step "check prerequisites"
@@ -174,6 +203,7 @@ if [[ -z "$DEVICE_ID" ]]; then
   [[ -n "$DEVICE_ID" ]] || die "no paired iPhone or iPad found. Connect it, unlock it, tap Trust, or set DEVICE_ID."
 fi
 step "target device: $DEVICE_ID"
+step "build identity: number ${OPENSLATE_BUILD_NUMBER:-1 (not set)}, commit ${OPENSLATE_BUILD_SHA:-unknown}, time $OPENSLATE_BUILD_TIME"
 
 # ---------------------------------------------------------------------------
 # 1. Dependencies
