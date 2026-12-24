@@ -3,7 +3,8 @@
  * Redeeming a reward on a shared family display (issue #366), rendered: there
  * is no "you", so a reward any child can afford is redeemable, Redeem asks
  * "Who is redeeming?" with each child (those who cannot afford it shown,
- * disabled, with how many stars they still need; parents are not offered),
+ * disabled, with how many stars they still need; parents are not offered; a
+ * household with no children offers its members who are not admins),
  * and the pick redeems for that child with no PIN; the redemption still goes
  * to pending, approved behind the PIN. The /rewards screen shows every
  * member's balance instead of "Your Star Balance". A personal device keeps the profile's balance and the
@@ -21,6 +22,8 @@ const state = vi.hoisted(() => ({
   redemptions: [] as unknown[],
   currentId: 'mom',
   momStars: 0,
+  // Ann's and Bo's role: a household whose children were added as plain members has no child.
+  kidRole: 'child' as 'child' | 'member',
 }))
 
 vi.mock('react-native', async () => {
@@ -49,8 +52,8 @@ vi.mock('../../contexts/HouseholdContext', () => ({
     currentMember: { id: state.currentId, name: state.currentId, role: 'admin' },
     members: [
       { id: 'mom', name: 'Mom', color: '#111', role: 'admin' },
-      { id: 'ann', name: 'Ann', color: '#222', role: 'child' },
-      { id: 'bo', name: 'Bo', color: '#333', role: 'child' },
+      { id: 'ann', name: 'Ann', color: '#222', role: state.kidRole },
+      { id: 'bo', name: 'Bo', color: '#333', role: state.kidRole },
     ],
   }),
 }))
@@ -107,6 +110,7 @@ beforeEach(() => {
   state.redemptions = []
   state.currentId = 'mom'
   state.momStars = 0
+  state.kidRole = 'child'
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -143,6 +147,22 @@ describe('Rewards on a shared display', () => {
     expect(state.adminAsks).toEqual([])
     expect(state.alerts).toEqual([])
     expect(m.host.querySelector('[data-testid="treasure"]')?.textContent).toBe('Ice cream')
+    m.unmount()
+  })
+
+  it('a household with no children offers its members who are not admins, never an admin', async () => {
+    state.kidRole = 'member'
+    state.momStars = 50
+    const m = mount(createElement(RewardsView, { embedded: true }))
+    const redeem = byLabel(m.host, 'Redeem Ice cream for 10 stars')!
+    expect(redeem.getAttribute('aria-disabled')).toBeNull()
+    await act(async () => redeem.click())
+    expect(m.host.textContent).not.toContain('No children in this household yet')
+    expect(byLabel(m.host, 'Bo, needs 7 more stars')!.getAttribute('aria-disabled')).toBe('true')
+    expect(byLabel(m.host, /^Mom/)).toBeNull()
+    await act(async () => byLabel(m.host, 'Ann, 12 stars, redeem')!.click())
+    await settle(800)
+    expect(state.redeemed).toEqual([{ rewardId: 'ice', memberId: 'ann' }])
     m.unmount()
   })
 

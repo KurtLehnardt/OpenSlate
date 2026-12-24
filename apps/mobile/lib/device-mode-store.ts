@@ -39,8 +39,11 @@ export async function loadDeviceMode(d: Driver, opts: { isPad: boolean }): Promi
 
 /**
  * The stored mode for a decision made at the moment of an action (a
- * completion's PIN rule), read fresh and never migrated: 'personal', the
- * stricter rule, while nothing is stored.
+ * completion's or a star value's PIN rule), read fresh and never migrated:
+ * 'personal' while nothing is stored. That is the stricter rule for
+ * completions and the looser one for star values, which only a shared display
+ * gates; the Tasks screen's first read (loadDeviceMode) has stored the mode of
+ * an existing install by then.
  */
 export async function storedDeviceMode(d: Driver): Promise<DeviceMode> {
   return parseDeviceMode(await kvGet(d, KV_KEYS.deviceMode)) ?? 'personal'

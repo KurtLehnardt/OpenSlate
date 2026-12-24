@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null }))
 
 const { createUnlockWindow } = await import('./pin-guard')
-const { DELETE_PIN_REASONS, confirmDelete, deleteAccessNow, deleteIsGated, requireDeleteAccess } = await import('./delete-guard')
+const { DELETE_PIN_REASONS, confirmDelete, deletePinReason, deleteAccessNow, deleteIsGated, requireDeleteAccess } = await import('./delete-guard')
 type DeleteKind = import('./delete-guard').DeleteKind
 
 const ask = vi.fn<(reason: string) => Promise<boolean>>()
@@ -25,13 +25,20 @@ beforeEach(() => {
   ask.mockReset()
   win = createUnlockWindow()
 })
-const access = (pinSet: boolean) => (kind: DeleteKind) => requireDeleteAccess(kind, { isPinSet: async () => pinSet, ask, window: win })
+const access = (pinSet: boolean) => (kind: DeleteKind, count?: number) => requireDeleteAccess(kind, count, { isPinSet: async () => pinSet, ask, window: win })
 
 describe('requireDeleteAccess', () => {
   it.each(['list', 'task', 'event', 'recipe', 'photo'] as const)('%s: asks for the PIN when one is set, by name', async (kind) => {
     ask.mockResolvedValue(true)
     expect(await access(true)(kind)).toBe(true)
     expect(ask).toHaveBeenCalledWith(DELETE_PIN_REASONS[kind])
+  })
+
+  it('the prompt says "photo" for one and "photos" for several', () => {
+    expect(deletePinReason('photo')).toBe('Delete photo')
+    expect(deletePinReason('photo', 1)).toBe('Delete photo')
+    expect(deletePinReason('photo', 3)).toBe('Delete photos')
+    expect(deletePinReason('list')).toBe('Delete list')
   })
 
   it('asks nothing when no PIN is set, and needs no admin profile (unlike restore and erase)', async () => {
@@ -88,6 +95,13 @@ describe('confirmDelete', () => {
     expect(alerts[0].buttons.map((b) => [b.text, b.style])).toEqual([['Cancel', 'cancel'], ['Delete', 'destructive']])
     alerts[0].buttons[1].onPress!()
     expect(order).toEqual(['pin', 'question', 'delete'])
+  })
+
+  it('the count of the question names the PIN prompt (photos selected in the grid)', async () => {
+    ask.mockResolvedValue(false)
+    await confirmDelete('photo', { title: 'Delete 3 photos?', message: 'Sure?', count: 3 }, vi.fn(), { alert, requireAccess: access(true) })
+    await confirmDelete('photo', { title: 'Delete this photo?', message: 'Sure?', count: 1 }, vi.fn(), { alert, requireAccess: access(true) })
+    expect(ask.mock.calls).toEqual([['Delete photos'], ['Delete photo']])
   })
 
   it('PIN refused: no question, nothing deleted', async () => {

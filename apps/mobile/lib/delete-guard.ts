@@ -26,13 +26,18 @@ import { hasAdminAccessNow, requireAdminAccess, type AdminAccessDeps } from './p
 
 export type DeleteKind = 'list' | 'task' | 'event' | 'recipe' | 'photo'
 
-/** The PIN prompt's title for each delete. */
+/** The PIN prompt's title for deleting one of each (deletePinReason for several photos). */
 export const DELETE_PIN_REASONS: Record<DeleteKind, string> = {
   list: 'Delete list',
   task: 'Delete task',
   event: 'Delete event',
   recipe: 'Delete recipe',
-  photo: 'Delete photos',
+  photo: 'Delete photo',
+}
+
+/** The PIN prompt's title: photos can be deleted several at a time, everything else one by one. */
+export function deletePinReason(kind: DeleteKind, count = 1): string {
+  return kind === 'photo' && count > 1 ? 'Delete photos' : DELETE_PIN_REASONS[kind]
 }
 
 /**
@@ -44,8 +49,8 @@ export function deleteIsGated(kind: DeleteKind, opts: { deviceCalendar?: boolean
 }
 
 /** Ask for admin access to delete (the PIN when one is set and the unlock window is closed). Never throws. */
-export function requireDeleteAccess(kind: DeleteKind, deps?: AdminAccessDeps): Promise<boolean> {
-  return requireAdminAccess(DELETE_PIN_REASONS[kind], {}, deps)
+export function requireDeleteAccess(kind: DeleteKind, count = 1, deps?: AdminAccessDeps): Promise<boolean> {
+  return requireAdminAccess(deletePinReason(kind, count), {}, deps)
 }
 
 /**
@@ -69,13 +74,15 @@ export interface DeleteQuestion {
   message: string
   /** The destructive button; default 'Delete'. */
   confirm?: string
+  /** How many are deleted (default 1): names the PIN prompt. */
+  count?: number
 }
 
 export interface ConfirmDeleteDeps {
   /** React Native's Alert.alert (or a stand-in). */
   alert: (title: string, message: string, buttons: AlertButtonLike[]) => void
   /** Defaults to requireDeleteAccess. */
-  requireAccess?: (kind: DeleteKind) => Promise<boolean>
+  requireAccess?: (kind: DeleteKind, count?: number) => Promise<boolean>
 }
 
 /**
@@ -91,7 +98,7 @@ export async function confirmDelete(
   run: () => void,
   deps: ConfirmDeleteDeps,
 ): Promise<boolean> {
-  const allowed = await (deps.requireAccess ?? requireDeleteAccess)(kind)
+  const allowed = await (deps.requireAccess ?? requireDeleteAccess)(kind, question.count)
   if (!allowed) return false
   deps.alert(question.title, question.message, [
     { text: 'Cancel', style: 'cancel' },

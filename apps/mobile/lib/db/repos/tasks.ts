@@ -307,22 +307,6 @@ export function createTasksRepo(d: Driver): TasksRepo {
       if (outcome === 'removed') emit('task_completions')
       return outcome
     },
-
-    async uncomplete(taskId, memberId, sinceIso) {
-      const since = normalizeInstant(sinceIso, 'sinceIso')
-      const { changes } = await d.tx((t) =>
-        t.run(
-          `DELETE FROM task_completions WHERE id = (
-             SELECT id FROM task_completions
-              WHERE task_id = ? AND member_id = ? AND completed_at >= ?
-              ORDER BY completed_at DESC, id DESC LIMIT 1)`,
-          [taskId, memberId, since]
-        )
-      )
-      if (changes === 0) return false
-      emit('task_completions')
-      return true
-    },
   }
   return repo
 }

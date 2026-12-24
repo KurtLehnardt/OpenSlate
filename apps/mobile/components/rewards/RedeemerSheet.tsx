@@ -26,9 +26,10 @@ interface RedeemerSheetProps {
 
 /**
  * "Who is redeeming?" (issue #366): on a shared family display, Redeem asks
- * which child is spending their stars, with large avatars (children only:
- * parents redeem from their own profile). Children who cannot afford it are
- * listed, disabled, with how many stars they still need.
+ * which child is spending their stars, with large avatars (children only,
+ * parents redeem from their own profile; a household with no children offers
+ * its members who are not admins, lib/reward-redeemers.ts). Those who cannot
+ * afford it are listed, disabled, with how many stars they still need.
  * No PIN: the redemption goes to "pending" and a parent approves it (behind
  * the PIN) as before.
  *

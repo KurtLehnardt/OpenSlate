@@ -13,8 +13,13 @@ export const isPadDevice = (): boolean => Platform.OS === 'ios' && Platform.isPa
 
 /**
  * The shared display setting (issue #366; kv, this device only). `mode` is
- * 'personal' until the first read finishes: the stricter rule, so a tap
- * during that moment never completes a chore for someone without the PIN.
+ * 'personal' until the first read finishes. For completions that is the
+ * stricter rule: a tap during that moment never completes a chore for someone
+ * else without the PIN. For star values and for deleting an event of the
+ * device's own calendars it is the LOOSER one, because only a shared display
+ * gates those. TaskForm therefore reads the stored mode when it saves
+ * (storedDeviceMode); the event delete uses this value, which has long
+ * settled by the time someone has opened an event and confirmed.
  * The first read migrates an existing install (lib/device-mode-store.ts).
  */
 export function useDeviceMode(): {

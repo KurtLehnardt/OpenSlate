@@ -382,8 +382,6 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
     memberId: string,
     opts: { completedAt?: string; onceSinceIso: string; completedBy?: string | null }
   ): Promise<TaskCompletionRecord | null>
-  /** Remove a member's most recent completion of the task inside the given window. */
-  uncomplete(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
   /**
    * Undo of ONE completion by its id (the completion Undo toast, issue #366),
    * in one transaction: only a 'done' row (never a skip, never another row),

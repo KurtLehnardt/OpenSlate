@@ -199,7 +199,7 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
     // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
     void confirmDelete(
       'photo',
-      { title, message, confirm },
+      { title, message, confirm, count: ids.length },
       () => {
         void (async () => {
           try {

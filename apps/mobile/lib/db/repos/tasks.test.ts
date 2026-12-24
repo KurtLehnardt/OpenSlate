@@ -54,7 +54,7 @@ describe('tasks CRUD', () => {
   })
 })
 
-describe('complete / uncomplete', () => {
+describe('complete', () => {
   it('takes stars from the task, not the caller, and snapshots the value', async () => {
     const t = await task('Vacuum', { star_value: 4 })
     const c = await repos.tasks.complete(t.id, 'ann')
@@ -99,31 +99,11 @@ describe('complete / uncomplete', () => {
     // No offset: would be read in the device zone, so it is refused (any TZ).
     await expect(repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T10:00:00' })).rejects.toThrow(/offset/)
     await expect(repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05' })).rejects.toThrow(/offset/)
-    await expect(repos.tasks.uncomplete(t.id, 'ann', '2026-12-05T10:00:00')).rejects.toThrow(/offset/)
+    await expect(repos.tasks.unskip(t.id, 'ann', '2026-12-05T10:00:00')).rejects.toThrow(/offset/)
     const off = await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T23:00:00+13:00' })
     expect(off.completed_at).toBe('2026-12-05T10:00:00.000Z')
     const c = await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T10:00:00Z' })
     expect(c.completed_at).toBe('2026-12-05T10:00:00.000Z')
-  })
-
-  it('uncomplete removes only that member\'s newest completion inside the window', async () => {
-    const t = await task('Trash', { star_value: 2 })
-    await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-04T09:00:00.000Z' })
-    const today1 = await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T08:00:00.000Z' })
-    const today2 = await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T09:00:00.000Z' })
-    const bo = await repos.tasks.complete(t.id, 'bo', { completedAt: '2026-12-05T09:30:00.000Z' })
-
-    expect(await repos.tasks.uncomplete(t.id, 'ann', '2026-12-05T00:00:00.000Z')).toBe(true)
-    const ids = (await repos.taskCompletions.listForTask(t.id)).map((c) => c.id)
-    expect(ids).toContain(today1.id)
-    expect(ids).toContain(bo.id)
-    expect(ids).not.toContain(today2.id)
-    expect((await repos.balances.forMember('ann')).earned).toBe(4)
-
-    expect(await repos.tasks.uncomplete(t.id, 'ann', '2026-12-05T00:00:00.000Z')).toBe(true)
-    // Only yesterday's is left, outside the window: nothing to undo.
-    expect(await repos.tasks.uncomplete(t.id, 'ann', '2026-12-05T00:00:00.000Z')).toBe(false)
-    expect((await repos.taskCompletions.listForMember('ann')).length).toBe(1)
   })
 })
 
@@ -384,17 +364,17 @@ describe('deleting a task', () => {
 })
 
 describe('balances after completion', () => {
-  it('per-member earned stars, and uncomplete takes them back', async () => {
+  it('per-member earned stars, and undoing a completion takes them back', async () => {
     const a = await task('A', { star_value: 2 })
     const b = await task('B', { star_value: 5 })
     await repos.tasks.complete(a.id, 'ann')
-    await repos.tasks.complete(b.id, 'ann')
+    const mine = await repos.tasks.complete(b.id, 'ann')
     await repos.tasks.complete(b.id, 'bo')
     expect(await repos.balances.forHousehold('h1')).toEqual([
       { memberId: 'ann', earned: 7, spent: 0, balance: 7 },
       { memberId: 'bo', earned: 5, spent: 0, balance: 5 },
     ])
-    await repos.tasks.uncomplete(b.id, 'ann', '2000-01-01T00:00:00.000Z')
+    expect(await repos.tasks.undoCompletion(mine.id)).toBe('removed')
     expect((await repos.balances.forMember('ann')).balance).toBe(2)
   })
 

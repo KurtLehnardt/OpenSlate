@@ -23,8 +23,21 @@ describe('"Who is redeeming?" (issue #366)', () => {
     expect(redeemerOptions([{ id: 'new', name: 'New', role: 'child' }], {}, Number.NaN)[0]).toMatchObject({ canAfford: true, status: '0 stars' })
   })
 
-  it('no children: nobody to pick', () => {
-    expect(redeemerOptions(members.filter((m) => m.role !== 'child'), balances, 1)).toEqual([])
+  it('no children: the active members who are not admins are offered, and the card is judged by their best balance', () => {
+    const adults = [...members.filter((m) => m.role !== 'child'), { id: 'uncle', name: 'Uncle', role: 'member', deleted_at: '2026-01-01T00:00:00.000Z' }]
+    const stars = { ...balances, uncle: { balance: 99 } }
+    expect(redeemerOptions(adults, stars, 10).map((o) => [o.id, o.canAfford])).toEqual([['gran', true]])
+    expect(bestBalance(adults, stars)).toBe(40) // not Mom's 50 or the removed member's 99
+    expect(anyoneCanAfford(adults, stars, 41)).toBe(false)
+  })
+
+  it('a removed child does not count as a child of the household', () => {
+    expect(redeemerOptions(members.filter((m) => m.id !== 'ann' && m.id !== 'bo'), balances, 10).map((o) => o.id)).toEqual(['gran'])
+  })
+
+  it('only admins: nobody to pick', () => {
+    expect(redeemerOptions(members.filter((m) => m.role === 'admin'), balances, 1)).toEqual([])
+    expect(bestBalance(members.filter((m) => m.role === 'admin'), balances)).toBe(0)
   })
 
   it("a reward card on a shared display is judged by the best active child's balance", () => {

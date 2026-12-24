@@ -27,7 +27,7 @@ import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { TaskScheduleFields } from './TaskScheduleFields';
 import type { Task } from '@skylite/shared';
 import { createAfterDismiss } from '../../lib/after-dismiss';
-import { getDb } from '../../lib/db/client';
+import { getDb, getRepos } from '../../lib/db/client';
 import { starChangeNeedsAdmin } from '../../lib/device-mode';
 import { storedDeviceMode } from '../../lib/device-mode-store';
 import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard';
@@ -40,7 +40,10 @@ interface TaskFormProps {
 }
 
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
-  const modalVisible = usePresented(visible);
+  // The sheet is closed while a save waits for the PIN. The owner still has the form open
+  // (`visible`), so every edit stays here and the sheet comes back when the save did not happen.
+  const [awaitingPin, setAwaitingPin] = useState(false);
+  const modalVisible = usePresented(visible && !awaitingPin);
   const { members } = useHousehold();
   const { accent, colors } = useAppTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
@@ -71,7 +74,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     [allTasks, category]
   );
 
-  // Reset form when editTask changes (opening for edit vs create)
+  // Reset the form when it opens, or opens for another task. Keyed on the id, not the row: a
+  // refetch of the same task (a sync, for example) must not throw the edits away.
   React.useEffect(() => {
     if (visible) {
       setTitle(editTask?.title ?? '');
@@ -81,8 +85,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       setAssignedMemberIds(editTask ? pickerInitialIds(editTask, editTask.assigned_member_id, members) : []);
       setStarValue(editTask?.star_value ?? 1);
       setSchedule(scheduleFormFrom(editTask ? storedSchedule(editTask) : null));
+    } else {
+      setAwaitingPin(false);
     }
-  }, [visible, editTask]);
+  }, [visible, editTask?.id]);
 
   const handleSave = async () => {
     // Guard the double-tap: without it, two taps before the first mutation
@@ -122,11 +128,17 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     };
 
     const save = () => (editTask ? updateTask.mutateAsync({ id: editTask.id, ...data }) : createTask.mutateAsync(data));
-    const failed = (err: unknown) =>
-      Alert.alert(
-        editTask ? 'Could not update task' : 'Could not create task',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
+    const failedTitle = editTask ? 'Could not update task' : 'Could not create task';
+    const failedMessage = (err: unknown) => (err instanceof Error ? err.message : 'Please try again.');
+    const finish = () => {
+      onClose();
+      resetForm();
+      setAwaitingPin(false);
+    };
+    // Not saved after the sheet closed for the PIN: say why, then bring the sheet back with
+    // every edit. It opens from OK, so it never meets the alert.
+    const reopenAfter = (alertTitle: string, message: string) =>
+      Alert.alert(alertTitle, message, [{ text: 'OK', onPress: () => setAwaitingPin(false) }]);
 
     setSaving(true);
     try {
@@ -136,29 +148,36 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
        * PIN. Within the unlock window (or with no PIN) it saves at once; a PIN
        * modal cannot open over this sheet, so otherwise the sheet closes, the
        * PIN is asked once it is gone, and only then is the task saved. A
-       * cancelled PIN saves nothing and says so.
+       * cancelled PIN, or a save that fails after it, says so and reopens the
+       * sheet with the edits.
        */
       const mode = await storedDeviceMode(await getDb());
-      if (starChangeNeedsAdmin(mode, editTask ? editTask.star_value : null, starValue) && !(await hasAdminAccessNow())) {
+      if (starChangeNeedsAdmin(mode, await storedStarValue(editTask), starValue) && !(await hasAdminAccessNow())) {
         const reason = editTask ? 'Change star value' : 'New task with stars';
+        // The '+' input closes with the sheet: keep a category still typed there as the chosen one.
+        setCategory(chosen);
+        categoryDraft.current = '';
         afterClose.arm(() => {
           void (async () => {
             if (!(await requireAdminAccess(reason))) {
-              Alert.alert('Not saved', 'Setting what a chore is worth needs the Security PIN on a shared display.');
+              reopenAfter('Not saved', 'Setting what a chore is worth needs the Security PIN on a shared display. Your changes are still in the form.');
               return;
             }
-            await save().catch(failed);
+            try {
+              await save();
+              finish();
+            } catch (err) {
+              reopenAfter(failedTitle, failedMessage(err));
+            }
           })();
         });
-        onClose();
-        resetForm();
+        setAwaitingPin(true);
         return;
       }
       await save();
-      onClose();
-      resetForm();
+      finish();
     } catch (err) {
-      failed(err);
+      Alert.alert(failedTitle, failedMessage(err));
     } finally {
       setSaving(false);
     }
@@ -482,6 +501,16 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     gap: 2,
   },
 });
+
+/**
+ * What the task is worth in the database now, which a sync may have changed since the form opened
+ * (the form's own copy is used only when the row is gone). Null for a new task.
+ */
+async function storedStarValue(editTask: Pick<Task, 'id' | 'star_value'> | null | undefined): Promise<number | null> {
+  if (!editTask) return null;
+  const row = await (await getRepos()).tasks.get(editTask.id);
+  return row ? row.star_value : editTask.star_value;
+}
 
 /** The stored schedule of a task being edited (pre-v9 rows lack the columns: their defaults). */
 function storedSchedule(task: Partial<TaskScheduleColumns> & { recurrence: string | null }) {
