@@ -244,6 +244,7 @@ export function createEventsRepo(d: Driver): EventsRepo {
 
     async addExdate(masterId, occurrenceStart) {
       assertWallClock(occurrenceStart, 'addExdate occurrenceStart')
+      let overrideRemoved = false
       const result = await d.tx(async (t) => {
         const raw = await t.get<Raw>('SELECT * FROM events WHERE id = ?', [masterId])
         if (!raw) return null
@@ -255,14 +256,16 @@ export function createEventsRepo(d: Driver): EventsRepo {
             masterId,
           ])
         }
-        await t.run('DELETE FROM events WHERE recurrence_parent_id = ? AND original_start = ?', [
+        const overrides = await t.run('DELETE FROM events WHERE recurrence_parent_id = ? AND original_start = ?', [
           masterId,
           occurrenceStart,
         ])
+        overrideRemoved = overrides.changes > 0
         const updated = await t.get<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.id = ?`, [masterId])
         return withMembers(updated!)
       })
       if (result) emit('events')
+      if (result && overrideRemoved) emit('event_members') // member rows cascade with the override
       return result
     },
 
@@ -279,7 +282,10 @@ export function createEventsRepo(d: Driver): EventsRepo {
         seriesId,
         fromWallClock,
       ])
-      if (res.changes > 0) emit('events')
+      if (res.changes > 0) {
+        emit('events')
+        emit('event_members') // member rows cascade with their override
+      }
       return res.changes
     },
 

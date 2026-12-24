@@ -15,7 +15,7 @@ const NOT_UPDATABLE = new Set(['id', 'created_at', 'updated_at'])
  * events.member_id / tasks.assigned_member_id / reward_redemptions.approved_by
  * are SET NULL, task_completions and reward_redemptions of the member CASCADE.
  */
-const HARD_DELETE_TABLES = ['members', 'events', 'tasks', 'task_completions', 'reward_redemptions'] as const
+const HARD_DELETE_TABLES = ['members', 'events', 'event_members', 'tasks', 'task_members', 'task_completions', 'reward_redemptions'] as const
 
 export function createMembersRepo(d: Driver): MembersRepo {
   async function get(id: string): Promise<MemberRecord | null> {

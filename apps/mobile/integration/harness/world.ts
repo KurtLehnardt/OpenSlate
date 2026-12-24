@@ -10,6 +10,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query'
 import type { Driver } from '../../lib/db/driver'
+import type { RecordingConnection } from './sql-recorder'
 
 export type PermissionAnswer = 'granted' | 'denied' | 'undetermined'
 export type AppStateName = 'active' | 'background' | 'inactive'
@@ -107,6 +108,8 @@ export interface World {
   dbDir: string
   /** Drivers the app opened, closed at relaunch and teardown. */
   drivers: Set<Driver & { close(): void }>
+  /** The running app's database connection, which can record the SQL it runs (integration/dataflow/). Null until it opens one. */
+  sql: RecordingConnection | null
   /** Every QueryClient the app created (app/_layout.tsx makes one per launch). */
   queryClients: QueryClient[]
 }
@@ -149,6 +152,7 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     dbDir,
     dbPath,
     drivers: new Set(),
+    sql: null,
     queryClients: [],
   }
 }

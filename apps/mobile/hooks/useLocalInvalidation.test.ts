@@ -35,7 +35,7 @@ const sorted = (xs: string[]) => [...xs].sort()
 describe('planInvalidation (local table -> query keys)', () => {
   it('a status-only calendar subscription change refreshes the list but not the events', () => {
     expect(planInvalidation([ICS_STATUS_TABLE])).toEqual({ keys: ['ics-subscriptions'], household: false })
-    expect(sorted(planInvalidation(['ics_subscriptions']).keys)).toEqual(['external-events', 'ics-subscriptions'])
+    expect(sorted(planInvalidation(['ics_subscriptions']).keys)).toEqual(['external-event', 'external-events', 'ics-subscriptions'])
   })
 
   it('maps one table to its keys', () => {
@@ -56,8 +56,8 @@ describe('planInvalidation (local table -> query keys)', () => {
     for (const key of ['events', 'event', 'star-balances', 'task-completions']) expect(plan.keys).toContain(key)
   })
 
-  it('flags HouseholdContext for households and refreshes the calendar, whose meal provider reads the settings (P7)', () => {
-    expect(planInvalidation(['households'])).toEqual({ keys: [MEAL_CALENDAR_TOKEN], household: true })
+  it('flags HouseholdContext for households and refreshes what reads the household itself: the meal provider (P7) and an open subscribed event', () => {
+    expect(planInvalidation(['households'])).toEqual({ keys: [MEAL_CALENDAR_TOKEN, 'external-event'], household: true })
   })
 
   it('ignores tables nobody queries', () => {

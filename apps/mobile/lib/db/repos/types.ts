@@ -256,7 +256,7 @@ export interface EventsRepo extends CrudRepo<EventWithMembers, EventCreate> {
   /**
    * Delete the series' overrides whose original_start >= fromWallClock
    * (validated with assertWallClock); the "this and following" edit/delete
-   * path. Resolves the number of rows deleted and emits 'events' when > 0.
+   * path. Resolves the number of rows deleted and emits 'events' and 'event_members' when > 0.
    */
   removeSeriesOverridesFrom(seriesId: string, fromWallClock: string): Promise<number>
   /**
@@ -513,7 +513,7 @@ export type MealCreate = Pick<MealRecord, 'household_id' | 'date' | 'meal_type' 
 /**
  * remove(id) also deletes the meal's linked calendar event, if any
  * (events.meal_id ON DELETE CASCADE, logged as a 'D'), so it emits 'events'
- * as well as 'meals'.
+ * and 'event_members' as well as 'meals'.
  *
  * update(id, patch): when patch.date changes the meal's date, the linked event
  * (if any) moves in the same transaction by the whole days between the old and
@@ -735,7 +735,7 @@ type RewardCreate = Pick<RewardRecord, 'household_id' | 'title' | 'star_cost'> &
  *      held stars are released back to the member;
  *   2. DELETE the reward. Its other redemptions are kept (reward_id becomes
  *      NULL), so stars already spent on approved ones stay spent.
- * Emits 'rewards' and, when step 1 changed rows, 'reward_redemptions'.
+ * Emits 'rewards' and 'reward_redemptions' (step 1, or the reward_id that became NULL).
  * Resolves true when the reward was deleted (false, with nothing changed,
  * for an unknown id).
  */

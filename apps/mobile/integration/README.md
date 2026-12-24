@@ -30,8 +30,10 @@ CI runs it as its own job ("Integration tests"), beside the unit suite. It has i
 | `harness/leaks.ts` | The leak guard |
 | `harness/screen.ts` | Queries over what is visible |
 | `harness/seed.ts` | Seeded databases, built with the real migrations and repositories |
+| `harness/sql-recorder.ts` | Which tables a write changed (temp triggers) and a statement reads (`EXPLAIN`) |
 | `harness/self.test.tsx` | The harness's own tests (relaunch, and each leak the guard must catch) |
 | `journeys/*.test.tsx` | The journeys |
+| `dataflow/` | The data-flow contracts (below) |
 
 ## Writing a journey
 
@@ -128,6 +130,29 @@ Rules of thumb:
 lazily (`expo-notifications`, react-native's `AppState`, `expo-file-system`, ...) with the same fakes.
 A native package that app code requires with no fake fails the test, instead of letting the app
 quietly take its "module unavailable" path.
+
+## The data-flow contracts
+
+`dataflow/` checks each link between a write and the screen, for every table:
+
+| File | Contract |
+|---|---|
+| `emit-completeness.test.ts` | D1: a repository write announces on the change bus every table whose rows it changed, cascades included |
+| `read-coverage.test.tsx` | D2: `LOCAL_TABLE_QUERY_KEYS` refreshes a query for every table it reads |
+| `apply-emits.test.ts` | D3: applying a synced change announces the tables the local write did |
+| `rerender-matrix.test.tsx` | D4: a write from outside the UI reaches the screen, and each query on it is read once |
+
+They share `fixture.ts`, a household with a row in every table. When one fails:
+
+- **D1, "every method of every repository is in the call table":** add the new method to `dataflow/writes.ts`, under
+  `WRITES` (with calls that reach each of its cascades) or `READS`. D3 runs the same calls.
+- **D1, "changed but not announced":** the repository method needs an `emit(table)`.
+- **D2, "queries no visited screen reads":** visit the screen of the new query in the test's `beforeAll`.
+- **D2, "does not refresh it":** add the query's key prefix to that table in `hooks/useLocalInvalidation.ts`. Only a read
+  that must not refresh goes in `NOT_REFRESHED`, with the reason.
+- **D4, "covers every table":** add a row to `MATRIX` for the new table.
+
+The app's database connection can record the SQL it runs: `app.natives.sql.start()`, then `stop()`.
 
 ## The clock
 
