@@ -29,6 +29,7 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
   - [Web: troubleshooting](#web-troubleshooting)
   - [Web: security notes](#web-security-notes)
   - [Web: self-hosting the Kroger token server](#web-self-hosting-the-kroger-token-server)
+- [Security checks](#security-checks)
 - [Privacy policy](#privacy-policy)
 - [Getting Started](#getting-started)
 - [Learn More](#learn-more)
@@ -401,6 +402,36 @@ This applies only if you set `KROGER_BROKER_CLIENT_ID` and `KROGER_BROKER_CLIENT
 - This is so even behind a proxy that sets the real address, such as `x-real-ip` from nginx's real IP module or `CF-Connecting-IP` from Cloudflare. The route does not read those headers off Vercel, because a client that reaches your server without going through the proxy could set them itself.
 - For per-client limits, rate-limit the path in the proxy instead (for example a Cloudflare rate limiting rule, or nginx `limit_req`), and make sure the server can be reached only through the proxy.
 - Do not set `VERCEL=1` yourself to make the route use `x-real-ip`. The route would then trust a header any client can send, unless your proxy always overwrites it, and without `VERCEL_ENV=production` the route answers 503.
+
+## Security checks
+
+Three checks guard the supply chain and the code. They run on GitHub Actions, and none of them needs a secret.
+
+- Aikido safe-chain runs inside the shared setup action (`.github/actions/setup`), right before `pnpm install` in every CI job. Every package that is downloaded is checked: it blocks packages that are known malware and package versions published less than 48 hours ago. Packages restored from the CI cache are not downloaded, so they are not checked again. A weekly job (`.github/workflows/safe-chain-cold-install.yml`) installs the whole lockfile into an empty store to cover them. The installer is pinned to release 1.5.32, and its SHA-256 checksum is verified before it runs. After the install step, CI checks that `pnpm` resolves to the safe-chain shim, and the Guardrails job checks that a known-malware test package is blocked.
+- CodeQL (`.github/workflows/codeql.yml`) scans the JavaScript and TypeScript code with the `security-extended` queries. It runs on every pull request, on every push to `main`, and once a week. Findings appear under Security, Code scanning on GitHub.
+- Dependency review (`.github/workflows/dependency-review.yml`) runs on pull requests. It fails the pull request if a dependency it adds or updates has a known vulnerability of high severity or worse.
+
+To use safe-chain on your own machine, download the pinned installer, check its checksum, run it, and then restart your shell so the new `pnpm`, `npm` and `npx` wrappers load.
+
+```sh
+curl -fsSL https://github.com/AikidoSec/safe-chain/releases/download/1.5.32/install-safe-chain.sh -o /tmp/install-safe-chain.sh \
+  && echo "9da16bee83aa9210d96f6dd3f85e7580ff1315ac2445c74a0839b2b8fe56ba29  /tmp/install-safe-chain.sh" | sha256sum -c - \
+  && sh /tmp/install-safe-chain.sh \
+  && rm /tmp/install-safe-chain.sh
+```
+
+If safe-chain blocks a version that is less than 48 hours old, the install fails with a message such as `Forbidden - blocked by safe-chain direct download minimum package age (package@version)`. The simplest fix is to wait until the version is 48 hours old, or to pin the previous version. If you must use the new version, for example for a security fix, add the package to the exclusion list in a `.aikido` file at the repository root, and explain why in the pull request:
+
+```yaml
+safe-chain:
+  npm:
+    minimumPackageAgeExclusions:
+      - "package-name"
+```
+
+On your own machine you can set the `SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS` environment variable instead. Do not use it to switch the check off for everything.
+
+On macOS, `sha256sum` may be missing. Use `shasum -a 256 -c -` in its place. After you restart the shell, run `pnpm install` as usual, and safe-chain checks it.
 
 ## Privacy policy
 

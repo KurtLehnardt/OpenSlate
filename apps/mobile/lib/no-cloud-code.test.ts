@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CART_HOST_ALLOW_LIST } from './grocery/kroger/links'
+import { perfBudget } from './testing/perf-budget'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SELF = 'lib/no-cloud-code.test.ts'
@@ -346,7 +347,7 @@ describe('the Kroger network allowance', () => {
       for (const host of CART_HOST_ALLOW_LIST.filter((h) => h !== 'www.kroger.com')) {
         expect(scanKroger(withFile('app/grocery/x.tsx', `const u = 'https://${host}/cart'`)).join('\n'), host).toContain('banner site')
       }
-    })
+    }, perfBudget(30_000))
 
     it('ignores comments, user-facing words without a scheme and test files', () => {
       expect(scanKroger(withFile('components/grocery/Note.tsx', "// see https://api.kroger.com\nconst t = 'Check out on kroger.com'"))).toEqual([])

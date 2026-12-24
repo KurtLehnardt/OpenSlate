@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 import { FAKE_PATHS as P, makeFakeBackupIo, virtualByte, type FakeBackupIo } from '../db/testing/fake-backup-io'
+import { perfBudget } from '../testing/perf-budget'
 
 vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async () => undefined,
@@ -312,7 +313,7 @@ describe('round trip with photos', () => {
     expect(dstIo.under(P.staging)).toEqual([])
     expect(dstIo.fileSize(PICKED)).toBeNull()
     expect(dstIo.openHandles).toBe(0)
-  })
+  }, perfBudget(30_000))
 
   it('keeps a file already on the device under the same name', async () => {
     await seed(src, { photos: ['a.jpg'] })
@@ -502,7 +503,7 @@ describe('videos in a backup with photos (#179)', () => {
       { type: 'video', duration_seconds: 12, file_name: 'kids.m4v' },
     ])
     expect(dstIo.openHandles).toBe(0)
-  })
+  }, perfBudget(30_000))
 
   it('the estimate counts video files and their bytes, and a plain backup leaves them out', async () => {
     await seed(src, { photos: ['a.jpg', 'v.mov'] })

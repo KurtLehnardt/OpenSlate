@@ -22,8 +22,11 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   return typeof style === 'object' ? (style as Record<string, unknown>) : {}
 }
 
+/** What the mock ScrollView puts on its element: the calls a component made, so a test can read where it scrolled. */
+type ScrollCalls = { scrollCalls?: unknown[]; scrollTo?: (arg: unknown) => void; scrollToEnd?: (arg?: unknown) => void }
+
 /** A host component for `tag`: keeps test ids, labels, roles, accessibility state, refs and tap/touch handlers; drops the rest. */
-function host(tag: string, role?: string) {
+function host(tag: string, role?: string, scrolls = false) {
   const Comp = ({ children, ...props }: Props) => {
     const dom: Record<string, unknown> = {}
     if (props.testID !== undefined) dom['data-testid'] = props.testID
@@ -51,6 +54,19 @@ function host(tag: string, role?: string) {
           el.__onAccessibilityAction = props.onAccessibilityAction
           el.__onAccessibilityTap = props.onAccessibilityTap
           el.__onAccessibilityEscape = props.onAccessibilityEscape
+        }
+        if (typeof own === 'function') return own(el)
+        if (own && typeof own === 'object') (own as { current: unknown }).current = el
+      }
+    }
+    if (scrolls) {
+      // The imperative methods of a native ScrollView (scrollTo, scrollToEnd): recorded on the element, never laid out.
+      const own = dom.ref
+      dom.ref = (el: (HTMLElement & ScrollCalls) | null) => {
+        if (el) {
+          el.scrollCalls ??= []
+          el.scrollTo ??= (arg: unknown) => void el.scrollCalls!.push(arg)
+          el.scrollToEnd ??= (arg: unknown) => void el.scrollCalls!.push({ end: true, ...(arg as object) })
         }
         if (typeof own === 'function') return own(el)
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
@@ -152,7 +168,7 @@ const Modal = ({ children, visible = true }: Props) => (visible === false ? null
 export const reactNativeMock = {
   View: host('div'),
   Text: host('span'),
-  ScrollView: host('div'),
+  ScrollView: host('div', undefined, true),
   Pressable: host('div', 'button'),
   TouchableOpacity: host('div', 'button'),
   Modal,

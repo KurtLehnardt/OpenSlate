@@ -17,6 +17,7 @@ import {
   routeForMealSeriesEvent,
   type MealSeriesHousehold,
 } from './provider'
+import { perfBudget } from '../../testing/perf-budget'
 
 const TZ = 'America/New_York'
 const series = (over: Partial<MealSeriesRecord> = {}): MealSeriesRecord => ({
@@ -275,7 +276,7 @@ describe('mealInstants: one offset lookup per day gives the same instants as the
   it('the grid holds the days around each change: New York on the spring-forward and fall-back days of 2027', () => {
     const days = gridDays('America/New_York')
     for (const day of ['2027-03-12', '2027-03-14', '2027-03-16', '2027-11-05', '2027-11-07', '2027-11-09']) expect(days, day).toContain(day)
-  })
+  }, perfBudget(30_000))
 
   it('throws for a zone the engine does not know, as the full path does', () => {
     expect(() => mealInstants('2027-01-04', '18:00', 'Not/AZone')).toThrow()

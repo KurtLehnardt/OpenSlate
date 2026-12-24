@@ -13,6 +13,7 @@ import {
   type ReadHandle,
   type WriteHandle,
 } from './tar'
+import { perfBudget } from '../testing/perf-budget'
 
 /** A growable in-memory sink. */
 function memSink() {
@@ -116,7 +117,7 @@ describe('tar writer and reader', () => {
     expect(data.length % BLOCK).toBe(0)
     expect(readAll(data)).toEqual(entries)
     expect(readAll(data, { shortReads: true })).toEqual(entries)
-  })
+  }, perfBudget(30_000))
 
   it('stores names longer than 100 characters in the ustar prefix', () => {
     const name = `photos/${'a'.repeat(96)}.jpg`

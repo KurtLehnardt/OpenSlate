@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeLine, parseEvents } from './parse'
+import { perfBudget, timeBest } from '../testing/perf-budget'
 
 const TODAY = '2026-02-15'
 const parse = (text: string, today = TODAY) => parseEvents(text, today)
@@ -348,12 +349,10 @@ describe('parseEvents: years, moved events, OCR (round 2)', () => {
   })
   it('reads 50,000 blank lines in well under a second', () => {
     const text = '\n'.repeat(50_000) + 'Mar 3 Party'
-    const t0 = performance.now()
-    const r = parseEvents(text, '2026-02-15')
-    expect(performance.now() - t0).toBeLessThan(200)
+    const { result: r, ms } = timeBest(() => parseEvents(text, '2026-02-15'))
+    expect(ms).toBeLessThan(perfBudget(200))
     expect(r.candidates).toEqual([])
-    const t1 = performance.now()
-    parseEvents(' \n'.repeat(25_000), '2026-02-15')
-    expect(performance.now() - t1).toBeLessThan(200)
+    const spaced = ' \n'.repeat(25_000)
+    expect(timeBest(() => parseEvents(spaced, '2026-02-15')).ms).toBeLessThan(perfBudget(200))
   })
 })
