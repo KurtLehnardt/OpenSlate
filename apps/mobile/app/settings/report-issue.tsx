@@ -37,10 +37,11 @@ export default function ReportIssueScreen() {
   const openingRef = useRef(false)
 
   const initialDiagnostics = useMemo(() => {
-    const { version, build } = getAppVersionInfo()
+    const { version, build, sha } = getAppVersionInfo()
     return buildDiagnostics({
         appVersion: version,
-        build,
+        // A script build's commit helps tell sideloaded builds apart (app.config.ts, buildIdentity).
+        build: sha ? `${build} ${sha}`.trim() : build,
         os: Platform.OS,
         osVersion: Platform.Version,
         deviceModel: deviceModel(),

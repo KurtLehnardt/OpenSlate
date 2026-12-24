@@ -24,7 +24,7 @@
 import { AppState, Platform } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
 import { Directory, File, Paths } from 'expo-file-system'
-import { getAppVersionInfo } from '../../lib/app-info'
+import { appBuildKey } from '../../lib/app-info'
 import { getDb } from '../../lib/db/client'
 import { emit, emitAll, subscribe } from '../../lib/db/bus'
 import { logError } from '../../lib/logger'
@@ -59,12 +59,6 @@ const markerOptions = (): SecureStore.SecureStoreOptions => ({ keychainAccessibl
 const keychainMarker: DeviceMarker = {
   read: () => SecureStore.getItemAsync(SYNC_DEVICE_MARKER_KEY, markerOptions()),
   write: (deviceId) => SecureStore.setItemAsync(SYNC_DEVICE_MARKER_KEY, deviceId, markerOptions()),
-}
-
-/** The build identity held-back records key on: version and build number. */
-function appBuild(): string {
-  const { version, build } = getAppVersionInfo()
-  return build ? `${version} (${build})` : version
 }
 
 const isDevBuild = (): boolean => typeof __DEV__ !== 'undefined' && __DEV__ === true
@@ -136,7 +130,8 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
         return t
       },
       marker: keychainMarker,
-      build: appBuild(),
+      // Version, build number, commit and build time (lib/app-info.ts): any other build installed counts as an update.
+      build: appBuildKey(),
       osVersion: String(Platform.Version),
       appState: {
         isActive: () => AppState.currentState === 'active',

@@ -57,6 +57,52 @@ function householdSync(): { enabled: boolean; container?: string } {
   return container ? { enabled: flag === '1', container } : { enabled: flag === '1' }
 }
 
+/** Android's largest versionCode; iOS has no tighter limit on a one-number buildNumber. */
+const MAX_BUILD_NUMBER = 2100000000
+
+interface BuildIdentity {
+  ios: { buildNumber?: string }
+  android: { versionCode?: number }
+  extra: { build?: { sha?: string; builtAt?: string } }
+}
+
+/**
+ * The identity of a build made outside EAS (scripts/ios-device-install.sh). Every
+ * such build used to report build "1", so household sync (lib/sync/engine.ts),
+ * which rechecks the quarantine and retries held-back records and files when the
+ * build changes, never saw an update (architecture review H1).
+ *
+ * OPENSLATE_BUILD_NUMBER becomes ios.buildNumber and android.versionCode: the
+ * script sets the commit count (`git rev-list --count HEAD`), which grows along
+ * main. OPENSLATE_BUILD_SHA (the short commit, ending in "-dirty" when the tree
+ * had uncommitted changes) and OPENSLATE_BUILD_TIME (UTC, like 20261223T174500Z)
+ * go into extra.build for Settings > About, bug reports and the sync build key
+ * (lib/app-info.ts), so every rebuild counts as a new build.
+ *
+ * All three are unset in EAS builds: there eas.json's autoIncrement, with the
+ * remote version source, owns the build number, so nothing is written here.
+ */
+function buildIdentity(): BuildIdentity {
+  const number = process.env.OPENSLATE_BUILD_NUMBER ?? ''
+  const sha = process.env.OPENSLATE_BUILD_SHA ?? ''
+  const builtAt = process.env.OPENSLATE_BUILD_TIME ?? ''
+  if (number !== '' && !(/^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= MAX_BUILD_NUMBER)) {
+    throw new Error(`OPENSLATE_BUILD_NUMBER must be a whole number from 1 to ${MAX_BUILD_NUMBER}, got "${number}".`)
+  }
+  if (sha !== '' && !/^[0-9a-f]{7,40}(-dirty)?$/.test(sha)) {
+    throw new Error(`OPENSLATE_BUILD_SHA must be a lowercase commit hash, optionally ending in -dirty, got "${sha}".`)
+  }
+  if (builtAt !== '' && !/^[0-9]{8}T[0-9]{6}Z$/.test(builtAt)) {
+    throw new Error(`OPENSLATE_BUILD_TIME must be a UTC time like 20261223T174500Z, got "${builtAt}".`)
+  }
+  const build = { ...(sha !== '' ? { sha } : {}), ...(builtAt !== '' ? { builtAt } : {}) }
+  return {
+    ios: number !== '' ? { buildNumber: number } : {},
+    android: number !== '' ? { versionCode: Number(number) } : {},
+    extra: Object.keys(build).length > 0 ? { build } : {},
+  }
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'OpenSlate',
@@ -77,6 +123,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // the layouts react to window width. Do not set this to true.
     requireFullScreen: false,
     bundleIdentifier: 'com.openslate.app',
+    // Only in a build made by scripts/ios-device-install.sh (see buildIdentity above).
+    ...buildIdentity().ios,
     config: {
       /**
        * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
@@ -112,6 +160,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundColor: '#3B82F6',
     },
     package: 'com.openslate.app',
+    ...buildIdentity().android,
     /**
      * No `permissions` array on purpose.
      *
@@ -257,5 +306,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     eas: {
       projectId: easProjectId(),
     },
+    // extra.build, read by lib/app-info.ts; absent in EAS builds.
+    ...buildIdentity().extra,
   },
 })
