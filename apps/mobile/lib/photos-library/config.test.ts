@@ -20,16 +20,22 @@ interface Introspected {
   android: { permissions?: string[]; blockedPermissions?: string[] }
   _internal?: {
     pluginHistory?: Record<string, unknown>
-    modResults?: { android?: { manifest?: { manifest: { 'uses-permission'?: { $: Record<string, string> }[] } } } }
+    modResults?: {
+      android?: { manifest?: { manifest: { 'uses-permission'?: { $: Record<string, string> }[]; application?: { $: Record<string, string> }[] } } }
+    }
   }
 }
 
 /** The app's config in a folder of links without ios/ or android/, under the repository's node_modules/.cache so plugins resolve as from apps/mobile. */
-function introspect(): { config: Introspected; dir: string } {
+function hermeticProject(): string {
   const cache = join(ROOT, '..', '..', 'node_modules', '.cache')
   mkdirSync(cache, { recursive: true })
   const dir = mkdtempSync(join(cache, 'openslate-photos-library-'))
   for (const name of ['app.config.ts', 'package.json', 'tsconfig.json', 'modules', 'assets']) symlinkSync(join(ROOT, name), join(dir, name))
+  return dir
+}
+
+function introspect(dir: string, flags: { OPENSLATE_ICLOUD_SYNC?: string }): Introspected {
   const env: Record<string, string | undefined> = {
     ...process.env,
     EXPO_NO_DOTENV: '1',
@@ -41,20 +47,27 @@ function introspect(): { config: Introspected; dir: string } {
   delete env.OPENSLATE_ICLOUD_CONTAINER
   const out = execFileSync(process.execPath, [nodeRequire.resolve('expo/bin/cli'), 'config', '--type', 'introspect', '--json'], {
     cwd: dir,
-    env: env as NodeJS.ProcessEnv,
+    env: { ...env, ...flags } as NodeJS.ProcessEnv,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  return { config: JSON.parse(out) as Introspected, dir }
+  return JSON.parse(out) as Introspected
 }
 
+/** The screensaver sentence of each text: it scopes "never uploaded" to the albums from the photo library. */
+const SCREENSAVER_OFF = 'shows the albums you choose from your photo library on its screensaver, reading them on this device only.'
+const SCREENSAVER_ON = 'OpenSlate also shows the albums you choose from your photo library on its screensaver; those are read on this device only and never uploaded.'
+
 describe('photos library: the final native config', () => {
-  let config: Introspected
+  let off: Introspected
+  let on: Introspected
   let dir = ''
 
   beforeAll(() => {
-    ;({ config, dir } = introspect())
+    dir = hermeticProject()
+    off = introspect(dir, {})
+    on = introspect(dir, { OPENSLATE_ICLOUD_SYNC: '1' })
   }, 120_000)
   // rm removes the links themselves, never what they point to.
   afterAll(() => {
@@ -62,13 +75,14 @@ describe('photos library: the final native config', () => {
   })
 
   it('expo-media-library is in the plugin chain', () => {
-    expect(Object.keys(config._internal?.pluginHistory ?? {})).toContain('expo-media-library')
+    expect(Object.keys(off._internal?.pluginHistory ?? {})).toContain('expo-media-library')
   })
 
-  it('one photo library text, naming the screensaver albums, read on the device and never uploaded', () => {
-    const text = String(config.ios.infoPlist.NSPhotoLibraryUsageDescription)
-    expect(text).toContain('albums you choose from your photo library on its screensaver')
-    expect(text).toContain('reads them on this device only and never uploads them')
+  it('without household sync: one photo library text that names the screensaver albums, read on the device, and never uploaded', () => {
+    const text = String(off.ios.infoPlist.NSPhotoLibraryUsageDescription)
+    expect(text).toContain(SCREENSAVER_OFF)
+    expect(text).toContain('They stay on this device and are never uploaded.')
+    expect(text).not.toMatch(/iCloud|sharing/i)
     // Still names the photo picker uses.
     expect(text).toContain('recipe')
     expect(text).toContain('calendar document')
@@ -76,18 +90,51 @@ describe('photos library: the final native config', () => {
     expect(text).not.toContain('Allow $(PRODUCT_NAME)')
   })
 
-  it('read only: no "add photos" text, and iOS does not interrupt with its own Selected Photos alert', () => {
-    expect(config.ios.infoPlist.NSPhotoLibraryAddUsageDescription).toBeUndefined()
-    expect(config.ios.infoPlist.PHPhotoLibraryPreventAutomaticLimitedAccessAlert).toBe(true)
+  it('with household sync: the household sentence for photos copied into OpenSlate, and "never uploaded" only for the screensaver albums', () => {
+    const text = String(on.ios.infoPlist.NSPhotoLibraryUsageDescription)
+    expect(text).toContain("Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud")
+    expect(text).toContain('copy them into its own albums on this device')
+    expect(text).toContain(SCREENSAVER_ON)
+    // "never uploaded" appears once, in the screensaver sentence only.
+    expect(text.match(/never uploaded/g)).toHaveLength(1)
+    expect(text.indexOf('never uploaded')).toBeGreaterThan(text.indexOf('albums you choose from your photo library'))
   })
 
-  it('Android: no media or media location permission is declared, and the library manifest one is removed', () => {
-    const permissions = config.android.permissions ?? []
-    expect(permissions.filter((p) => /READ_MEDIA_|ACCESS_MEDIA_LOCATION/.test(p))).toEqual([])
-    expect(config.android.blockedPermissions).toContain('android.permission.READ_MEDIA_VISUAL_USER_SELECTED')
-    const manifest = config._internal?.modResults?.android?.manifest?.manifest['uses-permission'] ?? []
-    const declared = manifest.filter((p) => p.$['tools:node'] !== 'remove').map((p) => p.$['android:name'])
-    expect(declared.filter((p) => /READ_MEDIA_|ACCESS_MEDIA_LOCATION/.test(p))).toEqual([])
+  it('read only: no "add photos" text, and iOS does not interrupt with its own Selected Photos alert', () => {
+    for (const c of [off, on]) {
+      expect(c.ios.infoPlist.NSPhotoLibraryAddUsageDescription).toBeUndefined()
+      expect(c.ios.infoPlist.PHPhotoLibraryPreventAutomaticLimitedAccessAlert).toBe(true)
+    }
+  })
+
+  it('Android: exactly the permissions the app had before (no media permission), the library manifest one removed, and the one application change', () => {
+    expect([...(off.android.permissions ?? [])].sort()).toEqual([
+      'android.permission.INTERNET',
+      'android.permission.READ_CALENDAR',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.USE_BIOMETRIC',
+      'android.permission.USE_FINGERPRINT',
+      'android.permission.WRITE_CALENDAR',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+    ])
+    expect(off.android.blockedPermissions).toEqual(['android.permission.READ_MEDIA_VISUAL_USER_SELECTED'])
+    const manifest = off._internal?.modResults?.android?.manifest?.manifest
+    const uses = (manifest?.['uses-permission'] ?? []).map((p) => `${p.$['android:name']}${p.$['tools:node'] ? ` (${p.$['tools:node']})` : ''}`).sort()
+    expect(uses).toEqual([
+      'android.permission.INTERNET',
+      'android.permission.READ_CALENDAR',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.READ_MEDIA_VISUAL_USER_SELECTED (remove)',
+      'android.permission.RECORD_AUDIO (remove)',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.USE_BIOMETRIC',
+      'android.permission.USE_FINGERPRINT',
+      'android.permission.VIBRATE',
+      'android.permission.WRITE_CALENDAR',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+    ])
+    // The plugin's one application change: legacy external storage, which only Android 10 reads and which grants nothing by itself.
+    expect(manifest?.application?.[0]?.$['android:requestLegacyExternalStorage']).toBe('true')
   })
 
   it('app.config.ts gives expo-media-library no text of its own (the image picker text is the only one)', () => {

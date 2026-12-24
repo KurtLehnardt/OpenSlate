@@ -46,6 +46,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { isSyncTable } from './codec'
+import type { SyncFileStore } from './files'
 import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
@@ -124,6 +125,8 @@ export interface SyncRuntimeDeps {
   sharing?: SharingApi
   /** Engine options for tests (batch sizes, a join lock of their own). */
   engine?: Partial<Omit<SyncEngineOptions, 'db' | 'transport' | 'now' | 'build' | 'osVersion' | 'emit' | 'emitAll'>>
+  /** This device's photo and picture files (phase 5, ./files.ts); absent: a cycle syncs rows only. */
+  files?: SyncFileStore
 }
 
 /** What Settings, Household sharing shows. */
@@ -391,6 +394,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     let e = engines.get(scope)
     if (!e) {
       e = new SyncEngine({
+        ...(deps.files ? { files: deps.files } : {}),
         ...deps.engine,
         db,
         transport: deps.transport(scope),
@@ -603,12 +607,20 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
   const joinPreview = async (householdId: string | null): Promise<JoinImpact> => {
     const local = (await db.get<{ id: string }>('SELECT id FROM households'))?.id ?? null
     const count = async (table: 'albums' | 'media') => (await db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))?.n ?? 0
+    // Albums and photos with a change not sent (added or edited while sharing was off): the join removes them (phase 5).
+    const unsent = async (table: 'albums' | 'media') => {
+      const logged = new Set((await db.all<{ row_id: string }>(`SELECT DISTINCT row_id FROM change_log WHERE table_name = ?`, [table])).map((r) => r.row_id))
+      if (logged.size === 0) return 0
+      return (await db.all<{ id: string }>(`SELECT id FROM ${table}`)).filter((r) => logged.has(r.id)).length
+    }
     return {
       pending: await pendingChangeCount(db),
       sameHousehold: householdId !== null && local === householdId,
       albums: await count('albums'),
       photos: await count('media'),
       hasHousehold: local !== null,
+      unsentAlbums: await unsent('albums'),
+      unsentPhotos: await unsent('media'),
     }
   }
 

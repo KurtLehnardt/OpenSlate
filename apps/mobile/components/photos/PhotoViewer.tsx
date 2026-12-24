@@ -21,7 +21,9 @@ import { getRepos } from '../../lib/db/client'
 import type { MediaRecord } from '../../lib/db/rows'
 import type { AlbumSummary } from '../../lib/db/repos/types'
 import { MAX_CAPTION_CHARS } from '../../lib/media'
-import { clampIndex, indexAfterRemoval, photoAccessibilityLabel, photoDeleteMessage, validateCaption } from '../../lib/photo-albums'
+import { clampIndex, indexAfterRemoval, photoAccessibilityLabel, photoDeleteQuestion, validateCaption } from '../../lib/photo-albums'
+import { mediaFileUri } from '../../lib/media-files'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { AlbumChooserList } from './AlbumChooser'
 import { PhotoThumb } from './PhotoThumb'
@@ -54,6 +56,7 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
   const insets = useSafeAreaInsets()
   const listRef = useRef<FlatList<MediaRecord>>(null)
   const [index, setIndex] = useState(startIndex)
+  const sharingOn = useHouseholdSyncFlags().enabled
   const [moving, setMoving] = useState(false)
   const [draft, setDraft] = useState('')
   const [captionError, setCaptionError] = useState<string | null>(null)
@@ -135,11 +138,17 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
 
   const confirmDelete = () => {
     if (!current) return
-    const { title, message } = photoDeleteMessage(1, current.type === 'video' ? 'video' : 'photo')
+    const { title, message, confirm } = photoDeleteQuestion({
+      count: 1,
+      kind: current.type === 'video' ? 'video' : 'photo',
+      sharingOn,
+      notHere: mediaFileUri(current.file_name) === null ? 1 : 0,
+      isPad: Platform.OS === 'ios' && Platform.isPad,
+    })
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
+        text: confirm,
         style: 'destructive',
         onPress: () => {
           const at = index

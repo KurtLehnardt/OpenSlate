@@ -170,6 +170,17 @@ export const KV_KEYS = {
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */
   syncQuarantineChecked: 'sync.quarantineChecked',
+  /**
+   * Include photos and videos (section 9, phase 5): '0' keeps this device's files on it (rows still sync, the
+   * other devices show "Not shared yet"); '1' or absent shares them. Absent means on once sync is on.
+   */
+  syncIncludeFiles: 'sync.includeFiles',
+  /**
+   * The change_log high-water mark at which albums and media joined this device's sync (section 9, phase 5): written
+   * by the first upload, a Replace and a join, which cover them, or by the first cycle of a phase 5 build on a device
+   * that synced before, which drops every albums and media entry logged before it (they were never part of the sync).
+   */
+  syncMediaBaseline: 'sync.mediaBaseline',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

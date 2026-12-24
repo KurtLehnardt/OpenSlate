@@ -3,8 +3,9 @@ import type { StyleProp, ViewStyle } from 'react-native'
 import { Image } from 'expo-image'
 import { recipeImageFileNameOf } from '../../lib/recipe-image'
 import { recipeImageUri } from '../../lib/recipe-image-files'
-import { isPictureElsewhere } from '../../lib/picture-elsewhere'
+import { FILE_STATE_LABELS, isPictureElsewhere } from '../../lib/picture-elsewhere'
 import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
+import { useSharedFile } from '../../hooks/useSharedFile'
 import { PictureElsewhere } from '../sync/PictureElsewhere'
 
 interface RecipeImageProps {
@@ -33,8 +34,12 @@ function RecipeImageComponent({ value, uri: pickedUri, style, label }: RecipeIma
   const name = pickedUri ? null : recipeImageFileNameOf(value)
   const uri = pickedUri ?? (name ? recipeImageUri(name) : null)
   const sharingOn = useHouseholdSyncFlags().enabled
+  // While sharing is on and the file is not here: where it is, and a new render once it may have arrived.
+  const shared = useSharedFile('recipe', name, uri !== null)
 
-  if (!uri && isPictureElsewhere(sharingOn, name, false)) return <PictureElsewhere style={style} />
+  if (!uri && isPictureElsewhere(sharingOn, name, false)) {
+    return <PictureElsewhere style={style} label={shared.state ? FILE_STATE_LABELS[shared.state] : undefined} />
+  }
   if (!uri) return null
   // Keyed on the uri, so a failure is forgotten when the file changes or comes back (a restore).
   return <RecipeImageFile key={uri} uri={uri} style={style} label={label} />

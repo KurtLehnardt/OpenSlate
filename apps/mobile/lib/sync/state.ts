@@ -143,6 +143,11 @@ export interface UploadMarker {
   afterId: string | null
   /** Natural-key tables whose rows that hold a key wait for a held-back row of the zone (Replace, 8.1 step 3). */
   waitTables?: string[]
+  /**
+   * The sync shape of the build that started the upload (phase 5). Absent: a build before shape 3, whose Replace
+   * question did not name photos, so a Replace resumed on a later build never deletes albums or media from the zone.
+   */
+  shape?: number
 }
 
 export const readUploadMarker = (d: Driver) => kvReadJson<UploadMarker>(d, KV_KEYS.syncUpload)
@@ -292,6 +297,7 @@ export async function turnOffSync(d: Driver, opts: { notice?: OffNotice; epoch?:
     await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     await t.run('DELETE FROM sync_records')
     await t.run('DELETE FROM sync_quarantine')
+    await t.run('DELETE FROM sync_files')
     if (opts.notice) await kvWriteJson(t, KV_KEYS.syncStatus, { ...EMPTY_STATUS, notice: opts.notice })
     return true
   })

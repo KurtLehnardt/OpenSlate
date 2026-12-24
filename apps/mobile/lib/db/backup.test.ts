@@ -2191,12 +2191,12 @@ describe('schema v9 backups (task scheduling and skips)', () => {
     }
   }
 
-  it('the backup format is the schema version (11 since meal planner depth): exports every scheduling column and the completion status', async () => {
+  it('the backup format is the schema version (12 since household sync files): exports every scheduling column and the completion status', async () => {
     await seedRich(db)
     await seedSchedules(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(11)
-    expect(backup.schemaVersion).toBe(11)
+    expect(SCHEMA_VERSION).toBe(12)
+    expect(backup.schemaVersion).toBe(12)
     const t1 = backup.tables.tasks!.find((r) => r.id === 't1')!
     expect(t1).toMatchObject({ time_block: 'morning', due_date: '2026-12-01', end_date: '2027-06-30', repeat_mode: 'schedule' })
     const t2 = backup.tables.tasks!.find((r) => r.id === 't2')!

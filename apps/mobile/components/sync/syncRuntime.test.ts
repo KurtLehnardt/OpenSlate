@@ -30,9 +30,28 @@ const secureStore = vi.hoisted(() => ({
   deleteItemAsync: vi.fn(async (key: string) => void state.secure.delete(key)),
 }))
 const getDb = vi.hoisted(() => vi.fn(async () => state.db))
+/** Every file the binding looked at (phase 5): none while sync is off. */
+const fileSystem = vi.hoisted(() => {
+  const touched: string[] = []
+  class Directory {
+    constructor(...parts: unknown[]) {
+      touched.push(`dir:${parts.map(String).join('/')}`)
+    }
+  }
+  class File {
+    constructor(...parts: unknown[]) {
+      touched.push(`file:${parts.map(String).join('/')}`)
+    }
+    get exists() {
+      return false
+    }
+  }
+  return { touched, module: { Directory, File, Paths: { document: 'documents' } } }
+})
 
 vi.mock('react-native', () => ({ AppState, Platform: { OS: 'ios', Version: '18.2' } }))
 vi.mock('expo-secure-store', () => secureStore)
+vi.mock('expo-file-system', () => fileSystem.module)
 vi.mock('expo', () => ({ requireOptionalNativeModule: () => state.native }))
 vi.mock('../../lib/db/client', () => ({ getDb }))
 vi.mock('../../lib/app-info', () => ({ getAppVersionInfo: () => ({ version: '1.0.0', build: '7' }) }))
@@ -80,6 +99,9 @@ const METHODS = [
   'acceptInvitation',
   'leaveShare',
   'qrCodePng',
+  // Phase 5 (#281): photos and pictures.
+  'saveFile',
+  'downloadFile',
 ] as const
 
 /** A native module whose every method is a spy; only isConfigured answers, and the invitation slot is empty. */
@@ -122,6 +144,7 @@ beforeEach(() => {
   secureStore.setItemAsync.mockClear()
   secureStore.deleteItemAsync.mockClear()
   getDb.mockClear()
+  fileSystem.touched.length = 0
 })
 
 afterEach(() => {
@@ -154,6 +177,8 @@ describe('a build without household sync behaves exactly as before', () => {
     expect(AppState.addEventListener).not.toHaveBeenCalled()
     expect(await kvDump(db)).toEqual(before)
     expect(spy.calls.filter((m) => m !== 'isConfigured')).toEqual([])
+    // Phase 5: no photo or picture file is looked at.
+    expect(fileSystem.touched).toEqual([])
     // Phase 4: no invitation slot read and no event listener either.
     expect(spy.mod.addListener).not.toHaveBeenCalled()
     // #330 N3: nothing listens to the screensaver either.
@@ -189,6 +214,12 @@ describe('a build with household sync, sync off', () => {
     for (const fn of state.appListeners) fn('active')
     emit('list_items')
     emit('tasks')
+    // Phase 5: a photo and a reward picture added while sync is off share nothing.
+    await db.exec(`INSERT INTO households (id, name) VALUES ('h1', 'Home')`)
+    await db.exec(`INSERT INTO media (id, household_id, file_name) VALUES ('x1', 'h1', 'x1.jpg')`)
+    await db.exec(`INSERT INTO rewards (id, household_id, title, star_cost, image_url) VALUES ('rw1', 'h1', 'Park', 3, 'file:rw1.jpg')`)
+    emit('media')
+    emit('rewards')
     // The screensaver comes and goes (#330 N3: the runtime listens to it now).
     expect(loaded.subscribeOverlay).toHaveBeenCalledTimes(1)
     loaded.presentation.overlayShown()
@@ -201,6 +232,10 @@ describe('a build with household sync, sync off', () => {
     expect(await rt!.syncNow()).toBeNull()
 
     expect(cloudCalls(spy.calls)).toEqual([])
+    expect(spy.calls).not.toContain('saveFile')
+    expect(spy.calls).not.toContain('downloadFile')
+    expect(fileSystem.touched).toEqual([])
+    expect(await db.all('SELECT * FROM sync_files')).toEqual([])
     // The invitation slot is read at start and on the return to the foreground (section 5), and the
     // module's event is listened to, so an invitation reaches a device whose sync is off.
     expect(spy.calls.filter((m) => m === 'takePendingInvitation').length).toBeGreaterThanOrEqual(2)

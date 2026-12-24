@@ -23,6 +23,7 @@ interface ShapeFixture {
 /** The tables each shape added to the synced set (shape 1 is the first set). */
 const NEW_TABLES_IN_SHAPE: Readonly<Record<number, readonly string[]>> = {
   2: ['meal_series'],
+  3: ['albums', 'media'],
 }
 
 const loadShape = (n: number): ShapeFixture | null => {
@@ -66,10 +67,20 @@ describe('sync shape', () => {
     expect(await currentShape()).toEqual(fixture!.tables)
   })
 
-  it(`shape ${SYNC_SHAPE_VERSION} is every logged table but albums and media, in foreign-key order`, () => {
-    expect(SYNC_TABLES).toEqual(SYNCED_TABLES.filter((t) => t !== 'albums' && t !== 'media'))
+  it(`shape ${SYNC_SHAPE_VERSION} is every logged table, albums and media included (phase 5), in foreign-key order`, () => {
+    expect(SYNC_SHAPE_VERSION).toBe(3)
+    expect(SYNC_TABLES).toEqual(SYNCED_TABLES)
     expect(Object.keys(loadShape(SYNC_SHAPE_VERSION)!.tables)).toEqual([...SYNC_TABLES])
     expect(SYNC_TABLES).toContain('meal_series')
+    expect(SYNC_TABLES.indexOf('albums')).toBeLessThan(SYNC_TABLES.indexOf('media'))
+    // Shapes 1 and 2 left them out.
+    expect(Object.keys(loadShape(2)!.tables)).not.toContain('albums')
+    expect(Object.keys(loadShape(2)!.tables)).not.toContain('media')
+  })
+
+  it('SYNC_ROW_UPGRADES[3] is the identity on every table (shape 3 changed no column)', () => {
+    const row = { id: 'x', title: 'Summer' }
+    for (const table of SYNC_TABLES) expect(SYNC_ROW_UPGRADES[3](table, row), table).toBe(row)
   })
 
   it('every table of every older shape, run through the row upgrades, has exactly its current columns; every added table is listed as new', async () => {

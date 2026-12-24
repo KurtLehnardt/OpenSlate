@@ -6,6 +6,7 @@
 import { spokenDuration } from './video'
 import { MAX_CAPTION_CHARS, MEDIA_TRASH_DAYS } from './media'
 import { getColumns } from './layout'
+import { notHereSentence, photoNotHereQuestion } from './picture-elsewhere'
 
 /** Longest album title, in characters. */
 export const MAX_ALBUM_TITLE_CHARS = 60
@@ -60,28 +61,53 @@ export interface AlbumDeletePlan {
 /**
  * What the delete-album alert asks. An empty album just needs a confirm. An
  * album with photos asks whether they move to All photos (the default and the
- * safe choice) or are deleted from this iPad too (never recoverable from a backup).
+ * safe choice) or are deleted too (never recoverable from a backup).
+ *
+ * With household sharing on (section 9, #345 round 2) the deletion reaches every
+ * device: the album goes from every device whichever choice is made, and deleted
+ * photos go from every device too, so the question says so, and it names the photos
+ * whose file is not on this device yet (`notHere`), as the photo delete questions do.
  */
-export function planAlbumDelete(title: string, mediaCount: number): AlbumDeletePlan {
+export function planAlbumDelete(
+  title: string,
+  mediaCount: number,
+  opts: { sharingOn?: boolean; notHere?: number; isPad?: boolean } = {}
+): AlbumDeletePlan {
+  const shared = opts.sharingOn === true
   if (mediaCount <= 0) {
     return {
       title: `Delete "${title}"?`,
-      message: 'The album is empty.',
+      message: shared ? 'The album is empty. It is removed from every device in the household.' : 'The album is empty.',
       choices: [
         { key: 'cancel', label: 'Cancel' },
         { key: 'confirm', label: 'Delete album', destructive: true },
       ],
     }
   }
+  if (!shared) {
+    return {
+      title: `Delete "${title}"?`,
+      message:
+        `It has ${photoCountLabel(mediaCount)}. Keep them and they move to All photos, ` +
+        'or delete them too. Deleted photos are removed from this device and cannot be recovered from a backup. This does not touch your Photos library or iCloud Photos.',
+      choices: [
+        { key: 'cancel', label: 'Cancel' },
+        { key: 'keep', label: 'Keep photos' },
+        { key: 'delete', label: `Delete album and ${photoCountLabel(mediaCount)}`, destructive: true },
+      ],
+    }
+  }
+  const notHere = Math.max(0, Math.min(opts.notHere ?? 0, mediaCount))
+  const away = notHere > 0 ? ` ${notHereSentence({ isPad: opts.isPad === true, count: notHere, total: mediaCount })}` : ''
   return {
     title: `Delete "${title}"?`,
     message:
-      `It has ${photoCountLabel(mediaCount)}. Keep them and they move to All photos, ` +
-      'or delete them too. Deleted photos are removed from this device and cannot be recovered from a backup. This does not touch your Photos library or iCloud Photos.',
+      `It has ${photoCountLabel(mediaCount)}.${away} The album is removed from every device in the household. ` +
+      'Keep the photos and they move to All photos, or delete them too: deleted photos are removed from every device in the household and cannot be recovered from a backup. This does not touch your Photos library or iCloud Photos.',
     choices: [
       { key: 'cancel', label: 'Cancel' },
       { key: 'keep', label: 'Keep photos' },
-      { key: 'delete', label: `Delete album and ${photoCountLabel(mediaCount)}`, destructive: true },
+      { key: 'delete', label: `Delete album and ${photoCountLabel(mediaCount)} everywhere`, destructive: true },
     ],
   }
 }
@@ -96,8 +122,46 @@ export function photoDeleteMessage(count: number, kind: 'photo' | 'video' = 'pho
   }
 }
 
+/**
+ * The question before deleting photos (one in the viewer, several in the grid). With
+ * household sharing on the deletion reaches every device (section 9), so the message says
+ * so, and when some of them are not on this device yet it asks first: "This photo is not on
+ * this iPhone yet. Delete it on every device?" (photoNotHereQuestion).
+ */
+export function photoDeleteQuestion(opts: {
+  count: number
+  kind?: 'photo' | 'video'
+  sharingOn: boolean
+  /** How many of them have no file on this device. */
+  notHere: number
+  isPad: boolean
+}): { title: string; message: string; confirm: string } {
+  if (opts.sharingOn && opts.notHere > 0) {
+    return photoNotHereQuestion({ isPad: opts.isPad, kind: opts.kind, count: opts.notHere, total: opts.count })
+  }
+  const { title, message } = photoDeleteMessage(opts.count, opts.kind)
+  if (!opts.sharingOn) return { title, message, confirm: 'Delete' }
+  const one = opts.kind === 'video' ? 'video' : 'photo'
+  const what = opts.count === 1 ? `This ${one} is` : 'They are'
+  return {
+    title,
+    message: `${what} removed from every device in the household and cannot be recovered from a backup. Deleting does not touch your Photos library or iCloud Photos.`,
+    confirm: 'Delete',
+  }
+}
+
 /** Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is issue 207). */
 export const PHOTOS_STAY_NOTE = 'Photos and videos stay on this device. They are never uploaded.'
+
+/**
+ * The same note in a build with household sync (phase 5): Household sharing with Include photos and videos stores
+ * them in the household's iCloud, which is its owner's iCloud account (also for an invited parent's photos).
+ */
+export const PHOTOS_SHARED_NOTE =
+  "Photos and videos stay on this device unless Household sharing is on with Include photos and videos: then they are stored in the household's iCloud (its owner's iCloud account) and on its devices. They are never uploaded anywhere else."
+
+/** The note for this build: the sharing wording only in a build with household sync. */
+export const photosStayNote = (syncAvailable: boolean): string => (syncAvailable ? PHOTOS_SHARED_NOTE : PHOTOS_STAY_NOTE)
 export const PHOTOS_BACKUP_NOTE =
   'Backup files do not include the photos yet, only the albums, captions, dates and file names, until an Include photos option is added. ' +
   `Restoring an older backup keeps photos it does not list for ${MEDIA_TRASH_DAYS} days, in case you restore a newer one.`

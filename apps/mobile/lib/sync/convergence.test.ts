@@ -117,7 +117,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
   }
   const hh = (await d.db.get<{ id: string }>('SELECT id FROM households'))!.id
   try {
-    switch (r.int(30)) {
+    switch (r.int(33)) {
       case 0: {
         const list = await any('lists')
         if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}` })
@@ -468,6 +468,28 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
           // Stop on its first day: emptied, so it still ends the member before it.
           await d.update('meal_series', s.id, { end_date: s.start_date, skip_dates: JSON.stringify([s.start_date]) })
         } else await d.remove('meal_series', s.id)
+        break
+      }
+      case 30: {
+        // Albums (phase 5): added, renamed or put on the screensaver, deleted (their photos stay, in no album), or
+        // given a cover photo (album and cover reference each other, both ON DELETE SET NULL).
+        const album = await any('albums')
+        const roll = r.int(4)
+        if (roll === 0 || !album) await d.insert('albums', { id: id('al'), household_id: hh, title: `Album ${n}`, is_screensaver: r.int(2) })
+        else if (roll === 1) await d.update('albums', album, r.chance(0.5) ? { title: `Album edit ${n}` } : { is_screensaver: r.int(2) })
+        else if (roll === 2) await d.remove('albums', album)
+        else await d.update('albums', album, { cover_media_id: r.chance(0.8) ? await any('media') : null })
+        break
+      }
+      case 31:
+      case 32: {
+        // Photos (phase 5): added with their file (into an album or none), the caption edited or moved to another
+        // album, or deleted; the file step shares and fetches the files.
+        const photo = await any('media')
+        const roll = r.int(3)
+        if (roll === 0 || !photo) await d.addPhoto(id('ph'), { album: r.chance(0.7) ? await any('albums') : null, household: hh })
+        else if (roll === 1) await d.update('media', photo, r.chance(0.5) ? { caption: `Caption ${n}` } : { album_id: await any('albums') })
+        else await d.remove('media', photo)
         break
       }
       default: {
@@ -878,6 +900,8 @@ const REFUSED = [
 interface SeedStats {
   seed: number
   ops: number
+  /** Photos at the end (phase 5), each with its file on every device. */
+  photos?: number
   syncs: number
   turnOffs: number
   rejoins: number
@@ -1478,6 +1502,17 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   expect(ck.rows(zone), `seed ${seed}: cloud records`).toEqual(Object.fromEntries(local))
   // Nothing was lost.
   expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost (${ledger.oneDevice.join('; ')})`).toEqual([])
+  // Phase 5: the files follow their rows. A cycle moves at most a few files each way, so the devices keep syncing
+  // until every photo's file is on every device, and the cloud holds exactly the File records of those photos.
+  const photos = ((ea.media ?? []) as Record<string, unknown>[]).map((m) => String(m.file_name))
+  for (let round = 0; round < 20 && !devices.every((d) => photos.every((f) => d.hasFile('photo', f))); round++) {
+    for (const d of devices) await d.sync()
+  }
+  for (const d of devices) {
+    expect(photos.filter((f) => !d.hasFile('photo', f)), `seed ${seed}: ${d.name} lacks photo files`).toEqual([])
+  }
+  expect(ck.fileNames(zone), `seed ${seed}: File records`).toEqual(photos.map((f) => `file:photo:${f}`).sort())
+  stats.photos = photos.length
   expect(ledger.wrongMasters(local), `seed ${seed}: overrides not under the last master a person gave them`).toEqual([])
   stats.folds = ledger.folds
   const meals = (ea.meals ?? []) as Record<string, unknown>[]
@@ -1569,6 +1604,8 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.deletionPauses)).toBeGreaterThan(0)
     expect(total((s) => s.folds)).toBeGreaterThan(0)
     expect(total((s) => s.splits)).toBeGreaterThan(0)
+    // Phase 5: the file checks are live only if photos were made (an addPhoto failing inside randomOp would hide them).
+    expect(total((s) => s.photos ?? 0)).toBeGreaterThan(0)
     expect(total((s) => s.replaces)).toBeGreaterThan(0)
     expect(total((s) => s.replaceHolds)).toBeGreaterThan(0)
     expect(total((s) => s.replaceRefusals)).toBeGreaterThan(0)

@@ -18,8 +18,10 @@
  * sync_quarantine), frozen as well now that v11 builds on it (owners' devices
  * run v10 with real data).
  * v11-schema.json pins the v11 schema (meal planner depth: meals.extra_dishes,
- * first_dish_id and member_ids, and meal_series); once v11 ships it is frozen
- * too.
+ * first_dish_id and member_ids, and meal_series), frozen as well now that v12
+ * builds on it (the owner's iPad runs v11 with real photos).
+ * v12-schema.json pins the v12 schema (household sync files: sync_files); once
+ * v12 ships it is frozen too.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -62,6 +64,8 @@ export const V9_SCHEMA: SchemaFixture = loadFixture('./v9-schema.json')
 export const V10_SCHEMA: SchemaFixture = loadFixture('./v10-schema.json')
 /** The v11 schema (meal planner depth: meals dish and member columns, meal_series). */
 export const V11_SCHEMA: SchemaFixture = loadFixture('./v11-schema.json')
+/** The v12 schema (household sync files: sync_files). */
+export const V12_SCHEMA: SchemaFixture = loadFixture('./v12-schema.json')
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -123,6 +127,11 @@ export async function buildShippedV9(d: Driver): Promise<void> {
 /** The same as buildShippedV1, for the v10 schema (user_version 10), the schema the owners' devices run before v11. */
 export async function buildShippedV10(d: Driver): Promise<void> {
   await buildFromFixture(d, V10_SCHEMA)
+}
+
+/** The same as buildShippedV1, for the v11 schema (user_version 11), the schema the owners' devices run before v12. */
+export async function buildShippedV11(d: Driver): Promise<void> {
+  await buildFromFixture(d, V11_SCHEMA)
 }
 
 async function buildFromFixture(d: Driver, fixture: SchemaFixture): Promise<void> {

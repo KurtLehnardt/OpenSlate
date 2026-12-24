@@ -7,6 +7,10 @@
  * SQLite's own clock writes updated_at when a statement does not set it, so the
  * helpers here always set updated_at from the device's clock: that is how a
  * device's clock shows in its rows.
+ *
+ * Each device also has its own files (phase 5): a FakeDisk with a documents
+ * folder, read through a SyncFileStore as the app's is, so the engine's file step
+ * runs in every test as it does on a device.
  */
 import type { Driver } from '../../db/driver'
 import { MIGRATIONS, runMigrations, type Migration } from '../../db/migrations'
@@ -15,9 +19,19 @@ import type { BackupRow } from '../../db/row-validator'
 import { MEMBER_COLORS } from '../../member-colors'
 import { SYNC_SHAPE_VERSION } from '../codec'
 import { SyncEngine, type CycleResult, type SyncEngineOptions } from '../engine'
+import { FILE_FOLDER, type SyncFileStore } from '../files'
 import { pendingChangeCount } from '../state'
-import { ZONE_NAME, type Scope, type ZoneRef } from '../types'
-import type { FakeCloudKit } from './fake-cloudkit'
+import { ZONE_NAME, type FileKind, type Scope, type ZoneRef } from '../types'
+import { FakeDisk, type FakeCloudKit } from './fake-cloudkit'
+
+/** A device's files as the engine sees them (the app's is components/sync/syncRuntime.ts's). */
+export function diskStore(disk: FakeDisk): SyncFileStore {
+  const path = (kind: FileKind, name: string) => `${disk.root}/${FILE_FOLDER[kind]}/${name}`
+  return {
+    path,
+    size: async (kind, name) => disk.read(path(kind, name))?.bytes ?? null,
+  }
+}
 
 export interface DeviceOptions {
   name: string
@@ -40,6 +54,8 @@ export class SimDevice {
   readonly db: Driver & { close(): void }
   readonly deviceId: string
   readonly ck: FakeCloudKit
+  /** The device's own files (phase 5). */
+  readonly disk: FakeDisk
   clock: number
   build: string
   osVersion: string
@@ -50,6 +66,7 @@ export class SimDevice {
   constructor(ck: FakeCloudKit, db: Driver & { close(): void }, opts: DeviceOptions & { deviceId: string }) {
     this.ck = ck
     this.db = db
+    this.disk = new FakeDisk(`/devices/${opts.name}/Documents`)
     this.name = opts.name
     this.user = opts.user
     this.scope = opts.scope
@@ -74,14 +91,44 @@ export class SimDevice {
         tryStart: () => (this.lockHeld ? false : (this.lockHeld = true)),
         end: () => void (this.lockHeld = false),
       },
+      files: diskStore(this.disk),
       ...this.engineOpts,
       db: this.db,
-      transport: this.ck.transport(this.user, this.scope),
+      transport: this.ck.transport(this.user, this.scope, this.disk),
       now: () => new Date(this.clock),
       build: this.build,
       osVersion: this.osVersion,
     })
     return this.engine
+  }
+
+  /** Where a file of `kind` lives on this device. */
+  filePath(kind: FileKind, name: string): string {
+    return `${this.disk.root}/${FILE_FOLDER[kind]}/${name}`
+  }
+
+  /** Whether this device has the file. */
+  hasFile(kind: FileKind, name: string): boolean {
+    return this.disk.read(this.filePath(kind, name)) !== null
+  }
+
+  /** A photo added on this device: its file in photos/ (content and size), then its media row. */
+  async addPhoto(id: string, opts: { album?: string | null; fileName?: string; bytes?: number; type?: 'photo' | 'video'; household?: string } = {}): Promise<string> {
+    const fileName = opts.fileName ?? `${id}.jpg`
+    this.disk.write(this.filePath('photo', fileName), `content of ${fileName} from ${this.name}`, opts.bytes)
+    await this.insert('media', {
+      id,
+      household_id: opts.household ?? 'h1',
+      album_id: opts.album ?? null,
+      type: opts.type ?? 'photo',
+      file_name: fileName,
+    })
+    return fileName
+  }
+
+  /** The device's sync_files entries, for assertions. */
+  fileQueue(): Promise<{ kind: string; name: string; state: string; known: number }[]> {
+    return this.db.all('SELECT kind, name, state, system_fields IS NOT NULL AS known FROM sync_files ORDER BY kind, name')
   }
 
   /** The device's clock as ISO-8601. */
