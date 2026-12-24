@@ -106,7 +106,6 @@ const LIST_NAMES = ['Groceries', 'Hardware', 'Party X', 'Camping', 'Gifts X']
 // Every completion in the test is at 15:00Z on 1 December, the same household day in each of these.
 const TIMEZONES = ['America/New_York', 'Europe/London', 'America/Los_Angeles']
 
-/** Run one random local operation on `d`. A local constraint failure (the app would not do it) is skipped. */
 /** Operations of randomOp that the seeds must go through, counted (SeedStats). */
 interface OpCounts {
   /** A removed member brought back (the sticky removal of 8.4 races it), and rewards added or deleted. */
@@ -114,6 +113,7 @@ interface OpCounts {
   rewardOps: number
 }
 
+/** Run one random local operation on `d`. A local constraint failure (the app would not do it) is skipped. */
 async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Promise<void> {
   const id = (p: string) => `${p}-${d.name}-${n}`
   const ids = async (table: string, where = '1') =>
@@ -1350,13 +1350,23 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     if (sp.early) stats.movedSplitsEarly++
   }
   /**
+   * The edits of editWaitingMove by their title, with the master the editing device had for the row (its own, or the
+   * one it holds the row without, sync.detached) and the master of the moved version it held in quarantine.
+   */
+  const waitingEdits = new Map<string, { stale: string | null; moved: string | null }>()
+  /** Such edits whose first landing in the cloud put the row under that stale master, which no person gave it (#347). */
+  const staleMasterPushes: string[] = []
+  /**
    * Now and then, an occurrence whose newer version, under another master (a split elsewhere), waits in quarantine on
-   * `d` (its stricter build holds the new master), edited by the person there; half the time on a clock that is ahead
-   * of that version for the edit, so that the edit wins on stamps and its push must keep the split's master (#347).
+   * `d` (in practice b, whose stricter build holds the new master), edited by the person there; half the time on a
+   * clock that is ahead of that version for the edit, so that the edit wins on stamps and its push must keep the
+   * split's master (#347). Where that edit lands is checked by the test itself (checkWaitingEdits), not only through
+   * what the engine reports.
    */
   const editWaitingMove = async (d: SimDevice, n: number) => {
-    const waiting = await d.db.all<{ id: string; stamp: string }>(
-      `SELECT e.id, q.stamp FROM events e JOIN sync_quarantine q ON q.table_name = 'events' AND q.row_id = e.id
+    const waiting = await d.db.all<{ id: string; stamp: string; moved: string | null }>(
+      `SELECT e.id, q.stamp, CASE WHEN json_valid(q.data) THEN json_extract(q.data, '$.recurrence_parent_id') END AS moved
+         FROM events e JOIN sync_quarantine q ON q.table_name = 'events' AND q.row_id = e.id
         WHERE e.original_start IS NOT NULL
           AND (CASE WHEN json_valid(q.data) THEN json_extract(q.data, '$.recurrence_parent_id') END) IS NOT e.recurrence_parent_id
         ORDER BY e.id`
@@ -1364,13 +1374,36 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     if (waiting.length === 0 || !r.chance(0.3)) return
     const w = r.pick(waiting)
     const ahead = r.chance(0.5) ? Date.parse(w.stamp.slice(0, w.stamp.indexOf('|'))) + 1000 + r.int(60_000) : NaN
+    const title = `Waiting move edit ${n}`
+    const local = await d.get('events', w.id)
+    const detached = JSON.parse((await d.kv('sync.detached')) ?? '{}') as Record<string, string>
+    waitingEdits.set(title, { stale: (local?.recurrence_parent_id as string | null) ?? detached[`events:${w.id}`] ?? null, moved: w.moved })
     await ledger.userOp(d, async () => {
       const clock = d.clock
       if (ahead > d.clock) d.clock = ahead
-      await d.update('events', w.id, { title: `Override edit ${n}` })
+      await d.update('events', w.id, { title })
       d.clock = clock
     })
     stats.waitingMoveEdits++
+  }
+  /**
+   * After every save request: the first time an edit of editWaitingMove lands in the cloud (the editing device's push),
+   * it must not name the stale master that device had, over the moved version's master, unless a person gave the row
+   * that master (#347: a device that cannot compare takes R's master).
+   */
+  const checkWaitingEdits = (call: FakeCall) => {
+    if (call.method !== 'modifyAtomic' || waitingEdits.size === 0) return
+    for (const name of call.saves ?? []) {
+      const data = ck.record(zone, name)?.fields.data
+      if (!name.startsWith('events:') || typeof data !== 'string') continue
+      const row = JSON.parse(data) as Record<string, unknown>
+      const edit = waitingEdits.get(String(row.title))
+      if (!edit) continue
+      waitingEdits.delete(String(row.title))
+      const got = (row.recurrence_parent_id as string | null) ?? null
+      const want = ledger.masters.get(name)
+      if (got === edit.stale && got !== edit.moved && want && !want.has(got)) staleMasterPushes.push(`${name} pushed under ${got}, people gave it ${[...want].join(', ')}`)
+    }
   }
   const op = async (d: SimDevice, n: number) => {
     const before = await splitCount(d)
@@ -1590,6 +1623,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     }
     await noteSent(call)
     if (call.method === 'modifyAtomic') await checkKeptSplits()
+    checkWaitingEdits(call)
     if (crashArmed && call.method === 'modifyAtomic' && call.user === crashArmed) {
       crashArmed = null
       throw new Error('simulated crash before the acknowledgement')
@@ -1683,6 +1717,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     }
     await noteSent(call)
     if (call.method === 'modifyAtomic') await checkKeptSplits()
+    checkWaitingEdits(call)
   })
   ck.onBefore(async (call) => noteSends(call))
   // A Replace still running, or stopped by a turn-off: its device finishes it before the others join.
@@ -1711,6 +1746,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
 
   expect(endWithoutNew, `seed ${seed}: an old series ended in the cloud without its new series (#317)`).toEqual([])
   expect(missedWaits, `seed ${seed}: an old series not remembered as waiting for its new series (#342, #350)`).toEqual([])
+  expect(staleMasterPushes, `seed ${seed}: an edit pushed its stale master over a move it held in quarantine (#347)`).toEqual([])
   const ea = await exported(a)
   expect(await exported(b), `seed ${seed}: b differs from a`).toEqual(ea)
   expect(await exported(c), `seed ${seed}: c differs from a`).toEqual(ea)
