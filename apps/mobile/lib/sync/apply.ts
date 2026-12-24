@@ -85,6 +85,20 @@ export interface ApplyResult {
   quarantined: string[]
   /** Rows deleted by a natural-key collision or a fold (8.5), each with the row it lost to. */
   folds: Fold[]
+  /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
+  masterChoices: MasterChoice[]
+}
+
+/**
+ * What a pending local edit of an override did with the master of a version it won over, when one of the two
+ * masters is not here (8.3, a device that cannot compare takes R's master, #347): `held`, took it and is held
+ * without a master while it is not here (sync.detached); `taken`, took it, here, as a row held without its
+ * master; `kept`, kept its own master, a split made here that is not in the cloud yet.
+ */
+export interface MasterChoice {
+  name: string
+  master: string
+  outcome: 'held' | 'taken' | 'kept'
 }
 
 export interface Fold {
@@ -212,7 +226,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const household = await t.get<{ id: string }>('SELECT id FROM households')
   if (input.mode !== 'join') {
     const paused = gate(input, household?.id ?? null, env.codec)
-    if (paused) return { paused, touched: [], applied: 0, quarantined: [], folds: [] }
+    if (paused) return { paused, touched: [], applied: 0, quarantined: [], folds: [], masterChoices: [] }
   }
 
   const startSeq = (await t.get<{ s: number }>('SELECT coalesce(max(seq), 0) AS s FROM change_log'))!.s
@@ -335,6 +349,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const dropEntries = new Set<string>()
   const lost = new Set<string>()
   const folds: Fold[] = []
+  const masterChoices: MasterChoice[] = []
   const toWrite = new Map<string, Write>()
   /** Events rows whose local version is pushed over a version this device cannot apply (8.3, a move survives). */
   const pushLocal: string[] = []
@@ -740,15 +755,18 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       // split's move made here, concurrent with R's: it keeps its master, and is pushed over R.
       if (v.lost && next !== null && !(await knownDeleted(recordName('events', next)))) {
         const nextHere = await masterHolds(next)
-        if (own === null || (!nextHere && !(await unsentMaster(own)))) {
+        if (own !== null && !nextHere && (await unsentMaster(own))) masterChoices.push({ name: v.name, master: own, outcome: 'kept' })
+        else if (own === null || !nextHere) {
           if (nextHere) {
             if (await setMaster(v.id, next, v.local.updated_at, v.row.original_start)) {
               moved.add(v.name)
               delete detached[v.name]
+              masterChoices.push({ name: v.name, master: next, outcome: 'taken' })
             }
           } else if (await setMaster(v.id, null, v.local.updated_at, v.row.original_start)) {
             moved.add(v.name)
             detached[v.name] = next
+            masterChoices.push({ name: v.name, master: next, outcome: 'held' })
           }
           continue
         }
@@ -1326,6 +1344,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     applied: written.length + deletedAsReceived.length,
     quarantined: [...quarantineOut.keys()],
     folds,
+    masterChoices,
   }
 }
 

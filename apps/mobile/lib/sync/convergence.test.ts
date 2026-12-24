@@ -57,7 +57,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { pantryNameKey } from '../pantry-key'
-import type { Fold } from './apply'
+import type { Fold, MasterChoice } from './apply'
 import { SYNC_TABLES } from './codec'
 import { turnOffSync } from './state'
 import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
@@ -107,7 +107,14 @@ const LIST_NAMES = ['Groceries', 'Hardware', 'Party X', 'Camping', 'Gifts X']
 const TIMEZONES = ['America/New_York', 'Europe/London', 'America/Los_Angeles']
 
 /** Run one random local operation on `d`. A local constraint failure (the app would not do it) is skipped. */
-async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
+/** Operations of randomOp that the seeds must go through, counted (SeedStats). */
+interface OpCounts {
+  /** A removed member brought back (the sticky removal of 8.4 races it), and rewards added or deleted. */
+  memberRestores: number
+  rewardOps: number
+}
+
+async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Promise<void> {
   const id = (p: string) => `${p}-${d.name}-${n}`
   const ids = async (table: string, where = '1') =>
     (await d.db.all<{ id: string }>(`SELECT id FROM "${table}" WHERE ${where} ORDER BY id`)).map((x) => x.id)
@@ -117,7 +124,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
   }
   const hh = (await d.db.get<{ id: string }>('SELECT id FROM households'))!.id
   try {
-    switch (r.int(33)) {
+    switch (r.int(34)) {
       case 0: {
         const list = await any('lists')
         if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}` })
@@ -352,7 +359,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         }
         break
       }
-      // Two of the operations in 33 (#350: enough splits that keep their old series for the moved-split checks).
+      // Two of the operations in 34 (#350: enough splits that keep their old series for the moved-split checks).
       case 25:
       case 26: {
         // "This and following" (lib/event-series.ts). Forward: a cut after the series' start; the new
@@ -495,12 +502,20 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         break
       }
       default: {
+        // Case 33 (r.int(34)): every other case number has an operation of its own.
         const m = await any('members')
-        if (m && r.chance(0.3)) await d.update('members', m, { deleted_at: null })
-        else if (r.chance(0.8)) await d.insert('rewards', { id: id('rw'), household_id: hh, title: `Reward ${n}`, star_cost: r.int(9) + 1 })
-        else {
+        if (m && r.chance(0.3)) {
+          await d.update('members', m, { deleted_at: null })
+          counts.memberRestores++
+        } else if (r.chance(0.8)) {
+          await d.insert('rewards', { id: id('rw'), household_id: hh, title: `Reward ${n}`, star_cost: r.int(9) + 1 })
+          counts.rewardOps++
+        } else {
           const rw = await any('rewards')
-          if (rw) await d.remove('rewards', rw)
+          if (rw) {
+            await d.remove('rewards', rw)
+            counts.rewardOps++
+          }
         }
       }
     }
@@ -899,7 +914,7 @@ const REFUSED = [
   /^pantry_items:/,
 ]
 
-interface SeedStats {
+interface SeedStats extends OpCounts {
   seed: number
   ops: number
   /** Photos at the end (phase 5), each with its file on every device. */
@@ -944,8 +959,18 @@ interface SeedStats {
    */
   movedSplits: number
   movedSplitsEarly: number
-  /** Syncs after which the old series of such a split had to be remembered as waiting for its new master (#350). */
+  /** Such splits whose old series a sync's plan found waiting for the new master, which it then had to remember (#350). */
   checkedWaits: number
+  /**
+   * Override edits that won over a version under another master that their device could not compare with (#347):
+   * the edit took that master and was held without one (`held`), took it, here, as a row held without its master
+   * (`taken`), or kept its own split made there and not in the cloud yet (`kept`).
+   */
+  masterHeld: number
+  masterTaken: number
+  masterKept: number
+  /** Edits of an override whose newer version, under another master, waits in quarantine on its device (#347). */
+  waitingMoveEdits: number
   /** Single events records CloudKit refuses for good (#317). */
   refusedEvents: number
   /** Calls with a group larger than one request of the fake, which it refuses as one (#319: the group is dropped). */
@@ -965,10 +990,13 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   ck.separateHalves = r.chance(0.5)
   const ledger = new Ledger()
   const onFold = (f: Fold) => ledger.fold(f)
+  /** The #347 outcomes, counted into the stats at the end. */
+  const choices = { held: 0, taken: 0, kept: 0 }
+  const onMasterChoice = (c: MasterChoice) => void choices[c.outcome]++
   // maxGroup: one request of the fake (itemLimit) on b, as MAX_GROUP is one CloudKit request. On a and c it is
   // larger, as a group of large records can be for CloudKit: the fake refuses such a group as one request
   // (limitExceeded for each), and the device sends it again without the group (#319).
-  const a = await makeDevice(ck, { name: 'a', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, maxGroup: 16, onFold } })
+  const a = await makeDevice(ck, { name: 'a', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, maxGroup: 16, onFold, onMasterChoice } })
   const b = await makeDevice(ck, {
     name: 'b',
     user: 'p2',
@@ -976,10 +1004,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     // An older, stricter build until it is updated: refuses list names with an X, and rows of the
     // natural-key tables (meals and events by title, pantry items by quantity), so keys move and
     // collide around rows it holds in quarantine.
-    engine: { batchSize: 12, pageSize: 9, maxGroup: 7, onFold, extraValidate: stricter },
+    engine: { batchSize: 12, pageSize: 9, maxGroup: 7, onFold, onMasterChoice, extraValidate: stricter },
   })
   // c pushes two records per batch: many batch boundaries, with other devices syncing between them (#292).
-  const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 2, pageSize: 9, maxGroup: 16, onFold } })
+  const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 2, pageSize: 9, maxGroup: 16, onFold, onMasterChoice } })
   // Clocks that disagree: b is ten minutes behind.
   b.clock -= 10 * 60_000
   await seedHousehold(a)
@@ -1063,6 +1091,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     movedSplits: 0,
     movedSplitsEarly: 0,
     checkedWaits: 0,
+    masterHeld: 0,
+    masterTaken: 0,
+    masterKept: 0,
+    memberRestores: 0,
+    rewardOps: 0,
+    waitingMoveEdits: 0,
     refusedEvents: 0,
     oversizedGroups: 0,
     mealsWithDishesOrMembers: 0,
@@ -1120,6 +1154,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
      * engine writes (sync.seriesWaits).
      */
     planSawHeld?: boolean
+    /** A sync's plan found S waiting for N and the test checked that `d` remembered it (counted once per split). */
+    checked?: boolean
     /** Moved before a plan on `d` found N held back while S's end waited (no planSawHeld): the residual of 8.1 step 3. */
     early?: boolean
   }
@@ -1161,7 +1197,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const acceptedEndWithoutNew = async (sp: KeptSplit): Promise<string | null> => {
     const nId = sp.n.slice('events:'.length)
     if (!(await sp.d.get('events', nId)) || (ledger.deletedBy.get(sp.n)?.size ?? 0) > 0 || ledger.discarded.has(sp.n) || ledger.replacedAway.has(sp.n)) return 'new master gone'
-    // Moved before a push found N held back and remembered the wait: compared as it is then, the end goes (#342).
+    // Moved before a plan on `d` found N held back or waiting while S's end waited (no planSawHeld, #350): compared as
+    // it is then, the end goes (#342), the residual of 8.1 step 3.
     if (sp.early) return 'moved before its wait was remembered'
     if ((await uploadMode(sp.d)) === 'replace') return 'replace'
     if (!Object.keys(JSON.parse((await sp.d.kv('sync.heldBack')) ?? '{}') as Record<string, unknown>).includes(sp.n)) return 'new master still to go'
@@ -1253,7 +1290,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         const nRow = await d.get('events', sp.n.slice('events:'.length))
         if (ck.record(zone, sp.n) || !nRow || nRow.recurrence_rule === null || (await logSeq(d, sp.n, 'max')) === null) continue
         if (!(await d.get('events', sp.s.slice('events:'.length)))) continue
-        stats.checkedWaits++
+        if (!sp.checked) stats.checkedWaits++
+        sp.checked = true
         if (!(waits[sp.s] ?? []).includes(sp.n)) missedWaits.push(`${sp.s} (split on ${d.name}) not remembered as waiting for its new series ${sp.n}, held back or waiting there`)
       }
     }
@@ -1311,12 +1349,36 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     stats.movedSplits++
     if (sp.early) stats.movedSplitsEarly++
   }
+  /**
+   * Now and then, an occurrence whose newer version, under another master (a split elsewhere), waits in quarantine on
+   * `d` (its stricter build holds the new master), edited by the person there; half the time on a clock that is ahead
+   * of that version for the edit, so that the edit wins on stamps and its push must keep the split's master (#347).
+   */
+  const editWaitingMove = async (d: SimDevice, n: number) => {
+    const waiting = await d.db.all<{ id: string; stamp: string }>(
+      `SELECT e.id, q.stamp FROM events e JOIN sync_quarantine q ON q.table_name = 'events' AND q.row_id = e.id
+        WHERE e.original_start IS NOT NULL
+          AND (CASE WHEN json_valid(q.data) THEN json_extract(q.data, '$.recurrence_parent_id') END) IS NOT e.recurrence_parent_id
+        ORDER BY e.id`
+    )
+    if (waiting.length === 0 || !r.chance(0.3)) return
+    const w = r.pick(waiting)
+    const ahead = r.chance(0.5) ? Date.parse(w.stamp.slice(0, w.stamp.indexOf('|'))) + 1000 + r.int(60_000) : NaN
+    await ledger.userOp(d, async () => {
+      const clock = d.clock
+      if (ahead > d.clock) d.clock = ahead
+      await d.update('events', w.id, { title: `Override edit ${n}` })
+      d.clock = clock
+    })
+    stats.waitingMoveEdits++
+  }
   const op = async (d: SimDevice, n: number) => {
     const before = await splitCount(d)
-    const rows = await ledger.userOp(d, () => randomOp(d, r, n))
+    const rows = await ledger.userOp(d, () => randomOp(d, r, n, stats))
     if ((await splitCount(d)) > before) stats.splits++
     await noteKeptSplits(d, rows.before, rows.after)
     await moveKeptSplit(d)
+    await editWaitingMove(d, n)
   }
   /**
    * An events record with a pending save on `d`: most of the time the new master of a split that
@@ -1674,6 +1736,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   stats.photos = photos.length
   expect(ledger.wrongMasters(local), `seed ${seed}: overrides not under the last master a person gave them`).toEqual([])
   stats.folds = ledger.folds
+  stats.masterHeld = choices.held
+  stats.masterTaken = choices.taken
+  stats.masterKept = choices.kept
   const meals = (ea.meals ?? []) as Record<string, unknown>[]
   const series = (ea.meal_series ?? []) as Record<string, unknown>[]
   stats.mealsWithDishesOrMembers = meals.filter((m) => m.extra_dishes !== '[]' || m.member_ids !== '[]').length
@@ -1777,6 +1842,12 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.movedSplits - s.movedSplitsEarly)).toBeGreaterThanOrEqual(atLeast)
     expect(total((s) => s.movedSplitsEarly)).toBeGreaterThanOrEqual(atLeast)
     expect(total((s) => s.checkedWaits)).toBeGreaterThanOrEqual(atLeast)
+    // A stricter build's edit of an override whose moved version waits there in quarantine, winning on stamps (#347).
+    expect(total((s) => s.waitingMoveEdits)).toBeGreaterThan(0)
+    expect(total((s) => s.masterHeld + s.masterTaken + s.masterKept)).toBeGreaterThan(0)
+    // The default operation (r.int(34) reaches it): a removed member brought back, rewards added or deleted.
+    expect(total((s) => s.memberRestores)).toBeGreaterThan(0)
+    expect(total((s) => s.rewardOps)).toBeGreaterThan(0)
     expect(total((s) => s.refusedEvents)).toBeGreaterThan(0)
     expect(total((s) => s.oversizedGroups)).toBeGreaterThan(0)
     expect(total((s) => s.mealsWithDishesOrMembers)).toBeGreaterThan(0)
