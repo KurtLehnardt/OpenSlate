@@ -407,7 +407,7 @@ This applies only if you set `KROGER_BROKER_CLIENT_ID` and `KROGER_BROKER_CLIENT
 
 Three checks guard the supply chain and the code. They run on GitHub Actions, and none of them needs a secret.
 
-- Aikido safe-chain runs inside the shared setup action (`.github/actions/setup`), right before `pnpm install` in every CI job. It blocks packages that are known malware and package versions published less than 48 hours ago. The installer is pinned to release 1.5.32, and its SHA-256 checksum is verified before it runs.
+- Aikido safe-chain runs inside the shared setup action (`.github/actions/setup`), right before `pnpm install` in every CI job. Every package that is downloaded is checked: it blocks packages that are known malware and package versions published less than 48 hours ago. Packages restored from the CI cache are not downloaded, so they are not checked again. A weekly job (`.github/workflows/safe-chain-cold-install.yml`) installs the whole lockfile into an empty store to cover them. The installer is pinned to release 1.5.32, and its SHA-256 checksum is verified before it runs. After the install step, CI checks that `pnpm` resolves to the safe-chain shim, and the Guardrails job checks that a known-malware test package is blocked.
 - CodeQL (`.github/workflows/codeql.yml`) scans the JavaScript and TypeScript code with the `security-extended` queries. It runs on every pull request, on every push to `main`, and once a week. Findings appear under Security, Code scanning on GitHub.
 - Dependency review (`.github/workflows/dependency-review.yml`) runs on pull requests. It fails the pull request if a dependency it adds or updates has a known vulnerability of high severity or worse.
 
@@ -419,6 +419,17 @@ curl -fsSL https://github.com/AikidoSec/safe-chain/releases/download/1.5.32/inst
   && sh /tmp/install-safe-chain.sh \
   && rm /tmp/install-safe-chain.sh
 ```
+
+If safe-chain blocks a version that is less than 48 hours old, the install fails with a message such as `Forbidden - blocked by safe-chain direct download minimum package age (package@version)`. The simplest fix is to wait until the version is 48 hours old, or to pin the previous version. If you must use the new version, for example for a security fix, add the package to the exclusion list in a `.aikido` file at the repository root, and explain why in the pull request:
+
+```yaml
+safe-chain:
+  npm:
+    minimumPackageAgeExclusions:
+      - "package-name"
+```
+
+On your own machine you can set the `SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS` environment variable instead. Do not use it to switch the check off for everything.
 
 On macOS, `sha256sum` may be missing. Use `shasum -a 256 -c -` in its place. After you restart the shell, run `pnpm install` as usual, and safe-chain checks it.
 
