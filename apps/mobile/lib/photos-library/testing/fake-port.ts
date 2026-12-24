@@ -21,7 +21,9 @@ export interface FakeLibrary {
   albums: FakeAlbum[]
   /** Every item the app may see with Selected Photos access (albumId null). */
   selected: NativeAssetLike[]
-  /** Albums whose reads fail, by id; 'all' fails getAlbums too. */
+  /** Items in the library that are in no album (screenshots, say): read only when an unknown album id is asked for. */
+  unfiled: NativeAssetLike[]
+  /** Albums whose reads fail, by id (albumsFail makes getAlbums fail). */
   failing: Set<string>
   /** Throw from getAlbums. */
   albumsFail: boolean
@@ -44,7 +46,7 @@ export const LIMITED: PermissionLike = { status: 'granted', granted: true, canAs
 export const DENIED: PermissionLike = { status: 'denied', granted: false, canAskAgain: false, accessPrivileges: 'none' }
 export const UNDETERMINED: PermissionLike = { status: 'undetermined', granted: false, canAskAgain: true, accessPrivileges: 'none' }
 
-export function fakeLibrary(init: { permission?: PermissionLike; albums?: FakeAlbum[]; selected?: NativeAssetLike[] } = {}): FakeLibrary {
+export function fakeLibrary(init: { permission?: PermissionLike; albums?: FakeAlbum[]; selected?: NativeAssetLike[]; unfiled?: NativeAssetLike[] } = {}): FakeLibrary {
   const lib: FakeLibrary = {
     port: null as unknown as LibraryPort,
     calls: [],
@@ -52,18 +54,30 @@ export function fakeLibrary(init: { permission?: PermissionLike; albums?: FakeAl
     onRequest: null,
     albums: init.albums ?? [],
     selected: init.selected ?? [],
+    unfiled: init.unfiled ?? [],
     failing: new Set(),
     albumsFail: false,
     listeners: new Set(),
     count: (method) => lib.calls.filter((c) => c.method === method).length,
   }
   const record = (method: keyof LibraryPort, arg?: unknown) => lib.calls.push({ method, arg })
+  /** Every item in the library: those in no album, then the albums' items (each once). */
+  const wholeLibrary = (): NativeAssetLike[] => {
+    const out: NativeAssetLike[] = []
+    const seen = new Set<string>()
+    for (const x of [...lib.unfiled, ...lib.albums.flatMap((a) => a.assets)]) {
+      if (seen.has(x.id)) continue
+      seen.add(x.id)
+      out.push(x)
+    }
+    return out
+  }
   const itemsOf = (albumId: string | null): NativeAssetLike[] => {
     if (albumId === null) return lib.selected
     if (lib.failing.has(albumId)) throw new Error(`album ${albumId} failed`)
     const a = lib.albums.find((x) => x.id === albumId)
-    if (!a) throw new Error(`no album ${albumId}`)
-    return a.assets
+    // Like expo-media-library on iOS: an album id that is not found reads ALL assets, with no error.
+    return a ? a.assets : wholeLibrary()
   }
   lib.port = {
     async getPermissions() {
@@ -104,6 +118,9 @@ export function fakeLibrary(init: { permission?: PermissionLike; albums?: FakeAl
       record('watch')
       lib.listeners.add(listener)
       return { remove: () => void lib.listeners.delete(listener) }
+    },
+    discardCopy(uri: string) {
+      record('discardCopy', uri)
     },
   }
   return lib

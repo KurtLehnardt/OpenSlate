@@ -32,6 +32,7 @@ function setup() {
     getLocalUri,
     onReady: () => ref.store?.refreshFiles(),
     onFailed: (id) => ref.store?.reportFailed(id),
+    onIdle: () => ref.store?.refreshFiles(),
   })
   const store = createSlideshow(
     {
@@ -114,15 +115,37 @@ describe('prefetch one ahead', () => {
     expect(getLocalUri.mock.calls.filter((c) => c[0] === 'bad')).toHaveLength(1)
   })
 
-  it('a download that times out is skipped the same way (no hang)', async () => {
-    const { store, getLocalUri } = setup()
-    store.setEntries([libPhoto('p1'), libVideo('stuck'), libVideo('v2')])
+  it('a download that times out is skipped the same way (no hang); the next video is fetched once the stuck request has answered', async () => {
+    const { store, pending, getLocalUri } = setup()
+    store.setEntries([libPhoto('p1'), libVideo('stuck'), libVideo('v2'), libPhoto('p2')])
     store.start()
     expect(getLocalUri).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(VIDEO_PREFETCH_TIMEOUT_MS)
-    // Gone from the playlist for this showing, and the next video is being fetched.
+    // Skipped for this showing; the slideshow kept going and never waited.
+    expect(getLocalUri.mock.calls.map((c) => c[0])).toEqual(['stuck'])
+    expect(cur(store)).not.toBeNull()
+    // The native request answers at last: nothing piled up meanwhile, and now the next video is fetched.
+    pending[0].resolve('file:///library/stuck.mov')
+    await vi.advanceTimersByTimeAsync(0)
     expect(getLocalUri.mock.calls.map((c) => c[0])).toEqual(['stuck', 'v2'])
-    expect(cur(store)).toBe('lib:p1')
+    expect(store.getSnapshot().current?.id).not.toBe('lib:stuck')
+  })
+
+  it('after a swipe, a different video is not reported as being fetched: the slideshow plays past it, and fetches it when the earlier request ends', async () => {
+    const { store, pending, getLocalUri } = setup()
+    store.setEntries([libPhoto('p1'), libVideo('v1'), libPhoto('p2'), libVideo('v2'), libPhoto('p3')])
+    store.start()
+    expect(getLocalUri.mock.calls.map((c) => c[0])).toEqual(['v1'])
+    store.showNext() // p2 (v1 has no file yet)
+    expect(cur(store)).toBe('lib:p2')
+    // v2 is next in line but cannot be fetched while v1's request runs: p3 is prepared instead of waiting.
+    expect(nxt(store)).toBe('lib:p3')
+    pending[0].resolve('file:///library/v1.mov')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getLocalUri.mock.calls.map((c) => c[0])).toEqual(['v1', 'v2'])
+    pending[1].resolve('file:///library/v2.mov')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(nxt(store)).toBe('lib:v2')
   })
 
   it('only videos: nothing shows until one is fetched, then it plays (a lone video loops, the next one is fetched)', async () => {

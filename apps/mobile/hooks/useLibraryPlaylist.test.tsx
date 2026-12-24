@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   appState: [] as ((s: string) => void)[],
   media: [] as unknown[],
   albums: [] as unknown[],
+  renamed: vi.fn(async (..._args: unknown[]) => true),
 }))
 
 vi.mock('react-native', async () => {
@@ -41,6 +42,8 @@ vi.mock('../lib/photos-library/native', () => ({
     return h.lib!.port
   },
 }))
+vi.mock('../lib/db/client', () => ({ getDb: async () => ({ fake: 'driver' }) }))
+vi.mock('../lib/screensaver/persist', () => ({ refreshLibraryAlbumTitles: (...args: unknown[]) => h.renamed(...args) }))
 vi.mock('./queries/usePhotosQuery', () => ({
   ALL_PHOTOS: 'all',
   useAlbumsQuery: () => ({ albums: h.albums, loading: false }),
@@ -48,6 +51,7 @@ vi.mock('./queries/usePhotosQuery', () => ({
 }))
 
 const { useScreensaverPlaylist, mergeEntries } = await import('./useScreensaverPlaylist')
+const { LIBRARY_FIRST_READ_WAIT_MS } = await import('./useLibraryPlaylist')
 const { Platform } = await import('react-native')
 
 const ref = (id: string, title = `Album ${id}`): LibraryAlbumRef => ({ kind: 'library', id, title, type: 'album' })
@@ -66,6 +70,7 @@ async function settle() {
 
 beforeEach(() => {
   seen = []
+  h.renamed.mockClear()
   h.appState.length = 0
   h.lib = fakeLibrary({ albums: [{ id: 'lib-a', title: 'Album lib-a', type: 'album', assets: [photo('x1'), photo('x2')] }] })
   h.albums = [{ id: 'imp', is_screensaver: true }]
@@ -122,6 +127,43 @@ describe('library albums chosen', () => {
     m.unmount()
     expect(h.appState).toHaveLength(0)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('the first playlist holds both parts: nothing is handed on until the first library read is done (so a resume can land on a library slide)', async () => {
+    let release: () => void = () => {}
+    const original = h.lib!.port.getAssets
+    h.lib!.port.getAssets = (q) => new Promise((resolve) => (release = () => resolve(original(q))))
+    const m = mount(createElement(Probe, { settings: { ...SCREENSAVER_DEFAULTS, source: 'photos', libraryAlbums: [ref('lib-a')] } }))
+    await settle()
+    expect(seen.every((list) => list.length === 0)).toBe(true)
+    await act(async () => release())
+    await settle()
+    expect(seen.filter((list) => list.length > 0)[0].map((e) => e.id)).toEqual(['m1', 'm2', 'lib:x1', 'lib:x2'])
+    m.unmount()
+  })
+
+  it('a first read that never answers holds the imported photos back for LIBRARY_FIRST_READ_WAIT_MS at most', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    h.lib!.port.getAssets = () => new Promise(() => {})
+    const m = mount(createElement(Probe, { settings: { ...SCREENSAVER_DEFAULTS, source: 'photos', libraryAlbums: [ref('lib-a')] } }))
+    await settle()
+    expect(seen[seen.length - 1]).toEqual([])
+    await act(async () => vi.advanceTimersByTime(LIBRARY_FIRST_READ_WAIT_MS))
+    expect(seen[seen.length - 1].map((e) => e.id)).toEqual(['m1', 'm2'])
+    m.unmount()
+  })
+
+  it('an album renamed in Photos has its stored title refreshed, without reading the library again', async () => {
+    h.lib!.albums[0].title = 'Summer 2026'
+    const m = mount(createElement(Probe, { settings: { ...SCREENSAVER_DEFAULTS, source: 'photos', libraryAlbums: [ref('lib-a', 'Summer')] } }))
+    await settle()
+    expect(h.renamed).toHaveBeenCalledWith({ fake: 'driver' }, { 'lib-a': 'Summer 2026' })
+    const reads = h.lib!.count('getAssets')
+    // The settings come back with the new title: same albums, so the feed is not started over.
+    m.rerender(createElement(Probe, { settings: { ...SCREENSAVER_DEFAULTS, source: 'photos', libraryAlbums: [ref('lib-a', 'Summer 2026')] } }))
+    await settle()
+    expect(h.lib!.count('getAssets')).toBe(reads)
+    m.unmount()
   })
 
   it('Android: the feature is not offered, so nothing is read even with albums in the settings', async () => {

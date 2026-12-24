@@ -45,6 +45,10 @@ describe('libraryEntryOf', () => {
     expect(libraryEntryOf(video('v2', LIBRARY_MAX_VIDEO_SECONDS))).toMatchObject({ kind: 'video', durationSeconds: LIBRARY_MAX_VIDEO_SECONDS })
     expect(libraryEntryOf(video('v3', LIBRARY_MAX_VIDEO_SECONDS + 0.5))).toBeNull()
     expect(libraryEntryOf(video('v4', 8, ['highFrameRate']))).toBeNull()
+    // Cinematic and spatial videos may come back as compositions too (an exported copy): left out.
+    expect(libraryEntryOf(video('v7', 8, ['videoCinematic']))).toBeNull()
+    expect(libraryEntryOf(video('v8', 8, ['spatialMedia']))).toBeNull()
+    expect(libraryEntryOf(video('v9', 8, ['hdr']))).toMatchObject({ kind: 'video' })
     expect(libraryEntryOf({ id: 'a1', uri: 'ph://a1', mediaType: 'audio' })).toBeNull()
     expect(libraryEntryOf({ id: 'u1', uri: 'ph://u1', mediaType: 'unknown' })).toBeNull()
   })
@@ -101,9 +105,58 @@ describe('libraryPlaylist', () => {
     expect(ids(await libraryPlaylist([ref('gone', 'Deleted'), ref('b')], lib.port))).toEqual(['b1'])
   })
 
-  it('finds an album by title and type when its id is from another device', async () => {
+  it('matches by id only by default; with matchByTitle (references from another device, #344) by title and type too', async () => {
     const lib = fakeLibrary({ albums: [fakeAlbum('here-id', [photo('h1')], { title: 'Summer' })] })
-    expect(ids(await libraryPlaylist([ref('there-id', 'Summer')], lib.port))).toEqual(['h1'])
+    expect(await libraryPlaylist([ref('there-id', 'Summer')], lib.port)).toEqual([])
+    expect(ids(await libraryPlaylist([ref('there-id', 'Summer')], lib.port, { matchByTitle: true }))).toEqual(['h1'])
+  })
+
+  it('an album deleted while it is read (expo-media-library then reads the WHOLE library for its id) plays nothing: the album list is checked again after the read', async () => {
+    const lib = fakeLibrary({
+      albums: [fakeAlbum('doomed', [photo('d1')]), fakeAlbum('ok', [photo('o1'), photo('shared')])],
+      unfiled: [photo('private-screenshot'), photo('shared')],
+    })
+    const original = lib.port.getAssets
+    lib.port.getAssets = async (q) => {
+      // Deleted on another device, applied by iCloud just as its read starts.
+      if (q.albumId === 'doomed') lib.albums = lib.albums.filter((a) => a.id !== 'doomed')
+      return original(q)
+    }
+    const list = await libraryPlaylist([ref('doomed'), ref('ok')], lib.port)
+    // The fake, like PhotoKit, answered the whole library for the gone id...
+    expect(queries(lib).some((q) => q.albumId === 'doomed')).toBe(true)
+    // ...and none of it plays; the photo the remaining album also holds still does.
+    expect(ids(list).sort()).toEqual(['o1', 'shared'])
+    expect(ids(list)).not.toContain('private-screenshot')
+    expect(lib.count('getAlbums')).toBe(2)
+  })
+
+  it('when the album list cannot be read again after the read, it throws (the feed then keeps the list it had)', async () => {
+    const lib = fakeLibrary({ albums: [fakeAlbum('a', [photo('a1')])] })
+    const original = lib.port.getAlbums
+    let n = 0
+    lib.port.getAlbums = async () => {
+      n += 1
+      if (n === 2) throw new Error('albums failed')
+      return original()
+    }
+    await expect(libraryPlaylist([ref('a')], lib.port)).rejects.toThrow('albums failed')
+  })
+
+  it('Selected Photos access needs no second check (no album id is read)', async () => {
+    const lib = fakeLibrary({ permission: LIMITED, selected: [photo('sel1')] })
+    expect(ids(await libraryPlaylist([SELECTED_PHOTOS_REF], lib.port))).toEqual(['sel1'])
+    expect(lib.count('getAlbums')).toBe(0)
+  })
+
+  it('reports albums renamed in Photos (by id), so the stored titles can be refreshed', async () => {
+    const lib = fakeLibrary({ albums: [fakeAlbum('a', [photo('a1')], { title: 'Summer 2026' }), fakeAlbum('b', [photo('b1')], { title: 'Kids' })] })
+    const onRenamed = vi.fn()
+    await libraryPlaylist([ref('a', 'Summer'), ref('b', 'Kids')], lib.port, { onRenamed })
+    expect(onRenamed).toHaveBeenCalledWith({ a: 'Summer 2026' })
+    onRenamed.mockClear()
+    await libraryPlaylist([ref('a', 'Summer 2026'), ref('b', 'Kids')], lib.port, { onRenamed })
+    expect(onRenamed).not.toHaveBeenCalled()
   })
 
   it('an album whose read fails is left out, and a page that fails keeps what was read before it', async () => {
@@ -255,6 +308,27 @@ describe('createLibraryFeed', () => {
     await vi.advanceTimersByTimeAsync(LIBRARY_REFRESH_MS * 2)
     expect(n).toBe(3)
     expect(onEntries).toHaveBeenCalledTimes(1)
+    f.stop()
+  })
+
+  it('onSettled follows every read, changed or not, failed or not', async () => {
+    const onSettled = vi.fn()
+    let n = 0
+    const f = createLibraryFeed({
+      refs: [ref('a')],
+      load: async () => {
+        n += 1
+        if (n === 2) throw new Error('read failed')
+        return entriesOf('1')
+      },
+      onEntries: vi.fn(),
+      onSettled,
+    })
+    f.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(LIBRARY_REFRESH_MS * 2)
+    expect(onSettled).toHaveBeenCalledTimes(3)
     f.stop()
   })
 

@@ -39,6 +39,8 @@ export function useSlideshow(
       getLocalUri: (assetId) => libraryPort.getLocalUri(assetId),
       onReady: () => ref.store?.refreshFiles(),
       onFailed: (id) => ref.store?.reportFailed(id),
+      onIdle: () => ref.store?.refreshFiles(),
+      discard: (uri) => libraryPort.discardCopy(uri),
     })
     ref.store = createSlideshow(
       { resolveUri: (e) => (e.assetId !== undefined ? p.uriOf(e) : mediaFileUri(e.fileName)), arrange, prefetch: p.prefetch },

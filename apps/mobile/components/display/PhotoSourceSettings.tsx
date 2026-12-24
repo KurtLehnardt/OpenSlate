@@ -1,8 +1,11 @@
-import React, { useMemo } from 'react'
-import { Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
+import React, { useEffect, useMemo, useState } from 'react'
+import { AppState, Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { useAlbumsQuery } from '../../hooks/queries/usePhotosQuery'
 import { photoCountLabel } from '../../lib/photo-albums'
-import { albumKindLabel, albumTitle, withoutAlbum } from '../../lib/photos-library/albums'
+import { SELECTED_PHOTOS_ID, albumKindLabel, albumTitle, withoutAlbum } from '../../lib/photos-library/albums'
+import { libraryPort, type LibraryPort } from '../../lib/photos-library/native'
+import { getLibraryAccess, type LibraryAccess } from '../../lib/photos-library/permission'
+import { isForegroundTransition } from '../../lib/external-calendar/refresh'
 import { useReduceMotion } from '../../hooks/useReduceMotion'
 import {
   INTERVAL_SECONDS_OPTIONS,
@@ -22,6 +25,8 @@ interface Props {
   disabled?: boolean
   /** Opens the Photos library album picker (app/settings/screensaver-albums). */
   onAddAlbums?: () => void
+  /** The Photos library (a fake in tests); read only for its access state, and only when library albums are chosen. */
+  port?: LibraryPort
 }
 
 const MODE_LABELS: Record<AlbumMode, string> = { marked: 'Albums marked for the screensaver', chosen: 'Choose albums' }
@@ -45,8 +50,41 @@ export const LIBRARY_HINT =
   'the albums are read on this device each time the screensaver starts, so new photos in them show up by themselves. ' +
   'Each device chooses its own albums; the choice is not shared with other devices.'
 export const LIBRARY_VIDEO_HINT =
-  'Videos from Photos longer than 2 minutes, and slow-motion videos, are not shown. If access to Photos is turned off in iOS Settings, these albums are skipped.'
+  'Videos from Photos longer than 2 minutes, and slow-motion, Cinematic and spatial videos, are not shown. If access to Photos is turned off in iOS Settings, these albums are skipped.'
 export const IMPORTED_HINT = 'Copies kept in OpenSlate, added on the Photos screen. They play together with the albums from Photos.'
+
+/** Chosen albums that do not play in the current Photos access state (the access is read, never asked for, here). */
+export const LIMITED_ACCESS_HINT =
+  'Photos access is set to Selected Photos, so only Selected photos can play; the other albums are skipped until you allow Full Access in iOS Settings.'
+export const NO_ACCESS_HINT = 'Access to Photos is off, so these albums are skipped. Add albums… shows how to turn it on.'
+
+/** The access state, read (never asked for) while `active`, and again on return to the foreground (from iOS Settings). */
+function useLibraryAccessState(active: boolean, port: LibraryPort): LibraryAccess | null {
+  const [access, setAccess] = useState<LibraryAccess | null>(null)
+  useEffect(() => {
+    if (!active) {
+      setAccess(null)
+      return
+    }
+    let alive = true
+    const read = () => {
+      void getLibraryAccess(port).then((a) => {
+        if (alive) setAccess(a)
+      })
+    }
+    read()
+    let previous = AppState.currentState
+    const sub = AppState.addEventListener('change', (next) => {
+      if (isForegroundTransition(previous, next)) read()
+      previous = next
+    })
+    return () => {
+      alive = false
+      sub.remove()
+    }
+  }, [active, port])
+  return access
+}
 
 /** Under the motion and transition choices: what Reduce Motion does to them. */
 export const REDUCE_MOTION_HINT = 'With Reduce Motion on in iOS Settings, photos do not move and every change is a cut, whatever is chosen here.'
@@ -62,7 +100,7 @@ export const REDUCE_MOTION_ON_NOTE = 'Reduce Motion is on, so photos are not mov
  * The imported albums follow, as before: "Use for screensaver" is the switch on
  * each album (albums.is_screensaver).
  */
-export function PhotoSourceSettings({ settings, change, disabled = false, onAddAlbums }: Props) {
+export function PhotoSourceSettings({ settings, change, disabled = false, onAddAlbums, port = libraryPort }: Props) {
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { albums } = useAlbumsQuery()
@@ -95,6 +133,13 @@ export function PhotoSourceSettings({ settings, change, disabled = false, onAddA
   const libraryOffered = Platform.OS === 'ios'
   const library = libraryOffered ? settings.libraryAlbums : []
   const empty = importedEmpty && library.length === 0
+  const access = useLibraryAccessState(library.length > 0, port)
+  const accessHint =
+    access === 'limited' && library.some((r) => r.id !== SELECTED_PHOTOS_ID)
+      ? LIMITED_ACCESS_HINT
+      : access === 'denied' || access === 'undetermined'
+        ? NO_ACCESS_HINT
+        : null
 
   return (
     <View>
@@ -131,6 +176,11 @@ export function PhotoSourceSettings({ settings, change, disabled = false, onAddA
                 )
               })}
             </View>
+          )}
+          {accessHint && (
+            <Text style={styles.hint} testID="library-access-hint">
+              {accessHint}
+            </Text>
           )}
           <TouchableOpacity
             style={[styles.button, styles.gap, { backgroundColor: accent }]}

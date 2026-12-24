@@ -17,7 +17,10 @@ import {
   matchAlbum,
   normalizeAlbumRefs,
   pickerAlbums,
+  pickerSelectionSize,
   refOf,
+  renamedTitles,
+  withTitles,
   withoutAlbum,
   type LibraryAlbum,
   type LibraryAlbumRef,
@@ -73,23 +76,33 @@ describe('pickerAlbums', () => {
   })
 })
 
-describe('matchAlbum: the same album on another device', () => {
+describe('matchAlbum', () => {
   const here = [album('id-1', 'Summer'), album('id-2', 'Favorites', 'smart'), album('id-3', 'Kids'), album('id-4', 'Kids')]
 
   it('finds the album by id on the device that chose it', () => {
     expect(matchAlbum(ref('id-1', 'Renamed since'), here)?.id).toBe('id-1')
   })
 
-  it('finds it by title and type where the ids differ (another device, or a household album)', () => {
-    expect(matchAlbum(ref('other-device-id', 'Summer'), here)?.id).toBe('id-1')
-    expect(matchAlbum(ref('other-device-id', ' Favorites ', 'smart'), here)?.id).toBe('id-2')
+  it('by default matches by id only: a gone album is not replaced by another one with its name (say, the same name in another folder)', () => {
+    const folders = [album('kids-2024', 'Kids', 'album', 3, '2024')]
+    // "Kids" in 2025 was chosen and then deleted; "Kids" in 2024 must not start playing in its place.
+    expect(matchAlbum(ref('kids-2025', 'Kids'), folders)).toBeNull()
+    expect(matchAlbum(ref('other-device-id', 'Summer'), here)).toBeNull()
   })
 
-  it('the type must match too, and a title shared by two albums is not guessed', () => {
-    expect(matchAlbum(ref('x', 'Favorites', 'album'), here)).toBeNull()
-    expect(matchAlbum(ref('x', 'Kids'), here)).toBeNull()
-    expect(matchAlbum(ref('x', ''), here)).toBeNull()
-    expect(matchAlbum(ref('x', 'Nowhere'), here)).toBeNull()
+  it('with byTitle (references from another device: the household album of #344), finds it by title and type where the ids differ', () => {
+    expect(matchAlbum(ref('other-device-id', 'Summer'), here, { byTitle: true })?.id).toBe('id-1')
+    expect(matchAlbum(ref('other-device-id', ' Favorites ', 'smart'), here, { byTitle: true })?.id).toBe('id-2')
+    // The id still wins when it is there.
+    expect(matchAlbum(ref('id-3', 'Summer'), here, { byTitle: true })?.id).toBe('id-3')
+  })
+
+  it('byTitle: the type must match too, and a title shared by two albums is not guessed', () => {
+    const o = { byTitle: true }
+    expect(matchAlbum(ref('x', 'Favorites', 'album'), here, o)).toBeNull()
+    expect(matchAlbum(ref('x', 'Kids'), here, o)).toBeNull()
+    expect(matchAlbum(ref('x', ''), here, o)).toBeNull()
+    expect(matchAlbum(ref('x', 'Nowhere'), here, o)).toBeNull()
   })
 })
 
@@ -109,12 +122,37 @@ describe('applyPickerSelection', () => {
     expect(applyPickerSelection([missing, SELECTED_PHOTOS_REF], shown, new Set(['b']))).toEqual([missing, SELECTED_PHOTOS_REF, ref('b', 'B')])
   })
 
-  it('a reference made elsewhere is saved with this device id once it is matched and ticked', () => {
-    expect(applyPickerSelection([ref('elsewhere', 'B')], shown, new Set(['b']))).toEqual([ref('b', 'B')])
+  it('a reference whose id is not here stays as it is, even when an album of this device has its name', () => {
+    expect(applyPickerSelection([ref('elsewhere', 'B')], shown, new Set(['b']))).toEqual([ref('elsewhere', 'B'), ref('b', 'B')])
+  })
+
+  it('pickerSelectionSize counts the ticked albums and the chosen ones the picker does not show', () => {
+    expect(pickerSelectionSize([ref('gone', 'Old'), ref('a', 'A')], shown, new Set(['a', 'c']))).toBe(3)
+    expect(pickerSelectionSize([], shown, new Set())).toBe(0)
   })
 
   it('the renamed album is saved with its new title', () => {
     expect(applyPickerSelection([ref('a', 'Old name')], [album('a', 'New name')], new Set(['a']))).toEqual([ref('a', 'New name')])
+  })
+})
+
+describe('renamed albums', () => {
+  it('renamedTitles maps the id of each album renamed in Photos to its current title (by id only)', () => {
+    const refs = [ref('a', 'Old name'), ref('b', 'Same'), ref('gone', 'Gone')]
+    const now = [
+      { id: 'a', title: ' New name ', type: 'album' },
+      { id: 'b', title: 'Same', type: 'album' },
+      { id: 'c', title: 'Gone', type: 'album' },
+    ]
+    expect(renamedTitles(refs, now)).toEqual({ a: 'New name' })
+    expect(renamedTitles([ref('b', 'Same')], now)).toEqual({})
+  })
+
+  it('withTitles applies them by id, and gives back the same array when nothing changes', () => {
+    const list = [ref('a', 'Old'), ref('b', 'B')]
+    expect(withTitles(list, { a: 'New', zzz: 'x' })).toEqual([ref('a', 'New'), ref('b', 'B')])
+    expect(withTitles(list, { b: 'B' })).toBe(list)
+    expect(withTitles(list, {})).toBe(list)
   })
 })
 

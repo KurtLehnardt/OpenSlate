@@ -5,7 +5,8 @@
  * list of album references, and this turns any such list into playlist entries.
  * Today the list is the device's own choice (settings.libraryAlbums); a later
  * household album, set by an admin and synced, can pass its references to the
- * same function (matchAlbum finds an album by title and type where ids differ).
+ * same function, with `matchByTitle` (matchAlbum then finds an album by title
+ * and type where the ids differ).
  *
  * Built for a 2 GB iPad: the assets are read a page at a time, only the few
  * fields an entry needs are kept (ids, uri, kind, length), and the whole list is
@@ -17,9 +18,15 @@
  * It never asks for access: without it (or with no albums chosen) it reads
  * nothing and answers an empty list. A failing album is left out; the others
  * still play.
+ *
+ * An album deleted while it is being read: expo-media-library then reads the
+ * WHOLE library for that album id, without an error (getAssetsAsync falls back to
+ * all assets when the collection is not found). So after the pages are read the
+ * album list is read again, and the entries of any album that is gone are dropped:
+ * the screensaver never shows photos nobody chose.
  */
 import type { PlaylistEntry } from '../screensaver/playlist'
-import { SELECTED_PHOTOS_ID, matchAlbum, pickerAlbums, type LibraryAlbumRef } from './albums'
+import { SELECTED_PHOTOS_ID, matchAlbum, pickerAlbums, renamedTitles, type LibraryAlbumRef } from './albums'
 import type { LibraryPort, NativeAssetLike } from './native'
 import { getLibraryAccess } from './permission'
 
@@ -50,16 +57,23 @@ export const LIBRARY_FOREGROUND_GAP_MS = 60_000
 export const LIBRARY_ENTRY_PREFIX = 'lib:'
 
 /**
+ * Video subtypes left out: slow motion, Cinematic and spatial videos come back from
+ * PhotoKit as compositions, which expo-media-library would export as a new copy
+ * into the app's cache to play (and the screensaver copies nothing).
+ */
+export const EXCLUDED_VIDEO_SUBTYPES: readonly string[] = ['highFrameRate', 'videoCinematic', 'spatialMedia']
+
+/**
  * The entry for one asset, or null when the screensaver does not show it: not a
- * photo or video, a video longer than LIBRARY_MAX_VIDEO_SECONDS, or a slow-motion
- * video (expo-media-library would have to export a new copy of it to play it).
+ * photo or video, a video longer than LIBRARY_MAX_VIDEO_SECONDS, or a video of an
+ * EXCLUDED_VIDEO_SUBTYPES kind.
  */
 export function libraryEntryOf(asset: NativeAssetLike): PlaylistEntry | null {
   if (!asset || typeof asset.id !== 'string' || asset.id === '' || typeof asset.uri !== 'string' || asset.uri === '') return null
   const base = { id: `${LIBRARY_ENTRY_PREFIX}${asset.id}`, fileName: '', caption: null, assetId: asset.id, assetUri: asset.uri }
   if (asset.mediaType === 'photo') return { ...base, kind: 'photo', durationSeconds: null }
   if (asset.mediaType !== 'video') return null
-  if (asset.mediaSubtypes?.includes('highFrameRate')) return null
+  if (asset.mediaSubtypes?.some((t) => EXCLUDED_VIDEO_SUBTYPES.includes(t))) return null
   const d = typeof asset.duration === 'number' && Number.isFinite(asset.duration) && asset.duration >= 0 ? asset.duration : null
   if (d !== null && d > LIBRARY_MAX_VIDEO_SECONDS) return null
   return { ...base, kind: 'video', durationSeconds: d === null ? null : Math.round(d) }
@@ -68,10 +82,11 @@ export function libraryEntryOf(asset: NativeAssetLike): PlaylistEntry | null {
 /**
  * The PhotoKit album ids to read for `refs` (a null id is the Selected photos
  * stand-in: every item the app may see). With full access each reference finds
- * its album (matchAlbum) and Selected photos is ignored (it would be the whole
+ * its album by id (and by title and type too with `matchByTitle`, for references
+ * from another device) and Selected photos is ignored (it would be the whole
  * library). With Selected Photos access iOS lists no albums: only Selected photos plays.
  */
-export async function resolveAlbumIds(refs: readonly LibraryAlbumRef[], port: LibraryPort): Promise<(string | null)[]> {
+export async function resolveAlbumIds(refs: readonly LibraryAlbumRef[], port: LibraryPort, options: { matchByTitle?: boolean } = {}): Promise<(string | null)[]> {
   if (refs.length === 0) return []
   const access = await getLibraryAccess(port)
   if (access === 'limited') return refs.some((r) => r.id === SELECTED_PHOTOS_ID) ? [null] : []
@@ -86,7 +101,7 @@ export async function resolveAlbumIds(refs: readonly LibraryAlbumRef[], port: Li
   }
   const ids: string[] = []
   for (const r of named) {
-    const a = matchAlbum(r, albums)
+    const a = matchAlbum(r, albums, { byTitle: options.matchByTitle })
     if (a && !ids.includes(a.id)) ids.push(a.id)
   }
   return ids
@@ -95,21 +110,31 @@ export async function resolveAlbumIds(refs: readonly LibraryAlbumRef[], port: Li
 export interface LibraryPlaylistOptions {
   pageSize?: number
   maxEntries?: number
+  /** Also match references by title and type (references made on another device: the household album of #344). */
+  matchByTitle?: boolean
+  /** Called with id -> current title when chosen albums were renamed in Photos (found by id), so the stored titles can be refreshed. */
+  onRenamed?: (titles: Record<string, string>) => void
 }
 
-/** The playlist entries of the albums `refs` name, read page by page. Empty when nothing is chosen or there is no access. Never throws. */
+/**
+ * The playlist entries of the albums `refs` name, read page by page. Empty when
+ * nothing is chosen or there is no access. Throws only when the album list cannot
+ * be read again after the pages (then nobody can tell whether an album vanished
+ * mid-read, so the caller keeps the list it had: createLibraryFeed does).
+ */
 export async function libraryPlaylist(refs: readonly LibraryAlbumRef[], port: LibraryPort, options: LibraryPlaylistOptions = {}): Promise<PlaylistEntry[]> {
   const pageSize = Math.max(1, options.pageSize ?? LIBRARY_PAGE_SIZE)
   const max = Math.max(0, options.maxEntries ?? MAX_LIBRARY_ENTRIES)
   let albumIds: (string | null)[]
   try {
-    albumIds = await resolveAlbumIds(refs, port)
+    albumIds = await resolveAlbumIds(refs, port, { matchByTitle: options.matchByTitle })
   } catch {
     return []
   }
   if (albumIds.length === 0 || max === 0) return []
   const out: PlaylistEntry[] = []
-  const seen = new Set<string>()
+  // Which albums each entry was read from (null: the Selected photos stand-in).
+  const sources = new Map<string, Set<string | null>>()
   for (let k = 0; k < albumIds.length; k++) {
     const albumId = albumIds[k]
     // A fair share of what is left, so one huge album (Recents) cannot crowd out a small one; what a small album leaves goes to the next ones.
@@ -129,8 +154,13 @@ export async function libraryPlaylist(refs: readonly LibraryAlbumRef[], port: Li
       for (const asset of page.assets) {
         if (out.length >= max || taken >= share) break
         const entry = libraryEntryOf(asset)
-        if (!entry || seen.has(entry.id)) continue
-        seen.add(entry.id)
+        if (!entry) continue
+        const from = sources.get(entry.id)
+        if (from) {
+          from.add(albumId)
+          continue
+        }
+        sources.set(entry.id, new Set([albumId]))
         out.push(entry)
         taken += 1
       }
@@ -138,7 +168,16 @@ export async function libraryPlaylist(refs: readonly LibraryAlbumRef[], port: Li
       after = page.endCursor
     }
   }
-  return out
+  if (!albumIds.some((id) => id !== null)) return out
+  // Read the album list again: an album deleted during the read was read as the whole library.
+  const now = await port.getAlbums()
+  const present = new Set(now.map((a) => a?.id))
+  const kept = out.filter((e) => [...(sources.get(e.id) ?? [])].some((id) => id === null || present.has(id)))
+  if (options.onRenamed) {
+    const titles = renamedTitles(refs, now)
+    if (Object.keys(titles).length > 0) options.onRenamed(titles)
+  }
+  return kept
 }
 
 /** Same entries in the same order (the library was read again and nothing changed): the slideshow keeps the list it has. */
@@ -178,6 +217,8 @@ export function createLibraryFeed(deps: {
   refs: readonly LibraryAlbumRef[]
   load: (refs: readonly LibraryAlbumRef[]) => Promise<PlaylistEntry[]>
   onEntries: (entries: PlaylistEntry[]) => void
+  /** After every read, changed or not, failed or not (the first one tells the screensaver the library part is known). */
+  onSettled?: () => void
   refreshMs?: number
   timers?: LibraryFeedTimers
   now?: () => number
@@ -228,6 +269,7 @@ export function createLibraryFeed(deps: {
           last = entries
           deps.onEntries(entries)
         }
+        deps.onSettled?.()
         if (again) {
           again = false
           read()

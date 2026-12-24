@@ -3,6 +3,7 @@ import { AppState, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View
 import { Image } from 'expo-image'
 import { Ionicons } from '@expo/vector-icons'
 import {
+  MAX_LIBRARY_ALBUMS,
   SELECTED_PHOTOS_ID,
   SELECTED_PHOTOS_REF,
   albumTitle,
@@ -10,6 +11,7 @@ import {
   itemCountLabel,
   matchAlbum,
   pickerAlbums,
+  pickerSelectionSize,
   type LibraryAlbum,
   type LibraryAlbumRef,
 } from '../../lib/photos-library/albums'
@@ -27,6 +29,9 @@ interface Props {
   /** The Photos library (a fake in tests). */
   port?: LibraryPort
 }
+
+/** Shown when the list is full (MAX_LIBRARY_ALBUMS). */
+export const ALBUM_LIMIT_NOTE = `At most ${MAX_LIBRARY_ALBUMS} albums can be chosen. Untick one to choose another.`
 
 /** Shown on every state: the choice is this device's own. */
 export const DEVICE_ONLY_NOTE = 'Albums are chosen on each device from its own Photos library. They are not shared with other devices, and nothing is uploaded.'
@@ -190,11 +195,13 @@ export function LibraryAlbumPicker({ chosen, onSave, onCancel, port = libraryPor
     }
   }, [access, albums, port, selectionVersion])
 
+  const full = albums !== null && ticked !== null && pickerSelectionSize(chosen, albums, ticked) >= MAX_LIBRARY_ALBUMS
   const toggle = (id: string) =>
     setTicked((prev) => {
       const next = new Set(prev ?? [])
       if (next.has(id)) next.delete(id)
-      else next.add(id)
+      // The list holds at most MAX_LIBRARY_ALBUMS: a new tick past that is refused (the note says why).
+      else if (albums && pickerSelectionSize(chosen, albums, next) < MAX_LIBRARY_ALBUMS) next.add(id)
       return next
     })
 
@@ -300,6 +307,11 @@ export function LibraryAlbumPicker({ chosen, onSave, onCancel, port = libraryPor
             <Text style={styles.hint}>There are no albums in Photos on this device yet.</Text>
           ) : (
             albums.map(row)
+          )}
+          {full && (
+            <Text style={styles.hint} testID="library-album-limit">
+              {ALBUM_LIMIT_NOTE}
+            </Text>
           )}
         </View>
       )}

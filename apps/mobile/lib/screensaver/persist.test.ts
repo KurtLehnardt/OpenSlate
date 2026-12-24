@@ -10,7 +10,7 @@ vi.mock('expo-secure-store', () => ({
 
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { BACKUP_KV_KEYS } = await import('../db/backup')
-const { loadScreensaverSettings, patchScreensaverSettings } = await import('./persist')
+const { loadScreensaverSettings, patchScreensaverSettings, refreshLibraryAlbumTitles } = await import('./persist')
 const { SCREENSAVER_DEFAULTS } = await import('./settings')
 
 describe('screensaver settings (kv)', () => {
@@ -70,5 +70,28 @@ describe('screensaver settings (kv)', () => {
 
   it('is a device preference: not carried by backups', () => {
     expect((BACKUP_KV_KEYS as readonly string[]).includes(KV_KEYS.screensaverSettings)).toBe(false)
+  })
+})
+
+describe('refreshLibraryAlbumTitles (albums renamed in Photos)', () => {
+  let db: ReturnType<typeof openNodeDriver>
+  const ref = (id: string, title: string) => ({ kind: 'library' as const, id, title, type: 'album' as const })
+  beforeEach(async () => {
+    db = openNodeDriver()
+    await runMigrations(db)
+  })
+  afterEach(() => db.close())
+
+  it('replaces the titles by id and keeps everything else', async () => {
+    await patchScreensaverSettings(db, { enabled: true, libraryAlbums: [ref('a', 'Summer'), ref('b', 'Kids')] })
+    expect(await refreshLibraryAlbumTitles(db, { a: 'Summer 2026', gone: 'x' })).toBe(true)
+    expect(await loadScreensaverSettings(db)).toMatchObject({ enabled: true, libraryAlbums: [ref('a', 'Summer 2026'), ref('b', 'Kids')] })
+  })
+
+  it('writes nothing when no stored title changes (an album removed meanwhile is not brought back)', async () => {
+    await patchScreensaverSettings(db, { libraryAlbums: [ref('b', 'Kids')] })
+    const before = await kvGet(db, KV_KEYS.screensaverSettings)
+    expect(await refreshLibraryAlbumTitles(db, { a: 'Summer 2026', b: 'Kids' })).toBe(false)
+    expect(await kvGet(db, KV_KEYS.screensaverSettings)).toBe(before)
   })
 })

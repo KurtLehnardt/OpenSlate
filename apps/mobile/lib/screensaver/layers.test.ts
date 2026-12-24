@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backOf, incomingSlot, initialLayers, isLibraryUri, layersReducer, uriKey, videoLayerLingers, type LayersAction, type LayersState } from './layers'
+import { LIBRARY_PHOTO_LOAD_TIMEOUT_MS, backOf, incomingSlot, initialLayers, isLibraryUri, layersReducer, libraryStallMs, uriKey, videoLayerLingers, type LayersAction, type LayersState } from './layers'
 import type { Slide } from './slideshow'
 
 const slide = (id: string): Slide => ({ id, uri: `file:///photos/${id}.jpg`, caption: null, kind: 'photo', durationSeconds: null })
@@ -117,6 +117,14 @@ describe('late load events', () => {
     expect(uriKey('ph://ABC-1/L0/001')).toBe('ph://ABC-1/L0/001')
     expect(uriKey('ph://ABC-1/L0/001')).not.toBe(uriKey('ph://XYZ-2/L0/001'))
     expect(uriKey('ph://ABC%2D1/L0/001?x=1')).toBe('ph://ABC-1/L0/001')
+  })
+
+  it('libraryStallMs: a library photo that has not appeared is given up just before its interval ends, at most 30 s, at least 1 s', () => {
+    expect(libraryStallMs(undefined)).toBe(LIBRARY_PHOTO_LOAD_TIMEOUT_MS)
+    expect(libraryStallMs(20_000)).toBe(19_750)
+    expect(libraryStallMs(60_000)).toBe(LIBRARY_PHOTO_LOAD_TIMEOUT_MS)
+    expect(libraryStallMs(500)).toBe(1000)
+    expect(libraryStallMs(Number.NaN)).toBe(LIBRARY_PHOTO_LOAD_TIMEOUT_MS)
   })
 
   it('uriKey takes the file name and drops the query', () => {

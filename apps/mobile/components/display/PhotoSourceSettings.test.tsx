@@ -5,10 +5,11 @@
  * (the screen's admin-checked change), and what Reduce Motion does, in words.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
 import { SCREENSAVER_DEFAULTS, type ScreensaverSettings } from '../../lib/screensaver/settings'
 import { byTestId, mount } from '../testing/mount'
-import type { LibraryAlbumRef } from '../../lib/photos-library/albums'
+import { SELECTED_PHOTOS_REF, type LibraryAlbumRef } from '../../lib/photos-library/albums'
+import { DENIED, LIMITED, UNDETERMINED, fakeLibrary, type FakeLibrary } from '../../lib/photos-library/testing/fake-port'
 
 const state = vi.hoisted(() => ({ reduceMotion: false }))
 
@@ -20,7 +21,7 @@ vi.mock('../../theme', () => ({
 vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => state.reduceMotion }))
 vi.mock('../../hooks/queries/usePhotosQuery', () => ({ useAlbumsQuery: () => ({ albums: [] }) }))
 
-const { PhotoSourceSettings, REDUCE_MOTION_HINT, REDUCE_MOTION_ON_NOTE, LIBRARY_HINT, IMPORTED_HINT } = await import('./PhotoSourceSettings')
+const { PhotoSourceSettings, REDUCE_MOTION_HINT, REDUCE_MOTION_ON_NOTE, LIBRARY_HINT, IMPORTED_HINT, LIMITED_ACCESS_HINT, NO_ACCESS_HINT } = await import('./PhotoSourceSettings')
 const { Platform } = await import('react-native')
 
 beforeEach(() => {
@@ -111,12 +112,52 @@ describe('PhotoSourceSettings: motion, transition and video sound', () => {
 
 describe('PhotoSourceSettings: albums from Photos (docs/specs/photos-library-albums.md)', () => {
   const ref = (id: string, title: string, type: LibraryAlbumRef['type'] = 'album'): LibraryAlbumRef => ({ kind: 'library', id, title, type })
-  const withAdd = (patch: Partial<ScreensaverSettings> = {}, disabled = false) => {
+  const withAdd = (patch: Partial<ScreensaverSettings> = {}, disabled = false, lib: FakeLibrary = fakeLibrary()) => {
     const change = vi.fn()
     const onAddAlbums = vi.fn()
-    const m = mount(createElement(PhotoSourceSettings, { settings: { ...SCREENSAVER_DEFAULTS, ...patch }, change, disabled, onAddAlbums }))
-    return { m, change, onAddAlbums }
+    const m = mount(createElement(PhotoSourceSettings, { settings: { ...SCREENSAVER_DEFAULTS, ...patch }, change, disabled, onAddAlbums, port: lib.port }))
+    return { m, change, onAddAlbums, lib }
   }
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await act(async () => {})
+  }
+
+  it('with no library albums chosen, the Photos access state is not even read', async () => {
+    const { m, lib } = withAdd()
+    await settle()
+    expect(lib.calls).toEqual([])
+    m.unmount()
+  })
+
+  it('full access: no access note', async () => {
+    const { m, lib } = withAdd({ libraryAlbums: [ref('a', 'Summer')] })
+    await settle()
+    expect(lib.count('getPermissions')).toBe(1)
+    expect(lib.count('requestPermissions')).toBe(0)
+    expect(byTestId(m.host, 'library-access-hint')).toBeNull()
+    m.unmount()
+  })
+
+  it('Selected Photos access: says the chosen albums are skipped, except when only Selected photos is chosen', async () => {
+    const limited = withAdd({ libraryAlbums: [ref('a', 'Summer'), SELECTED_PHOTOS_REF] }, false, fakeLibrary({ permission: LIMITED }))
+    await settle()
+    expect(byTestId(limited.m.host, 'library-access-hint')?.textContent).toBe(LIMITED_ACCESS_HINT)
+    limited.m.unmount()
+    const onlySelected = withAdd({ libraryAlbums: [SELECTED_PHOTOS_REF] }, false, fakeLibrary({ permission: LIMITED }))
+    await settle()
+    expect(byTestId(onlySelected.m.host, 'library-access-hint')).toBeNull()
+    onlySelected.m.unmount()
+  })
+
+  it('no access: says the albums are skipped and where to turn it on, never asking', async () => {
+    for (const permission of [DENIED, UNDETERMINED]) {
+      const { m, lib } = withAdd({ libraryAlbums: [ref('a', 'Summer')] }, false, fakeLibrary({ permission }))
+      await settle()
+      expect(byTestId(m.host, 'library-access-hint')?.textContent).toBe(NO_ACCESS_HINT)
+      expect(lib.count('requestPermissions')).toBe(0)
+      m.unmount()
+    }
+  })
 
   it('comes first, says it reads in place on this device, and keeps the imported albums below as the second source', () => {
     const { m } = withAdd()

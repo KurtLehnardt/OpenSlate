@@ -466,6 +466,7 @@ function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, m
         // No motion until Reduce Motion has been read: it may be on, and a photo must not start moving and then freeze.
         motion={motionReady ? effectivePhotoMotion(settings.photoMotion, reduceMotion) : 'none'}
         motionMs={motionDurationMs(intervalMs, fadeMs)}
+        intervalMs={intervalMs}
         onFailed={reportFailed}
         muted={muted}
         playVideos={!reduceMotion}

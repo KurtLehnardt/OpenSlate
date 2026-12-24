@@ -50,11 +50,24 @@ export const backOf = (front: SlotIndex): SlotIndex => (front === 0 ? 1 : 0)
 export const isLibraryUri = (uri: string): boolean => uri.startsWith('ph://')
 
 /**
- * How long a Photos library photo that is on turn may take to appear (an iCloud
+ * The longest a Photos library photo that is on turn may take to appear (an iCloud
  * download that stalls): after this the slideshow skips it, so it never waits on one.
  * The download starts earlier, while the photo before it shows (the hidden next layer).
  */
 export const LIBRARY_PHOTO_LOAD_TIMEOUT_MS = 30_000
+
+/** Reported this long before the interval ends, so the photo is marked failed before the slideshow moves on by itself. */
+const STALL_MARGIN_MS = 250
+
+/**
+ * When a library photo on turn that has not appeared is reported failed:
+ * LIBRARY_PHOTO_LOAD_TIMEOUT_MS, or just before the interval ends when that is sooner
+ * (so a photo that never loads is marked failed, not tried again every pass). At least 1 s.
+ */
+export function libraryStallMs(intervalMs: number | undefined): number {
+  const interval = typeof intervalMs === 'number' && Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs - STALL_MARGIN_MS : Infinity
+  return Math.max(1000, Math.min(LIBRARY_PHOTO_LOAD_TIMEOUT_MS, interval))
+}
 
 /**
  * A key for a photo uri that survives how the platform reports it back:

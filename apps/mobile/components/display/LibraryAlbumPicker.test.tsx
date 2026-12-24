@@ -10,7 +10,7 @@ import { act, createElement } from 'react'
 import { byTestId, mount } from '../testing/mount'
 import { images, resetImages } from '../testing/expo-image-mock'
 import { DENIED, FULL, LIMITED, UNDETERMINED, fakeLibrary, photo, video, type FakeLibrary } from '../../lib/photos-library/testing/fake-port'
-import { SELECTED_PHOTOS_REF, type LibraryAlbumRef } from '../../lib/photos-library/albums'
+import { MAX_LIBRARY_ALBUMS, SELECTED_PHOTOS_REF, type LibraryAlbumRef } from '../../lib/photos-library/albums'
 
 const rn = vi.hoisted(() => ({
   openSettings: vi.fn(async () => {}),
@@ -35,7 +35,7 @@ vi.mock('expo-image', async () => await import('../testing/expo-image-mock'))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: ({ name }: { name: string }) => createElement('i', { 'data-icon': name }) }))
 vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }) }))
 
-const { LibraryAlbumPicker, DEVICE_ONLY_NOTE } = await import('./LibraryAlbumPicker')
+const { LibraryAlbumPicker, DEVICE_ONLY_NOTE, ALBUM_LIMIT_NOTE } = await import('./LibraryAlbumPicker')
 
 const ref = (id: string, title: string, type: LibraryAlbumRef['type'] = 'album'): LibraryAlbumRef => ({ kind: 'library', id, title, type })
 
@@ -138,14 +138,40 @@ describe('LibraryAlbumPicker: full access', () => {
     m.unmount()
   })
 
-  it('albums already chosen start ticked (also one chosen elsewhere, found by title and type); unticking removes it', async () => {
-    const chosen = [ref('a-kids', 'Kids'), ref('other-device', 'Summer')]
+  it('albums already chosen start ticked (found by id); unticking removes it', async () => {
+    const chosen = [ref('a-kids', 'Kids'), ref('a-summer', 'Summer')]
     const { m, onSave } = await render(library(), chosen)
     expect(row(m.host, 'a-kids')!.getAttribute('aria-checked')).toBe('true')
     expect(row(m.host, 'a-summer')!.getAttribute('aria-checked')).toBe('true')
     m.act(() => row(m.host, 'a-kids')!.click())
     await act(async () => byTestId(m.host, 'library-save')!.click())
     expect(onSave).toHaveBeenCalledWith([ref('a-summer', 'Summer')])
+    m.unmount()
+  })
+
+  it('a chosen album whose id is gone is not replaced by another album with its name', async () => {
+    const gone = ref('deleted-id', 'Summer')
+    const { m, onSave } = await render(library(), [gone])
+    expect(row(m.host, 'a-summer')!.getAttribute('aria-checked')).toBe('false')
+    await act(async () => byTestId(m.host, 'library-save')!.click())
+    expect(onSave).toHaveBeenCalledWith([gone])
+    m.unmount()
+  })
+
+  it(`at most ${MAX_LIBRARY_ALBUMS} albums: a tick past that is refused, with a note`, async () => {
+    const elsewhere = Array.from({ length: MAX_LIBRARY_ALBUMS - 1 }, (_, i) => ref(`gone-${i}`, `Gone ${i}`))
+    const { m, onSave } = await render(library(), elsewhere)
+    expect(byTestId(m.host, 'library-album-limit')).toBeNull()
+    m.act(() => row(m.host, 'a-summer')!.click())
+    expect(text(m.host)).toContain(ALBUM_LIMIT_NOTE)
+    m.act(() => row(m.host, 'a-kids')!.click())
+    expect(row(m.host, 'a-kids')!.getAttribute('aria-checked')).toBe('false')
+    // Unticking makes room again.
+    m.act(() => row(m.host, 'a-summer')!.click())
+    m.act(() => row(m.host, 'a-kids')!.click())
+    expect(row(m.host, 'a-kids')!.getAttribute('aria-checked')).toBe('true')
+    await act(async () => byTestId(m.host, 'library-save')!.click())
+    expect(onSave.mock.calls[0][0]).toHaveLength(MAX_LIBRARY_ALBUMS)
     m.unmount()
   })
 

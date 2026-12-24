@@ -75,6 +75,11 @@ export interface LibraryPort {
    * on a timer instead, which costs less on a large library).
    */
   watch(listener: () => void): { remove: () => void }
+  /**
+   * Delete a copy that expo-media-library exported into the app's cache (getLocalUri of a video PhotoKit
+   * returns as a composition). The screensaver plays only the library's own files and keeps no copies.
+   */
+  discardCopy(uri: string): void
 }
 
 export interface AlbumPeek {
@@ -115,5 +120,14 @@ export const libraryPort: LibraryPort = {
   watch(listener) {
     const sub = ml().addListener(() => listener())
     return { remove: () => sub.remove() }
+  },
+  discardCopy(uri) {
+    try {
+      const { File } = require('expo-file-system') as typeof import('expo-file-system')
+      const file = new File(uri.startsWith('file:') ? uri : `file://${uri}`)
+      if (file.exists) file.delete()
+    } catch {
+      // Best effort: the system clears the caches folder when it needs the space.
+    }
   },
 }

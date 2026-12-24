@@ -6,8 +6,9 @@
  * A chosen album is an album REFERENCE, never a copy: `{ kind, id, title, type }`.
  * The id is PhotoKit's identifier on this device. The title and type are kept so
  * that the same album can be found on another device, where the ids differ (a
- * later household album, set by an admin and synced, names its albums this way).
- * In this version every device chooses from its own library and nothing is synced.
+ * later household album, set by an admin and synced, names its albums this way:
+ * matchAlbum with `byTitle`). In this version every device chooses from its own
+ * library, matching is by id only, and nothing is synced.
  */
 
 /**
@@ -119,15 +120,29 @@ export function pickerAlbums(albums: readonly NativeAlbumLike[]): LibraryAlbum[]
   })
 }
 
+export interface MatchOptions {
+  /**
+   * Also find an album by title and type when no album has the reference's id. Only for references
+   * made on ANOTHER device, where the ids differ (the household album of issue #344). Off by default:
+   * on the device that chose an album, a missing id means the album is gone, and another album that
+   * happens to share its name (in another folder, say) must not start playing in its place.
+   */
+  byTitle?: boolean
+}
+
 /**
- * The album a reference names among this device's albums: the one with its id;
- * failing that, the only one with the same title and type (the reference was made
- * on another device, whose ids differ). Null when there is none, or when several
- * share that title and type (picking one would be a guess).
+ * The album a reference names among this device's albums: the one with its id.
+ * With `byTitle` (references from another device only), failing that, the only one
+ * with the same title and type. Null when there is none, or when several share
+ * that title and type (picking one would be a guess).
  */
-export function matchAlbum<A extends { id: string; title: string; type: LibraryAlbumType }>(ref: LibraryAlbumRef, albums: readonly A[]): A | null {
+export function matchAlbum<A extends { id: string; title: string; type: LibraryAlbumType }>(
+  ref: LibraryAlbumRef,
+  albums: readonly A[],
+  options: MatchOptions = {}
+): A | null {
   const byId = albums.find((a) => a.id === ref.id)
-  if (byId) return byId
+  if (byId || !options.byTitle) return byId ?? null
   const title = ref.title.trim()
   if (title === '') return null
   const same = albums.filter((a) => a.type === ref.type && a.title.trim() === title)
@@ -139,6 +154,43 @@ export function refOf(album: Pick<LibraryAlbum, 'id' | 'title' | 'type'>): Libra
   return { kind: 'library', id: album.id, title: album.title, type: album.type }
 }
 
+/** How many albums the list saved from the picker would hold: the ticked ones, plus the chosen ones the picker does not show (they stay). */
+export function pickerSelectionSize(
+  chosen: readonly LibraryAlbumRef[],
+  shown: readonly Pick<LibraryAlbum, 'id' | 'title' | 'type'>[],
+  ticked: ReadonlySet<string>
+): number {
+  return chosen.filter((r) => !matchAlbum(r, shown)).length + shown.filter((a) => ticked.has(a.id)).length
+}
+
+/**
+ * The albums of `refs` that were renamed in Photos since they were chosen: their id mapped to the
+ * current title (found by id only). Empty when nothing changed. The stored titles are refreshed from
+ * this, so the settings show the current name and a later match by title (#344) uses it.
+ */
+export function renamedTitles(refs: readonly LibraryAlbumRef[], albums: readonly NativeAlbumLike[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const r of refs) {
+    const a = albums.find((x) => x && x.id === r.id)
+    if (!a || typeof a.title !== 'string') continue
+    const title = a.title.trim().slice(0, MAX_TITLE_CHARS)
+    if (title !== r.title) out[r.id] = title
+  }
+  return out
+}
+
+/** `list` with the titles in `titles` (by id). The same array when nothing changes. */
+export function withTitles(list: readonly LibraryAlbumRef[], titles: Readonly<Record<string, string>>): readonly LibraryAlbumRef[] {
+  let changed = false
+  const next = list.map((r) => {
+    const t = Object.prototype.hasOwnProperty.call(titles, r.id) ? titles[r.id] : undefined
+    if (t === undefined || t === r.title) return r
+    changed = true
+    return { ...r, title: t }
+  })
+  return changed ? next : list
+}
+
 /** `list` without the album `id`. */
 export function withoutAlbum(list: readonly LibraryAlbumRef[], id: string): LibraryAlbumRef[] {
   return list.filter((r) => r.id !== id)
@@ -146,8 +198,8 @@ export function withoutAlbum(list: readonly LibraryAlbumRef[], id: string): Libr
 
 /**
  * The list to save after the picker: the chosen albums that the picker could not
- * show (not found on this device, or the Selected photos album while it was not
- * offered) stay; every album the picker showed is in it exactly when it is ticked.
+ * show (not found on this device by id, or the Selected photos album while it was
+ * not offered) stay; every album the picker showed is in it exactly when it is ticked.
  * Albums already chosen keep their place; new ones are added at the end, in the
  * picker's order. At most MAX_LIBRARY_ALBUMS.
  */
