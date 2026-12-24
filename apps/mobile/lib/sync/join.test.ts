@@ -130,21 +130,23 @@ describe('join', () => {
     expect(await rows(phone)).toEqual(before)
   })
 
-  it('re-joining the same household keeps albums and media (phases 1 to 4), the PIN and current_member_id', async () => {
+  it('re-joining the same household takes albums and media from iCloud like every synced table (phase 5), and keeps the PIN and current_member_id', async () => {
     const ck = new FakeCloudKit()
     keychain.set('openslate.parental_pin_hash', 'pin')
     const { phone, zone } = await makePair(ck)
     await phone.insert('albums', { id: 'a1', household_id: 'h1', title: 'Summer' })
     await phone.insert('media', { id: 'x1', household_id: 'h1', album_id: 'a1', file_name: 'x1.jpg' })
-    await phone.db.run(`INSERT INTO kv (key, value) VALUES ('current_member_id', 'm2')`)
+    expect((await phone.sync()).kind).toBe('ok')
+    // An album added while sync is off never reached iCloud: the join replaces it (Turn on warned about it, 11.2).
     await turnOffSync(phone.db)
+    await phone.insert('albums', { id: 'a2', household_id: 'h1', title: 'Not sent' })
+    await phone.db.run(`INSERT INTO kv (key, value) VALUES ('current_member_id', 'm2')`)
     expect(await phone.engine.join(zone)).toMatchObject({ kind: 'joined' })
     expect((await phone.all('albums')).map((r) => r.id)).toEqual(['a1'])
     expect((await phone.all('media')).map((r) => r.id)).toEqual(['x1'])
     expect(await phone.kv('current_member_id')).toBe('m2')
     expect(keychain.get('openslate.parental_pin_hash')).toBe('pin')
-    // Their log entries wait for phase 5.
-    expect((await phone.changeLog()).map((e) => e.table_name).sort()).toEqual(['albums', 'media'])
+    expect(await phone.changeLog()).toEqual([])
   })
 
   it('a zone with a second households record: only the one Meta names is applied, the other is quarantined and reported', async () => {

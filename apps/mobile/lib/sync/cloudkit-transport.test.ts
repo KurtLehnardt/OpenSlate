@@ -813,3 +813,68 @@ describe('the sync engine over the CloudKit transport', () => {
     expect(await phone.all('lists')).toEqual(lists)
   })
 })
+
+describe('File records (phase 5, section 9)', () => {
+  const FILE = { kind: 'photo' as const, name: 'x1.jpg', bytes: 1234, stamp: '2026-12-23T10:00:00.000Z|dev-a' }
+
+  it('saveFile sends one File record with its plain fields and the asset path, and answers saved, a conflict, or a refusal of that file', async () => {
+    const saves: unknown[] = []
+    let answer: NativeResult<unknown> = ok({ ok: true, changeTag: 't1', systemFields: 'sf1' })
+    const { native } = nativeModule({
+      saveFile: async (scope: NativeScope, zone: NativeZone, save: NativeSave, path: string | null) => {
+        saves.push({ scope, zone, save, path })
+        return answer as never
+      },
+    } as Partial<HouseholdSyncModule>)
+    const t = new CloudKitTransport(native, 'shared')
+    expect(await t.saveFile(ZONE, FILE, null, '/docs/photos/x1.jpg')).toEqual({ ok: true, changeTag: 't1', systemFields: 'sf1' })
+    expect(saves).toEqual([
+      {
+        scope: 'shared',
+        zone: ZONE,
+        save: { name: 'file:photo:x1.jpg', type: 'File', fields: { kind: 'photo', name: 'x1.jpg', bytes: 1234, stamp: FILE.stamp }, systemFields: null },
+        path: '/docs/photos/x1.jpg',
+      },
+    ])
+    answer = ok({ ok: false, server: rec('file:photo:x1.jpg', { kind: 'photo', name: 'x1.jpg', bytes: 1234 }, 'File') })
+    expect(await t.saveFile(ZONE, FILE, 'sf0', null)).toMatchObject({ ok: false, server: { name: 'file:photo:x1.jpg', type: 'File' } })
+    for (const code of ['assetFileNotFound', 'unknownItem', 'invalidArguments', 'limitExceeded']) {
+      answer = err(code)
+      expect(await t.saveFile(ZONE, FILE, null, '/docs/photos/x1.jpg'), code).toEqual({ ok: false, code })
+    }
+    // A whole-call failure throws with the engine's code: iCloud storage full pauses pushes.
+    answer = err('quotaExceeded')
+    expect((await thrown(t.saveFile(ZONE, FILE, null, '/docs/photos/x1.jpg'))).code).toBe('quotaExceeded')
+    answer = err('networkFailure')
+    expect((await thrown(t.saveFile(ZONE, FILE, null, '/docs/photos/x1.jpg'))).code).toBe('responseLost')
+  })
+
+  it('downloadFile asks for one asset and its destination; a record gone or without an asset is that file\'s answer', async () => {
+    const calls: unknown[] = []
+    let answer: NativeResult<unknown> = ok({ bytes: 1234 })
+    const { native } = nativeModule({
+      downloadFile: async (scope: NativeScope, zone: NativeZone, name: string, dest: string) => {
+        calls.push([scope, zone, name, dest])
+        return answer as never
+      },
+    } as Partial<HouseholdSyncModule>)
+    const t = new CloudKitTransport(native, 'private')
+    expect(await t.downloadFile(ZONE, 'file:photo:x1.jpg', '/docs/photos/x1.jpg')).toEqual({ ok: true })
+    expect(calls).toEqual([['private', ZONE, 'file:photo:x1.jpg', '/docs/photos/x1.jpg']])
+    for (const code of ['unknownItem', 'assetNotAvailable', 'invalidArguments']) {
+      answer = err(code)
+      expect(await t.downloadFile(ZONE, 'file:photo:x1.jpg', '/docs/photos/x1.jpg'), code).toEqual({ ok: false, code })
+    }
+    answer = err('networkUnavailable')
+    expect((await thrown(t.downloadFile(ZONE, 'file:photo:x1.jpg', '/docs/photos/x1.jpg'))).code).toBe('networkUnavailable')
+    answer = ok({ nothing: true })
+    expect((await thrown(t.downloadFile(ZONE, 'file:photo:x1.jpg', '/docs/photos/x1.jpg'))).code).toBe('internalError')
+  })
+
+  it('a module without the file calls (an older native build) fails the call as internalError, never silently', async () => {
+    const { native } = nativeModule()
+    const t = new CloudKitTransport(native, 'private')
+    expect((await thrown(t.saveFile(ZONE, FILE, null, null))).code).toBe('internalError')
+    expect((await thrown(t.downloadFile(ZONE, 'file:photo:x1.jpg', '/d/photos/x1.jpg'))).code).toBe('internalError')
+  })
+})

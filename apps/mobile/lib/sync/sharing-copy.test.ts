@@ -79,7 +79,14 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
   it('asks before Use the household in iCloud, with the changes that will be lost (11.2)', () => {
     const same = { pending: 0, sameHousehold: true, albums: 2, photos: 40 }
     expect(joinQuestion(same).message).not.toMatch(/will be lost/)
-    expect(joinQuestion(same).message).toContain('It is the same household, so the photo albums and photos on this device stay.')
+    // Phase 5: albums and photos are in the household, so they come back from iCloud.
+    expect(joinQuestion(same).message).toContain('It is the same household, so its albums and photos in iCloud come back with it.')
+    // Albums and photos not in iCloud yet are removed by the join, even of the same household (#345 M3).
+    const unsent = joinQuestion({ ...same, unsentAlbums: 1, unsentPhotos: 3 })
+    expect(unsent.message).toContain("this device's 1 photo album and 3 photos and videos that are not in iCloud yet are removed.")
+    expect(unsent.message).toContain('back up first with Include photos turned on')
+    expect(unsent.backUp).toBe('Back up first, with photos')
+    expect(joinQuestion({ ...same, unsentPhotos: 1 }).message).toContain("this device's 1 photo or video that is not in iCloud yet is removed.")
     expect(joinQuestion({ ...same, pending: 1 }).message).toContain('1 change on this device has not reached iCloud and will be lost. Back up first to keep a copy.')
     expect(joinQuestion({ ...same, pending: 5 }).message).toContain('The PIN stays.')
   })
@@ -93,7 +100,8 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(q.message).toContain('3 changes on this device have not reached iCloud and will be lost.')
     expect(q.backUp).toBe('Back up first, with photos')
     const none = joinQuestion({ pending: 0, sameHousehold: false, albums: 0, photos: 0 })
-    expect(none.message).not.toMatch(/photo/)
+    // Only what the household in iCloud holds names photos: nothing about this device's own.
+    expect(none.message).not.toMatch(/with its|0 photo|Include photos/)
     expect(none.backUp).toBe('Back up first')
     expect(joinQuestion({ pending: 0, sameHousehold: false, albums: 1, photos: 1 }).message).toContain('1 photo album and 1 photo or video')
   })
@@ -160,7 +168,7 @@ describe('review follow-ups (#331, #338)', async () => {
     expect(albumsOnly).toContain('with its 1 photo album.')
     expect(albumsOnly).not.toMatch(/\b0 photo/)
     const invited = copy.invitationQuestion(inv, { pending: 0, sameHousehold: false, albums: 0, photos: 1, hasHousehold: true }).message
-    expect(invited).toContain("This device's own household goes, with its 1 photo or video (photos are not shared yet).")
+    expect(invited).toContain("This device's own household goes, with its 1 photo or video.")
     expect(invited).not.toMatch(/\b0 photo/)
   })
 

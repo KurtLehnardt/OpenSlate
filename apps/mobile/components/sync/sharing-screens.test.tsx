@@ -21,6 +21,13 @@ const state = vi.hoisted(() => ({
   pushed: [] as string[],
   runtime: null as unknown,
   admin: [] as string[],
+  /** Include photos and videos on this device (phase 5), and the file counts the screen shows. */
+  includeFiles: true,
+  includeWrites: [] as boolean[],
+  /** Backup & Restore's route params, and its Include photos setting (#345 round 2). */
+  params: {} as Record<string, string>,
+  backupPhotos: false,
+  files: { uploading: 0, downloading: 0, tooLarge: 0 },
 }))
 
 vi.mock('react-native', async () => {
@@ -50,6 +57,7 @@ vi.mock('expo-router', async () => {
   const { useEffect } = await import('react')
   return {
     useRouter: () => ({ push: (r: string) => state.pushed.push(r), replace: () => {}, back: () => {}, canGoBack: () => false }),
+    useLocalSearchParams: () => state.params,
     useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
   }
 })
@@ -77,7 +85,11 @@ vi.mock('../backup/restoreFlow', () => ({
 vi.mock('../../lib/backup/archive', () => ({ estimatePhotoBackup: async () => ({ bytes: 0, count: 0 }), formatBytes: () => '0 B' }))
 const deleteInviteQrCodes = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }), deleteInviteQrCodes }))
-vi.mock('../../lib/backup/include-photos', () => ({ INCLUDE_PHOTOS_HINT: 'hint', getIncludePhotos: async () => false, setIncludePhotos: async () => undefined }))
+vi.mock('../../lib/backup/include-photos', () => ({
+  INCLUDE_PHOTOS_HINT: 'hint',
+  getIncludePhotos: async () => state.backupPhotos,
+  setIncludePhotos: async (_d: unknown, on: boolean) => void (state.backupPhotos = on),
+}))
 vi.mock('../grocery/krogerRuntime', () => ({ resetKrogerClient: () => {}, sendGuard: { acknowledge: () => {} } }))
 vi.mock('../../hooks/useAdminGate', () => ({ usePinSet: () => true, useAdminGate: () => ({ allowed: true, pinSet: true }) }))
 vi.mock('../../lib/pin-guard', () => ({
@@ -92,6 +104,12 @@ vi.mock('./syncRuntime', async () => ({
   SharingError: (await import('../../lib/sync/types')).SharingError,
   startHouseholdSync: async () => state.runtime,
   householdSyncRuntime: () => state.runtime,
+  getIncludePhotosAndVideos: async () => state.includeFiles,
+  setIncludePhotosAndVideos: async (on: boolean) => {
+    state.includeWrites.push(on)
+    state.includeFiles = on
+  },
+  sharedFileCounts: async () => state.files,
 }))
 const eraseFlow = vi.hoisted(() => vi.fn(async () => null as unknown))
 vi.mock('../../lib/backup/flows', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/backup/flows')>()), eraseFlow }))
@@ -204,6 +222,8 @@ beforeEach(() => {
   state.answers = []
   state.pushed = []
   state.admin = []
+  state.params = {}
+  state.backupPhotos = false
   state.runtime = null
 })
 afterEach(() => {
@@ -261,7 +281,7 @@ describe('Settings, Household sharing', () => {
     expect(rt.calls).toEqual(['turnOn', 'preview:h1'])
     expect(state.alerts[0].title).toBe('Use the household in iCloud?')
     expect(state.alerts[0].message).toContain('3 changes on this device have not reached iCloud and will be lost')
-    expect(state.alerts[0].message).toContain('the photo albums and photos on this device stay')
+    expect(state.alerts[0].message).toContain('its albums and photos in iCloud come back with it')
     expect(state.alerts[0].buttons.map((b) => b.text)).toEqual(['Cancel', 'Back up first', 'Use the household in iCloud'])
 
     state.answers = ['Use the household in iCloud']
@@ -290,8 +310,21 @@ describe('Settings, Household sharing', () => {
     expect(state.alerts[0].title).toBe('Use a different household?')
     expect(state.alerts[0].message).toContain("This device's own household is removed, with its 2 photo albums and 41 photos and videos.")
     expect(state.alerts[0].buttons.map((b) => b.text)).toEqual(['Cancel', 'Back up first, with photos', 'Use the household in iCloud'])
-    expect(state.pushed).toEqual(['/settings/data'])
+    // Backup & Restore opens with Include photos turned on (#345 round 2).
+    expect(state.pushed).toEqual(['/settings/data?includePhotos=1'])
     m.unmount()
+  })
+
+  it('Backup & Restore opened with includePhotos=1 turns Include photos on; opened plainly it keeps the setting', async () => {
+    const plain = mount(createElement(DataSettingsScreen))
+    await settle()
+    expect(state.backupPhotos).toBe(false)
+    plain.unmount()
+    state.params = { includePhotos: '1' }
+    const preset = mount(createElement(DataSettingsScreen))
+    await settle()
+    expect(state.backupPhotos).toBe(true)
+    preset.unmount()
   })
 
   it('a household_mismatch pause: Use the household in iCloud is always another household', async () => {
@@ -652,6 +685,55 @@ describe('Settings, Household sharing, review follow-ups (#331)', () => {
     expect(state.alerts.at(-1)?.message).toContain('The household is no longer in iCloud')
     expect(state.alerts.at(-1)?.message).not.toContain('went on with its upload')
     expect(buttons(m.host)).toEqual(['Turn on', 'Join a household'])
+    m.unmount()
+  })
+})
+
+describe('Settings, Household sharing: photos and videos (phase 5, #281)', () => {
+  const ON = {
+    ...OFF_VIEW,
+    enabled: true,
+    pending: 0,
+    zone: { scope: 'shared', zoneName: 'household', ownerName: '_owner' },
+    status: { ...OFF_VIEW.status, lastSuccessAt: '2026-12-22T10:00:00.000Z' },
+  }
+  const toggle = (host: HTMLElement) => host.querySelector<HTMLElement>(`[role="switch"][aria-label="${copy.INCLUDE_FILES_LABEL}"]`)
+
+  beforeEach(() => {
+    state.includeFiles = true
+    state.includeWrites = []
+    state.files = { uploading: 0, downloading: 0, tooLarge: 0 }
+  })
+
+  it('with sharing on: Include photos and videos, on by default, with the iCloud storage note; turning it off keeps this device\'s files here', async () => {
+    const rt = fakeRuntime()
+    rt.setView(ON)
+    state.runtime = rt
+    state.files = { uploading: 2, downloading: 3, tooLarge: 1 }
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(text(m.host)).toContain('Photos and videos')
+    expect(text(m.host)).toContain(copy.INCLUDE_FILES_NOTE)
+    expect(copy.INCLUDE_FILES_NOTE).toContain("count against that iCloud storage")
+    expect(toggle(m.host)?.getAttribute('aria-checked')).toBe('true')
+    expect(text(m.host)).toContain('2 files on this device are waiting to be shared.')
+    expect(text(m.host)).toContain('3 files are not on this device yet.')
+    expect(text(m.host)).toContain('1 file is too large to share (over 100 MB): it stays on the device that has it.')
+    await act(async () => toggle(m.host)!.click())
+    await settle()
+    expect(state.includeWrites).toEqual([false])
+    expect(toggle(m.host)?.getAttribute('aria-checked')).toBe('false')
+    expect(text(m.host)).toContain('2 files on this device are not shared (Include photos and videos is off).')
+    m.unmount()
+  })
+
+  it('with sharing off there is no photo setting', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(toggle(m.host)).toBeNull()
+    expect(text(m.host)).not.toContain(copy.INCLUDE_FILES_NOTE)
     m.unmount()
   })
 })

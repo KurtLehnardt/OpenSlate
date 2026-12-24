@@ -268,7 +268,8 @@ describe('the join sheet', () => {
     expect(labels(m.host)).toEqual(['Join', 'Back up first, with photos', 'Cancel'])
 
     await press(m.host, 'Back up first, with photos')
-    expect(state.pushed).toEqual(['/settings/data'])
+    // Backup & Restore opens with Include photos turned on (#345 round 2).
+    expect(state.pushed).toEqual(['/settings/data?includePhotos=1'])
     expect(householdJoin.get()).toMatchObject({ open: false, invitation: INVITATION })
     expect(rt.calls).toEqual([])
 

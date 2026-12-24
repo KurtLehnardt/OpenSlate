@@ -32,7 +32,7 @@ vi.mock('react-native-get-random-values', () => ({}))
 // This file is about the v10 build, backups included: the steps, the schema
 // version and the synced tables are cut back to v10, so the backup code reads
 // and writes the v10 tables (v11 added meal_series; migrations-v11.test.ts and
-// backup-v11.test.ts cover it).
+// backup-v11.test.ts cover it; v12 added sync_files, migrations-v12.test.ts).
 vi.mock('./migrations', async (importOriginal) => {
   const real = await importOriginal<typeof import('./migrations')>()
   return {
@@ -40,6 +40,7 @@ vi.mock('./migrations', async (importOriginal) => {
     MIGRATIONS: real.MIGRATIONS.filter((m) => m.v <= 10),
     SCHEMA_VERSION: 10,
     SYNCED_TABLES: real.SYNCED_TABLES.filter((t) => t !== 'meal_series'),
+    SYNC_DEVICE_TABLES: real.SYNC_DEVICE_TABLES.filter((t) => t !== 'sync_files'),
   }
 })
 const secure = new Map<string, string>()

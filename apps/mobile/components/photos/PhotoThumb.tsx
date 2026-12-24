@@ -4,7 +4,9 @@ import { Image } from 'expo-image'
 import { Ionicons } from '@expo/vector-icons'
 import { mediaFileUri } from '../../lib/media-files'
 import { PHOTO_MISSING_LABEL } from '../../lib/photo-albums'
+import { FILE_STATE_LABELS } from '../../lib/picture-elsewhere'
 import { formatDuration, spokenDuration } from '../../lib/video'
+import { useSharedFile } from '../../hooks/useSharedFile'
 import { useAppTheme } from '../../theme'
 
 interface PhotoThumbProps {
@@ -32,7 +34,10 @@ interface PhotoThumbProps {
 /**
  * One photo from <documents>/photos, resolved at render time. A file that is
  * missing (a row restored from a backup made on another device) or that fails
- * to load shows a quiet placeholder, never an error.
+ * to load shows a quiet placeholder, never an error. While household sharing is
+ * on, a photo whose file is not here yet shows a labelled placeholder instead
+ * ("Downloading", "Not shared yet" or "Too large to share", household sync
+ * section 9) and turns into the photo once its file has downloaded.
  *
  * expo-image, not React Native's Image, because it caches in memory and
  * recycles views in long lists. Every photo is decoded at the
@@ -47,9 +52,36 @@ interface PhotoThumbProps {
 function PhotoThumbComponent({ fileName, size, style, fit = 'cover', thumbnail = false, label, video = false, durationSeconds = null }: PhotoThumbProps) {
   const { colors } = useAppTheme()
   const [failed, setFailed] = useState(false)
-  const uri = useMemo(() => mediaFileUri(fileName), [fileName])
+  const [here, setHere] = useState(true)
+  const shared = useSharedFile('photo', fileName, here)
+  // Resolved again when the shared files change: a file that was downloading may be here now.
+  const uri = useMemo(() => mediaFileUri(fileName), [fileName, shared.version])
+  if ((uri !== null) !== here) setHere(uri !== null)
   const box: StyleProp<ViewStyle> = [size ? { width: size, height: size } : styles.fill, style]
 
+  if (!uri && shared.state) {
+    const text = FILE_STATE_LABELS[shared.state]
+    const small = !!size && size < 80
+    return (
+      <View
+        style={[box, styles.placeholder, { backgroundColor: colors.surfaceSecondary }]}
+        accessible
+        accessibilityLabel={`${video ? 'Video' : 'Photo'}: ${text}`}
+        accessibilityRole="image"
+      >
+        <Ionicons
+          name={shared.state === 'downloading' ? 'cloud-download-outline' : shared.state === 'too_large' ? 'alert-circle-outline' : 'cloud-offline-outline'}
+          size={small ? 20 : 28}
+          color={colors.textSecondary}
+        />
+        {small ? null : (
+          <Text style={[styles.stateText, { color: colors.textSecondary }]} numberOfLines={2}>
+            {text}
+          </Text>
+        )}
+      </View>
+    )
+  }
   if (!uri || failed) {
     return (
       <View
@@ -102,6 +134,7 @@ export const PhotoThumb = React.memo(PhotoThumbComponent)
 const styles = StyleSheet.create({
   fill: { width: '100%', height: '100%' },
   placeholder: { alignItems: 'center', justifyContent: 'center' },
+  stateText: { fontSize: 12, textAlign: 'center', marginTop: 4, paddingHorizontal: 4 },
   badge: { position: 'absolute', right: 4, bottom: 4, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 },
   badgeText: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
 })

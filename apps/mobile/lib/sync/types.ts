@@ -38,6 +38,44 @@ export interface RowFields {
   data: string
 }
 
+/** The kinds of file a synced row names (section 9): a photo or video, a reward picture, a recipe picture. */
+export type FileKind = 'photo' | 'reward' | 'recipe'
+
+/**
+ * The plain fields of a `File` record `file:<kind>:<name>` (4.1). The asset is sent
+ * from the local file and downloaded with a request of its own (section 9); a record
+ * for a file over MAX_SYNC_FILE_BYTES carries none, and its `bytes` tell the other
+ * devices why ("Too large to share").
+ */
+export interface FileFields {
+  kind: FileKind
+  /** The file name the rows hold (media.file_name, or a picture's `file:<name>`). */
+  name: string
+  /** The file's size in bytes. */
+  bytes: number
+  /** '<ISO-8601 UTC ms>|<device_id>' of the device that saved it. */
+  stamp: string
+}
+
+/**
+ * The answer for one File record saved (ifServerRecordUnchanged): saved; the record
+ * exists already (another device saved the same file, with the server's record); or a
+ * refusal of this one file with CloudKit's code (assetFileNotFound, unknownItem,
+ * invalidArguments, limitExceeded, ...). A whole-call failure (no network, iCloud
+ * storage full, the zone gone) throws SyncTransportError instead.
+ */
+export type SaveFileResult =
+  | { ok: true; changeTag: string; systemFields: string }
+  | { ok: false; server: RemoteRecord; code?: undefined }
+  | { ok: false; code: string; server?: undefined }
+
+/**
+ * The answer for one asset downloaded: written to the destination, or not with
+ * CloudKit's code (unknownItem: the record is gone; assetNotAvailable: it has no asset;
+ * invalidArguments: a destination outside the app's folders). A whole-call failure throws.
+ */
+export type DownloadFileResult = { ok: true } | { ok: false; code: string }
+
 /** The fields of the `Meta` record (4.1). */
 export interface MetaFields {
   /** Sync protocol version; starts at 1. */
@@ -142,6 +180,18 @@ export interface SyncTransport {
   fetchMeta(zone: ZoneRef): Promise<RemoteRecord | null>
   /** ifServerRecordUnchanged: a heartbeat, ready = 1, or a Replace claiming the upload. */
   saveMeta(zone: ZoneRef, meta: MetaFields, systemFields: string): Promise<SaveMetaResult>
+  /**
+   * Saves the File record of one file (section 9, phase 5) with ifServerRecordUnchanged:
+   * with its asset read from `assetPath` (an absolute path inside the app's documents
+   * folder), or without an asset (`null`: a file too large to share).
+   */
+  saveFile(zone: ZoneRef, fields: FileFields, systemFields: string | null, assetPath: string | null): Promise<SaveFileResult>
+  /**
+   * Downloads the asset of File record `name` with a request of its own and writes it to
+   * `destPath` (an absolute path inside the app's documents folder, checked again by the
+   * native module, which never writes anywhere else).
+   */
+  downloadFile(zone: ZoneRef, name: string, destPath: string): Promise<DownloadFileResult>
 }
 
 /** Codes a whole transport call can fail with (CloudKit's CKError names). */
