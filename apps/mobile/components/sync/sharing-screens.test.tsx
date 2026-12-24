@@ -699,6 +699,17 @@ describe('Settings, Household sharing names what cannot be shared (#342)', () =>
     m.unmount()
   })
 
+  it('a status that names no held-back record (written by an older build): only the count, no "other" line', async () => {
+    const rt = fakeRuntime()
+    rt.setView(heldBackView([], 1))
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(text(m.host)).toContain('1 change on this device cannot be shared')
+    expect(text(m.host)).not.toContain('other change')
+    m.unmount()
+  })
+
   it('a held-back row no longer on this device is named but not opened; nothing is named while sync is off', async () => {
     const rt = fakeRuntime()
     rt.setView(heldBackView([{ table: 'events', id: 'gone', exists: false }]))

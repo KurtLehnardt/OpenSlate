@@ -867,11 +867,22 @@ export class SyncEngine {
       if (!bounds.has(name)) bounds.set(name, seriesEndBound(s.rule, s.start))
       return bounds.get(name) ?? null
     }
-    const storedWaits = (await kvReadJson<Record<string, unknown>>(this.db, KV_KEYS.syncSeriesWaits)) ?? {}
+    const storedWaits = await kvRead(this.db, KV_KEYS.syncSeriesWaits)
+    const parsedWaits: unknown = (() => {
+      try {
+        return storedWaits === null ? {} : JSON.parse(storedWaits)
+      } catch {
+        return undefined
+      }
+    })()
+    /** A stored value that is not { series: [masters] } is dropped and written again (#342 review, N4). */
+    const validWaits =
+      typeof parsedWaits === 'object' &&
+      parsedWaits !== null &&
+      !Array.isArray(parsedWaits) &&
+      Object.values(parsedWaits).every((v) => Array.isArray(v) && v.every((n) => typeof n === 'string'))
     /** The waits remembered in earlier plans (kv sync.seriesWaits), series to new masters. */
-    const rememberedWaits: Record<string, string[]> = Object.fromEntries(
-      Object.entries(storedWaits).map(([k, v]) => [k, Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []])
-    )
+    const rememberedWaits: Record<string, string[]> = validWaits ? { ...(parsedWaits as Record<string, string[]>) } : {}
     /** Waits found by the bound in this plan, series to new masters. */
     const foundWaits = new Map<string, Set<string>>()
     /** Whether a series that ends waits for a new master held back or waiting (#317, #342). */
@@ -951,6 +962,20 @@ export class SyncEngine {
       if (at.length < 2 || at.length > this.maxGroup || at[at.length - 1] - at[0] !== at.length - 1) continue
       for (const i of at) out[i] = { ...out[i], group: `keys:${nk}`, op: { ...out[i].op, group: `keys:${nk}` } }
     }
+    // A series that is held back itself, or waits for another reason (a parent not sent, a key), never
+    // reaches the comparison above, but its end may still be a split's at a new master held back now.
+    // Its wait is remembered all the same, so that it keeps waiting for that master once it could go
+    // (#342 review, B1).
+    const heldNew = newMastersHeld()
+    if (heldNew.length > 0) {
+      const heldNames = new Set([...Object.keys(heldBack).filter((n) => !stale.has(n)), ...toHold.map((h) => h.item.name)])
+      for (const [name, m] of masterSaves) {
+        if (!m.ends || !(waiting.has(name) || heldNames.has(name))) continue
+        const bound = boundOf(name, m)
+        if (bound === null) continue
+        for (const [n, s] of heldNew) if (n !== name && s.start > bound) foundWaits.set(name, (foundWaits.get(name) ?? new Set()).add(n))
+      }
+    }
     const deletionsWaiting = ordered.filter((item) => item.op.kind === 'delete' && keep.has(item.table)).length
     const savesWaiting = waiting.size
     // The waits to remember (#342): those found now and those remembered, while the series has a
@@ -962,7 +987,7 @@ export class SyncEngine {
       if (masters.length > 0) nextWaits[name] = masters
     }
     const canonical = (w: Record<string, string[]>) => JSON.stringify(Object.keys(w).sort().map((k) => [k, [...w[k]].sort()]))
-    const waitsChanged = canonical(nextWaits) !== canonical(rememberedWaits)
+    const waitsChanged = !validWaits || canonical(nextWaits) !== canonical(rememberedWaits)
 
     const status = await readStatus(this.db)
     const inflight = await readInflight(this.db)

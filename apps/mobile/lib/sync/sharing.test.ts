@@ -752,19 +752,24 @@ describe('the automatic re-accept never trusts what a run could not check (#338)
     }
   )
 
-  // The run's database fetch failed with the account signed out or changed: a pause, but the change feed that
-  // reports a removal was not read, so nothing is accepted (#342). A household_mismatch or newer_shape pause
-  // comes after a fetch that succeeded, and iCloud verifying the device is what the re-accept is for (below).
-  it.each(['notAuthenticated', 'accountChanged'])(
-    'removed and re-invited, and the run before the re-accept pauses because the database fetch fails with %s (account_changed): ask_again, nothing accepted',
-    async (code) => {
+  // The run's database fetch failed with the account signed out or changed, or with permissionFailure: a pause,
+  // but the change feed that reports a removal was not read, so nothing is accepted (#342; permission from the
+  // review of #343, N1). A household_mismatch or newer_shape pause comes after a fetch that succeeded, and
+  // iCloud verifying the device is what the re-accept is for (below).
+  it.each([
+    ['notAuthenticated', 'account_changed'],
+    ['accountChanged', 'account_changed'],
+    ['permissionFailure', 'permission'],
+  ] as const)(
+    'removed and re-invited, and the run before the re-accept pauses because the database fetch fails with %s (%s): ask_again, nothing accepted',
+    async (code, reason) => {
       const { ck, zone, phone, rt, inv } = await removedAndTapped()
       const accepts = acceptCalls(ck, 'parent2')
       ck.inject({ method: 'fetchDatabaseChanges', code, user: 'parent2' })
       expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })
       expect(acceptCalls(ck, 'parent2')).toBe(accepts)
       expect(ck.zone(zone)!.participants.has('parent2')).toBe(false)
-      expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: 'account_changed', lastError: code })
+      expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: reason, lastError: code })
       expect(await phone.kv('sync.enabled')).toBe('1')
       // Signed in again: the next run finds the removal and turns sync off; then the question.
       expect(await rt.joinInvitation(inv, { onlyRejoin: true })).toEqual({ kind: 'ask_again' })

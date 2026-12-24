@@ -921,13 +921,14 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         // the app to wait, a lock was taken meanwhile) or failed (no answer, iCloud busy, the
         // Keychain) leaves what this device knows unchecked: the automatic path never trusts it, and
         // the sheet asks again instead (#338). So does a pause because the iCloud account is signed
-        // out or changed (account_changed), which comes from a call that failed, often the database
-        // fetch itself, so the change feed that reports a removal was not read (#342). Other pauses
-        // still re-accept: iCloud must verify the device is what the automatic path is for, and a
+        // out or changed (account_changed), or because this device may no longer change the
+        // household (permission): each comes from a call that failed, often the database fetch
+        // itself, so the change feed that reports a removal was not read (#342). A permission pause
+        // after a fetch that worked is not one a re-accept clears either. Other pauses still
+        // re-accept: iCloud must verify the device is what the automatic path is for, and a
         // household_mismatch or newer_shape pause comes after a fetch that succeeded.
-        if (opts.onlyRejoin && (run === null || run.kind === 'error' || (run.kind === 'paused' && run.reason === 'account_changed'))) {
-          return { kind: 'ask_again' }
-        }
+        const unread = run !== null && run.kind === 'paused' && (run.reason === 'account_changed' || run.reason === 'permission')
+        if (opts.onlyRejoin && (run === null || run.kind === 'error' || unread)) return { kind: 'ask_again' }
         kind = await classifyInvitation(inv)
       }
       // The automatic path asked no question: it never joins, only re-accepts.

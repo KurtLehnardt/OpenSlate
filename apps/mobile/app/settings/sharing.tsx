@@ -412,7 +412,8 @@ export default function HouseholdSharingScreen() {
   const disabled = busy !== null
   const counts = status ? countLines(status) : []
   const heldBackShown = (view?.heldBack ?? []).slice(0, HELD_BACK_SHOWN)
-  const heldBackMore = status ? moreHeldBack(status.heldBack - heldBackShown.length) : null
+  // Only below a named one: a status an older build wrote names none, and the count above says it all (#343 review, N3).
+  const heldBackMore = status && heldBackShown.length > 0 ? moreHeldBack(status.heldBack - heldBackShown.length) : null
   const mismatch = enabled && status?.paused === 'household_mismatch' && view?.zone
 
   const button = (label: string, onPress: () => void, kind: 'primary' | 'outline' | 'danger', which: Exclude<Busy, null>) => {

@@ -911,6 +911,12 @@ interface SeedStats {
   /** Splits that keep the old series (#317), and those whose end reached the cloud without the new series for an accepted reason. */
   keptSplits: number
   endWithoutNewAccepted: number
+  /**
+   * Kept splits whose new series was then moved a day earlier, or whose old series' end was moved two weeks
+   * later, while the new master was not in the cloud (#342), and those moved before a push remembered the wait.
+   */
+  movedSplits: number
+  movedSplitsEarly: number
   /** Single events records CloudKit refuses for good (#317). */
   refusedEvents: number
   /** Calls with a group larger than one request of the fake, which it refuses as one (#319: the group is dropped). */
@@ -1021,6 +1027,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     heldMasterOverrides: 0,
     keptSplits: 0,
     endWithoutNewAccepted: 0,
+    movedSplits: 0,
+    movedSplitsEarly: 0,
     refusedEvents: 0,
     oversizedGroups: 0,
     mealsWithDishesOrMembers: 0,
@@ -1062,6 +1070,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     settled: boolean
     /** What the sync of `d` that put the end in the cloud has sent so far (that sync's set). */
     landedIn?: ReadonlySet<string>
+    /** The new series or the old series' end was moved after the split (moveKeptSplit, #342). */
+    moved?: boolean
+    /** Moved before a push on `d` remembered that the end waits for N (sync.seriesWaits): the residual of 8.1 step 3. */
+    early?: boolean
   }
   const keptSplits: KeptSplit[] = []
   const endWithoutNew: string[] = []
@@ -1099,6 +1111,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const acceptedEndWithoutNew = async (sp: KeptSplit): Promise<string | null> => {
     const nId = sp.n.slice('events:'.length)
     if (!(await sp.d.get('events', nId)) || (ledger.deletedBy.get(sp.n)?.size ?? 0) > 0 || ledger.discarded.has(sp.n) || ledger.replacedAway.has(sp.n)) return 'new master gone'
+    // Moved before a push found N held back and remembered the wait: compared as it is then, the end goes (#342).
+    if (sp.early) return 'moved before its wait was remembered'
     if ((await uploadMode(sp.d)) === 'replace') return 'replace'
     if (!Object.keys(JSON.parse((await sp.d.kv('sync.heldBack')) ?? '{}') as Record<string, unknown>).includes(sp.n)) return 'new master still to go'
     return null
@@ -1125,18 +1139,68 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
    */
   afterOkSync = async (d, sent, replacing) => {
     for (const sp of keptSplits) {
-      if (sp.d !== d || sp.landedIn !== sent || replacing || ck.record(zone, sp.n) || sent.has(sp.n)) continue
+      if (sp.d !== d || sp.landedIn !== sent || replacing || sp.early || ck.record(zone, sp.n) || sent.has(sp.n)) continue
       const nId = sp.n.slice('events:'.length)
       if (!(await d.get('events', nId)) || !(await d.changeLog()).some((e) => e.table_name === 'events' && e.row_id === nId)) continue
       const message = `${sp.s} ended (split on ${d.name}) while its new series ${sp.n} was kept back there`
       if (!endWithoutNew.some((x) => x.startsWith(`${sp.s} ended (split on ${d.name})`))) endWithoutNew.push(message)
     }
   }
+  /** A wall-clock time `days` later (earlier when negative). */
+  const shiftWall = (wall: string, days: number) => new Date(Date.parse(`${wall}Z`) + days * 86_400_000).toISOString().slice(0, 19)
+  /**
+   * Now and then, after a split that keeps its old series S, while its new master N is not in the cloud: the
+   * whole new series moved a day earlier (an edit of all of it: its start and its overrides' slots), so that it
+   * starts before S's UNTIL, or S's end moved two weeks later, after N's start (#342). S's end must still land
+   * only with N, unless the move came before a push on `d` remembered that S waits for N.
+   */
+  const moveKeptSplit = async (d: SimDevice) => {
+    const open: { sp: KeptSplit; nRow: Record<string, unknown> }[] = []
+    for (const sp of keptSplits) {
+      if (sp.d !== d || sp.settled || sp.moved || ck.record(zone, sp.n)) continue
+      const sRow = await d.get('events', sp.s.slice('events:'.length))
+      const nRow = await d.get('events', sp.n.slice('events:'.length))
+      if (!sRow || !nRow || sRow.recurrence_rule !== sp.end || nRow.recurrence_rule === null || !/UNTIL=\d{8}T235959Z/.test(sp.end)) continue
+      open.push({ sp, nRow })
+    }
+    if (open.length === 0) return
+    // Most often while N is held back on `d` (a push may have remembered the wait by then), now and then before.
+    const held = new Set(Object.keys(JSON.parse((await d.kv('sync.heldBack')) ?? '{}') as Record<string, unknown>))
+    const whileHeld = open.filter((o) => held.has(o.sp.n))
+    const chosen = whileHeld.length > 0 && r.chance(0.5) ? r.pick(whileHeld) : r.chance(0.08) ? r.pick(open) : null
+    if (!chosen) return
+    const { sp, nRow } = chosen
+    const waits = JSON.parse((await d.kv('sync.seriesWaits')) ?? '{}') as Record<string, string[]>
+    sp.moved = true
+    sp.early = !(waits[sp.s] ?? []).includes(sp.n)
+    const nId = sp.n.slice('events:'.length)
+    const later = r.chance(0.5)
+    await ledger.userOp(d, async () => {
+      if (later) {
+        const end = sp.end.replace(/UNTIL=(\d{4})(\d{2})(\d{2})T235959Z/, (_, y: string, m: string, day: string) =>
+          `UNTIL=${new Date(Date.UTC(Number(y), Number(m) - 1, Number(day) + 14)).toISOString().slice(0, 10).replace(/-/g, '')}T235959Z`
+        )
+        await d.update('events', sp.s.slice('events:'.length), { recurrence_rule: end })
+        sp.end = end
+        return
+      }
+      await d.update('events', nId, {
+        start_time: shiftWall(String(nRow.start_time), -1),
+        ...(typeof nRow.end_time === 'string' ? { end_time: shiftWall(nRow.end_time, -1) } : {}),
+      })
+      for (const o of await d.db.all<{ id: string; original_start: string }>('SELECT id, original_start FROM events WHERE recurrence_parent_id = ? AND original_start IS NOT NULL ORDER BY id', [nId])) {
+        await d.update('events', o.id, { original_start: shiftWall(o.original_start, -1) })
+      }
+    })
+    stats.movedSplits++
+    if (sp.early) stats.movedSplitsEarly++
+  }
   const op = async (d: SimDevice, n: number) => {
     const before = await splitCount(d)
     const rows = await ledger.userOp(d, () => randomOp(d, r, n))
     if ((await splitCount(d)) > before) stats.splits++
     await noteKeptSplits(d, rows.before, rows.after)
+    await moveKeptSplit(d)
   }
   /**
    * An events record with a pending save on `d`: most of the time the new master of a split that
@@ -1576,6 +1640,8 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.detached)).toBeGreaterThan(0)
     expect(total((s) => s.heldMasterOverrides)).toBeGreaterThan(0)
     expect(total((s) => s.keptSplits)).toBeGreaterThan(0)
+    expect(total((s) => s.movedSplits - s.movedSplitsEarly)).toBeGreaterThan(0)
+    expect(total((s) => s.movedSplitsEarly)).toBeGreaterThan(0)
     expect(total((s) => s.refusedEvents)).toBeGreaterThan(0)
     expect(total((s) => s.oversizedGroups)).toBeGreaterThan(0)
     expect(total((s) => s.mealsWithDishesOrMembers)).toBeGreaterThan(0)
