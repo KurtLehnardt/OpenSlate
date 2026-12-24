@@ -1820,6 +1820,8 @@ export class SyncEngine {
       parents: string[]
       /** It holds a natural key. */
       holdsKey: boolean
+      /** An override for a slot the zone does not have it in (newSlot). */
+      newSlot: boolean
       /** The atomic group it goes in (Replace: movers that take each other's keys). */
       group?: string
     }
@@ -1853,9 +1855,10 @@ export class SyncEngine {
         if (seriesEnds(String(row.recurrence_rule))) ending.set(name, { rule: String(row.recurrence_rule), start: String(row.start_time) })
       }
     }
-    // Replace: the series masters in the zone whose save this upload left to the push (or that were edited since). Their
-    // overrides wait with them, as in the push (8.1 step 3): one sent alone can be for a slot the series in the zone
-    // does not have, and other devices then show its day twice.
+    // Replace: the series masters in the zone whose save this upload left to the push (or that were edited since). An
+    // override of one that is for another slot than in the zone waits with it: the series in the zone does not have
+    // that slot, so other devices would show its day twice. Any other override goes: one left to the push would keep
+    // every events deletion back there, and with them every save that holds a meal's key (8.1 step 3).
     const mastersLeft = zoneRecords && [...seriesRows.values()].includes('override') ? await this.mastersLeft(marker.high) : new Set<string>()
     // Replace only: during a first upload no other device has the household, so an end sent alone takes nothing off any
     // of them, and one new series that cannot go would keep every series that ends before it out of iCloud.
@@ -1869,8 +1872,8 @@ export class SyncEngine {
      *  - The zone shows what the push cannot see, whether the end of a series there is new: if so it waits for every
      *    such master that starts after it, wherever later edits moved the two; if not, it goes.
      *  - A series that is not in the zone is on no other device, so its end takes nothing off them. It waits only as a
-     *    link of a chain of splits, for the masters that start after its end: when a series in the zone that starts
-     *    before it has a new end, and so waits itself, other devices would show the days of both.
+     *    link of a chain of splits, for the masters that start after its end: when a series in the zone has a new end
+     *    before it starts, and so waits itself, other devices would show the days of both.
      * Read from the database and the zone, not from what this run held back, so a resumed upload finds the same, and
      * so is a master made or edited while the upload runs.
      */
@@ -1887,7 +1890,11 @@ export class SyncEngine {
       if (s.bound === undefined) s.bound = seriesEndBound(s.rule, s.start)
       const { bound } = s
       const after = later.filter((n) => bound === null || n.start > bound)
-      const linked = after.length > 0 && endingInZone.some((e) => e.start < s.start && (e.endsSooner ??= this.endsSooner(e, e.zone)))
+      const linked = endingInZone.some((e) => {
+        if (after.length === 0 || e.start >= s.start || !(e.endsSooner ??= this.endsSooner(e, e.zone))) return false
+        if (e.bound === undefined) e.bound = seriesEndBound(e.rule, e.start)
+        return e.bound === null || e.bound < s.start
+      })
       return linked ? after.map((n) => n.name) : []
     }
     // A parent is in the cloud when it is saved with this batch, was saved by an
@@ -1903,8 +1910,8 @@ export class SyncEngine {
       }
       return live
     }
-    const waits = (up: { name: string; table: string; parents: readonly string[]; holdsKey: boolean }) =>
-      (up.holdsKey && run.keysWait.has(up.table)) || up.parents.some((p) => dropped.has(p) || (up.table === 'events' && mastersLeft.has(p))) || mastersAwaited(up.name).length > 0
+    const waits = (up: { name: string; table: string; parents: readonly string[]; holdsKey: boolean; newSlot: boolean }) =>
+      (up.holdsKey && run.keysWait.has(up.table)) || up.parents.some((p) => dropped.has(p) || (up.newSlot && mastersLeft.has(p))) || mastersAwaited(up.name).length > 0
     let pending: Up[] = []
     // The parents this batch references, read in one go (each record once per run).
     const parentsByRow = new Map<BackupRow, string[]>()
@@ -1945,14 +1952,15 @@ export class SyncEngine {
       const parents = parentsByRow.get(row)!
       const nk = NATURAL_KEYS.find((k) => k.table === table)
       const holdsKey = !!nk && nk.columns.every((c) => row[c] !== null && row[c] !== undefined)
-      let ok = !waits({ name, table, parents, holdsKey })
+      const newSlot = seriesRows.get(name) === 'override' && this.newSlot(row, r)
+      let ok = !waits({ name, table, parents, holdsKey, newSlot })
       for (const p of parents) if (ok && !(await parentOk(p))) ok = false
       if (!ok) {
         waiting.push({ name, table, id: String(row.id), zone: r })
         drop(name, table)
         continue
       }
-      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents, holdsKey, ...(group ? { group } : {}) })
+      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents, holdsKey, newSlot, ...(group ? { group } : {}) })
       pendingNames.add(name)
     }
     // A row of a table whose keys wait, held back after rows of it were taken into this batch.
@@ -2061,6 +2069,12 @@ export class SyncEngine {
     const theirs = seriesEndBound(there.rule, there.start)
     const ours = seriesEndBound(here.rule, here.start)
     return theirs === null || ours === null || theirs > ours
+  }
+
+  /** Whether the zone does not have an override for the slot it has here: no record of it, or one of another series or original start. */
+  private newSlot(row: BackupRow, rec: RemoteRecord | undefined): boolean {
+    const there = rec ? this.zoneRow(rec) : null
+    return !there || there.recurrence_parent_id !== row.recurrence_parent_id || there.original_start !== row.original_start
   }
 
   /** Replace: the series masters on this device that are not in the cloud: no live sync_records entry, no record in the zone. */

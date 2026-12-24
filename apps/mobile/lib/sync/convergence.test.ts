@@ -1193,12 +1193,16 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   }
   /**
    * Whether S, not in the cloud, is a link of a chain of splits on its device: the new series of an earlier kept split
-   * whose own old series is in the cloud without the end that split gave it, or is such a link itself. Its Replace then
-   * keeps the whole chain back (#346); any other S that is not in the cloud goes, as no device has it.
+   * whose own old series is in the cloud without the end that split gave it, or is such a link itself, that end still
+   * before S starts. Its Replace then keeps the whole chain back (#346); any other S that is not in the cloud goes, as
+   * no device has it.
    */
   const chainLink = async (sp: KeptSplit): Promise<boolean> => {
+    const start = String((await sp.d.get('events', sp.s.slice('events:'.length)))?.start_time)
     for (const q of keptSplits) {
       if (q.d !== sp.d || q.n !== sp.s || q.settled || endedInCloud(q)) continue
+      const until = /UNTIL=(\d{4})(\d{2})(\d{2})T235959Z/.exec(q.end)
+      if (!until || !(`${until[1]}-${until[2]}-${until[3]}T23:59:59` < start)) continue
       const old = await q.d.get('events', q.s.slice('events:'.length))
       if (old?.recurrence_rule === q.end && (q.inCloud !== null || (await chainLink(q)))) return true
     }

@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createRepos } from '../db/repos'
-import { updateEvent } from '../event-series'
+import { deleteEvent, updateEvent } from '../event-series'
 import { expandEventRows } from '../recurrence'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, seedHousehold, sentNames, setupHousehold, syncUntilQuiet, type DeviceOptions, type SimDevice } from './testing/device'
@@ -148,8 +148,8 @@ describe('a split whose new master is held back while the first upload or a Repl
             expect(cloudRows(ck)['events:other']).toMatchObject({ title: 'Dentist' })
             expect(await heldBack(ipad)).toEqual([member ? 'members:m3' : `events:${n}`])
             expect(await seriesWaits(ipad)).toEqual(mode === 'Replace' ? { 'events:S': [`events:${n}`] } : null)
-            // What waits for the push: the new series with the occurrence moved to it, and in a Replace the old one with its own.
-            const left = [...(member ? ['m3'] : []), n, 'P', ...(mode === 'Replace' ? ['S', 'O'] : ['emP'])]
+            // What waits for the push: the new series with the occurrence moved to it, and in a Replace the old series.
+            const left = [...(member ? ['m3'] : []), n, 'P', mode === 'Replace' ? 'S' : 'emP']
             expect([...new Set((await ipad.changeLog()).map((e) => e.row_id))].sort()).toEqual(left.sort())
             await other()
             await expectOnlyNewMissing(ck, mode, phone, n, 'after the upload')
@@ -339,10 +339,10 @@ describe('a split whose new master is held back while the first upload or a Repl
       await expectSplitEverywhere(ck, [ipad, phone], 'Z')
     })
 
-    it(`${mode} of a chain of splits that nothing holds back, one record per batch: each new series goes ahead of the one it continues, all in the upload`, async () => {
-      for (const [n1, n2] of [['A', 'B'], ['B', 'A'], ['Y', 'Z'], ['Z', 'Y']]) {
+    it(`${mode} of a chain of splits that nothing holds back, one record per batch or all in one: each new series goes ahead of the one it continues, all in the upload`, async () => {
+      for (const [n1, n2, batchSize] of [['A', 'B', 1], ['B', 'A', 1], ['Y', 'Z', 1], ['Z', 'Y', 1], ['A', 'B', 200], ['Z', 'Y', 200]] as const) {
         const ck = new FakeCloudKit()
-        const { ipad, phone, start, other } = await setup(ck, mode, { batchSize: 1 })
+        const { ipad, phone, start, other } = await setup(ck, mode, { batchSize })
         await splitS(ipad, n1, { recurrence_rule: 'RRULE:FREQ=WEEKLY;UNTIL=20270105T235959Z' })
         await ipad.insert('events', { id: n2, household_id: 'h1', title: 'Soccer (spring)', start_time: '2027-01-06T17:00:00', recurrence_rule: 'RRULE:FREQ=WEEKLY;COUNT=5' })
         await start()
@@ -359,9 +359,9 @@ describe('a split whose new master is held back while the first upload or a Repl
   }
 
   // The second new master is held back: the first, which ends before it, waits too, and with it the old series.
-  it('Replace of a chain of two splits whose second new master is refused: the whole chain waits', async () => {
+  for (const batchSize of [200, 1]) it(`Replace of a chain of two splits whose second new master is refused, ${batchSize} records per batch: the whole chain waits, each wait remembered`, async () => {
     const ck = new FakeCloudKit()
-    const { ipad, phone, start, other } = await setup(ck, 'Replace')
+    const { ipad, phone, start, other } = await setup(ck, 'Replace', { batchSize })
     await splitS(ipad, 'A', { recurrence_rule: 'RRULE:FREQ=WEEKLY;UNTIL=20270105T235959Z' })
     await ipad.insert('events', { id: 'Z', household_id: 'h1', title: 'Soccer (spring)', start_time: '2027-01-06T17:00:00', recurrence_rule: WEEKLY })
     refuse(ck, 'events:Z')
@@ -428,8 +428,7 @@ describe('a split whose new master is held back while the first upload or a Repl
     expect(cloud['meals:ml1'].title).toBe('Tacos (edited)')
     expect(cloud['events:S'].recurrence_rule).toBe(WEEKLY)
     expect(await seriesWaits(ipad)).toEqual({ 'events:S': ['events:X'] })
-    // S keeps its own edited occurrences back with it; they keep back no dinner's event.
-    expect([...new Set((await ipad.changeLog()).map((e) => e.row_id))].sort()).toEqual(['O', 'P', 'S', 'X'])
+    expect([...new Set((await ipad.changeLog()).map((e) => e.row_id))].sort()).toEqual(['S', 'X'])
     await ipad.update('events', 'X', { description: null })
     await syncUntilQuiet([ipad, phone])
     expect((await phone.get('events', 'S'))?.recurrence_rule).toBe(ENDED)
@@ -486,6 +485,49 @@ describe('a split whose new master is held back while the first upload or a Repl
     }
   }
 
+  // Review of #402 round 2, N1: a series in the partial zone that got a new end meanwhile is no reason to keep back the
+  // series that start before that end.
+  for (const what of ['split', 'ended'] as const) {
+    it(`a first upload turned off after an open-ended series went and before 100 series that end did, that series then ${what}, and turned on again with a later series stuck: a phone that joins gets everything but that one`, async () => {
+      const ck = new FakeCloudKit()
+      const ipad = await makeDevice(ck, { name: 'ipad', user: 'owner', scope: 'private' })
+      const phone = await makeDevice(ck, { name: 'phone', user: 'parent2', scope: 'shared', start: '2026-12-01T10:00:00.500Z' })
+      await seedHousehold(ipad)
+      await ipad.insert('events', { id: 'piano', household_id: 'h1', title: 'Piano', start_time: '2025-09-02T17:00:00', recurrence_rule: WEEKLY })
+      // Single events that fill the batches ahead of the series that end.
+      for (let i = 100; i < 493; i++) await ipad.insert('events', { id: `d${i}`, household_id: 'h1', title: 'Single', start_time: '2026-09-01T17:00:00' })
+      for (let i = 100; i < 200; i++) {
+        await ipad.insert('events', { id: `s${i}`, household_id: 'h1', title: `Series ${i}`, start_time: '2026-09-01T17:00:00', recurrence_rule: 'RRULE:FREQ=WEEKLY;COUNT=4' })
+        await ipad.insert('events', { id: `s${i}-o`, household_id: 'h1', title: 'Moved', start_time: '2026-09-08T18:00:00', recurrence_parent_id: `s${i}`, original_start: '2026-09-08T17:00:00' })
+        await ipad.insert('event_members', { id: `s${i}-m`, event_id: `s${i}-o`, member_id: 'm2' })
+      }
+      await ipad.insert('events', { id: 'X', household_id: 'h1', title: 'Camp', description: HUGE, start_time: '2027-07-01T09:00:00', recurrence_rule: 'RRULE:FREQ=DAILY;COUNT=5' })
+      expect(await ipad.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'first' })
+      ck.onAfter((c) => {
+        if (c.method === 'modifyAtomic' && c.saves?.includes('events:piano')) throw new Error('killed')
+      })
+      await expect(ipad.engine.run()).rejects.toThrow('killed')
+      ck.onAfter(null)
+      expect(ck.rowNames(zone).filter((x) => /^events:s\d+$/.test(x))).toEqual([])
+      await turnOffSync(ipad.db)
+      ipad.tick(60_000)
+      const repos = createRepos(ipad.db)
+      if (what === 'split') await updateEvent(repos, { id: 'piano~20261208T170000', editMode: 'thisAndFollowing', fields: { start_time: '2026-12-08T18:00:00' } })
+      else await deleteEvent(repos, { id: 'piano~20261208T170000', editMode: 'thisAndFollowing' })
+      expect(await ipad.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'replace' })
+      expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+      await expectPushesSendNothing(ck, ipad, 3)
+      // Only the piano's end waits: it is in the zone, and its end is new there.
+      expect(await seriesWaits(ipad)).toEqual({ 'events:piano': ['events:X'] })
+      ck.share(zone, 'parent2')
+      expect(await phone.engine.join(zone)).toEqual({ kind: 'joined', quarantined: 0 })
+      const everything = (await ipad.all('events')).map((e) => e.id)
+      expect(everything).toHaveLength(what === 'split' ? 596 : 595)
+      expect((await phone.all('events')).map((e) => e.id)).toEqual(everything.filter((id) => id !== 'X'))
+      expect(await phone.all('event_members')).toHaveLength(100)
+    })
+  }
+
   // Residual, accepted (8.1 step 6): a split's new series starts after the old one, so one moved to start no later is not taken for it.
   it('residual: a Replace after the new series was moved to start before the old one does: the old series goes with its end, and every device converges once the new one goes', async () => {
     const ck = new FakeCloudKit()
@@ -503,9 +545,9 @@ describe('a split whose new master is held back while the first upload or a Repl
   })
 })
 
-// Review of #402, N2: an edited occurrence is for a slot of its series as it is here. Sent while the series itself is
-// left to the push, it can miss the slot the series in iCloud has, and other devices show its day twice.
-describe('a Replace that leaves a series to the push leaves its edited occurrences with it (#346)', () => {
+// Review of #402, N2: an edited occurrence is for a slot of its series as it is here. Sent for a slot the series in iCloud
+// does not have, while the series itself is left to the push, it makes other devices show its day twice.
+describe('a Replace that leaves a series to the push leaves the edited occurrences it moved with it (#346)', () => {
   /** What the phone shows on 9 December: the times and titles. */
   const on9December = async (d: SimDevice) =>
     expandEventRows(await createRepos(d.db).events.listRange('h1', '2026-12-09T00:00:00', '2026-12-10T00:00:00'), '2026-12-09T00:00:00', '2026-12-10T00:00:00').map((e) => `${e.start_time.slice(11, 16)} ${e.title}`)
@@ -551,6 +593,88 @@ describe('a Replace that leaves a series to the push leaves its edited occurrenc
       })
     }
   }
+})
+
+// Review of #402 round 2, B1: an edited occurrence whose slot is not new goes, though its series waits. Left to the push it
+// would keep back every events deletion, and with them every dinner.
+describe('what still syncs after a Replace that keeps a split\'s old series back (#346)', () => {
+  const shown = async (d: SimDevice, title: RegExp) =>
+    expandEventRows(await createRepos(d.db).events.listRange('h1', '2026-12-01T00:00:00', '2027-01-01T00:00:00'), '2026-12-01T00:00:00', '2027-01-01T00:00:00')
+      .filter((e) => title.test(e.title))
+      .map((e) => `${e.start_time.slice(5, 13)} ${e.title}`)
+  /** A weekly Chess series with an edited occurrence on 10 December. */
+  const seedChess = async (d: SimDevice) => {
+    await d.insert('events', { id: 'C', household_id: 'h1', title: 'Chess', start_time: '2026-12-03T10:00:00', recurrence_rule: WEEKLY })
+    await d.insert('events', { id: 'CO', household_id: 'h1', title: 'Chess late', start_time: '2026-12-10T11:00:00', recurrence_parent_id: 'C', original_start: '2026-12-10T10:00:00' })
+  }
+
+  it('an unrelated event deleted and six dinners planned afterwards, while the new series is stuck: the event is gone from the phone, which has all six dinners', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        await seedChess(d)
+        await d.insert('events', { id: 'dentist', household_id: 'h1', title: 'Dentist', start_time: '2026-12-04T10:00:00' })
+      },
+    })
+    await turnOffSync(ipad.db)
+    ipad.tick(60_000)
+    const repos = createRepos(ipad.db)
+    const n = (await updateEvent(repos, { id: 'C~20261224T100000', editMode: 'thisAndFollowing', fields: { title: 'Chess club', description: HUGE } })).id.split('~')[0]
+    // The edited occurrence renamed too: its save goes, as its slot did not change.
+    await ipad.update('events', 'CO', { title: 'Chess very late' })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect((await ipad.changeLog()).map((e) => e.row_id).sort()).toEqual(['C', n].sort())
+    await ipad.remove('events', 'dentist')
+    for (let i = 1; i <= 6; i++) {
+      await ipad.insert('meals', { id: `ml${i}`, household_id: 'h1', date: `2026-12-0${i}`, meal_type: 'dinner', title: 'Pizza' })
+      await ipad.insert('events', { id: `ev${i}`, household_id: 'h1', title: 'Pizza', start_time: `2026-12-0${i}T18:00:00`, meal_id: `ml${i}` })
+    }
+    ipad.tick(60_000)
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.get('events', 'dentist')).toBeNull()
+    expect(await phone.all('meals')).toHaveLength(6)
+    expect(await shown(phone, /Pizza/)).toHaveLength(6)
+    expect(await shown(phone, /Chess/)).toEqual(['12-03T10 Chess', '12-10T11 Chess very late', '12-17T10 Chess', '12-24T10 Chess', '12-31T10 Chess'])
+    const status = await readStatus(ipad.db)
+    expect([status.heldBack, status.savesWaiting, status.deletionsWaiting]).toEqual([1, 1, 0])
+    await ipad.update('events', n, { description: null })
+    await syncUntilQuiet([ipad, phone])
+    expect(await shown(phone, /Chess/)).toEqual(['12-03T10 Chess', '12-10T11 Chess very late', '12-17T10 Chess', '12-24T10 Chess club', '12-31T10 Chess club'])
+    expect(await ipad.changeLog()).toEqual([])
+  })
+
+  it("a series deleted by its own split, while another series with an edited occurrence waits for an unrelated stuck one: the Replace deletes it, so the phone shows its days once", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        await seedChess(d)
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: WEEKLY })
+        await d.insert('events', { id: 'O', household_id: 'h1', title: 'Soccer first', start_time: '2026-12-02T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-02T17:00:00' })
+      },
+    })
+    await turnOffSync(ipad.db)
+    ipad.tick(60_000)
+    const repos = createRepos(ipad.db)
+    // "This and following" on the first occurrence: nothing of S comes before it, so S is deleted.
+    await updateEvent(repos, { id: 'O', editMode: 'thisAndFollowing', fields: { title: 'Soccer (new coach)' } })
+    expect(await ipad.get('events', 'S')).toBeNull()
+    await deleteEvent(repos, { id: 'C~20261224T100000', editMode: 'thisAndFollowing' })
+    await ipad.insert('events', { id: 'X', household_id: 'h1', title: 'Camp', description: HUGE, start_time: '2027-07-01T09:00:00', recurrence_rule: 'RRULE:FREQ=DAILY;COUNT=5' })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect((await ipad.changeLog()).map((e) => `${e.op}:${e.row_id}`).sort()).toEqual(['U:C', 'U:X'])
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.get('events', 'S')).toBeNull()
+    const soccer = await shown(ipad, /Soccer/)
+    expect(soccer).toHaveLength(5)
+    expect(await shown(phone, /Soccer/)).toEqual(soccer)
+    await ipad.remove('events', 'X')
+    await syncUntilQuiet([ipad, phone])
+    expect(await shown(phone, /./)).toEqual(await shown(ipad, /./))
+    expect(await ipad.changeLog()).toEqual([])
+  })
 })
 
 // Which series a Replace keeps back while a new series X is held back: one whose end is new to iCloud (review of #402, N1).
@@ -621,23 +745,55 @@ describe('whether the end of a series is new to iCloud, in a Replace (#346)', ()
 
   // A series that is not in iCloud is on no other device. It waits only as a link of a chain of splits: the new series of
   // a split of S, itself split again (its own new series is X).
-  const links: { name: string; link: Row; s?: Row; x?: string; waits: boolean }[] = [
+  const links: { name: string; link: Row; there?: Row; s?: Row; x?: string; waits: boolean; sGoes?: boolean }[] = [
     { name: 'ends before X starts, after S, whose end is new', link: { recurrence_rule: count(3) }, waits: true },
     { name: 'its end cannot be read', link: { recurrence_rule: UNREADABLE }, waits: true },
     { name: 'its last occurrence is when X starts', link: { recurrence_rule: count(3) }, x: '2026-12-30T17:00:00', waits: false },
     { name: 'its last occurrence is a minute before X starts', link: { recurrence_rule: count(3) }, x: '2026-12-30T17:01:00', waits: true },
-    { name: 'S did not change', link: { recurrence_rule: count(3) }, s: {}, waits: false },
-    { name: 'its end cannot be read, and S did not change', link: { recurrence_rule: UNREADABLE }, s: {}, waits: false },
+    { name: 'S did not change', link: { recurrence_rule: count(3) }, s: {}, waits: false, sGoes: true },
+    { name: 'its end cannot be read, and S did not change', link: { recurrence_rule: UNREADABLE }, s: {}, waits: false, sGoes: true },
+    { name: 'S ended in iCloud already, before it starts', link: { recurrence_rule: count(3) }, there: { recurrence_rule: ENDED }, s: { title: 'Renamed' }, waits: false, sGoes: true },
+    { name: 'the new end of S is after it starts', link: { recurrence_rule: count(3) }, s: { recurrence_rule: 'RRULE:FREQ=WEEKLY;UNTIL=20261231T235959Z' }, waits: false },
+    { name: 'the new last occurrence of S is when it starts', link: { recurrence_rule: count(3) }, s: { recurrence_rule: count(3) }, waits: false },
+    { name: 'the new last occurrence of S is a minute before it starts', link: { recurrence_rule: count(3), start_time: '2026-12-16T17:01:00' }, s: { recurrence_rule: count(3) }, waits: true },
+    { name: 'the new end of S cannot be read', link: { recurrence_rule: count(3) }, s: { recurrence_rule: UNREADABLE }, waits: true },
     { name: 'it starts when S does', link: { recurrence_rule: count(3), start_time: S.start_time }, waits: false },
   ]
   for (const c of links) {
     it(`a series not in iCloud, ${c.name}: it ${c.waits ? 'waits' : 'goes'}`, async () => {
       const s = c.s ?? { recurrence_rule: ENDED }
-      const { sent, waits } = await replaceWith({}, s, c.x, (d) => d.insert('events', { id: 'L', household_id: 'h1', title: 'Soccer (winter)', start_time: '2026-12-16T17:00:00', ...c.link }))
+      const { sent, waits } = await replaceWith(c.there ?? {}, s, c.x, (d) => d.insert('events', { id: 'L', household_id: 'h1', title: 'Soccer (winter)', start_time: '2026-12-16T17:00:00', ...c.link }))
       expect(sent.includes('events:L')).toBe(!c.waits)
       expect(waits?.['events:L']).toEqual(c.waits ? ['events:X'] : undefined)
       // S waits for X itself, whatever becomes of the link.
-      expect(sent.includes('events:S')).toBe(c.s !== undefined)
+      expect(sent.includes('events:S')).toBe(!!c.sGoes)
+    })
+  }
+
+  // An edited occurrence of a series that waits, which is in iCloud as O of S on 9 December at 17:00.
+  const slots: { name: string; change: (d: SimDevice) => Promise<void>; row?: string; waits: boolean }[] = [
+    { name: 'renamed and moved to another time that day', change: (d) => d.update('events', 'O', { title: 'Near field', start_time: '2026-12-09T20:00:00' }), waits: false },
+    { name: 'for another slot of its series', change: (d) => d.update('events', 'O', { original_start: '2026-12-09T16:00:00' }), waits: true },
+    { name: 'moved to another series that waits too', change: (d) => d.update('events', 'O', { recurrence_parent_id: 'M' }), waits: true },
+    { name: 'made since, so not in iCloud', change: (d) => d.insert('events', { id: 'Q', household_id: 'h1', title: 'Rain', start_time: '2026-12-02T19:00:00', recurrence_parent_id: 'S', original_start: '2026-12-02T17:00:00' }), row: 'Q', waits: true },
+  ]
+  for (const c of slots) {
+    it(`an edited occurrence of a series that waits, ${c.name}: it ${c.waits ? 'waits with it' : 'goes'}`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, start } = await setup(ck, 'Replace', {}, (d) => d.insert('events', { ...S, id: 'M', title: 'Swimming' }))
+      for (const id of ['S', 'M']) await ipad.update('events', id, { recurrence_rule: ENDED })
+      await c.change(ipad)
+      await ipad.insert('events', { id: 'X', household_id: 'h1', title: 'Camp', description: HUGE, start_time: LATER, recurrence_rule: WEEKLY })
+      await start()
+      const from = ck.calls.length
+      expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+      const row = c.row ?? 'O'
+      expect(sentNames(ck, 'owner', from).flat().includes(`events:${row}`)).toBe(!c.waits)
+      expect((await ipad.changeLog()).map((e) => e.row_id).sort()).toEqual([...(c.waits ? [row] : []), 'M', 'S', 'X'].sort())
+      await ipad.update('events', 'X', { description: null })
+      await syncUntilQuiet([ipad, phone])
+      expect(await phone.get('events', row)).toEqual(await ipad.get('events', row))
+      expect(await ipad.changeLog()).toEqual([])
     })
   }
 
