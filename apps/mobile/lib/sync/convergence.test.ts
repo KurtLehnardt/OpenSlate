@@ -793,14 +793,17 @@ class Ledger {
 
   /**
    * The running sync of `d` is about to make a request: the rows it removed since its last one. A sync
-   * can pull twice (after a conflict or an unknownItem, as in seed 130224), and between the two pulls another device's Replace can bring a
-   * deleted parent back: the first pull deletes a chore with an assignment made here and never sent, the
-   * second brings the chore back as the replacing device has it, without that assignment (11.2). After
-   * the sync nothing shows any more why the assignment went (#312). Called before anything else happens
-   * at that request: a Replace that lands there and saves the row back ends this account of it again
-   * (noteReplaceSaves). Stricter than the look after the sync: the parent must be deleted on `d` itself
-   * right now, not only gone from the zone, since a row that went while its parent was still here did
-   * not go with it.
+   * can pull twice (after a conflict or an unknownItem, as in seed 130224), and between the two pulls
+   * another device's Replace can bring a deleted parent back: the first pull deletes a chore with an
+   * assignment made here and never sent, the second brings the chore back as the replacing device has
+   * it, without that assignment (11.2). After the sync nothing shows any more why the assignment went
+   * (#312). Called before anything else happens at that request: a Replace that lands there and saves
+   * the row back ends this account of it again (noteReplaceSaves). Stricter than the look after the
+   * sync, the parent must right now be both:
+   *   - deleted on `d` itself, since a row that went while its parent was still here did not go with it;
+   *   - gone from the zone, or gone with a parent of its own that is. Why a parent was once deleted stays
+   *     known after a Replace or a join brings it back (deletedBy), so without this a sync that drops a
+   *     living parent and fills it in again would have the rows it lost that way excused.
    */
   async noteRequest(d: SimDevice): Promise<void> {
     const last = this.rowsAtRequest.get(d)
@@ -867,7 +870,7 @@ class Ledger {
    * (a person deleted it, it lost a fold, ...), or comes from such a deletion
    * of its own parent that it was not meant to outlive. A parent the sync
    * deleted on `d` by mistake (#288) accounts for nothing. `onDevice`: only a parent
-   * deleted on `d` itself counts, not one that is only gone from the zone (noteRequest).
+   * deleted on `d` itself counts, and only while the zone does not have it either (noteRequest).
    */
   async noteDeletions(d: SimDevice, names: readonly string[], opts: { onDevice?: boolean } = {}): Promise<void> {
     for (const n of names) {
@@ -884,12 +887,16 @@ class Ledger {
 
   /**
    * Whether `p` is deleted on `d` (or gone from the household: a full fetch takes a parent
-   * missing from the zone for deleted, 8.4; not with `onDevice`) for a reason the ledger accounts for.
+   * missing from the zone for deleted, 8.4) for a reason the ledger accounts for. With `onDevice` it must
+   * be deleted on `d`, and a reason of its own counts only while it is gone from the zone too: one that is
+   * still there may be a living parent that was deleted once. It can still go with its own parent (a meal's
+   * event, whose deletion `d` has yet to send).
    */
   private async deletedFor(d: SimDevice, p: string, seen: Set<string>, onDevice: boolean): Promise<boolean> {
     if (seen.has(p) || !((await deletedOn(d, p)) || (!onDevice && !this.inZone(p)))) return false
     seen.add(p)
-    if ((this.deletedBy.get(p)?.size ?? 0) > 0 || this.lostTo.has(p) || this.replacedAway.has(p) || this.discarded.has(p) || this.deletedWithParent.has(p)) return true
+    const reason = (this.deletedBy.get(p)?.size ?? 0) > 0 || this.lostTo.has(p) || this.replacedAway.has(p) || this.discarded.has(p) || this.deletedWithParent.has(p)
+    if (reason && (!onDevice || !this.inZone(p))) return true
     const replaced = this.replaceParents.get(p) ?? new Set<string>()
     for (const q of [...(this.created.get(p) ?? []), ...replaced]) {
       if ((replaced.has(q) || !this.outlives(p, q)) && (await this.deletedFor(d, q, seen, onDevice))) return true
@@ -1972,13 +1979,8 @@ describe('the no-loss check itself', () => {
     { parent: 'tasks', id: 't1', link: 'task_members', key: 'task_id' },
     { parent: 'events', id: 'e1', link: 'event_members', key: 'event_id' },
   ])('$link: the row goes with its deleted parent, which a Replace brings back within the same sync (#312)', ({ parent, id, link, key }) => {
-    /**
-     * The iPad turns sync off, the phone deletes the parent, and the tablet, before it hears of that, adds a
-     * member to it. The tablet's sync pulls the deletion; while its push is in flight the iPad's Replace
-     * brings the parent back, and the push's conflict (on the renamed list) makes the same sync pull again.
-     * `atRequest` runs before each request of the tablet's sync, as a sync that loses a row by mistake would.
-     */
-    async function run(atRequest: (tablet: SimDevice, method: FakeCall['method']) => Promise<void> = async () => {}) {
+    /** The iPad turns sync off, and the phone deletes the parent. The tablet has not heard of that. */
+    async function household() {
       const ck = new FakeCloudKit()
       const zone = ownerZone('owner')
       const { ipad, phone } = await makePair(ck, {
@@ -1995,6 +1997,21 @@ describe('the no-loss check itself', () => {
       await turnOffSync(ipad.db)
       await ledger.userOp(phone, () => phone.remove(parent, id))
       expect((await ledger.duringSync(phone, () => phone.sync())).kind).toBe('ok')
+      const replace = async () => {
+        expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+        expect((await ipad.upload()).kind).toBe('uploaded')
+      }
+      return { ck, ipad, phone, tablet, ledger, replace }
+    }
+
+    /**
+     * The tablet adds a member to the parent. Its sync pulls the deletion; while its push is in flight the
+     * iPad's Replace brings the parent back, and the push's conflict (on the renamed list) makes the same
+     * sync pull again. `atRequest` runs before each request of the tablet's sync, as a sync that loses a row
+     * by mistake would.
+     */
+    async function run(atRequest: (tablet: SimDevice, method: FakeCall['method']) => Promise<void> = async () => {}) {
+      const { ck, ipad, phone, tablet, ledger, replace } = await household()
       await ledger.userOp(tablet, async () => {
         await tablet.insert(link, { id: 'late', [key]: id, member_id: 'm2' })
         await tablet.update('lists', 'l1', { name: 'Shops' })
@@ -2010,8 +2027,7 @@ describe('the no-loss check itself', () => {
         expect(await tablet.get(parent, id)).toBeNull()
         expect(await tablet.get(link, 'late')).toBeNull()
         replacing = true
-        expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
-        expect((await ipad.upload()).kind).toBe('uploaded')
+        await replace()
         replacing = false
         replaced = true
       })
@@ -2045,6 +2061,32 @@ describe('the no-loss check itself', () => {
         if (method === 'modifyAtomic') await tablet.db.run(`DELETE FROM task_members WHERE id = 'tm-kept'`)
       })
       expect(ledger.unaccounted(present)).toEqual(['task_members:tm-kept'])
+    })
+
+    it('the check still reports the row when the sync dropped its parent for a moment, and that parent, deleted once, is back in the household', async () => {
+      const { ck, ipad, phone, tablet, ledger, replace } = await household()
+      // The Replace brings the parent back before the tablet adds the member: nobody deletes it again.
+      await replace()
+      await syncUntilQuiet([ipad, phone, tablet])
+      await ledger.userOp(tablet, () => tablet.insert(link, { id: 'late', [key]: id, member_id: 'm2' }))
+      const row = (await tablet.get(parent, id))!
+      let step = 0
+      ck.onBefore(async () => {
+        step++
+        if (step === 1) await tablet.db.run(`DELETE FROM ${parent} WHERE id = ?`, [id])
+        await ledger.noteRequest(tablet)
+        if (step !== 2) return
+        // Filled in again before the next request, as it was, with nothing to send for it.
+        await tablet.insert(parent, row)
+        await tablet.db.run('DELETE FROM change_log WHERE table_name = ? AND row_id = ?', [parent, id])
+      })
+      expect((await ledger.duringSync(tablet, () => tablet.sync())).kind).toBe('ok')
+      ck.onBefore(null)
+      expect(step).toBeGreaterThan(2)
+      await syncUntilQuiet([ipad, phone, tablet])
+      const present = new Set((await syncedRows(tablet)).keys())
+      expect(present.has(`${parent}:${id}`)).toBe(true)
+      expect(ledger.unaccounted(present)).toEqual([`${link}:late`])
     })
   })
 })
