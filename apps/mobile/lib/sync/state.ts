@@ -76,6 +76,12 @@ export interface SyncStatus {
   quarantined: number
   /** Local changes CloudKit refuses for good (sync.heldBack). */
   heldBack: number
+  /**
+   * The record names (`<table>:<row id>`) of the first HELD_BACK_NAMED of them, oldest first, so
+   * the screen can name each one (#342). Names only: the screen reads a title from the row on
+   * this device when it shows it, and nothing of the row's contents is kept here.
+   */
+  heldBackRecords?: string[]
   /** Saves that wait for a held-back change (8.1 step 3), as of the last push; the screen shows them. */
   savesWaiting?: number
   /** Deletions that wait for a held-back change (8.1 step 3), as of the last push. */
@@ -162,6 +168,16 @@ export interface HeldBackEntry {
 
 export async function readHeldBack(d: Driver): Promise<Record<string, HeldBackEntry>> {
   return (await kvReadJson<Record<string, HeldBackEntry>>(d, KV_KEYS.syncHeldBack)) ?? {}
+}
+
+/** How many held-back records sync.status names (the screen shows a few and counts the rest). */
+export const HELD_BACK_NAMED = 10
+
+/** The record names sync.status keeps of the held-back records: the first HELD_BACK_NAMED, oldest entry first. */
+export function heldBackRecords(hb: Readonly<Record<string, HeldBackEntry>>): string[] {
+  return Object.keys(hb)
+    .sort((a, b) => hb[a].seq - hb[b].seq || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, HELD_BACK_NAMED)
 }
 
 /** Stamps kept per record in sync.inflight (a few sends of one row whose acknowledgements were lost). */

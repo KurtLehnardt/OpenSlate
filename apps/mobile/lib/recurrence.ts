@@ -259,7 +259,8 @@ const END_BOUND_LIMIT = 5000
  * Null when the rule does not end or cannot be read (or a COUNT is too long to
  * expand). A split's old series (splitRule) ends before the cut, and the cut is
  * not after the new series' start (lib/event-series.ts updateFollowing), so the
- * old series' bound is always before the new series starts.
+ * old series' bound is before the new series starts at split time; a later edit
+ * of either series can change that, which the sync push allows for (#342).
  */
 export function seriesEndBound(rule: string, seriesStart: string): string | null {
   try {

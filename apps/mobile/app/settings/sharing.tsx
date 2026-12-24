@@ -19,11 +19,13 @@ import {
   sharingCopy,
   SharingError,
   type CloudKitCheckReport,
+  type HeldBackItem,
   type Participant,
   type ShareAnchor,
   type ZoneRef,
 } from '../../components/sync/syncRuntime'
 import { deleteInviteQrCodes } from '../../lib/backup/cache-files'
+import { dayKeyLabel } from '../../lib/dates'
 import { eraseFlow } from '../../lib/backup/flows'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { logError } from '../../lib/logger'
@@ -48,8 +50,10 @@ const {
   countLines,
   errorText,
   fileCountLines,
+  heldBackLabel,
   joinMessage,
   joinQuestion,
+  moreHeldBack,
   noticeText,
   ownerMessage,
   participantLine,
@@ -61,6 +65,21 @@ const {
 } = sharingCopy
 
 type Busy = null | 'on' | 'join' | 'replace' | 'delete' | 'off' | 'sync' | 'check' | 'invite' | 'qr' | 'remove' | 'stop' | 'leave'
+
+/** How many held-back changes the status names one by one (#342); the rest are counted. */
+const HELD_BACK_SHOWN = 3
+
+/** Where a held-back change opens, by table: the screens that show one row by its id. */
+const HELD_BACK_ROUTES: Readonly<Record<string, string>> = {
+  events: '/event/',
+  lists: '/list/',
+  recipes: '/recipe/',
+  tasks: '/task/',
+  pantry_items: '/pantry/',
+}
+
+const heldBackRoute = (item: HeldBackItem): string | null =>
+  item.exists && HELD_BACK_ROUTES[item.table] ? `${HELD_BACK_ROUTES[item.table]}${encodeURIComponent(item.id)}` : null
 
 /** The QR code's side in pixels (drawn on the device, shown at half that in points). */
 const QR_SIZE = 600
@@ -214,6 +233,9 @@ export default function HouseholdSharingScreen() {
     const d = new Date(iso)
     return Number.isNaN(d.getTime()) ? 'at an unknown time' : formatDateTime(d)
   }
+
+  /** An event's start (a wall-clock time on this device): the day of an all-day event, else date and time. */
+  const formatWhen = (start: string, allDay: boolean) => (allDay ? dayKeyLabel(start.slice(0, 10)) : formatTime(start))
 
   /** The PIN (or, with no PIN set, an admin profile) right before an action. */
   const mayAct = (reason: string) => requireAdminAccess(reason, { destructive: { member: memberRef.current } })
@@ -433,6 +455,9 @@ export default function HouseholdSharingScreen() {
   const status = view?.status
   const disabled = busy !== null
   const counts = status ? countLines(status) : []
+  const heldBackShown = (view?.heldBack ?? []).slice(0, HELD_BACK_SHOWN)
+  // Only below a named one: a status an older build wrote names none, and the count above says it all (#343 review, N3).
+  const heldBackMore = status && heldBackShown.length > 0 ? moreHeldBack(status.heldBack - heldBackShown.length) : null
   const mismatch = enabled && status?.paused === 'household_mismatch' && view?.zone
 
   const button = (label: string, onPress: () => void, kind: 'primary' | 'outline' | 'danger', which: Exclude<Busy, null>) => {
@@ -526,6 +551,30 @@ export default function HouseholdSharingScreen() {
               </Text>
             ))
           : null}
+        {/* Which changes cannot be shared (#342), so the person can find one and edit it. */}
+        {enabled
+          ? heldBackShown.map((item) => {
+              const label = heldBackLabel(item, formatWhen)
+              const route = heldBackRoute(item)
+              return route ? (
+                <TouchableOpacity
+                  key={`${item.table}:${item.id}`}
+                  style={styles.heldBack}
+                  onPress={() => router.push(route as never)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${label}`}
+                >
+                  <Text style={[styles.hint, styles.heldBackText, { color: colors.textPrimary }]}>{label}</Text>
+                  <Text style={[styles.link, { color: accent }]}>Open</Text>
+                </TouchableOpacity>
+              ) : (
+                <Text key={`${item.table}:${item.id}`} style={[styles.hint, { color: colors.textPrimary }]}>
+                  {label}
+                </Text>
+              )
+            })
+          : null}
+        {enabled && heldBackMore ? <Text style={[styles.hint, { color: colors.textPrimary }]}>{heldBackMore}</Text> : null}
         {enabled ? (
           <>
             {mismatch && view?.zone ? button('Use the household in iCloud', () => useHouseholdInICloud(view.zone!, null), 'primary', 'join') : null}
@@ -699,6 +748,8 @@ const styles = StyleSheet.create({
   nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, padding: 12 },
   nudgeText: { flex: 1, fontSize: 14, lineHeight: 20 },
   link: { fontSize: 15, fontWeight: '600', padding: 4 },
+  heldBack: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
+  heldBackText: { flex: 1 },
   button: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -4,8 +4,10 @@ import type { SyncView } from './runtime'
 import {
   countLines,
   errorText,
+  heldBackLabel,
   joinMessage,
   joinQuestion,
+  moreHeldBack,
   noticeText,
   pauseText,
   statusText,
@@ -23,6 +25,7 @@ const view = (over: Partial<SyncView> = {}): SyncView => ({
   upload: null,
   zone: { scope: 'private', zoneName: 'household', ownerName: 'owner' },
   pending: 0,
+  heldBack: [],
   ...over,
 })
 const at = (iso: string) => `at ${iso}`
@@ -65,6 +68,24 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
       '4 more changes wait for it.',
       '2 changes from other devices cannot be shown on this device yet. Updating OpenSlate may fix this.',
     ])
+  })
+
+  it('names a change that cannot be shared: an event by its title and when, any other row by its kind only (#342)', () => {
+    const when = (start: string, allDay: boolean) => `${allDay ? 'day' : 'at'} ${start}`
+    const ev = (title: string, allDay = false, recurring = false) => ({ table: 'events', id: 'e', exists: true, event: { title, start: '2026-12-16T17:00:00', allDay, recurring } })
+    expect(heldBackLabel(ev('Dentist'), when)).toBe('"Dentist", at 2026-12-16T17:00:00')
+    expect(heldBackLabel(ev('Soccer', false, true), when)).toBe('"Soccer", repeating from at 2026-12-16T17:00:00')
+    expect(heldBackLabel(ev('Fair', true), when)).toBe('"Fair", day 2026-12-16T17:00:00')
+    expect(heldBackLabel(ev('  '), when)).toBe('An event without a title, at 2026-12-16T17:00:00')
+    expect(heldBackLabel({ table: 'events', id: 'gone', exists: false }, when)).toBe('An event')
+    // Never a name, an email address or a phone number: only the kind of row.
+    expect(heldBackLabel({ table: 'members', id: 'm1', exists: true }, when)).toBe('A family member')
+    expect(heldBackLabel({ table: 'ics_subscriptions', id: 's1', exists: true }, when)).toBe('A calendar subscription')
+    expect(heldBackLabel({ table: 'not_a_table_yet', id: 'x', exists: true }, when)).toBe('A change on this device')
+    for (const t of SYNC_TABLES) expect(heldBackLabel({ table: t, id: 'x', exists: true }, when), t).not.toBe('A change on this device')
+    expect(moreHeldBack(0)).toBeNull()
+    expect(moreHeldBack(1)).toBe('And 1 other change that cannot be shared.')
+    expect(moreHeldBack(4)).toBe('And 4 other changes that cannot be shared.')
   })
 
   it('warns before Turn off with the unsent changes, the unfinished upload and what waits (11.1)', () => {
