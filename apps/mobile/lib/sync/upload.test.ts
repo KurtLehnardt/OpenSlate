@@ -651,6 +651,60 @@ describe('Replace iCloud with this device\'s data', () => {
     }
   })
 
+  // Convergence seed 130224 (#312): a member given to a chore (an event) that another device deleted, then a Replace that has it.
+  it.each([
+    { parent: 'tasks', id: 't9', row: { title: 'Laundry' }, link: 'task_members', key: 'task_id' },
+    { parent: 'events', id: 'e9', row: { title: 'Soccer', start_time: '2026-12-02T17:00:00' }, link: 'event_members', key: 'event_id' },
+  ])('$link: a Replace brings back what the phone deleted, as the iPad has it; a member the tablet added meanwhile goes with the deletion if the tablet pulled it, and stays if it did not (#312)', async ({ parent, id, row, link, key }) => {
+    for (const pulled of [true, false]) {
+      const ck = new FakeCloudKit()
+      const { ipad, phone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert(parent, { id, household_id: 'h1', ...row })
+          await d.insert(link, { id: 'kept', [key]: id, member_id: 'm1' })
+        },
+      })
+      const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+      expect((await tablet.engine.join(zone)).kind).toBe('joined')
+      await turnOffSync(ipad.db)
+      await phone.remove(parent, id)
+      expect((await phone.sync()).kind).toBe('ok')
+      // The tablet has not heard of the deletion. The renamed list is a save that conflicts with the
+      // Replace's, so the sync that pulled the deletion pulls again, and brings the parent back itself.
+      await tablet.insert(link, { id: 'late', [key]: id, member_id: 'm2' })
+      await tablet.update('lists', 'l1', { name: 'Shops' })
+      const replace = async () => {
+        expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+        expect((await ipad.upload()).kind).toBe('uploaded')
+      }
+      if (pulled) {
+        let armed = true
+        ck.onBefore(async (call) => {
+          if (!armed || call.method !== 'modifyAtomic') return
+          armed = false
+          // Delete wins (8.4): the parent went, and with it both member rows, the one never sent included.
+          expect(await tablet.get(parent, id)).toBeNull()
+          expect(await tablet.all(link)).toEqual([])
+          await replace()
+        })
+        expect((await tablet.sync()).kind).toBe('ok')
+        ck.onBefore(null)
+        expect(armed).toBe(false)
+        expect(await tablet.get(parent, id)).not.toBeNull()
+      } else await replace()
+      await syncUntilQuiet([tablet, ipad, phone])
+      const members = pulled ? ['kept'] : ['kept', 'late']
+      for (const d of [ipad, phone, tablet]) {
+        const where = `${d.name}, ${pulled ? 'deletion pulled' : 'deletion not pulled'}`
+        expect(await d.get(parent, id), where).not.toBeNull()
+        expect((await d.all(link)).map((x) => x.id), where).toEqual(members)
+        expect(await d.changeLog(), where).toEqual([])
+        expect(await d.quarantine(), where).toEqual([])
+      }
+      expect(ck.rowNames(zone).filter((n) => n.startsWith(`${link}:`))).toEqual(members.map((m) => `${link}:${m}`))
+    }
+  })
+
   it('a deletion CloudKit refuses for good does not wedge the Replace: the push gets it and pauses on it, and a dinner here on its day waits for it (#290)', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck)
