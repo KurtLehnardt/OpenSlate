@@ -57,6 +57,52 @@ function householdSync(): { enabled: boolean; container?: string } {
   return container ? { enabled: flag === '1', container } : { enabled: flag === '1' }
 }
 
+/** Android's largest versionCode; iOS has no tighter limit on a one-number buildNumber. */
+const MAX_BUILD_NUMBER = 2100000000
+
+interface BuildIdentity {
+  ios: { buildNumber?: string }
+  android: { versionCode?: number }
+  extra: { build?: { sha?: string; builtAt?: string } }
+}
+
+/**
+ * The identity of a build made outside EAS (scripts/ios-device-install.sh). Every
+ * such build used to report build "1", so household sync (lib/sync/engine.ts),
+ * which rechecks the quarantine and retries held-back records and files when the
+ * build changes, never saw an update (architecture review H1).
+ *
+ * OPENSLATE_BUILD_NUMBER becomes ios.buildNumber and android.versionCode: the
+ * script sets the commit count (`git rev-list --count HEAD`), which grows along
+ * main. OPENSLATE_BUILD_SHA (the short commit, ending in "-dirty" when the tree
+ * had uncommitted changes) and OPENSLATE_BUILD_TIME (UTC, like 20261223T174500Z)
+ * go into extra.build for Settings > About, bug reports and the sync build key
+ * (lib/app-info.ts), so every rebuild counts as a new build.
+ *
+ * All three are unset in EAS builds: there eas.json's autoIncrement, with the
+ * remote version source, owns the build number, so nothing is written here.
+ */
+function buildIdentity(): BuildIdentity {
+  const number = process.env.OPENSLATE_BUILD_NUMBER ?? ''
+  const sha = process.env.OPENSLATE_BUILD_SHA ?? ''
+  const builtAt = process.env.OPENSLATE_BUILD_TIME ?? ''
+  if (number !== '' && !(/^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= MAX_BUILD_NUMBER)) {
+    throw new Error(`OPENSLATE_BUILD_NUMBER must be a whole number from 1 to ${MAX_BUILD_NUMBER}, got "${number}".`)
+  }
+  if (sha !== '' && !/^[0-9a-f]{7,40}(-dirty)?$/.test(sha)) {
+    throw new Error(`OPENSLATE_BUILD_SHA must be a lowercase commit hash, optionally ending in -dirty, got "${sha}".`)
+  }
+  if (builtAt !== '' && !/^[0-9]{8}T[0-9]{6}Z$/.test(builtAt)) {
+    throw new Error(`OPENSLATE_BUILD_TIME must be a UTC time like 20261223T174500Z, got "${builtAt}".`)
+  }
+  const build = { ...(sha !== '' ? { sha } : {}), ...(builtAt !== '' ? { builtAt } : {}) }
+  return {
+    ios: number !== '' ? { buildNumber: number } : {},
+    android: number !== '' ? { versionCode: Number(number) } : {},
+    extra: Object.keys(build).length > 0 ? { build } : {},
+  }
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'OpenSlate',
@@ -77,6 +123,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // the layouts react to window width. Do not set this to true.
     requireFullScreen: false,
     bundleIdentifier: 'com.openslate.app',
+    // Only in a build made by scripts/ios-device-install.sh (see buildIdentity above).
+    ...buildIdentity().ios,
     config: {
       /**
        * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
@@ -112,6 +160,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundColor: '#3B82F6',
     },
     package: 'com.openslate.app',
+    ...buildIdentity().android,
     /**
      * No `permissions` array on purpose.
      *
@@ -126,7 +175,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * the installed plugins require, which is what Play's permissions
      * disclosure is checked against. Add `blockedPermissions` if a dependency
      * ever drags in something unwanted.
+     *
+     * Blocked: the photo library permission that expo-media-library's own manifest declares. The
+     * screensaver's albums from Photos are iOS only (docs/specs/photos-library-albums.md), and the
+     * Android photo picker that the Photos screen uses needs no permission.
      */
+    blockedPermissions: ['android.permission.READ_MEDIA_VISUAL_USER_SELECTED'],
     intentFilters: [
       {
         action: 'VIEW',
@@ -185,16 +239,44 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
        * screen. The microphone is declared unused (false) so no microphone
        * string or Android permission is added. Only a build with household sync
        * (OPENSLATE_ICLOUD_SYNC=1) says that Household sharing can store photos in
-       * the household's iCloud; every other build says what it always said.
+       * the household's iCloud; every other build says they stay on the device.
+       * Both texts also name the screensaver's albums from Photos, read on the
+       * device only and never uploaded (expo-media-library below sets no text).
        */
       'expo-image-picker',
       {
         photosPermission: householdSync().enabled
-          ? "OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account."
-          : 'OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device and are never uploaded.',
+          ? "OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account. OpenSlate also shows the albums you choose from your photo library on its screensaver; those are read on this device only and never uploaded."
+          : 'OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document, and shows the albums you choose from your photo library on its screensaver, reading them on this device only. They stay on this device and are never uploaded.',
         cameraPermission:
           'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
         microphonePermission: false,
+      },
+    ],
+    [
+      /**
+       * Albums from the Photos library on the screensaver (docs/specs/photos-library-albums.md),
+       * iOS only. Adding this plugin needs a native rebuild.
+       *
+       * No photosPermission here on purpose: the plugin then keeps the NSPhotoLibraryUsageDescription
+       * that expo-image-picker writes above (it only fills the key when it is empty), so there is one
+       * text, whichever plugin runs first. Read only: the "add photos" string is removed
+       * (savePhotosPermission: false), since the app never saves to the library. iOS's own "select
+       * more photos" alert is turned off (PHPhotoLibraryPreventAutomaticLimitedAccessAlert): with
+       * Selected Photos access the album picker offers Manage selection itself. Prebuild would apply
+       * this plugin by itself with its defaults (an add-photos string, audio access); listing it here
+       * sets these instead.
+       *
+       * Android: the feature is not offered (the settings hide it), so no media permission is added
+       * (granularPermissions: []) and the one the library's own manifest declares is blocked
+       * (android.blockedPermissions above).
+       */
+      'expo-media-library',
+      {
+        savePhotosPermission: false,
+        isAccessMediaLocationEnabled: false,
+        preventAutomaticLimitedAccessAlert: true,
+        granularPermissions: [],
       },
     ],
     [
@@ -257,5 +339,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     eas: {
       projectId: easProjectId(),
     },
+    // extra.build, read by lib/app-info.ts; absent in EAS builds.
+    ...buildIdentity().extra,
   },
 })

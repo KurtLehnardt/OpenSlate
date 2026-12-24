@@ -19,6 +19,13 @@ export interface PlaylistEntry {
   kind: MediaType
   /** A video's length in whole seconds, or null when unknown (and for photos). */
   durationSeconds: number | null
+  /**
+   * Set only for an item read from the Photos library (docs/specs/photos-library-albums.md): its
+   * PhotoKit id. Such an entry has no file of its own (fileName is ''); see assetUri.
+   */
+  assetId?: string
+  /** A Photos library item's uri (`ph://` on iOS), which expo-image shows directly. A video still needs its file (lib/photos-library/prefetch). */
+  assetUri?: string
 }
 
 /** The album fields selection needs. */

@@ -28,6 +28,12 @@
  * interval, then (when the video is still playing) the rest up to the limit.
  * With setVideosPlay(false) (Reduce Motion) a video slide is held like a photo.
  * A lone video (no next slide) has no timer: the view loops it.
+ *
+ * Prefetch one ahead (Photos library videos, docs/specs/photos-library-albums.md):
+ * when the slide right after the one on screen has no uri yet, deps.prefetch is
+ * asked for it. The slideshow never waits for it: until it has a uri it plays past
+ * it like a missing file. The prefetcher calls refreshFiles() when it is ready
+ * (it becomes the next slide if it still is) or reportFailed() when it is not.
  */
 import type { MediaType } from '../media'
 import { videoMaxHoldMs } from '../video'
@@ -63,6 +69,12 @@ export interface SlideshowDeps {
   /** The order of pass `pass` (0, 1, 2, ...). Defaults to the order given, every pass. */
   arrange?: Arrange
   timers?: SlideshowTimers
+  /**
+   * Asked for the slide right after the one on screen (or the first one, while none can show) when
+   * resolveUri has no uri for it. True: it is being fetched (nothing further ahead is asked for).
+   * False: it cannot be (a missing file); the next one without a uri is asked for instead.
+   */
+  prefetch?: (entry: PlaylistEntry) => boolean
 }
 
 export interface SlideshowOptions {
@@ -88,6 +100,8 @@ export interface Slideshow {
   resume: () => void
   /** The photo with this id could not be shown (decode error): never pick it again, move on. */
   reportFailed: (id: string) => void
+  /** A file became available (a prefetched video): recompute the slide on screen and the next one. The slide on screen keeps its timer. */
+  refreshFiles: () => void
   /** The video with this id played to its end. It moves on once the interval has also passed. */
   reportVideoEnded: (id: string) => void
   /** Whether videos play at all. Off, a video slide is held for the interval like a photo. */
@@ -164,6 +178,36 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
     return nextOrder.order
   }
 
+  /**
+   * Prefetch one ahead: the entries between the slide on screen and the next one that can play have no uri.
+   * Ask for the first of them that can be fetched (a library video); one is enough.
+   */
+  function prefetchAhead(curIndex: number | null): void {
+    const prefetch = deps.prefetch
+    if (!prefetch) return
+    const ask = (list: readonly PlaylistEntry[], from: number, to: number, skipId: string | null): boolean => {
+      for (let i = from; i < to; i++) {
+        const e = list[i]
+        if (failed.has(e.id) || e.id === skipId) continue
+        if (deps.resolveUri(e) !== null) return true // the next slide can play: nothing to fetch
+        if (prefetch(e)) return true
+      }
+      return false
+    }
+    if (curIndex === null) {
+      // Nothing can show yet: ask for the first entry (from the cursor, wrapping) that can be fetched.
+      const n = entries.length
+      for (let step = 0; step < n; step++) {
+        const e = entries[(((cursor + step) % n) + n) % n]
+        if (!failed.has(e.id) && prefetch(e)) return
+      }
+      return
+    }
+    if (ask(entries, curIndex + 1, entries.length, null)) return
+    const order = orderOfNextPass()
+    ask(order, 0, order.length, entries[curIndex].id)
+  }
+
   /** Recompute current and next from the cursor; notify only when either changed. */
   function refresh(): void {
     const cur = firstPlayable(entries, cursor, deps.resolveUri, failed)
@@ -188,6 +232,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
       }
       next = { current: slideOf(entries, cur.index, cur.uri), next: nextSlide }
     }
+    if (entries.length > 0) prefetchAhead(cur ? cur.index : null)
     const a = snapshot
     const same =
       a.current?.id === next.current?.id &&
@@ -381,6 +426,12 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
       videoPlay = play
       video = null
       if (handle !== null) arm()
+    },
+    refreshFiles() {
+      const before = snapshot.current?.id ?? null
+      refresh()
+      // A slide appeared where none could show, or a next slide appeared for a lone one: start its interval.
+      if (snapshot.current?.id !== before || handle === null) arm()
     },
     reportFailed(id) {
       if (!entries.some((e) => e.id === id) && !base.some((e) => e.id === id)) return

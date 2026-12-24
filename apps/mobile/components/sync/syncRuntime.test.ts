@@ -54,7 +54,7 @@ vi.mock('expo-secure-store', () => secureStore)
 vi.mock('expo-file-system', () => fileSystem.module)
 vi.mock('expo', () => ({ requireOptionalNativeModule: () => state.native }))
 vi.mock('../../lib/db/client', () => ({ getDb }))
-vi.mock('../../lib/app-info', () => ({ getAppVersionInfo: () => ({ version: '1.0.0', build: '7' }) }))
+vi.mock('../../lib/app-info', () => ({ appBuildKey: () => '1.0.0 (7)' }))
 
 const { openNodeDriver } = await import('../../lib/db/testing/node-driver')
 const { MIGRATIONS, runMigrations } = await import('../../lib/db/migrations')

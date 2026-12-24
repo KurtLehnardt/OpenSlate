@@ -106,3 +106,61 @@ describe('SlideshowLayers with videos', () => {
     m.unmount()
   })
 })
+
+describe('SlideshowLayers with Photos library photos (docs/specs/photos-library-albums.md)', () => {
+  const libPhoto = (id: string): Slide => ({ id: `lib:${id}`, uri: `ph://${id}/L0/001`, caption: null, kind: 'photo', durationSeconds: null })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('shows a library photo from its ph:// uri, decoded at screen size and not cached, like a stored one', () => {
+    const first = libPhoto('p1')
+    const m = mount(layers(first, libPhoto('p2')))
+    const img = images.get('lib:p1') as { source?: { uri: string }; cachePolicy?: string; enforceEarlyResizing?: boolean }
+    expect(img.source?.uri).toBe('ph://p1/L0/001')
+    expect(img.cachePolicy).toBe('none')
+    expect(img.enforceEarlyResizing).toBe(true)
+    // Once it shows, the next one is prepared hidden: its iCloud download starts one ahead.
+    load(first)
+    expect(images.get('lib:p2')?.source?.uri).toBe('ph://p2/L0/001')
+    m.unmount()
+  })
+
+  it('a library photo that never appears (a stalled download) is reported after LIBRARY_PHOTO_LOAD_TIMEOUT_MS, so the slideshow moves on', async () => {
+    vi.useFakeTimers()
+    const { LIBRARY_PHOTO_LOAD_TIMEOUT_MS } = await import('../../lib/screensaver/layers')
+    const onFailed = vi.fn()
+    const m = mount(layers(libPhoto('stuck'), null, { onFailed }))
+    act(() => vi.advanceTimersByTime(LIBRARY_PHOTO_LOAD_TIMEOUT_MS - 1))
+    expect(onFailed).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(onFailed).toHaveBeenCalledWith('lib:stuck')
+    m.unmount()
+  })
+
+  it('at the default 20 s interval the stalled photo is reported just before the interval ends, so it is marked failed instead of retried every pass', async () => {
+    vi.useFakeTimers()
+    const onFailed = vi.fn()
+    const m = mount(layers(libPhoto('stuck'), null, { onFailed, intervalMs: 20_000 }))
+    act(() => vi.advanceTimersByTime(19_749))
+    expect(onFailed).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(onFailed).toHaveBeenCalledWith('lib:stuck')
+    m.unmount()
+  })
+
+  it('a library photo that loads in time is never reported, and a stored photo has no such timer', async () => {
+    vi.useFakeTimers()
+    const { LIBRARY_PHOTO_LOAD_TIMEOUT_MS } = await import('../../lib/screensaver/layers')
+    const onFailed = vi.fn()
+    const p = libPhoto('ok')
+    const m = mount(layers(p, null, { onFailed }))
+    load(p)
+    act(() => vi.advanceTimersByTime(LIBRARY_PHOTO_LOAD_TIMEOUT_MS * 2))
+    expect(onFailed).not.toHaveBeenCalled()
+    m.unmount()
+    const stored = mount(layers(photo('s'), null, { onFailed }))
+    act(() => vi.advanceTimersByTime(LIBRARY_PHOTO_LOAD_TIMEOUT_MS * 2))
+    expect(onFailed).not.toHaveBeenCalled()
+    stored.unmount()
+  })
+})

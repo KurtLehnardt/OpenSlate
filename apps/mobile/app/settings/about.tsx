@@ -12,7 +12,7 @@ export default function AboutScreen() {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
-  const { version: appVersion, build: buildNumber } = getAppVersionInfo()
+  const { version: appVersion, build: buildNumber, sha, builtAt } = getAppVersionInfo()
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
@@ -23,6 +23,12 @@ export default function AboutScreen() {
         </View>
         <Text style={styles.appName}>OpenSlate</Text>
         <Text style={styles.versionText}>Version {appVersion}{buildNumber ? ` (${buildNumber})` : ''}</Text>
+        {/* Only a build made by scripts/ios-device-install.sh has these (app.config.ts, buildIdentity). */}
+        {sha || builtAt ? (
+          <Text style={styles.buildText} selectable>
+            {[sha ? `Commit ${sha}` : '', builtAt ? `built ${builtAt}` : ''].filter(Boolean).join(', ')}
+          </Text>
+        ) : null}
 
         <Text style={styles.localNote}>
           Everything is stored on this device. No account, no cloud, except Sign in with Kroger (Labs): its sign-in passes through OpenSlate's token
@@ -107,6 +113,13 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   versionText: {
     fontSize: 14,
     color: colors.textSecondary,
+    marginBottom: 16,
+  },
+  // Sits under the version, so it takes the version's bottom margin.
+  buildText: {
+    fontSize: 13,
+    color: colors.textTertiary,
+    marginTop: -12,
     marginBottom: 16,
   },
   localNote: {

@@ -10,6 +10,7 @@
  * not discard the others (the same rule the web parseSettings follows).
  */
 
+import { normalizeAlbumRefs, type LibraryAlbumRef } from '../photos-library/albums'
 import { parseHHmm, toHHmm } from './sleep-window'
 
 /** Idle timeout choices, in minutes (the same list as the web form, without "Never": use Enable). */
@@ -100,6 +101,12 @@ export interface ScreensaverSettings {
   albumMode: AlbumMode
   /** Photos source, albumMode 'chosen': album ids. */
   albumIds: string[]
+  /**
+   * Photos source: albums of this device's Photos library (iCloud Photos included), read in place, never
+   * imported (docs/specs/photos-library-albums.md). Played together with the imported albums above.
+   * Device only like every field here: each device chooses from its own library, and only the choice is kept.
+   */
+  libraryAlbums: LibraryAlbumRef[]
   /** Photos source: one of INTERVAL_SECONDS_OPTIONS. */
   intervalSeconds: number
   /** Photos source: random order (a new order each time the overlay appears) instead of album order. */
@@ -147,6 +154,8 @@ export const SCREENSAVER_DEFAULTS: Readonly<ScreensaverSettings> = Object.freeze
   source: 'clock',
   albumMode: 'marked',
   albumIds: [],
+  // None: until the person adds library albums, nothing reads the photo library.
+  libraryAlbums: [],
   intervalSeconds: 20,
   shuffle: true,
   showCaption: false,
@@ -212,6 +221,7 @@ export function normalizeSettings(raw: unknown): ScreensaverSettings {
     source: oneOf(SCREENSAVER_SOURCES, s.source) ? s.source : d.source,
     albumMode: oneOf(ALBUM_MODES, s.albumMode) ? s.albumMode : d.albumMode,
     albumIds: idList(s.albumIds),
+    libraryAlbums: normalizeAlbumRefs(s.libraryAlbums),
     intervalSeconds: (INTERVAL_SECONDS_OPTIONS as readonly unknown[]).includes(s.intervalSeconds) ? (s.intervalSeconds as number) : d.intervalSeconds,
     shuffle: typeof s.shuffle === 'boolean' ? s.shuffle : d.shuffle,
     showCaption: typeof s.showCaption === 'boolean' ? s.showCaption : d.showCaption,
