@@ -71,6 +71,20 @@ jobs:
       - name: Vitest (mobile)
         run: pnpm --filter @skylite/mobile exec vitest run
 
+  # The in-process app harness (apps/mobile/integration/README.md): the real app/_layout.tsx and
+  # routes on node:sqlite under jsdom. A job of its own, so it runs beside the unit suite instead of
+  # after it.
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: Vitest (mobile integration)
+        run: pnpm --filter @skylite/mobile run test:integration
+
   build-web:
     name: Build web
     runs-on: ubuntu-latest
@@ -154,13 +168,14 @@ jobs:
     name: CI
     runs-on: ubuntu-latest
     if: always()
-    needs: [lint, typecheck, unit, build-web, build-mobile, guardrails]
+    needs: [lint, typecheck, unit, integration, build-web, build-mobile, guardrails]
     steps:
       - name: Report
         run: |
           echo "lint:         ${{ needs.lint.result }}"
           echo "typecheck:    ${{ needs.typecheck.result }}"
           echo "unit:         ${{ needs.unit.result }}"
+          echo "integration:  ${{ needs.integration.result }}"
           echo "build-web:    ${{ needs.build-web.result }}"
           echo "build-mobile: ${{ needs.build-mobile.result }}"
           echo "guardrails:   ${{ needs.guardrails.result }}"

@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 // Tests live under lib/, hooks/, components/, modules/ and theme/ (never app/: expo-router treats every file there as a route).
+// integration/ (the whole app on node:sqlite under jsdom) is a separate project: integration/vitest.config.ts.
 export default defineConfig({
   resolve: {
     // Repos import lib/utils (generateId), which imports the RN polyfill.
