@@ -439,6 +439,13 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const name = recordName('events', id)
     return toWrite.has(name) || (!deletionNames.has(name) && pending.get(name) !== 'D' && (await rowExists('events', id)))
   }
+  /** Whether a master (events row) was created here and is not in the cloud yet: a pending save, no live sync_records entry. */
+  const unsentMaster = async (id: string): Promise<boolean> => {
+    const name = recordName('events', id)
+    const op = pending.get(name)
+    const k = await knownOf(name)
+    return (op === 'I' || op === 'U') && (!k || k.deleted)
+  }
   const masterRow = async (id: string): Promise<BackupRow | null> => toWrite.get(recordName('events', id))?.row ?? (await localRow('events', id))
   /**
    * Of two versions of an override under two masters that both hold, the master a
@@ -722,6 +729,29 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
           if (!here && next !== null) detached[v.name] = next
         }
         continue
+      }
+      // A version that lost to a pending local edit here, under another master, when one of the two
+      // masters is not here (#347): the one R names waits in quarantine (a stricter build) or is not
+      // here yet, or the local row is held without its master (sync.detached). This device cannot
+      // compare them (8.3, a move survives), and it never had the move R may carry: pushed as it is,
+      // its stale master would overwrite a split's move on every device. So the local edit takes R's
+      // master and original start, held without a master while that master is not here (#289), and
+      // the push sends it. A row under a master created here that is not in the cloud yet is itself a
+      // split's move made here, concurrent with R's: it keeps its master, and is pushed over R.
+      if (v.lost && next !== null && !(await knownDeleted(recordName('events', next)))) {
+        const nextHere = await masterHolds(next)
+        if (own === null || (!nextHere && !(await unsentMaster(own)))) {
+          if (nextHere) {
+            if (await setMaster(v.id, next, v.local.updated_at, v.row.original_start)) {
+              moved.add(v.name)
+              delete detached[v.name]
+            }
+          } else if (await setMaster(v.id, null, v.local.updated_at, v.row.original_start)) {
+            moved.add(v.name)
+            detached[v.name] = next
+          }
+          continue
+        }
       }
       // Two concurrent versions under two masters that both hold (8.3 rule 4): the move
       // wins, whichever version wins on stamps. The merged row is pushed.
