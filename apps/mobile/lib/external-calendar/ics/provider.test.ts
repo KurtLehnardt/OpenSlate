@@ -324,3 +324,54 @@ describe('R2-2 one budget for the whole list call', () => {
   })
 })
 
+describe('two reads of a new copy at the same time (the calendar, and an open event of it)', () => {
+  const day = { start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') }
+  const instant = { start: new Date('2026-12-03T10:00:00Z'), end: new Date('2026-12-03T10:00:00.001Z') }
+  const feed = (id: string) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:${id}\r\nDTSTART:20261203T100000Z\r\nSUMMARY:${id}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`
+
+  /** Every parse takes longer than the whole budget. */
+  function slow(ids: string[]) {
+    let clock = 0
+    const parsed: string[] = []
+    const marked: string[] = []
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...reads(() => ids.map((id) => ({ sub: makeSub({ id }), body: feed(id) }))),
+      parse: (text) => {
+        clock += 1600
+        parsed.push(/UID:(\w+)/.exec(text)![1])
+        return parseCalendar(text)
+      },
+      budgetMs: 1500,
+      now: () => clock,
+      onTooComplex: (id) => void marked.push(id),
+    })
+    return { provider, parsed, marked }
+  }
+
+  it('parses the copy once, and the second read finds the event after the slow parse of the first', async () => {
+    const { provider, parsed } = slow(['a'])
+    const [month, detail] = await Promise.all([provider.list(day), provider.list(instant)])
+    expect(parsed).toEqual(['a'])
+    expect(month.map((e) => e.title)).toEqual(['a'])
+    expect(detail.map((e) => e.title)).toEqual(['a'])
+  })
+
+  it('an open event is found although another subscription used up the time', async () => {
+    const { provider, parsed, marked } = slow(['a', 'b'])
+    const [month, detail] = await Promise.all([provider.list(day), provider.list(instant, 'b')])
+    expect(month.map((e) => e.title)).toEqual(['a']) // the calendar gives up on b, as before
+    expect(detail.map((e) => e.title)).toEqual(['b'])
+    expect([...parsed].sort()).toEqual(['a', 'b'])
+    expect(marked).toEqual([])
+  })
+
+  it('reads only the subscription asked for, and keeps the parsed copies of the others', async () => {
+    const { provider, parsed } = slow(['a', 'b'])
+    expect((await provider.list(day, 'b')).map((e) => e.title)).toEqual(['b'])
+    expect(parsed).toEqual(['b'])
+    await provider.list(day, 'a')
+    await provider.list(day, 'b')
+    expect(parsed).toEqual(['b', 'a'])
+  })
+})

@@ -92,7 +92,11 @@ vi.mock('../../theme', () => ({
   readableOnLoose: (c: string) => c,
 }))
 vi.mock('../../lib/event-colors', () => ({ resolveEventColor: () => '#123' }))
-vi.mock('../../lib/external-calendar/device/detail', () => ({ loadDeviceEventDetail: async () => null, realDetailDeps: () => ({}) }))
+vi.mock('../../lib/external-calendar/device/detail', () => ({
+  loadDeviceEventDetail: async () => null,
+  realDetailDeps: () => ({}),
+  detailInZone: (d: unknown) => d,
+}))
 vi.mock('../../lib/external-calendar/device/actions', () => ({
   removeDeviceEvent: async () => void state.log.push('device-delete'),
   saveDeviceEdit: async () => undefined,

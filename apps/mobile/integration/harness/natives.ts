@@ -108,6 +108,13 @@ export const keepAwake = {
 
 // ---- expo-calendar (EventKit): no calendars, permission undetermined until asked ----------------
 
+/** EventKit answers nothing without access. */
+const granted = () => {
+  const c = world().calendar
+  if (c.permission !== 'granted') throw new Error('expo-calendar fake: no calendar access')
+  return c
+}
+
 export const calendar = {
   EntityTypes: { EVENT: 'event', REMINDER: 'reminder' },
   Availability: { BUSY: 'busy', FREE: 'free', TENTATIVE: 'tentative', UNAVAILABLE: 'unavailable', NOT_SUPPORTED: 'notSupported' },
@@ -119,10 +126,13 @@ export const calendar = {
     if (c.permission === 'undetermined') c.permission = c.answer
     return permission(c.permission)
   },
-  getCalendarsAsync: async () => [],
-  getEventsAsync: async () => [],
-  getEventAsync: async () => {
-    throw new Error('expo-calendar fake: no such event')
+  getCalendarsAsync: async () => granted().calendars,
+  getEventsAsync: async (calendarIds: string[], start: Date, end: Date) =>
+    granted().events.filter((e) => calendarIds.includes(e.calendarId) && new Date(e.startDate) < end && new Date(e.endDate) > start),
+  getEventAsync: async (id: string) => {
+    const event = granted().events.find((e) => e.id === id)
+    if (!event) throw new Error('expo-calendar fake: no such event')
+    return event
   },
   createEventAsync: async () => {
     throw new Error('expo-calendar fake: createEventAsync is not modelled')

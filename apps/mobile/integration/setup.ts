@@ -49,13 +49,18 @@ vi.mock('react-native-gesture-handler', async () => (await import('./harness/nat
 // The device database: lib/db/client.ts opens it through openExpoDriver() and then runs the real
 // startup (migrations, the fresh-install Keychain reset, pantry keys, change_log compaction).
 vi.mock('../lib/db/expo-driver', async () => {
-  const { openNodeDriver } = await import('../lib/db/testing/node-driver')
+  const { openNodeConnection } = await import('../lib/db/testing/node-driver')
+  const { createDriver } = await import('../lib/db/driver')
+  const { recordingConnection } = await import('./harness/sql-recorder')
   const { world } = await import('./harness/world')
   return {
     DB_NAME: 'openslate.db',
     LEGACY_DB_NAME: 'skylite.db',
     openExpoDriver: async () => {
-      const d = openNodeDriver(world().dbPath)
+      // openNodeDriver(), with a tap a test can turn on to see the SQL the app runs (natives.sql).
+      const conn = recordingConnection(openNodeConnection(world().dbPath))
+      const d = { ...createDriver(conn), close: () => conn.close() }
+      world().sql = conn
       world().drivers.add(d)
       return d
     },

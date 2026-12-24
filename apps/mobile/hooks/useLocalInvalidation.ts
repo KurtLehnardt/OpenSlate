@@ -65,6 +65,7 @@ export function invalidatePlan(queryClient: QueryClient, plan: InvalidationPlan)
  *   ['notification-prefs']                ['pantry', ...] (pantry screens, a later task)
  *   ['albums', ...]  ['media', ...]       (Photos screens, issue #176)
  *   ['ics-subscriptions', householdId]   ['external-events', ...]   (Calendars settings, calendar views)
+ *   ['external-event', key]               (one event of a subscribed calendar, app/event/external.tsx)
  *   ['screensaver-settings']              (kv: hooks/useScreensaverSettings.ts)
  *   ['time-format']                       (kv: hooks/useTimeFormat.ts)
  *   ['external-events', start, end]       (device calendars, read live from EventKit; the kv settings choose which)
@@ -94,14 +95,15 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   // Schema v5 photos: albums show a cover and a count, so both refresh both.
   albums: ['albums', 'media'],
   media: ['albums', 'media'],
-  // Schema v8 calendar subscriptions: the settings list, and the events they add to the calendar.
-  ics_subscriptions: ['ics-subscriptions', 'external-events'],
+  // Schema v8 calendar subscriptions: the settings list, the events they add to the calendar, and the open one.
+  ics_subscriptions: ['ics-subscriptions', 'external-events', 'external-event'],
   // Only the update status moved (a 304, an error): the settings list, not the events.
   [ICS_STATUS_TABLE]: ['ics-subscriptions'],
   // Schema v11 repeating meals: the meal planner reads them with the meals, the calendar through its meal provider.
   meal_series: ['meals', MEAL_CALENDAR_TOKEN],
-  // HouseholdContext holds the household; the calendar's meal provider reads its meal plan settings itself.
-  households: [MEAL_CALENDAR_TOKEN],
+  // HouseholdContext holds the household; the calendar's meal provider reads its meal plan settings itself, and the open
+  // event of a subscribed calendar its time zone.
+  households: [MEAL_CALENDAR_TOKEN, 'external-event'],
 }
 
 /**

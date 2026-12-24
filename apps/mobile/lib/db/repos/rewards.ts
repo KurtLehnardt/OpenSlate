@@ -61,14 +61,14 @@ export function createRewardsRepo(d: Driver, hooks: RepoHooks = {}): RewardsRepo
         // A pending request reserves stars; with the reward gone nobody could
         // decide it, so release them. Approved/rejected rows are kept
         // (reward_id -> NULL by ON DELETE SET NULL).
-        const released = await t.run(
+        await t.run(
           `UPDATE reward_redemptions SET status = 'rejected' WHERE reward_id = ? AND status = 'pending'`,
           [id]
         )
         const deleted = await t.run('DELETE FROM rewards WHERE id = ?', [id])
         if (deleted.changes === 0) return false
         emit('rewards')
-        if (released.changes > 0) emit('reward_redemptions')
+        emit('reward_redemptions') // released, or their reward_id nulled
         return true
       })
       // Release only a committed delete. Inside repos.tx the hook given here

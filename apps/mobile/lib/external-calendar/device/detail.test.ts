@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('expo-calendar', () => ({}))
 vi.mock('../../db/client', () => ({ getDb: async () => ({}) }))
 vi.mock('../../db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async () => {} }))
-const { buildDeviceDetail, loadDeviceEventDetail } = await import('./detail')
+const { buildDeviceDetail, detailInZone, loadDeviceEventDetail } = await import('./detail')
 const { encodeEventRef } = await import('./event-ref')
 
 const TZ = 'America/Denver'
@@ -50,6 +50,14 @@ describe('buildDeviceDetail (R6.1, R6.2, R6.5)', () => {
       sourceName: 'Gmail',
       recurring: false,
     })
+  })
+
+  it('is put in another household zone without reading the event again; an all-day event stays on its days', () => {
+    const d = buildDeviceDetail(raw() as never, calendar, [], TZ)!
+    expect(detailInZone(d, 'America/New_York')).toEqual({ ...d, start_time: '2026-12-21T17:00:00', end_time: '2026-12-21T18:00:00' })
+    expect(detailInZone(d, TZ)).toEqual(d)
+    const allDay = buildDeviceDetail(raw({ allDay: true }) as never, calendar, [], TZ)!
+    expect(detailInZone(allDay, 'Asia/Tokyo')).toEqual(allDay)
   })
 
   it('treats a detached occurrence without a rule as part of a series (finding 1)', () => {

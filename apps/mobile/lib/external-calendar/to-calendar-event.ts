@@ -27,7 +27,7 @@ export const FAMILY_LABEL = 'Family'
  * Wall-clock start and end. Timed events are placed in the household zone; an
  * all-day event is on whole days of the calendar, whatever the zone is.
  */
-export function wallClockFields(event: ExternalEvent, tz: string): { start_time: string; end_time: string } {
+export function wallClockFields(event: Pick<ExternalEvent, 'start' | 'end' | 'allDay'>, tz: string): { start_time: string; end_time: string } {
   if (event.allDay) {
     const local = deviceTimeZone()
     return { start_time: toWallClock(event.start, local), end_time: toWallClock(event.end, local) }
