@@ -10,7 +10,8 @@
     "web": "expo start --web",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:integration": "vitest run --config integration/vitest.config.ts"
   },
   "dependencies": {
     "@expo/dom-webview": "~0.2.8",
