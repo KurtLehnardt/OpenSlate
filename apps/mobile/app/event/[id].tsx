@@ -25,7 +25,7 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isDeviceEventRef } from '../../lib/external-calendar/device/event-ref'
-import { loadDeviceEventDetail, realDetailDeps, type DeviceEventDetail } from '../../lib/external-calendar/device/detail'
+import { detailInZone, loadDeviceEventDetail, realDetailDeps, type DeviceEventDetail } from '../../lib/external-calendar/device/detail'
 import { removeDeviceEvent, saveDeviceEdit } from '../../lib/external-calendar/device/actions'
 import type { DeviceEventInput } from '../../lib/external-calendar/device/write'
 import { EXTERNAL_EVENTS_KEY, isForegroundTransition } from '../../lib/external-calendar/refresh'
@@ -78,7 +78,7 @@ export default function EventDetailScreen() {
   // An event of one of the iPad's calendars has a reference id (lib/external-calendar/device/event-ref)
   // and is read from EventKit; everything else on this screen is shared with OpenSlate's own events.
   const isDevice = isDeviceEventRef(id)
-  const { data: event, isLoading } = useQuery({
+  const { data: loaded, isLoading } = useQuery({
     queryKey: ['event', id],
     queryFn: async (): Promise<EventDetail | DeviceEventDetail | null> =>
       isDevice
@@ -92,7 +92,13 @@ export default function EventDetailScreen() {
     // again whenever the screen asks for it and is not kept once the screen is gone.
     ...(isDevice ? { staleTime: 0, gcTime: 0 } : {}),
   })
-  const device: DeviceEventDetail | null = isDevice && event && 'ref' in event ? event : null
+  // The times of a device event are put in the household zone here, not only when it is read: the zone can change
+  // while the event is open, and nothing reads it again then.
+  const device: DeviceEventDetail | null = useMemo(
+    () => (isDevice && loaded && 'ref' in loaded ? detailInZone(loaded, timezone) : null),
+    [isDevice, loaded, timezone]
+  )
+  const event = device ?? loaded
 
   // Device views and this detail read EventKit live: refresh both after any write, failed or not, and when the app
   // returns to the foreground (the event may have changed in the Calendar app meanwhile).

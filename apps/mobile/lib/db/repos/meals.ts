@@ -210,6 +210,7 @@ export function createMealsRepo(d: Driver): MealsRepo {
     if (removed) {
       emit('meals')
       emit('events')
+      emit('event_members')
       return null
     }
     emitMealWrite(result)
@@ -285,8 +286,9 @@ export function createMealsRepo(d: Driver): MealsRepo {
       const res = await d.run('DELETE FROM meals WHERE id = ?', [id])
       if (res.changes === 0) return false
       emit('meals')
-      // The meal's linked calendar event (events.meal_id) is deleted by FK cascade.
+      // The meal's linked calendar event (events.meal_id) and its member rows are deleted by FK cascade.
       emit('events')
+      emit('event_members')
       return true
     },
 

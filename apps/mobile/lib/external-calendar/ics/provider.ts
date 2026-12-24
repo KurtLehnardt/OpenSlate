@@ -38,7 +38,15 @@ export interface IcsProviderDeps {
 export const TOO_COMPLEX_MESSAGE = 'this calendar is too complex to show in full, so some events may be missing'
 
 /** The provider, plus the route its events open (the optional routeFor of the shared seam). */
-export type IcsProvider = ExternalEventProvider & { routeFor(event: ExternalEvent): string; isActive(): Promise<boolean> }
+export type IcsProvider = ExternalEventProvider & {
+  /**
+   * With `only`, one subscription, read for one event the person has open: it gets the whole time budget for its
+   * expansion and is never given up for time spent waiting, because an empty answer would say the event is gone.
+   */
+  list(range: { start: Date; end: Date }, only?: string): Promise<ExternalEvent[]>
+  routeFor(event: ExternalEvent): string
+  isActive(): Promise<boolean>
+}
 
 export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   const parse = deps.parse ?? parseCalendar
@@ -55,7 +63,11 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
     // A parse cannot be stopped half way, so none starts once the budget is spent; the next call parses it.
     if (outOfTime()) return null
     const cache = await deps.loadCache(sub.id)
-    if (!cache || outOfTime()) return null
+    if (!cache) return null
+    // Another read may have parsed this copy meanwhile (the calendar and an open event read it in the same flush).
+    const parsed = memo.get(sub.id)
+    if (parsed && parsed.fetchedAt === cache.fetched_at) return { feed: parsed.feed, parseMs: null }
+    if (outOfTime()) return null
     const parseStart = Date.now()
     const feed = parse(cache.body)
     const parseMs = Date.now() - parseStart
@@ -71,7 +83,7 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       const ctx = await deps.getContext()
       return !!ctx && (await deps.list(ctx.householdId)).some((s) => s.enabled)
     },
-    async list(range) {
+    async list(range, only?: string) {
       const ctx = await deps.getContext()
       if (!ctx) return []
       const out: ExternalEvent[] = []
@@ -80,12 +92,13 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       const now = deps.now ?? Date.now
       const began = now()
       const total = deps.budgetMs ?? DEFAULT_BUDGET_MS
-      const outOfTime = () => now() - began >= total
+      const outOfTime = () => only === undefined && now() - began >= total
       let feedIndex = -1
       for (const sub of await deps.list(ctx.householdId)) {
         live.add(sub.id)
         if (!sub.enabled) continue
         feedIndex += 1
+        if (only !== undefined && sub.id !== only) continue
         try {
           if (outOfTime()) continue
           const parsed = await feedOf(sub, outOfTime)
@@ -95,7 +108,7 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
           const { occurrences, tooComplex } = expandFeedWithin(feed, range, {
             floatingZone: ctx.timezone,
             allDayZone: ctx.allDayZone ?? ctx.timezone,
-            budgetMs: Math.max(1, total - (now() - began)),
+            budgetMs: only === undefined ? Math.max(1, total - (now() - began)) : total,
             now: deps.now,
           })
           // Calendar trace: the feed by its position only (never its name or address), the parse (null: memo hit)

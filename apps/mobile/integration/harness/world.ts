@@ -10,8 +10,26 @@
  */
 import type { QueryClient } from '@tanstack/react-query'
 import type { Driver } from '../../lib/db/driver'
+import type { RecordingConnection } from './sql-recorder'
 
 export type PermissionAnswer = 'granted' | 'denied' | 'undetermined'
+/** What the app reads of a calendar and an event of the device (expo-calendar's Calendar and Event). A repeating event is not modelled. */
+export interface NativeCalendar {
+  id: string
+  title: string
+  color: string
+  allowsModifications: boolean
+  source: { id: string; name: string; type: string }
+}
+export interface NativeEvent {
+  id: string
+  calendarId: string
+  title: string
+  startDate: string
+  endDate: string
+  allDay: boolean
+}
+
 export type AppStateName = 'active' | 'background' | 'inactive'
 
 export interface AlertButton {
@@ -75,7 +93,8 @@ export interface World {
     lastResponse: unknown
     responseListeners: Set<(r: unknown) => void>
   }
-  calendar: { permission: PermissionAnswer; answer: 'granted' | 'denied' }
+  /** EventKit: the device's calendars and their events. */
+  calendar: { permission: PermissionAnswer; answer: 'granted' | 'denied'; calendars: NativeCalendar[]; events: NativeEvent[] }
   mediaLibrary: { permission: PermissionAnswer; answer: 'granted' | 'denied' }
   haptics: string[]
   keepAwake: boolean
@@ -107,6 +126,8 @@ export interface World {
   dbDir: string
   /** Drivers the app opened, closed at relaunch and teardown. */
   drivers: Set<Driver & { close(): void }>
+  /** The running app's database connection, which can record the SQL it runs (integration/dataflow/). Null until it opens one. */
+  sql: RecordingConnection | null
   /** Every QueryClient the app created (app/_layout.tsx makes one per launch). */
   queryClients: QueryClient[]
 }
@@ -127,7 +148,7 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
       lastResponse: null,
       responseListeners: new Set(),
     },
-    calendar: { permission: 'undetermined', answer: 'denied' },
+    calendar: { permission: 'undetermined', answer: 'denied', calendars: [], events: [] },
     mediaLibrary: { permission: 'undetermined', answer: 'denied' },
     haptics: [],
     keepAwake: false,
@@ -149,6 +170,7 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     dbDir,
     dbPath,
     drivers: new Set(),
+    sql: null,
     queryClients: [],
   }
 }

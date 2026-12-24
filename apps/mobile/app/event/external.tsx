@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery } from '@tanstack/react-query'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { externalToCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
-import { parseIcsKey } from '../../lib/external-calendar/ics/key'
+import { findIcsEvent } from '../../lib/external-calendar/ics/find'
 import { icsProvider } from '../../lib/external-calendar/providers'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
@@ -26,17 +26,13 @@ export default function ExternalEventDetailScreen() {
   const { key } = useLocalSearchParams<{ key?: string }>()
   const { timezone, members } = useHousehold()
   // The route carries only the key (never an address or anything about the event); the event is read again from the saved copy.
-  const { data: event = null } = useQuery({
+  const { data: found = null } = useQuery({
     queryKey: ['external-event', key],
     enabled: !!key,
-    queryFn: async () => {
-      const parts = key ? parseIcsKey(key) : null
-      if (!parts) return null
-      const start = new Date(parts.startISO)
-      const found = (await icsProvider.list({ start, end: new Date(start.getTime() + 1) })).find((e) => e.key === key)
-      return found ? externalToCalendarEvent(found, { tz: timezone, members }) : null
-    },
+    queryFn: () => findIcsEvent(icsProvider, key!),
   })
+  // Outside the query, so a new time zone or member name shows without reading the event again.
+  const event = useMemo(() => (found ? externalToCalendarEvent(found, { tz: timezone, members }) : null), [found, timezone, members])
 
   if (!event) {
     return (
