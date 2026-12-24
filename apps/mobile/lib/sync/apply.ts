@@ -87,6 +87,11 @@ export interface ApplyResult {
   folds: Fold[]
   /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
   masterChoices: MasterChoice[]
+  /**
+   * A Replace is done, and deletions that followed a parent's still wait here (8.4, #407): the next pull
+   * reads the whole zone, which has the rows the Replace left as they were (held back) and may keep.
+   */
+  refetch?: boolean
 }
 
 /**
@@ -823,15 +828,22 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // right before it, are still to go. The parent's own goes now (it is deleted in the cloud already), so
   // a Replace that brings the parent back brings the children back too (#407). The log cannot tell a child
   // the person had removed just before the parent: that one is noted as well, and comes back with it.
-  const superseded = new Set([...deletedAsReceived].filter((name) => pending.get(name) === 'D'))
+  const superseded = new Set(deletedAsReceived.filter((name) => pending.get(name) === 'D'))
   if (superseded.size > 0) {
-    let run: string[] = []
-    for (const e of await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])) {
-      const name = recordName(e.table_name, e.row_id)
-      if (e.op !== 'D') run = []
-      else {
-        if (superseded.has(name)) for (const child of run) followed[child] ??= name
-        run.push(name)
+    const log = await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])
+    for (let i = log.length - 1; i > 0; i--) {
+      const root = recordName(log[i].table_name, log[i].row_id)
+      if (log[i].op !== 'D' || !superseded.has(root)) continue
+      const tables = new Set([log[i].table_name])
+      for (let j = i - 1; j >= 0; j--) {
+        const e = log[j]
+        if (e.op === 'D') {
+          followed[recordName(e.table_name, e.row_id)] ??= root
+          tables.add(e.table_name)
+          continue
+        }
+        // The same delete also logs an edit of each row whose reference it cleared (a chore's completions).
+        if (e.op !== 'U' || !(await foreignKeys(e.table_name)).some((fk) => tables.has(fk.table) && fk.on_delete.toUpperCase() === 'SET NULL')) break
       }
     }
   }
@@ -1367,6 +1379,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // version of the row that arrives before they are sent is not taken for one a person here deleted
   // (step 4.1, #407). A note goes with its deletion.
   const foldLosers = new Set(folds.map((f) => recordName(f.table, f.loser)))
+  const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
+  let refetch = false
   const stillDeleting = new Set<string>()
   if (touched.length > 0 || Object.keys(followed).length > 0) {
     for (const r of await t.all<{ table_name: string; row_id: string; seq: number }>(
@@ -1378,6 +1392,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (foldLosers.has(name)) continue
       stillDeleting.add(name)
       if (r.seq > startSeq) followed[name] = ''
+      else if (replaceDone && followed[name] === '') refetch = true
     }
   }
   for (const name of Object.keys(followed)) if (!stillDeleting.has(name)) delete followed[name]
@@ -1403,6 +1418,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     quarantined: [...quarantineOut.keys()],
     folds,
     masterChoices,
+    refetch,
   }
 }
 

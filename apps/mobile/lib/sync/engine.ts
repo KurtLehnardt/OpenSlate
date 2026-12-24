@@ -669,7 +669,10 @@ export class SyncEngine {
         if (files) await noteFileRecords(t, files.records, files.deletions)
         // A new build (or iOS) tries again the files it gave up on, as it rechecks the quarantine (8.6).
         if (recheck) await t.run('UPDATE sync_files SET attempts = 0 WHERE attempts > 0')
-        if (tokens) await kvWriteJson(t, KV_KEYS.syncTokens, tokens)
+        // Deletions that followed a parent's wait while a Replace runs, and until the whole zone is read after it (#407).
+        if (input.meta?.ready === 0) await kvWrite(t, KV_KEYS.syncReplacing, '1')
+        else if (input.meta) await kvDelete(t, KV_KEYS.syncReplacing)
+        if (tokens) await kvWriteJson(t, KV_KEYS.syncTokens, r.refetch ? { ...tokens, zone: null } : tokens)
         if (recheck) await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
         await writeStatus(t, { paused: null, ...(await this.counts(t)) })
         return r
@@ -801,6 +804,10 @@ export class SyncEngine {
     )
     const heldBack = await readHeldBack(this.db)
     const detached = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncDetached)) ?? {}
+    // Deletions that only followed a parent's are not sent while a Replace, which may bring that parent and the row
+    // back, is not done or not wholly read here (8.4, #407). The record is an orphan in the cloud meanwhile, as it was.
+    const followed = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncFollowedDeletions)) ?? {}
+    const keepFollowed = Object.keys(followed).length > 0 && ((await kvRead(this.db, KV_KEYS.syncReplacing)) !== null || (await readTokens(this.db)).zone === null)
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
     const stale = new Set(
@@ -855,6 +862,7 @@ export class SyncEngine {
     const saves = new Map<string, { parents: string[]; live: boolean; holdsKey: boolean; override: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
+      if (keepFollowed && e.op === 'D' && followed[name] === '') continue
       const known = await this.db.get<{ system_fields: string | null; stamp: string; deleted: number }>(
         'SELECT system_fields, stamp, deleted FROM sync_records WHERE table_name = ? AND row_id = ?',
         [e.table_name, e.row_id]
