@@ -965,6 +965,8 @@ interface SeedStats extends OpCounts {
   checkedWaits: number
   /** Kept splits whose old series' end a Replace kept back with their new master (#346). */
   replaceWaits: number
+  /** Those of them, and those whose end landed, whose old series was not in iCloud but a link of a chain of splits (#346). */
+  replaceLinks: number
   /**
    * Override edits that won over a version under another master that their device could not compare with (#347):
    * the edit took that master and was held without one (`held`), took it, here, as a row held without its master
@@ -1098,6 +1100,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     movedSplitsEarly: 0,
     checkedWaits: 0,
     replaceWaits: 0,
+    replaceLinks: 0,
     masterHeld: 0,
     masterTaken: 0,
     masterKept: 0,
@@ -1188,6 +1191,19 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     const there = until(sp.inCloud.rule)
     return sp.inCloud.rule === null || (there !== null && there <= until(sp.end)!)
   }
+  /**
+   * Whether S, not in the cloud, is a link of a chain of splits on its device: the new series of an earlier kept split
+   * whose own old series is in the cloud without the end that split gave it, or is such a link itself. Its Replace then
+   * keeps the whole chain back (#346); any other S that is not in the cloud goes, as no device has it.
+   */
+  const chainLink = async (sp: KeptSplit): Promise<boolean> => {
+    for (const q of keptSplits) {
+      if (q.d !== sp.d || q.n !== sp.s || q.settled || endedInCloud(q)) continue
+      const old = await q.d.get('events', q.s.slice('events:'.length))
+      if (old?.recurrence_rule === q.end && (q.inCloud !== null || (await chainLink(q)))) return true
+    }
+    return false
+  }
   const noteKeptSplits = async (d: SimDevice, before: Map<string, Record<string, unknown>>, after: Map<string, Record<string, unknown>>) => {
     for (const [s, row] of after) {
       const was = before.get(s)
@@ -1212,9 +1228,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   /**
    * Why S's end may be in the cloud without N (a reason), or null when it may not:
    *   - N is gone: a person deleted it, a join dropped it before it was sent, a Replace deleted it;
-   *   - `d`'s own Replace sent the end, and it took nothing off iCloud: S ended there no later already, or it was not
-   *     there and an edit moved S or N after the split (compared as they are then, the residual of 8.1 step 3). N
-   *     held back, waiting or still to go is no reason there, nor is a move while S is in the zone (#346);
+   *   - `d`'s own Replace sent the end, and it took nothing off iCloud: S ended there no later already, or S was not
+   *     there, unless it is a link of a chain of splits (chainLink) that no edit moved after the split (compared as it
+   *     is then, the residual of 8.1 step 6). N held back, waiting or still to go is no reason there, nor is a move
+   *     while S is in the zone (#346);
    *   - N was still to go when the end landed: the end and N went in different batches (a split
    *     that moves no override in the cloud is not sent as one group, and a group too large for one
    *     request goes one by one, 8.1 step 2), and another device pulls in between or a failure
@@ -1226,7 +1243,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     if (!(await sp.d.get('events', nId)) || (ledger.deletedBy.get(sp.n)?.size ?? 0) > 0 || ledger.discarded.has(sp.n) || ledger.replacedAway.has(sp.n)) return 'new master gone'
     if ((await uploadMode(sp.d)) !== null) {
       if (endedInCloud(sp)) return 'its old series ended in iCloud already'
-      return sp.inCloud === null && sp.moved ? 'moved, its old series not in iCloud' : null
+      if (sp.inCloud !== null) return null
+      if (!(await chainLink(sp))) return 'its old series is not in iCloud'
+      stats.replaceLinks++
+      return sp.moved ? 'moved, its old series not in iCloud' : null
     }
     // Moved before a plan on `d` found N held back or waiting while S's end waited (no planSawHeld, #350): compared as
     // it is then, the end goes (#342), the residual of 8.1 step 3.
@@ -1277,10 +1297,11 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
    * Whether the plan of a push on `d` now finds N held back or waiting, as the test sees it: N is not in the cloud
    * and is held back under this build (its sync.heldBack entry is not older than its last log entry), or waits for
    * the new member it names, held back so and not in the cloud; S, with a pending save, still has the split's end,
-   * before N's start (#350).
+   * before N's start (#350). `anyTimes`: a Replace of a series in the zone, which keeps S's end back wherever edits
+   * moved the two since, while N starts after S does (#346).
    */
-  const planFindsHeld = async (d: SimDevice, sp: KeptSplit): Promise<boolean> => {
-    if (sp.d !== d || sp.settled || sp.moved || ck.record(zone, sp.n)) return false
+  const planFindsHeld = async (d: SimDevice, sp: KeptSplit, anyTimes = false): Promise<boolean> => {
+    if (sp.d !== d || sp.settled || (sp.moved && !anyTimes) || ck.record(zone, sp.n)) return false
     const hb = JSON.parse((await d.kv('sync.heldBack')) ?? '{}') as Record<string, { seq: number; build: string }>
     const current = async (name: string) => {
       const h = hb[name]
@@ -1291,7 +1312,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     const nRow = await d.get('events', sp.n.slice('events:'.length))
     if (!sRow || !nRow || sRow.recurrence_rule !== sp.end || nRow.recurrence_rule === null || (await logSeq(d, sp.s, 'max')) === null) return false
     const until = /UNTIL=(\d{4})(\d{2})(\d{2})T235959Z/.exec(sp.end)
-    if (!until || !(String(nRow.start_time) > `${until[1]}-${until[2]}-${until[3]}T23:59:59`)) return false
+    if (!until || !(String(nRow.start_time) > (anyTimes ? String(sRow.start_time) : `${until[1]}-${until[2]}-${until[3]}T23:59:59`))) return false
     if (await current(sp.n)) return true
     const member = typeof nRow.member_id === 'string' ? `members:${nRow.member_id}` : null
     return !!member && !ck.record(zone, member) && (await logSeq(d, sp.n, 'max')) !== null && (await current(member))
@@ -1331,7 +1352,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   }
   /**
    * After a Replace of `d` is done: a split made before it started whose N is held back, or waits, kept S's end back
-   * (had it landed, checkKeptSplits settled it), unless S ended in the zone already, and `d` remembers that S waits
+   * (had it landed, checkKeptSplits settled it), unless S took nothing off the zone (acceptedEndWithoutNew), and `d` remembers that S waits
    * for N from then on, whatever edits come before the first push (#346).
    */
   afterReplace = async (d) => {
@@ -1339,8 +1360,15 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     for (const sp of keptSplits) {
       if (sp.d !== d || !sp.replacing) continue
       sp.replacing = false
-      if (off.has(d) || endedInCloud(sp) || !(await planFindsHeld(d, sp))) continue
+      if (off.has(d) || endedInCloud(sp) || !(await planFindsHeld(d, sp, sp.inCloud !== null))) continue
+      if (sp.inCloud === null) {
+        // Not in the zone: kept back as a link of a chain, or waiting for another reason, which the first push compares.
+        if (!(await chainLink(sp))) continue
+        stats.replaceLinks++
+      }
+      // Remembered from now on, so an edit made before is no residual any more.
       sp.planSawHeld = true
+      sp.early = false
       stats.replaceWaits++
       if (!(waits[sp.s] ?? []).includes(sp.n)) missedWaits.push(`${sp.s} (split on ${d.name}) not remembered by its Replace as waiting for its new series ${sp.n}, held back or waiting there`)
     }
@@ -1752,9 +1780,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       // A person may edit a split's new or old series right after a sync that found the new master held back (#350).
       if (!off.has(d)) await moveKeptSplit(d)
       // Sync turned off while rows are held back: the join discards them and the rows waiting for them.
-      const held = Object.values(JSON.parse((await d.kv('sync.heldBack')) ?? '{}') as Record<string, { code: string }>)
+      const heldNow = JSON.parse((await d.kv('sync.heldBack')) ?? '{}') as Record<string, { code: string }>
+      const held = Object.values(heldNow)
       if (held.some((h) => h.code === 'tooLarge')) stats.tooLarge++
-      if (!off.has(d) && held.length > 0 && r.chance(0.3)) {
+      // More often on an owner device that holds back a kept split's new master: a Replace may follow (#346).
+      const splitHeld = d.scope === 'private' && keptSplits.some((sp) => sp.d === d && !sp.settled && heldNow[sp.n])
+      if (!off.has(d) && held.length > 0 && r.chance(splitHeld ? 0.6 : 0.3)) {
         stats.heldBackTurnOffs++
         await turnOff(d)
       }

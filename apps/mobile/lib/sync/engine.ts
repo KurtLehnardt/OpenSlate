@@ -246,6 +246,16 @@ interface UploadRun {
   keepTables: ReadonlySet<string>
 }
 
+/** A series that ends, as this device has it, with what a Replace compares, read when needed. */
+interface EndingSeries {
+  rule: string
+  start: string
+  /** The latest time it can have an occurrence (seriesEndBound); null when that cannot be read. */
+  bound?: string | null
+  /** Whether it can have occurrences after that end in the zone. */
+  endsSooner?: boolean
+}
+
 /** A row the upload walks: its table, the row, its sort key, and the atomic group it must not be split from. */
 interface UploadRow {
   table: string
@@ -1821,26 +1831,46 @@ export class SyncEngine {
     // A row that is not saved: a child of it waits if it is not in the zone; if it is
     // (Replace) and holds a natural key there, the rest of its table waits too, as
     // the zone's version may hold the key another row takes (8.1 step 3).
-    // A series never holds an events key (CHECK events_meal_single), so one that ends keeps no meal's event back.
+    // A series master or an override never holds an events key (CHECK events_meal_single), so one keeps no meal's
+    // event back.
     const drop = (name: string, table: string) => {
+      if (seriesRows.get(name) === 'master') mastersLeft.add(name)
       if (!zoneRecords?.has(name)) dropped.add(name)
-      else if (NATURAL_KEY_TABLES.has(table) && !ending.has(name)) run.keysWait.add(table)
+      else if (NATURAL_KEY_TABLES.has(table) && !seriesRows.has(name)) run.keysWait.add(table)
     }
     /** The rows of this batch taken to be sent, or sent; one that is held back or waits after all leaves it. */
     const pendingNames = new Set<string>()
+    /** The series masters and the overrides of this batch. */
+    const seriesRows = new Map<string, 'master' | 'override'>()
     /** The series of this batch that end, with what mastersAwaited compares, read when needed. */
-    const ending = new Map<string, { rule: string; start: string; bound?: string | null; endsSooner?: boolean }>()
+    const ending = new Map<string, EndingSeries>()
     for (const { table, row } of rows) {
-      if (table !== 'events' || row.recurrence_parent_id !== null || row.recurrence_rule === null || !seriesEnds(String(row.recurrence_rule))) continue
-      ending.set(recordName(table, String(row.id)), { rule: String(row.recurrence_rule), start: String(row.start_time) })
+      if (table !== 'events') continue
+      const name = recordName(table, String(row.id))
+      if (row.recurrence_parent_id !== null) seriesRows.set(name, 'override')
+      else if (row.recurrence_rule !== null) {
+        seriesRows.set(name, 'master')
+        if (seriesEnds(String(row.recurrence_rule))) ending.set(name, { rule: String(row.recurrence_rule), start: String(row.start_time) })
+      }
     }
-    const newMasters = ending.size > 0 ? await this.newMasters(zoneRecords) : []
+    // Replace: the series masters in the zone whose save this upload left to the push (or that were edited since). Their
+    // overrides wait with them, as in the push (8.1 step 3): one sent alone can be for a slot the series in the zone
+    // does not have, and other devices then show its day twice.
+    const mastersLeft = zoneRecords && [...seriesRows.values()].includes('override') ? await this.mastersLeft(marker.high) : new Set<string>()
+    // Replace only: during a first upload no other device has the household, so an end sent alone takes nothing off any
+    // of them, and one new series that cannot go would keep every series that ends before it out of iCloud.
+    const newMasters = zoneRecords && ending.size > 0 ? await this.newMasters(zoneRecords) : []
+    /** The series that end here and are in the zone, when a series that is not may have to wait. */
+    const endingInZone = zoneRecords && newMasters.length > 0 && [...ending.keys()].some((n) => !zoneRecords.has(n)) ? await this.endingInZone(zoneRecords) : []
     /**
-     * The series masters a series that ends waits for (8.1 step 3, #317, #346): those not in the cloud, and not sent
-     * ahead of it in this batch, one of which may be the new master of the split that ended it. A split's new series
-     * starts after the old one, and after the end it gave it. So a series that is not in the zone is compared by its
-     * end, as in the push. One that is (a Replace) shows there what the push cannot see, whether the end is new: if so
-     * it waits for every such master that starts after it, wherever later edits moved the two; if not, it goes.
+     * Replace: the series masters a series that ends waits for (8.1 step 3, #317, #346): those not in the cloud, and
+     * not sent ahead of it in this batch, one of which may be the new master of the split that ended it. A split's new
+     * series starts after the old one.
+     *  - The zone shows what the push cannot see, whether the end of a series there is new: if so it waits for every
+     *    such master that starts after it, wherever later edits moved the two; if not, it goes.
+     *  - A series that is not in the zone is on no other device, so its end takes nothing off them. It waits only as a
+     *    link of a chain of splits, for the masters that start after its end: when a series in the zone that starts
+     *    before it has a new end, and so waits itself, other devices would show the days of both.
      * Read from the database and the zone, not from what this run held back, so a resumed upload finds the same, and
      * so is a master made or edited while the upload runs.
      */
@@ -1856,7 +1886,9 @@ export class SyncEngine {
       }
       if (s.bound === undefined) s.bound = seriesEndBound(s.rule, s.start)
       const { bound } = s
-      return later.filter((n) => bound === null || n.start > bound).map((n) => n.name)
+      const after = later.filter((n) => bound === null || n.start > bound)
+      const linked = after.length > 0 && endingInZone.some((e) => e.start < s.start && (e.endsSooner ??= this.endsSooner(e, e.zone)))
+      return linked ? after.map((n) => n.name) : []
     }
     // A parent is in the cloud when it is saved with this batch, was saved by an
     // earlier one (sync_records, read once per run), or (Replace) is in the zone,
@@ -1872,7 +1904,7 @@ export class SyncEngine {
       return live
     }
     const waits = (up: { name: string; table: string; parents: readonly string[]; holdsKey: boolean }) =>
-      (up.holdsKey && run.keysWait.has(up.table)) || up.parents.some((p) => dropped.has(p)) || mastersAwaited(up.name).length > 0
+      (up.holdsKey && run.keysWait.has(up.table)) || up.parents.some((p) => dropped.has(p) || (up.table === 'events' && mastersLeft.has(p))) || mastersAwaited(up.name).length > 0
     let pending: Up[] = []
     // The parents this batch references, read in one go (each record once per run).
     const parentsByRow = new Map<BackupRow, string[]>()
@@ -2031,14 +2063,38 @@ export class SyncEngine {
     return theirs === null || ours === null || theirs > ours
   }
 
-  /** The series masters on this device that are not in the cloud: no live sync_records entry and (Replace) no record in the zone. */
-  private async newMasters(zoneRecords: Map<string, RemoteRecord> | null): Promise<{ name: string; start: string }[]> {
+  /** Replace: the series masters on this device that are not in the cloud: no live sync_records entry, no record in the zone. */
+  private async newMasters(zoneRecords: ReadonlyMap<string, RemoteRecord>): Promise<{ name: string; start: string }[]> {
     const rows = await this.db.all<{ id: string; start_time: string }>(
       `SELECT e.id, e.start_time FROM events e
         WHERE e.recurrence_rule IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM sync_records r WHERE r.table_name = 'events' AND r.row_id = e.id AND r.deleted = 0)`
     )
-    return rows.map((r) => ({ name: recordName('events', r.id), start: r.start_time })).filter((m) => !zoneRecords?.has(m.name))
+    return rows.map((r) => ({ name: recordName('events', r.id), start: r.start_time })).filter((m) => !zoneRecords.has(m.name))
+  }
+
+  /** Replace: the series on this device that end and have a record in the zone, with that record. */
+  private async endingInZone(zoneRecords: ReadonlyMap<string, RemoteRecord>): Promise<(EndingSeries & { zone: RemoteRecord })[]> {
+    const rows = await this.db.all<{ id: string; start_time: string; recurrence_rule: string }>(
+      'SELECT id, start_time, recurrence_rule FROM events WHERE recurrence_rule IS NOT NULL'
+    )
+    return rows.flatMap((r) => {
+      const zone = zoneRecords.get(recordName('events', r.id))
+      return zone && seriesEnds(r.recurrence_rule) ? [{ rule: r.recurrence_rule, start: r.start_time, zone }] : []
+    })
+  }
+
+  /**
+   * Replace: the series masters with a log entry above the upload's `high`: held back, waiting, or edited since it
+   * started (as in replaceDeletions). Read from the log, so a resumed upload finds the same.
+   */
+  private async mastersLeft(high: number): Promise<Set<string>> {
+    const rows = await this.db.all<{ id: string }>(
+      `SELECT DISTINCT e.id FROM change_log c JOIN events e ON e.id = c.row_id
+        WHERE c.seq > ? AND c.table_name = 'events' AND e.recurrence_rule IS NOT NULL`,
+      [high]
+    )
+    return new Set(rows.map((r) => recordName('events', r.id)))
   }
 
   /**
