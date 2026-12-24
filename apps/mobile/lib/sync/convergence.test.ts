@@ -793,7 +793,7 @@ class Ledger {
 
   /**
    * The running sync of `d` is about to make a request: the rows it removed since its last one. A sync
-   * can pull twice (after a conflict), and between the two pulls another device's Replace can bring a
+   * can pull twice (after a conflict or an unknownItem, as in seed 130224), and between the two pulls another device's Replace can bring a
    * deleted parent back: the first pull deletes a chore with an assignment made here and never sent, the
    * second brings the chore back as the replacing device has it, without that assignment (11.2). After
    * the sync nothing shows any more why the assignment went (#312). Called before anything else happens

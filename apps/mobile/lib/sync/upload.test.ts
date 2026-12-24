@@ -656,7 +656,9 @@ describe('Replace iCloud with this device\'s data', () => {
     { parent: 'tasks', id: 't9', row: { title: 'Laundry' }, link: 'task_members', key: 'task_id' },
     { parent: 'events', id: 'e9', row: { title: 'Soccer', start_time: '2026-12-02T17:00:00' }, link: 'event_members', key: 'event_id' },
   ])('$link: a Replace brings back what the phone deleted, as the iPad has it; a member the tablet added meanwhile goes with the deletion if the tablet pulled it, and stays if it did not (#312)', async ({ parent, id, row, link, key }) => {
-    for (const pulled of [true, false]) {
+    // Why the tablet's sync pulls a second time: a save that conflicts with the Replace's, or one of a record the
+    // Replace deleted (unknownItem, as in the seed). null: the Replace is done before the tablet pulls at all.
+    for (const again of ['conflict', 'unknownItem', null] as const) {
       const ck = new FakeCloudKit()
       const { ipad, phone } = await makePair(ck, {
         seed: async (d) => {
@@ -667,17 +669,22 @@ describe('Replace iCloud with this device\'s data', () => {
       const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
       expect((await tablet.engine.join(zone)).kind).toBe('joined')
       await turnOffSync(ipad.db)
+      // An item the iPad never gets, so its Replace deletes it.
+      await phone.insert('list_items', { id: 'li9', list_id: 'l1', text: 'Eggs' })
+      await syncUntilQuiet([phone, tablet])
       await phone.remove(parent, id)
       expect((await phone.sync()).kind).toBe('ok')
-      // The tablet has not heard of the deletion. The renamed list is a save that conflicts with the
-      // Replace's, so the sync that pulled the deletion pulls again, and brings the parent back itself.
+      // The tablet has not heard of the deletion.
       await tablet.insert(link, { id: 'late', [key]: id, member_id: 'm2' })
-      await tablet.update('lists', 'l1', { name: 'Shops' })
+      if (again === 'unknownItem') await tablet.update('list_items', 'li9', { text: 'Brown eggs' })
+      else await tablet.update('lists', 'l1', { name: 'Shops' })
       const replace = async () => {
         expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
         expect((await ipad.upload()).kind).toBe('uploaded')
       }
-      if (pulled) {
+      if (again) {
+        const answer = again === 'conflict' ? 'serverRecordChanged' : 'unknownItem'
+        let answersBefore = 0
         let armed = true
         ck.onBefore(async (call) => {
           if (!armed || call.method !== 'modifyAtomic') return
@@ -686,16 +693,18 @@ describe('Replace iCloud with this device\'s data', () => {
           expect(await tablet.get(parent, id)).toBeNull()
           expect(await tablet.all(link)).toEqual([])
           await replace()
+          answersBefore = ck.stats[answer]
         })
         expect((await tablet.sync()).kind).toBe('ok')
         ck.onBefore(null)
         expect(armed).toBe(false)
+        expect(ck.stats[answer], again).toBeGreaterThan(answersBefore)
         expect(await tablet.get(parent, id)).not.toBeNull()
       } else await replace()
       await syncUntilQuiet([tablet, ipad, phone])
-      const members = pulled ? ['kept'] : ['kept', 'late']
+      const members = again ? ['kept'] : ['kept', 'late']
       for (const d of [ipad, phone, tablet]) {
-        const where = `${d.name}, ${pulled ? 'deletion pulled' : 'deletion not pulled'}`
+        const where = `${d.name}, ${again ? `deletion pulled, then ${again}` : 'deletion not pulled'}`
         expect(await d.get(parent, id), where).not.toBeNull()
         expect((await d.all(link)).map((x) => x.id), where).toEqual(members)
         expect(await d.changeLog(), where).toEqual([])
