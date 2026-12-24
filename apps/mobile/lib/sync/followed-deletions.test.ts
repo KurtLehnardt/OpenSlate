@@ -349,6 +349,18 @@ describe.each(CASES.map((c) => [c.name, c] as const))('%s: the parent deleted on
       await expectEverywhere(h, [h.parent, ...h.children].filter((n) => n !== last))
     })
 
+    it('removed a row of another parent, then deleted this parent as well: that row stays removed, and the rest comes back', async () => {
+      const h = await household(c)
+      await h.tablet.remove('list_items', 'li1')
+      await h.tablet.remove(c.parent[0], 'P')
+      h.noPush()
+      expect((await h.tablet.sync()).kind).toBe('error')
+      await h.replace()
+      await expectEverywhere(h, [h.parent, ...h.children])
+      expect(h.ck.rowNames(h.zone)).not.toContain('list_items:li1')
+      for (const d of [h.ipad, h.phone, h.tablet]) expect(await d.get('list_items', 'li1')).toBeNull()
+    })
+
     it('removed the child and deleted its parent right after: the log cannot tell, so the child comes back with the parent', async () => {
       const h = await household(c)
       await removeLast(h.tablet)
@@ -417,5 +429,46 @@ describe('the push', () => {
     expect(await h.tablet.changeLog()).toEqual([{ table_name: 'task_members', row_id: 'x', op: 'D' }])
     await h.upload()
     await expectEverywhere(h, [])
+  })
+
+  it("sends the deletion of a dinner that lost its day while another device replaces the household, and keeps those of its event and member for later", async () => {
+    const ck = new FakeCloudKit()
+    const zone = ownerZone('owner')
+    const { ipad, phone } = await makePair(ck)
+    const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+    expect((await tablet.engine.join(zone)).kind).toBe('joined')
+    // The phone and the tablet plan the same dinner at once; the phone's is newer, so the tablet's loses (8.5).
+    phone.clock += 3_600_000
+    await phone.insert('meals', { id: 'pizza', household_id: 'h1', date: '2026-12-05', meal_type: 'dinner', title: 'Pizza' })
+    let planned = false
+    ck.onBefore(async (call) => {
+      if (planned || call.method !== 'modifyAtomic') return
+      planned = true
+      await tablet.insert('meals', { id: 'tacos', household_id: 'h1', date: '2026-12-05', meal_type: 'dinner', title: 'Tacos' })
+      await tablet.insert('events', { id: 'E', household_id: 'h1', title: 'Tacos', start_time: '2026-12-05T18:00:00', meal_id: 'tacos' })
+      await tablet.insert('event_members', { id: 'x', event_id: 'E', member_id: 'm2' })
+      expect((await tablet.sync()).kind).toBe('ok')
+      expect((await ipad.sync()).kind).toBe('ok')
+      await turnOffSync(ipad.db)
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onBefore(null)
+    ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+    expect((await tablet.sync()).kind).toBe('error')
+    expect((await pendingDeletions(tablet)).sort()).toEqual(['event_members:x', 'events:E', 'meals:tacos'])
+    // The iPad, which has the tacos and not the pizza, replaces the household.
+    expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+    const from = ck.calls.length
+    expect((await tablet.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'owner', from).flat()).toEqual(['meals:tacos'])
+    expect((await pendingDeletions(tablet)).sort()).toEqual(['event_members:x', 'events:E'])
+    expect((await ipad.upload()).kind).toBe('uploaded')
+    await syncUntilQuiet([ipad, phone, tablet])
+    for (const d of [ipad, phone, tablet]) {
+      expect((await d.all('meals')).map((m) => m.id), d.name).toEqual(['tacos'])
+      expect((await d.all('events')).map((e) => e.id), d.name).toEqual(['E'])
+      expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['x'])
+      expect(await d.changeLog(), d.name).toEqual([])
+    }
   })
 })
