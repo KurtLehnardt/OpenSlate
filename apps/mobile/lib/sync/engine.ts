@@ -1480,7 +1480,9 @@ export class SyncEngine {
    * that reference the deleted row through ON DELETE CASCADE (8.4, #291): a local
    * cascade has nothing to remove for them, and the zone would keep them, orphaned.
    * Their deletions are logged ahead of the push, and the parent's deletion is
-   * logged again after them, so within a table the children go first.
+   * logged again after them, so within a table the children go first. Each is noted
+   * with the deleted parent it goes with (sync.followedDeletions, #407): a Replace can
+   * bring that parent back before the deletion is sent.
    */
   private async deleteQuarantinedChildren(ctx: Ctx): Promise<void> {
     const held = await this.db.all<{ record_name: string; table_name: string; row_id: string; shape: number; data: string }>(
@@ -1499,6 +1501,7 @@ export class SyncEngine {
     if (deleted.size === 0) return
     const children: { table: string; id: string }[] = []
     const parents = new Map<string, { table: string; id: string }>()
+    const followed = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncFollowedDeletions)) ?? {}
     for (let changed = true; changed; ) {
       changed = false
       for (const h of held) {
@@ -1519,7 +1522,9 @@ export class SyncEngine {
         // A row here is removed by its own cascade, or is under another parent.
         if (await this.db.get(`SELECT 1 AS x FROM "${h.table_name}" WHERE id = ?`, [h.row_id])) continue
         children.push({ table: h.table_name, id: h.row_id })
-        parents.set(recordName(parent.table, parent.id), parent)
+        const parentName = recordName(parent.table, parent.id)
+        parents.set(parentName, parent)
+        followed[h.record_name] = followed[parentName] ?? parentName
         deleted.add(h.record_name)
         changed = true
       }
@@ -1532,6 +1537,7 @@ export class SyncEngine {
       for (const [name, p] of parents) {
         if (!derived.has(name) && children.some((c) => c.table === p.table)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'D')`, [p.table, p.id])
       }
+      await kvWriteJson(t, KV_KEYS.syncFollowedDeletions, followed)
     })
   }
 
