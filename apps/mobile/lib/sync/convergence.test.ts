@@ -572,6 +572,12 @@ async function deletedOn(d: SimDevice, name: string): Promise<boolean> {
   return (await d.db.get<{ op: string }>('SELECT op FROM change_log WHERE table_name = ? AND row_id = ? ORDER BY seq DESC LIMIT 1', [table, id]))?.op === 'D'
 }
 
+/** Whether `name`'s deletion on `d` is still to be sent: the last log entry of the row is a deletion. */
+async function deletionPending(d: SimDevice, name: string): Promise<boolean> {
+  const i = name.indexOf(':')
+  return (await d.db.get<{ op: string }>('SELECT op FROM change_log WHERE table_name = ? AND row_id = ? ORDER BY seq DESC LIMIT 1', [name.slice(0, i), name.slice(i + 1)]))?.op === 'D'
+}
+
 /** The rows `row` of `table` references through ON DELETE CASCADE, by record name. */
 async function cascadeParents(d: SimDevice, table: string, row: Record<string, unknown> | null): Promise<string[]> {
   if (!row) return []
@@ -896,7 +902,7 @@ class Ledger {
     if (seen.has(p) || !((await deletedOn(d, p)) || (!onDevice && !this.inZone(p)))) return false
     seen.add(p)
     const reason = (this.deletedBy.get(p)?.size ?? 0) > 0 || this.lostTo.has(p) || this.replacedAway.has(p) || this.discarded.has(p) || this.deletedWithParent.has(p)
-    if (reason && (!onDevice || !this.inZone(p))) return true
+    if (reason && (!this.inZone(p) || (!onDevice && (await deletionPending(d, p))))) return true
     const replaced = this.replaceParents.get(p) ?? new Set<string>()
     for (const q of [...(this.created.get(p) ?? []), ...replaced]) {
       if ((replaced.has(q) || !this.outlives(p, q)) && (await this.deletedFor(d, q, seen, onDevice))) return true

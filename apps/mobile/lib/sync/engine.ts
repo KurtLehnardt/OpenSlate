@@ -1436,13 +1436,17 @@ export class SyncEngine {
   }
 
   /**
-   * Whether a batch holds a deletion this device derived from a deleted parent: of a
-   * record it holds only in quarantine, with no row here and no live sync_records entry,
-   * so no person here ever had it (8.2 step 4.1, 8.4, #291, #321).
+   * Whether a batch holds a deletion this device derived from a deleted parent: one noted as
+   * such (sync.followedDeletions, #407), or of a record it holds only in quarantine, with no
+   * row here and no live sync_records entry, so no person here ever had it (8.2 step 4.1, 8.4,
+   * #291, #321).
    */
   private async holdsDerivedDeletion(batch: readonly PushItem[]): Promise<boolean> {
+    if (!batch.some((item) => item.op.kind === 'delete')) return false
+    const followed = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncFollowedDeletions)) ?? {}
     for (const item of batch) {
       if (item.op.kind !== 'delete') continue
+      if (item.name in followed) return true
       if (!(await this.db.get('SELECT 1 AS x FROM sync_quarantine WHERE record_name = ?', [item.name]))) continue
       if ((await this.isLive(item.name)) || (await this.db.get(`SELECT 1 AS x FROM "${item.table}" WHERE id = ?`, [item.id]))) continue
       return true

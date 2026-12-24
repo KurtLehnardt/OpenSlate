@@ -187,6 +187,13 @@ export const KV_KEYS = {
    * writes it too (section 8.1 step 6, #346).
    */
   syncSeriesWaits: 'sync.seriesWaits',
+  /**
+   * JSON { "<record name>": "" | "<parent's record name>" }: rows whose waiting deletion only followed
+   * from their parent's (section 8.4, #407), so a Replace that brings the parent back brings them back
+   * too. '' when this device knows it did; a parent when a person here deleted that parent, and may have
+   * deleted the row on its own just before.
+   */
+  syncFollowedDeletions: 'sync.followedDeletions',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */
