@@ -35,7 +35,9 @@
  * has that end put there by that sync while the new series is still pending
  * and was never sent (held back, or waiting for a new member CloudKit refuses)
  * (#317). The end alone is accepted only for the reasons 8.1 lists: the new
- * series deleted, a Replace, or the end and the new series in different batches.
+ * series deleted, or the end and the new series in different batches of a push.
+ * A Replace is judged more strictly (#346): whether the new series is held back,
+ * waits or is still to go, the end lands alone only if it takes nothing off iCloud.
  *
  * When every device then syncs until quiet:
  *   - the three databases export (exportBackup, device-only kv left out) to the
@@ -961,6 +963,8 @@ interface SeedStats extends OpCounts {
   movedSplitsEarly: number
   /** Such splits whose old series a sync's plan found waiting for the new master, which it then had to remember (#350). */
   checkedWaits: number
+  /** Kept splits whose old series' end a Replace kept back with their new master (#346). */
+  replaceWaits: number
   /**
    * Override edits that won over a version under another master that their device could not compare with (#347):
    * the edit took that master and was held without one (`held`), took it, here, as a row held without its master
@@ -1021,7 +1025,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   /** Per device whose sync is running, the records its requests carried so far (#317). */
   const sentDuring = new Map<SimDevice, Set<string>>()
   /** Runs after a sync that ended ok, with what it sent (set below, once the household exists). */
-  let afterOkSync: ((d: SimDevice, sent: ReadonlySet<string>, replacing: boolean) => Promise<void>) | null = null
+  let afterOkSync: ((d: SimDevice, sent: ReadonlySet<string>) => Promise<void>) | null = null
+  /** Runs after a sync that finished a Replace (set below, #346). */
+  let afterReplace: ((d: SimDevice) => Promise<void>) | null = null
   /** Before a sync: what its plan must find, read from the device as the test sees it (set below, #350). */
   let beforeSync: ((d: SimDevice) => Promise<() => Promise<void>>) | null = null
   for (const d of devices) {
@@ -1036,12 +1042,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         ledger.createdDuringSync.set(d, during)
         const sent = new Set<string>()
         sentDuring.set(d, sent)
-        const replacing = (await d.kv('sync.upload')) !== null
         const afterPlan = method === 'sync' && beforeSync ? await beforeSync(d) : null
         try {
           const res = await run()
           if (res.kind === 'ok' && afterPlan) await afterPlan()
-          if (res.kind === 'ok' && afterOkSync) await afterOkSync(d, sent, replacing || (await d.kv('sync.upload')) !== null)
+          if (res.kind === 'ok' && afterOkSync) await afterOkSync(d, sent)
+          if (res.kind === 'uploaded' && afterReplace) await afterReplace(d)
           return res
         } finally {
           sentDuring.delete(d)
@@ -1091,6 +1097,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     movedSplits: 0,
     movedSplitsEarly: 0,
     checkedWaits: 0,
+    replaceWaits: 0,
     masterHeld: 0,
     masterTaken: 0,
     masterKept: 0,
@@ -1158,11 +1165,29 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     checked?: boolean
     /** Moved before a plan on `d` found N held back while S's end waited (no planSawHeld): the residual of 8.1 step 3. */
     early?: boolean
+    /** S's rule and start in the cloud after the last request, null when it was not there: what a Replace's save of S changes (#346). */
+    inCloud: { rule: unknown; start: unknown } | null
+    /** Made before the Replace that runs on `d` started, so that Replace sends S with this end, or keeps it back. */
+    replacing?: boolean
   }
   const keptSplits: KeptSplit[] = []
   /** How often CloudKit refuses a kept split's new master for good: often enough that the CI seeds move well over ten such splits after their wait was found (#350). */
   const NEW_MASTER_REFUSED = 0.5
   const endWithoutNew: string[] = []
+  /** The rule and start of a series as the cloud has it now, null when it is not there. */
+  const cloudSeries = (name: string): KeptSplit['inCloud'] => {
+    const data = ck.record(zone, name)?.fields.data
+    if (typeof data !== 'string') return null
+    const row = JSON.parse(data) as Record<string, unknown>
+    return { rule: row.recurrence_rule, start: row.start_time }
+  }
+  /** Whether S in the cloud, before its end lands, has no occurrence after that end already (its rules here end by UNTIL only, #346). */
+  const endedInCloud = (sp: KeptSplit): boolean => {
+    if (sp.inCloud === null) return false
+    const until = (rule: unknown) => /UNTIL=(\d{8}T\d{6}Z)/.exec(String(rule))?.[1] ?? null
+    const there = until(sp.inCloud.rule)
+    return sp.inCloud.rule === null || (there !== null && there <= until(sp.end)!)
+  }
   const noteKeptSplits = async (d: SimDevice, before: Map<string, Record<string, unknown>>, after: Map<string, Record<string, unknown>>) => {
     for (const [s, row] of after) {
       const was = before.get(s)
@@ -1170,7 +1195,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       if (!s.startsWith('events:') || !was || typeof rule !== 'string' || rule === was.recurrence_rule || !rule.includes('UNTIL=')) continue
       for (const [n, x] of after) {
         if (!n.startsWith('events:') || before.has(n) || x.recurrence_rule === null) continue
-        keptSplits.push({ d, s, end: rule, n, settled: false, endStamp: ck.record(zone, s)?.fields.stamp ?? null })
+        keptSplits.push({ d, s, end: rule, n, settled: false, endStamp: ck.record(zone, s)?.fields.stamp ?? null, inCloud: cloudSeries(s) })
         stats.keptSplits++
         // Now and then CloudKit refuses the new master for good while the rest of the split is accepted, or the
         // new member the new master names, which the new master then waits for.
@@ -1187,7 +1212,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   /**
    * Why S's end may be in the cloud without N (a reason), or null when it may not:
    *   - N is gone: a person deleted it, a join dropped it before it was sent, a Replace deleted it;
-   *   - `d`'s own Replace sent the end (it sends every row it can, 11.2);
+   *   - `d`'s own Replace sent the end, and it took nothing off iCloud: S ended there no later already, or it was not
+   *     there and an edit moved S or N after the split (compared as they are then, the residual of 8.1 step 3). N
+   *     held back, waiting or still to go is no reason there, nor is a move while S is in the zone (#346);
    *   - N was still to go when the end landed: the end and N went in different batches (a split
    *     that moves no override in the cloud is not sent as one group, and a group too large for one
    *     request goes one by one, 8.1 step 2), and another device pulls in between or a failure
@@ -1197,10 +1224,13 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const acceptedEndWithoutNew = async (sp: KeptSplit): Promise<string | null> => {
     const nId = sp.n.slice('events:'.length)
     if (!(await sp.d.get('events', nId)) || (ledger.deletedBy.get(sp.n)?.size ?? 0) > 0 || ledger.discarded.has(sp.n) || ledger.replacedAway.has(sp.n)) return 'new master gone'
+    if ((await uploadMode(sp.d)) !== null) {
+      if (endedInCloud(sp)) return 'its old series ended in iCloud already'
+      return sp.inCloud === null && sp.moved ? 'moved, its old series not in iCloud' : null
+    }
     // Moved before a plan on `d` found N held back or waiting while S's end waited (no planSawHeld, #350): compared as
     // it is then, the end goes (#342), the residual of 8.1 step 3.
     if (sp.early) return 'moved before its wait was remembered'
-    if ((await uploadMode(sp.d)) === 'replace') return 'replace'
     if (!Object.keys(JSON.parse((await sp.d.kv('sync.heldBack')) ?? '{}') as Record<string, unknown>).includes(sp.n)) return 'new master still to go'
     return null
   }
@@ -1209,24 +1239,27 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     for (const sp of keptSplits) {
       if (sp.settled) continue
       const s = ck.record(zone, sp.s)?.fields
-      if (!s || typeof s.data !== 'string' || !String(s.stamp).endsWith(`|${sp.d.deviceId}`)) continue
-      if ((JSON.parse(s.data) as { recurrence_rule?: unknown }).recurrence_rule !== sp.end || s.stamp === sp.endStamp) continue
+      const landed = s && typeof s.data === 'string' && String(s.stamp).endsWith(`|${sp.d.deviceId}`) && cloudSeries(sp.s)!.rule === sp.end && s.stamp !== sp.endStamp
+      if (!landed) {
+        sp.inCloud = cloudSeries(sp.s)
+        continue
+      }
       sp.settled = true
       if (ck.record(zone, sp.n)) continue
       sp.landedIn = sentDuring.get(sp.d)
       if (await acceptedEndWithoutNew(sp)) stats.endWithoutNewAccepted++
-      else endWithoutNew.push(`${sp.s} ended (split on ${sp.d.name}) without its new series ${sp.n}, held back there`)
+      else endWithoutNew.push(`${sp.s} ended (split on ${sp.d.name}) without its new series ${sp.n}, not in the cloud`)
     }
   }
   /**
    * After a sync of `d` that ended ok: a split whose end that sync put in the cloud without N, while N is still
    * here and pending and that sync never sent it, kept N back (held back or waiting) and let the end go. N sent
    * and refused after the end landed is the residual of 8.1 step 2, and a failure between them ends the sync
-   * with an error.
+   * with an error. (A Replace never ends 'ok': checkKeptSplits judges its saves as they land.)
    */
-  afterOkSync = async (d, sent, replacing) => {
+  afterOkSync = async (d, sent) => {
     for (const sp of keptSplits) {
-      if (sp.d !== d || sp.landedIn !== sent || replacing || sp.early || ck.record(zone, sp.n) || sent.has(sp.n)) continue
+      if (sp.d !== d || sp.landedIn !== sent || sp.early || ck.record(zone, sp.n) || sent.has(sp.n)) continue
       const nId = sp.n.slice('events:'.length)
       if (!(await d.get('events', nId)) || !(await d.changeLog()).some((e) => e.table_name === 'events' && e.row_id === nId)) continue
       const message = `${sp.s} ended (split on ${d.name}) while its new series ${sp.n} was kept back there`
@@ -1294,6 +1327,22 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         sp.checked = true
         if (!(waits[sp.s] ?? []).includes(sp.n)) missedWaits.push(`${sp.s} (split on ${d.name}) not remembered as waiting for its new series ${sp.n}, held back or waiting there`)
       }
+    }
+  }
+  /**
+   * After a Replace of `d` is done: a split made before it started whose N is held back, or waits, kept S's end back
+   * (had it landed, checkKeptSplits settled it), unless S ended in the zone already, and `d` remembers that S waits
+   * for N from then on, whatever edits come before the first push (#346).
+   */
+  afterReplace = async (d) => {
+    const waits = JSON.parse((await d.kv('sync.seriesWaits')) ?? '{}') as Record<string, string[]>
+    for (const sp of keptSplits) {
+      if (sp.d !== d || !sp.replacing) continue
+      sp.replacing = false
+      if (off.has(d) || endedInCloud(sp) || !(await planFindsHeld(d, sp))) continue
+      sp.planSawHeld = true
+      stats.replaceWaits++
+      if (!(waits[sp.s] ?? []).includes(sp.n)) missedWaits.push(`${sp.s} (split on ${d.name}) not remembered by its Replace as waiting for its new series ${sp.n}, held back or waiting there`)
     }
   }
   /** A wall-clock time `days` later (earlier when negative). */
@@ -1443,6 +1492,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     }
     off.delete(d)
     stats.replaces++
+    for (const sp of keptSplits) if (sp.d === d) sp.replacing = true
     // Often with saves CloudKit refuses while it runs (held back on this build), and now and then
     // a deletion it refuses for good (#290: left to the ordinary push, which pauses on it).
     if (r.chance(0.5)) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: r.pick(REFUSED), op: 'save', user: d.user, times: 1_000_000 })
@@ -1463,6 +1513,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     if (on.kind !== 'uploading') throw new Error(`resume ${d.name}: ${JSON.stringify(on)}`)
     off.delete(d)
     stats.resumedReplaces++
+    for (const sp of keptSplits) if (sp.d === d) sp.replacing = true
   }
 
   /** Someone edits or deletes `name` on `other` while a save of it is in flight elsewhere, and `other` syncs first. */
@@ -1641,7 +1692,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       } else if (meta.ready !== 1) {
         // A Replace is running or stopped: only its own device goes on (Turn on starts it over).
         if (meta.uploader === d.deviceId) await resume(d)
-      } else if (d.scope === 'private' && r.chance(0.3)) await replace(d)
+      }
+      // More often with a split that keeps its old series still to go: the Replace sends it, or keeps it back (#346).
+      else if (d.scope === 'private' && r.chance(keptSplits.some((sp) => sp.d === d && !sp.settled && !ck.record(zone, sp.n)) ? 0.8 : 0.3)) await replace(d)
       else {
         await ledger.rejoin(d)
         off.delete(d)
@@ -1878,6 +1931,8 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.movedSplits - s.movedSplitsEarly)).toBeGreaterThanOrEqual(atLeast)
     expect(total((s) => s.movedSplitsEarly)).toBeGreaterThanOrEqual(atLeast)
     expect(total((s) => s.checkedWaits)).toBeGreaterThanOrEqual(atLeast)
+    // Replaces that kept a split's end back with its new master (#346).
+    expect(total((s) => s.replaceWaits)).toBeGreaterThan(0)
     // A stricter build's edit of an override whose moved version waits there in quarantine, winning on stamps (#347).
     expect(total((s) => s.waitingMoveEdits)).toBeGreaterThan(0)
     expect(total((s) => s.masterHeld + s.masterTaken + s.masterKept)).toBeGreaterThan(0)

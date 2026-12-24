@@ -170,7 +170,8 @@ export const KV_KEYS = {
    * JSON { "<events record name>": ["<events record name>", ...] }: series whose pending save
    * waited for a new series master held back or waiting, because the series ended before that
    * master started (section 8.1 step 3, #317). The series keeps waiting for those masters while
-   * they are held back or wait, whatever later edits do to either series' times (#342).
+   * they are held back or wait, whatever later edits do to either series' times (#342). The first
+   * upload and a Replace write it too (section 8.1 step 6, #346).
    */
   syncSeriesWaits: 'sync.seriesWaits',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
