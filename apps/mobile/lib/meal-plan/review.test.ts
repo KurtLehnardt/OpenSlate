@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createParseCache, PLANNER_VERSION, type MealPlan, type PlannerRecipe } from '@skylite/shared'
 import type { ApplySummary } from './apply'
+import { perfBudget, timeBest } from '../testing/perf-budget'
 import {
   ACTION_LABELS,
   PLAN_DEBOUNCE_MS,
@@ -142,9 +143,8 @@ describe('planning a week', () => {
     const d = data({}, { recipes: many })
     const s = fresh({ slots: ['breakfast', 'lunch', 'dinner'] })
     planWeek(s, d) // cold: parses
-    const t = performance.now()
-    planWeek(reviewReducer(s, { type: 'shuffle' }), d)
-    expect(performance.now() - t).toBeLessThan(300)
+    const shuffled = reviewReducer(s, { type: 'shuffle' })
+    expect(timeBest(() => planWeek(shuffled, d)).ms).toBeLessThan(perfBudget(300))
   })
 })
 

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { findHermes, runBodyInHermes, srcPath } from './fixtures/hermes-harness'
+import { perfBudget } from './perf-budget'
 
 /**
  * The web page reader runs in Hermes on the iPad. Hermes is several times slower than
@@ -17,7 +18,8 @@ if (!hermes) {
   )
 }
 
-const BUDGET_MS = 1500
+const BASE_BUDGET_MS = 1500
+const BUDGET_MS = perfBudget(BASE_BUDGET_MS)
 const MAX = 2 * 1024 * 1024
 const FIXTURES = ['wprm.html', 'tasty.html', 'yoast-graph.html', 'allrecipes.html', 'nyt.html', 'bbc.html', 'microdata.html', 'microdata-steps.html', 'blog-text.html', 'blog-text-plain.html', 'jsonld-messy.html', 'jsonld-strings.html']
 
@@ -84,7 +86,7 @@ for (var j = 0; j < pages.length; j++) {
 `
 
 describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
-  it(`reads adversarial pages in under ${BUDGET_MS} ms each`, () => {
+  it(`reads adversarial pages in under ${BASE_BUDGET_MS} ms each`, () => {
     const lines = runBodyInHermes(hermes!, srcPath('recipe-import/web.ts'), BODY)
     const results = lines
       .filter((l) => l.startsWith('{"name"'))

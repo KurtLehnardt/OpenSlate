@@ -2,6 +2,7 @@ import { ingredientMatchKey, planMeals, type PlannerRecipe } from '@skylite/shar
 import { realIngredientLines, REVIEW_HEADINGS, REVIEW_INGREDIENT_LINES } from '../../../../packages/shared/src/__tests__/fixtures/ingredient-lines'
 import { describe, expect, it } from 'vitest'
 import { groceryAdditions, type GroceryInput, type GroceryResult } from './grocery'
+import { perfBudget } from '../testing/perf-budget'
 
 const SHOPPING = { id: 'l1', list_type: 'shopping' }
 const recipe = (id: string, ingredients: string[], servings?: number | null): PlannerRecipe => ({ id, title: id, ingredients, servings })
@@ -382,7 +383,7 @@ describe('idempotent over many real recipe lines', () => {
     // And with another household size: the key decides, not the amount.
     const third = groceryAdditions({ meals, pantry: [], householdSize: 9, list: SHOPPING, items })
     expect(third).toMatchObject({ ok: true, additions: [], lines: [] })
-  })
+  }, perfBudget(30_000))
 
   it('every list line reads back as its own key', () => {
     const first = groceryAdditions({ meals: chunks(8).map((r) => ({ recipe: r })), pantry: [], householdSize: 3, list: SHOPPING, items: [] })

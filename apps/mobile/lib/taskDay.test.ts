@@ -83,7 +83,7 @@ describe('msUntilHouseholdMidnight', () => {
     resetTaskDayWarnings()
     const ms = msUntilHouseholdMidnight(at('2026-06-16T02:00:00.000Z'), 'Not/AZone')
     expect(ms).toBeGreaterThan(0)
-    expect(ms).toBeLessThanOrEqual(25 * H + MIDNIGHT_MARGIN_MS)
+    expect(ms).toBeLessThanOrEqual(25 * H + MIDNIGHT_MARGIN_MS) // timing-guard: ok a computed span until midnight, not a measured time
   })
 
   it('marks the tasks query as day-dependent', () => {
