@@ -43,12 +43,20 @@ const event = (key: string): ExternalEvent => ({
 })
 
 /** The client the app builds (app/_layout.tsx): local data stays fresh until invalidated. */
-const appClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1 } } })
+const clients: QueryClient[] = []
+const appClient = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1 } } })
+  clients.push(client)
+  return client
+}
 
 describe('prefetchAdjacentMonths', () => {
   afterEach(() => {
     vi.useRealTimers()
     environmentManager.setIsServer(() => typeof window === 'undefined')
+    // A cleared client drops its garbage-collection timers (45 minutes each), and the trace its stall watch (an interval).
+    for (const client of clients.splice(0)) client.clear()
+    resetCalendarTraceForTests()
   })
 
   it('fills the exact cache entries the month view reads after moving from December to January', async () => {

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { perfBudget } from './testing/perf-budget'
 
 /**
  * The app runs on iPhone and iPad, so user-facing text must not name one of them as "the" device.
@@ -58,5 +59,5 @@ describe('device-neutral copy', () => {
     const files = [...DIRS.flatMap((d) => sourceFiles(join(ROOT, d))), ...FILES.map((f) => join(ROOT, f))]
     expect(files.length).toBeGreaterThan(100)
     expect(files.flatMap(offenders)).toEqual([])
-  })
+  }, perfBudget(30_000))
 })

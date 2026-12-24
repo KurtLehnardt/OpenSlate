@@ -163,12 +163,23 @@ export default function OnboardingScreen() {
   const selectedTzRef = useRef<View>(null)
   const tzSearchRef = useRef<TextInput>(null)
   const tzSectionY = useRef(0)
+  const focusTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  // A pending announcement must not fire after the screen is gone (or in the test that mounted it, after it ended).
+  useEffect(() => {
+    const timers = focusTimers.current
+    return () => {
+      for (const t of timers) clearTimeout(t)
+      timers.clear()
+    }
+  }, [])
   /** Moves VoiceOver to `ref` once the screen has settled after a change. */
   const announceFocus = (ref: React.RefObject<View | TextInput | null>) => {
-    setTimeout(() => {
+    const t = setTimeout(() => {
+      focusTimers.current.delete(t)
       const node = ref.current ? findNodeHandle(ref.current) : null
       if (node) AccessibilityInfo.setAccessibilityFocus(node)
     }, 150)
+    focusTimers.current.add(t)
   }
   const chooseTimezone = (z: string) => {
     setTimezone(z)

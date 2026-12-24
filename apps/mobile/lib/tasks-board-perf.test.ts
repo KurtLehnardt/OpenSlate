@@ -10,6 +10,7 @@ import { runMigrations } from './db/migrations'
 import { openNodeDriver } from './db/testing/node-driver'
 import { createRepos } from './db/repos/index'
 import { buildBoard, boardProgress } from './task-board'
+import { perfBudget } from './testing/perf-budget'
 import { withTodayState } from './task-progress'
 import type { TaskCompletionRecord } from './db/rows'
 
@@ -104,7 +105,7 @@ describe('board cost with 40 scheduled tasks and 6,100 completions', () => {
     expect(loaded).toBeGreaterThan(6000)
     expect(Object.keys(rows[0].lastDoneBy).length).toBeGreaterThan(0)
     // Logged only; a generous bound so a loaded runner cannot flake it.
-    expect(ms).toBeLessThan(30_000)
+    expect(ms).toBeLessThan(perfBudget(30_000))
     db.close()
   }, 120_000)
 })
