@@ -1,6 +1,6 @@
 /**
  * D1, emit completeness: every repository write announces on the change bus every table whose rows it changed,
- * rows changed by a foreign key (ON DELETE CASCADE, SET NULL) included. What changed is read from SQLite itself
+ * rows changed by a foreign key (ON DELETE CASCADE, SET NULL) included, and no other table. What changed is read from SQLite itself
  * (harness/sql-recorder.ts), what was announced from the bus. The calls are in writes.ts.
  */
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
@@ -14,9 +14,9 @@ import type { Repos } from '../../lib/db/repos/types'
 import { openNodeDriver } from '../../lib/db/testing/node-driver'
 import { recordWrites, userTables, type Write } from '../harness/sql-recorder'
 import { seedDatabase } from '../harness/seed'
-import { changedTables, recordBus, unannounced } from './contract'
+import { announcedUnchanged, changedTables, recordBus, unannounced } from './contract'
 import { seedEverything } from './fixture'
-import { READS, WRITE_CALLS, WRITES } from './writes'
+import { READS, WRITE_CALLS, WRITES, type WriteCall } from './writes'
 
 interface Outcome {
   writes: Write[]
@@ -57,6 +57,13 @@ async function observe(run: (r: Repos, d: Driver) => Promise<unknown>, prepare?:
   }
 }
 
+/** Each call is observed once, whichever tests read it. */
+const observed = new Map<WriteCall, Promise<Outcome>>()
+function outcome(call: WriteCall): Promise<Outcome> {
+  if (!observed.has(call)) observed.set(call, observe(call.run, call.prepare))
+  return observed.get(call)!
+}
+
 describe('D1: a write announces every table it changed', () => {
   it('the seeded database has a row in every table a screen reads', async () => {
     const d = open()
@@ -77,9 +84,10 @@ describe('D1: a write announces every table it changed', () => {
   })
 
   it.each(WRITE_CALLS)('$name', async ({ call }) => {
-    const { changed, emitted } = await observe(call.run, call.prepare)
+    const { changed, emitted } = await outcome(call)
     expect(changed, 'the tables this call changes (writes.ts)').toEqual([...call.changes].sort())
     expect(unannounced(changed, emitted), `changed but not announced; announced: ${emitted.join(', ')}`).toEqual([])
+    expect(announcedUnchanged(changed, emitted), 'announced but not changed (alsoAnnounces in writes.ts)').toEqual(Object.keys(call.alsoAnnounces ?? {}).sort())
   })
 
   it.each(Object.entries(READS))('%s changes and announces nothing', async (_name, read) => {
@@ -94,18 +102,25 @@ describe('D1: a write announces every table it changed', () => {
     expect(await observe((_r, d) => kvRemove(d, KV_KEYS.currentMemberId))).toMatchObject({ changed: ['kv'], emitted: ['kv'] })
   })
 
-  it('every foreign key that changes another table when a row is deleted is covered by a call', async () => {
+  it('every foreign key that changes another table when a row is deleted is exercised by a call', async () => {
     const d = open()
-    const edges: string[] = []
+    const edges = new Set<string>()
     for (const child of await userTables(d)) {
       for (const fk of await d.all<{ table: string }>('SELECT "table" FROM pragma_foreign_key_list(?)', [child])) {
-        // Deleting the household announces every table at once (households.remove above).
-        if (fk.table !== 'households' && fk.table !== child) edges.push(`${fk.table} > ${child}`)
+        // Deleting the household announces every table at once (households.remove).
+        if (fk.table !== 'households' && fk.table !== child) edges.add(`${fk.table} > ${child}`)
       }
     }
     d.close()
-    const covered = new Set<string>()
-    for (const { call } of WRITE_CALLS) for (const p of call.changes) for (const c of call.changes) covered.add(`${p} > ${c}`)
-    expect([...new Set(edges)].filter((e) => !covered.has(e))).toEqual([])
+    // What the calls did, not what they list: one call deleted a row of the parent and changed the child.
+    // households.remove deletes everything, so it would stand for every edge.
+    const exercised = new Set<string>()
+    for (const { method, call } of WRITE_CALLS) {
+      if (method === 'households.remove') continue
+      const { writes, changed } = await outcome(call)
+      for (const parent of new Set(writes.filter((w) => w.op === 'D').map((w) => w.table))) for (const child of changed) exercised.add(`${parent} > ${child}`)
+    }
+    expect(edges.size).toBeGreaterThan(10)
+    expect([...edges].filter((e) => !exercised.has(e))).toEqual([])
   })
 })

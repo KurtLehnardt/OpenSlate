@@ -7,7 +7,9 @@
  */
 import { finishOnboarding } from '../../lib/onboarding/setup'
 import { MEMBER_COLORS } from '../../lib/member-colors'
+import { encodeEventRef } from '../../lib/external-calendar/device/event-ref'
 import type { SeedFn } from '../harness/seed'
+import type { World } from '../harness/world'
 
 export const ID = {
   household: 'h1',
@@ -33,11 +35,26 @@ export const ID = {
   ics: 'ics-school',
 } as const
 
-/** The school's feed: one event, on Thursday 2026-12-03 from 1 to 2 PM in New York. */
+/**
+ * The school's feed, on Thursday 2026-12-03: `title` from 1 to 2 PM in New York, and a bake sale from 10 to 11 AM
+ * with no time zone, so in the household's.
+ */
 export const icsFeed = (title: string) =>
-  ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:fair@example.test', 'DTSTART:20261203T180000Z', 'DTEND:20261203T190000Z', `SUMMARY:${title}`, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
-/** The route key of that event (lib/external-calendar/ics/key.ts). */
+  ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:fair@example.test', 'DTSTART:20261203T180000Z', 'DTEND:20261203T190000Z', `SUMMARY:${title}`, 'END:VEVENT']
+    .concat('BEGIN:VEVENT', 'UID:sale@example.test', 'DTSTART:20261203T100000', 'DTEND:20261203T110000', 'SUMMARY:Bake sale', 'END:VEVENT', 'END:VCALENDAR', '')
+    .join('\r\n')
+/** The route keys of those events (lib/external-calendar/ics/key.ts). */
 export const ICS_EVENT_KEY = 'ics:ics-school:fair@example.test:2026-12-03T18:00:00.000Z'
+export const ICS_FLOATING_KEY = 'ics:ics-school:sale@example.test:2026-12-03T15:00:00.000Z'
+
+/** An event of the device's own calendar, on Friday 2026-12-04 from 1 to 2 PM in New York, and the id its route carries. */
+export const DEVICE_EVENT = { id: 'ek-dentist', calendarId: 'ek-work', title: 'Dentist', startDate: '2026-12-04T18:00:00.000Z', endDate: '2026-12-04T19:00:00.000Z', allDay: false }
+export const DEVICE_REF = encodeEventRef({ eventId: DEVICE_EVENT.id, start: DEVICE_EVENT.startDate })
+export function withDeviceCalendar(w: World): void {
+  w.calendar.permission = 'granted'
+  w.calendar.calendars.push({ id: 'ek-work', title: 'Work', color: '#336699', allowsModifications: true, source: { id: 'ek-src', name: 'iCloud', type: 'caldav' } })
+  w.calendar.events.push(DEVICE_EVENT)
+}
 
 /** A finished onboarding (household "Home", Mom admin and Bo child, current member Mom), then a row everywhere. */
 export const seedEverything: SeedFn = async ({ repos, driver }) => {

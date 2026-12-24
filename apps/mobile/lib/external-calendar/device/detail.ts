@@ -21,6 +21,9 @@ export interface DeviceEventDetail {
   title: string
   start_time: string
   end_time: string
+  /** The instants start_time and end_time were made from (UTC ISO), for detailInZone. */
+  startISO: string
+  endISO: string
   all_day: boolean
   location: string | null
   description: string | null
@@ -65,6 +68,8 @@ export function buildDeviceDetail(
     ref,
     title: event.title,
     ...wallClockFields(event, tz),
+    startISO: event.start.toISOString(),
+    endISO: event.end.toISOString(),
     all_day: event.allDay,
     location: event.location,
     description: event.notes,
@@ -84,6 +89,11 @@ export function buildDeviceDetail(
     calendarName: cal.title,
     sourceName: cal.sourceName,
   }
+}
+
+/** The same detail with its times in `tz`: the household zone can change while the event is open. */
+export function detailInZone(d: DeviceEventDetail, tz: string): DeviceEventDetail {
+  return { ...d, ...wallClockFields({ start: new Date(d.startISO), end: new Date(d.endISO), allDay: d.all_day }, tz) }
 }
 
 export interface DetailDeps extends OccurrenceDeps {

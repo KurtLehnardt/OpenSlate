@@ -30,6 +30,9 @@ export function unannounced(changed: readonly string[], emitted: readonly string
   return changed.filter((t) => !(ANNOUNCED_AS[t] ?? [t]).some((name) => emitted.includes(name)))
 }
 
+/** What was announced although no row of it changed. */
+export const announcedUnchanged = (changed: readonly string[], emitted: readonly string[]): string[] => emitted.filter((t) => !changed.includes(t))
+
 /** Listens on the app's change bus. */
 export function recordBus(): { take(): Promise<string[]>; stop(): void } {
   const seen = new Set<string>()

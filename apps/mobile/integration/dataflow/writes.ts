@@ -8,6 +8,7 @@
  * empty. A new repository method fails D1's guard until it is listed here, as a write or as a read.
  */
 import { MEMBER_COLORS } from '../../lib/member-colors'
+import { ALL_TABLES, ICS_STATUS_TABLE } from '../../lib/db/bus'
 import type { Driver } from '../../lib/db/driver'
 import type { Repos, RepoSet } from '../../lib/db/repos/types'
 import { ID } from './fixture'
@@ -22,6 +23,11 @@ export interface WriteCall {
   run: Run
   /** Every table whose rows change. */
   changes: readonly string[]
+  /**
+   * Tables announced although no row of them changes, each with the reason. Checked exactly: every announcement reads
+   * queries again, so an emit too many costs work on each write.
+   */
+  alsoAnnounces?: Readonly<Record<string, string>>
 }
 
 type Methods<K extends keyof RepoSet> = `${K}.${Extract<keyof RepoSet[K], string>}`
@@ -42,6 +48,12 @@ const dishIds = async (r: Repos) => {
   const meal = (await r.meals.get(ID.meal))!
   return [meal.first_dish_id ?? meal.id, ...meal.extra_dishes.map((x) => x.id)]
 }
+// Reasons for alsoAnnounces.
+const MEMBER_LINKS = 'the member may be linked from any of them, and which ones the delete reached is not counted'
+const EVENT_VIEW = 'an event is shown with its members: the event is what changed for its readers'
+const STATUS_ONLY = 'the name the saved copy is announced under when only its update status moved'
+const ALBUM_COUNT = 'an album is shown with the number of its photos and its first one'
+
 const approve: Run = (r) => r.redemptions.approve(ID.redemption, ID.mom)
 
 export const WRITES: Partial<Record<Method, WriteCall[]>> = {
@@ -62,6 +74,7 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
         'albums', 'event_members', 'events', 'households', 'ics_feed_cache', 'ics_subscriptions', 'kv', 'list_items', 'lists', 'meal_series', 'meals',
         'media', 'members', 'pantry_items', 'recipes', 'reward_redemptions', 'rewards', 'task_completions', 'task_members', 'tasks',
       ],
+      alsoAnnounces: { [ALL_TABLES]: 'everything is gone' },
     },
   ],
   'members.create': [{ run: (r) => r.members.create({ household_id: H, name: 'Kit', color: MEMBER_COLORS[3] }), changes: ['members'] }],
@@ -74,7 +87,13 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
       run: (r) => r.members.remove(ID.bo),
       changes: ['event_members', 'events', 'members', 'reward_redemptions', 'task_completions', 'task_members', 'tasks'],
     },
-    { when: 'a member who approved a redemption', prepare: approve, run: (r) => r.members.remove(ID.mom), changes: ['members', 'reward_redemptions'] },
+    {
+      when: 'a member who approved a redemption',
+      prepare: approve,
+      run: (r) => r.members.remove(ID.mom),
+      changes: ['members', 'reward_redemptions'],
+      alsoAnnounces: { events: MEMBER_LINKS, event_members: MEMBER_LINKS, tasks: MEMBER_LINKS, task_members: MEMBER_LINKS, task_completions: MEMBER_LINKS },
+    },
   ],
 
   // --- calendar ---
@@ -92,7 +111,7 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
   ],
   'events.setMembers': [
     { when: 'another primary', run: (r) => r.events.setMembers(ID.event, [ID.mom]), changes: ['event_members', 'events'] },
-    { when: 'a second member', run: (r) => r.events.setMembers(ID.event, [ID.bo, ID.mom]), changes: ['event_members'] },
+    { when: 'a second member', run: (r) => r.events.setMembers(ID.event, [ID.bo, ID.mom]), changes: ['event_members'], alsoAnnounces: { events: EVENT_VIEW } },
   ],
   'events.remove': [{ when: 'a series with an override', run: (r) => r.events.remove(ID.series), changes: ['event_members', 'events'] }],
   'events.addExdate': [
@@ -177,7 +196,12 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
   'recipes.create': [{ run: (r) => r.recipes.create({ household_id: H, title: 'Soup' }), changes: ['recipes'] }],
   'recipes.update': [{ run: (r) => r.recipes.update(ID.recipe, { title: 'Pesto pasta' }), changes: ['recipes'] }],
   'recipes.remove': [
-    { when: 'the first dish of a meal', run: (r) => r.recipes.remove(ID.recipe), changes: ['meals', 'recipes'] },
+    {
+      when: 'the first dish of a meal',
+      run: (r) => r.recipes.remove(ID.recipe),
+      changes: ['meals', 'recipes'],
+      alsoAnnounces: { meal_series: 'a repeating meal may link the recipe too, and which rows the delete reached is not counted' },
+    },
     {
       when: 'the first dish of a repeating meal',
       prepare: (r) => r.mealSeries.update(ID.mealSeries, { dishes: [{ title: 'Pasta', recipe_id: ID.recipe }] }),
@@ -203,7 +227,7 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
     },
   ],
   'meals.setMembers': [
-    { prepare: linkEvent, run: (r) => r.meals.setMembers(ID.meal, [ID.mom, ID.bo]), changes: ['event_members', 'meals'] },
+    { prepare: linkEvent, run: (r) => r.meals.setMembers(ID.meal, [ID.mom, ID.bo]), changes: ['event_members', 'meals'], alsoAnnounces: { events: EVENT_VIEW } },
   ],
   'meals.remove': [{ when: 'with a calendar event', prepare: linkEvent, run: (r) => r.meals.remove(ID.meal), changes: ['event_members', 'events', 'meals'] }],
   'meals.upsertSlot': [
@@ -293,7 +317,9 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
     { when: 'keeping its photos', run: (r) => r.albums.remove(ID.album), changes: ['albums', 'media'] },
     { when: 'with its photos', run: (r) => r.albums.remove(ID.album, { deleteMedia: true }), changes: ['albums', 'media'] },
   ],
-  'media.create': [{ run: (r) => r.media.create({ household_id: H, album_id: ID.album, file_name: 'dunes.jpg' }), changes: ['media'] }],
+  'media.create': [
+    { run: (r) => r.media.create({ household_id: H, album_id: ID.album, file_name: 'dunes.jpg' }), changes: ['media'], alsoAnnounces: { albums: ALBUM_COUNT } },
+  ],
   'media.update': [{ run: (r) => r.media.update(ID.media, { caption: 'The beach' }), changes: ['media'] }],
   'media.moveToAlbum': [{ when: 'an album cover, out of its album', run: (r) => r.media.moveToAlbum([ID.media], null), changes: ['albums', 'media'] }],
   'media.reorder': [
@@ -301,6 +327,7 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
       prepare: (r) => r.media.create({ id: 'md-3', household_id: H, album_id: ID.album, file_name: 'dunes.jpg' }),
       run: (r) => r.media.reorder(H, ID.album, ['md-3', ID.media]),
       changes: ['media'],
+      alsoAnnounces: { albums: ALBUM_COUNT },
     },
   ],
   'media.remove': [{ when: 'an album cover', run: (r) => r.media.remove(ID.media), changes: ['albums', 'media'] }],
@@ -317,10 +344,22 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
   'icsSubscriptions.update': [{ run: (r) => r.icsSubscriptions.update(ID.ics, { name: 'Middle school' }), changes: ['ics_subscriptions'] }],
   'icsSubscriptions.remove': [{ run: (r) => r.icsSubscriptions.remove(ID.ics), changes: ['ics_feed_cache', 'ics_subscriptions'] }],
   'icsSubscriptions.saveSuccess': [
-    { when: 'a new copy', run: (r) => r.icsSubscriptions.saveSuccess(ID.ics, { feed: FEED, at: '2026-12-01T09:30:00.000Z' }), changes: ['ics_feed_cache'] },
-    { when: 'unchanged (a 304)', run: (r) => r.icsSubscriptions.saveSuccess(ID.ics, { feed: null, at: '2026-12-01T09:30:00.000Z' }), changes: ['ics_feed_cache'] },
+    {
+      when: 'a new copy',
+      run: (r) => r.icsSubscriptions.saveSuccess(ID.ics, { feed: FEED, at: '2026-12-01T09:30:00.000Z' }),
+      changes: ['ics_feed_cache'],
+      alsoAnnounces: { ics_subscriptions: 'the name the saved copy is announced under when its events may have changed' },
+    },
+    {
+      when: 'unchanged (a 304)',
+      run: (r) => r.icsSubscriptions.saveSuccess(ID.ics, { feed: null, at: '2026-12-01T09:30:00.000Z' }),
+      changes: ['ics_feed_cache'],
+      alsoAnnounces: { [ICS_STATUS_TABLE]: STATUS_ONLY },
+    },
   ],
-  'icsSubscriptions.saveError': [{ run: (r) => r.icsSubscriptions.saveError(ID.ics, 'No connection'), changes: ['ics_feed_cache'] }],
+  'icsSubscriptions.saveError': [
+    { run: (r) => r.icsSubscriptions.saveError(ID.ics, 'No connection'), changes: ['ics_feed_cache'], alsoAnnounces: { [ICS_STATUS_TABLE]: STATUS_ONLY } },
+  ],
   'notificationPrefs.update': [{ run: (r) => r.notificationPrefs.update({ event_reminder_minutes: 5 }), changes: ['notification_prefs'] }],
 }
 

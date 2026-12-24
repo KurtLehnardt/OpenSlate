@@ -113,8 +113,9 @@ Rules of thumb:
 - **Keychain** (`expo-secure-store`): an in-memory map that outlives `relaunch()`.
 - **Notifications**: permission `undetermined`; the system prompt answers `notifications.answer`
   (`'denied'` unless changed). Scheduling needs `granted` and is recorded in `notifications.scheduled`.
-- **EventKit** (`expo-calendar`) and **Photos** (`expo-media-library`): permission `undetermined`, no
-  calendars or albums.
+- **EventKit** (`expo-calendar`): permission `undetermined`, no calendars. Fill `natives.calendar.calendars` and
+  `.events` and set `.permission = 'granted'` for a device with some. Repeating events and writes are not modelled.
+- **Photos** (`expo-media-library`): permission `undetermined`, no albums.
 - **Household sync**: off. `requireOptionalNativeModule` finds nothing unless a journey puts a module
   in `natives.nativeModules`, which is a build without household sync.
 - **Files** (`expo-file-system`): `lib/db/testing/fake-fs.ts`, kept across relaunch.
@@ -137,16 +138,20 @@ quietly take its "module unavailable" path.
 
 | File | Contract |
 |---|---|
-| `emit-completeness.test.ts` | D1: a repository write announces on the change bus every table whose rows it changed, cascades included |
+| `emit-completeness.test.ts` | D1: a repository write announces on the change bus every table whose rows it changed, cascades included, and no other |
 | `read-coverage.test.tsx` | D2: `LOCAL_TABLE_QUERY_KEYS` refreshes a query for every table it reads |
 | `apply-emits.test.ts` | D3: applying a synced change announces the tables the local write did |
 | `rerender-matrix.test.tsx` | D4: a write from outside the UI reaches the screen, and each query on it is read once |
 
-They share `fixture.ts`, a household with a row in every table. When one fails:
+`query-keys.test.ts` tests the source scan D2 relies on. They share `fixture.ts`, a household with a row in every table. When one fails:
 
 - **D1, "every method of every repository is in the call table":** add the new method to `dataflow/writes.ts`, under
   `WRITES` (with calls that reach each of its cascades) or `READS`. D3 runs the same calls.
 - **D1, "changed but not announced":** the repository method needs an `emit(table)`.
+- **D1, "announced but not changed":** drop the extra `emit`, or name the table in the call's `alsoAnnounces` with the
+  reason.
+- **D1, "every foreign key ...":** add a call that deletes a row of the first table while a row of the second points at it.
+- **D2, "calls whose query the scan cannot find":** write the `queryKey` in the call, or in a function the call names.
 - **D2, "queries no visited screen reads":** visit the screen of the new query in the test's `beforeAll`.
 - **D2, "does not refresh it":** add the query's key prefix to that table in `hooks/useLocalInvalidation.ts`. Only a read
   that must not refresh goes in `NOT_REFRESHED`, with the reason.

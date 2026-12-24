@@ -11,7 +11,7 @@ import type { Driver } from '../../lib/db/driver'
 import type { Repos } from '../../lib/db/repos/types'
 import { invalidationFilter, LOCAL_TABLE_QUERY_KEYS, planInvalidation } from '../../hooks/useLocalInvalidation'
 import { renderApp, type App } from '../harness/app'
-import { icsFeed, ICS_EVENT_KEY, ID, seedEverything } from './fixture'
+import { DEVICE_REF, icsFeed, ICS_EVENT_KEY, ICS_FLOATING_KEY, ID, seedEverything, withDeviceCalendar } from './fixture'
 
 interface Row {
   /** The table under test, or what the row adds. */
@@ -30,6 +30,8 @@ const setTimeFormat: Row['write'] = async (_r, d) => (await import('../../lib/ti
 const switchToBo: Row['write'] = async (_r, d) => (await import('../../lib/household/current-member')).setCurrentMemberId(d, ID.bo)
 const saveWeather: Row['write'] = async (_r, d) =>
   (await import('../../lib/weather/settings')).saveWeatherSettings(d, { enabled: false, unit: 'f', place: null })
+
+const toChicago: Row['write'] = (r) => r.households.update({ timezone: 'America/Chicago' })
 
 const ICS_EVENT = `/event/external?key=${encodeURIComponent(ICS_EVENT_KEY)}`
 
@@ -84,9 +86,17 @@ const MATRIX: Row[] = [
     table: 'households',
     when: 'an open event of a subscribed calendar',
     path: ICS_EVENT,
-    write: (r) => r.households.update({ timezone: 'America/Chicago' }),
+    write: toChicago,
     before: /1:00 PM - 2:00 PM/,
     after: /12:00 PM - 1:00 PM/,
+  },
+  {
+    table: 'households',
+    when: 'an open event of the device',
+    path: `/event/${encodeURIComponent(DEVICE_REF)}`,
+    write: toChicago,
+    before: /Dentist.* 1:00 PM - 2:00 PM/,
+    after: /Dentist.* 12:00 PM - 1:00 PM/,
   },
   // HouseholdContext
   { table: 'kv', when: 'who uses the device', path: '/more', write: switchToBo, before: /Using OpenSlate as Mom/, after: /Using OpenSlate as Bo/ },
@@ -119,7 +129,7 @@ describe('D4: a write outside the UI reaches the screen', () => {
   afterEach(() => app.unmount())
 
   it.each(MATRIX.map((row) => ({ ...row, name: row.when ? `${row.table}: ${row.when}` : `${row.table}: ${row.path}` })))('$name', async (row) => {
-    app = await renderApp({ seed: seedEverything })
+    app = await renderApp({ seed: seedEverything, natives: withDeviceCalendar })
     await app.navigate(row.path)
     expect(app.screen.text()).toMatch(row.before)
     expect(app.screen.text()).not.toMatch(row.after)
@@ -153,11 +163,22 @@ describe('D4: a write outside the UI reaches the screen', () => {
     expect(Object.keys(LOCAL_TABLE_QUERY_KEYS).filter((t) => t !== ALL_TABLES && !covered.has(t))).toEqual([])
   })
 
-  // #354: kv is one table on the bus, so any device setting reads every calendar provider again. Remove `.fails` with the fix.
-  it.fails('a weather save reads no calendar provider (#354)', async () => {
+  it('households: an open subscribed event with no time zone stays at its time and is not lost', async () => {
+    // 10 AM is 10 AM wherever the household is. Its instant moves with the zone, and the key in the route keeps the old one.
+    app = await renderApp({ seed: seedEverything })
+    await app.navigate(`/event/external?key=${encodeURIComponent(ICS_FLOATING_KEY)}`)
+    expect(app.screen.text()).toMatch(/Bake sale.* 10:00 AM - 11:00 AM/)
+    await write(app, toChicago)
+    expect(app.screen.text()).toMatch(/Bake sale.* 10:00 AM - 11:00 AM/)
+  })
+
+  it('a weather save reads every calendar provider again: wrong, and #354 will fix it', async () => {
+    // kv is one table on the bus, so any device setting does this. With the fix, expect none of these reads.
     app = await renderApp({ seed: seedEverything })
     await app.navigate('/calendar')
-    const { reads } = await write(app, saveWeather)
-    expect([...reads.keys()].filter((hash) => hash.startsWith('["external-events",'))).toEqual([])
+    const { reads, announced } = await write(app, saveWeather)
+    expect(announced).toEqual(['kv'])
+    const external = [...reads].map(([hash, n]) => [JSON.parse(hash) as unknown[], n] as const).filter(([key]) => key[0] === 'external-events')
+    expect(external.map(([key, n]) => [key[key.length - 1], n])).toEqual([['active', 1], ['device', 1], ['ics', 1], ['meal_series', 1]])
   })
 })

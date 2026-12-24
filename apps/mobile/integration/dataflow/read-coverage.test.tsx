@@ -14,8 +14,8 @@ import { matchQuery, type Query } from '@tanstack/react-query'
 import { HOUSEHOLD_CONTEXT_TABLES, invalidationFilter, planInvalidation } from '../../hooks/useLocalInvalidation'
 import { renderApp, type App } from '../harness/app'
 import { readTables, type Statement } from '../harness/sql-recorder'
-import { ICS_EVENT_KEY, ID, seedEverything } from './fixture'
-import { matches, queryDefinitions, type KeyPattern } from './query-keys'
+import { DEVICE_REF, ICS_EVENT_KEY, ID, seedEverything, withDeviceCalendar } from './fixture'
+import { matches, scanApp, type KeyPattern } from './query-keys'
 
 /** Keys the source scan cannot read, by where they are written. */
 const COMPUTED_KEYS: Readonly<Record<string, KeyPattern[]>> = {
@@ -47,6 +47,11 @@ const NOT_REFRESHED: { key: KeyPattern; tables: string[]; why: string }[] = [
     key: ['external-events', null, null, 'ics'],
     tables: ['households'],
     why: 'Only the time zone matters, and the range in the key moves with it. Another household setting must not expand every subscribed calendar again (PR #332).',
+  },
+  {
+    key: ['event', DEVICE_REF],
+    tables: ['kv'],
+    why: 'Which members a device calendar is for. Only this device writes it, on a settings screen that never opens over the event, and the event is read again each time it opens. Any other setting would read EventKit again.',
   },
   {
     key: ['recipe-groceries', null, null, null],
@@ -97,7 +102,7 @@ beforeAll(async () => {
   const app = await renderApp({
     seed: seedEverything,
     natives: (w) => {
-      w.calendar.permission = 'granted'
+      withDeviceCalendar(w)
       // The subscription's settings screen checks the feed again: it has not changed.
       w.fetchRoutes.push(({ url }) => (url === 'https://example.test/school.ics' ? new Response(null, { status: 304 }) : undefined))
     },
@@ -123,6 +128,8 @@ beforeAll(async () => {
     await visit('/photos')
     await visit(`/photos/${ID.album}`)
     await visit(`/event/${ID.event}`)
+    // The same query reads one of the device's own events another way (EventKit and its settings).
+    await visit(`/event/${encodeURIComponent(DEVICE_REF)}`)
     await visit(`/event/external?key=${encodeURIComponent(ICS_EVENT_KEY)}`)
     await visit('/event/import')
     await visit(`/recipe/new?edit=${ID.recipe}`)
@@ -152,7 +159,9 @@ const literals = (p: KeyPattern) => p.filter((x) => x !== null).length
 
 describe('D2: a query is refreshed by every table it reads', () => {
   it('every query the app defines was read', () => {
-    const defined = queryDefinitions(resolve(import.meta.dirname, '../..')).filter((d) => !NEVER_READ.includes(d.where))
+    const scan = scanApp(resolve(import.meta.dirname, '../..'))
+    expect(scan.unreadable, 'calls whose query the scan cannot find: write its queryKey in the call, or in a function it calls').toEqual([])
+    const defined = scan.definitions.filter((d) => !NEVER_READ.includes(d.where))
     expect(defined.length).toBeGreaterThan(30)
     expect(defined.filter((d) => !d.pattern && !COMPUTED_KEYS[d.where]).map((d) => d.where), 'keys to add to COMPUTED_KEYS').toEqual([])
     const patterns = defined.flatMap((d) => (d.pattern ? [d.pattern] : COMPUTED_KEYS[d.where]).map((pattern) => ({ where: d.where, pattern })))
@@ -183,6 +192,11 @@ describe('D2: a query is refreshed by every table it reads', () => {
     const missed = (n: (typeof NOT_REFRESHED)[number]) =>
       new Set([...reads.values()].filter((r) => matches(n.key, r.key)).flatMap((r) => r.tables.filter((t) => !refreshes(t, r.query))))
     expect(NOT_REFRESHED.flatMap((n) => n.tables.filter((t) => !missed(n).has(t)).map((t) => `${JSON.stringify(n.key)} ${t}`))).toEqual([])
+  })
+
+  it('an event of the device was read, not only one of OpenSlate', () => {
+    // Both have the key ['event', id]: neither visit stands for the other.
+    expect([...reads.values()].filter((r) => r.key[0] === 'event').map((r) => r.key[1])).toEqual([ID.event, DEVICE_REF])
   })
 
   it('HouseholdContext reloads for every table it reads', () => {
