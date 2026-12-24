@@ -322,6 +322,9 @@ type TaskCreate = Pick<TaskRecord, 'household_id' | 'title'> &
  * whole set, assigned_member_id mirrors memberIds[0], and a legacy
  * assigned_member_id-only write still works.
  */
+/** What tasks.undoCompletion did: see there. */
+export type UndoCompletionResult = 'removed' | 'gone' | 'spent'
+
 export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
   /** created_at desc, with members. `memberId` keeps only tasks that member is in. */
   list(householdId: string, opts?: { memberId?: string }): Promise<TaskWithMembers[]>
@@ -379,8 +382,16 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
     memberId: string,
     opts: { completedAt?: string; onceSinceIso: string; completedBy?: string | null }
   ): Promise<TaskCompletionRecord | null>
-  /** Remove a member's most recent completion of the task inside the given window. */
-  uncomplete(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
+  /**
+   * Undo of ONE completion by its id (the completion Undo toast, issue #366),
+   * in one transaction: only a 'done' row (never a skip, never another row),
+   * and only while the member's balance can give its stars back (pending and
+   * approved redemptions count as spent), so an Undo never makes a balance
+   * negative. 'removed' when it was deleted, 'gone' when there is no such
+   * done row any more (undone or deleted elsewhere), 'spent' when the stars
+   * are already spent and nothing was changed.
+   */
+  undoCompletion(completionId: string): Promise<UndoCompletionResult>
   /**
    * Skip for today (schema v9): a task_completions row with status 'skipped'
    * and stars_earned 0, for `memberId`. The same rules as complete with

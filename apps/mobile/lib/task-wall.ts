@@ -6,6 +6,7 @@
  * Counting is lib/task-progress.ts, so a column header, a progress bar and a
  * task card always agree.
  */
+import type { DeviceMode } from './device-mode'
 import { markDoneRoute } from './mark-done-for'
 import { completionState } from './tasks-segment'
 import { boardInfo, countsInProgress, type BoardInfo, type BoardInput, type BoardableTask } from './task-board'
@@ -149,7 +150,7 @@ export function buildWallColumns<T extends ProgressTask>(
 export type WallTap =
   /** Nothing to do: already done today, or the column's member is not in the household any more. */
   | { kind: 'ignore'; reason: 'done' | 'unavailable' | 'not-due' }
-  /** The viewer is the column's member: complete it for them (free, no PIN). */
+  /** The viewer's own column, or any member's column on a shared display: complete it for them (free, no PIN). */
   | { kind: 'complete'; memberId: string }
   /** Crediting someone else, or anyone: open "Mark done for…", which asks for admin access. */
   | { kind: 'sheet'; preselectId: string | null }
@@ -169,6 +170,8 @@ export interface WallTapInput {
   /** The device's current member, or null. */
   viewerId: string | null | undefined
   activeMemberIds: readonly string[]
+  /** This device's mode (issue #366); default 'personal'. */
+  deviceMode?: DeviceMode
 }
 
 /**
@@ -183,6 +186,10 @@ export interface WallTapInput {
  *   issue #96). The sheet also stops a stray touch from crediting a child;
  * - the Anyone column: opens the sheet (nobody preselected) so whoever did it
  *   is credited, never silently the profile on the wall.
+ * On a SHARED display (issue #366) the column names who the chore is for, so
+ * a tap in any member's column completes it for that member at once, with no
+ * sheet and no PIN (an Undo toast follows); the Anyone column still asks
+ * "Who did it?", with no PIN.
  */
 export function wallTapRoute(input: WallTapInput): WallTap {
   const { task, columnMemberId, done, viewerId, activeMemberIds } = input
@@ -190,24 +197,41 @@ export function wallTapRoute(input: WallTapInput): WallTap {
   if (input.dueToday === false) return { kind: 'ignore', reason: 'not-due' }
   if (columnMemberId === null) return { kind: 'sheet', preselectId: null }
   if (!activeMemberIds.includes(columnMemberId)) return { kind: 'ignore', reason: 'unavailable' }
+  if (input.deviceMode === 'shared') return { kind: 'complete', memberId: columnMemberId }
   if (viewerId && viewerId === columnMemberId && markDoneRoute(task, viewerId, activeMemberIds).kind === 'self') {
     return { kind: 'complete', memberId: columnMemberId }
   }
   return { kind: 'sheet', preselectId: columnMemberId }
 }
 
-/** VoiceOver label of a chore on the wall: "Take out bins, Ann, 2 stars, not done". */
+/**
+ * VoiceOver label of a chore on the wall, saying whose chore it is:
+ * "Take out bins, Ann's chore, 2 stars, not done" ("anyone's chore" in the
+ * Anyone column).
+ */
 export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string, skipped = false): string {
   const stars = Math.max(0, Math.floor(starValue || 0))
   const state = skipped ? 'skipped today' : done ? 'done today' : 'not done'
-  return `${title}, ${columnName}, ${stars} ${stars === 1 ? 'star' : 'stars'}, ${state}`
+  return `${title}, ${choreOwnerPhrase(columnName)}, ${stars} ${stars === 1 ? 'star' : 'stars'}, ${state}`
 }
 
+/** "Ann's chore"; "anyone's chore" for the Anyone column; "James' chore" for a name ending in s. */
+export function choreOwnerPhrase(columnName: string): string {
+  const name = columnName.trim() || 'Someone'
+  if (name === ANYONE_COLUMN_NAME) return "anyone's chore"
+  return `${name}${/s$/i.test(name) ? "'" : "'s"} chore`
+}
 
-/** VoiceOver hint of a chore on the wall: what a double tap does, which depends on the route. */
-export function wallTapHint(route: WallTap): string | undefined {
-  if (route.kind === 'complete') return 'Double tap to mark done'
-  if (route.kind === 'sheet') return 'Double tap to choose who did it. A security PIN may be needed'
+/**
+ * VoiceOver hint of a chore on the wall: what a double tap does, which depends
+ * on the route (and, for the sheet, whether a PIN can follow: never on a
+ * shared display).
+ */
+export function wallTapHint(route: WallTap, opts: { memberName?: string; deviceMode?: DeviceMode } = {}): string | undefined {
+  if (route.kind === 'complete') return opts.memberName ? `Double tap to mark done for ${opts.memberName}` : 'Double tap to mark done'
+  if (route.kind === 'sheet') {
+    return opts.deviceMode === 'shared' ? 'Double tap to choose who did it' : 'Double tap to choose who did it. A security PIN may be needed'
+  }
   return undefined
 }
 

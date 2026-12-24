@@ -36,8 +36,15 @@ type Role = Member['role']
 const ROLE_OPTIONS: { value: Role; label: string; hint: string }[] = [
   { value: 'member', label: 'Member', hint: 'Can view and edit household content' },
   { value: 'admin', label: 'Admin', hint: 'Can also manage members, rewards and settings' },
-  { value: 'child', label: 'Child', hint: 'Limited access, earns stars for tasks' },
+  { value: 'child', label: 'Child', hint: 'Earns stars for chores and redeems rewards' },
 ]
+
+/**
+ * A new member starts as a child, as in onboarding: on a shared display the
+ * redeem picker offers children (lib/reward-redeemers.ts), so a child added
+ * with the Member role by default could not spend their stars there.
+ */
+const NEW_MEMBER_ROLE: Role = 'child'
 
 interface AddMemberModalProps {
   visible: boolean
@@ -69,7 +76,7 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
 
   const [name, setName] = useState('')
   const [color, setColor] = useState<string>(MEMBER_COLORS[0])
-  const [role, setRole] = useState<Role>('member')
+  const [role, setRole] = useState<Role>(NEW_MEMBER_ROLE)
   const [saving, setSaving] = useState(false)
   // One save at a time, taken before the first await (lib/submit-guard.ts).
   const [submit] = useState(createSubmitGuard)
@@ -81,7 +88,7 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
     setWasVisible(visible)
     if (visible) {
       setName(editing?.name ?? '')
-      setRole(editing?.role ?? 'member')
+      setRole(editing?.role ?? NEW_MEMBER_ROLE)
       setColor(editing?.color ?? nextMemberColor(members.map((m) => m.color)))
     }
   }

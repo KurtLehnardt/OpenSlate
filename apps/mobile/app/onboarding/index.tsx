@@ -50,18 +50,21 @@ import {
   zoneLabel,
 } from '../../lib/timezones'
 import { deviceTimeZone } from '../../lib/wallclock'
+import { DEVICE_MODES, DEVICE_MODE_CHOICES, DEVICE_MODE_QUESTION, defaultDeviceMode, type DeviceMode } from '../../lib/device-mode'
+import { isPadDevice } from '../../hooks/useDeviceMode'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 const ROLE_HINTS: Record<MemberRole, string> = {
   admin: 'Manages members, rewards and settings',
   member: 'Can view and edit household content',
-  child: 'Limited access, earns stars for tasks',
+  child: 'Earns stars for chores and redeems rewards',
 }
 
 const STEP_TITLES: Record<WizardStep, string> = {
   household: 'Set up your household',
   members: 'Who lives here?',
   pin: 'Security PIN (optional)',
+  device: DEVICE_MODE_QUESTION,
   notifications: 'Reminders',
 }
 
@@ -112,6 +115,8 @@ export default function OnboardingScreen() {
   )
   const [membersError, setMembersError] = useState<string | null>(null)
 
+  // Shared family display or personal (issue #366): preselected by the kind of device, saved at Finish.
+  const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => defaultDeviceMode(isPadDevice()))
   const [permission, setPermission] = useState<PermissionState | null>(null)
   const [asking, setAsking] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -247,7 +252,7 @@ export default function OnboardingScreen() {
       setPinFirst('')
       setPinConfirm('')
       setPinAlreadySet(true)
-      setStep('notifications')
+      setStep('device')
     } catch (err) {
       if (err instanceof PinAlreadySetError) {
         setPinAlreadySet(true)
@@ -342,7 +347,7 @@ export default function OnboardingScreen() {
       // Committed: the drafts are stored members now. A retry after a failure
       // below must not create them a second time.
       setDrafts([])
-      await finishOnboarding(await getDb(), saved.currentMemberId)
+      await finishOnboarding(await getDb(), saved.currentMemberId, deviceMode)
       // The kv write emits on the bus too; refresh so the gate sees
       // onboardingComplete right away and moves to the tab shell.
       await refresh()
@@ -654,7 +659,7 @@ export default function OnboardingScreen() {
     pinAlreadySet ? (
       <>
         <Text style={styles.body}>A Security PIN is already set.</Text>
-        {primary('Next', () => setStep('notifications'))}
+        {primary('Next', () => setStep('device'))}
       </>
     ) : (
       <>
@@ -668,7 +673,7 @@ export default function OnboardingScreen() {
             setPinFirst('')
             setPinConfirm('')
             setPinError(null)
-            setStep('notifications')
+            setStep('device')
           }}
           disabled={pinSaving}
           accessibilityRole="button"
@@ -678,6 +683,40 @@ export default function OnboardingScreen() {
         </TouchableOpacity>
       </>
     )
+
+  const renderDevice = () => (
+    <>
+      <Text style={styles.body}>
+        This changes who can tick chores and redeem rewards here. You can change it later in Settings, Display.
+      </Text>
+      <View accessibilityRole="radiogroup">
+        {DEVICE_MODES.map((m) => {
+          const selected = deviceMode === m
+          return (
+            <TouchableOpacity
+              key={m}
+              style={[styles.roleRow, selected && { borderColor: accent, backgroundColor: colors.primaryLight }]}
+              onPress={() => setDeviceMode(m)}
+              accessibilityRole="radio"
+              accessibilityLabel={`${DEVICE_MODE_CHOICES[m].label}. ${DEVICE_MODE_CHOICES[m].hint}`}
+              accessibilityState={{ selected, checked: selected }}
+            >
+              <Ionicons
+                name={selected ? 'radio-button-on' : 'radio-button-off'}
+                size={20}
+                color={selected ? accent : colors.textTertiary}
+              />
+              <View style={styles.memberText}>
+                <Text style={styles.memberName}>{DEVICE_MODE_CHOICES[m].label}</Text>
+                <Text style={styles.hint}>{DEVICE_MODE_CHOICES[m].hint}</Text>
+              </View>
+            </TouchableOpacity>
+          )
+        })}
+      </View>
+      {primary('Next', () => setStep('notifications'))}
+    </>
+  )
 
   const permissionText: Record<PermissionState, string> = {
     granted: 'Notifications are on.',
@@ -751,6 +790,7 @@ export default function OnboardingScreen() {
         {step === 'household' && renderHousehold()}
         {step === 'members' && renderMembers()}
         {step === 'pin' && renderPin()}
+        {step === 'device' && renderDevice()}
         {step === 'notifications' && renderNotifications()}
       </ScrollView>
     </SafeAreaView>

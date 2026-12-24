@@ -13,6 +13,7 @@ import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
+import { confirmDelete } from '../../lib/delete-guard';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
@@ -76,26 +77,22 @@ export default function RecipeDetailScreen() {
     });
   }, [recipe, pantry, household?.settings, todayKey]);
 
+  // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = () => {
-    Alert.alert('Delete Recipe', `Delete "${recipe?.title}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          if (!id) return;
-          try {
-            await deleteRecipe.mutateAsync(id);
-            router.back();
-          } catch (err) {
-            Alert.alert(
-              'Could not delete recipe',
-              err instanceof Error ? err.message : 'Please try again.'
-            );
-          }
-        },
+    void confirmDelete(
+      'recipe',
+      { title: 'Delete Recipe', message: `Delete "${recipe?.title}"?` },
+      () => {
+        if (!id) return;
+        deleteRecipe
+          .mutateAsync(id)
+          .then(() => router.back())
+          .catch((err: unknown) =>
+            Alert.alert('Could not delete recipe', err instanceof Error ? err.message : 'Please try again.')
+          );
       },
-    ]);
+      { alert: Alert.alert }
+    );
   };
 
   /**

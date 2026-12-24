@@ -3,6 +3,7 @@ import { emit } from '../bus'
 import type { TaskCompletionRecord, TaskRecord } from '../rows'
 import { generateId } from '../../utils'
 import { insertCompletion, normalizeInstant } from './task-completions'
+import { queryMemberBalance } from '../queries/balances'
 import {
   TASK_ASSIGNEES as A,
   assignedMembersSql,
@@ -290,20 +291,21 @@ export function createTasksRepo(d: Driver): TasksRepo {
       return true
     },
 
-    async uncomplete(taskId, memberId, sinceIso) {
-      const since = normalizeInstant(sinceIso, 'sinceIso')
-      const { changes } = await d.tx((t) =>
-        t.run(
-          `DELETE FROM task_completions WHERE id = (
-             SELECT id FROM task_completions
-              WHERE task_id = ? AND member_id = ? AND completed_at >= ?
-              ORDER BY completed_at DESC, id DESC LIMIT 1)`,
-          [taskId, memberId, since]
+    async undoCompletion(completionId) {
+      const outcome = await d.tx(async (t) => {
+        const row = await t.get<{ member_id: string; stars_earned: number }>(
+          `SELECT member_id, stars_earned FROM task_completions WHERE id = ? AND status = 'done'`,
+          [completionId]
         )
-      )
-      if (changes === 0) return false
-      emit('task_completions')
-      return true
+        if (!row) return 'gone' as const
+        // Pending redemptions count as spent: a star reserved for a reward cannot be taken back.
+        const { balance } = await queryMemberBalance(t, row.member_id)
+        if (balance - row.stars_earned < 0) return 'spent' as const
+        const { changes } = await t.run(`DELETE FROM task_completions WHERE id = ? AND status = 'done'`, [completionId])
+        return changes > 0 ? ('removed' as const) : ('gone' as const)
+      })
+      if (outcome === 'removed') emit('task_completions')
+      return outcome
     },
   }
   return repo

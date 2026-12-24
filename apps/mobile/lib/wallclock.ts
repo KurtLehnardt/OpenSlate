@@ -16,7 +16,7 @@
  *   - meals.date;
  *   - household sleep_start / sleep_end;
  *   - notification digest time and quiet hours;
- *   - day boundaries for completionsSinceIso and uncomplete (what "today"
+ *   - day boundaries for completionsSinceIso and unskip (what "today"
  *     means for task completions).
  * `tz` is a REQUIRED argument of toWallClock / parseWallClock: there is no
  * silent device-zone default, because a device that travels (or a second

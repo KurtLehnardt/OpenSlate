@@ -73,9 +73,10 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   {
     id: 'display',
     title: 'Display',
-    summary: 'Appearance, screensaver, sleep mode, photos',
+    summary: 'Shared display, appearance, screensaver, sleep mode, photos',
     icon: 'tv-outline',
     items: [
+      { label: 'Shared display', subtitle: 'On the wall for the family, or a personal device', route: '/settings/shared-display' },
       { label: 'Appearance', subtitle: 'Accent color', route: '/settings/appearance' },
       { label: 'Screensaver', subtitle: 'Idle clock, timeout, hours', route: '/settings/screensaver' },
       { label: 'Sleep mode', subtitle: 'Bedtime and wake time', route: '/settings/sleep' },

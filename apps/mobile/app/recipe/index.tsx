@@ -17,6 +17,7 @@ import { ImportButton } from '../../components/recipes/ImportButton';
 import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
+import { confirmDelete } from '../../lib/delete-guard';
 import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
 import type { Recipe } from '@skylite/shared';
 
@@ -50,25 +51,19 @@ export default function AllRecipesScreen() {
     (r: Recipe) => router.push({ pathname: '/recipe/new', params: { edit: r.id } }),
     [router]
   );
+  // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = useCallback(
     (r: Recipe) => {
-      Alert.alert('Delete Recipe', `Delete "${r.title}"? Meals using it keep their title.`, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteRecipeAsync(r.id);
-            } catch (err) {
-              Alert.alert(
-                'Could not delete recipe',
-                err instanceof Error ? err.message : 'Please try again.'
-              );
-            }
-          },
+      void confirmDelete(
+        'recipe',
+        { title: 'Delete Recipe', message: `Delete "${r.title}"? Meals using it keep their title.` },
+        () => {
+          deleteRecipeAsync(r.id).catch((err: unknown) =>
+            Alert.alert('Could not delete recipe', err instanceof Error ? err.message : 'Please try again.')
+          );
         },
-      ]);
+        { alert: Alert.alert }
+      );
     },
     [deleteRecipeAsync]
   );
