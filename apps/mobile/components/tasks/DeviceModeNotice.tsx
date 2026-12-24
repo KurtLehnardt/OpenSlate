@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import React, { useEffect, useMemo } from 'react'
+import { AccessibilityInfo, Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { deviceModeNoticeText, type DeviceMode } from '../../lib/device-mode'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
@@ -17,13 +17,18 @@ interface DeviceModeNoticeProps {
  * The one-time notice for an install that existed before the shared display
  * setting (issue #366): it got the default for its kind (an iPad is a shared
  * display, an iPhone is personal), and this says so and offers to change it.
+ * It is announced when it appears (VoiceOver; Android's live region speaks
+ * it), so whoever is at the screen hears that the completion rule changed.
  */
 export function DeviceModeNotice({ mode, isPad, onChange, onAcknowledge }: DeviceModeNoticeProps) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const text = deviceModeNoticeText(mode, isPad)
+  useEffect(() => {
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(text)
+  }, [text])
   return (
-    <View style={styles.banner} accessibilityRole="summary" testID="device-mode-notice">
+    <View style={styles.banner} accessibilityRole="summary" accessibilityLiveRegion="polite" testID="device-mode-notice">
       <Ionicons name={mode === 'shared' ? 'people-outline' : 'person-outline'} size={22} color={colors.textPrimary} />
       <Text style={styles.text}>{text}</Text>
       <View style={styles.actions}>

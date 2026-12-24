@@ -3,7 +3,8 @@
  * The Undo toast after a completion on a shared family display (issue #366),
  * rendered with the app's undo toast (PantryToast): it says whose chore it
  * was and is announced to VoiceOver; Undo takes back exactly that completion,
- * once, with no PIN; it goes after about 5 seconds, longer with VoiceOver on.
+ * once, with no PIN, unless its stars are already spent; it goes after 8
+ * seconds, longer with VoiceOver on.
  */
 import { act, createElement, useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +13,7 @@ import { mount } from '../components/testing/mount'
 const state = vi.hoisted(() => ({
   announced: [] as string[],
   undos: [] as unknown[],
-  removed: true as boolean | 'fail',
+  result: 'removed' as 'removed' | 'gone' | 'spent' | 'fail',
   screenReader: false,
 }))
 
@@ -37,8 +38,8 @@ vi.mock('../theme', () => ({
 const UNDO = vi.hoisted(() => ({
   mutateAsync: async (input: unknown) => {
     state.undos.push(input)
-    if (state.removed === 'fail') throw new Error('db')
-    return state.removed
+    if (state.result === 'fail') throw new Error('db')
+    return state.result
   },
 }))
 vi.mock('./mutations/useTaskMutations', () => ({ useUndoCompletion: () => UNDO }))
@@ -67,7 +68,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   state.announced = []
   state.undos = []
-  state.removed = true
+  state.result = 'removed'
   state.screenReader = false
 })
 afterEach(() => {
@@ -106,10 +107,10 @@ describe('the completion Undo toast', () => {
     m.unmount()
   })
 
-  it('goes after about 5 seconds, and then there is nothing to tap', async () => {
+  it('goes after 8 seconds, and then there is nothing to tap', async () => {
     const m = mount(createElement(Harness))
     await tick(1)
-    await tick(4_900)
+    await tick(7_900)
     expect(button(m.host, 'Undo')).not.toBeNull()
     await tick(200)
     expect(button(m.host, 'Undo')).toBeNull()
@@ -121,15 +122,26 @@ describe('the completion Undo toast', () => {
     state.screenReader = true
     const m = mount(createElement(Harness))
     await tick(1)
-    await tick(6_000)
-    expect(button(m.host, 'Undo')).not.toBeNull()
     await tick(10_000)
+    expect(button(m.host, 'Undo')).not.toBeNull()
+    await tick(6_000)
     expect(button(m.host, 'Undo')).toBeNull()
     m.unmount()
   })
 
+  it('says so when the stars are already spent (nothing changed)', async () => {
+    state.result = 'spent'
+    const m = mount(createElement(Harness))
+    await tick(1)
+    await act(async () => button(m.host, 'Undo')!.click())
+    await tick(1)
+    expect(m.host.textContent).toContain('Ann already spent these stars.')
+    expect(state.announced.at(-1)).toBe('Ann already spent these stars.')
+    m.unmount()
+  })
+
   it('says so when there was nothing left to undo, or the undo failed', async () => {
-    state.removed = false
+    state.result = 'gone'
     const m = mount(createElement(Harness))
     await tick(1)
     await act(async () => button(m.host, 'Undo')!.click())
@@ -137,7 +149,7 @@ describe('the completion Undo toast', () => {
     expect(m.host.textContent).toContain('Nothing to undo')
     m.unmount()
 
-    state.removed = 'fail'
+    state.result = 'fail'
     const m2 = mount(createElement(Harness))
     await tick(1)
     await act(async () => button(m2.host, 'Undo')!.click())

@@ -26,6 +26,7 @@ const {
   needsAdmin,
   parseDeviceMode,
   resolveDeviceMode,
+  starChangeNeedsAdmin,
   undoCompletionAccess,
   undoneToastText,
 } = await import('./device-mode')
@@ -223,19 +224,74 @@ describe('completing on each device mode, with and without a PIN', () => {
   it('Undo takes back exactly the completion, its stars and nothing else', async () => {
     const t = await annsChore()
     const c = await completeTaskFor(t, 'ann', deps('shared', 'mom', gate(true)))
-    expect(await repos.tasks.uncomplete(t.id, 'ann', c!.completed_at)).toBe(true)
+    expect(await repos.tasks.undoCompletion(c!.id)).toBe('removed')
     expect((await repos.balances.forMember('ann')).balance).toBe(0)
     // A second Undo finds nothing to remove.
-    expect(await repos.tasks.uncomplete(t.id, 'ann', c!.completed_at)).toBe(false)
+    expect(await repos.tasks.undoCompletion(c!.id)).toBe('gone')
+  })
+
+  it('tick, redeem, Undo: the Undo is refused and the balance stays (a pending reward counts as spent)', async () => {
+    const t = await annsChore() // 2 stars
+    await repos.tasks.create({ household_id: 'h1', title: 'Old chore', star_value: 3, assigned_member_id: 'ann', memberIds: ['ann'] }).then((old) =>
+      repos.tasks.complete(old.id, 'ann', { completedAt: '2026-01-01T00:00:00.000Z' })
+    )
+    const reward = await repos.rewards.create({ household_id: 'h1', title: 'Ice cream', star_cost: 5 })
+    const c = await completeTaskFor(t, 'ann', deps('shared', 'mom', gate(true)))
+    expect((await repos.balances.forMember('ann')).balance).toBe(5)
+    expect((await repos.rewards.redeem(reward.id, 'ann')).ok).toBe(true)
+    expect((await repos.balances.forMember('ann')).balance).toBe(0)
+
+    expect(await repos.tasks.undoCompletion(c!.id)).toBe('spent')
+    expect((await repos.balances.forMember('ann')).balance).toBe(0)
+    expect(await db.get<{ n: number }>('SELECT count(*) AS n FROM task_completions WHERE id = ?', [c!.id])).toEqual({ n: 1 })
+  })
+
+  it('Undo is allowed while the stars are still there after a redemption that left enough', async () => {
+    const t = await annsChore() // 2 stars
+    await repos.tasks.create({ household_id: 'h1', title: 'Old chore', star_value: 5, assigned_member_id: 'ann', memberIds: ['ann'] }).then((old) =>
+      repos.tasks.complete(old.id, 'ann', { completedAt: '2026-01-01T00:00:00.000Z' })
+    )
+    const reward = await repos.rewards.create({ household_id: 'h1', title: 'Sticker', star_cost: 4 })
+    const c = await completeTaskFor(t, 'ann', deps('shared', 'mom', gate(true)))
+    await repos.rewards.redeem(reward.id, 'ann') // 7 - 4 = 3 left, Undo takes 2
+    expect(await repos.tasks.undoCompletion(c!.id)).toBe('removed')
+    expect((await repos.balances.forMember('ann')).balance).toBe(1)
+  })
+
+  it('Undo never deletes a skip, or another row of the same member', async () => {
+    const t = await annsChore()
+    const skip = await repos.tasks.skip(t.id, 'ann', { onceSinceIso: householdDayWindow('Pacific/Auckland').startIso, completedBy: null })
+    expect(await repos.tasks.undoCompletion(skip!.id)).toBe('gone')
+    expect(await db.get<{ n: number }>('SELECT count(*) AS n FROM task_completions WHERE id = ?', [skip!.id])).toEqual({ n: 1 })
+
+    const other = await repos.tasks.create({ household_id: 'h1', title: 'Bins', star_value: 1, assigned_member_id: 'ann', memberIds: ['ann'] })
+    const first = await repos.tasks.complete(other.id, 'ann', { completedAt: '2026-01-01T00:00:00.000Z' })
+    const second = await repos.tasks.complete(other.id, 'ann', {})
+    expect(await repos.tasks.undoCompletion(first!.id)).toBe('removed')
+    // The newer row of the same task and member is kept: Undo is by id.
+    expect(await db.all<{ id: string }>('SELECT id FROM task_completions WHERE task_id = ?', [other.id])).toEqual([{ id: second!.id }])
+    expect(await repos.tasks.undoCompletion('no-such-row')).toBe('gone')
   })
 
   it('the completion and its Undo go through the synced tables (change_log rows), like any other completion', async () => {
     const t = await annsChore()
     await db.run('DELETE FROM change_log')
     const c = await completeTaskFor(t, 'ann', deps('shared', 'mom', gate(true)))
-    await repos.tasks.uncomplete(t.id, 'ann', c!.completed_at)
+    await repos.tasks.undoCompletion(c!.id)
     const log = await db.all<{ table_name: string; op: string }>('SELECT table_name, op FROM change_log ORDER BY seq')
     expect(log.filter((r) => r.table_name === 'task_completions').map((r) => r.op)).toEqual(['I', 'D'])
+  })
+})
+
+describe('star values on a shared display', () => {
+  it('a new task worth stars, or a changed star value, needs admin access on a shared display only', () => {
+    expect(starChangeNeedsAdmin('shared', null, 1)).toBe(true)
+    expect(starChangeNeedsAdmin('shared', null, 0)).toBe(false)
+    expect(starChangeNeedsAdmin('shared', 2, 50)).toBe(true)
+    expect(starChangeNeedsAdmin('shared', 2, 1)).toBe(true)
+    expect(starChangeNeedsAdmin('shared', 2, 2)).toBe(false) // a title or schedule edit is everyday
+    expect(starChangeNeedsAdmin('personal', null, 5)).toBe(false)
+    expect(starChangeNeedsAdmin('personal', 2, 50)).toBe(false)
   })
 })
 
@@ -243,11 +299,12 @@ describe('the Undo toast', () => {
   it("says whose chore it was", () => {
     expect(completionToastText('Ann', 'Feed the dog')).toBe('Ann: Feed the dog done')
     expect(completionToastText(undefined, ' ')).toBe('Someone: Task done')
-    expect(undoneToastText('Ann', 'Feed the dog', true)).toBe('Feed the dog is not done for Ann')
-    expect(undoneToastText('Ann', 'Feed the dog', false)).toMatch(/Nothing to undo/)
+    expect(undoneToastText('Ann', 'Feed the dog', 'removed')).toBe('Feed the dog is not done for Ann')
+    expect(undoneToastText('Ann', 'Feed the dog', 'gone')).toMatch(/Nothing to undo/)
+    expect(undoneToastText('Ann', 'Feed the dog', 'spent')).toBe('Ann already spent these stars.')
   })
-  it('stays about 5 seconds, and longer with VoiceOver on', () => {
-    expect(COMPLETION_UNDO_MS).toBe(5_000)
+  it('stays 8 seconds, and longer with VoiceOver on', () => {
+    expect(COMPLETION_UNDO_MS).toBe(8_000)
     expect(completionUndoMs(false)).toBe(COMPLETION_UNDO_MS)
     expect(completionUndoMs(true)).toBe(COMPLETION_UNDO_SCREEN_READER_MS)
     expect(COMPLETION_UNDO_SCREEN_READER_MS).toBeGreaterThan(COMPLETION_UNDO_MS)

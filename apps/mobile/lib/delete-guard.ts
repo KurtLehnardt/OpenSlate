@@ -1,10 +1,15 @@
 /**
  * The PIN rule for deleting household content (issue #366). Before it, the
  * protection was inverted: ticking a chore for a child asked for the PIN,
- * while deleting a whole list, a task, an event or a recipe asked for
- * nothing. Now, on EVERY device (shared display or personal), deleting one of
- * those asks for the Security PIN when one is set, like deleting an album or
- * removing a member already did. With no PIN set nothing is asked.
+ * while deleting a whole list, a task, an event, a recipe or a photo asked
+ * for nothing. Now, on EVERY device (shared display or personal), deleting
+ * one of those asks for the Security PIN when one is set, like deleting an
+ * album or removing a member already did. With no PIN set nothing is asked.
+ *
+ * One exception (deleteIsGated): an event of one of the device's own
+ * calendars (EventKit, an iPhone's personal calendar) is not household
+ * content, so on a personal device deleting it asks for nothing, as before.
+ * On a shared display it is gated like any other event.
  *
  * It is requireAdminAccess (lib/pin-guard.ts) with its usual rules: the PIN
  * opens the admin unlock window, which later admin actions extend, so a
@@ -16,9 +21,10 @@
  * Everyday edits (adding items, editing an event or a task) are not gated.
  * Pure logic, no react-native import: the alert is passed in.
  */
+import type { DeviceMode } from './device-mode'
 import { hasAdminAccessNow, requireAdminAccess, type AdminAccessDeps } from './pin-guard'
 
-export type DeleteKind = 'list' | 'task' | 'event' | 'recipe'
+export type DeleteKind = 'list' | 'task' | 'event' | 'recipe' | 'photo'
 
 /** The PIN prompt's title for each delete. */
 export const DELETE_PIN_REASONS: Record<DeleteKind, string> = {
@@ -26,6 +32,15 @@ export const DELETE_PIN_REASONS: Record<DeleteKind, string> = {
   task: 'Delete task',
   event: 'Delete event',
   recipe: 'Delete recipe',
+  photo: 'Delete photos',
+}
+
+/**
+ * Whether a delete goes through the PIN rule: always, except an event of the
+ * device's own calendars (EventKit) on a personal device.
+ */
+export function deleteIsGated(kind: DeleteKind, opts: { deviceCalendar?: boolean; mode: DeviceMode }): boolean {
+  return !(kind === 'event' && opts.deviceCalendar === true && opts.mode === 'personal')
 }
 
 /** Ask for admin access to delete (the PIN when one is set and the unlock window is closed). Never throws. */

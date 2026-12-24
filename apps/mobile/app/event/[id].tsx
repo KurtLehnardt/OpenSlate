@@ -31,7 +31,8 @@ import type { DeviceEventInput } from '../../lib/external-calendar/device/write'
 import { EXTERNAL_EVENTS_KEY, isForegroundTransition } from '../../lib/external-calendar/refresh'
 import { FAMILY_LABEL } from '../../lib/external-calendar/to-calendar-event'
 import { createAfterDismiss } from '../../lib/after-dismiss'
-import { deleteAccessNow, requireDeleteAccess } from '../../lib/delete-guard'
+import { deleteAccessNow, deleteIsGated, requireDeleteAccess } from '../../lib/delete-guard'
+import { useDeviceMode } from '../../hooks/useDeviceMode'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -63,6 +64,7 @@ export default function EventDetailScreen() {
   const deleteEvent = useDeleteEvent()
 
   const [showEditForm, setShowEditForm] = useState(false)
+  const { mode: deviceMode } = useDeviceMode()
   // A delete that needs the PIN runs once the edit sheet is gone (iOS presents one modal at a time).
   const [afterSheet] = useState(() => createAfterDismiss())
   useEffect(() => () => afterSheet.cancel(), [afterSheet])
@@ -228,12 +230,14 @@ export default function EventDetailScreen() {
    * this/following/all choice were answered inside the edit sheet, and a PIN
    * modal cannot open over a sheet: within the unlock window (or with no PIN)
    * the delete runs at once; otherwise the sheet closes, the PIN is asked
-   * once it is gone, and a cancelled PIN changes nothing.
+   * once it is gone, and a cancelled PIN changes nothing. An event of the
+   * device's own calendars on a personal device is not household content and
+   * is deleted as before (deleteIsGated).
    */
   const handleDelete = useCallback(
     async (editMode?: string) => {
       if (!event || submittingRef.current) return
-      if (await deleteAccessNow()) {
+      if (!deleteIsGated('event', { deviceCalendar: !!device, mode: deviceMode }) || (await deleteAccessNow())) {
         await runDelete(editMode)
         return
       }
@@ -244,7 +248,7 @@ export default function EventDetailScreen() {
       })
       setShowEditForm(false)
     },
-    [event, runDelete, afterSheet]
+    [event, device, deviceMode, runDelete, afterSheet]
   )
 
   if (isLoading) {

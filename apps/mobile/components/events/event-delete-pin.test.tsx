@@ -5,8 +5,10 @@
  * time). With a PIN set and the unlock window closed, the sheet closes, the
  * PIN is asked once it is gone, and only then is the event deleted; a
  * cancelled PIN deletes nothing. Within the unlock window, or with no PIN
- * set, it is deleted at once, as before. Uses the real PIN gate with only the
- * Keychain read and the PIN pad stood in.
+ * set, it is deleted at once, as before. An event of the device's own
+ * calendars (EventKit) on a personal device is not household content: no PIN.
+ * On a shared display it is gated like the others. Uses the real PIN gate
+ * with only the Keychain read and the PIN pad stood in.
  */
 import { act, createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +20,8 @@ const state = vi.hoisted(() => ({
   log: [] as string[],
   deleted: [] as unknown[],
   back: 0,
+  device: false,
+  mode: 'personal' as 'shared' | 'personal',
 }))
 
 vi.mock('react-native', async () => {
@@ -49,6 +53,7 @@ vi.mock('@tanstack/react-query', () => ({
       color_override: null,
       recurrence_rule: null,
       reminder_minutes: null,
+      ...(state.device ? { ref: 'cal:1', calendarName: 'Work', sourceName: 'iCloud', readOnly: false, recurring: false } : {}),
     },
     isLoading: false,
   }),
@@ -88,7 +93,12 @@ vi.mock('../../theme', () => ({
 }))
 vi.mock('../../lib/event-colors', () => ({ resolveEventColor: () => '#123' }))
 vi.mock('../../lib/external-calendar/device/detail', () => ({ loadDeviceEventDetail: async () => null, realDetailDeps: () => ({}) }))
-vi.mock('../../lib/external-calendar/device/actions', () => ({ removeDeviceEvent: async () => undefined, saveDeviceEdit: async () => undefined }))
+vi.mock('../../lib/external-calendar/device/actions', () => ({
+  removeDeviceEvent: async () => void state.log.push('device-delete'),
+  saveDeviceEdit: async () => undefined,
+}))
+vi.mock('../../lib/external-calendar/device/event-ref', () => ({ isDeviceEventRef: () => state.device }))
+vi.mock('../../hooks/useDeviceMode', () => ({ useDeviceMode: () => ({ mode: state.mode, shared: state.mode === 'shared' }) }))
 vi.mock('../../lib/external-calendar/refresh', () => ({ EXTERNAL_EVENTS_KEY: 'external-events', isForegroundTransition: () => false }))
 vi.mock('../../lib/external-calendar/to-calendar-event', () => ({ FAMILY_LABEL: 'Family' }))
 
@@ -110,7 +120,7 @@ async function deleteFromSheet() {
 
 let unregister: () => void = () => undefined
 beforeEach(() => {
-  Object.assign(state, { pinSet: true, pinAnswer: true, log: [], deleted: [], back: 0 })
+  Object.assign(state, { pinSet: true, pinAnswer: true, log: [], deleted: [], back: 0, device: false, mode: 'personal' })
   adminUnlock.close()
   unregister = registerPinPrompter(async (title) => {
     state.log.push(`pin:${title}`)
@@ -157,6 +167,25 @@ describe('deleting an event', () => {
     const m = await deleteFromSheet()
     expect(state.log).toEqual(['delete'])
     expect(state.back).toBe(1)
+    m.unmount()
+  })
+})
+
+describe("an event of the device's own calendars (EventKit)", () => {
+  it('on a personal device: deleted at once with no PIN, as before', async () => {
+    state.device = true
+    const m = await deleteFromSheet()
+    expect(state.log).toEqual(['device-delete'])
+    m.unmount()
+  })
+
+  it('on a shared display: gated like any other event', async () => {
+    state.device = true
+    state.mode = 'shared'
+    const m = await deleteFromSheet()
+    expect(state.log).toEqual([])
+    await wait(800)
+    expect(state.log).toEqual(['pin:Delete event', 'device-delete'])
     m.unmount()
   })
 })

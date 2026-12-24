@@ -158,14 +158,13 @@ function useCompleteRunner() {
     ]);
 
   /**
-   * Undo of a completion from its toast (issue #366): removes that member's
-   * completion of the task made at or after `completedAt` (the toast's own
-   * completion; one per member and household day), never a skip.
+   * Undo of a completion from its toast (issue #366): removes exactly that
+   * completion row by id, only while it is a 'done' row and its stars are not
+   * spent (repos.tasks.undoCompletion).
    */
-  const uncomplete = async (task: { id: string }, memberId: string, completedAt: string) =>
-    (await getRepos()).tasks.uncomplete(task.id, memberId, completedAt);
+  const undoCompletion = async (completionId: string) => (await getRepos()).tasks.undoCompletion(completionId);
 
-  return { run, skip, unskip, uncomplete, refresh, currentMember };
+  return { run, skip, unskip, undoCompletion, refresh, currentMember };
 }
 
 /**
@@ -201,20 +200,22 @@ export function useCompleteTaskFor() {
 }
 
 /**
- * Undo from the completion toast (issue #366): takes back the completion the
- * toast announced, while the toast is up. Free on a shared display
- * (undoCompletionAccess); the toast is only offered there. Resolves false when
- * there was nothing to remove (undone on another device meanwhile).
+ * Undo from the completion toast (issue #366): takes back exactly the
+ * completion the toast announced (by id), while the toast is up. Free on a
+ * shared display (undoCompletionAccess); the toast is only offered there.
+ * Resolves 'removed', 'gone' (undone or deleted elsewhere meanwhile) or
+ * 'spent' (its stars are already spent, for example on a pending reward:
+ * nothing is changed, so a balance never goes below zero).
  */
 export function useUndoCompletion() {
-  const { uncomplete, refresh } = useCompleteRunner();
+  const { undoCompletion, refresh } = useCompleteRunner();
 
   return useMutation({
-    mutationFn: ({ task, completion }: { task: { id: string }; completion: Pick<TaskCompletionRecord, 'member_id' | 'completed_at' | 'status'> }) => {
+    mutationFn: ({ completion }: { task: { id: string }; completion: Pick<TaskCompletionRecord, 'id' | 'status'> }) => {
       if (completion.status === 'skipped') throw new Error('A skip is undone with Undo skip');
-      return uncomplete(task, completion.member_id, completion.completed_at);
+      return undoCompletion(completion.id);
     },
-    onSuccess: (_removed, { task }) => refresh(task),
+    onSuccess: (_result, { task }) => refresh(task),
   });
 }
 

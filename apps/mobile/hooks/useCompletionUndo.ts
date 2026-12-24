@@ -9,7 +9,7 @@ import type { TaskCompletionRecord } from '../lib/db/rows'
 const RESULT_MS = 4_000
 
 export type CompletedTask = { id: string; title: string }
-export type ToastCompletion = Pick<TaskCompletionRecord, 'member_id' | 'completed_at' | 'status'>
+export type ToastCompletion = Pick<TaskCompletionRecord, 'id' | 'member_id' | 'completed_at' | 'status'>
 
 /**
  * The Undo toast that follows a completion on a shared family display
@@ -17,9 +17,14 @@ export type ToastCompletion = Pick<TaskCompletionRecord, 'member_id' | 'complete
  * (the app's undo toast) and call `onCompleted` after a completion. The
  * toast says whose chore it was ("Ann: Feed the dog done"), is announced to
  * VoiceOver (Android's live region already speaks it), and stays for
- * COMPLETION_UNDO_MS, or longer while a screen reader is on. Undo takes back
- * exactly that completion, once, with no PIN while the toast is up
- * (undoCompletionAccess); then the toast says what happened.
+ * COMPLETION_UNDO_MS (8 s), or longer while a screen reader is on. Undo takes
+ * back exactly that completion, once, with no PIN while the toast is up
+ * (undoCompletionAccess), unless its stars are already spent; then the toast
+ * says what happened.
+ *
+ * One toast at a time: a second completion replaces the first toast, so only
+ * the latest completion can be undone from it. The screen dismisses it when
+ * the Tasks segment changes, so it never sits over Rewards.
  */
 export function useCompletionUndo() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
@@ -72,7 +77,7 @@ export function useCompletionUndo() {
             used = true
             dismiss()
             undoAsync({ task, completion })
-              .then((removed) => show({ text: undoneToastText(memberName, task.title, removed) }, RESULT_MS))
+              .then((result) => show({ text: undoneToastText(memberName, task.title, result) }, RESULT_MS))
               .catch(() => show({ text: 'Could not undo. Please try again.' }, RESULT_MS))
           },
         },

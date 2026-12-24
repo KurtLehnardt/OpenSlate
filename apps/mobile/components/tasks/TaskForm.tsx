@@ -26,6 +26,11 @@ import type { TaskScheduleFields as TaskScheduleColumns } from '../../lib/db/row
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { TaskScheduleFields } from './TaskScheduleFields';
 import type { Task } from '@skylite/shared';
+import { createAfterDismiss } from '../../lib/after-dismiss';
+import { getDb } from '../../lib/db/client';
+import { starChangeNeedsAdmin } from '../../lib/device-mode';
+import { storedDeviceMode } from '../../lib/device-mode-store';
+import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard';
 
 interface TaskFormProps {
   visible: boolean;
@@ -43,6 +48,9 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const updateTask = useUpdateTask();
   const [saving, setSaving] = useState(false);
   const { data: allTasks } = useTasksQuery();
+  // A save that needs the PIN runs once the sheet is gone (a PIN modal cannot open over it).
+  const [afterClose] = useState(() => createAfterDismiss());
+  React.useEffect(() => () => afterClose.cancel(), [afterClose]);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -113,20 +121,44 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       schedule: scheduleColumns,
     };
 
-    setSaving(true);
-    try {
-      if (editTask) {
-        await updateTask.mutateAsync({ id: editTask.id, ...data });
-      } else {
-        await createTask.mutateAsync(data);
-      }
-      onClose();
-      resetForm();
-    } catch (err) {
+    const save = () => (editTask ? updateTask.mutateAsync({ id: editTask.id, ...data }) : createTask.mutateAsync(data));
+    const failed = (err: unknown) =>
       Alert.alert(
         editTask ? 'Could not update task' : 'Could not create task',
         err instanceof Error ? err.message : 'Please try again.'
       );
+
+    setSaving(true);
+    try {
+      /*
+       * On a shared display (issue #366) setting what a chore is worth is an
+       * admin action (starChangeNeedsAdmin): a tap there credits stars with no
+       * PIN. Within the unlock window (or with no PIN) it saves at once; a PIN
+       * modal cannot open over this sheet, so otherwise the sheet closes, the
+       * PIN is asked once it is gone, and only then is the task saved. A
+       * cancelled PIN saves nothing and says so.
+       */
+      const mode = await storedDeviceMode(await getDb());
+      if (starChangeNeedsAdmin(mode, editTask ? editTask.star_value : null, starValue) && !(await hasAdminAccessNow())) {
+        const reason = editTask ? 'Change star value' : 'New task with stars';
+        afterClose.arm(() => {
+          void (async () => {
+            if (!(await requireAdminAccess(reason))) {
+              Alert.alert('Not saved', 'Setting what a chore is worth needs the Security PIN on a shared display.');
+              return;
+            }
+            await save().catch(failed);
+          })();
+        });
+        onClose();
+        resetForm();
+        return;
+      }
+      await save();
+      onClose();
+      resetForm();
+    } catch (err) {
+      failed(err);
     } finally {
       setSaving(false);
     }
@@ -149,7 +181,13 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   };
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleCancel}>
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={handleCancel}
+      onDismiss={() => afterClose.dismissed()}
+    >
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity

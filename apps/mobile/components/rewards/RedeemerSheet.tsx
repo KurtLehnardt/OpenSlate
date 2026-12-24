@@ -26,8 +26,9 @@ interface RedeemerSheetProps {
 
 /**
  * "Who is redeeming?" (issue #366): on a shared family display, Redeem asks
- * which member is spending their stars, with large avatars. Members who
- * cannot afford it are listed, disabled, with how many stars they still need.
+ * which child is spending their stars, with large avatars (children only:
+ * parents redeem from their own profile). Children who cannot afford it are
+ * listed, disabled, with how many stars they still need.
  * No PIN: the redemption goes to "pending" and a parent approves it (behind
  * the PIN) as before.
  *
@@ -96,7 +97,9 @@ export function RedeemerSheet({ reward, members, balances, onPick, onClose }: Re
               Spend {shown.star_cost} {shown.star_cost === 1 ? 'star' : 'stars'} on "{shown.title}". A parent approves it.
             </Text>
           ) : null}
-          {options.length === 0 ? <Text style={styles.empty}>No members yet.</Text> : null}
+          {options.length === 0 ? (
+            <Text style={styles.empty}>No children in this household yet. A parent redeems from their own profile on their own device.</Text>
+          ) : null}
           <View style={styles.grid}>
             {options.map((option) => (
               <TouchableOpacity

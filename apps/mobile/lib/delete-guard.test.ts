@@ -1,8 +1,9 @@
 /**
  * The PIN rule for deleting household content (issue #366): on every device,
- * deleting a list, a task, an event or a recipe asks for the Security PIN
+ * deleting a list, a task, an event, a recipe or a photo asks for the Security PIN
  * when one is set (once per unlock window), and asks nothing when no PIN is
- * set. The PIN comes before the "Are you sure?" question. The screens that
+ * set (an event of the device's own calendars on a personal device is the
+ * one exception). The PIN comes before the "Are you sure?" question. The screens that
  * delete are checked rendered in components/tasks/task-delete-pin.test.tsx,
  * components/lists/list-delete-pin.test.tsx
  * and components/events/event-delete-pin.test.tsx; this file also checks that
@@ -15,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null }))
 
 const { createUnlockWindow } = await import('./pin-guard')
-const { DELETE_PIN_REASONS, confirmDelete, deleteAccessNow, requireDeleteAccess } = await import('./delete-guard')
+const { DELETE_PIN_REASONS, confirmDelete, deleteAccessNow, deleteIsGated, requireDeleteAccess } = await import('./delete-guard')
 type DeleteKind = import('./delete-guard').DeleteKind
 
 const ask = vi.fn<(reason: string) => Promise<boolean>>()
@@ -27,15 +28,24 @@ beforeEach(() => {
 const access = (pinSet: boolean) => (kind: DeleteKind) => requireDeleteAccess(kind, { isPinSet: async () => pinSet, ask, window: win })
 
 describe('requireDeleteAccess', () => {
-  it.each(['list', 'task', 'event', 'recipe'] as const)('%s: asks for the PIN when one is set, by name', async (kind) => {
+  it.each(['list', 'task', 'event', 'recipe', 'photo'] as const)('%s: asks for the PIN when one is set, by name', async (kind) => {
     ask.mockResolvedValue(true)
     expect(await access(true)(kind)).toBe(true)
     expect(ask).toHaveBeenCalledWith(DELETE_PIN_REASONS[kind])
   })
 
   it('asks nothing when no PIN is set, and needs no admin profile (unlike restore and erase)', async () => {
-    for (const kind of ['list', 'task', 'event', 'recipe'] as const) expect(await access(false)(kind)).toBe(true)
+    for (const kind of ['list', 'task', 'event', 'recipe', 'photo'] as const) expect(await access(false)(kind)).toBe(true)
     expect(ask).not.toHaveBeenCalled()
+  })
+
+  it("every delete is gated on every device, except an event of the device's own calendars on a personal device", () => {
+    for (const kind of ['list', 'task', 'event', 'recipe', 'photo'] as const) {
+      expect(deleteIsGated(kind, { mode: 'personal' })).toBe(true)
+      expect(deleteIsGated(kind, { mode: 'shared' })).toBe(true)
+    }
+    expect(deleteIsGated('event', { deviceCalendar: true, mode: 'personal' })).toBe(false)
+    expect(deleteIsGated('event', { deviceCalendar: true, mode: 'shared' })).toBe(true)
   })
 
   it('a wrong or cancelled PIN refuses', async () => {
@@ -103,26 +113,29 @@ describe('every delete goes through the PIN rule (source check)', () => {
   const src = (path: string) => readFileSync(resolve(ROOT, path), 'utf8')
 
   it.each([
-    ['components/lists/ListDetail.tsx', "confirmDelete(\n      'list'"],
-    ['components/tasks/TaskCard.tsx', "confirmDelete(\n      'task'"],
-    ['app/task/[id].tsx', "confirmDelete(\n      'task'"],
-    ['app/recipe/index.tsx', "confirmDelete(\n        'recipe'"],
-    ['app/recipe/[id].tsx', "confirmDelete(\n      'recipe'"],
-    ['app/event/[id].tsx', "requireDeleteAccess('event')"],
+    ['components/lists/ListDetail.tsx', /confirmDelete\(\s*'list'/],
+    ['components/tasks/TaskCard.tsx', /confirmDelete\(\s*'task'/],
+    ['app/task/[id].tsx', /confirmDelete\(\s*'task'/],
+    ['app/recipe/index.tsx', /confirmDelete\(\s*'recipe'/],
+    ['app/recipe/[id].tsx', /confirmDelete\(\s*'recipe'/],
+    ['app/event/[id].tsx', /requireDeleteAccess\(\s*'event'\s*\)/],
+    ['components/photos/AlbumPhotosPane.tsx', /confirmDelete\(\s*'photo'/],
+    ['components/photos/PhotoViewer.tsx', /requireDeleteAccess\(\s*'photo'\s*\)/],
   ])('%s', (path, call) => {
     const text = src(path)
-    expect(text).toContain(call)
+    expect(text).toMatch(call)
     // No delete question left that skips the rule.
-    expect(text).not.toMatch(/Alert\.alert\('Delete (List|Task|Recipe)'/)
+    expect(text).not.toMatch(/Alert\.alert\(\s*'Delete (List|Task|Recipe)'/)
   })
 
-  it('the event sheet checks without a prompt first (a PIN modal cannot open over the sheet)', () => {
-    expect(src('app/event/[id].tsx')).toContain('await deleteAccessNow()')
+  it('the event sheet and the photo viewer check without a prompt first (a PIN modal cannot open over them)', () => {
+    expect(src('app/event/[id].tsx')).toMatch(/await\s+deleteAccessNow\(\)/)
+    expect(src('components/photos/PhotoViewer.tsx')).toMatch(/await\s+deleteAccessNow\(\)/)
   })
 
   it('deletes that were already gated stay gated: album, member, erase all', () => {
-    expect(src('components/photos/AlbumPhotosPane.tsx')).toContain("requireAdminAccess('Delete album')")
-    expect(src('app/settings/household.tsx')).toMatch(/requireAdminAccess\(reason, destructive \? \{ destructive/)
-    expect(src('lib/backup/flows.ts')).toMatch(/const gate: Gate = \{ requireAdmin: true, pin: true \}\n\s+if \(!\(await passGate\(deps, gate, 'Erase all data'\)\)\) return null/)
+    expect(src('components/photos/AlbumPhotosPane.tsx')).toMatch(/requireAdminAccess\(\s*'Delete album'\s*\)/)
+    expect(src('app/settings/household.tsx')).toMatch(/requireAdminAccess\(\s*reason,\s*destructive\s*\?\s*\{\s*destructive/)
+    expect(src('lib/backup/flows.ts')).toMatch(/const gate: Gate = \{\s*requireAdmin: true,\s*pin: true\s*\}\s+if \(!\(await passGate\(deps,\s*gate,\s*'Erase all data'\)\)\)\s*return null/)
   })
 })

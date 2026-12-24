@@ -102,8 +102,22 @@ export function undoCompletionAccess(mode: DeviceMode, toastShowing: boolean): '
   return mode === 'shared' && toastShowing ? 'free' : 'admin'
 }
 
-/** How long the Undo toast after a completion stays up. */
-export const COMPLETION_UNDO_MS = 5_000
+/**
+ * Star values on a shared display (issue #366): since any tap there credits a
+ * member with no PIN, setting what a chore is worth is the admin action
+ * instead. Saving a task whose star value changed, or a new task worth any
+ * stars, needs admin access there. A personal device is unchanged (the PIN
+ * guards crediting someone else instead). `before` is null for a new task.
+ */
+export function starChangeNeedsAdmin(mode: DeviceMode, before: number | null | undefined, after: number): boolean {
+  if (mode !== 'shared') return false
+  const next = Math.max(0, Math.floor(after || 0))
+  if (before === null || before === undefined) return next > 0
+  return next !== Math.max(0, Math.floor(before || 0))
+}
+
+/** How long the Undo toast after a completion stays up (a child reading it from across the room). */
+export const COMPLETION_UNDO_MS = 8_000
 /** With VoiceOver on: long enough to hear the announcement and find Undo. */
 export const COMPLETION_UNDO_SCREEN_READER_MS = 15_000
 
@@ -117,10 +131,17 @@ export function completionToastText(memberName: string | undefined, taskTitle: s
   return `${name}: ${taskTitle.trim() || 'Task'} done`
 }
 
-/** After Undo: "Feed the dog is not done for Ann", or why it could not be undone. */
-export function undoneToastText(memberName: string | undefined, taskTitle: string, removed: boolean): string {
+/**
+ * After Undo (tasks.undoCompletion): "Feed the dog is not done for Ann"; when
+ * the stars are already spent (a reward redeemed meanwhile, which counts as
+ * spent while it is pending) nothing is changed and the toast says so; when
+ * the completion is gone (undone on another device), there is nothing to undo.
+ */
+export function undoneToastText(memberName: string | undefined, taskTitle: string, result: 'removed' | 'gone' | 'spent'): string {
   const name = memberName?.trim() || 'Someone'
-  return removed ? `${taskTitle.trim() || 'Task'} is not done for ${name}` : 'Nothing to undo. It was already changed.'
+  if (result === 'removed') return `${taskTitle.trim() || 'Task'} is not done for ${name}`
+  if (result === 'spent') return `${name} already spent these stars.`
+  return 'Nothing to undo. It was already changed.'
 }
 
 // ---- copy ------------------------------------------------------------------------

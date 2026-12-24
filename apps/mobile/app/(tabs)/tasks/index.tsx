@@ -101,6 +101,11 @@ export default function TasksScreen() {
   const { shared, mode: deviceMode, notice: deviceModeNotice, acknowledgeNotice } = useDeviceMode();
   const { toast, dismiss: dismissToast, onCompleted } = useCompletionUndo();
   const onCompletedShared = shared ? onCompleted : undefined;
+  // The Undo toast belongs to the chores: it goes when Rewards is opened (a reward redeemed with stars Undo
+  // would take back is refused anyway, tasks.undoCompletion).
+  useEffect(() => {
+    dismissToast();
+  }, [segment, dismissToast]);
   // The task "Mark done for…" is open for (issue #202); null while closed. Only
   // the id is kept: the sheet reads the live task from the query, so a
   // completion made meanwhile (another device) shows as done in its list.

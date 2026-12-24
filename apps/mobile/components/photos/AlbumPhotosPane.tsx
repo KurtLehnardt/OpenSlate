@@ -10,6 +10,7 @@ import { ALL_PHOTOS, useAlbumsQuery, useMediaQuery } from '../../hooks/queries/u
 import { getRepos } from '../../lib/db/client'
 import type { MediaRecord } from '../../lib/db/rows'
 import { requireAdminAccess } from '../../lib/pin-guard'
+import { confirmDelete } from '../../lib/delete-guard'
 import {
   GRID_BATCH_ROWS,
   GRID_GAP,
@@ -195,23 +196,22 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
       notHere: chosen.filter((m) => mediaFileUri(m.file_name) === null).length,
       isPad: Platform.OS === 'ios' && Platform.isPad,
     })
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: confirm,
-        style: 'destructive',
-        onPress: () => {
-          void (async () => {
-            try {
-              await (await getRepos()).media.removeMany(ids)
-              stopSelecting()
-            } catch (err) {
-              Alert.alert('Could not delete', err instanceof Error ? err.message : 'Please try again.')
-            }
-          })()
-        },
+    // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
+    void confirmDelete(
+      'photo',
+      { title, message, confirm },
+      () => {
+        void (async () => {
+          try {
+            await (await getRepos()).media.removeMany(ids)
+            stopSelecting()
+          } catch (err) {
+            Alert.alert('Could not delete', err instanceof Error ? err.message : 'Please try again.')
+          }
+        })()
       },
-    ])
+      { alert: Alert.alert }
+    )
   }
 
   const moveSelected = async (target: string | null) => {

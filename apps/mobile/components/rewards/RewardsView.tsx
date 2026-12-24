@@ -27,6 +27,7 @@ import { TreasureAnimation } from './TreasureAnimation'
 import { RedeemerSheet, type RedeemerReward } from './RedeemerSheet'
 import { useDeviceMode } from '../../hooks/useDeviceMode'
 import { bestBalance } from '../../lib/reward-redeemers'
+import { buildStarChips, chipBalanceLabel } from '../../lib/tasks-segment'
 import { startCelebration, type Celebration } from '../../lib/reward-celebration'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
 
@@ -221,8 +222,21 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
 
   return (
     <View style={styles.container}>
+      {/* Star balances. A shared display has no "you": every member's balance, as on the Tasks screen. */}
+      {!embedded && shared && (
+        <View style={styles.sharedBalances} accessibilityRole="summary" accessibilityLabel="Star balances">
+          {buildStarChips(members, Object.entries(starBalances).map(([memberId, b]) => ({ memberId, balance: b.balance })), null).map((chip) => (
+            <View key={chip.memberId} style={styles.balanceChip} accessible accessibilityLabel={chipBalanceLabel(chip)}>
+              <View style={[styles.balanceChipDot, { backgroundColor: chip.color }]} />
+              <Text style={styles.balanceChipName} numberOfLines={1}>{chip.name}</Text>
+              <Ionicons name="star" size={16} color={colors.gold} />
+              <Text style={styles.balanceChipStars}>{chip.stars}</Text>
+            </View>
+          ))}
+        </View>
+      )}
       {/* Star Balance Header */}
-      {!embedded && (
+      {!embedded && !shared && (
         <View style={[styles.balanceHeader, { backgroundColor: accent }]}>
           <Text style={styles.balanceLabel}>Your Star Balance</Text>
           <View style={styles.balanceRow}>
@@ -420,6 +434,40 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   listWrapper: {
     flex: 1,
+  },
+  sharedBalances: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: colors.surface,
+  },
+  balanceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 12,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  balanceChipDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  balanceChipName: {
+    fontSize: 15,
+    color: colors.textPrimary,
+    maxWidth: 160,
+  },
+  balanceChipStars: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.goldText,
   },
   list: {
     paddingVertical: 20,

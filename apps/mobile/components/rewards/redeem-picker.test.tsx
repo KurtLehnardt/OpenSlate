@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /**
  * Redeeming a reward on a shared family display (issue #366), rendered: there
- * is no "you", so a reward any member can afford is redeemable, Redeem asks
- * "Who is redeeming?" with each member (those who cannot afford it shown,
- * disabled, with how many stars they still need), and the pick redeems for
- * that member with no PIN; the redemption still goes to pending, approved
- * behind the PIN. A personal device keeps the profile's balance and the
+ * is no "you", so a reward any child can afford is redeemable, Redeem asks
+ * "Who is redeeming?" with each child (those who cannot afford it shown,
+ * disabled, with how many stars they still need; parents are not offered),
+ * and the pick redeems for that child with no PIN; the redemption still goes
+ * to pending, approved behind the PIN. The /rewards screen shows every
+ * member's balance instead of "Your Star Balance". A personal device keeps the profile's balance and the
  * confirmation alert.
  */
 import { act, createElement, type ReactNode } from 'react'
@@ -19,6 +20,7 @@ const state = vi.hoisted(() => ({
   adminAsks: [] as string[],
   redemptions: [] as unknown[],
   currentId: 'mom',
+  momStars: 0,
 }))
 
 vi.mock('react-native', async () => {
@@ -46,9 +48,9 @@ vi.mock('../../contexts/HouseholdContext', () => ({
     // The wall profile is a parent with no stars.
     currentMember: { id: state.currentId, name: state.currentId, role: 'admin' },
     members: [
-      { id: 'mom', name: 'Mom', color: '#111' },
-      { id: 'ann', name: 'Ann', color: '#222' },
-      { id: 'bo', name: 'Bo', color: '#333' },
+      { id: 'mom', name: 'Mom', color: '#111', role: 'admin' },
+      { id: 'ann', name: 'Ann', color: '#222', role: 'child' },
+      { id: 'bo', name: 'Bo', color: '#333', role: 'child' },
     ],
   }),
 }))
@@ -56,7 +58,7 @@ vi.mock('../../hooks/queries/useRewardsQuery', () => ({
   useRewardsQuery: () => ({
     rewards: [{ id: 'ice', household_id: 'h1', title: 'Ice cream', description: null, star_cost: 10, image_url: null, is_active: true, created_at: '' }],
     redemptions: state.redemptions,
-    starBalances: { mom: { earned: 0, spent: 0, balance: 0 }, ann: { earned: 12, spent: 0, balance: 12 }, bo: { earned: 3, spent: 0, balance: 3 } },
+    starBalances: { mom: { earned: 0, spent: 0, balance: state.momStars }, ann: { earned: 12, spent: 0, balance: 12 }, bo: { earned: 3, spent: 0, balance: 3 } },
     loading: false,
     refresh: async () => undefined,
   }),
@@ -104,6 +106,7 @@ beforeEach(() => {
   state.adminAsks = []
   state.redemptions = []
   state.currentId = 'mom'
+  state.momStars = 0
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -117,7 +120,8 @@ describe('Rewards on a shared display', () => {
     m.unmount()
   })
 
-  it('asks "Who is redeeming?" with each member, and the pick redeems for that member with no PIN and no alert', async () => {
+  it('asks "Who is redeeming?" with each child, and the pick redeems for that child with no PIN and no alert', async () => {
+    state.momStars = 50
     const m = mount(createElement(RewardsView, { embedded: true }))
     await act(async () => byLabel(m.host, 'Redeem Ice cream for 10 stars')!.click())
     expect(m.host.textContent).toContain('Who is redeeming?')
@@ -125,10 +129,10 @@ describe('Rewards on a shared display', () => {
 
     const ann = byLabel(m.host, 'Ann, 12 stars, redeem')!
     const bo = byLabel(m.host, 'Bo, needs 7 more stars')!
-    const mom = byLabel(m.host, 'Mom, needs 10 more stars')!
     expect(ann.getAttribute('aria-disabled')).toBeNull()
     expect(bo.getAttribute('aria-disabled')).toBe('true')
-    expect(mom.getAttribute('aria-disabled')).toBe('true')
+    // A parent is not offered, even with enough stars: parents redeem from their own profile.
+    expect(byLabel(m.host, /^Mom/)).toBeNull()
     expect(bo.textContent).toContain('Needs 7 more stars')
 
     await act(async () => ann.click())
@@ -161,6 +165,23 @@ describe('Rewards on a shared display', () => {
     const labels = Array.from(m.host.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label'))
     expect(labels).toContain('Ice cream, Ann, 10 stars, Pending')
     expect(labels).toContain('Ice cream, Bo, 10 stars, Approved')
+    m.unmount()
+  })
+})
+
+describe('the /rewards screen on a shared display', () => {
+  it('shows every member\'s balance instead of "Your Star Balance"', () => {
+    const m = mount(createElement(RewardsView))
+    expect(m.host.textContent).not.toContain('Your Star Balance')
+    const labels = Array.from(m.host.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label'))
+    expect(labels).toEqual(expect.arrayContaining(['Mom, 0 stars', 'Ann, 12 stars', 'Bo, 3 stars']))
+    m.unmount()
+  })
+
+  it('a personal device keeps "Your Star Balance"', () => {
+    state.mode = 'personal'
+    const m = mount(createElement(RewardsView))
+    expect(m.host.textContent).toContain('Your Star Balance')
     m.unmount()
   })
 })
