@@ -36,6 +36,7 @@ describe('defaults', () => {
       source: 'clock',
       albumMode: 'marked',
       albumIds: [],
+      libraryAlbums: [],
       intervalSeconds: 20,
       shuffle: true,
       showCaption: false,
@@ -151,6 +152,7 @@ describe('parseSettings', () => {
       'hoursMode',
       'idleMinutes',
       'intervalSeconds',
+      'libraryAlbums',
       'photoMotion',
       'photoTransition',
       'showCaption',
@@ -316,6 +318,65 @@ describe('photo motion, transition and video sound settings', () => {
     const s = { ...SCREENSAVER_DEFAULTS, photoMotion: 'slow-zoom' as const, photoTransition: 'cut' as const, videosMuted: false }
     expect(parseSettings(serializeSettings(s))).toEqual(s)
     expect(applyPatch(SCREENSAVER_DEFAULTS, { photoMotion: 'nope' as never })).toEqual(SCREENSAVER_DEFAULTS)
+  })
+})
+
+describe('albums from the Photos library (docs/specs/photos-library-albums.md)', () => {
+  const ref = (id: string, title = `Album ${id}`, type = 'album') => ({ kind: 'library', id, title, type })
+
+  it('defaults to none, so nothing reads the photo library until albums are chosen', () => {
+    expect(SCREENSAVER_DEFAULTS.libraryAlbums).toEqual([])
+    expect(parseSettings(null).libraryAlbums).toEqual([])
+    expect(parseSettings('{"source":"photos"}').libraryAlbums).toEqual([])
+  })
+
+  it('settings saved before this version read back unchanged, with no library albums', () => {
+    const old = { enabled: true, source: 'photos', albumMode: 'chosen', albumIds: ['a1'], intervalSeconds: 30 }
+    expect(normalizeSettings(old)).toEqual({ ...SCREENSAVER_DEFAULTS, ...old, libraryAlbums: [] })
+  })
+
+  it('keeps each valid reference as { kind, id, title, type }, in order', () => {
+    const list = [ref('x1', 'Summer'), ref('x2', 'Favorites', 'smart'), ref('x3', 'Grandma', 'shared-cloud')]
+    expect(normalizeSettings({ libraryAlbums: list }).libraryAlbums).toEqual(list)
+  })
+
+  it('drops bad items one by one and keeps the rest (the other settings are untouched)', () => {
+    const s = normalizeSettings({
+      enabled: true,
+      libraryAlbums: [
+        ref('ok', 'Kept'),
+        null,
+        'x',
+        [],
+        { kind: 'imported', id: 'a', title: 'A', type: 'album' },
+        { kind: 'library', id: '', title: 'Empty id', type: 'album' },
+        { kind: 'library', id: 7, title: 'Number id', type: 'album' },
+        { kind: 'library', id: 'm', title: 3, type: 'album' },
+        { kind: 'library', id: 'moment', title: 'Moment', type: 'moment' },
+        { kind: 'library', id: 'long', title: 'x'.repeat(201), type: 'album' },
+        ref('ok', 'Duplicate id'),
+        ref('ok2', ''),
+      ],
+    })
+    expect(s.enabled).toBe(true)
+    expect(s.libraryAlbums).toEqual([ref('ok', 'Kept'), ref('ok2', '')])
+  })
+
+  it('a value that is not a list reads as none', () => {
+    for (const v of [null, 'x', 3, { kind: 'library' }]) expect(normalizeSettings({ libraryAlbums: v }).libraryAlbums).toEqual([])
+  })
+
+  it('keeps only the fields of a reference (no extra keys survive a save)', () => {
+    const s = normalizeSettings({ libraryAlbums: [{ ...ref('a'), assets: ['secret'], uri: 'ph://x' }] })
+    expect(s.libraryAlbums).toEqual([ref('a')])
+    expect(Object.keys(s.libraryAlbums[0]).sort()).toEqual(['id', 'kind', 'title', 'type'])
+  })
+
+  it('round-trips through serializeSettings and applyPatch, and Remove is a patch like any other', () => {
+    const s = { ...SCREENSAVER_DEFAULTS, source: 'photos' as const, libraryAlbums: [ref('a'), ref('b')] as never }
+    expect(parseSettings(serializeSettings(s))).toEqual(s)
+    expect(applyPatch(s, { libraryAlbums: [ref('b')] as never }).libraryAlbums).toEqual([ref('b')])
+    expect(applyPatch(s, { libraryAlbums: 'bad' as never }).libraryAlbums).toEqual([])
   })
 })
 

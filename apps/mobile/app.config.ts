@@ -126,7 +126,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * the installed plugins require, which is what Play's permissions
      * disclosure is checked against. Add `blockedPermissions` if a dependency
      * ever drags in something unwanted.
+     *
+     * Blocked: the photo library permission that expo-media-library's own manifest declares. The
+     * screensaver's albums from Photos are iOS only (docs/specs/photos-library-albums.md), and the
+     * Android photo picker that the Photos screen uses needs no permission.
      */
+    blockedPermissions: ['android.permission.READ_MEDIA_VISUAL_USER_SELECTED'],
     intentFilters: [
       {
         action: 'VIEW',
@@ -185,16 +190,44 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
        * screen. The microphone is declared unused (false) so no microphone
        * string or Android permission is added. Only a build with household sync
        * (OPENSLATE_ICLOUD_SYNC=1) says that Household sharing can store photos in
-       * the household's iCloud; every other build says what it always said.
+       * the household's iCloud; every other build says they stay on the device.
+       * Both texts also name the screensaver's albums from Photos, read on the
+       * device only and never uploaded (expo-media-library below sets no text).
        */
       'expo-image-picker',
       {
         photosPermission: householdSync().enabled
-          ? "OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account."
-          : 'OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device and are never uploaded.',
+          ? "OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account. OpenSlate also shows the albums you choose from your photo library on its screensaver; those are read on this device only and never uploaded."
+          : 'OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document, and shows the albums you choose from your photo library on its screensaver, reading them on this device only. They stay on this device and are never uploaded.',
         cameraPermission:
           'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
         microphonePermission: false,
+      },
+    ],
+    [
+      /**
+       * Albums from the Photos library on the screensaver (docs/specs/photos-library-albums.md),
+       * iOS only. Adding this plugin needs a native rebuild.
+       *
+       * No photosPermission here on purpose: the plugin then keeps the NSPhotoLibraryUsageDescription
+       * that expo-image-picker writes above (it only fills the key when it is empty), so there is one
+       * text, whichever plugin runs first. Read only: the "add photos" string is removed
+       * (savePhotosPermission: false), since the app never saves to the library. iOS's own "select
+       * more photos" alert is turned off (PHPhotoLibraryPreventAutomaticLimitedAccessAlert): with
+       * Selected Photos access the album picker offers Manage selection itself. Prebuild would apply
+       * this plugin by itself with its defaults (an add-photos string, audio access); listing it here
+       * sets these instead.
+       *
+       * Android: the feature is not offered (the settings hide it), so no media permission is added
+       * (granularPermissions: []) and the one the library's own manifest declares is blocked
+       * (android.blockedPermissions above).
+       */
+      'expo-media-library',
+      {
+        savePhotosPermission: false,
+        isAccessMediaLocationEnabled: false,
+        preventAutomaticLimitedAccessAlert: true,
+        granularPermissions: [],
       },
     ],
     [

@@ -174,7 +174,14 @@ export default function ScreensaverSettingsScreen() {
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {SOURCE_ORDER.map((s) => chip(SOURCE_LABELS[s], settings.source === s, () => void change({ source: s }), s))}
         </View>
-        {settings.source === 'photos' && <PhotoSourceSettings settings={settings} change={(patch) => void change(patch)} disabled={saving} />}
+        {settings.source === 'photos' && (
+          <PhotoSourceSettings
+            settings={settings}
+            change={(patch) => void change(patch)}
+            disabled={saving}
+            onAddAlbums={() => router.push('/settings/screensaver-albums')}
+          />
+        )}
       </View>
 
       <View style={[styles.section, !settings.enabled && styles.dimmed]}>

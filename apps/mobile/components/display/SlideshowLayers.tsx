@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Animated, Easing, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 import { Image } from 'expo-image'
-import { incomingSlot, initialLayers, layersReducer, videoLayerLingers } from '../../lib/screensaver/layers'
+import { incomingSlot, initialLayers, isLibraryUri, layersReducer, libraryStallMs, videoLayerLingers } from '../../lib/screensaver/layers'
 import { REST_PATH, motionPath, type MotionPath, type Size } from '../../lib/screensaver/photo-motion'
 import type { PhotoMotion } from '../../lib/screensaver/settings'
 import type { Slide } from '../../lib/screensaver/slideshow'
@@ -26,6 +26,8 @@ interface SlideshowLayersProps {
   motion?: PhotoMotion
   /** How long one photo's motion runs: its interval plus the fade into it. */
   motionMs?: number
+  /** The slideshow interval: a Photos library photo that has not appeared by the end of it is skipped (libraryStallMs). */
+  intervalMs?: number
 }
 
 const NO_SIZE: Size = { width: 0, height: 0 }
@@ -79,7 +81,7 @@ function useSlotTransform(progress: Animated.Value, slideId: string | null, moti
  * photo is ignored); a photo that fails to load is reported and the scheduler
  * moves on.
  */
-export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVideos, onVideoEnded, motion = 'none', motionMs = 20_000 }: SlideshowLayersProps) {
+export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVideos, onVideoEnded, motion = 'none', motionMs = 20_000, intervalMs }: SlideshowLayersProps) {
   const [state, dispatch] = useReducer(layersReducer, initialLayers)
   const opacity = useRef([new Animated.Value(0), new Animated.Value(0)]).current
   // Photo motion: one 0-to-1 value per layer, and one native animation on it while that photo shows.
@@ -147,6 +149,21 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
   }, [current.id, current.kind])
   const lingering = videoLayerLingers(lastVideo, current, state)
   const videoSlide = current.kind === 'video' ? current : lingering ? lastVideo : null
+
+  // A Photos library photo whose turn it is but that has not appeared (its iCloud download failed or stalled: expo-image's
+  // PhotoKit loader then reports neither a load nor an error) is skipped just before its interval ends, so it is marked
+  // failed instead of being tried again every pass. Files in the app's own storage load at once and are left as they always were.
+  const currentShown = state.slots[state.front]?.id === current.id
+  const waitingLibraryPhoto = current.kind === 'photo' && isLibraryUri(current.uri) && !currentShown
+  const stallMs = libraryStallMs(intervalMs)
+  const onFailedRef = useRef(onFailed)
+  onFailedRef.current = onFailed
+  useEffect(() => {
+    if (!waitingLibraryPhoto) return
+    const id = current.id
+    const t = setTimeout(() => onFailedRef.current(id), stallMs)
+    return () => clearTimeout(t)
+  }, [waitingLibraryPhoto, current.id, stallMs])
 
   // The incoming photo is loaded: fade it in. The old photo stays fully visible underneath until the new one is opaque: no dip to black.
   const incoming = current.kind === 'video' ? null : incomingSlot(state, current)
