@@ -798,8 +798,9 @@ class Ledger {
    * second brings the chore back as the replacing device has it, without that assignment (11.2). After
    * the sync nothing shows any more why the assignment went (#312). Called before anything else happens
    * at that request: a Replace that lands there and saves the row back ends this account of it again
-   * (noteReplaceSaves). Stricter than the look after the sync: the parent must be deleted on `d` itself right now, not only
-   * gone from the zone, since a row that went while its parent was still here did not go with it.
+   * (noteReplaceSaves). Stricter than the look after the sync: the parent must be deleted on `d` itself
+   * right now, not only gone from the zone, since a row that went while its parent was still here did
+   * not go with it.
    */
   async noteRequest(d: SimDevice): Promise<void> {
     const last = this.rowsAtRequest.get(d)
