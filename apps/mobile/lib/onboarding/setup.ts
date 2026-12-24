@@ -8,15 +8,17 @@
  *   1. saveOnboarding(): ONE repos.tx creates the household (or reuses the
  *      one already there) and every new member. Either all of it commits or
  *      none of it does.
- *   2. finishOnboarding(): AFTER that commit, kv current_member_id and then
- *      onboarding_complete are written.
+ *   2. finishOnboarding(): AFTER that commit, kv current_member_id, the
+ *      device mode chosen in the wizard (shared display or personal, issue
+ *      #366) and then onboarding_complete are written.
  * A crash between 1 and 2 leaves a household without onboarding_complete.
  * The route gate sends that state back to the wizard, which resumes at the
  * members step (see onboardingResumeStep); saveOnboarding() then reuses the
  * existing household instead of failing on the households singleton.
  */
 import type { Driver } from '../db/driver'
-import { KV_KEYS, kvGet, kvSet } from '../db/kv'
+import { KV_KEYS, kvGet, kvRemove, kvSet } from '../db/kv'
+import { parseDeviceMode, type DeviceMode } from '../device-mode'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 import { resolveCurrentMember } from '../household/current-member'
@@ -160,20 +162,29 @@ export async function saveOnboarding(repos: Repos, input: OnboardingInput): Prom
 
 /**
  * Step 2, only after saveOnboarding() committed: make `currentMemberId` this
- * device's member, then mark onboarding complete (in that order, in one kv
- * transaction on the app driver, never inside repos.tx).
+ * device's member, store the device mode the wizard asked for (issue #366;
+ * kv, this device only, and no "this device is now…" notice is owed), then
+ * mark onboarding complete (in that order, in one kv transaction on the app
+ * driver, never inside repos.tx). Without a mode, none is written: the first
+ * read then gives the default for this kind of device, with the notice.
  */
-export async function finishOnboarding(d: Driver, currentMemberId: string): Promise<void> {
+export async function finishOnboarding(d: Driver, currentMemberId: string, deviceMode?: DeviceMode): Promise<void> {
+  const mode = deviceMode === undefined ? null : parseDeviceMode(deviceMode)
+  if (deviceMode !== undefined && !mode) throw new OnboardingValidationError('Choose where this device will live.')
   await d.tx(async (t) => {
     await kvSet(t, KV_KEYS.currentMemberId, currentMemberId)
+    if (mode) {
+      await kvSet(t, KV_KEYS.deviceMode, mode)
+      await kvRemove(t, KV_KEYS.deviceModeNotice)
+    }
     await kvSet(t, KV_KEYS.onboardingComplete, '1')
   })
 }
 
 /** saveOnboarding() then finishOnboarding(). */
-export async function completeOnboarding(repos: Repos, d: Driver, input: OnboardingInput): Promise<SavedOnboarding> {
+export async function completeOnboarding(repos: Repos, d: Driver, input: OnboardingInput, deviceMode?: DeviceMode): Promise<SavedOnboarding> {
   const saved = await saveOnboarding(repos, input)
-  await finishOnboarding(d, saved.currentMemberId)
+  await finishOnboarding(d, saved.currentMemberId, deviceMode)
   return saved
 }
 
@@ -181,9 +192,10 @@ export async function isOnboardingComplete(d: Driver): Promise<boolean> {
   return (await kvGet(d, KV_KEYS.onboardingComplete)) === '1'
 }
 
-export type WizardStep = 'household' | 'members' | 'pin' | 'notifications'
+/** 'device': "Where will this device live?" (shared family display or personal, issue #366). */
+export type WizardStep = 'household' | 'members' | 'pin' | 'device' | 'notifications'
 
-export const WIZARD_STEPS: readonly WizardStep[] = ['household', 'members', 'pin', 'notifications']
+export const WIZARD_STEPS: readonly WizardStep[] = ['household', 'members', 'pin', 'device', 'notifications']
 
 /**
  * Where the wizard starts: at the household step on a fresh install, at the

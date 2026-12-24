@@ -36,7 +36,7 @@ type Role = Member['role']
 const ROLE_OPTIONS: { value: Role; label: string; hint: string }[] = [
   { value: 'member', label: 'Member', hint: 'Can view and edit household content' },
   { value: 'admin', label: 'Admin', hint: 'Can also manage members, rewards and settings' },
-  { value: 'child', label: 'Child', hint: 'Limited access, earns stars for tasks' },
+  { value: 'child', label: 'Child', hint: 'Earns stars for chores and redeems rewards' },
 ]
 
 interface AddMemberModalProps {

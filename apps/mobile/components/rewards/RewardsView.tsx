@@ -24,6 +24,9 @@ import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { useReduceMotion } from '../../hooks/useReduceMotion'
 import { TreasureAnimation } from './TreasureAnimation'
+import { RedeemerSheet, type RedeemerReward } from './RedeemerSheet'
+import { useDeviceMode } from '../../hooks/useDeviceMode'
+import { bestBalance } from '../../lib/reward-redeemers'
 import { startCelebration, type Celebration } from '../../lib/reward-celebration'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
 
@@ -41,6 +44,11 @@ interface RewardsViewProps {
 /**
  * Rewards list, redemption history and admin approvals. Used by the Tasks
  * screen's Rewards segment and by the /rewards route (deep links).
+ *
+ * On a shared family display (issue #366) there is no "you": a reward can be
+ * redeemed when any member can afford it, Redeem asks "Who is redeeming?"
+ * (RedeemerSheet), and the history lists everyone's redemptions. Redeeming
+ * asks for no PIN on any device; approving stays behind it.
  */
 export function RewardsView({ embedded = false }: RewardsViewProps) {
   const { currentMember, members } = useHousehold()
@@ -58,6 +66,9 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
   const [refreshing, setRefreshing] = useState(false)
   const [showRewardForm, setShowRewardForm] = useState(false)
   const [redeeming, setRedeeming] = useState<string | null>(null)
+  const { shared } = useDeviceMode()
+  // Shared display: the reward whose "Who is redeeming?" sheet is open.
+  const [choosingFor, setChoosingFor] = useState<RedeemerReward | null>(null)
   // Read here, in the always-mounted view, so the value is settled before any celebration mounts.
   const reduceMotion = useReduceMotion()
   const [celebration, setCelebration] = useState<Celebration | null>(null)
@@ -69,6 +80,8 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
   }
 
   const myBalance = currentMember ? (starBalances[currentMember.id]?.balance ?? 0) : 0
+  // What a reward card is judged against: the profile's balance, or on a shared display the best one.
+  const cardBalance = shared ? bestBalance(members, starBalances) : myBalance
   // Approving and creating rewards are admin actions (issue #96): shown to
   // admins, and to every profile when a PIN is set (the PIN decides). Each
   // one re-checks with requireAdminAccess when it runs (PIN or unlock window).
@@ -82,10 +95,12 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
     if (await requireAdminAccess(action === 'approve' ? 'Approve reward' : 'Reject reward')) await decide(id, action)
   }
 
-  // My redemption history
-  const myRedemptions = currentMember
-    ? redemptions.filter((r) => r.member_id === currentMember.id)
-    : []
+  // My redemption history (everyone's on a shared display, each with its member's name).
+  const myRedemptions = shared
+    ? redemptions
+    : currentMember
+      ? redemptions.filter((r) => r.member_id === currentMember.id)
+      : []
 
   const pendingRedemptions = redemptions.filter((r) => r.status === 'pending')
   const memberName = (id: string) => members.find((m) => m.id === id)?.name ?? 'Member'
@@ -98,47 +113,53 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
   }
 
   const handleRedeem = async (reward: Reward) => {
+    // A shared display asks who is redeeming; the pick is the confirmation.
+    if (shared) {
+      setChoosingFor({ id: reward.id, title: reward.title, star_cost: reward.star_cost })
+      return
+    }
     if (!currentMember) return
+    const memberId = currentMember.id
 
     Alert.alert(
       'Redeem Reward',
       `Spend ${reward.star_cost} stars on "${reward.title}"?`,
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Redeem',
-          onPress: async () => {
-            setRedeeming(reward.id)
-            try {
-              const repos = await getRepos()
-              const res = await repos.rewards.redeem(reward.id, currentMember.id)
-              if (res.ok) {
-                // The celebration replaces the success alert and does not block the next tap. It plays now,
-                // while the child is holding the iPad, and it says the redemption is still pending: redeem
-                // always creates a pending redemption that an admin approves later (#96).
-                const next = startCelebration(celebrationRef.current, res, reward.title, lastCelebrated.current)
-                if (next && next !== celebrationRef.current) {
-                  lastCelebrated.current = next.id
-                  celebrationRef.current = next
-                  setCelebration(next)
-                } else {
-                  // One is already playing (a quick second redeem): do not stack, say it plainly.
-                  Alert.alert('Success', `"${reward.title}" redeemed! Pending approval.`)
-                }
-              } else if (res.reason === 'insufficient_stars') {
-                Alert.alert('Insufficient Stars', `You need ${reward.star_cost} stars.`)
-              } else {
-                Alert.alert('Not Available', 'This reward is no longer available.')
-              }
-              await refresh()
-            } catch (err) {
-              Alert.alert('Error', err instanceof Error ? err.message : 'Could not redeem this reward.')
-            }
-            setRedeeming(null)
-          },
-        },
+        { text: 'Redeem', onPress: () => void redeemFor(reward, memberId) },
       ]
     )
+  }
+
+  /** Redeems `reward` for `memberId` (pending until a parent approves it) and celebrates. */
+  const redeemFor = async (reward: Pick<Reward, 'id' | 'title' | 'star_cost'>, memberId: string) => {
+    setRedeeming(reward.id)
+    try {
+      const repos = await getRepos()
+      const res = await repos.rewards.redeem(reward.id, memberId)
+      if (res.ok) {
+        // The celebration replaces the success alert and does not block the next tap. It plays now,
+        // while the child is holding the iPad, and it says the redemption is still pending: redeem
+        // always creates a pending redemption that an admin approves later (#96).
+        const next = startCelebration(celebrationRef.current, res, reward.title, lastCelebrated.current)
+        if (next && next !== celebrationRef.current) {
+          lastCelebrated.current = next.id
+          celebrationRef.current = next
+          setCelebration(next)
+        } else {
+          // One is already playing (a quick second redeem): do not stack, say it plainly.
+          Alert.alert('Success', `"${reward.title}" redeemed! Pending approval.`)
+        }
+      } else if (res.reason === 'insufficient_stars') {
+        Alert.alert('Insufficient Stars', `You need ${reward.star_cost} stars.`)
+      } else {
+        Alert.alert('Not Available', 'This reward is no longer available.')
+      }
+      await refresh()
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not redeem this reward.')
+    }
+    setRedeeming(null)
   }
 
   const decide = async (id: string, action: 'approve' | 'reject') => {
@@ -225,7 +246,7 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
             description={item.description}
             starCost={item.star_cost}
             imageUrl={item.image_url}
-            currentBalance={myBalance}
+            currentBalance={cardBalance}
             onRedeem={() => handleRedeem(item)}
             redeemDisabled={redeeming === item.id}
           />
@@ -296,14 +317,14 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
                     key={r.id}
                     style={styles.historyItem}
                     accessible
-                    accessibilityLabel={`${reward?.title ?? 'Reward'}, ${r.stars_spent} stars, ${statusLabel(r.status)}`}
+                    accessibilityLabel={`${reward?.title ?? 'Reward'}${shared ? `, ${memberName(r.member_id)}` : ''}, ${r.stars_spent} stars, ${statusLabel(r.status)}`}
                   >
                     <View style={styles.historyInfo}>
                       <Text style={styles.historyTitle}>
                         {reward?.title ?? 'Unknown Reward'}
                       </Text>
                       <Text style={styles.historyMeta}>
-                        {r.stars_spent} stars - {new Date(r.created_at).toLocaleDateString()}
+                        {shared ? `${memberName(r.member_id)} - ` : ''}{r.stars_spent} stars - {new Date(r.created_at).toLocaleDateString()}
                       </Text>
                     </View>
                     <View
@@ -348,6 +369,14 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
           reduceMotion={reduceMotion}
           onComplete={endCelebration}
         />}
+
+      <RedeemerSheet
+        reward={choosingFor}
+        members={members}
+        balances={starBalances}
+        onPick={(reward, memberId) => void redeemFor(reward, memberId)}
+        onClose={() => setChoosingFor(null)}
+      />
 
       <RewardForm
         visible={showRewardForm}

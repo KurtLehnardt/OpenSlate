@@ -50,6 +50,10 @@ import {
   type TaskListRow,
 } from '../../../lib/tasks-group';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
+import { isPadDevice, useDeviceMode } from '../../../hooks/useDeviceMode';
+import { useCompletionUndo } from '../../../hooks/useCompletionUndo';
+import { PantryToast } from '../../../components/pantry/PantryToast';
+import { DeviceModeNotice } from '../../../components/tasks/DeviceModeNotice';
 
 /** Minimum task card width; more columns appear as the screen widens. */
 const MIN_CARD_WIDTH = 340;
@@ -92,6 +96,11 @@ export default function TasksScreen() {
   );
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
+  // Shared family display (issue #366): a completion from the wall or "Who did it?" shows Undo; an
+  // install from before the setting gets a one-time notice about its default.
+  const { shared, mode: deviceMode, notice: deviceModeNotice, acknowledgeNotice } = useDeviceMode();
+  const { toast, dismiss: dismissToast, onCompleted } = useCompletionUndo();
+  const onCompletedShared = shared ? onCompleted : undefined;
   // The task "Mark done for…" is open for (issue #202); null while closed. Only
   // the id is kept: the sheet reads the live task from the query, so a
   // completion made meanwhile (another device) shows as done in its list.
@@ -249,6 +258,14 @@ export default function TasksScreen() {
         accessibilityElementsHidden={wall}
         importantForAccessibility={wall ? 'no-hide-descendants' : 'auto'}
       >
+      {deviceModeNotice && (
+        <DeviceModeNotice
+          mode={deviceMode}
+          isPad={isPadDevice()}
+          onChange={() => router.push('/settings/shared-display' as never)}
+          onAcknowledge={() => void acknowledgeNotice()}
+        />
+      )}
       {/* Segmented control: Tasks | Rewards. */}
       <View style={[styles.segmentWrap, { paddingHorizontal: padding }]}>
         <View style={styles.segmented} accessibilityRole="tablist">
@@ -446,11 +463,19 @@ export default function TasksScreen() {
           scope={scope}
           block={clock.block}
           onScopeChange={setScope}
+          onCompleted={onCompletedShared}
         />
       )}
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
-      <MarkDoneForSheet task={markDoneTask} preselectId={markDone?.preselectId} onClose={handleCloseMarkDoneFor} />
+      <MarkDoneForSheet
+        task={markDoneTask}
+        preselectId={markDone?.preselectId}
+        onClose={handleCloseMarkDoneFor}
+        onCompleted={onCompletedShared}
+      />
+      {/* Over the list and the wall alike, above the bottom safe area. */}
+      <PantryToast toast={toast} onDismiss={dismissToast} />
     </View>
     </SafeAreaView>
   );

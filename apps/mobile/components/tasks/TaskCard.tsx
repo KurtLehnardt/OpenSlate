@@ -7,6 +7,8 @@ import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask, useSkipTask, useUndoSkip } from '../../hooks/mutations/useTaskMutations';
 import { useTimeFormat } from '../../hooks/useTimeFormat';
+import { useDeviceMode } from '../../hooks/useDeviceMode';
+import { confirmDelete } from '../../lib/delete-guard';
 import { canActToday, type BoardInfo } from '../../lib/task-board';
 import { describeTaskRepeat, dueLabel, repeatRule, scheduleKind, streakLabel } from '../../lib/task-schedule';
 import { TIME_BLOCK_LABELS } from '../../lib/time-blocks';
@@ -42,6 +44,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const skipTask = useSkipTask();
   const undoSkip = useUndoSkip();
   const { formatHHmm } = useTimeFormat();
+  const { mode: deviceMode } = useDeviceMode();
   const swipeableRef = useRef<Swipeable>(null);
   // iPad shows the action sheet as a popover, which needs a view to point at.
   const cardRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
@@ -84,10 +87,11 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   }, [canMarkDoneFor, onMarkDoneFor, task]);
   // Plain Mark Done on a chore assigned to someone else must not credit the
   // viewer (a parent on a child's task): it opens "Mark done for…" instead,
-  // with the sole assignee preselected.
+  // with the sole assignee preselected. On a shared display (issue #366) it
+  // always asks who did it, with no PIN.
   const route = React.useMemo(
-    () => markDoneRoute(task, currentMember?.id, activeIds),
-    [task, currentMember?.id, activeIds]
+    () => markDoneRoute(task, currentMember?.id, activeIds, deviceMode),
+    [task, currentMember?.id, activeIds, deviceMode]
   );
 
   // Skip for today (schema v9): for the viewer, or a single assignee's chore
@@ -162,11 +166,14 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
     swipeableRef.current?.close();
   }, [completeTask, task, starAnim, done, canComplete, route, onMarkDoneFor]);
 
+  // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = useCallback(() => {
-    Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteTask.mutate(task.id) },
-    ]);
+    void confirmDelete(
+      'task',
+      { title: 'Delete Task', message: `Are you sure you want to delete "${task.title}"?` },
+      () => deleteTask.mutate(task.id),
+      { alert: Alert.alert }
+    );
   }, [deleteTask, task.id, task.title]);
 
   const handlePress = useCallback(() => {

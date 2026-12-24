@@ -30,6 +30,8 @@ import { removeDeviceEvent, saveDeviceEdit } from '../../lib/external-calendar/d
 import type { DeviceEventInput } from '../../lib/external-calendar/device/write'
 import { EXTERNAL_EVENTS_KEY, isForegroundTransition } from '../../lib/external-calendar/refresh'
 import { FAMILY_LABEL } from '../../lib/external-calendar/to-calendar-event'
+import { createAfterDismiss } from '../../lib/after-dismiss'
+import { deleteAccessNow, requireDeleteAccess } from '../../lib/delete-guard'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -61,6 +63,9 @@ export default function EventDetailScreen() {
   const deleteEvent = useDeleteEvent()
 
   const [showEditForm, setShowEditForm] = useState(false)
+  // A delete that needs the PIN runs once the edit sheet is gone (iOS presents one modal at a time).
+  const [afterSheet] = useState(() => createAfterDismiss())
+  useEffect(() => () => afterSheet.cancel(), [afterSheet])
   // The device event as it was when Edit was pressed. The form holds these values, so a save is checked against
   // them, not against the detail the foreground refetch has replaced since.
   const [editBase, setEditBase] = useState<DeviceEventDetail | null>(null)
@@ -181,7 +186,7 @@ export default function EventDetailScreen() {
     [event, device, editBase, timezone, members, updateEvent, queryClient, id, router, refreshDevice]
   )
 
-  const handleDelete = useCallback(
+  const runDelete = useCallback(
     async (editMode?: string) => {
       if (!event || submittingRef.current) return
       submittingRef.current = true
@@ -215,6 +220,31 @@ export default function EventDetailScreen() {
       }
     },
     [event, device, timezone, members, deleteEvent, router, refreshDevice]
+  )
+
+  /*
+   * Deleting an event asks for the Security PIN when one is set, on every
+   * device (issue #366, lib/delete-guard.ts). The question and the
+   * this/following/all choice were answered inside the edit sheet, and a PIN
+   * modal cannot open over a sheet: within the unlock window (or with no PIN)
+   * the delete runs at once; otherwise the sheet closes, the PIN is asked
+   * once it is gone, and a cancelled PIN changes nothing.
+   */
+  const handleDelete = useCallback(
+    async (editMode?: string) => {
+      if (!event || submittingRef.current) return
+      if (await deleteAccessNow()) {
+        await runDelete(editMode)
+        return
+      }
+      afterSheet.arm(() => {
+        void (async () => {
+          if (await requireDeleteAccess('event')) await runDelete(editMode)
+        })()
+      })
+      setShowEditForm(false)
+    },
+    [event, runDelete, afterSheet]
   )
 
   if (isLoading) {
@@ -375,6 +405,7 @@ export default function EventDetailScreen() {
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setShowEditForm(false)}
+        onDismiss={() => afterSheet.dismissed()}
       >
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.modalHeader}>

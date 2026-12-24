@@ -28,6 +28,7 @@ import {
   useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
+import { confirmDelete } from '../../lib/delete-guard';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ListItem } from '@skylite/shared';
 import {
@@ -138,20 +139,20 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     setNewItemText('');
   };
 
+  // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDeleteList = () => {
-    Alert.alert('Delete List', `Are you sure you want to delete "${list?.name}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          if (id) {
-            await deleteList.mutateAsync(id);
-            onDeleted?.(id);
-          }
-        },
+    void confirmDelete(
+      'list',
+      { title: 'Delete List', message: `Are you sure you want to delete "${list?.name}"?` },
+      () => {
+        if (!id) return;
+        deleteList
+          .mutateAsync(id)
+          .then(() => onDeleted?.(id))
+          .catch((err) => Alert.alert('Could not delete the list', err instanceof Error ? err.message : 'Please try again.'));
       },
-    ]);
+      { alert: Alert.alert }
+    );
   };
 
   const checkedCount = countChecked(list?.items ?? []);

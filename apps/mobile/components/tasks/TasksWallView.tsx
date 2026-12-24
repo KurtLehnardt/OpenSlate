@@ -7,6 +7,9 @@ import { useLayoutWidth } from '../../hooks/useLayoutWidth';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { useReduceMotion } from '../../hooks/useReduceMotion';
 import { useCompleteTaskFor } from '../../hooks/mutations/useTaskMutations';
+import { useDeviceMode } from '../../hooks/useDeviceMode';
+import type { CompletedTask, ToastCompletion } from '../../hooks/useCompletionUndo';
+import type { DeviceMode } from '../../lib/device-mode';
 import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { AdminAccessDeniedError } from '../../lib/mark-done-for';
 import {
@@ -49,6 +52,11 @@ interface TasksWallViewProps {
   /** The current routine block, for the title. */
   block: TimeBlock;
   onScopeChange: (scope: BoardScope) => void;
+  /**
+   * A tap completed a chore (shared display, issue #366): the Tasks screen
+   * shows the Undo toast. Called with the completion row it made.
+   */
+  onCompleted?: (task: CompletedTask, memberName: string | undefined, completion: ToastCompletion) => void;
 }
 
 /**
@@ -57,7 +65,9 @@ interface TasksWallViewProps {
  *
  * - Taps go through wallTapRoute (lib/task-wall.ts): the viewer's own column
  *   completes at once, any other column opens "Mark done for…" (PIN rules
- *   apply there), nothing happens for a chore that is already done.
+ *   apply there), nothing happens for a chore that is already done. On a
+ *   shared family display (issue #366) a tap in any member's column completes
+ *   it for that member with no PIN, and the Tasks screen shows Undo.
  * - It reads the same tasks query as the list, so a completion made on another
  *   screen (or another path such as the sheet) shows here as soon as the
  *   query refetches, and the day key re-renders it at the household midnight.
@@ -69,8 +79,9 @@ interface TasksWallViewProps {
  * - Columns share the width when they fit and scroll sideways when they do
  *   not (measured width, so portrait, landscape and Split View all work).
  */
-export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange }: TasksWallViewProps) {
+export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange, onCompleted }: TasksWallViewProps) {
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
+  const { mode: deviceMode } = useDeviceMode();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   // mutateAsync is stable; the mutation object is not.
@@ -101,8 +112,9 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
         dueToday: item.board?.day.dueToday,
         viewerId,
         activeMemberIds: activeIds,
+        deviceMode,
       }),
-    [viewerId, activeIds]
+    [viewerId, activeIds, deviceMode]
   );
 
   const handleTap = useCallback(
@@ -113,9 +125,14 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
         onMarkDoneFor(item.task, route.preselectId);
         return;
       }
+      const memberName = members.find((m) => m.id === route.memberId)?.name;
       const started = inFlight.start(
         `${item.task.id}:${route.memberId}`,
-        () => completeAsync({ task: item.task, memberId: route.memberId }),
+        async () => {
+          const completion = await completeAsync({ task: item.task, memberId: route.memberId });
+          // null: already done today (another device, or a stale board): nothing to undo.
+          if (completion && onCompleted) onCompleted({ id: item.task.id, title: item.task.title }, memberName, completion);
+        },
         (error) => {
           if (error instanceof AdminAccessDeniedError) return;
           Alert.alert('Could not complete task', error instanceof Error ? error.message : 'Please try again.');
@@ -124,7 +141,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
       // Fire-and-forget: a rejected haptic must never block the mutation.
       if (started) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     },
-    [routeFor, onMarkDoneFor, inFlight, completeAsync]
+    [routeFor, onMarkDoneFor, inFlight, completeAsync, members, onCompleted]
   );
 
   const colWidth = wallColumnWidth(width, columns.length, GAP, GAP);
@@ -184,6 +201,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
               height={colHeight}
               routeFor={routeFor}
               onTap={handleTap}
+              deviceMode={deviceMode}
               emptyText={scope === 'now' ? 'Nothing due now' : 'No chores'}
             />
           ))}
@@ -200,11 +218,12 @@ interface ColumnProps {
   height: number | undefined;
   routeFor: (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => WallTap;
   onTap: (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => void;
+  deviceMode: DeviceMode;
   /** Shown in a column with no chores. */
   emptyText: string;
 }
 
-function WallColumnViewComponent({ column, width, height, routeFor, onTap, emptyText }: ColumnProps) {
+function WallColumnViewComponent({ column, width, height, routeFor, onTap, deviceMode, emptyText }: ColumnProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const accent = column.color ?? colors.textSecondary;
@@ -235,7 +254,7 @@ function WallColumnViewComponent({ column, width, height, routeFor, onTap, empty
           <Text style={styles.noChores}>{emptyText}</Text>
         ) : (
           column.items.map((item) => (
-            <WallChore key={item.task.id} column={column} item={item} routeFor={routeFor} onTap={onTap} />
+            <WallChore key={item.task.id} column={column} item={item} routeFor={routeFor} onTap={onTap} deviceMode={deviceMode} />
           ))
         )}
       </ScrollView>
@@ -250,9 +269,10 @@ interface ChoreProps {
   item: WallItem<TaskWithCompletions>;
   routeFor: ColumnProps['routeFor'];
   onTap: ColumnProps['onTap'];
+  deviceMode: DeviceMode;
 }
 
-function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
+function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: ChoreProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduceMotion = useReduceMotion();
@@ -285,7 +305,7 @@ function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
       activeOpacity={0.7}
       accessibilityRole="button"
       accessibilityLabel={[wallItemLabel(task.title, stars, done, column.name, item.skipped), ...(due ? [due] : [])].join(', ')}
-      accessibilityHint={wallTapHint(route)}
+      accessibilityHint={wallTapHint(route, { memberName: column.memberId ? column.name : undefined, deviceMode })}
       accessibilityState={{ checked: done }}
     >
       <Animated.View

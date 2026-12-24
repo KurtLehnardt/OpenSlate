@@ -6,6 +6,8 @@ import * as Haptics from 'expo-haptics'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useHouseholdToday } from '../../hooks/useHouseholdToday'
 import { useCompleteTaskFor } from '../../hooks/mutations/useTaskMutations'
+import { useDeviceMode } from '../../hooks/useDeviceMode'
+import type { CompletedTask, ToastCompletion } from '../../hooks/useCompletionUndo'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import {
   AdminAccessDeniedError,
@@ -25,6 +27,8 @@ interface MarkDoneForSheetProps {
   /** The member to highlight (the sole assignee when plain Mark Done was routed here). */
   preselectId?: string | null
   onClose: () => void
+  /** A pick completed the task (the screen shows its Undo toast on a shared display, issue #366). */
+  onCompleted?: (task: CompletedTask, memberName: string | undefined, completion: ToastCompletion) => void
 }
 
 /**
@@ -33,10 +37,13 @@ interface MarkDoneForSheetProps {
  * picked, who earns the stars. Completing for yourself is free; for anyone
  * else the mutation asks for admin access (requireAdminAccess, issue #96).
  *
+ * On a shared family display (issue #366) it asks "Who did it?": there is no
+ * "you" on a shared device, and a pick credits that member with no PIN.
+ *
  * The sheet closes FIRST and the completion runs once it is dismissed, so the
  * PIN modal can open: iOS presents one modal at a time.
  */
-export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDoneForSheetProps) {
+export function MarkDoneForSheet({ task, preselectId = null, onClose, onCompleted }: MarkDoneForSheetProps) {
   const visible = task !== null
   const modalVisible = usePresented(visible)
   const { members, currentMember, timezone } = useHousehold()
@@ -44,6 +51,9 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const completeFor = useCompleteTaskFor()
+  const { shared } = useDeviceMode()
+  // A shared display has no "you": nobody is marked as the viewer.
+  const viewerId = shared ? null : currentMember?.id
   const [afterDismiss] = useState(() => createAfterDismiss())
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
   // Keep showing the task while the sheet slides out.
@@ -54,10 +64,11 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
   const picking = useRef(false)
 
   const targets = useMemo(
-    () => (shown ? markDoneTargets(shown, members, currentMember?.id, { today, tz: timezone }) : []),
-    [shown, members, currentMember?.id, today, timezone]
+    () => (shown ? markDoneTargets(shown, members, viewerId, { today, tz: timezone }) : []),
+    [shown, members, viewerId, today, timezone]
   )
-  const anyOther = targets.some((t) => !t.isSelf && !t.done && t.due)
+  // The PIN note: only where crediting someone else can ask for it (never on a shared display).
+  const anyOther = !shared && targets.some((t) => !t.isSelf && !t.done && t.due)
 
   const choose = (target: MarkDoneTarget) => {
     if (!shown || target.done || !target.due || picking.current || completeFor.isPending) return
@@ -70,6 +81,7 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
           onSuccess: (completion) => {
             if (completion) {
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+              onCompleted?.({ id: picked.id, title: picked.title }, target.name, completion)
             } else {
               // null: this member already completed it today (another device, or a stale list).
               Alert.alert('Already done today', `${target.name} already completed this task today.`)
@@ -105,7 +117,7 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
         <View style={styles.header}>
           <View style={styles.headerSide} />
           <Text style={styles.headerTitle} accessibilityRole="header">
-            Mark done for…
+            {shared ? 'Who did it?' : 'Mark done for…'}
           </Text>
           <TouchableOpacity
             onPress={close}

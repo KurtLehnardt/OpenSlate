@@ -133,6 +133,19 @@ export const KV_KEYS = {
    */
   weatherCache: 'weather.cache',
   /**
+   * Shared family display (issue #366): 'shared' or 'personal' (lib/device-mode.ts). Asked in
+   * onboarding; an existing install gets the default for its kind (iPad shared, iPhone personal)
+   * the first time it is read. Device preference, this device only: never synced (kv is never in
+   * change_log) and not in BACKUP_KV_KEYS, so a restore keeps this device's answer.
+   */
+  deviceMode: 'device.mode',
+  /**
+   * '1' while the one-time notice about the default device mode is owed (an existing install was
+   * given the default). Removed when the notice is acknowledged or the mode is chosen. Device state;
+   * not in BACKUP_KV_KEYS.
+   */
+  deviceModeNotice: 'device.modeNotice',
+  /**
    * Household sync (docs/specs/household-sync.md, section 14.4; lib/sync). Every `sync.*` key is
    * this device's own state: none is in BACKUP_KV_KEYS, and all are cleared when sync is turned
    * off on this device and by Erase all data.

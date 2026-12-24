@@ -7,7 +7,12 @@
  * crediting anyone else changes their rewards, so it is an admin action and
  * goes through requireAdminAccess (a PIN, or the open unlock window; with no
  * PIN set it is open, like every other admin action).
+ *
+ * On a shared family display (issue #366, lib/device-mode.ts) there is no
+ * "yourself": the tap names the member, so completing for any member is free.
+ * Skipping for someone else stays an admin action on every device.
  */
+import { completionAccess, needsAdmin, type DeviceMode } from './device-mode'
 import { assignedIds } from './member-assign'
 import { dueLabel, lastDoneFor, taskDay, type LastDoneBy, type ScheduleTask } from './task-schedule'
 import { completionState } from './tasks-segment'
@@ -144,9 +149,16 @@ export function markDoneRoute(
   task: Pick<MarkDoneTask, 'assigned_member_id' | 'memberIds'>,
   viewerId: string | null | undefined,
   activeMemberIds: readonly string[],
+  /**
+   * 'shared' (issue #366): the device's profile is not the person at the
+   * screen, so Mark Done never credits it silently: it always asks who did it
+   * (the sole assignee preselected), and that pick needs no PIN.
+   */
+  mode: DeviceMode = 'personal',
 ): MarkDoneRoute {
   const active = new Set(activeMemberIds)
   const ids = assignedIds(task, task.assigned_member_id).filter((id) => active.has(id))
+  if (mode === 'shared') return { kind: 'sheet', preselectId: ids.length === 1 ? ids[0] : null }
   if (ids.length === 0 || (viewerId && ids.includes(viewerId))) return { kind: 'self' }
   return { kind: 'sheet', preselectId: ids.length === 1 ? ids[0] : null }
 }
@@ -208,6 +220,13 @@ export interface CompleteForDeps<C> {
   complete: (taskId: string, memberId: string, opts: { onceSinceIso: string; completedBy: string | null }) => Promise<C | null>
   /** Name for the PIN prompt ("Mark done for Ann"). */
   targetName?: string
+  /**
+   * This device's mode (issue #366), read when the action runs. 'shared'
+   * makes a completion for any member free (completionAccess) and records no
+   * completed_by: the stored profile is not known to be the person who
+   * tapped. Omitted: 'personal', the PIN rules of issue #96.
+   */
+  deviceMode?: DeviceMode
 }
 
 /**
@@ -221,16 +240,19 @@ export interface CompleteForDeps<C> {
  * 4. a member the task is not due for today (dueFor) is refused;
  * 5. acting for anyone other than the actor needs admin access
  *    (AdminAccessDeniedError when it is refused; the PIN is only asked once
- *    the action is known to be valid).
+ *    the action is known to be valid). A completion on a shared display
+ *    (deviceMode 'shared') is free for every member (completionAccess);
+ *    a skip is not.
  * Resolves true when the action may go ahead.
  */
 async function mayActFor(
   task: MarkDoneTask,
   targetId: string,
-  deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'activeMemberIds' | 'dayStartIso' | 'requireAdmin' | 'alreadyDone' | 'dueFor' | 'targetName'>,
+  deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'activeMemberIds' | 'dayStartIso' | 'requireAdmin' | 'alreadyDone' | 'dueFor' | 'targetName' | 'deviceMode'>,
   verb: 'Mark done for' | 'Skip for today for',
 ): Promise<boolean> {
-  const self = decideCreditAccess(deps.actorId, targetId) === 'self'
+  const mode: DeviceMode = verb === 'Mark done for' ? (deps.deviceMode ?? 'personal') : 'personal'
+  const self = !needsAdmin(completionAccess(mode, deps.actorId, targetId))
   if (!deps.activeMemberIds.includes(targetId)) throw new Error('That member is not in this household')
   const { canComplete } = completionState({ ...task, isCompletedToday: false }, targetId, deps.activeMemberIds)
   if (!canComplete) throw new Error('Only the members assigned to this task can complete it')
@@ -246,11 +268,12 @@ async function mayActFor(
  * completed_by (schema v7) records the actor, and only a real one: the
  * stored profile of this device (the target themselves for a
  * self-completion, the parent for "Mark done for…"). NULL when nobody is
- * picked, or when the current member is only the first-member fallback
- * because the stored profile did not resolve: never a guess.
+ * picked, when the current member is only the first-member fallback
+ * because the stored profile did not resolve, and on a shared display
+ * (whoever tapped is not known): never a guess.
  */
-const recordedActor = (deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'actorIsStored'>): string | null =>
-  deps.actorIsStored && deps.actorId ? deps.actorId : null
+const recordedActor = (deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'actorIsStored' | 'deviceMode'>): string | null =>
+  deps.deviceMode !== 'shared' && deps.actorIsStored && deps.actorId ? deps.actorId : null
 
 /**
  * Completes `task` for `targetId`, who earns the stars (the completion row's
