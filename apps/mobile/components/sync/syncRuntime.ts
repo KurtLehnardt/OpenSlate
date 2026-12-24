@@ -35,7 +35,7 @@ import { appLocksHeld } from '../../lib/sync/scheduler'
 import { FILE_FOLDER, fileCounts, includesFiles, isSafeSyncFileName, setIncludeFiles, type SyncFileStore } from '../../lib/sync/files'
 import { householdJoin, householdSyncFlags } from './syncStore'
 
-export type { SyncRuntime, SyncView, MarkerFailed, InviteResult, InvitationJoinResult, NotOwner } from '../../lib/sync/runtime'
+export type { SyncRuntime, SyncView, HeldBackItem, MarkerFailed, InviteResult, InvitationJoinResult, NotOwner } from '../../lib/sync/runtime'
 export type { JoinResult, TurnOnResult, CycleResult } from '../../lib/sync/engine'
 export type { CloudKitCheckReport, Invitation, Participant, ShareAnchor, ZoneRef } from '../../lib/sync/types'
 export type { JoinImpact } from '../../lib/sync/sharing-copy'

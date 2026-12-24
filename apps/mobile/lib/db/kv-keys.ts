@@ -166,6 +166,13 @@ export const KV_KEYS = {
    * step 5). The push sends that master; the row takes it back once it is here.
    */
   syncDetached: 'sync.detached',
+  /**
+   * JSON { "<events record name>": ["<events record name>", ...] }: series whose pending save
+   * waited for a new series master held back or waiting, because the series ended before that
+   * master started (section 8.1 step 3, #317). The series keeps waiting for those masters while
+   * they are held back or wait, whatever later edits do to either series' times (#342).
+   */
+  syncSeriesWaits: 'sync.seriesWaits',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */
