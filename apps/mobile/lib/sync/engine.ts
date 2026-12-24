@@ -28,7 +28,7 @@ import { columnsOf, validateRow, isValidRecordName, BackupError, type BackupRow 
 import { endBackupJob, tryStartBackupJob } from '../backup/busy'
 import { pantryNameKey } from '../pantry-key'
 import { seriesEndBound } from '../recurrence'
-import { applyBatch, ForeignKeyCheckError, type ApplyEnv, type ApplyInput, type ApplyResult, type Fold } from './apply'
+import { applyBatch, ForeignKeyCheckError, type ApplyEnv, type ApplyInput, type ApplyResult, type Fold, type MasterChoice } from './apply'
 import {
   DEFAULT_CODEC,
   MEDIA_SYNC_SHAPE,
@@ -130,6 +130,8 @@ export interface SyncEngineOptions {
   joinLock?: { tryStart(): boolean; end(): void }
   /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
   onFold?: (fold: Fold) => void
+  /** Called after a commit for each override edit that took, or kept, a master it could not compare (8.3, #347; tests count them). */
+  onMasterChoice?: (choice: MasterChoice) => void
   /** This device's photo and picture files (phase 5): with them, a cycle ends with the file step (./files.ts). */
   files?: SyncFileStore
   /** Uploads and downloads per cycle at most (tests make it small). */
@@ -293,6 +295,7 @@ export class SyncEngine {
   private readonly maxGroup: number
   private readonly joinLock: { tryStart(): boolean; end(): void }
   private readonly onFold: (fold: Fold) => void
+  private readonly onMasterChoice: (choice: MasterChoice) => void
   private deviceIdCache: string | null = null
   private readonly fkCache = new Map<string, readonly ForeignKeyRef[]>()
   private readonly files: FileSync | null
@@ -312,6 +315,7 @@ export class SyncEngine {
     this.maxGroup = opts.maxGroup ?? MAX_GROUP
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
     this.onFold = opts.onFold ?? (() => undefined)
+    this.onMasterChoice = opts.onMasterChoice ?? (() => undefined)
     this.files = opts.files
       ? new FileSync({
           db: this.db,
@@ -655,6 +659,7 @@ export class SyncEngine {
     }
     for (const table of res.touched) this.emit(table)
     for (const f of res.folds) this.onFold(f)
+    for (const c of res.masterChoices) this.onMasterChoice(c)
     return res
   }
 
@@ -2388,6 +2393,7 @@ export class SyncEngine {
       }
       if (res === null) return { kind: 'cancelled' }
       for (const f of res.folds) this.onFold(f)
+      for (const c of res.masterChoices) this.onMasterChoice(c)
       this.emitAll()
       return { kind: 'joined', quarantined: res.quarantined.length }
     } catch (err) {
