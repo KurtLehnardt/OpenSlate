@@ -23,7 +23,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
       # A ratchet, not a clean sweep: apps/web carries a lint backlog that no
@@ -36,7 +36,7 @@ jobs:
     name: Typecheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
       # Invoked through `exec` rather than a package script: apps/web has no
@@ -59,7 +59,7 @@ jobs:
       # (the ReDoS and adversarial-shape tests) still fail by a wide margin.
       PERF_BUDGET_SCALE: 4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
       - name: Vitest (web)
@@ -82,7 +82,7 @@ jobs:
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
       SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
       - name: next build
@@ -108,7 +108,7 @@ jobs:
       # project exists and CI can read the id from secrets.
       EXPO_PUBLIC_EAS_PROJECT_ID: 00000000-0000-4000-8000-000000000000
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
       # Generates the native projects from app.config.ts. It compiles nothing,
@@ -133,11 +133,26 @@ jobs:
     name: Guardrails
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
       # E2E_TEST_MODE disables the auth middleware and stubs both Supabase
       # clients. It must never be set outside a throwaway preview.
+      # Proves pnpm downloads go through the safe-chain proxy: a known-malware
+      # test package must be blocked. Mirrors safe-chain's own pnpm e2e test.
+      # The other jobs usually restore a warm package cache and download
+      # nothing, so this is the one place the download path runs every time.
+      - name: safe-chain blocks a known-malware package
+        run: |
+          mkdir "$RUNNER_TEMP/safe-chain-canary" && cd "$RUNNER_TEMP/safe-chain-canary"
+          echo '{"name":"canary","private":true,"dependencies":{"safe-chain-test":"0.0.1-security"}}' > package.json
+          if pnpm install --no-frozen-lockfile >out.txt 2>&1; then
+            cat out.txt; echo "::error::safe-chain did not block safe-chain-test"; exit 1
+          fi
+          cat out.txt
+          grep -Eq 'blocked [1-9][0-9]* malicious package downloads' out.txt \
+            || { echo "::error::install failed for a reason other than a safe-chain block"; exit 1; }
+
       - name: E2E_TEST_MODE is not set outside previews
         run: node .github/scripts/check-e2e-test-mode.mjs
 
