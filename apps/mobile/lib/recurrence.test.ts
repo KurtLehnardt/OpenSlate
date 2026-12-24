@@ -16,6 +16,7 @@ import {
   splitRule,
 } from './recurrence'
 import { parseWallClock } from './wallclock'
+import { perfBudget } from './testing/perf-budget'
 
 let n = 0
 function ev(over: Partial<EventRecord>): EventRecord {
@@ -292,7 +293,7 @@ describe('fastForwardSeries', () => {
       }
     }
     expect(compared).toBe(RULES.length * STARTS.length * WINDOWS.length)
-  })
+  }, perfBudget(30_000))
 
   it('matches the shared expandRecurringEvents through expandEventRows', () => {
     for (const rule of RULES) {

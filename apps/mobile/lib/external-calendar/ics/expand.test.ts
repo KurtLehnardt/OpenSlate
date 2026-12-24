@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_BUDGET_MS, MAX_RULE_STEPS, expandFeed, expandFeedWithin } from './expand'
 import { parseCalendar } from './parse'
 import { GOOGLE, ICLOUD, OUTLOOK, calendar } from './testing/fixtures'
+import { perfBudget, timeBest, timed as timedOnce } from '../../testing/perf-budget'
 
 const range = (a: string, b: string) => ({ start: new Date(a), end: new Date(b) })
 const WIDE = range('2026-09-01T00:00:00Z', '2027-04-01T00:00:00Z')
@@ -90,10 +91,9 @@ describe('R3.7 only occurrences overlapping the window are returned', () => {
 
   it('an old weekly series with no end expands only the window, quickly', () => {
     const text = calendar('UID:old\nDTSTART:20150105T100000Z\nDTEND:20150105T110000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO\nSUMMARY:Old')
-    const started = Date.now()
-    const list = expand(text, range('2026-12-01T00:00:00Z', '2026-12-15T00:00:00Z'))
+    const { result: list, ms } = timeBest(() => expand(text, range('2026-12-01T00:00:00Z', '2026-12-15T00:00:00Z')))
     expect(list.map((o) => iso(o.start))).toEqual(['2026-12-07T10:00:00.000Z', '2026-12-14T10:00:00.000Z'])
-    expect(Date.now() - started).toBeLessThan(1500)
+    expect(ms).toBeLessThan(perfBudget(1500))
   })
 })
 
@@ -229,17 +229,15 @@ describe('R3.4 recurrence details', () => {
 describe('R3.8 caps and hostile rules', () => {
   it('FREQ=SECONDLY is shown once, at its start, and returns fast', () => {
     const text = calendar('UID:a\nDTSTART:20261201T100000Z\nRRULE:FREQ=SECONDLY\nSUMMARY:flood')
-    const started = Date.now()
-    const list = expand(text, range('2026-12-01T00:00:00Z', '2027-12-01T00:00:00Z'), 'UTC')
+    const { result: list, ms } = timeBest(() => expand(text, range('2026-12-01T00:00:00Z', '2027-12-01T00:00:00Z'), 'UTC'))
     expect(list.map((o) => iso(o.start))).toEqual(['2026-12-01T10:00:00.000Z'])
-    expect(Date.now() - started).toBeLessThan(500)
+    expect(ms).toBeLessThan(perfBudget(500))
   })
 
   it('a huge COUNT does not hang', () => {
     const text = calendar('UID:a\nDTSTART:20261201T100000Z\nRRULE:FREQ=DAILY;COUNT=99999999\nSUMMARY:x')
-    const started = Date.now()
-    expand(text, range('2026-12-01T00:00:00Z', '2027-02-01T00:00:00Z'), 'UTC')
-    expect(Date.now() - started).toBeLessThan(3000)
+    const { ms } = timeBest(() => expand(text, range('2026-12-01T00:00:00Z', '2027-02-01T00:00:00Z'), 'UTC'))
+    expect(ms).toBeLessThan(perfBudget(3000))
   })
 
   it('an empty feed and an empty window return nothing', () => {
@@ -254,11 +252,8 @@ describe('R3.8 caps and hostile rules', () => {
 
 const DEC = range('2026-12-01T00:00:00Z', '2027-01-05T00:00:00Z')
 const one = (rule: string, start = '20261201T100000Z', r = DEC) => expand(calendar(`UID:a\nDTSTART:${start}\nRRULE:${rule}\nSUMMARY:x`), r, 'UTC')
-const timed = <T,>(f: () => T): { result: T; ms: number } => {
-  const t = performance.now()
-  const result = f()
-  return { result, ms: performance.now() - t }
-}
+/** The fastest of three runs: every caller is a pure expansion, so a repeat costs nothing but time and one GC pause cannot fail a test. */
+const timed = <T,>(f: () => T): { result: T; ms: number } => timeBest(f, 3)
 
 describe('F1 the cost of a window does not grow with the feed', () => {
   const big = (n: number) => {
@@ -274,13 +269,14 @@ describe('F1 the cost of a window does not grow with the feed', () => {
     const feed = big(20_000)
     expect(feed.events).toHaveLength(20_000)
     const window = { start: new Date('2026-11-29T05:00:00Z'), end: new Date('2027-01-10T05:00:00Z') }
-    const first = timed(() => expandFeed(feed, window, { floatingZone: 'America/New_York' }))
+    // The first call is the point of this test (zone conversions are cached after it), so it is measured once.
+    const first = timedOnce(() => expandFeed(feed, window, { floatingZone: 'America/New_York' }))
     const again = timed(() => expandFeed(feed, window, { floatingZone: 'America/New_York' }))
     expect(first.result.length).toBeGreaterThan(300)
     expect(again.result).toEqual(first.result)
     // About 40 ms on a laptop (it was 2 000 ms); the bound leaves room for a slow CI machine.
-    expect(first.ms).toBeLessThan(250)
-    expect(again.ms).toBeLessThan(250)
+    expect(first.ms).toBeLessThan(perfBudget(250))
+    expect(again.ms).toBeLessThan(perfBudget(250))
   })
 
   it('a 100 times bigger feed does not make a window slower in proportion', () => {
@@ -294,7 +290,7 @@ describe('F1 the cost of a window does not grow with the feed', () => {
     const a = run(small)
     const b = run(large)
     expect(b.result).toEqual(a.result)
-    expect(b.ms).toBeLessThan(Math.max(30, a.ms * 20))
+    expect(b.ms).toBeLessThan(Math.max(perfBudget(30), a.ms * 20))
   })
 
   it('finds exactly what converting every event would, at the edges of the window in the widest zones', () => {
@@ -333,7 +329,7 @@ describe('F1 the cost of a window does not grow with the feed', () => {
 })
 
 describe('F3 impossible and runaway rules', () => {
-  const fast = (f: () => unknown) => expect(timed(f).ms).toBeLessThan(300)
+  const fast = (f: () => unknown) => expect(timed(f).ms).toBeLessThan(perfBudget(300))
 
   it.each([
     ['30 February daily', 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'],
@@ -348,7 +344,7 @@ describe('F3 impossible and runaway rules', () => {
     ['hour 25', 'FREQ=DAILY;BYHOUR=25'],
   ])('%s finishes at once and shows the event once, at its start', (_l, rule) => {
     const { result, ms } = timed(() => one(rule))
-    expect(ms).toBeLessThan(300)
+    expect(ms).toBeLessThan(perfBudget(300))
     expect(result.map((o) => iso(o.start))).toEqual(['2026-12-01T10:00:00.000Z'])
   })
 
@@ -360,7 +356,7 @@ describe('F3 impossible and runaway rules', () => {
   it('a rule that never matches because of its phase (every 7 days on a Monday, from a Tuesday) is stopped by the step limit', () => {
     expect(MAX_RULE_STEPS).toBe(50_000)
     const { result, ms } = timed(() => one('FREQ=DAILY;INTERVAL=7;BYDAY=MO', '20261201T100000Z'))
-    expect(ms).toBeLessThan(1000)
+    expect(ms).toBeLessThan(perfBudget(1000))
     expect(result.map((o) => iso(o.start))).toEqual(['2026-12-01T10:00:00.000Z'])
   })
 
@@ -369,9 +365,9 @@ describe('F3 impossible and runaway rules', () => {
     (rule) => {
       fast(() => one(rule, '20261201T100000Z'))
       expect(one(rule, '20261201T100000Z').map((o) => iso(o.start))).toEqual(['2026-12-01T10:00:00.000Z'])
-      expect(timed(() => one(rule, '20000101T100000Z')).ms).toBeLessThan(300)
+      expect(timed(() => one(rule, '20000101T100000Z')).ms).toBeLessThan(perfBudget(300))
       expect(one(rule, '20000101T100000Z')).toEqual([]) // its start is long before the window
-      expect(timed(() => one(rule, '20261110T100000Z')).ms).toBeLessThan(300)
+      expect(timed(() => one(rule, '20261110T100000Z')).ms).toBeLessThan(perfBudget(300))
     }
   )
 
@@ -386,7 +382,7 @@ describe('F3 impossible and runaway rules', () => {
 describe('F3 series that started long before the window', () => {
   it('COUNT far before the window: a daily series with a huge COUNT from 1900 gives the window days, quickly', () => {
     const { result, ms } = timed(() => one('FREQ=DAILY;COUNT=99999999', '19000101T100000Z'))
-    expect(ms).toBeLessThan(300)
+    expect(ms).toBeLessThan(perfBudget(300))
     expect(result).toHaveLength(35)
     expect(iso(result[0].start)).toBe('2026-12-01T10:00:00.000Z')
   })
@@ -394,7 +390,7 @@ describe('F3 series that started long before the window', () => {
   it('a counted series that ended long ago shows nothing, without iterating', () => {
     const { result, ms } = timed(() => one('FREQ=DAILY;COUNT=10', '20000101T100000Z'))
     expect(result).toEqual([])
-    expect(ms).toBeLessThan(100)
+    expect(ms).toBeLessThan(perfBudget(100))
     expect(one('FREQ=WEEKLY;COUNT=52', '20150105T100000Z')).toEqual([])
   })
 
@@ -418,13 +414,13 @@ describe('F3 series that started long before the window', () => {
 
   it('an hourly counted rule too far from the window to iterate is shown once', () => {
     const { result, ms } = timed(() => one('FREQ=HOURLY;COUNT=99999999', '19000101T100000Z'))
-    expect(ms).toBeLessThan(300)
+    expect(ms).toBeLessThan(perfBudget(300))
     expect(result).toEqual([])
   })
 
   it('a daily rule with BYDAY and a huge COUNT from before the step limit is shown once instead of hanging', () => {
     const { result, ms } = timed(() => one('FREQ=DAILY;BYDAY=MO,TU;COUNT=99999999', '17000101T100000Z'))
-    expect(ms).toBeLessThan(1000)
+    expect(ms).toBeLessThan(perfBudget(1000))
     expect(result).toEqual([])
   })
 })
@@ -458,7 +454,7 @@ describe('F8 big RDATE and EXDATE lists', () => {
   it('5 000 zoned RDATEs: only the ones near the window are converted, and the right ones are shown', () => {
     const feed = parseCalendar(calendar(`UID:a\nDTSTART;TZID=America/New_York:20261201T100000\nRDATE;TZID=America/New_York:${dates(200_000).join(',')}\nSUMMARY:x`))
     const { result, ms } = timed(() => expandFeed(feed, DEC, { floatingZone: 'America/New_York' }))
-    expect(ms).toBeLessThan(250)
+    expect(ms).toBeLessThan(perfBudget(250))
     const expected = new Set(dates(5000).filter((d) => d >= '20261201' && d < '20270105').concat('20261201T100000'))
     expect(result).toHaveLength(expected.size)
   })
@@ -467,7 +463,7 @@ describe('F8 big RDATE and EXDATE lists', () => {
     const ex = dates(60_000, 2026)
     const feed = parseCalendar(calendar(`UID:a\nDTSTART;TZID=America/New_York:20261201T100000\nRRULE:FREQ=DAILY\nEXDATE;TZID=America/New_York:20261203T100000,${ex.join(',')}\nSUMMARY:x`))
     const { result, ms } = timed(() => expandFeed(feed, DEC, { floatingZone: 'America/New_York' }))
-    expect(ms).toBeLessThan(250)
+    expect(ms).toBeLessThan(perfBudget(250))
     expect(result.map((o) => iso(o.start))).not.toContain('2026-12-03T15:00:00.000Z')
     expect(result.length).toBeGreaterThan(20)
   })

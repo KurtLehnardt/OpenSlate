@@ -22,6 +22,8 @@ import {
   type UpstreamFetch,
   type UpstreamInit,
 } from './broker'
+// The wall-clock helper lives with the shared package's tests; the web package has no test helpers of its own.
+import { perfBudget } from '../../../../../packages/shared/src/__tests__/perf-budget'
 
 // Made-up values. They are long and distinctive so the leak tests can search for them.
 const CLIENT_ID = 'openslate-broker-test-client-id-7a1c'
@@ -208,7 +210,7 @@ describe('B2: input checks', () => {
     })
     const started = Date.now()
     expect(await readBodyLimited(slow, MAX_BODY_BYTES, 30)).toEqual({ problem: 'timeout' })
-    expect(Date.now() - started).toBeLessThan(1000)
+    expect(Date.now() - started).toBeLessThan(perfBudget(1000))
     expect(cancelled).toBe(true)
   })
 })

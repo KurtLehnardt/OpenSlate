@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { perfBudget, timeBest } from '../../testing/perf-budget'
 import { MAX_DATES_PER_EVENT, MAX_RRULE_CHARS, looksLikeCalendar, parseCalendar } from './parse'
 import { zoneCacheSize } from './zones'
 import { GOOGLE, ICLOUD, OUTLOOK, asCrlf, asLf, calendar } from './testing/fixtures'
@@ -164,10 +165,10 @@ describe('R3.8 hostile and broken input', () => {
   })
 
   it('does not hang on 100 000 lines of garbage', () => {
-    const started = Date.now()
-    const feed = parseCalendar(`BEGIN:VCALENDAR\r\n${'garbage line without colon\r\n'.repeat(100_000)}END:VCALENDAR\r\n`)
+    const text = `BEGIN:VCALENDAR\r\n${'garbage line without colon\r\n'.repeat(100_000)}END:VCALENDAR\r\n`
+    const { result: feed, ms } = timeBest(() => parseCalendar(text))
     expect(feed.events).toEqual([])
-    expect(Date.now() - started).toBeLessThan(3000)
+    expect(ms).toBeLessThan(perfBudget(3000))
   })
 
   it('stops at 20 000 events and says so', () => {
@@ -188,23 +189,20 @@ describe('F2 long values are linear, not quadratic', () => {
   const one = (extra: string) => parseCalendar(calendar(`UID:a\nDTSTART:20261201T100000Z\n${extra}`))
 
   it.each(['SUMMARY', 'LOCATION', 'DESCRIPTION'])('%s with a megabyte of spaces is read at once', (name) => {
-    const started = Date.now()
-    const feed = one(`${name}:x${' '.repeat(1_000_000)}y`)
-    expect(Date.now() - started).toBeLessThan(500)
+    const { result: feed, ms } = timeBest(() => one(`${name}:x${' '.repeat(1_000_000)}y`))
+    expect(ms).toBeLessThan(perfBudget(500))
     expect(feed.events).toHaveLength(1)
   })
 
   it('X-WR-CALNAME with a megabyte of whitespace is read at once', () => {
-    const started = Date.now()
-    const feed = parseCalendar(`BEGIN:VCALENDAR\r\nX-WR-CALNAME:a${' \t '.repeat(300_000)}b\r\nEND:VCALENDAR\r\n`)
-    expect(Date.now() - started).toBeLessThan(500)
+    const { result: feed, ms } = timeBest(() => parseCalendar(`BEGIN:VCALENDAR\r\nX-WR-CALNAME:a${' \t '.repeat(300_000)}b\r\nEND:VCALENDAR\r\n`))
+    expect(ms).toBeLessThan(perfBudget(500))
     expect(feed.name).toBe('a')
   })
 
   it('a megabyte of escaped line breaks and spaces in a title is read at once and cut', () => {
-    const started = Date.now()
-    const feed = one(`SUMMARY:start${'\\n '.repeat(300_000)}end`)
-    expect(Date.now() - started).toBeLessThan(500)
+    const { result: feed, ms } = timeBest(() => one(`SUMMARY:start${'\\n '.repeat(300_000)}end`))
+    expect(ms).toBeLessThan(perfBudget(500))
     expect(feed.events[0].title).toBe('start')
   })
 
@@ -235,9 +233,8 @@ describe('R2-1 a hostile TZID is linear and does not fill the zone cache', () =>
     ['a megabyte of path segments', () => '/a'.repeat(500_000)],
   ])('%s is read in under 100 ms and left unplaced', (_name, make) => {
     const tzid = make()
-    const started = Date.now()
-    const feed = withTzid(tzid)
-    expect(Date.now() - started).toBeLessThan(100)
+    const { result: feed, ms } = timeBest(() => withTzid(tzid))
+    expect(ms).toBeLessThan(perfBudget(100))
     expect(feed.events).toHaveLength(1)
     expect(feed.events[0].start).toMatchObject({ kind: 'zoned', zone: null })
   })
@@ -245,9 +242,8 @@ describe('R2-1 a hostile TZID is linear and does not fill the zone cache', () =>
   it('a 100 KB TZID on the start and on 5000 RDATE values is resolved at once', () => {
     const tzid = 'X'.repeat(100_000)
     const dates = Array.from({ length: 5000 }, (_, i) => `20261201T${String(i % 24).padStart(2, '0')}0000`).join(',')
-    const started = Date.now()
-    withTzid(tzid, `RDATE;TZID=${tzid}:${dates}\nEXDATE;TZID=${tzid}:${dates}`)
-    expect(Date.now() - started).toBeLessThan(100)
+    const { ms } = timeBest(() => withTzid(tzid, `RDATE;TZID=${tzid}:${dates}\nEXDATE;TZID=${tzid}:${dates}`))
+    expect(ms).toBeLessThan(perfBudget(100))
   })
 
   it('a parameter value is cut to 256 characters', () => {
@@ -270,9 +266,8 @@ describe('R2-1 a hostile TZID is linear and does not fill the zone cache', () =>
   })
 
   it.each(['P' + '1'.repeat(1_000_000), 'P' + '1'.repeat(1_000_000) + 'X', 'PT' + '1W'.repeat(300_000)])('a megabyte DURATION is read in under 100 ms', (duration) => {
-    const started = Date.now()
-    withTzid('America/New_York', `DURATION:${duration}`)
-    expect(Date.now() - started).toBeLessThan(100)
+    const { ms } = timeBest(() => withTzid('America/New_York', `DURATION:${duration}`))
+    expect(ms).toBeLessThan(perfBudget(100))
   })
 
   it('a real zone with a short path in front is still found', () => {

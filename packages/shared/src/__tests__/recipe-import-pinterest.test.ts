@@ -13,6 +13,7 @@ import {
   homePageNotice,
   HOME_PAGE_MESSAGE,
 } from '../recipe-import'
+import { perfBudget, timeFastest } from './perf-budget'
 
 const load = (name: string) => readFileSync(join(__dirname, 'fixtures', 'web', name), 'utf8')
 
@@ -113,11 +114,9 @@ describe('isPinterestHost', () => {
 })
 
 describe('detectPinterestLink: linear time', () => {
-  /** Times one call in milliseconds. */
+  /** The fastest of three calls, in milliseconds. */
   function time(text: string): number {
-    const t0 = performance.now()
-    detectPinterestLink(text)
-    return performance.now() - t0
+    return timeFastest(() => detectPinterestLink(text), 3)
   }
 
   it('does not blow up on adversarial input', () => {
@@ -141,7 +140,7 @@ describe('detectPinterestLink: linear time', () => {
     ]
     for (const c of cases) {
       const ms = time(c)
-      expect(ms, `${c.slice(0, 20)} (${c.length} chars) took ${ms}ms`).toBeLessThan(1500)
+      expect(ms, `${c.slice(0, 20)} (${c.length} chars) took ${ms}ms`).toBeLessThan(perfBudget(1500))
     }
   })
 

@@ -98,13 +98,18 @@ function instance(client: QueryClient, list: ExternalEventProvider[], range: Ran
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
+const clients: QueryClient[] = []
 function client() {
   environmentManager.setIsServer(() => false)
-  return new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1 } } })
+  const made = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1 } } })
+  clients.push(made)
+  return made
 }
 
 afterEach(() => {
   environmentManager.setIsServer(() => typeof window === 'undefined')
+  // A cleared client drops its garbage-collection timers (45 minutes each).
+  for (const made of clients.splice(0)) made.clear()
 })
 
 describe('useExternalEvents across a range change', () => {
@@ -136,7 +141,7 @@ describe('useExternalEvents across a range change', () => {
     p.answered('device', DEC, [DEC22_DEVICE])
     p.answered('ics', DEC, [])
     const device = p.deferred('device', JAN)
-    p.deferred('ics', JAN)
+    const icsJan = p.deferred('ics', JAN)
     const grid = instance(client(), p.list, DEC)
     await vi.waitFor(() => expect(grid.events()).toEqual([DEC22_DEVICE]))
     grid.setRange(JAN)
@@ -144,6 +149,8 @@ describe('useExternalEvents across a range change', () => {
     const jan5 = ev('device', 'jan5', '2027-01-05T17:00:00.000Z')
     device.answer([jan5])
     await vi.waitFor(() => expect(grid.events()).toEqual([jan5]))
+    // The other provider's read is answered too: an unanswered one holds its 10 s timeout timer past the test.
+    icsJan.answer([])
     grid.unsubscribe()
   })
 

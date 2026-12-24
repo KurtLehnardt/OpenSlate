@@ -4,6 +4,7 @@ import { openNodeDriver } from '../db/testing/node-driver'
 import type { Repos } from '../db/repos/types'
 import type { PlannerRecipe } from '@skylite/shared'
 import { buildWeekGroceries, undoSummary, type WeekGroceriesInput, type WeekRow } from './week-groceries'
+import { perfBudget } from '../testing/perf-budget'
 
 // lib/utils imports the React Native polyfill (Flow source); Node has crypto already.
 vi.mock('react-native-get-random-values', () => ({}))
@@ -196,11 +197,6 @@ describe('undo summary', () => {
 })
 
 describe('performance', () => {
-  const scale = (() => {
-    const n = Number(process.env.PERF_BUDGET_SCALE)
-    return Number.isFinite(n) && n > 0 ? n : 1
-  })()
-
   it('a busy week against a long list stays inside the budget', () => {
     const meals = Array.from({ length: 21 }, (_, m) => ({
       recipe: recipe(`r${m}`, ...Array.from({ length: 12 }, (_, i) => `${1 + (i % 3)} cups ingredient${(m + i) % 40} ${m}`)),
@@ -215,7 +211,7 @@ describe('performance', () => {
       expect(r.ok).toBe(true)
     }
     runs.sort((a, b) => a - b)
-    expect(runs[2]).toBeLessThan(100 * scale)
+    expect(runs[2]).toBeLessThan(perfBudget(100))
   })
 })
 
