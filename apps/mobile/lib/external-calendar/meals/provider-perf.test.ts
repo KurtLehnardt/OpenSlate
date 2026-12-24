@@ -3,7 +3,7 @@
  * padding and six weeks) for a household with three daily repeats and one three-times-weekly repeat is about 170
  * occurrences. Placing each one used to take mealEventTimes plus two parseWallClock calls, about 13 Intl
  * formatToParts calls a meal; mealInstants takes one memoised offset lookup per day. Measured locally the cut is
- * about 10x; this pins 2x or more against that per-meal path, on the same rows, so a change that brings Intl back
+ * about 10x; this pins 3x or more against that per-meal path, on the same rows, so a change that brings Intl back
  * per meal (a ratio near 1) fails here while a loaded CI runner does not. The two paths are timed in alternating
  * rounds, so a GC pause or a busy neighbour hits both alike, and each is the best of 9 rounds. The ratio is
  * dimensionless, so it is not scaled by PERF_BUDGET_SCALE; the bound is loose enough for noise instead.
@@ -74,11 +74,11 @@ function bestPair(a: () => unknown, b: () => unknown, rounds = 9, calls = 10): [
 }
 
 describe('the meal provider on a month range', () => {
-  it('lists the month at least 2x faster than placing each meal with the full wall-clock path (about 10x measured)', () => {
+  it('lists the month at least 3x faster than placing each meal with the full wall-clock path (about 10x measured)', () => {
     expect(mealSeriesEvents({ household: HOUSEHOLD, rows: ROWS, range: RANGE }).length).toBeGreaterThan(150)
     const [before, after] = bestPair(perMealPath, () => mealSeriesEvents({ household: HOUSEHOLD, rows: ROWS, range: RANGE }))
     // Printed so a run shows the numbers (node; Hermes on the iPad is slower for both).
     console.log(`meal provider, month range: per-meal path ${before.toFixed(2)} ms, provider ${after.toFixed(2)} ms, ${(before / after).toFixed(1)}x`)
-    expect(before / after).toBeGreaterThanOrEqual(2)
+    expect(before / after).toBeGreaterThanOrEqual(3)
   }, perfBudget(30_000))
 })

@@ -8,7 +8,7 @@
  *   variable (default 4 on CI, where `CI` is set, and 1 on a laptop). CI also sets it to 4 explicitly. Exponential blow-ups (the thing the
  *   adversarial and ReDoS shape tests exist to catch) are orders of magnitude
  *   over budget, so they still fail at 4x.
- * - `timeBest(fn, runs)` is the fastest of several runs, the right statistic for a "never slower than" bound.
+ * - `timeFastest(fn, runs)` is the fastest of several runs, the right statistic for a "never slower than" bound.
  * - `timeMedian(fn, runs)` runs `fn` several times and returns the median duration
  *   in milliseconds, so one scheduling hiccup cannot decide the result.
  */
@@ -44,7 +44,7 @@ export function timeMedian(fn: () => void, runs = 5): number {
 }
 
 /** Fastest wall-clock time of `fn` over `runs` runs (at least 1), in milliseconds. */
-export function timeBest(fn: () => void, runs = 3): number {
+export function timeFastest(fn: () => void, runs = 3): number {
   const n = Math.max(1, Math.floor(runs))
   let best = Infinity
   for (let i = 0; i < n; i++) {

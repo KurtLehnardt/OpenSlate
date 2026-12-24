@@ -7,33 +7,42 @@
  *
  * What it does, per test file:
  *
- * - wraps the global `setTimeout` and `setInterval` and remembers each handle made during a test;
- * - after each test, the test fails if a handle is still pending (not fired, not cleared, not `unref`ed), naming the
- *   delay and the line that made it. A one-shot timer shorter than SETTLES_MS is let go: it fires on the next
- *   macrotask, long before the next test, and the db bus schedules its flush that way (`setTimeout(flush, 0)`).
- *   Nothing is cleared for the test: clearing the bus's flush would leave its "scheduled" flag set for every later test;
+ * - wraps the global `setTimeout` and `setInterval` and remembers each handle made while a test runs (and, apart,
+ *   each one made outside a test: at the top of the file, or in `beforeAll`);
+ * - after each test, the test fails if a handle it made is still pending (not fired, not cleared, not `unref`ed),
+ *   naming the delay and the line that made it. The flagged timers are cleared once the message is built, so they
+ *   cannot fire into the next test;
+ * - after the last test, `afterAll` fails the file the same way for timers made outside a test and still pending;
+ * - a one-shot timer with no delay (0 ms) is let go: it fires on the next macrotask, long before the next test, and
+ *   the db bus schedules its flush that way (`setTimeout(flush, 0)`). It is not cleared either, because clearing the
+ *   bus's flush would leave its "scheduled" flag set for every later test;
  * - fake timers (`vi.useFakeTimers`) replace the global functions, so they are not tracked: they cannot fire
  *   after the test unless the test sets real timers back with them pending, which `vi.useRealTimers` discards.
+ *
+ * Hook order: vitest runs `afterEach` and `afterAll` hooks in reverse order of registration. This file is a setup
+ * file, so it registers first and its hooks run LAST: after `mount()`'s auto-unmount and after any teardown a test
+ * file registers itself.
  *
  * A test that cannot clear a timer (a library's own long-lived one) calls `allowPendingTimers()` in the test.
  *
  * Unhandled errors and rejections are not handled here: vitest already fails the whole run for them
  * (`dangerouslyIgnoreUnhandledErrors` is left off), and prints the stack.
  */
-import { afterEach, beforeEach } from 'vitest'
+import { promisify } from 'node:util'
+import { afterAll, afterEach, beforeEach } from 'vitest'
 
 type Handle = ReturnType<typeof setTimeout>
 interface Pending {
   kind: 'setTimeout' | 'setInterval'
   delay: number
-  where: string
+  /** Captured when the timer is made; its `.stack` is only read when a leak is reported (formatting it is slow). */
+  origin: Error
 }
 
-/** A one-shot timer this short fires on its own before anything else runs, so it is not a leak. */
-const SETTLES_MS = 50
-
-const pending = new Map<Handle, Pending>()
-let tracking = false
+/** Timers made while a test runs, and those made outside one (module scope, `beforeAll`). */
+const inTest = new Map<Handle, Pending>()
+const outside = new Map<Handle, Pending>()
+let testRunning = false
 let allowed = false
 
 const realSetTimeout = globalThis.setTimeout
@@ -42,8 +51,8 @@ const realClearTimeout = globalThis.clearTimeout
 const realClearInterval = globalThis.clearInterval
 
 /** The first stack line outside this file and node_modules: where the test or component made the timer. */
-function callSite(): string {
-  const lines = (new Error().stack ?? '').split('\n').slice(2)
+function callSite(origin: Error): string {
+  const lines = (origin.stack ?? '').split('\n').slice(1)
   const own = lines.filter((l) => !l.includes('leak-guard'))
   const mine = own.find((l) => !l.includes('node_modules') && !l.includes('node:internal'))
   return (mine ?? own[0] ?? 'unknown').trim().replace(/^at /, '').replace(/^.*\/apps\/mobile\//, '')
@@ -55,24 +64,39 @@ export function allowPendingTimers(): void {
 }
 
 function wrapSet(kind: Pending['kind'], real: typeof setTimeout | typeof setInterval) {
-  return ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-    if (!tracking || typeof fn !== 'function') return (real as typeof setTimeout)(fn, delay, ...args)
-    const where = callSite()
+  const wrapped = (fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (typeof fn !== 'function') return (real as typeof setTimeout)(fn, delay, ...args)
+    const map = testRunning ? inTest : outside
+    const origin = new Error()
     const handle: Handle =
       kind === 'setTimeout'
         ? realSetTimeout(() => {
-            pending.delete(handle)
+            map.delete(handle)
             fn(...args)
           }, delay)
         : realSetInterval(fn, delay, ...args)
-    pending.set(handle, { kind, delay: delay ?? 0, where })
+    map.set(handle, { kind, delay: delay ?? 0, origin })
     return handle
-  }) as unknown as typeof setTimeout
+  }
+  // `promisify(setTimeout)` and `util.promisify(setInterval)` must keep working on the wrapped functions.
+  const custom = (real as unknown as Record<symbol, unknown>)[promisify.custom]
+  if (custom !== undefined) Object.defineProperty(wrapped, promisify.custom, { value: custom, configurable: true })
+  return wrapped as unknown as typeof setTimeout
+}
+
+/** Forget a cleared timer. The handle may be the timer object or its number (`clearTimeout(Number(t))`). */
+function forget(handle: unknown): void {
+  for (const map of [inTest, outside]) {
+    if (map.delete(handle as Handle)) continue
+    if (typeof handle === 'number' || typeof handle === 'string') {
+      for (const key of map.keys()) if (Number(key) === Number(handle)) map.delete(key)
+    }
+  }
 }
 
 function wrapClear(real: typeof clearTimeout) {
   return ((handle?: Handle) => {
-    if (handle !== undefined) pending.delete(handle)
+    if (handle !== undefined) forget(handle)
     return real(handle)
   }) as typeof clearTimeout
 }
@@ -82,22 +106,43 @@ globalThis.setInterval = wrapSet('setInterval', realSetInterval) as unknown as t
 globalThis.clearTimeout = wrapClear(realClearTimeout)
 globalThis.clearInterval = wrapClear(realClearInterval as typeof clearTimeout) as unknown as typeof clearInterval
 
+/** Still pending: not fired, not cleared (a Timeout object says so itself in `_destroyed`), not unref'ed, and not a 0 ms one-shot. */
+function stillPending(map: Map<Handle, Pending>): Array<[Handle, Pending]> {
+  return [...map].filter(([handle, p]) => {
+    const t = handle as { _destroyed?: boolean; hasRef?: () => boolean }
+    if (t._destroyed === true) return false
+    if (t.hasRef?.() === false) return false
+    return p.kind === 'setInterval' || p.delay >= 1
+  })
+}
+
+function report(what: string, leaked: Array<[Handle, Pending]>): Error {
+  const list = leaked.map(([, p]) => `  ${p.kind}(${p.delay} ms) from ${callSite(p.origin)}`).join('\n')
+  const error = new Error(
+    `${what} left ${leaked.length} timer${leaked.length === 1 ? '' : 's'} pending (they may fire into what runs next):\n${list}\n` +
+      'Unmount what you mounted and clear what you set, or call allowPendingTimers() from lib/testing/leak-guard when a timer cannot be cleared.',
+  )
+  for (const [handle, p] of leaked) (p.kind === 'setInterval' ? realClearInterval : realClearTimeout)(handle as never)
+  return error
+}
+
 beforeEach(() => {
-  pending.clear()
+  inTest.clear()
   allowed = false
-  tracking = true
+  testRunning = true
 })
 
 afterEach(() => {
-  tracking = false
-  const leaked = [...pending].filter(
-    ([handle, p]) => (handle as { hasRef?: () => boolean }).hasRef?.() !== false && (p.kind === 'setInterval' || p.delay >= SETTLES_MS),
-  )
-  pending.clear()
-  if (allowed || leaked.length === 0) return
-  const list = leaked.map(([, p]) => `  ${p.kind}(${p.delay} ms) from ${p.where}`).join('\n')
-  throw new Error(
-    `The test left ${leaked.length} timer${leaked.length === 1 ? '' : 's'} pending (they may fire into the next test):\n${list}\n` +
-      'Unmount what you mounted and clear what you set, or call allowPendingTimers() from lib/testing/leak-guard when a timer cannot be cleared.',
-  )
+  testRunning = false
+  const leaked = stillPending(inTest)
+  const error = leaked.length > 0 && !allowed ? report('The test', leaked) : null
+  inTest.clear()
+  if (error) throw error
+})
+
+afterAll(() => {
+  const leaked = stillPending(outside)
+  const error = leaked.length > 0 ? report('The file (module scope or beforeAll)', leaked) : null
+  outside.clear()
+  if (error) throw error
 })

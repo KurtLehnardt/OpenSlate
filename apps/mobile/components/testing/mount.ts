@@ -10,6 +10,10 @@ import { afterEach } from 'vitest'
  * Every root a test left mounted. An unmounted root never runs its effect cleanups, so a component's timer would
  * fire after the test ended (the DayView `scrollTo is not a function` crash that failed `main` came from this).
  * Importing this module registers an `afterEach` that unmounts them all, whatever the test's own teardown did.
+ *
+ * Order matters: vitest runs `afterEach` hooks in reverse order of registration. The leak guard
+ * (lib/testing/leak-guard.ts, a setup file) registers first, so it runs LAST, after this unmount and after any
+ * `afterEach` a test file registers itself. Do not move the guard's registration later.
  */
 const open = new Set<() => void>()
 afterEach(() => {

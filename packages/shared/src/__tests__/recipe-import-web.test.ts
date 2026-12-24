@@ -12,7 +12,7 @@ import {
   MAX_HTML_CHARS,
   type WebRecipeDraft,
 } from '../recipe-import'
-import { perfBudget, timeBest } from './perf-budget'
+import { perfBudget, timeFastest } from './perf-budget'
 
 const DIR = join(__dirname, 'fixtures', 'web')
 const load = (name: string) => readFileSync(join(DIR, name), 'utf8')
@@ -330,7 +330,7 @@ describe('limits and adversarial pages', () => {
       const html = make().slice(0, MAX_HTML_CHARS)
       expect(html.length).toBeLessThanOrEqual(MAX_HTML_CHARS)
       let result: unknown
-      const ms = timeBest(() => {
+      const ms = timeFastest(() => {
         result = extractRecipeFromHtml(html, 'https://a.test/x')
       }, 5)
       expect(result).toBeTruthy()

@@ -107,5 +107,5 @@ describe('board cost with 40 scheduled tasks and 6,100 completions', () => {
     // Logged only; a generous bound so a loaded runner cannot flake it.
     expect(ms).toBeLessThan(perfBudget(30_000))
     db.close()
-  }, 120_000)
+  }, perfBudget(120_000))
 })
