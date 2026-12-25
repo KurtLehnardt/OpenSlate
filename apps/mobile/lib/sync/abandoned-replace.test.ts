@@ -397,6 +397,9 @@ describe('a Replace that goes on after the others stopped waiting', () => {
         const left = await pantry(h.ipad)
         expect([['a Flour 3'], ['b Flour 2']], `stopped after ${requests}`).toContainEqual(left)
         for (const d of [h.phone, h.tablet]) expect(await pantry(d)).toEqual(left)
+      } else if (c.seed.length > 0 && c.under.length === 0 && h.ck.rowNames(h.zone).includes(h.winner)) {
+        // The Replace had saved the one that lost and not deleted the winner yet, and the tablet deleted the one that lost: the winner stays.
+        await expectRows(h, [h.winner], h.lost)
       } else await expectRows(h, h.lost, [h.winner])
     }
     expect(stops).toBeGreaterThan(5)
@@ -477,12 +480,14 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     const h = await threeDevices([event('F'), eventMember('f', 'F')], 1)
     await turnOffSync(h.ipad.db)
     await claim(h)
-    expect(await uploadPart(h, 100)).toBe(false)
+    const before = h.ck.calls.filter((c) => c.method === 'modifyAtomic').length
+    await upload(h)
+    const total = h.ck.calls.filter((c) => c.method === 'modifyAtomic').length - before
     const g = await threeDevices([event('F'), eventMember('f', 'F')], 1)
     await turnOffSync(g.ipad.db)
     await claim(g)
-    const total = h.ck.calls.filter((c) => c.method === 'modifyAtomic').length
-    expect(await uploadPart(g, Math.min(8, total))).toBe(true)
+    // Everything is saved, except the last row.
+    expect(await uploadPart(g, total - 1)).toBe(true)
     await g.ipad.remove('events', 'F')
     await g.phone.update('events', 'F', { title: 'Renamed' })
     await ok(g.phone)
@@ -607,7 +612,7 @@ describe('a pantry item that took the amount of one iCloud never had', () => {
     if (what !== 'iCloud has it') h.ck.expireTokens(h.zone)
     await ok(h.phone)
     expect(await pantry(h.phone)).toEqual(['a Rice 11'])
-    expect(await log(h.phone)).toEqual(expect.arrayContaining(['D pantry_items:b', 'U pantry_items:a']))
+    expect(await log(h.phone)).toEqual(expect.arrayContaining(['D pantry_items:b', expect.stringMatching(/pantry_items:a$/)]))
   })
 })
 

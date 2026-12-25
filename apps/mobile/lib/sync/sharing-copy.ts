@@ -123,14 +123,22 @@ export function uploadText(marker: UploadMarker): string {
   return `${what} (part ${Math.min(done + 1, SYNC_TABLES.length)} of ${SYNC_TABLES.length}). It goes on by itself, also after the app is closed and opened again.`
 }
 
-/** The counts the status shows (8.1 step 3, 8.6): held back, waiting for it, and held in quarantine. */
+/** The counts the status shows (8.1 steps 2 and 3, 8.6): held back, waiting for it, waiting for a Replace, and held in quarantine. */
 export function countLines(status: SyncStatus): string[] {
   const out: string[] = []
   if (status.heldBack > 0) {
     out.push(`${plural(status.heldBack, 'change on this device cannot', 'changes on this device cannot')} be shared. ${status.heldBack === 1 ? 'It is' : 'They are'} tried again after the next edit or an app update.`)
   }
   const waiting = (status.savesWaiting ?? 0) + (status.deletionsWaiting ?? 0)
-  if (waiting > 0) out.push(`${plural(waiting, 'more change waits', 'more changes wait')} for ${status.heldBack === 1 ? 'it' : 'them'}.`)
+  // "Them" are the changes of the sentence before; without it (they were sent since the last count) there is nothing to name.
+  if (waiting > 0 && status.heldBack > 0) out.push(`${plural(waiting, 'more change waits', 'more changes wait')} for ${status.heldBack === 1 ? 'it' : 'them'}.`)
+  else if (waiting > 0) out.push(`${plural(waiting, 'change on this device waits', 'changes on this device wait')} to be sent.`)
+  const replace = status.replaceWaiting ?? 0
+  if (replace > 0) {
+    out.push(
+      `${plural(replace, 'change on this device waits', 'changes on this device wait')} until another device has finished replacing the household in iCloud. If it does not finish, ${replace === 1 ? 'it is' : 'they are'} sent after a day or two.`
+    )
+  }
   if (status.quarantined > 0) {
     out.push(`${plural(status.quarantined, 'change from another device cannot', 'changes from other devices cannot')} be shown on this device yet. Updating OpenSlate may fix this.`)
   }
@@ -362,6 +370,8 @@ export function turnOffQuestion(info: { pending: number; uploading: boolean; sta
   }
   const waiting = info.status.heldBack + (info.status.savesWaiting ?? 0) + (info.status.deletionsWaiting ?? 0)
   if (waiting > 0) parts.push(`That includes ${plural(waiting, 'change that iCloud refuses or that waits', 'changes that iCloud refuses or that wait')} for one.`)
+  const replace = info.status.replaceWaiting ?? 0
+  if (replace > 0) parts.push(`${plural(replace, 'change waits', 'changes wait')} for another device to finish replacing the household in iCloud.`)
   return { title: 'Turn off sharing on this device?', message: parts.join(' ') }
 }
 

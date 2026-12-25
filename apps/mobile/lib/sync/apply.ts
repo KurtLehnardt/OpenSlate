@@ -38,15 +38,16 @@ import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
 import {
   decidedByPerson,
   deleteLogEntries,
-  dropDecidedByPerson,
   kvDelete,
   kvReadJson,
   kvWriteJson,
   readFollowedDeletions,
   readInflight,
   readReplaceLeft,
+  settleDecidedByPerson,
   writeFollowedDeletions,
   writeReplaceLeft,
+  type LogEntry,
   type PauseReason,
 } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
@@ -211,7 +212,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** The household calendar day of an instant (task_completions fold); the UTC day when the zone is unusable. */
-function householdDay(iso: unknown, tz: string): string {
+export function householdDay(iso: unknown, tz: string): string {
   const s = typeof iso === 'string' ? iso : ''
   try {
     return toWallClock(new Date(s), tz).slice(0, 10)
@@ -974,9 +975,14 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       i = j + 1
     }
   }
-  // A person here had deleted the row that another lost its key to: that decided the other's deletion too, and only the
-  // person's pending entry, which goes now, said so (#411).
-  dropDecidedByPerson(followed, (winner) => superseded.has(winner))
+  // A person here had deleted the row that another lost its key to, or a parent of it: that decided the other's deletion
+  // too, and only the person's pending entries, which go now, said so (#411, #413).
+  await settleDecidedByPerson(
+    followed,
+    (winner) => superseded.has(winner),
+    () => t.all<LogEntry>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq]),
+    async (table, on) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === (on === 'cascade' ? 'CASCADE' : 'SET NULL')).map((fk) => fk.table)
+  )
   // Delete wins over a pending local edit (8.4).
   await deleteLogEntries(
     t,
@@ -1547,8 +1553,17 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (r.seq > startSeq) {
         followed.rows[name] = ''
         const winner = lostTo.get(name)
-        if (winner === undefined) delete followed.folds[name]
-        else followed.folds[name] = winner
+        if (winner === undefined) {
+          delete followed.folds[name]
+          delete followed.keys[name]
+        } else {
+          followed.folds[name] = winner
+          // The key the two were merged under. One that loses again keeps the first: the winner may have another name now.
+          if (r.table_name === 'pantry_items' && followed.keys[name] === undefined) {
+            const key = (await localRow('pantry_items', parseRecordName(winner)!.rowId))?.name_key
+            if (typeof key === 'string') followed.keys[name] = key
+          }
+        }
       } else if (replaceDone && name in followed.rows) refetch = true
     }
   }
@@ -1556,6 +1571,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     if (stillDeleting.has(name)) continue
     delete followed.rows[name]
     delete followed.folds[name]
+    delete followed.keys[name]
   }
   if (JSON.stringify(followed) !== followedAtStart) await writeFollowedDeletions(t, followed)
   // Such a row is one until it is in iCloud with its parent (the push sees to that too), or gone here.
