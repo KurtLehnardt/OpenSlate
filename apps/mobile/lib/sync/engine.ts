@@ -54,6 +54,7 @@ import {
   compactTombstones,
   currentEpoch,
   deleteLogEntries,
+  dropDecidedByPerson,
   EpochChangedError,
   forgetSends,
   heldBackRecords,
@@ -67,12 +68,14 @@ import {
   readFollowedDeletions,
   readHeldBack,
   readInflight,
+  readReplaceLeft,
   readStatus,
   readTokens,
   readUploadMarker,
   readZone,
   turnOffSync,
   writeFollowedDeletions,
+  writeReplaceLeft,
   writeStatus,
   type HeldBackEntry,
   type OffNotice,
@@ -103,7 +106,7 @@ export const BATCH_SIZE = 200
 export const MAX_GROUP = 400
 /** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
-/** A deletion that only followed from a parent's is sent on a fetch of the zone at most this old (8.1 step 2, #407). */
+/** A deletion this device derived is sent on a fetch of the zone at most this old (8.1 step 2, #407, #411). */
 export const FRESH_FETCH_MS = 5_000
 /** Fetches in a row made for that, before the deletion goes on the last one whatever its age. */
 export const REFRESH_PULLS = 2
@@ -250,6 +253,10 @@ interface UploadRun {
   deferred: Set<string>
   /** Replace: tables whose records this run never deletes (albums and media, for a Replace started before phase 5). */
   keepTables: ReadonlySet<string>
+  /** Replace: records this run found deleted since it fetched the zone; it saves them as new ones (#411). */
+  broughtBack: Set<string>
+  /** Replace: the rows iCloud lacks although this device has them, those of earlier runs included (sync.replaceLeft, #411). */
+  left: Set<string>
 }
 
 /** A series that ends, as this device has it, with what a Replace compares, read when needed. */
@@ -750,6 +757,11 @@ export class SyncEngine {
     return out
   }
 
+  /** The record names `row` references through ON DELETE CASCADE: the rows it goes with. */
+  private async cascadeParents(table: string, row: Readonly<Record<string, unknown>>): Promise<string[]> {
+    return (await this.foreignKeys(table)).flatMap((fk) => (fk.setNull || row[fk.from] === null || row[fk.from] === undefined ? [] : [recordName(fk.table, String(row[fk.from]))]))
+  }
+
   /** The change tag of the record's live sync_records entry; undefined when it has none (or a tombstone). */
   private async liveTag(name: string): Promise<string | null | undefined> {
     const p = parseRecordName(name)
@@ -845,11 +857,17 @@ export class SyncEngine {
     )
     const heldBack = await readHeldBack(this.db)
     const detached = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncDetached)) ?? {}
-    // Deletions that only followed a parent's are not sent while a Replace, which may bring that parent and the row
-    // back, is not done or not wholly read here (8.4, #407). The record is an orphan in the cloud meanwhile, as it was.
-    const { rows: followed, runs } = await readFollowedDeletions(this.db)
-    const keepFollowed = Object.keys(followed).length > 0 && ((await kvRead(this.db, KV_KEYS.syncReplacing)) !== null || (await readTokens(this.db)).zone === null)
-    const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, runs) : new Set<string>()
+    // Deletions this device derived are not sent while a Replace, which may bring back the parent the row went with
+    // (8.4, #407) or take away the row it lost its key to (8.5, #411), is not done or not wholly read here. The record
+    // stays in the cloud meanwhile, as it was.
+    const notes = await readFollowedDeletions(this.db)
+    const followed = notes.rows
+    const replacing = Object.keys(followed).length > 0 && (await kvRead(this.db, KV_KEYS.syncReplacing)) !== null
+    const keepFollowed = replacing || (Object.keys(followed).length > 0 && (await readTokens(this.db)).zone === null)
+    const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, notes.runs) : new Set<string>()
+    // A pantry item took the amount of the one that lost to it. While iCloud has that one, the merged save waits with its
+    // deletion: another device would merge the two again, and count the amount twice.
+    const mergedWait = new Set([...followedWait].flatMap((n) => (parseRecordName(n)?.table === 'pantry_items' && notes.folds[n] ? [notes.folds[n]] : [])))
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
     const stale = new Set(
@@ -909,6 +927,10 @@ export class SyncEngine {
         // may take: that save waits too, since a table's deletions go ahead of it (8.1 step 2). A row that certainly
         // followed held a key of the parent it went with, which nothing else takes while that parent is gone.
         if (followed[name] !== '' && NATURAL_KEY_TABLES.has(e.table_name)) keysWait.add(e.table_name)
+        // A row that lost a key may have another in the cloud, or the row it lost to may have left that key since: a
+        // save that takes it waits for the next pull, which reads the whole zone and decides this deletion. Not for a
+        // Replace, which can stop for good: it writes or deletes the row itself, and every device decides again then.
+        if (!replacing && notes.folds[name] !== undefined) keysWait.add(e.table_name)
         continue
       }
       const known = await this.db.get<{ system_fields: string | null; stamp: string; deleted: number }>(
@@ -1077,11 +1099,13 @@ export class SyncEngine {
       for (const item of ordered) {
         const save = saves.get(item.name)
         if (item.op.kind !== 'save' || !save || waiting.has(item.name)) continue
-        if (!(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
+        if (!mergedWait.has(item.name) && !(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
         waiting.add(item.name)
+        changed = true
+        // The other pantry items go: a Replace can stop for good (see the deletion this one waits for, above).
+        if (mergedWait.has(item.name)) continue
         // A waiting master counts as held back (8.1 step 3: a row that waits counts the same way).
         hold(item.name, item.table, save.live, masterSaves.has(item.name), save.override)
-        changed = true
       }
       keep = await this.keptDeletionTables(notSentInCloud, deleting, overrideHeld)
       for (const nk of NATURAL_KEY_TABLES) {
@@ -1242,6 +1266,11 @@ export class SyncEngine {
       }
       if (hbChanged) await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
       await clearInflight(t, saved.map((x) => x.name))
+      const notes = await readFollowedDeletions(t)
+      if (dropDecidedByPerson(notes, (winner) => deleted.includes(winner))) await writeFollowedDeletions(t, notes)
+      // In iCloud now: a deletion of it that arrives from here on means what it says (8.4, #411).
+      const left = await readReplaceLeft(t)
+      if (saved.filter((x) => left.delete(x.name)).length > 0) await writeReplaceLeft(t, left)
       const refused = await kvReadJson<RefusedDeletion>(t, KV_KEYS.syncRefusedDeletion)
       if (refused && deleted.includes(refused.name)) await kvDelete(t, KV_KEYS.syncRefusedDeletion)
     })
@@ -1822,6 +1851,8 @@ export class SyncEngine {
         deferred: new Set(),
         // A Replace a build before shape 3 chose: its question did not name photos, so it deletes none.
         keepTables: (marker0.shape ?? 0) < MEDIA_SYNC_SHAPE ? new Set(['albums', 'media']) : new Set(),
+        broughtBack: new Set(),
+        left: await readReplaceLeft(this.db),
       }
       const waitTables = () => (run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {})
       for (;;) {
@@ -2090,6 +2121,7 @@ export class SyncEngine {
           const row = JSON.parse(up.fields.data) as Record<string, unknown>
           next.push({ ...up, stamp, fields: encodeRow(up.table, row, stamp, this.codec), systemFields: conflict.server.systemFields })
         } else if (res.gone.includes(up.name)) {
+          run.broughtBack.add(up.name)
           next.push({ ...up, systemFields: null })
         } else if (failed && PERMANENT_RECORD_CODES.has(failed.code)) {
           held.push({ name: up.name, table: up.table, id: up.id, code: failed.code, zone: zoneRecords?.get(up.name) })
@@ -2128,7 +2160,20 @@ export class SyncEngine {
     const last = rows[rows.length - 1]
     const waitTables = run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {}
     const nextMarker: UploadMarker = advance ? { ...marker, table: last.table, afterId: last.key, ...waitTables } : { ...marker, ...waitTables }
-    await this.ackUpload(ctx, nextMarker, done, held, waiting, seriesWaits)
+    if (zoneRecords) {
+      const notSaved = new Map([...held, ...waiting].map((n) => [n.name, n]))
+      const saved = new Set(done.map((x) => x.up.name))
+      // In the batch's order, parents first.
+      for (const { table, row } of rows) {
+        const name = recordName(table, String(row.id))
+        const n = notSaved.get(name)
+        // Decided with its table's movers, in a batch before.
+        if (!n && !saved.has(name)) continue
+        if (await this.leftApart(table, row, n, run)) run.left.add(name)
+        else run.left.delete(name)
+      }
+    }
+    await this.ackUpload(ctx, nextMarker, done, held, waiting, seriesWaits, run.left)
     return null
   }
 
@@ -2198,7 +2243,8 @@ export class SyncEngine {
     done: readonly { up: { table: string; id: string; name: string; stamp: string }; changeTag: string; systemFields: string }[],
     held: readonly NotUploaded[],
     waiting: readonly NotUploaded[],
-    seriesWaits: Readonly<Record<string, string[]>> = {}
+    seriesWaits: Readonly<Record<string, string[]>> = {},
+    left?: ReadonlySet<string>
   ): Promise<void> {
     await this.db.tx(async (t) => {
       await assertEpoch(t, ctx.epoch)
@@ -2242,8 +2288,23 @@ export class SyncEngine {
         const before = (await kvReadJson<Record<string, string[]>>(t, KV_KEYS.syncSeriesWaits)) ?? {}
         await kvWriteJson(t, KV_KEYS.syncSeriesWaits, { ...before, ...seriesWaits })
       }
+      if (left) await writeReplaceLeft(t, left)
       if (marker) await kvWriteJson(t, KV_KEYS.syncUpload, marker)
     })
+  }
+
+  /**
+   * Replace: whether iCloud lacks a row this device has, or has it as an orphan, which others delete (8.4, #411).
+   * `n` when the row was not saved:
+   *  - it is not in the zone;
+   *  - or the row it goes with was deleted since the zone was fetched, most likely with this one, and this run brought
+   *    only that one back.
+   * Saved or not: the row it goes with is such a row itself.
+   */
+  private async leftApart(table: string, row: BackupRow, n: NotUploaded | undefined, run: UploadRun): Promise<boolean> {
+    if (n && !n.zone) return true
+    const inZone = n?.zone ? (this.zoneRow(n.zone) ?? row) : row
+    return (await this.cascadeParents(table, inZone)).some((p) => run.left.has(p) || (!!n && run.broughtBack.has(p)))
   }
 
   /** The Row records of the synced set in `zoneRecords` whose rows this device does not have, children first. */

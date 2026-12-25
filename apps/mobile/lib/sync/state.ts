@@ -248,11 +248,11 @@ export interface RefusedDeletion {
   build: string
 }
 
-/** Rows whose pending deletion followed from a parent's, not from a person's choice (8.4, #407). */
+/** Rows whose pending deletion this device derived: from a parent's (8.4, #407), or from a lost key or fold (8.5, #411). */
 export interface FollowedDeletions {
   /**
    * Per record name, '' when this device logged the deletion itself while applying, so that it certainly
-   * followed; otherwise the name of its run (below), when a person here deleted the parent, and may have
+   * was derived; otherwise the name of its run (below), when a person here deleted the parent, and may have
    * deleted the row on its own just before.
    */
   rows: Record<string, string>
@@ -262,6 +262,30 @@ export interface FollowedDeletions {
    * the run is noted, whatever became of them: a Replace can bring a parent back in an earlier pull than its child.
    */
   runs: Record<string, string[]>
+  /** Per row of `rows` that lost a natural key or a fold, the row it lost to. */
+  folds: Record<string, string>
+}
+
+/**
+ * Whether a noted deletion became a person's: they deleted the row this one lost its key to, so they emptied that
+ * place themselves. `deleting`: whether a row's pending change is a deletion.
+ */
+export function decidedByPerson(f: FollowedDeletions, name: string, deleting: (name: string) => boolean): boolean {
+  const winner = f.folds[name]
+  return winner !== undefined && f.rows[winner] === undefined && deleting(winner)
+}
+
+/**
+ * Drop the notes of rows whose winner a person here deleted, once that deletion is no longer pending (`done`: sent, or
+ * received from elsewhere too): the other deletion is theirs as well, and only the pending one said so (#411).
+ */
+export function dropDecidedByPerson(f: FollowedDeletions, done: (winner: string) => boolean): boolean {
+  const theirs = Object.keys(f.folds).filter((name) => decidedByPerson(f, name, done))
+  for (const name of theirs) {
+    delete f.rows[name]
+    delete f.folds[name]
+  }
+  return theirs.length > 0
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -276,17 +300,35 @@ export async function readFollowedDeletions(d: Driver): Promise<FollowedDeletion
     !Object.values(v.rows).every((run) => typeof run === 'string') ||
     !Object.values(v.runs).every((names) => Array.isArray(names) && names.every((n) => typeof n === 'string'))
   ) {
-    return { rows: {}, runs: {} }
+    return { rows: {}, runs: {}, folds: {} }
   }
-  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]> }
+  // Absent in the notes of a build before #411, and when no noted row lost a key.
+  const folds = isPlain(v.folds) ? Object.fromEntries(Object.entries(v.folds).filter((e): e is [string, string] => typeof e[1] === 'string')) : {}
+  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]>, folds }
 }
 
 /** Store the notes, without the runs no noted row is in; the key goes with the last row. */
 export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): Promise<void> {
   const used = new Set(Object.values(f.rows))
   const runs = Object.fromEntries(Object.entries(f.runs).filter(([run]) => used.has(run)))
+  const folds = Object.fromEntries(Object.entries(f.folds).filter(([name]) => name in f.rows))
   if (used.size === 0) await kvDelete(d, KV_KEYS.syncFollowedDeletions)
-  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs })
+  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs, ...(Object.keys(folds).length > 0 ? { folds } : {}) })
+}
+
+/**
+ * The rows this device's Replace could not put in iCloud (8.4, #411): CloudKit refused the row, or one it waits for,
+ * and iCloud has no version of it, or had one that was deleted elsewhere with a parent the Replace brought back. A
+ * deletion of such a row, or of one that goes with it, came from its missing parent, and does not remove it here.
+ */
+export async function readReplaceLeft(d: Driver): Promise<Set<string>> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplaceLeft)
+  return new Set(Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : [])
+}
+
+export async function writeReplaceLeft(d: Driver, names: ReadonlySet<string>): Promise<void> {
+  if (names.size === 0) await kvDelete(d, KV_KEYS.syncReplaceLeft)
+  else await kvWriteJson(d, KV_KEYS.syncReplaceLeft, [...names].sort())
 }
 
 export async function isSyncEnabled(d: Driver): Promise<boolean> {
