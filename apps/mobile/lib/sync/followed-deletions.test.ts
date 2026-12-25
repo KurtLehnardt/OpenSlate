@@ -544,20 +544,33 @@ describe.each(BOTH.map((b) => [b.name, b] as const))('deleted on the phone and o
   })
 })
 
-// Seed 700268 of the fuzz: the person deleted the series, and the phone only its second occurrence. The first is noted,
-// since it may have gone with the second as far as the log tells, and waits; the series' own deletion does not.
-describe('a series deleted on the tablet, of which the phone deleted one occurrence', () => {
+// The person deleted the parent, and the phone only one row under it. Another row's deletion is noted, since it may have
+// gone with the phone's as far as the log tells, and waits. The parent's waits with it: sent ahead, the Replace could
+// bring the parent back without the row (seed 700268 of the fuzz).
+describe('a parent deleted on the tablet, of which the phone deleted only one row', () => {
   const rows = [series, occurrence('O1', '2026-12-09'), occurrence('O2', '2026-12-16'), eventMember('x1', 'O1'), eventMember('x2', 'O2')]
   const names = rows.map(nameOf)
 
-  it.each([['events:O1'], ['events:O2']])("%s is the phone's: a Replace that saves the series again after the tablet's deletion of it brings the occurrences back too", async (one) => {
+  it.each([['events:O1'], ['events:O2']])("%s of a series: the person's deletion of the series waits for the Replace and then stands, whole", async (one) => {
     const h = await deletedOnBoth({ rows, deletes: [series] }, [[one]])
     await h.claim()
-    // The Replace saves the rows after the tablet has sent the series' deletion.
     expect((await h.tablet.sync()).kind).toBe('ok')
-    expect(h.ck.rowNames(h.zone)).not.toContain('events:S')
+    expect(h.ck.rowNames(h.zone)).toContain('events:S')
+    expect(await pendingDeletions(h.tablet)).toContain('events:S')
     await h.upload()
-    await expectRows(h, names)
+    await expectRows(h, [], names)
+  })
+
+  it.each([['events:O1'], ['events:S']])('CloudKit refuses %s from the Replace, and takes it after the app update: no occurrence comes back without its member', async (refused) => {
+    const h = await deletedOnBoth({ rows, deletes: [series] }, [['events:O2']])
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: refused, op: 'save', user: 'owner', times: 1_000_000 })
+    await h.claim()
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    await h.upload()
+    h.ck.clearInjections()
+    await syncUntilQuiet([h.tablet, h.phone])
+    h.ipad.remake({ build: '2' })
+    await expectRows(h, [], names)
   })
 
   it('no Replace: all of it stays deleted', async () => {
@@ -565,6 +578,18 @@ describe('a series deleted on the tablet, of which the phone deleted one occurre
     expect((await h.tablet.sync()).kind).toBe('ok')
     await syncUntilQuiet([h.phone, h.tablet])
     for (const n of names) expect(h.ck.rowNames(h.zone)).not.toContain(n)
+  })
+
+  it("the event of a dinner: another dinner planned for that day during the Replace waits for the first one's deletion", async () => {
+    const dinner = [meal, event('E', { meal_id: 'M' }), eventMember('x', 'E')]
+    const h = await deletedOnBoth({ rows: dinner, deletes: [meal] }, [['events:E']])
+    await h.claim()
+    await h.tablet.insert('meals', { id: 'A', household_id: 'h1', date: '2026-12-02', meal_type: 'dinner', title: 'Pizza' })
+    const from = h.ck.calls.length
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(sentNames(h.ck, 'owner', from).flat()).toEqual([])
+    await h.upload()
+    await expectRows(h, ['meals:A'], dinner.map(nameOf))
   })
 })
 
@@ -586,7 +611,7 @@ describe('several events deleted, one after the other', () => {
 })
 
 describe('deletions a person made right before and after one that the phone made too', () => {
-  it('go out during a Replace, except those that may have followed from it', async () => {
+  it('go out during a Replace, except those that may have followed from it, and those of the parents they may have gone with', async () => {
     const rows = [
       event('E'),
       event('F'),
@@ -601,12 +626,12 @@ describe('deletions a person made right before and after one that the phone made
     await h.claim()
     const from = h.ck.calls.length
     expect((await h.tablet.sync()).kind).toBe('ok')
-    // q may have gone with P as far as the log tells. An event's member cannot, nor can a chore.
-    expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['event_members:gone', 'event_members:y', 'events:E', 'tasks:Q'])
-    expect((await pendingDeletions(h.tablet)).sort()).toEqual(['task_members:q', 'task_members:x'])
+    // q may have gone with P as far as the log tells, and went with Q. An event's member cannot have.
+    expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['event_members:gone', 'event_members:y', 'events:E'])
+    expect((await pendingDeletions(h.tablet)).sort()).toEqual(['task_members:q', 'task_members:x', 'tasks:Q'])
     await h.upload()
-    // The Replace saved the rows after those deletions, so it brought all of them back.
-    await expectRows(h, rows.map(nameOf))
+    // The Replace saved the rows after the deletions sent during it, and so brought those back. The person's own deletion of Q stands.
+    await expectRows(h, rows.map(nameOf).filter((n) => !['tasks:Q', 'task_members:q'].includes(n)), ['tasks:Q', 'task_members:q'])
   })
 })
 

@@ -815,7 +815,10 @@ export class SyncEngine {
     const detached = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncDetached)) ?? {}
     // Deletions that only followed a parent's are not sent while a Replace, which may bring that parent and the row
     // back, is not done or not wholly read here (8.4, #407). The record is an orphan in the cloud meanwhile, as it was.
-    const followed = (await readFollowedDeletions(this.db)).rows
+    // Nor are the deletions a person here made of a parent such a row may have gone with: sent ahead of the row's, the
+    // parent could come back, now or later, and the row's deletion would still go.
+    const { rows: followed, runs } = await readFollowedDeletions(this.db)
+    const keepWith = new Set(Object.values(runs).flat())
     const keepFollowed = Object.keys(followed).length > 0 && ((await kvRead(this.db, KV_KEYS.syncReplacing)) !== null || (await readTokens(this.db)).zone === null)
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
@@ -871,10 +874,10 @@ export class SyncEngine {
     const saves = new Map<string, { parents: string[]; live: boolean; holdsKey: boolean; override: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
-      if (keepFollowed && e.op === 'D' && name in followed) {
-        // Perhaps a person's own deletion of the row, whose natural key a row added since may take: that save waits
-        // too, since a table's deletions go ahead of it (8.1 step 2). A row that certainly followed held a key of
-        // the parent it went with, which nothing else takes while that parent is gone.
+      if (keepFollowed && e.op === 'D' && (name in followed || keepWith.has(name))) {
+        // Perhaps, or for a parent certainly, a person's own deletion of the row, whose natural key a row added since
+        // may take: that save waits too, since a table's deletions go ahead of it (8.1 step 2). A row that certainly
+        // followed held a key of the parent it went with, which nothing else takes while that parent is gone.
         if (followed[name] !== '' && NATURAL_KEY_TABLES.has(e.table_name)) keysWait.add(e.table_name)
         continue
       }

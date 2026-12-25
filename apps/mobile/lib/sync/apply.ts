@@ -832,39 +832,48 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const superseded = new Set(deletedAsReceived.filter((name) => pending.get(name) === 'D'))
   if (superseded.size > 0) {
     const cascades = async (table: string) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE').map((fk) => fk.table)
+    /** The tables a row of `table` can go with, through however many parents. */
+    const ancestors = async (table: string) => {
+      const all = new Set<string>()
+      for (const queue = [table]; queue.length > 0; ) for (const p of await cascades(queue.pop()!)) if (!all.has(p)) queue.push((all.add(p), p))
+      return all
+    }
     const log = await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])
     for (let i = log.length - 1; i >= 0; i--) {
       if (log[i].op !== 'D') continue
       // Back through the run of deletions this one ends. A row can have followed only from one deleted after it, of a
-      // table it references: those before a parent whose deletion was received are noted. They may as well have
-      // followed from a parent after it, whose own deletion is still to go, so the run has all their possible parents.
+      // table it references: those that may have followed from a parent whose deletion was received, or from another
+      // such row, are noted. They may as well have followed from any other parent deleted after them, whose own
+      // deletion is still to go, so the run has every row of it that they can have gone with.
       let run: string | null = null
       const deleted: string[] = []
       const tables = new Set<string>()
-      /** The tables of the received parent and of what was deleted before it. */
-      const fromReceived = new Set<string>()
-      const referenced = new Set<string>()
+      /** The tables of the received parents and of the rows noted. */
+      const from = new Set<string>()
+      const possible = new Set<string>()
       let j = i
       for (; j >= 0; j--) {
         const e = log[j]
         if (e.op === 'D') {
           const name = recordName(e.table_name, e.row_id)
-          const parents = await cascades(e.table_name)
           // One noted before keeps its note, which knew every parent deleted with it.
-          if (run !== null && followed.rows[name] === undefined && parents.some((table) => fromReceived.has(table))) {
-            for (const table of parents) referenced.add(table)
-            followed.rows[name] = run
+          if (followed.rows[name] === undefined && (await cascades(e.table_name)).some((table) => from.has(table))) {
+            followed.rows[name] = run!
+            from.add(e.table_name)
+            for (const table of await ancestors(e.table_name)) possible.add(table)
           }
-          if (run === null && superseded.has(name)) run = name
+          if (superseded.has(name)) {
+            run ??= name
+            from.add(e.table_name)
+          }
           deleted.push(name)
           tables.add(e.table_name)
-          if (run !== null) fromReceived.add(e.table_name)
           continue
         }
         // The same delete also logs an edit of each row whose reference it cleared (a chore's completions).
         if (e.op !== 'U' || !(await foreignKeys(e.table_name)).some((fk) => tables.has(fk.table) && fk.on_delete.toUpperCase() === 'SET NULL')) break
       }
-      if (run !== null) followed.runs[run] = [...new Set([...(followed.runs[run] ?? []), ...deleted.filter((n) => referenced.has(parseRecordName(n)!.table))])]
+      if (run !== null) followed.runs[run] = [...new Set([...(followed.runs[run] ?? []), ...deleted.filter((n) => possible.has(parseRecordName(n)!.table))])]
       // The whole run is done: no parent within it is walked from again.
       i = j + 1
     }
