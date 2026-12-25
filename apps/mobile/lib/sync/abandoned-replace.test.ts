@@ -534,6 +534,113 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     await expectRows(g, [], ['events:F', 'event_members:f'])
   })
 
+  it('changes made meanwhile to rows the iPad has too stay, those that had waited and any other, from any request on', async () => {
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await deletedElsewhere(1)
+      await claim(h)
+      if (!(await uploadPart(h, requests))) break
+      stops++
+      await hours(h, 1, [])
+      await ok(h.tablet)
+      // The dinner's save waits with the deletion of another; the others go at once.
+      await h.tablet.update('meals', 'M2', { title: 'Tacos', date: '2026-12-04' })
+      await h.tablet.update('events', 'G', { title: 'Moved', start_time: '2026-12-09T17:00:00' })
+      await h.tablet.insert('recipes', { id: 'R', household_id: 'h1', title: 'Pie' })
+      await h.phone.update('tasks', 'Q', { title: 'Dishes' })
+      await h.phone.update('households', 'h1', { name: 'Casa' })
+      await h.ipad.update('events', 'F', { title: 'Changed on the iPad' })
+      await hours(h, 26, [h.tablet, h.phone])
+      await h.tablet.update('meals', 'M2', { recipe_id: 'R' })
+      await ok(h.tablet)
+      await upload(h)
+      await expectRows(h, ['meals:M2', 'events:G', 'tasks:Q', 'recipes:R', 'tasks:P', 'task_members:xP'])
+      for (const d of [h.ipad, h.phone, h.tablet]) {
+        const at = `${d.name}, stopped after ${requests}`
+        expect(await d.get('meals', 'M2'), at).toMatchObject({ title: 'Tacos', date: '2026-12-04', recipe_id: 'R' })
+        expect(await d.get('events', 'G'), at).toMatchObject({ title: 'Moved', start_time: '2026-12-09T17:00:00' })
+        expect(await d.get('events', 'F'), at).toMatchObject({ title: 'Changed on the iPad' })
+        expect(await d.get('tasks', 'Q'), at).toMatchObject({ title: 'Dishes' })
+        expect(await d.get('households', 'h1'), at).toMatchObject({ name: 'Casa' })
+      }
+    }
+    expect(stops).toBeGreaterThan(10)
+  })
+
+  it('a change made meanwhile to a row that a person changes here too, a member removed here, and a chore given to one the iPad deletes', async () => {
+    const h = await threeDevices([chore('P'), chore('Q'), assigned('xQ', 'Q'), event('E'), eventMember('y', 'E')])
+    await turnOffSync(h.ipad.db)
+    await h.ipad.update('members', 'm2', { deleted_at: '2026-12-01T12:00:00.000Z' })
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.update('members', 'm2', { name: 'Robin' })
+    await h.phone.update('tasks', 'P', { title: 'Phone' })
+    await hours(h, 26, [h.phone, h.tablet])
+    await h.ipad.update('tasks', 'P', { title: 'iPad' })
+    // The row the phone's version now goes with was there before the Replace, and a person deletes it on the iPad.
+    await h.phone.update('task_members', 'xQ', { task_id: 'P' })
+    await ok(h.phone)
+    await h.ipad.remove('tasks', 'P')
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect((await d.get('members', 'm2'))?.deleted_at, d.name).toBe('2026-12-01T12:00:00.000Z')
+      expect(await d.get('tasks', 'P'), d.name).toBeNull()
+      expect(await d.get('task_members', 'xQ'), d.name).toMatchObject({ task_id: 'Q' })
+    }
+  })
+
+  it.each([[true], [false]])('a series others changed meanwhile, split on the iPad before the Replace: %s', async (split) => {
+    const daily = (until?: string) => `FREQ=DAILY${until ? `;UNTIL=${until}T235959Z` : ''}`
+    const h = await threeDevices([event('S', { recurrence_rule: daily('20261210') })])
+    await turnOffSync(h.ipad.db)
+    if (split) {
+      await h.ipad.update('events', 'S', { recurrence_rule: daily('20261205') })
+      await h.ipad.insert(...event('N', { start_time: '2026-12-06T17:00:00', recurrence_rule: daily('20261210') }))
+    }
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.update('events', 'S', split ? { title: 'Swimming' } : { title: 'Swimming', recurrence_rule: daily('20261220') })
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    // The two series never have the same day; a series only the others changed keeps what they made of it.
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe(daily(split ? '20261205' : '20261220'))
+      expect(!!(await d.get('events', 'N')), d.name).toBe(split)
+    }
+  })
+
+  it('a dinner moved meanwhile to a recipe the iPad never had keeps it, though the recipe is older than the Replace', async () => {
+    const h = await threeDevices([dinner('M')])
+    await turnOffSync(h.ipad.db)
+    await h.phone.insert('recipes', { id: 'R', household_id: 'h1', title: 'Pie' })
+    await h.phone.insert('recipes', { id: 'R2', household_id: 'h1', title: 'Soup' })
+    await ok(h.phone)
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.update('meals', 'M', { recipe_id: 'R' })
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    await expectRows(h, ['recipes:R', 'meals:M'])
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect((await d.get('meals', 'M'))?.recipe_id, d.name).toBe('R')
+      expect(await d.get('recipes', 'R2'), d.name).toBeNull()
+    }
+  })
+
+  it('a reference that others cleared only because its row was deleted comes back with that row', async () => {
+    const h = await threeDevices([['recipes', { id: 'R', household_id: 'h1', title: 'Pie' }], dinner('M', undefined, { recipe_id: 'R' })])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await h.phone.remove('recipes', 'R')
+    await hours(h, 26, [h.phone, h.tablet])
+    expect((await h.tablet.get('meals', 'M'))?.recipe_id).toBeNull()
+    await upload(h)
+    await expectRows(h, ['recipes:R', 'meals:M'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('meals', 'M'))?.recipe_id, d.name).toBe('R')
+  })
+
   it("a Replace with another household's data keeps nothing of the old one", async () => {
     const h = await threeDevices([event('F')], 1)
     await turnOffSync(h.ipad.db)

@@ -260,7 +260,7 @@ interface UploadRun {
   keepTables: ReadonlySet<string>
   /** Replace: records of the zone this device lacks that stay: added or changed there since the Replace was chosen, and what they go with (#413). */
   kept: ReadonlySet<string>
-  /** Replace: pantry items here that it does not save (#413). */
+  /** Replace: rows here that it does not save: iCloud has another device's later version, or merged the item (#413). */
   theirs: ReadonlySet<string>
   /** Replace: records this run found deleted since it fetched the zone; it saves them as new ones (#411). */
   broughtBack: Set<string>
@@ -1819,9 +1819,12 @@ export class SyncEngine {
     const sent = await this.db.all<{ id: string }>(
       `SELECT id FROM pantry_items WHERE id NOT IN (SELECT row_id FROM change_log WHERE table_name = 'pantry_items')`
     )
-    const pantry = Object.fromEntries(sent.map((r) => [recordName('pantry_items', r.id), '']))
-    for (const [name, rec] of zoneRecords) if (parseRecordName(name)?.table === 'pantry_items' && !(name in lacked)) pantry[name] = rec.changeTag
-    return { lacked, pantry }
+    const had = Object.fromEntries(sent.map((r) => [recordName('pantry_items', r.id), '']))
+    for (const [name, rec] of zoneRecords) {
+      const p = parseRecordName(name)
+      if (p && isSyncTable(p.table) && !(name in lacked)) had[name] = rec.changeTag
+    }
+    return { lacked, had }
   }
 
   /**
@@ -1833,8 +1836,12 @@ export class SyncEngine {
    *
    * A record also stays when it may have won over a row of this device (8.5): the Replace had saved that row, and another
    * device deleted it since for this one. Without it both would be gone.
+   *
+   * `theirs` are the rows here that another device changed in the zone since, and nobody here did (changedElsewhere).
+   * That version stays too, with what it references: people went on using the other devices, and a pantry item can have
+   * the amount of one added there meanwhile, which is gone from iCloud (8.5). Not one that references a record that goes.
    */
-  private async keptRecords(zoneRecords: Map<string, RemoteRecord>, found: ReplaceZone): Promise<Set<string>> {
+  private async keptRecords(zoneRecords: Map<string, RemoteRecord>, found: ReplaceZone, high: number): Promise<{ kept: Set<string>; theirs: Set<string> }> {
     const deleted = new Set(
       (await this.db.all<{ table_name: string; row_id: string }>(`SELECT DISTINCT table_name, row_id FROM change_log WHERE op = 'D'`)).map((r) => recordName(r.table_name, r.row_id))
     )
@@ -1874,26 +1881,48 @@ export class SyncEngine {
     }
     for (const name of lacked) if (await won(name)) await keep(name)
     for (const name of lacked) if (name in found.lacked ? found.lacked[name] !== zoneRecords.get(name)!.changeTag : !deleted.has(name)) await keep(name)
-    return kept
+    const theirs = new Set<string>()
+    for (const [name, row] of await this.changedElsewhere(zoneRecords, found, high)) {
+      const parents = await this.parentsOf(parseRecordName(name)!.table, row)
+      let ok = true
+      for (const parent of parents) if (ok && !(await canStay(parent))) ok = false
+      if (!ok) continue
+      theirs.add(name)
+      for (const parent of parents) await keep(parent)
+    }
+    return { kept, theirs }
   }
 
   /**
-   * Replace: the pantry items here that another device changed in iCloud since it was chosen, and nobody here did. That
-   * version stays: it can have the amount of an item added there meanwhile, which is gone from iCloud (8.5).
+   * Replace: the zone's versions of the rows here that another device changed there since it was chosen, and nobody here
+   * did (#413). Three of them do not count. A version that differs only in references that were cleared when the row they
+   * named was deleted there: the Replace brings that row back, and the reference with it. One of a member removed
+   * here: a removal stands (8.4). And one of a series that a split made here ends sooner than in the zone: without that
+   * end the days after it would show twice, once for each of the two series (8.1 step 3).
    */
-  private async changedElsewhere(zoneRecords: ReadonlyMap<string, RemoteRecord>, found: ReplaceZone, high: number): Promise<{ name: string; id: string }[]> {
-    const rows = await this.db.all<{ id: string; tag: string | null }>(
-      `SELECT p.id, s.change_tag AS tag FROM pantry_items p
-         LEFT JOIN sync_records s ON s.table_name = 'pantry_items' AND s.row_id = p.id AND s.deleted = 0
-        WHERE p.id NOT IN (SELECT row_id FROM change_log WHERE table_name = 'pantry_items' AND seq > ?)`,
-      [high]
-    )
-    return rows.flatMap(({ id, tag }) => {
-      const name = recordName('pantry_items', id)
+  private async changedElsewhere(zoneRecords: ReadonlyMap<string, RemoteRecord>, found: ReplaceZone, high: number): Promise<Map<string, BackupRow>> {
+    const out = new Map<string, BackupRow>()
+    for (const [name, tag] of Object.entries(found.had)) {
       const rec = zoneRecords.get(name)
+      const p = parseRecordName(name)
       // The tag of its own save, by an earlier run, is not another device's.
-      return rec && name in found.pantry && rec.changeTag !== found.pantry[name] && rec.changeTag !== tag ? [{ name, id }] : []
-    })
+      if (!rec || !p || rec.changeTag === tag || rec.changeTag === (await this.liveTag(name))) continue
+      const row = this.zoneRow(rec)
+      const own = await this.db.get<BackupRow>(`SELECT * FROM "${p.table}" WHERE id = ?`, [p.rowId])
+      if (!row || !own || (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high]))) continue
+      if (p.table === 'members' && own.deleted_at !== null && (row.deleted_at ?? null) === null) continue
+      if (p.table === 'events' && own.recurrence_parent_id === null && own.recurrence_rule !== null && seriesEnds(String(own.recurrence_rule))) {
+        const changed = await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ?`, [p.rowId])
+        if (changed && this.endsSooner({ rule: String(own.recurrence_rule), start: String(own.start_time) }, rec)) continue
+      }
+      const fks = await this.foreignKeys(p.table)
+      const cleared = (col: string) =>
+        (row[col] ?? null) === null && fks.some((fk) => fk.setNull && fk.from === col && !zoneRecords.has(recordName(fk.table, String(own[col]))))
+      const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
+      if (differs.length > 0 && differs.every(cleared)) continue
+      out.set(name, row as BackupRow)
+    }
+    return out
   }
 
   /** What two rows of a table collide on (8.5), or null: a natural key, or the task, member and household day of a completion. */
@@ -1925,14 +1954,14 @@ export class SyncEngine {
    * Replace: the pantry items here that were in iCloud and that others deleted there, before it was chosen or since, while
    * a kept record of the same name has their amount (8.5): saved again, they would be counted twice.
    */
-  private async mergedElsewhere(zoneRecords: Map<string, RemoteRecord>, kept: ReadonlySet<string>, found: ReplaceZone, left: ReadonlySet<string>): Promise<{ name: string; id: string }[]> {
+  private async mergedElsewhere(zoneRecords: Map<string, RemoteRecord>, kept: ReadonlySet<string>, found: ReplaceZone, left: ReadonlySet<string>): Promise<{ name: string; table: string; rowId: string }[]> {
     const keyOf = (name: unknown) => (typeof name === 'string' ? pantryNameKey(name) : null)
     const keys = new Set([...kept].filter((n) => parseRecordName(n)?.table === 'pantry_items').map((n) => keyOf(this.zoneRow(zoneRecords.get(n)!)?.name)))
     if (keys.size === 0) return []
-    const out: { name: string; id: string }[] = []
+    const out: { name: string; table: string; rowId: string }[] = []
     for (const r of await this.db.all<{ id: string; name: string }>('SELECT id, name FROM pantry_items')) {
       const name = recordName('pantry_items', r.id)
-      if (!zoneRecords.has(name) && !left.has(name) && keys.has(keyOf(r.name)) && (name in found.pantry || (await this.isLive(name)))) out.push({ name, id: r.id })
+      if (!zoneRecords.has(name) && !left.has(name) && keys.has(keyOf(r.name)) && (name in found.had || (await this.isLive(name)))) out.push({ name, table: 'pantry_items', rowId: r.id })
     }
     return out
   }
@@ -2031,8 +2060,8 @@ export class SyncEngine {
       // Replace: the whole zone, for every record's system fields and stamp (11.2 step 2).
       let zoneRecords: Map<string, RemoteRecord> | null = null
       let kept = new Set<string>()
-      /** Pantry items here that it does not save: another device changed them, or merged them into a kept one. */
-      let theirs: { name: string; id: string }[] = []
+      /** Rows here that it does not save: another device changed them, or merged a pantry item into a kept one. */
+      let theirs: { name: string; table: string; rowId: string }[] = []
       const leftBefore = await readReplaceLeft(this.db)
       if (marker0.mode === 'replace') {
         const fetched = await this.fetchAll(ctx, zone, null)
@@ -2042,8 +2071,9 @@ export class SyncEngine {
         zoneRecords = new Map(fetched.records.map((r) => [r.name, r]))
         const found = await readReplaceZone(this.db)
         if (found) {
-          kept = await this.keptRecords(zoneRecords, found)
-          theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...(await this.changedElsewhere(zoneRecords, found, marker0.high))]
+          const stays = await this.keptRecords(zoneRecords, found, marker0.high)
+          kept = stays.kept
+          theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! }))]
         }
         // The pull after the Replace has to bring what stays, some of it from before the Replace began.
         if (kept.size > 0 || theirs.length > 0) marker0 = { ...marker0, wholeFetch: true }
@@ -2062,9 +2092,9 @@ export class SyncEngine {
           for (const m of theirs) {
             await t.run(
               `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
-               VALUES ('pantry_items', ?, '', '', ?, 0, NULL)
+               VALUES (?, ?, '', '', ?, 0, NULL)
                ON CONFLICT (table_name, row_id) DO UPDATE SET deleted = 0, deleted_at = NULL`,
-              [m.id, makeStamp(EPOCH_ISO, 'unknown')]
+              [m.table, m.rowId, makeStamp(EPOCH_ISO, 'unknown')]
             )
           }
         })

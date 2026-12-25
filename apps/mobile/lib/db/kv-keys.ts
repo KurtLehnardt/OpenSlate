@@ -209,9 +209,9 @@ export const KV_KEYS = {
    */
   syncReplacing: 'sync.replacing',
   /**
-   * JSON { "lacked": { "<record name>": "<change tag>" }, "pantry": { "<record name>": "<change tag>" | "" } } while
-   * this device's own Replace runs: what of the zone it did not have when the person chose it, and its pantry items that
-   * were in iCloud by then (section 11.2, #413). See ReplaceZone in lib/sync/state.ts.
+   * JSON { "lacked": { "<record name>": "<change tag>" }, "had": { "<record name>": "<change tag>" | "" } } while this
+   * device's own Replace runs: the records of the zone it did not have when the person chose it, and those it had, with
+   * its pantry items that had been in iCloud by then (section 11.2, #413). See ReplaceZone in lib/sync/state.ts.
    */
   syncReplaceZone: 'sync.replaceZone',
   /**
