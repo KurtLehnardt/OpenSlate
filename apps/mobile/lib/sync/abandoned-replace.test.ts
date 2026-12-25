@@ -590,6 +590,30 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     }
   })
 
+  it('a row others changed and later deleted while the Replace was stopped twice comes back with the Replace, from any request on', async () => {
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await threeDevices([chore('P'), assigned('xP', 'P'), event('E'), eventMember('y', 'E'), dinner('M')])
+      await turnOffSync(h.ipad.db)
+      await claim(h)
+      await hours(h, 1, [])
+      await h.phone.update('tasks', 'P', { title: 'Phone' })
+      await h.phone.update('events', 'E', { title: 'Phone' })
+      await hours(h, 26, [h.phone, h.tablet])
+      if (!(await uploadPart(h, requests))) break
+      stops++
+      await hours(h, 1, [])
+      // Not in the zone when the last run reads it: this Replace never saved them.
+      for (const n of ['task_members:xP', 'tasks:P', 'event_members:y', 'events:E']) h.ck.remove(h.zone, n)
+      await upload(h)
+      await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+      const have = await Promise.all([h.ipad, h.phone, h.tablet].map(async (d) => [!!(await d.get('tasks', 'P')), !!(await d.get('events', 'E'))]))
+      expect(have, `stopped after ${requests}`).toEqual([[true, true], [true, true], [true, true]])
+      for (const n of ['tasks:P', 'events:E']) expect(h.ck.rowNames(h.zone), `stopped after ${requests}`).toContain(n)
+    }
+    expect(stops).toBeGreaterThan(0)
+  })
+
   it.each([[true], [false]])('a series others changed meanwhile, split on the iPad before the Replace: %s', async (split) => {
     const daily = (until?: string) => `FREQ=DAILY${until ? `;UNTIL=${until}T235959Z` : ''}`
     const h = await threeDevices([event('S', { recurrence_rule: daily('20261210') })])

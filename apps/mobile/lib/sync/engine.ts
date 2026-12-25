@@ -2075,6 +2075,12 @@ export class SyncEngine {
           kept = stays.kept
           theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! }))]
         }
+        // What an earlier run left as another device's version and this one does not, as it was deleted there since: the
+        // walk may be past it, so it starts again. The entry below that said it is in iCloud goes.
+        const stay = new Set(theirs.map((m) => m.name))
+        const before = await this.db.all<{ table_name: string; row_id: string }>(`SELECT table_name, row_id FROM sync_records WHERE deleted = 0 AND change_tag = ''`)
+        const again = before.filter((r) => !stay.has(recordName(r.table_name, r.row_id)))
+        if (again.length > 0) marker0 = { ...marker0, table: null, afterId: null }
         // The pull after the Replace has to bring what stays, some of it from before the Replace began.
         if (kept.size > 0 || theirs.length > 0) marker0 = { ...marker0, wholeFetch: true }
         const started = marker0
@@ -2087,6 +2093,7 @@ export class SyncEngine {
           // never see them otherwise. Those no row here names are deleted once the Replace is done (./files.ts).
           await noteFileRecords(t, fetched.files, [])
           if (started.wholeFetch) await kvWriteJson(t, KV_KEYS.syncUpload, started)
+          for (const r of again) await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [r.table_name, r.row_id])
           // Known in iCloud, with no version this device has: that pull brings the one that is there. One that is gone it
           // takes off this device, before the item that has its amount arrives.
           for (const m of theirs) {
