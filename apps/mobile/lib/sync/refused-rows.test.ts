@@ -211,6 +211,24 @@ describe.each(PLACES.map((p) => [p.name, p] as const))('%s: iCloud refuses the o
     await expectTheirs(h)
   })
 
+  it('a person deletes the refused row before the other, which they never saw, is back: the other stays', async () => {
+    const h = await threeDevices(p.seed)
+    await accept(h)
+    await add(h.ipad, [p.refused, ...p.itsRows])
+    refuse(h, h.ipad, mine[0])
+    // The network goes right after the refusal, before the zone is read again.
+    h.ck.onAfter((call) => {
+      if (call.method === 'fetchChanges' && call.user === h.ipad.user) h.ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: h.ipad.user })
+    })
+    expect((await h.ipad.sync()).kind).toBe('error')
+    h.ck.onAfter(null)
+    expect(await heldBack(h.ipad)).toEqual([mine[0]])
+    expect(await has(h.ipad, theirs[0])).toBe(false)
+    await h.ipad.remove(p.refused[0], String(p.refused[1].id))
+    await expectRows(h, theirs, mine)
+    if (p.amount) for (const d of h.all) expect(await pantry(d), d.name).toEqual(['b 2 cup'])
+  })
+
   it('without a refusal the rule of 8.5 decides as before', async () => {
     const h = await threeDevices(p.seed)
     await accept(h)

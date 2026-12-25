@@ -623,7 +623,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue
-    if (decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D') || (await beforeItsMove(rec))) continue
+    // A person who deleted a winner that is only here (#422) emptied no place: iCloud had given it to this row.
+    const winner = parseRecordName(followed.folds[rec.name] ?? '')
+    const theirs = decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D') && !(winner && (await onlyHere(winner.table, winner.rowId)))
+    if (theirs || (await beforeItsMove(rec))) continue
     if (run !== '') {
       // It may be a person's own deletion of the row: it followed only if this version goes with a row deleted in the same run.
       const { t: table, data, shape } = rec.fields
