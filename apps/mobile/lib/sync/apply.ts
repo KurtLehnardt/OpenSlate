@@ -458,9 +458,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       const parents = (await foreignKeys(table))
         .filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && !!row[fk.from])
         .map((fk) => recordName(fk.table, String(row[fk.from])))
-      if (parents.some((n) => deletionNames.has(n)) || ![name, ...parents].some((n) => left.has(n))) continue
-      // A row added here since, under one of them, is covered too.
-      left.add(name)
+      if (parents.some((n) => deletionNames.has(n))) continue
+      // A row added here since, under one of them, is covered too. Not one with an unsent change: a person may have
+      // moved it there, and iCloud, where it was deleted, still had it elsewhere.
+      if (!left.has(name) && (pending.has(name) || !parents.some((n) => left.has(n)))) continue
       deletionNames.delete(name)
       await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [table, row.id as SqlValue])
       known.set(name, null)

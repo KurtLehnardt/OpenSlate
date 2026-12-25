@@ -233,6 +233,18 @@ describe.each(FOLDS.map((c) => [c.name, c] as const))('%s: the deletion of the o
     await expectRows(h, [], [h.winner, ...h.lost])
   })
 
+  it.each([[['tablet']], [['tablet', 'phone']]] as ('phone' | 'tablet')[][][])('a person on the tablet deletes the winner during the Replace, and only that deletion is sent (waiting on %s): neither comes back', async (waiting) => {
+    const h = await folded(c, { waiting })
+    await claim(h)
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    await h.tablet.remove(c.winner[0], String(c.winner[1].id))
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(h.ck.rowNames(h.zone)).not.toContain(h.winner)
+    expect(await pendingDeletions(h.tablet)).toEqual([...h.lost].sort())
+    await upload(h)
+    await expectRows(h, [], [h.winner, ...h.lost])
+  })
+
   it('the iPad had found the two on one key as well before its Replace: the winner stays', async () => {
     const h = await folded(c, { ipadFolds: true })
     await claim(h)
@@ -256,6 +268,20 @@ describe('a person twice on one event', () => {
     await claim(h)
     await upload(h)
     await expectRows(h, [], ['event_members:A', 'event_members:a', 'event_members:b'])
+  })
+})
+
+describe('a person on an event twice, and a person deletes the event', () => {
+  it('here and elsewhere: a Replace that has it brings back the row that lost, since the winner went with the event', async () => {
+    const h = await folded(FOLDS[2])
+    await h.tablet.remove('events', 'P')
+    await failedPush(h, h.tablet)
+    await h.phone.remove('events', 'P')
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await h.tablet.sync()
+    await claim(h)
+    await upload(h)
+    await expectRows(h, ['event_members:b', 'events:P'], ['event_members:a'])
   })
 })
 
@@ -399,6 +425,26 @@ describe('a pantry item whose amount another one took', () => {
     }
     await upload(h)
     await expectPantry(h, ['a Flour 3'])
+  })
+})
+
+describe('a dinner CloudKit refused from a Replace', () => {
+  it('a person on the iPad moves an event to it, and one elsewhere deletes that event before the move is sent: it stays deleted', async () => {
+    const h = await threeDevices([dinner('M'), event('E'), eventMember('x', 'E')])
+    await turnOffSync(h.ipad.db)
+    await h.phone.remove('meals', 'M')
+    expect((await h.phone.sync()).kind).toBe('ok')
+    refuse(h, 'meals:M')
+    await claim(h)
+    await upload(h)
+    await h.ipad.update('events', 'E', { meal_id: 'M' })
+    expect((await h.ipad.sync()).kind).toBe('ok')
+    for (let i = 0; i < 2; i++) expect((await h.phone.sync()).kind).toBe('ok')
+    await h.phone.remove('events', 'E')
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect((await h.ipad.sync()).kind).toBe('ok')
+    appUpdate(h)
+    await expectRows(h, ['meals:M'], ['events:E', 'event_members:x'])
   })
 })
 
@@ -576,6 +622,7 @@ describe.each(FAMILIES.map((f) => [f.name, f] as const))('%s: CloudKit refuses t
     await failedPush(h, h.tablet)
     await refused(h)
     for (const n of h.all) expect(await has(h.ipad, n), n).toBe(true)
+    expect(JSON.parse((await h.ipad.kv(KV_KEYS.syncReplaceLeft)) ?? '[]')).toEqual([...h.all].sort())
     // Nothing is sent again and again meanwhile.
     const from = h.ck.calls.length
     for (let i = 0; i < 3; i++) for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.sync()).kind).toBe('ok')
@@ -767,6 +814,26 @@ describe.each(FAMILIES.map((f) => [f.name, f] as const))('%s: a person deletes i
     expect((await h.ipad.sync()).kind).toBe('ok')
     appUpdate(h)
     await expectRows(h, all)
+  })
+
+  it('CloudKit refuses nothing, and a person deletes the last child before the first pull of the iPad: it stays deleted', async () => {
+    const h = await threeDevices([f.parent, ...f.children])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    let done = false
+    h.ck.onBefore(async (call) => {
+      if (done || call.method !== 'modifyAtomic' || !(call.names ?? []).includes(nameOf(f.parent))) return
+      done = true
+      await deleteParent(h)
+    })
+    await upload(h)
+    h.ck.onBefore(null)
+    expect(done).toBe(true)
+    for (let i = 0; i < 2; i++) expect((await h.phone.sync()).kind).toBe('ok')
+    expect(await has(h.phone, lastName)).toBe(true)
+    await h.phone.remove(last[0], String(last[1].id))
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await expectRows(h, all.slice(0, -1), [lastName])
   })
 
   it('deleted between two runs of the Replace: the same', async () => {
