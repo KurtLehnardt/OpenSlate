@@ -544,6 +544,30 @@ describe.each(BOTH.map((b) => [b.name, b] as const))('deleted on the phone and o
   })
 })
 
+// Seed 700268 of the fuzz: the person deleted the series, and the phone only its second occurrence. The first is noted,
+// since it may have gone with the second as far as the log tells, and waits; the series' own deletion does not.
+describe('a series deleted on the tablet, of which the phone deleted one occurrence', () => {
+  const rows = [series, occurrence('O1', '2026-12-09'), occurrence('O2', '2026-12-16'), eventMember('x1', 'O1'), eventMember('x2', 'O2')]
+  const names = rows.map(nameOf)
+
+  it.each([['events:O1'], ['events:O2']])("%s is the phone's: a Replace that saves the series again after the tablet's deletion of it brings the occurrences back too", async (one) => {
+    const h = await deletedOnBoth({ rows, deletes: [series] }, [[one]])
+    await h.claim()
+    // The Replace saves the rows after the tablet has sent the series' deletion.
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(h.ck.rowNames(h.zone)).not.toContain('events:S')
+    await h.upload()
+    await expectRows(h, names)
+  })
+
+  it('no Replace: all of it stays deleted', async () => {
+    const h = await deletedOnBoth({ rows, deletes: [series] }, [['events:O2']])
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    await syncUntilQuiet([h.phone, h.tablet])
+    for (const n of names) expect(h.ck.rowNames(h.zone)).not.toContain(n)
+  })
+})
+
 describe('a person removes someone from one chore, then deletes another that the phone deleted too', () => {
   const two: Pick<Both, 'rows' | 'deletes'> = {
     rows: [chore('Q'), chore('P'), ['task_members', { id: 'm-old', task_id: 'Q', member_id: 'm2' }], ['task_members', { id: 'x', task_id: 'P', member_id: 'm2' }]],

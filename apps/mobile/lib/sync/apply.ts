@@ -834,35 +834,44 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const cascades = async (table: string) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE').map((fk) => fk.table)
     const log = await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])
     for (let i = log.length - 1; i >= 0; i--) {
-      const run = recordName(log[i].table_name, log[i].row_id)
-      if (log[i].op !== 'D' || !superseded.has(run)) continue
+      if (log[i].op !== 'D') continue
       // Back through the run of deletions this one ends. A row can have followed only from one deleted after it, of a
-      // table it references. A run noted before (another parent's deletion came in an earlier pull) becomes part of this one.
-      const deleted = [run]
-      const tables = new Set([log[i].table_name])
+      // table it references: those before a parent whose deletion was received are noted. They may as well have
+      // followed from a parent after it, whose own deletion is still to go, so the run has all their possible parents.
+      let run: string | null = null
+      const deleted: string[] = []
+      const tables = new Set<string>()
+      /** The tables of the received parent and of what was deleted before it. */
+      const fromReceived = new Set<string>()
       const referenced = new Set<string>()
-      const names = new Set(followed.runs[run] ?? [])
-      let j = i - 1
+      const names = new Set<string>()
+      let j = i
       for (; j >= 0; j--) {
         const e = log[j]
         if (e.op === 'D') {
           const name = recordName(e.table_name, e.row_id)
-          const from = (await cascades(e.table_name)).filter((table) => tables.has(table))
+          const parents = await cascades(e.table_name)
           const was = followed.rows[name]
-          if (from.length > 0 && was !== '') {
-            for (const table of from) referenced.add(table)
-            if (was !== undefined && was !== run) for (const n of followed.runs[was] ?? []) names.add(n)
+          if (run !== null && was !== '' && parents.some((table) => fromReceived.has(table))) {
+            for (const table of parents) referenced.add(table)
+            // Noted before (another parent's deletion came in an earlier pull): that run becomes part of this one.
+            if (was !== undefined) for (const n of followed.runs[was] ?? []) names.add(n)
             followed.rows[name] = run
           }
+          if (run === null && superseded.has(name)) run = name
           deleted.push(name)
           tables.add(e.table_name)
+          if (run !== null) fromReceived.add(e.table_name)
           continue
         }
         // The same delete also logs an edit of each row whose reference it cleared (a chore's completions).
         if (e.op !== 'U' || !(await foreignKeys(e.table_name)).some((fk) => tables.has(fk.table) && fk.on_delete.toUpperCase() === 'SET NULL')) break
       }
-      for (const n of deleted) if (referenced.has(parseRecordName(n)!.table)) names.add(n)
-      followed.runs[run] = [...names]
+      if (run !== null) {
+        for (const n of followed.runs[run] ?? []) names.add(n)
+        for (const n of deleted) if (referenced.has(parseRecordName(n)!.table)) names.add(n)
+        followed.runs[run] = [...names]
+      }
       // The whole run is done: no parent within it is walked from again.
       i = j + 1
     }
