@@ -241,6 +241,24 @@ describe.each(FOLDS.map((c) => [c.name, c] as const))('%s: the deletion of the o
   })
 })
 
+describe('a person twice on one event', () => {
+  const member = FOLDS[2]
+
+  it('the winner loses to a third row, which a person deletes, and a Replace has the first: none comes back', async () => {
+    const h = await folded(member)
+    const third = { ...member.winner[1], id: 'A' }
+    await h.phone.db.run(`DELETE FROM event_members WHERE id = 'a'`)
+    putRow(h.ck, h.zone, 'event_members', await h.phone.fullRow('event_members', third), '2026-12-01T13:00:00.000Z|elsewhere')
+    await failedPush(h, h.tablet)
+    expect(await pendingDeletions(h.tablet)).toEqual(['event_members:a', 'event_members:b'])
+    await h.tablet.remove('event_members', 'A')
+    await failedPush(h, h.tablet)
+    await claim(h)
+    await upload(h)
+    await expectRows(h, [], ['event_members:A', 'event_members:a', 'event_members:b'])
+  })
+})
+
 describe('a dinner that lost its day', () => {
   const c = FOLDS[0]
 
@@ -322,6 +340,27 @@ describe('a dinner that lost its day', () => {
     expect(h.ck.rowNames(h.zone).filter((n) => n.startsWith('meals:')).sort()).toEqual(['meals:pizza', 'meals:soup'])
     appUpdate(h)
     await expectRows(h, ['meals:pizza', 'meals:soup'], ['meals:tacos'])
+  })
+
+  it('the same, and the Replace has the winner too: each stays on its day', async () => {
+    const h = await threeDevices([dinner('tacos', { date: '2026-12-05' })])
+    await h.phone.insert(...dinner('pizza', { created_at: LATER }))
+    for (const d of [h.phone, h.ipad]) expect((await d.sync()).kind).toBe('ok')
+    await h.tablet.update('meals', 'tacos', { date: '2026-12-02' })
+    await failedPush(h, h.tablet)
+    expect(await pendingDeletions(h.tablet)).toEqual(['meals:tacos'])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await upload(h)
+    await expectRows(h, ['meals:pizza', 'meals:tacos'])
+  })
+
+  it('a person moves the winner to another day, and the device reads the whole zone before its deletion goes: the day has its dinner again', async () => {
+    const h = await folded(FOLDS[0])
+    await h.phone.update('meals', 'pizza', { date: '2026-12-06' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    h.ck.expireTokens(h.zone)
+    await expectRows(h, [h.winner, ...h.lost], [], [h.phone, h.tablet])
   })
 
   it('the winner itself then loses the day to a third dinner, which a person deletes: none comes back', async () => {
@@ -485,6 +524,33 @@ describe.each(FAMILIES.map((f) => [f.name, f] as const))('%s: CloudKit refuses t
     await expectRows(h, h.all)
   })
 
+  it('no other device syncs before the app update: the iPad does not go on ignoring deletions of them', async () => {
+    const h = await orphaned(f)
+    refuse(h, h.parent)
+    await claim(h)
+    await upload(h)
+    expect(await h.ipad.kv(KV_KEYS.syncReplaceLeft)).not.toBeNull()
+    appUpdate(h)
+    for (let i = 0; i < 2; i++) expect((await h.ipad.sync()).kind).toBe('ok')
+    expect(await h.ipad.kv(KV_KEYS.syncReplaceLeft)).toBeNull()
+    await expectRows(h, h.all)
+  })
+
+  it('a person on the iPad adds a row beside the last child meanwhile: it stays too', async () => {
+    const h = await orphaned(f)
+    refuse(h, h.parent)
+    await claim(h)
+    await upload(h)
+    const [table, row] = f.children[f.children.length - 1]
+    const added = { ...row, id: 'y', ...('member_id' in row ? { member_id: 'm1' } : {}) }
+    await h.ipad.insert(table, added)
+    expect((await h.ipad.sync()).kind).toBe('ok')
+    await syncUntilQuiet([h.tablet, h.phone])
+    for (let i = 0; i < 2; i++) expect((await h.ipad.sync()).kind).toBe('ok')
+    appUpdate(h)
+    await expectRows(h, [...h.all, `${table}:y`])
+  })
+
   it('a person on the iPad removes the last child meanwhile: it stays removed, and the rest comes', async () => {
     const h = await orphaned(f)
     await refused(h)
@@ -589,6 +655,20 @@ describe.each(FAMILIES.map((f) => [f.name, f] as const))('%s: a person deletes i
     for (const d of [h.ipad, h.tablet]) expect((await d.sync()).kind).toBe('ok')
     await h.tablet.remove(f.parent[0], 'P')
     expect((await h.tablet.sync()).kind).toBe('ok')
+    appUpdate(h)
+    await expectRows(h, [], all)
+  })
+
+  it('deleted again before the iPad hears of the first time: all of it goes, and the iPad sends no deletion of its own', async () => {
+    const h = await during(nameOf(f.parent), deleteParent)
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    await h.tablet.remove(f.parent[0], 'P')
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    const from = h.ck.calls.length
+    expect((await h.ipad.sync()).kind).toBe('ok')
+    for (const n of all) expect(await has(h.ipad, n), n).toBe(false)
+    expect(await h.ipad.changeLog()).toEqual([])
+    expect(sentNames(h.ck, 'owner', from).flat()).toEqual([])
     appUpdate(h)
     await expectRows(h, [], all)
   })

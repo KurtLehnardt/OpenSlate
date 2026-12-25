@@ -39,7 +39,6 @@ import {
   decidedByPerson,
   deleteLogEntries,
   kvDelete,
-  kvRead,
   kvReadJson,
   kvWriteJson,
   readFollowedDeletions,
@@ -101,9 +100,9 @@ export interface ApplyResult {
   /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
   masterChoices: MasterChoice[]
   /**
-   * A Replace is done, or a row that was not here arrived, and derived deletions that it may have taken the reason
-   * from still wait here (8.4, #407, #411): the next pull reads the whole zone, which has the rows the Replace left
-   * as they were (held back) and may keep.
+   * A Replace is done, and derived deletions that it may have taken the reason from still wait here (8.4, #407,
+   * #411): the next pull reads the whole zone, which has the rows the Replace left as they were (held back) and may
+   * keep.
    */
   refetch?: boolean
 }
@@ -440,23 +439,27 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // --- candidates: the batch's records, then quarantine entries due a recheck --
   const recordNames = new Set(input.records.map((r) => r.name))
   const deletionNames = new Set(input.deletions)
-  // Rows this device's Replace could not put in iCloud beside their parent (8.4, #411). Another device deleted such a
-  // row there because it had no parent, or with a parent the Replace has brought back: it stays here, as a row to be
-  // sent that iCloud does not have, and goes with that parent. Not when its parent goes now: then all of it goes.
+  // Rows this device's Replace could not put in iCloud (8.4, #411). Another device deleted what is under such a row
+  // there because it had no parent, or the row itself with a parent the Replace has brought back: those rows stay
+  // here, as rows to be sent that iCloud does not have. Not when their parent goes now: then all of it goes.
   const left = await readReplaceLeft(t)
+  const leftAtStart = JSON.stringify([...left].sort())
   if (left.size > 0) {
     const rows: { name: string; table: string; row: BackupRow }[] = []
     for (const name of input.deletions) {
-      if (!left.has(name)) continue
-      const p = parseRecordName(name)!
-      const row = await localRow(p.table, p.rowId)
-      if (row) rows.push({ name, table: p.table, row })
+      const p = parseRecordName(name)
+      const row = p && isSyncTable(p.table) ? await localRow(p.table, p.rowId) : null
+      if (p && row) rows.push({ name, table: p.table, row })
     }
     // Parents first: a row stays only with the row it goes with.
     rows.sort((a, b) => tableOrder(a.table) - tableOrder(b.table) || Number(!!a.row.recurrence_parent_id) - Number(!!b.row.recurrence_parent_id))
     for (const { name, table, row } of rows) {
-      const parents = (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && !!row[fk.from])
-      if (parents.some((fk) => deletionNames.has(recordName(fk.table, String(row[fk.from]))))) continue
+      const parents = (await foreignKeys(table))
+        .filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && !!row[fk.from])
+        .map((fk) => recordName(fk.table, String(row[fk.from])))
+      if (parents.some((n) => deletionNames.has(n)) || ![name, ...parents].some((n) => left.has(n))) continue
+      // A row added here since, under one of them, is covered too.
+      left.add(name)
       deletionNames.delete(name)
       await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [table, row.id as SqlValue])
       known.set(name, null)
@@ -1520,14 +1523,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // A row that lost to one that now loses itself has lost to the new winner.
   for (const [name, winner] of Object.entries(followed.folds)) followed.folds[name] = lostTo.get(winner) ?? winner
   const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
-  // Without a Replace in progress, a parent that comes to this device after its children's deletions were noted may be
-  // one a Replace could not send at first (#411): the children may be in iCloud, unchanged since, so not in the feed.
-  const arrived = new Set<string>()
-  if (input.mode === 'pull' && Object.keys(followed.rows).length > 0 && input.meta?.ready !== 0 && (await kvRead(t, KV_KEYS.syncReplacing)) === null) {
-    for (const w of written) if (!w.before) arrived.add(w.table)
-  }
-  const mayHaveParentBack = async (table: string) =>
-    arrived.size > 0 && (await foreignKeys(table)).some((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && arrived.has(fk.table))
   let refetch = false
   const stillDeleting = new Set<string>()
   if (touched.length > 0 || Object.keys(followed.rows).length > 0) {
@@ -1543,7 +1538,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         const winner = lostTo.get(name)
         if (winner === undefined) delete followed.folds[name]
         else followed.folds[name] = winner
-      } else if (name in followed.rows && (replaceDone || (await mayHaveParentBack(r.table_name)))) refetch = true
+      } else if (replaceDone && name in followed.rows) refetch = true
     }
   }
   for (const name of Object.keys(followed.rows)) {
@@ -1552,7 +1547,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     delete followed.folds[name]
   }
   if (JSON.stringify(followed) !== followedAtStart) await writeFollowedDeletions(t, followed)
-  // A row a Replace left out is one until it is in iCloud with its parent (the push sees to that too), or gone here.
+  // Such a row is one until it is in iCloud with its parent (the push sees to that too), or gone here.
   if (left.size > 0) {
     const live = async (name: string) => (await knownOf(name))?.deleted === false
     const stay = new Set<string>()
@@ -1568,7 +1563,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       }
       if (apart) stay.add(name)
     }
-    if (stay.size !== left.size) await writeReplaceLeft(t, stay)
+    if (JSON.stringify([...stay].sort()) !== leftAtStart) await writeReplaceLeft(t, stay)
   }
   for (const e of quarantineOut.values()) {
     await t.run(

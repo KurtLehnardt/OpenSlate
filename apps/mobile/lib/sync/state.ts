@@ -304,9 +304,9 @@ export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): P
 }
 
 /**
- * The rows this device's Replace could not put in iCloud beside their parent (8.4, #411): CloudKit refused the
- * parent, or the row itself while the parent, deleted elsewhere meanwhile, came back. Other devices delete such a row
- * from iCloud, or have done so, because it had no parent there; that deletion does not remove it here.
+ * The rows this device's Replace could not put in iCloud (8.4, #411): CloudKit refused the row, or one it waits for,
+ * and iCloud has no version of it, or had one that was deleted elsewhere with a parent the Replace brought back. A
+ * deletion of such a row, or of one that goes with it, came from its missing parent, and does not remove it here.
  */
 export async function readReplaceLeft(d: Driver): Promise<Set<string>> {
   const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplaceLeft)

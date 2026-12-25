@@ -53,7 +53,6 @@ import {
   clearInflight,
   compactTombstones,
   currentEpoch,
-  decidedByPerson,
   deleteLogEntries,
   EpochChangedError,
   forgetSends,
@@ -255,7 +254,7 @@ interface UploadRun {
   keepTables: ReadonlySet<string>
   /** Replace: records this run found deleted since it fetched the zone; it saves them as new ones (#411). */
   broughtBack: Set<string>
-  /** Replace: the rows left out of iCloud apart from their parent, those of earlier runs included (sync.replaceLeft, #411). */
+  /** Replace: the rows iCloud lacks although this device has them, those of earlier runs included (sync.replaceLeft, #411). */
   left: Set<string>
 }
 
@@ -857,7 +856,6 @@ export class SyncEngine {
     )
     const heldBack = await readHeldBack(this.db)
     const detached = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncDetached)) ?? {}
-    const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // Deletions this device derived are not sent while a Replace, which may bring back the parent the row went with
     // (8.4, #407) or take away the row it lost its key to (8.5, #411), is not done or not wholly read here. The record
     // stays in the cloud meanwhile, as it was.
@@ -866,9 +864,7 @@ export class SyncEngine {
     const replacing = Object.keys(followed).length > 0 && (await kvRead(this.db, KV_KEYS.syncReplacing)) !== null
     const keepFollowed = replacing || (Object.keys(followed).length > 0 && (await readTokens(this.db)).zone === null)
     const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, notes.runs) : new Set<string>()
-    // Not that of a row whose winner a person deleted: it goes when the winner's own deletion goes.
-    const isDeleting = (n: string) => lastEntry.get(n)?.op === 'D'
-    for (const [name, winner] of Object.entries(notes.folds)) if (!followedWait.has(winner) && decidedByPerson(notes, name, isDeleting)) followedWait.delete(name)
+    const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
     const stale = new Set(
       Object.keys(heldBack).filter((name) => {
@@ -1264,18 +1260,9 @@ export class SyncEngine {
       }
       if (hbChanged) await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
       await clearInflight(t, saved.map((x) => x.name))
-      // In iCloud now: from here on a deletion of it that arrives is one of the row as others have it (8.4, #411).
+      // In iCloud now: a deletion of it that arrives from here on means what it says (8.4, #411).
       const left = await readReplaceLeft(t)
-      const sent = saved.filter((x) => left.delete(x.name))
-      if (sent.length > 0) {
-        // Parents first. One whose parent is still left out has reached iCloud without it.
-        for (const { name } of sent) {
-          const { table, id } = byName.get(name)!
-          const row = await t.get<BackupRow>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
-          if (row && (await this.cascadeParents(table, row)).some((p) => left.has(p))) left.add(name)
-        }
-        await writeReplaceLeft(t, left)
-      }
+      if (saved.filter((x) => left.delete(x.name)).length > 0) await writeReplaceLeft(t, left)
       const refused = await kvReadJson<RefusedDeletion>(t, KV_KEYS.syncRefusedDeletion)
       if (refused && deleted.includes(refused.name)) await kvDelete(t, KV_KEYS.syncRefusedDeletion)
     })
@@ -2167,19 +2154,14 @@ export class SyncEngine {
     const nextMarker: UploadMarker = advance ? { ...marker, table: last.table, afterId: last.key, ...waitTables } : { ...marker, ...waitTables }
     if (zoneRecords) {
       const notSaved = new Map([...held, ...waiting].map((n) => [n.name, n]))
-      const saved = new Set(done.map((d) => d.up.name))
-      // In the zone when this run fetched it, or saved by this Replace.
-      const inCloud = async (p: string) => zoneRecords.has(p) || (run.live.get(p) ?? (await this.isLive(p)))
+      const saved = new Set(done.map((x) => x.up.name))
       // In the batch's order, parents first.
       for (const { table, row } of rows) {
         const name = recordName(table, String(row.id))
         const n = notSaved.get(name)
         // Decided with its table's movers, in a batch before.
         if (!n && !saved.has(name)) continue
-        // One that is saved while the row it goes with is left out (that one's old version is in the zone) is an orphan
-        // for the other devices as well.
-        const apart = n ? await this.leftApart(n, row, run, inCloud) : (await this.cascadeParents(table, row)).some((p) => run.left.has(p))
-        if (apart) run.left.add(name)
+        if (await this.leftApart(table, row, n, run)) run.left.add(name)
         else run.left.delete(name)
       }
     }
@@ -2304,17 +2286,17 @@ export class SyncEngine {
   }
 
   /**
-   * Replace: whether a row that is not saved stays out of iCloud apart from the row it goes with (8.4, #411), so that a
-   * deletion of it that other devices send, or sent since the zone was fetched, was not about the row as it is here:
-   *  - it is not in the zone, so any such deletion came before;
-   *  - it is there, but the row its version there goes with is not (CloudKit refused that one, or it is left out
-   *    itself), so every other device deletes it as an orphan;
-   *  - the row it goes with was deleted since the fetch, and this run brought that one back.
+   * Replace: whether iCloud lacks a row this device has, or has it as an orphan, which others delete (8.4, #411).
+   * `n` when the row was not saved:
+   *  - it is not in the zone;
+   *  - or the row it goes with was deleted since the zone was fetched, most likely with this one, and this run brought
+   *    only that one back.
+   * Saved or not: the row it goes with is such a row itself.
    */
-  private async leftApart(n: NotUploaded, row: BackupRow, run: UploadRun, inCloud: (name: string) => Promise<boolean>): Promise<boolean> {
-    if (!n.zone) return (await this.cascadeParents(n.table, row)).length > 0
-    for (const p of await this.cascadeParents(n.table, this.zoneRow(n.zone) ?? row)) if (run.left.has(p) || run.broughtBack.has(p) || !(await inCloud(p))) return true
-    return false
+  private async leftApart(table: string, row: BackupRow, n: NotUploaded | undefined, run: UploadRun): Promise<boolean> {
+    if (n && !n.zone) return true
+    const inZone = n?.zone ? (this.zoneRow(n.zone) ?? row) : row
+    return (await this.cascadeParents(table, inZone)).some((p) => run.left.has(p) || (!!n && run.broughtBack.has(p)))
   }
 
   /** The Row records of the synced set in `zoneRecords` whose rows this device does not have, children first. */
