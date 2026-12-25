@@ -1315,7 +1315,26 @@ export class SyncEngine {
     let sentSincePull = false
     /** Pulls in a row made only because the last one was old. */
     let refreshed = 0
+    /** Deletions of rows that lost their place to a refused one, decided again in this push (#422). */
+    const decidedAgain = new Set<string>()
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
+      // A row that won a place here, and CloudKit then refused it (8.5, #422): the row that lost is still in iCloud. Its
+      // deletion does not go. The whole zone is read again instead, where that row takes the place. Once per row in a
+      // push: a row the zone no longer has cannot come back, and its deletion may go.
+      const lostToRefused = (await this.lostToRefused(items)).filter((n) => !decidedAgain.has(n))
+      if (lostToRefused.length > 0) {
+        for (const n of lostToRefused) decidedAgain.add(n)
+        await this.db.tx(async (t) => {
+          await assertEpoch(t, ctx.epoch)
+          await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
+        })
+        const pulled = await this.pull(ctx)
+        if (pulled.kind !== 'ok') return { pushed, hadConflicts, ended: pulled }
+        sentSincePull = false
+        high = await this.maxSeq()
+        items = await this.plan(ctx, high, ungrouped)
+        continue
+      }
       const batch = this.nextBatch(items)
       // A deletion this device derived from a deleted parent goes only after the zone is
       // fetched again, right before its batch, when a batch went since the last pull (8.4,
@@ -1545,6 +1564,19 @@ export class SyncEngine {
       return true
     }
     return false
+  }
+
+  /** The planned deletions of rows that lost their place to a row that is held back and not in iCloud (8.5, #422). */
+  private async lostToRefused(items: readonly PushItem[]): Promise<string[]> {
+    const { folds } = await readFollowedDeletions(this.db)
+    if (Object.keys(folds).length === 0) return []
+    const heldBack = await readHeldBack(this.db)
+    const out: string[] = []
+    for (const { name, op } of items) {
+      const winner = op.kind === 'delete' ? folds[name] : undefined
+      if (winner !== undefined && winner in heldBack && !(await this.isLive(winner))) out.push(name)
+    }
+    return out
   }
 
   /** Whether a server version of an override names another master than this device's row does (#288). */
