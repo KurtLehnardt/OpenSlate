@@ -550,6 +550,14 @@ async function exported(d: SimDevice) {
   return tables
 }
 
+/** The live rows of `d` with another version in quarantine whose stamp is not greater than theirs (#410). */
+async function heldBehind(d: SimDevice): Promise<number> {
+  return (await d.db.get<{ n: number }>(
+    `SELECT count(*) AS n FROM sync_quarantine q JOIN sync_records k ON k.table_name = q.table_name AND k.row_id = q.row_id
+      WHERE k.deleted = 0 AND k.change_tag IS NOT q.change_tag AND q.stamp <= k.stamp`
+  ))!.n
+}
+
 /** Every row of the synced tables on `d`, by record name, as stored. */
 async function syncedRows(d: SimDevice): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>()
@@ -1101,6 +1109,8 @@ interface SeedStats extends OpCounts {
   masterKept: number
   /** Edits of an override whose newer version, under another master, waits in quarantine on its device (#347). */
   waitingMoveEdits: number
+  /** Syncs of b after which it holds a version that is not older than its row, with a stamp that says it is (#410). */
+  heldBehind: number
   /** Single events records CloudKit refuses for good (#317). */
   refusedEvents: number
   /** Calls with a group larger than one request of the fake, which it refuses as one (#319: the group is dropped). */
@@ -1112,8 +1122,14 @@ interface SeedStats extends OpCounts {
   cloud: FakeCloudKit['stats']
 }
 
-async function runSeed(seed: number, ops: number): Promise<SeedStats> {
+/** Wrong clocks (#410): each device's is off by one of these, and b is often updated part way through the run. */
+const CLOCK_ERRORS = [0, -5 * 60_000, 5 * 60_000, -3 * 3_600_000, 3 * 3_600_000, -365 * 86_400_000, 365 * 86_400_000]
+
+async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<SeedStats> {
   const r = rng(seed)
+  // Drawn from a generator of its own, so that a seed without wrong clocks runs as it always did.
+  const clocks = rng(seed ^ 0x410)
+  const updateAt = wrongClocks && clocks.chance(0.5) ? clocks.int(ops) : -1
   const ck = new FakeCloudKit()
   ck.itemLimit = 7 // small enough that pushes get halved
   // Half the seeds send each half as a call of its own, so a later half can fail as a whole after an earlier one saved (R2-3).
@@ -1140,6 +1156,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 2, pageSize: 9, maxGroup: 16, onFold, onMasterChoice } })
   // Clocks that disagree: b is ten minutes behind.
   b.clock -= 10 * 60_000
+  if (wrongClocks) for (const d of [a, b, c]) d.clock += clocks.pick(CLOCK_ERRORS)
   await seedHousehold(a)
   await a.insert('events', { id: 'e1', household_id: 'h1', title: 'Soccer', start_time: '2026-12-01T17:00:00' })
   await a.insert('pantry_items', { id: 'p0', household_id: 'h1', name: 'Flour', name_key: 'flour' })
@@ -1227,6 +1244,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     memberRestores: 0,
     rewardOps: 0,
     waitingMoveEdits: 0,
+    heldBehind: 0,
     refusedEvents: 0,
     oversizedGroups: 0,
     mealsWithDishesOrMembers: 0,
@@ -1878,9 +1896,33 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     }
   })
 
+  /**
+   * b holds a new name of a list in quarantine; a device that has it turns sync off, another deletes the list, and the
+   * first replaces iCloud with its data before b syncs again (#410). Random operations hardly ever come to this order.
+   */
+  const replaceHeld = async (n: number) => {
+    const [x, y] = clocks.chance(0.5) ? [a, c] : [c, a]
+    if (off.size > 0 || ck.meta(zone)?.ready !== 1) return
+    const list = (await x.all('lists'))[0]?.id
+    if (typeof list !== 'string') return
+    await ledger.userOp(x, () => x.update('lists', list, { name: `X held ${n}` }))
+    for (const d of [x, y, b]) await d.sync()
+    if (!(await y.get('lists', list))) return
+    await turnOff(x)
+    await ledger.userOp(y, () => y.remove('lists', list))
+    await y.sync()
+    await replace(x)
+    if (!off.has(x)) await x.upload()
+    await settleReplaces()
+    await b.sync()
+    stats.heldBehind += await heldBehind(b)
+  }
+
   for (let n = 0; n < ops; n++) {
     const d = r.pick(devices)
     const roll = r.next()
+    if (wrongClocks && clocks.chance(0.02)) await replaceHeld(n)
+    if (n === updateAt) b.remake({ build: '1.5', extraValidate: undefined })
     if (roll < 0.62) await op(d, n)
     else if (off.has(d)) {
       const meta = ck.meta(zone)
@@ -1946,6 +1988,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       }
       await settleReplaces()
       if (await d.kv('sync.detached')) stats.detached++
+      if (d === b) stats.heldBehind += await heldBehind(b)
       // A person may edit a split's new or old series right after a sync that found the new master held back (#350).
       if (!off.has(d)) await moveKeptSplit(d)
       // Sync turned off while rows are held back: the join discards them and the rows waiting for them.
@@ -1992,6 +2035,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         await ledger.userOp(d, () => d.update(table, id, { [column]: `shortened ${id}` }))
       }
     }
+  }
+  // Often once more, so that the update decides what b shows.
+  if (wrongClocks && clocks.chance(0.7)) {
+    off.clear()
+    await replaceHeld(ops)
+    ck.clearInjections() // those of the Replace
   }
   // Every device is updated: b's stricter rule goes, held-back records are tried again (8.1 step 3).
   b.remake({ build: '2', extraValidate: undefined })
@@ -2461,5 +2510,23 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.mealsWithDishesOrMembers)).toBeGreaterThan(0)
     expect(total((s) => s.mealSeries)).toBeGreaterThan(0)
     expect(total((s) => s.lineageMembers)).toBeGreaterThan(0)
+  })
+})
+
+// Without the change tags of #410, seeds 25, 38, 43 and 56 end with b showing another name of a list.
+const CLOCK_SEEDS = parseSeeds(process.env.SYNC_FUZZ_CLOCK_SEEDS || '1-4,11,25,38,43,56')
+
+describe('the same with clocks that are wrong by minutes, hours or a year, and an update part way (#410)', () => {
+  const held: number[] = []
+  for (const seed of CLOCK_SEEDS) {
+    it(`seed ${seed}`, async () => {
+      held.push((await runSeed(seed, OPS, true)).heldBehind)
+    }, 120_000)
+  }
+
+  it('the seeds held a version whose stamp says it is older than the row here, though it is not', () => {
+    if (process.env.SYNC_FUZZ_CLOCK_SEEDS) console.log(`heldBehind ${JSON.stringify(held)}`)
+    expect(held.length).toBe(CLOCK_SEEDS.length)
+    expect(held.filter((n) => n > 0).length).toBeGreaterThan(0)
   })
 })

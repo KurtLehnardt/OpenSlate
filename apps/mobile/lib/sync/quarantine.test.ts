@@ -209,17 +209,15 @@ describe('the quarantine recheck', () => {
     for (const d of [ipad, phone]) expect((await d.get('lists', 'l1'))?.name).toBe('Phone')
   })
 
-  it('a stale entry (its stamp not newer than sync_records) is dropped by the recheck, not applied', async () => {
+  it('a stale entry (its change tag is the one in sync_records) is dropped by the recheck, not applied', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { extraValidate: refuses('Party') } } })
     await ipad.update('lists', 'l1', { name: 'Party' })
     await ipad.sync()
     await phone.sync()
-    const entry = (await phone.db.get<{ stamp: string }>(`SELECT stamp FROM sync_quarantine WHERE record_name = 'lists:l1'`))!
-    // This device has since applied a newer version (as if it arrived and the entry survived).
-    await phone.db.run(`UPDATE sync_records SET stamp = ? WHERE table_name = 'lists' AND row_id = 'l1'`, [
-      entry.stamp.replace(/^2026-12-01/, '2026-12-09'),
-    ])
+    const entry = (await phone.db.get<{ change_tag: string }>(`SELECT change_tag FROM sync_quarantine WHERE record_name = 'lists:l1'`))!
+    // This device has decided that version already (as after a local edit that won over it, 8.3).
+    await phone.db.run(`UPDATE sync_records SET change_tag = ? WHERE table_name = 'lists' AND row_id = 'l1'`, [entry.change_tag])
     phone.remake({ build: '2', extraValidate: undefined })
     await phone.sync()
     expect(await phone.quarantine()).toEqual([])
