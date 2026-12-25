@@ -310,8 +310,15 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const detached = (await kvReadJson<Record<string, string>>(t, KV_KEYS.syncDetached)) ?? {}
   const detachedAtStart = JSON.stringify(detached)
   // Overrides whose master was chosen between two that both held here (8.3, a move survives, #408).
-  const otherMasters = (await kvReadJson<Record<string, OtherMaster>>(t, KV_KEYS.syncOtherMasters)) ?? {}
-  const otherMastersAtStart = JSON.stringify(otherMasters)
+  const storedMasters = await kvReadJson<unknown>(t, KV_KEYS.syncOtherMasters)
+  const otherMastersAtStart = JSON.stringify(storedMasters ?? {})
+  // An entry that is not of its shape is dropped, so a damaged value cannot stop a pull.
+  const otherMasters: Record<string, OtherMaster> = Object.fromEntries(
+    Object.entries(isPlainObject(storedMasters) ? storedMasters : {}).filter(
+      (e): e is [string, OtherMaster] =>
+        parseRecordName(e[0])?.table === 'events' && isPlainObject(e[1]) && [e[1].master, e[1].other, e[1].start].every((x) => typeof x === 'string')
+    )
+  )
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
   // subquery: change_log has no (table_name, row_id) index.
   const pending = new Map<string, 'I' | 'U' | 'D'>()

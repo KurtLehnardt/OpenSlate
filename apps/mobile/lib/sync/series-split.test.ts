@@ -1913,6 +1913,20 @@ describe('a merge that put an override back under the old series, whose deletion
     expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual([])
   })
 
+  it('a stored sync.otherMasters that is not of its shape is dropped, and the pull goes on', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await seriesPair(ck)
+    for (const raw of ['[1]', '5', '"x"', '{"events:O":null}', '{"events:O":{"master":"S"}}', '{"nonsense":{"master":"S","other":"N","start":"x"}}']) {
+      await ipad.db.run(`INSERT OR REPLACE INTO kv (key, value) VALUES ('sync.otherMasters', ?)`, [raw])
+      phone.tick(60_000)
+      await phone.update('events', 'O', { title: `Soccer ${raw.length}` })
+      expect((await phone.sync()).kind).toBe('ok')
+      expect((await ipad.sync()).kind, raw).toBe('ok')
+      expect((await ipad.get('events', 'O'))?.title, raw).toBe(`Soccer ${raw.length}`)
+      expect(await ipad.kv('sync.otherMasters'), raw).toBeNull()
+    }
+  })
+
   it('the person deletes S on the iPad, which shows O under it: O goes with it, as they see it, and N stays', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await moveWithoutDeletion(ck)
