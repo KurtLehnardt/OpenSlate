@@ -331,6 +331,30 @@ export async function writeReplaceLeft(d: Driver, names: ReadonlySet<string>): P
   else await kvWriteJson(d, KV_KEYS.syncReplaceLeft, [...names].sort())
 }
 
+/** Per override, the master its version in iCloud names (sync.overrideMasters, 8.1 step 3, #405); null when not known. */
+export async function readOverrideMasters(d: Driver): Promise<Record<string, string> | null> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.syncOverrideMasters)
+  return isPlain(v) && Object.values(v).every((m) => typeof m === 'string') ? (v as Record<string, string>) : null
+}
+
+/** What iCloud has of some events records now: the master each names, or null (none, or the record is gone). */
+export type OverrideVersions = ReadonlyMap<string, string | null>
+
+/**
+ * Keep sync.overrideMasters in step with the versions this device just saw or saved. `whole`: they are the whole zone.
+ * Without it, a device that does not have the key keeps doing without it until it reads the whole zone.
+ */
+export async function noteOverrideMasters(d: Driver, versions: OverrideVersions, whole = false): Promise<void> {
+  if (versions.size === 0 && !whole) return
+  const masters = whole ? {} : await readOverrideMasters(d)
+  if (!masters) return
+  for (const [name, master] of versions) {
+    if (master === null) delete masters[name]
+    else masters[name] = master
+  }
+  await kvWriteJson(d, KV_KEYS.syncOverrideMasters, masters)
+}
+
 export async function isSyncEnabled(d: Driver): Promise<boolean> {
   return (await kvRead(d, KV_KEYS.syncEnabled)) === '1'
 }

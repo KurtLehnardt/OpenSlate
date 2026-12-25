@@ -1,0 +1,431 @@
+/**
+ * What an edited occurrence that cannot go keeps back (docs/specs/household-sync.md 8.1 step 3, #405). Its version in
+ * iCloud may still name the old series that a split deleted here, and the deletion of that series would take the
+ * occurrence off every other device. So that deletion waits. Every other deletion of an event goes, and every dinner.
+ */
+import { describe, expect, it } from 'vitest'
+import { FakeCloudKit } from './testing/fake-cloudkit'
+import { makeDevice, makePair, ownerZone, sentNames, syncUntilQuiet, type DeviceOptions, type SimDevice } from './testing/device'
+import { readOverrideMasters, readStatus, turnOffSync } from './state'
+
+const zone = ownerZone('owner')
+const WEEKLY = 'RRULE:FREQ=WEEKLY'
+const ENDED = 'RRULE:FREQ=WEEKLY;UNTIL=20261215T235959Z'
+const HUGE = 'x'.repeat(1_050_000)
+
+type Row = Record<string, unknown>
+const cloudRows = (ck: FakeCloudKit) => ck.rows(zone) as Record<string, Row>
+const events = async (d: SimDevice) => (await d.all('events')).map((e) => `${String(e.id)}<${String(e.recurrence_parent_id ?? '-')}`)
+const waiting = async (d: SimDevice) => {
+  const s = await readStatus(d.db)
+  return { heldBack: s.heldBack, saves: s.savesWaiting ?? 0, deletions: s.deletionsWaiting ?? 0 }
+}
+
+/** A weekly series S on Wednesdays from 2 December with an edited occurrence O (member m2 on it), a dentist, and a dinner with its event. */
+async function seed(d: SimDevice) {
+  await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', end_time: '2026-12-02T18:00:00', recurrence_rule: WEEKLY })
+  await d.insert('events', { id: 'O', household_id: 'h1', title: 'Finals', start_time: '2026-12-23T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-23T17:00:00' })
+  await d.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+  await d.insert('events', { id: 'dentist', household_id: 'h1', title: 'Dentist', start_time: '2026-12-04T10:00:00' })
+  await dinner(d, 7, 'Tacos')
+}
+
+/** A dinner on that day of December, with its event. */
+async function dinner(d: SimDevice, day: number, title: string, id = `ml${day}`) {
+  const date = `2026-12-${String(day).padStart(2, '0')}`
+  await d.insert('meals', { id, household_id: 'h1', date, meal_type: 'dinner', title })
+  await d.insert('events', { id: `ev-${id}`, household_id: 'h1', title, start_time: `${date}T18:00:00`, meal_id: id })
+}
+
+type Kind = 'ends' | 'deletes'
+
+/** S split for good at 16 December (S ends) or from its first day on (S is deleted), as lib/event-series.ts does; O moves to N. */
+async function split(d: SimDevice, kind: Kind, n = 'N', fields: Row = { description: HUGE }) {
+  const start = kind === 'ends' ? '2026-12-16' : '2026-12-01'
+  await d.insert('events', { id: n, household_id: 'h1', title: 'Soccer (new coach)', start_time: `${start}T17:00:00`, end_time: `${start}T18:00:00`, recurrence_rule: WEEKLY, ...fields })
+  await d.update('events', 'O', { recurrence_parent_id: n, original_start: kind === 'ends' ? '2026-12-23T17:00:00' : '2026-12-22T17:00:00' })
+  if (kind === 'ends') await d.update('events', 'S', { recurrence_rule: ENDED })
+  else await d.remove('events', 'S')
+}
+
+/** The iPad, the phone and a tablet on the owner's Apple ID, all with the seed. */
+async function trio(ck: FakeCloudKit, engine: DeviceOptions['engine'] = {}, more: (d: SimDevice) => Promise<void> = async () => undefined) {
+  const { ipad, phone } = await makePair(ck, {
+    ipad: { engine },
+    seed: async (d) => {
+      await seed(d)
+      await more(d)
+    },
+  })
+  const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+  expect((await tablet.engine.join(zone)).kind).toBe('joined')
+  ipad.tick(60_000)
+  return { ipad, phone, tablet }
+}
+
+const syncOk = async (...devices: SimDevice[]) => {
+  for (const d of devices) {
+    d.tick(60_000)
+    expect((await d.sync()).kind, d.name).toBe('ok')
+  }
+}
+
+/** After every request: an override in iCloud has its master there, so no device loses it to a cascade. */
+function watch(ck: FakeCloudKit): string[] {
+  const bad: string[] = []
+  ck.onAfter((c) => {
+    const rows = cloudRows(ck)
+    for (const [name, row] of Object.entries(rows)) {
+      if (name.startsWith('events:') && row.recurrence_parent_id && !(`events:${String(row.recurrence_parent_id)}` in rows)) bad.push(`${c.method}: ${name} without ${String(row.recurrence_parent_id)}`)
+    }
+  })
+  return bad
+}
+
+/** Every device has the same events, dinners and people on events as the iPad, and nothing is pending. */
+async function expectSame(devices: SimDevice[]) {
+  for (const d of devices) {
+    for (const table of ['events', 'event_members', 'meals']) expect(await d.all(table), `${d.name} ${table}`).toEqual(await devices[0].all(table))
+    expect(await d.changeLog(), d.name).toEqual([])
+    expect(await d.quarantine(), d.name).toEqual([])
+    expect(await waiting(d), d.name).toEqual({ heldBack: 0, saves: 0, deletions: 0 })
+  }
+}
+
+describe('an unrelated deletion and dinners while a split series is stuck (#405)', () => {
+  for (const path of ['push', 'Replace', 'Replace, all of it done while sync was off'] as const) {
+    for (const kind of ['ends', 'deletes'] as const) {
+      for (const how of ['too large', 'refused when sent'] as const) {
+        for (const batchSize of [200, 1]) {
+          for (const later of ['shortened', 'deleted'] as const) {
+            it(`${path}, the split ${kind} the old series, the new one ${how}, ${batchSize} per batch, then ${later}: the deletion and the dinners arrive, and the rest once, later`, async () => {
+              const ck = new FakeCloudKit()
+              const { ipad, phone, tablet } = await trio(ck, { batchSize })
+              const bad = watch(ck)
+              const refused = how === 'refused when sent'
+              if (refused) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:N', op: 'save', user: 'owner', times: 1_000_000 })
+              const plan = async () => {
+                await ipad.remove('events', 'dentist')
+                for (let day = 8; day <= 13; day++) await dinner(ipad, day, 'Pizza')
+                // Another dinner on a day whose dinner is deleted: that deletion has to go first.
+                await ipad.remove('meals', 'ml7')
+                await dinner(ipad, 7, 'Soup', 'new7')
+              }
+              if (path !== 'push') await turnOffSync(ipad.db)
+              await split(ipad, kind, 'N', refused ? {} : { description: HUGE })
+              if (path !== 'push') {
+                if (path !== 'Replace') await plan()
+                expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+                expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+              }
+              if (path === 'push' || path === 'Replace') await plan()
+              await syncOk(ipad, phone, tablet)
+              for (const d of [phone, tablet]) {
+                expect(await events(d), d.name).toEqual(['O<S', 'S<-', ...[10, 11, 12, 13].map((n) => `ev-ml${n}<-`), 'ev-ml8<-', 'ev-ml9<-', 'ev-new7<-'])
+                expect((await d.all('meals')).map((m) => m.id), d.name).toEqual(['ml10', 'ml11', 'ml12', 'ml13', 'ml8', 'ml9', 'new7'])
+                expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe(WEEKLY)
+                expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['emO'])
+              }
+              // What waits: O, and the old series' end or its deletion.
+              expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: kind === 'ends' ? 2 : 1, deletions: kind === 'ends' ? 0 : 1 })
+              // Nothing is sent again while it waits.
+              let from = ck.calls.length
+              await syncOk(ipad, phone, tablet, ipad)
+              expect(sentNames(ck, 'owner', from)).toEqual([])
+              ck.clearInjections()
+              from = ck.calls.length
+              if (later === 'shortened') await ipad.update('events', 'N', { description: 'Bring water' })
+              else await ipad.remove('events', 'N')
+              await syncUntilQuiet([ipad, phone, tablet])
+              const sent = sentNames(ck, 'owner', from).flat()
+              expect([...sent].sort()).toEqual([...(later === 'deleted' ? ['event_members:emO'] : []), 'events:N', 'events:O', 'events:S'])
+              // The move goes ahead of the old series' deletion. When the person deleted O too, their order does not matter.
+              if (kind === 'deletes' && later === 'shortened') expect(sent.indexOf('events:O')).toBeLessThan(sent.indexOf('events:S'))
+              if (kind === 'ends' || later === 'shortened') expect(bad).toEqual([])
+              await expectSame([ipad, phone, tablet])
+              expect((await events(phone)).filter((e) => !e.startsWith('ev-'))).toEqual([...(later === 'shortened' ? ['N<-', 'O<N'] : []), ...(kind === 'ends' ? ['S<-'] : [])])
+            })
+          }
+        }
+      }
+    }
+  }
+})
+
+describe('which deletions wait for an edited occurrence that cannot go (#405)', () => {
+  it('another series split here, and a third deleted with its edited occurrence and a person on it: all of it goes, children first', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck, {}, async (d) => {
+      for (const id of ['T', 'U']) {
+        await d.insert('events', { id, household_id: 'h1', title: id, start_time: '2026-12-03T09:00:00', recurrence_rule: WEEKLY })
+        await d.insert('events', { id: `${id}o`, household_id: 'h1', title: `${id} late`, start_time: '2026-12-10T10:00:00', recurrence_parent_id: id, original_start: '2026-12-10T09:00:00' })
+        await d.insert('event_members', { id: `em${id}`, event_id: `${id}o`, member_id: 'm2' })
+      }
+    })
+    const bad = watch(ck)
+    await split(ipad, 'deletes')
+    await ipad.insert('events', { id: 'T2', household_id: 'h1', title: 'T again', start_time: '2026-12-03T10:00:00', recurrence_rule: WEEKLY })
+    await ipad.update('events', 'To', { recurrence_parent_id: 'T2' })
+    await ipad.remove('events', 'T')
+    await ipad.remove('events', 'U')
+    const from = ck.calls.length
+    await syncOk(ipad, phone, tablet)
+    const sent = sentNames(ck, 'owner', from).flat()
+    expect(sent.indexOf('event_members:emU')).toBeLessThan(sent.indexOf('events:U'))
+    expect(sent.indexOf('events:Uo')).toBeLessThan(sent.indexOf('events:U'))
+    expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 1 })
+    for (const d of [phone, tablet]) expect((await events(d)).filter((e) => /^[A-Z]/.test(e)), d.name).toEqual(['O<S', 'S<-', 'T2<-', 'To<T2'])
+    expect((await phone.all('event_members')).map((m) => m.id)).toEqual(['emO', 'emT'])
+    expect(bad).toEqual([])
+    await ipad.update('events', 'N', { description: null })
+    await syncUntilQuiet([ipad, phone, tablet])
+    await expectSame([ipad, phone, tablet])
+  })
+
+  for (const between of ['the first split sent', 'neither sent', 'the first split made and sent by the tablet'] as const) {
+    it(`a chain of two splits that delete their old series, ${between}, the last new series stuck: the series that O has in iCloud stays there`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, tablet } = await trio(ck)
+      const bad = watch(ck)
+      await split(between === 'the first split made and sent by the tablet' ? tablet : ipad, 'deletes', 'N1', {})
+      if (between !== 'neither sent') await syncUntilQuiet([tablet, ipad, phone])
+      ipad.tick(120_000)
+      await ipad.insert('events', { id: 'N2', household_id: 'h1', title: 'Soccer (third coach)', description: HUGE, start_time: '2026-11-30T17:00:00', recurrence_rule: WEEKLY })
+      await ipad.update('events', 'O', { recurrence_parent_id: 'N2', original_start: '2026-12-21T17:00:00' })
+      await ipad.remove('events', 'N1')
+      await ipad.remove('events', 'dentist')
+      await syncOk(ipad, phone, tablet)
+      const kept = between === 'neither sent' ? 'S' : 'N1'
+      for (const d of [phone, tablet]) {
+        expect((await events(d)).filter((e) => !e.startsWith('ev-')).sort(), d.name).toEqual([`${kept}<-`, `O<${kept}`].sort())
+        expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['emO'])
+      }
+      expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 1 })
+      expect(bad).toEqual([])
+      await ipad.update('events', 'N2', { description: null })
+      await syncUntilQuiet([ipad, phone, tablet])
+      await expectSame([ipad, phone, tablet])
+      expect((await events(phone)).filter((e) => !e.startsWith('ev-'))).toEqual(['N2<-', 'O<N2'])
+    })
+  }
+
+  it("the phone moved O to its own new series meanwhile: O's version in iCloud names that one, so when it is deleted here with O under the stuck series, that deletion waits", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck)
+    const bad = watch(ck)
+    await split(ipad, 'ends')
+    await syncOk(ipad)
+    phone.tick(1_000)
+    await split(phone, 'ends', 'P', {})
+    await syncOk(phone)
+    await syncOk(ipad)
+    // Whatever master the merge gave O here, the person puts it under a new series again, and deletes the phone's.
+    await ipad.update('events', 'O', { recurrence_parent_id: 'N', title: 'Finals (moved)' })
+    await ipad.remove('events', 'P')
+    await syncOk(ipad)
+    expect(cloudRows(ck)['events:O'].recurrence_parent_id).toBe('P')
+    expect('events:P' in cloudRows(ck)).toBe(true)
+    await syncOk(tablet, phone)
+    for (const d of [tablet, phone]) expect(await d.get('events', 'O'), d.name).not.toBeNull()
+    expect(bad).toEqual([])
+    await ipad.update('events', 'N', { description: null })
+    await syncUntilQuiet([ipad, phone, tablet])
+    await expectSame([ipad, phone, tablet])
+    expect(await phone.get('events', 'O')).toMatchObject({ recurrence_parent_id: 'N', title: 'Finals (moved)' })
+    expect(await phone.get('events', 'P')).toBeNull()
+  })
+
+  it('another device already deleted the old series, with O: the deletion here no longer waits, and nothing stays pending but the stuck series', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck)
+    await split(ipad, 'deletes')
+    await syncOk(ipad)
+    expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 1 })
+    await phone.remove('events', 'S')
+    await syncOk(phone)
+    await ipad.remove('events', 'dentist')
+    await dinner(ipad, 8, 'Pizza')
+    await syncOk(ipad, phone, tablet)
+    expect((await waiting(ipad)).deletions).toBe(0)
+    for (const d of [phone, tablet]) expect(await events(d), d.name).toEqual(['ev-ml7<-', 'ev-ml8<-'])
+    await ipad.update('events', 'N', { description: null })
+    await syncUntilQuiet([ipad, phone, tablet])
+    await syncUntilQuiet([ipad, phone, tablet])
+    await expectSame([ipad, phone, tablet])
+  })
+
+  for (const kind of ['ends', 'deletes'] as const) {
+    it(`an edited occurrence that the split dropped, the old series ${kind === 'ends' ? 'ending' : 'deleted'}: it stays on the other devices as long as the series does, not as an unedited day`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, tablet } = await trio(ck, {}, async (d) => {
+        await d.insert('events', { id: 'Q', household_id: 'h1', title: 'Semi-finals', start_time: '2026-12-16T19:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' })
+      })
+      await split(ipad, kind)
+      if (kind === 'ends') await ipad.remove('events', 'Q')
+      await syncOk(ipad, phone, tablet)
+      for (const d of [phone, tablet]) expect(await d.get('events', 'Q'), d.name).toMatchObject({ recurrence_parent_id: 'S' })
+      expect((await waiting(ipad)).deletions).toBe(kind === 'ends' ? 1 : 2)
+      await ipad.update('events', 'N', { description: null })
+      await syncUntilQuiet([ipad, phone, tablet])
+      await expectSame([ipad, phone, tablet])
+      expect(await phone.get('events', 'Q')).toBeNull()
+    })
+  }
+
+  it('an occurrence too large itself, its series unchanged: another edited occurrence deleted from that series goes', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck, {}, async (d) => {
+      await d.insert('events', { id: 'Q', household_id: 'h1', title: 'Semi-finals', start_time: '2026-12-16T19:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' })
+    })
+    await ipad.update('events', 'O', { description: HUGE })
+    await ipad.remove('events', 'Q')
+    await syncOk(ipad, phone, tablet)
+    for (const d of [phone, tablet]) expect(await d.get('events', 'Q'), d.name).toBeNull()
+    expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 0, deletions: 0 })
+  })
+
+  it('dinners that swap days and a dinner whose calendar event is replaced go too, the old event ahead of the new one', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck, {}, (d) => dinner(d, 8, 'Pizza'))
+    await split(ipad, 'deletes')
+    await ipad.update('meals', 'ml7', { date: '2026-12-20' })
+    await ipad.update('meals', 'ml8', { date: '2026-12-07' })
+    await ipad.update('meals', 'ml7', { date: '2026-12-08' })
+    await ipad.remove('events', 'ev-ml7')
+    await ipad.insert('events', { id: 'ev2', household_id: 'h1', title: 'Tacos', start_time: '2026-12-08T18:00:00', meal_id: 'ml7' })
+    const from = ck.calls.length
+    await syncOk(ipad)
+    const sent = sentNames(ck, 'owner', from).flat()
+    expect(sent.indexOf('events:ev-ml7')).toBeLessThan(sent.indexOf('events:ev2'))
+    await syncOk(phone, tablet)
+    for (const d of [phone, tablet]) {
+      expect((await d.all('meals')).map((m) => [m.id, m.date]), d.name).toEqual([['ml7', '2026-12-08'], ['ml8', '2026-12-07']])
+      expect(await events(d), d.name).toEqual(['O<S', 'S<-', 'dentist<-', 'ev-ml8<-', 'ev2<-'])
+    }
+    expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 1 })
+  })
+
+  for (const batchSize of [200, 1]) {
+    it(`a Replace, ${batchSize} per batch, while the phone moves O to another series that this device does not have: that series is not deleted while O waits`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, tablet } = await trio(ck, { batchSize })
+      // P is in iCloud before the Replace, and unknown here.
+      await turnOffSync(ipad.db)
+      await phone.insert('events', { id: 'P', household_id: 'h1', title: 'Soccer (phone)', start_time: '2026-12-02T17:30:00', recurrence_rule: WEEKLY })
+      await syncOk(phone, tablet)
+      await ipad.update('events', 'O', { title: 'Finals (iPad)' })
+      expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+      ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:O', op: 'save', user: 'owner', times: 1_000_000 })
+      const bad = watch(ck)
+      let moved = false
+      ck.onBefore(async (c) => {
+        if (moved || c.user !== 'owner' || !c.names?.includes('events:O')) return
+        moved = true
+        await phone.update('events', 'O', { recurrence_parent_id: 'P' })
+        await phone.sync()
+      })
+      expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+      ck.onBefore(null)
+      expect(moved).toBe(true)
+      expect(bad).toEqual([])
+      ck.clearInjections()
+      ipad.remake({ build: '2' })
+      await syncUntilQuiet([ipad, phone, tablet])
+      await syncUntilQuiet([ipad, phone, tablet])
+      await expectSame([ipad, phone, tablet])
+      expect(await phone.get('events', 'O')).not.toBeNull()
+    })
+  }
+})
+
+describe('what this device knows of the masters in iCloud (sync.overrideMasters, #405)', () => {
+  it('it follows what is saved, pulled, deleted, joined and replaced', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck)
+    const all = async () => Promise.all([ipad, phone, tablet].map((d) => readOverrideMasters(d.db)))
+    await syncUntilQuiet([ipad, phone, tablet])
+    expect(await all()).toEqual(Array(3).fill({ 'events:O': 'events:S' }))
+    await split(ipad, 'deletes', 'N', {})
+    expect(await readOverrideMasters(ipad.db), 'not before it is sent').toEqual({ 'events:O': 'events:S' })
+    await syncUntilQuiet([ipad, phone, tablet])
+    expect(await all()).toEqual(Array(3).fill({ 'events:O': 'events:N' }))
+    await turnOffSync(ipad.db)
+    expect(await readOverrideMasters(ipad.db)).toBeNull()
+    await ipad.insert('events', { id: 'R', household_id: 'h1', title: 'R', start_time: '2026-12-08T19:00:00', recurrence_parent_id: 'N', original_start: '2026-12-08T17:00:00' })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(await readOverrideMasters(ipad.db)).toEqual({ 'events:O': 'events:N', 'events:R': 'events:N' })
+    await phone.remove('events', 'O')
+    await syncUntilQuiet([phone, ipad, tablet])
+    expect(await all()).toEqual(Array(3).fill({ 'events:R': 'events:N' }))
+  })
+
+  for (const stored of [null, '["not", "a map"]']) {
+    it(`a device that ${stored ? 'cannot read the stored masters' : 'synced on an older build'}, its split already stuck: the next sync reads the whole zone once, and the deletion and the dinners go`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, tablet } = await trio(ck)
+      const bad = watch(ck)
+      await split(ipad, 'deletes')
+      await syncOk(ipad)
+      if (stored) await ipad.db.run(`UPDATE kv SET value = ? WHERE key = 'sync.overrideMasters'`, [stored])
+      else await ipad.db.run(`DELETE FROM kv WHERE key = 'sync.overrideMasters'`)
+      await ipad.remove('events', 'dentist')
+      await dinner(ipad, 8, 'Pizza')
+      await syncOk(ipad, phone, tablet)
+      for (const d of [phone, tablet]) expect(await events(d), d.name).toEqual(['O<S', 'S<-', 'ev-ml7<-', 'ev-ml8<-'])
+      expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 1 })
+      expect(await readOverrideMasters(ipad.db)).toEqual({ 'events:O': 'events:S' })
+      expect(bad).toEqual([])
+    })
+  }
+
+  it("O's version in iCloud cannot be read: every deletion of an event waits, as before, until it can", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad } = await trio(ck)
+    await split(ipad, 'deletes')
+    await syncOk(ipad)
+    await ipad.db.run(`UPDATE kv SET value = '{"events:O":""}' WHERE key = 'sync.overrideMasters'`)
+    await ipad.remove('events', 'dentist')
+    await syncOk(ipad)
+    expect('events:S' in cloudRows(ck)).toBe(true)
+    expect('events:dentist' in cloudRows(ck)).toBe(true)
+    expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 2 })
+  })
+})
+
+describe('the cost in a large household (#405)', () => {
+  it('3,000 events, a third of them edited occurrences, and 1,000 deletions while a split is stuck: no query per deletion', async () => {
+    const run = async (deletions: number) => {
+      const ck = new FakeCloudKit()
+      const { ipad } = await makePair(ck, {
+        seed: async (d) => {
+          await seed(d)
+          await d.db.tx(async (t) => {
+            for (let i = 0; i < 1000; i++) {
+              await t.run(`INSERT INTO events (id, household_id, title, start_time, recurrence_rule) VALUES (?, 'h1', 'Series', '2026-12-02T09:00:00', ?)`, [`s${i}`, WEEKLY])
+              await t.run(
+                `INSERT INTO events (id, household_id, title, start_time, recurrence_parent_id, original_start) VALUES (?, 'h1', 'Edited', '2026-12-09T10:00:00', ?, '2026-12-09T09:00:00')`,
+                [`o${i}`, `s${i}`]
+              )
+              await t.run(`INSERT INTO events (id, household_id, title, start_time) VALUES (?, 'h1', 'Single', '2026-12-03T09:00:00')`, [`x${i}`])
+            }
+          })
+        },
+      })
+      await split(ipad, 'deletes')
+      await syncOk(ipad)
+      if (deletions > 0) await ipad.db.run(`DELETE FROM events WHERE id LIKE 'x%' AND CAST(substr(id, 2) AS INTEGER) < ?`, [deletions])
+      const engine = ipad.engine as unknown as { plan(ctx: unknown, high: number): Promise<{ name: string }[]> }
+      const epoch = await ipad.kv('sync.epoch')
+      const high = (await ipad.db.get<{ n: number }>('SELECT max(seq) AS n FROM change_log'))!.n
+      const at = performance.now()
+      const items = await engine.plan({ epoch, zone }, high)
+      return { items: items.length, ms: performance.now() - at }
+    }
+    const { items, ms } = await run(1000)
+    expect(items).toBe(1000)
+    // About 25 ms on a Mac; the bound only catches a scan of the household for each deletion.
+    expect(ms).toBeLessThan(2_000)
+    console.log(`plan: ${ms.toFixed(0)} ms`)
+  }, 60_000)
+})

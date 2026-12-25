@@ -65,9 +65,11 @@ import {
   kvWriteJson,
   MAX_RETRY_WAIT_MS,
   newEpoch,
+  noteOverrideMasters,
   readFollowedDeletions,
   readHeldBack,
   readInflight,
+  readOverrideMasters,
   readReplaceLeft,
   readStatus,
   readTokens,
@@ -618,7 +620,8 @@ export class SyncEngine {
     }
     // No zone token yet (the first pull after the first upload): a fetch from
     // no token is the whole zone and reports no deletions, so it reconciles.
-    if (tokens.zone === null) return this.reconcile(ctx, dbChanges.token)
+    // The same once on a device that synced before sync.overrideMasters (#405).
+    if (tokens.zone === null || (await readOverrideMasters(this.db)) === null) return this.reconcile(ctx, dbChanges.token)
     let fetched: Awaited<ReturnType<SyncEngine['fetchAll']>>
     try {
       fetched = await this.fetchAll(ctx, ctx.zone, tokens.zone)
@@ -685,6 +688,9 @@ export class SyncEngine {
         if (files) await noteFileRecords(t, files.records, files.deletions)
         // A new build (or iOS) tries again the files it gave up on, as it rechecks the quarantine (8.6).
         if (recheck) await t.run('UPDATE sync_files SET attempts = 0 WHERE attempts > 0')
+        const versions = this.overrideVersions(input.records)
+        for (const name of input.deletions) if (parseRecordName(name)?.table === 'events') versions.set(name, null)
+        await noteOverrideMasters(t, versions, input.mode === 'reconcile')
         // Deletions that followed a parent's wait while a Replace runs, and until the whole zone is read after it (#407).
         if (input.meta?.ready === 0) await kvWrite(t, KV_KEYS.syncReplacing, '1')
         else if (input.meta) await kvDelete(t, KV_KEYS.syncReplacing)
@@ -725,11 +731,11 @@ export class SyncEngine {
   /**
    * The tables whose pending deletions wait (8.1 step 3): those a record in the
    * cloud whose save is not sent references through ON DELETE SET NULL, or an
-   * override through its master (`overrideHeld`: an override in the cloud whose
-   * save is not sent; its version there may still name a row deleted here), then
-   * those a row whose deletion waits references, since that row stays in the cloud.
+   * override through its master when this device does not know which one its version
+   * there names (`masterUnknown`; when it does, keptMasters), then those a row whose
+   * deletion waits references, since that row stays in the cloud.
    */
-  private async keptDeletionTables(notSentInCloud: ReadonlySet<string>, deleting: ReadonlySet<string>, overrideHeld: boolean): Promise<Set<string>> {
+  private async keptDeletionTables(notSentInCloud: ReadonlySet<string>, deleting: ReadonlySet<string>, masterUnknown: boolean): Promise<Set<string>> {
     const keep = new Set<string>()
     const from: string[] = []
     const add = (table: string) => {
@@ -741,10 +747,35 @@ export class SyncEngine {
     // ("this and following") moves overrides to a new master and deletes the old one.
     // A master or a single event names no master, so only an override keeps the events deletions back.
     for (const table of notSentInCloud) {
-      for (const fk of await this.foreignKeys(table)) if (fk.setNull || (overrideHeld && table === 'events' && fk.from === 'recurrence_parent_id')) add(fk.table)
+      for (const fk of await this.foreignKeys(table)) if (fk.setNull || (masterUnknown && table === 'events' && fk.from === 'recurrence_parent_id')) add(fk.table)
     }
     while (from.length > 0) for (const fk of await this.foreignKeys(from.pop()!)) add(fk.table)
     return keep
+  }
+
+  /**
+   * The events whose pending deletion waits (8.1 step 3, #405): the masters that the versions in the cloud of the
+   * events records not sent (`notSent`) name, and theirs. Another device still has the override under that master, and
+   * the deletion's cascade would take it. A master holds no natural key (events_meal_single), so no save waits for it.
+   */
+  private keptMasters(notSent: Iterable<string>, masters: Readonly<Record<string, string>>): Set<string> {
+    const keep = new Set<string>()
+    for (const name of notSent) {
+      for (let m = masters[name]; m && !keep.has(m); m = masters[m]) keep.add(m)
+    }
+    return keep
+  }
+
+  /** The master that each of these events records names (sync.overrideMasters): '' when it cannot be read. */
+  private overrideVersions(records: Iterable<RemoteRecord>): Map<string, string | null> {
+    const out = new Map<string, string | null>()
+    for (const rec of records) {
+      if (parseRecordName(rec.name)?.table !== 'events') continue
+      const row = this.zoneRow(rec)
+      const master = row ? (row.recurrence_parent_id ?? null) : ''
+      out.set(rec.name, master ? recordName('events', String(master)) : (master as '' | null))
+    }
+    return out
   }
 
   /** The record names `row` references through its foreign keys. */
@@ -887,8 +918,11 @@ export class SyncEngine {
     const keysWait = new Set<string>()
     /** A series master in the cloud whose save is not sent (held back or waiting): some saves of overrides wait (#288). */
     let masterHeld = false
-    /** An override in the cloud whose save is not sent: its version there may still name a master deleted here. */
-    let overrideHeld = false
+    /** The events records in the cloud whose save is not sent, and the masters the versions there name (#405). */
+    const eventsNotSent = new Set<string>()
+    const masters = await readOverrideMasters(this.db)
+    /** An override among them whose version there may name any master deleted here. */
+    let masterUnknown = false
     const hold = (name: string, table: string, live: boolean, master = false, override = false) => {
       if (!live) notSent.add(name)
       else {
@@ -896,7 +930,8 @@ export class SyncEngine {
         // A series master or an override never holds an events key (a meal's event never recurs, CHECK events_meal_single).
         if (NATURAL_KEY_TABLES.has(table) && !(table === 'events' && (master || override))) keysWait.add(table)
         if (master) masterHeld = true
-        if (override) overrideHeld = true
+        if (table === 'events') eventsNotSent.add(name)
+        if (override && (!masters || masters[name] === '')) masterUnknown = true
       }
     }
     /** Whether an events row is, or was, an override: a master named, kept aside (#289), or an original start. */
@@ -1003,10 +1038,11 @@ export class SyncEngine {
     //    references through ON DELETE SET NULL: its version there may still name the
     //    row deleted here (the held-back change is that update, or a move). The push
     //    cannot tell which row (the log keeps no row data), so the whole table waits,
-    //    and so do the deletions of the tables those rows reference. The events
-    //    deletions also wait for an override in the cloud whose save is not sent (its
-    //    version there may still name a master a split deleted here), not for a master
-    //    or a single event, whose version names no master.
+    //    and so do the deletions of the tables those rows reference.
+    //  - The deletion of the master that the version in the cloud of an override whose
+    //    save is not sent names (a split deleted it here, #405), and those of the
+    //    master's other overrides while its own change waits (below the loop). No
+    //    other events deletion, and no save, waits for that override.
     //  - While a series master in the cloud is held back or waits, the saves of the
     //    overrides whose master is not in the cloud or has a pending save here: the
     //    held-back change may be the end of the series (UNTIL or COUNT) that a split
@@ -1107,14 +1143,23 @@ export class SyncEngine {
         // A waiting master counts as held back (8.1 step 3: a row that waits counts the same way).
         hold(item.name, item.table, save.live, masterSaves.has(item.name), save.override)
       }
-      keep = await this.keptDeletionTables(notSentInCloud, deleting, overrideHeld)
+      keep = await this.keptDeletionTables(notSentInCloud, deleting, masterUnknown)
       for (const nk of NATURAL_KEY_TABLES) {
         if (keysWait.has(nk) || ![nk, ...(CASCADE_CHILDREN[nk] ?? [])].some((t) => keep.has(t) && deleting.has(t))) continue
         keysWait.add(nk)
         changed = true
       }
     }
-    const out = ordered.filter((item) => !waiting.has(item.name) && !(item.op.kind === 'delete' && keep.has(item.table)))
+    const keptMasters = this.keptMasters(eventsNotSent, masters ?? {})
+    const deletionWaits = (item: PushItem): boolean => {
+      if (item.op.kind !== 'delete') return false
+      if (keep.has(item.table) || keptMasters.has(item.name)) return true
+      // Another edited occurrence of that series, which the split dropped: while the series' own deletion or end waits,
+      // other devices would show the day unedited.
+      const master = masters?.[item.name]
+      return !!master && keptMasters.has(master) && (eventsNotSent.has(master) || lastEntry.get(master)?.op === 'D')
+    }
+    const out = ordered.filter((item) => !waiting.has(item.name) && !deletionWaits(item))
     // A series split's moves and the old master's deletion or end (8.1 step 2, #288): the
     // pending override saves, every pending series master save and the deletions sent with
     // them go as one atomic group when they fit in one request, so no device receives a move
@@ -1162,7 +1207,7 @@ export class SyncEngine {
         for (const [n, s] of heldNew) if (n !== name && s.start > bound) foundWaits.set(name, (foundWaits.get(name) ?? new Set()).add(n))
       }
     }
-    const deletionsWaiting = ordered.filter((item) => item.op.kind === 'delete' && keep.has(item.table)).length
+    const deletionsWaiting = ordered.filter(deletionWaits).length
     const savesWaiting = waiting.size
     // The waits to remember (#342): those found now and those remembered, while the series has a
     // pending save and the new master is still a pending series save not in the cloud.
@@ -1258,6 +1303,8 @@ export class SyncEngine {
       }
       const deletedItems = deleted.flatMap((name) => byName.get(name) ?? [])
       await this.ackDeletes(t, deletedItems, high)
+      const inCloudNow = [...saved.flatMap((s) => byName.get(s.name) ?? []), ...deletedItems].filter((item) => item.table === 'events')
+      await noteOverrideMasters(t, new Map(inCloudNow.map((item) => [item.name, (item.op.kind === 'save' && item.master) || null])))
       for (const item of deletedItems) {
         if (hb[item.name]) {
           delete hb[item.name]
@@ -1835,6 +1882,7 @@ export class SyncEngine {
         await this.db.tx(async (t) => {
           await assertEpoch(t, ctx.epoch)
           if ((await readTokens(t)).zone === null) await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
+          await noteOverrideMasters(t, this.overrideVersions(fetched.records), true)
           // The File records in the zone (phase 5): the pulls after the Replace start from this token, so they would
           // never see them otherwise. Those no row here names are deleted once the Replace is done (./files.ts).
           await noteFileRecords(t, fetched.files, [])
@@ -1929,6 +1977,8 @@ export class SyncEngine {
       holdsKey: boolean
       /** An override for a slot the zone does not have it in (newSlot). */
       newSlot: boolean
+      /** The master an override names. */
+      master: string | null
       /** The atomic group it goes in (Replace: movers that take each other's keys). */
       group?: string
     }
@@ -2059,7 +2109,8 @@ export class SyncEngine {
       const parents = parentsByRow.get(row)!
       const nk = NATURAL_KEYS.find((k) => k.table === table)
       const holdsKey = !!nk && nk.columns.every((c) => row[c] !== null && row[c] !== undefined)
-      const newSlot = seriesRows.get(name) === 'override' && this.newSlot(row, r)
+      const master = seriesRows.get(name) === 'override' ? recordName('events', String(row.recurrence_parent_id)) : null
+      const newSlot = master !== null && this.newSlot(row, r)
       let ok = !waits({ name, table, parents, holdsKey, newSlot })
       for (const p of parents) if (ok && !(await parentOk(p))) ok = false
       if (!ok) {
@@ -2067,7 +2118,7 @@ export class SyncEngine {
         drop(name, table)
         continue
       }
-      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents, holdsKey, newSlot, ...(group ? { group } : {}) })
+      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents, holdsKey, newSlot, master, ...(group ? { group } : {}) })
       pendingNames.add(name)
     }
     // A row of a table whose keys wait, held back after rows of it were taken into this batch.
@@ -2080,6 +2131,8 @@ export class SyncEngine {
     })
 
     const done: { up: Up; changeTag: string; systemFields: string }[] = []
+    /** What other devices wrote meanwhile. */
+    const seen: RemoteRecord[] = []
     for (let attempt = 0; pending.length > 0; attempt++) {
       if (attempt >= 3) return this.recordError(ctx, 'batchFailed')
       await this.guard(ctx)
@@ -2116,6 +2169,7 @@ export class SyncEngine {
             continue
           }
           // Someone wrote meanwhile: take the server's system fields and outrank its stamp.
+          seen.push(conflict.server)
           const time = isStamp(rStamp) ? maxIso(this.nowIso(), addMs(stampTime(rStamp as string), 1)) : this.nowIso()
           const stamp = makeStamp(maxIso(time, stampTime(up.stamp)), deviceId)
           const row = JSON.parse(up.fields.data) as Record<string, unknown>
@@ -2173,7 +2227,7 @@ export class SyncEngine {
         else run.left.delete(name)
       }
     }
-    await this.ackUpload(ctx, nextMarker, done, held, waiting, seriesWaits, run.left)
+    await this.ackUpload(ctx, nextMarker, done, held, waiting, seriesWaits, run.left, seen)
     return null
   }
 
@@ -2240,11 +2294,12 @@ export class SyncEngine {
   private async ackUpload(
     ctx: Ctx,
     marker: UploadMarker | null,
-    done: readonly { up: { table: string; id: string; name: string; stamp: string }; changeTag: string; systemFields: string }[],
+    done: readonly { up: { table: string; id: string; name: string; stamp: string; master: string | null }; changeTag: string; systemFields: string }[],
     held: readonly NotUploaded[],
     waiting: readonly NotUploaded[],
     seriesWaits: Readonly<Record<string, string[]>> = {},
-    left?: ReadonlySet<string>
+    left?: ReadonlySet<string>,
+    seen: readonly RemoteRecord[] = []
   ): Promise<void> {
     await this.db.tx(async (t) => {
       await assertEpoch(t, ctx.epoch)
@@ -2258,6 +2313,7 @@ export class SyncEngine {
         )
       }
       await clearInflight(t, done.map((d) => d.up.name))
+      await noteOverrideMasters(t, new Map([...this.overrideVersions(seen), ...done.flatMap(({ up }) => (up.table === 'events' ? [[up.name, up.master] as const] : []))]))
       if (held.length > 0) {
         // A held-back row keeps a log entry above the upload's high-water mark,
         // so the ordinary push tries it again after its next edit or an app update.
@@ -2559,21 +2615,23 @@ export class SyncEngine {
         .map((r) => r.table_name)
         .filter((t) => isSyncTable(t))
     )
-    // An override among them (a row that names a master or has an original start, or one this device no
-    // longer has, whose version in the zone it cannot read): the events deletions wait too.
-    const overrideHeld = notSentInCloud.has('events')
-      ? !!(await this.db.get(
-          `SELECT 1 AS x FROM change_log c
-             JOIN sync_records r ON r.table_name = c.table_name AND r.row_id = c.row_id AND r.deleted = 0
-             LEFT JOIN events e ON e.id = c.row_id
-            WHERE c.seq > ? AND c.table_name = 'events'
-              AND (e.id IS NULL OR e.recurrence_parent_id IS NOT NULL OR e.original_start IS NOT NULL)
-            LIMIT 1`,
-          [high]
-        ))
-      : false
-    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table)), overrideHeld) : new Set<string>()
-    const later = names.filter((n) => keep.has(n.table))
+    // The masters that the zone's versions of the events records among them name wait too (#405).
+    const eventsNotSent = notSentInCloud.has('events')
+      ? (
+          await this.db.all<{ row_id: string }>(
+            `SELECT DISTINCT c.row_id FROM change_log c
+               JOIN sync_records r ON r.table_name = c.table_name AND r.row_id = c.row_id AND r.deleted = 0
+              WHERE c.seq > ? AND c.table_name = 'events'`,
+            [high]
+          )
+        ).map((r) => recordName('events', r.row_id))
+      : []
+    const masters = await readOverrideMasters(this.db)
+    const masterUnknown = eventsNotSent.some((n) => !masters || masters[n] === '')
+    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table)), masterUnknown) : new Set<string>()
+    const keptMasters = this.keptMasters(eventsNotSent, masters ?? {})
+    const waits = (n: { name: string; table: string }) => keep.has(n.table) || keptMasters.has(n.name)
+    const later = names.filter(waits)
     if (later.length > 0) {
       await this.db.tx(async (t) => {
         await assertEpoch(t, ctx.epoch)
@@ -2582,7 +2640,7 @@ export class SyncEngine {
     }
     return this.sendReplaceDeletions(
       ctx,
-      names.filter((n) => !keep.has(n.table)),
+      names.filter((n) => !waits(n)),
       zoneRecords,
       heartbeat,
       run
@@ -2660,6 +2718,7 @@ export class SyncEngine {
             joinHouseholdId: meta.householdId,
             forceQuarantine,
           })
+          await noteOverrideMasters(t, this.overrideVersions(fetched.records), true)
           await noteFileRecords(t, fetched.files, [])
           // The join replaced albums and media with iCloud's (phase 5).
           await markMediaBaseline(t)

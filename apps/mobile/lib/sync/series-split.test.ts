@@ -1506,10 +1506,9 @@ describe('a split whose own new master is held back (#317)', () => {
   })
 
   // The rest of that cost (8.1 step 3). A series in the cloud that waits for X counts as a held-back master:
-  // an edit of one of its overrides waits with it, and that override, in the cloud and not sent, keeps the
-  // events deletions back, and with an events deletion pending, the dinner moves. Through events.member_id
-  // (ON DELETE SET NULL), member deletions wait too.
-  it('an edit of an occurrence of a series that waits for an unrelated held-back new series waits too, and keeps back the events deletions, the dinner moves and member deletions', async () => {
+  // an edit of one of its overrides waits with it. Through events.member_id (ON DELETE SET NULL), member deletions
+  // wait too. The deletion of another event and the dinner moves go (#405).
+  it('an edit of an occurrence of a series that waits for an unrelated held-back new series waits too, and keeps back member deletions, but no other event deletion and no dinner', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck, {
       seed: async (d) => {
@@ -1534,10 +1533,10 @@ describe('a split whose own new master is held back (#317)', () => {
     const cloud = ck.rows(zone) as Record<string, { title?: string; date?: string }>
     expect(cloud['events:E'].title).toBe('Swim')
     expect(cloud['events:Eo'].title).toBe('Swim (gala)')
-    expect('events:Z' in cloud).toBe(true)
-    expect(cloud['meals:D1'].date).toBe('2026-12-07')
+    expect('events:Z' in cloud).toBe(false)
+    expect(cloud['meals:D1'].date).toBe('2026-12-08')
     expect('members:m9' in cloud).toBe(true)
-    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1, savesWaiting: 3, deletionsWaiting: 2 })
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1, savesWaiting: 2, deletionsWaiting: 1 })
     // X shortened: everything goes.
     await phone.update('events', 'X', { description: 'Monthly meeting' })
     await syncUntilQuiet([phone, ipad])
