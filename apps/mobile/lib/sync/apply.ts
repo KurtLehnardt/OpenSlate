@@ -106,6 +106,16 @@ export interface MasterChoice {
   outcome: 'held' | 'taken' | 'kept'
 }
 
+/**
+ * kv sync.otherMasters, by override (8.3, a move survives, #408): the master its row took when two concurrent
+ * versions named two that both held here, the other one, and the override's original start under the other.
+ */
+interface OtherMaster {
+  master: string
+  other: string
+  start: string
+}
+
 export interface Fold {
   table: string
   loser: string
@@ -824,7 +834,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (!deleting.has(recordName('events', choice.master)) || deleting.has(name) || moved.has(name)) continue
       const id = parseRecordName(name)!.rowId
       const row = await localRow('events', id)
-      if (row?.recurrence_parent_id !== choice.master || !(await masterHolds(choice.other))) continue
+      if (!row || row.recurrence_parent_id !== choice.master || !(await masterHolds(choice.other))) continue
       if (!(await setMaster(id, choice.other, row.updated_at, choice.start))) continue
       moved.add(name)
       const w = toWrite.get(name)
