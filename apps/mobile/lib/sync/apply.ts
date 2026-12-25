@@ -831,7 +831,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     // The override takes the other master instead of going with this one, and that is pushed: the cloud's version
     // may name the deleted one.
     for (const [name, choice] of Object.entries(otherMasters)) {
-      if (!deleting.has(recordName('events', choice.master)) || deleting.has(name) || moved.has(name)) continue
+      if (!deleting.has(recordName('events', choice.master)) || moved.has(name)) continue
       const id = parseRecordName(name)!.rowId
       const row = await localRow('events', id)
       if (!row || row.recurrence_parent_id !== choice.master || !(await masterHolds(choice.other))) continue

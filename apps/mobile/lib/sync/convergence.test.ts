@@ -839,7 +839,8 @@ class Ledger {
    */
   async rejoin(d: SimDevice): Promise<void> {
     await this.noteUnsent(d)
-    const before = new Set((await syncedRows(d)).keys())
+    const rowsBefore = await syncedRows(d)
+    const before = new Set(rowsBefore.keys())
     const unsentNames = new Set((await d.changeLog()).map((e) => `${e.table_name}:${e.row_id}`))
     const res = await d.engine.join(ownerZone('owner'))
     if (res.kind !== 'joined') throw new Error(`rejoin ${d.name}: ${JSON.stringify(res)}`)
@@ -853,6 +854,12 @@ class Ledger {
       const held = await d.db.get<{ data: string }>('SELECT data FROM sync_quarantine WHERE record_name = ?', [n])
       const row = rowsAfter.get(n) ?? (held ? (JSON.parse(held.data) as Record<string, unknown>) : undefined)
       if (row) this.masters.get(n)!.add((row.recurrence_parent_id as string | null) ?? null)
+      // Moved here to a new series that never reached iCloud, so nor did the move: back under the old series, which
+      // this person sees it go with if they delete that series now (#408).
+      const to = rowsBefore.get(n)?.recurrence_parent_id
+      if (row && typeof to === 'string' && !this.everInCloud.has(`events:${to}`)) {
+        this.movedAway.get(n)?.get(`events:${String(row.recurrence_parent_id)}`)?.delete(d.name)
+      }
     }
     for (const n of before) if (!after.has(n) && !this.everInCloud.has(n)) this.discarded.add(n)
     // Rows the join did not write because their parent is gone from the zone (the orphan rule, #291).
@@ -2042,6 +2049,36 @@ describe('the no-loss check itself', () => {
     present.delete('events:O')
     expect(ledger.unaccounted(present)).toEqual(['events:O'])
   })
+
+  // Fuzz seed 2080273 (#408).
+  for (const sent of [false, true]) {
+    it(`an override moved by a split ${sent ? 'that reached iCloud' : 'whose new series was held back, the move dropped by a join'}, then the old series deleted by the same person: its loss is ${sent ? 'reported' : 'accounted for'}`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+          await d.insert('events', { id: 'O', household_id: 'h1', title: 'Far field', start_time: '2026-12-09T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' })
+        },
+      })
+      const ledger = await ledgerFor(ck, ipad)
+      if (!sent) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:N', op: 'save', user: 'parent2', times: 1_000_000 })
+      await ledger.userOp(phone, async () => {
+        await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+        await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+        await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+      })
+      expect((await phone.sync()).kind).toBe('ok')
+      for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
+      await turnOffSync(phone.db)
+      await ledger.rejoin(phone)
+      expect((await phone.get('events', 'O'))?.recurrence_parent_id).toBe(sent ? 'N' : 'S')
+      await ledger.userOp(phone, () => phone.remove('events', 'S'))
+      const present = new Set((await syncedRows(phone)).keys())
+      expect(present.has('events:O')).toBe(sent)
+      present.delete('events:O')
+      expect(ledger.unaccounted(present)).toEqual(sent ? ['events:O'] : [])
+    })
+  }
 
   // Seed 130224 (#312), for both link tables: a chore (an event) and the row that gives it to a member.
   describe.each([

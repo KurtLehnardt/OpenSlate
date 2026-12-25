@@ -1855,6 +1855,10 @@ describe('a merge that put an override back under the old series, whose deletion
       })
       expect((await phone.sync()).kind).toBe('ok')
       expect(ck.record(zone, 'events:S')).toBeNull()
+      // The iPad sends the move itself: the phone may not sync again for days.
+      expect((await ipad.sync()).kind).toBe('ok')
+      expect(await events(ipad)).toEqual(['N<-', 'O<N'])
+      expect(JSON.parse(String(ck.record(zone, 'events:O')?.fields.data))).toMatchObject({ recurrence_parent_id: 'N' })
       await syncUntilQuiet([ipad, phone])
       await syncUntilQuiet([phone, ipad])
       await expectSplitEverywhere(ck, zone, [ipad, phone])
@@ -1863,6 +1867,51 @@ describe('a merge that put an override back under the old series, whose deletion
       }
     })
   }
+
+  it("S's deletion arrives with a version of O that another device saved under S meanwhile: O keeps N, with that version's edit", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await moveWithoutDeletion(ck)
+    ipad.tick(60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['N<-', 'O<S', 'S<-'])
+    const o = JSON.parse(String(ck.record(zone, 'events:O')?.fields.data)) as Record<string, unknown>
+    ck.onAfter(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2' || ck.record(zone, 'events:S')) return
+      ck.onAfter(null)
+      putRow(ck, zone, 'events', { ...o, title: 'Soccer far field (tablet)' }, '2026-12-01T12:00:00.000Z|dev-tablet')
+    })
+    // The phone's own answer to that version is left out: only what the iPad does with it is looked at.
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['N<-', 'O<N'])
+    expect(await members(ipad)).toEqual(['emO@O'])
+    expect((await ipad.get('events', 'O'))?.title).toBe('Soccer far field (tablet)')
+    await syncUntilQuiet([ipad, phone])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+
+  it('the person deleted N on the iPad before S\'s deletion arrives: neither series is left, so O goes with S', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await moveWithoutDeletion(ck)
+    ipad.tick(60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    // The iPad's merged O goes to iCloud under S between the phone's pull and its deletion of S, as above.
+    ck.onBefore(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      ck.onBefore(null)
+      expect((await ipad.sync()).kind).toBe('ok')
+      await ipad.remove('events', 'N')
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['O<S', 'S<-'])
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual([])
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) expect(await events(d), d.name).toEqual([])
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual([])
+  })
 
   it('the person deletes S on the iPad, which shows O under it: O goes with it, as they see it, and N stays', async () => {
     const ck = new FakeCloudKit()
