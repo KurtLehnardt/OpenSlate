@@ -180,6 +180,13 @@ export const KV_KEYS = {
    */
   syncDetached: 'sync.detached',
   /**
+   * JSON { "<events record name>": { "master", "other", "start" } }: overrides whose two concurrent versions
+   * named two masters that both held here (section 8.3, a move survives, #408): the master the row took, the
+   * other one, and the original start under the other. A deletion of the first that arrives later puts the row
+   * under the other instead of taking it along.
+   */
+  syncOtherMasters: 'sync.otherMasters',
+  /**
    * JSON { "<events record name>": ["<events record name>", ...] }: series whose pending save
    * waited for a new series master held back or waiting, because the series ended before that
    * master started (section 8.1 step 3, #317). The series keeps waiting for those masters while

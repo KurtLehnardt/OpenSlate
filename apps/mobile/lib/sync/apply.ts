@@ -299,6 +299,9 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // Overrides held here without their master while their version names one that is not here (8.2 step 5, #289).
   const detached = (await kvReadJson<Record<string, string>>(t, KV_KEYS.syncDetached)) ?? {}
   const detachedAtStart = JSON.stringify(detached)
+  // Overrides whose master was chosen between two that both held here (8.3, a move survives, #408).
+  const otherMasters = (await kvReadJson<Record<string, OtherMaster>>(t, KV_KEYS.syncOtherMasters)) ?? {}
+  const otherMastersAtStart = JSON.stringify(otherMasters)
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
   // subquery: change_log has no (table_name, row_id) index.
   const pending = new Map<string, 'I' | 'U' | 'D'>()
@@ -801,6 +804,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (own === null || next === null || !(v.lost || v.w?.decision === 'remote_wins')) continue
       if (!(await masterHolds(own)) || !(await masterHolds(next))) continue
       const winner = await splitWinner({ master: own, slot: v.local.original_start }, { master: next, slot: v.row.original_start })
+      const [other, start] = winner === own ? [next, v.row.original_start] : [own, v.local.original_start]
+      if (typeof start === 'string') otherMasters[v.name] = { master: winner, other, start }
       if (v.lost && winner === next) {
         // The local edit wins on every other column, and its push carries the move.
         if (await setMaster(v.id, next, v.local.updated_at, v.row.original_start)) moved.add(v.name)
@@ -809,6 +814,23 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         v.w.row.original_start = v.local.original_start
         v.w.row.updated_at = maxIso(nowIso, addMs(stampTime(v.w.stamp), 1))
       }
+    }
+    // The master chosen between two in an earlier batch is deleted now, by a deletion that came without the
+    // override's (#408): on the device that deleted it the override was not under it, so the choice was wrong (a
+    // split's deletion of the old series that came late, with clocks that disagree about which series is newer).
+    // The override takes the other master instead of going with this one, and that is pushed: the cloud's version
+    // may name the deleted one.
+    for (const [name, choice] of Object.entries(otherMasters)) {
+      if (!deleting.has(recordName('events', choice.master)) || deleting.has(name) || moved.has(name)) continue
+      const id = parseRecordName(name)!.rowId
+      const row = await localRow('events', id)
+      if (row?.recurrence_parent_id !== choice.master || !(await masterHolds(choice.other))) continue
+      if (!(await setMaster(id, choice.other, row.updated_at, choice.start))) continue
+      moved.add(name)
+      const w = toWrite.get(name)
+      // A version this batch writes keeps that master if it names the deleted one (step 4.3).
+      if (w) w.before = await localRow('events', id)
+      else if (!pending.has(name)) pushLocal.push(id)
     }
   }
 
@@ -1333,6 +1355,15 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   if (JSON.stringify(detached) !== detachedAtStart) {
     if (Object.keys(detached).length === 0) await kvDelete(t, KV_KEYS.syncDetached)
     else await kvWriteJson(t, KV_KEYS.syncDetached, detached)
+  }
+
+  for (const [name, choice] of Object.entries(otherMasters)) {
+    const cur = await localRow('events', parseRecordName(name)!.rowId)
+    if (cur?.recurrence_parent_id !== choice.master || !(await rowExists('events', choice.other))) delete otherMasters[name]
+  }
+  if (JSON.stringify(otherMasters) !== otherMastersAtStart) {
+    if (Object.keys(otherMasters).length === 0) await kvDelete(t, KV_KEYS.syncOtherMasters)
+    else await kvWriteJson(t, KV_KEYS.syncOtherMasters, otherMasters)
   }
 
   // --- foreign_key_check must be empty -----------------------------------------

@@ -1794,6 +1794,91 @@ describe('an override that arrives under a master this device deletes, its delet
   })
 })
 
+// Fuzz seed 600058 (#408). A split that deletes the old series S sends the move of O to N first and the deletion of S
+// later, when they do not fit one group. The iPad edited O meanwhile, and its clock made S look like the series created
+// last, so the merge put O back under S. S's deletion then took O and its member off the iPad, which deleted them in
+// iCloud: an occurrence someone had edited was gone everywhere.
+describe('a merge that put an override back under the old series, whose deletion comes later (#408)', () => {
+  /** The phone splits S backward to N with its clock an hour behind, one record per request; S's deletion stays behind. */
+  async function moveWithoutDeletion(ck: FakeCloudKit) {
+    const pair = await seriesPair(ck, { phone: { engine: { batchSize: 1, maxGroup: 1 } } })
+    const { ipad, phone } = pair
+    // N's created_at comes out older than S's, and nothing but S's deletion can tell the move.
+    phone.clock = Date.parse(String((await ipad.get('events', 'S'))!.created_at)) - 60 * 60_000
+    await split(phone)
+    ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', record: 'events:S', op: 'delete', user: 'parent2' })
+    expect((await phone.sync()).kind).toBe('error')
+    return pair
+  }
+  const otherMasters = async (d: SimDevice) => JSON.parse((await d.kv('sync.otherMasters')) ?? 'null') as unknown
+
+  it("fuzz seed 600058: the iPad's edit of O is refused for good, then S's deletion arrives: O goes to N with its member, on every device", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await moveWithoutDeletion(ck)
+    ipad.tick(60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:O', op: 'save', user: 'owner', times: 1_000_000 })
+    expect((await ipad.sync()).kind).toBe('ok')
+    // The clocks chose S; the iPad remembers N and its slot.
+    expect(await events(ipad)).toEqual(['N<-', 'O<S', 'S<-'])
+    expect(await otherMasters(ipad)).toEqual({ 'events:O': { master: 'S', other: 'N', start: '2026-12-08T17:00:00' } })
+
+    expect((await phone.sync()).kind).toBe('ok')
+    await syncUntilQuiet([ipad, phone])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(await otherMasters(ipad)).toBeNull()
+    // The edit is still here and goes once CloudKit takes it.
+    expect((await ipad.get('events', 'O'))?.title).toBe('Soccer far field (iPad)')
+    ck.clearInjections()
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad, again)' })
+    await syncUntilQuiet([ipad, phone])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await d.get('events', 'O'), d.name).toMatchObject({ title: 'Soccer far field (iPad, again)', original_start: '2026-12-08T17:00:00' })
+    }
+  })
+
+  for (const newer of ['iPad', 'phone'] as const) {
+    it(`the iPad's merged O (the ${newer}'s version newer) goes to iCloud under S just before the phone deletes S: O goes to N with its member, on every device`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await moveWithoutDeletion(ck)
+      if (newer === 'iPad') ipad.tick(60_000)
+      else ipad.clock = phone.clock - 60 * 60_000
+      await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+      // Between the phone's pull and its deletion of S, so the iPad sees that deletion before any answer to its push.
+      ck.onBefore(async (call) => {
+        if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+        ck.onBefore(null)
+        expect((await ipad.sync()).kind).toBe('ok')
+        expect(JSON.parse(String(ck.record(zone, 'events:O')?.fields.data))).toMatchObject({ recurrence_parent_id: 'S' })
+        expect(await ipad.changeLog()).toEqual([])
+      })
+      expect((await phone.sync()).kind).toBe('ok')
+      expect(ck.record(zone, 'events:S')).toBeNull()
+      await syncUntilQuiet([ipad, phone])
+      await syncUntilQuiet([phone, ipad])
+      await expectSplitEverywhere(ck, zone, [ipad, phone])
+      for (const d of [ipad, phone]) {
+        expect(await d.get('events', 'O'), d.name).toMatchObject({ title: newer === 'iPad' ? 'Soccer far field (iPad)' : 'Soccer at the far field', original_start: '2026-12-08T17:00:00' })
+      }
+    })
+  }
+
+  it('the person deletes S on the iPad, which shows O under it: O goes with it, as they see it, and N stays', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await moveWithoutDeletion(ck)
+    ipad.tick(60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    await ipad.remove('events', 'S')
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) expect(await events(d), d.name).toEqual(['N<-'])
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual(['events:N'])
+    expect(await otherMasters(ipad)).toBeNull()
+  })
+})
+
 // A split's old series ends before the new series starts at split time only (#317 compares the two). An edit
 // made afterwards, while the new master N is held back, can move N earlier or the old series' end later; the
 // old series must keep waiting for N all the same (review of #336, #342). The push remembers each such wait
