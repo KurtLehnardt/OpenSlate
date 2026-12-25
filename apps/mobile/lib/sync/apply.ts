@@ -987,17 +987,14 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const tableWrites = [...toWrite.values()].filter((x) => x.table === nk.table)
     if (tableWrites.length === 0) continue
     if (nk.rule === 'pantry_fold') {
-      // The row it lost to took its amount already, so it does not compete again beside that row (#411): merged twice,
-      // the amount would count twice. Under another key it loses only while that row still has the merge, not sent yet
-      // (iCloud gets it after this deletion, 8.1 step 2) and not replaced by a version in this batch.
+      // The row it lost to took its amount and iCloud does not have that yet (it goes with or after this deletion, 8.1
+      // step 2): it loses again, whatever its key, without a second merge (#411). A version of that row in this batch
+      // does not have the amount: then the two are merged as any others.
       for (const w of tableWrites) {
         const winner = derived.has(w.name) ? parseRecordName(followed.folds[w.name] ?? '') : null
         if (!winner) continue
         const name = recordName(winner.table, winner.rowId)
-        const theirs = toWrite.get(name)?.row ?? (await localRow(winner.table, winner.rowId))
-        if (!theirs) continue
-        const merged = !toWrite.has(name) && pending.has(name)
-        if (!merged && nk.columns.some((c) => theirs[c] !== w.row[c])) continue
+        if (toWrite.has(name) || !pending.has(name) || !(await rowExists(winner.table, winner.rowId))) continue
         folds.push({ table: nk.table, loser: w.id, winner: winner.rowId })
         await loseIncoming(w)
       }

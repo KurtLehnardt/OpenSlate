@@ -259,6 +259,149 @@ describe('a person twice on one event', () => {
   })
 })
 
+describe('a pantry item whose amount another one took', () => {
+  const flour = (id: string, quantity: string, extra: Record<string, unknown> = {}): Row => ['pantry_items', { id, household_id: 'h1', name: 'Flour', name_key: 'flour', quantity, unit: 'cup', ...extra }]
+  const EARLY = { created_at: '2026-12-01T09:00:00.000Z' }
+  const pantry = async (d: SimDevice) => (await d.all('pantry_items')).map((r) => `${r.id} ${r.name} ${r.quantity}`).sort()
+
+  /** The tablet adds 1 cup of flour and the phone 2: the tablet finds both, and the push of what it made of them fails. */
+  async function twoAdded(): Promise<House> {
+    const h = await threeDevices([])
+    await h.tablet.insert(...flour('a', '1', EARLY))
+    await h.phone.insert(...flour('b', '2'))
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await failedPush(h, h.tablet)
+    expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
+    expect(await pendingDeletions(h.tablet)).toEqual(['pantry_items:b'])
+    return h
+  }
+
+  async function expectPantry(h: House, want: string[], devices: readonly SimDevice[] = [h.ipad, h.phone, h.tablet]) {
+    const ids = want.map((x) => `pantry_items:${x.split(' ')[0]}`)
+    await expectRows(h, ids, ['pantry_items:a', 'pantry_items:b'].filter((n) => !ids.includes(n)), devices)
+    for (const d of devices) expect(await pantry(d), d.name).toEqual(want)
+  }
+
+  it.each([[1], [5]])('the other device changes its category before the push goes, %i times: added once', async (times) => {
+    const h = await twoAdded()
+    for (let i = 0; i < times; i++) {
+      await h.phone.update('pantry_items', 'b', { category: `shelf ${i}` })
+      expect((await h.phone.sync()).kind).toBe('ok')
+      await failedPush(h, h.tablet)
+      expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
+    }
+    await expectPantry(h, ['a Flour 3'])
+  })
+
+  it('the token expires before the push goes: added once', async () => {
+    const h = await twoAdded()
+    h.ck.expireTokens(h.zone)
+    await expectPantry(h, ['a Flour 3'])
+  })
+
+  it('the other device changes its amount from 2 to 1.5 before the push goes: the first amount counts, once', async () => {
+    const h = await twoAdded()
+    await h.phone.update('pantry_items', 'b', { quantity: '1.5' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await expectPantry(h, ['a Flour 3'])
+  })
+
+  it('a person lowers the amount to 1 before the other one arrives again: it stays 1, with the time of that change', async () => {
+    const h = await twoAdded()
+    await h.tablet.update('pantry_items', 'a', { quantity: '1' })
+    const at = (await h.tablet.get('pantry_items', 'a'))?.updated_at
+    h.phone.tick(60_000)
+    await h.phone.update('pantry_items', 'b', { category: 'shelf' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await failedPush(h, h.tablet)
+    expect((await h.tablet.get('pantry_items', 'a'))?.updated_at).toBe(at)
+    await expectPantry(h, ['a Flour 1'])
+  })
+
+  it.each([
+    ['the other one elsewhere', 'phone', 'b', ['a Flour 3']],
+    ['the one that took it here', 'tablet', 'a', ['a Rye 3']],
+  ] as const)('a person renames %s before the push goes: the amount is not in two items', async (_name, device, id, want) => {
+    const h = await twoAdded()
+    await h[device].update('pantry_items', id, { name: 'Rye', name_key: 'rye' })
+    await h.phone.update('pantry_items', 'b', { category: 'shelf' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await expectPantry(h, [...want])
+  })
+
+  it('both are in iCloud, and another device changes the one that took it, which replaces the merge here: a full fetch adds the other again', async () => {
+    const h = await threeDevices([])
+    await h.tablet.insert(...flour('a', '1', EARLY))
+    let added = false
+    h.ck.onBefore(async (call) => {
+      if (added || call.method !== 'modifyAtomic') return
+      added = true
+      await h.phone.insert(...flour('b', '2'))
+      expect((await h.phone.sync()).kind).toBe('ok')
+    })
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    h.ck.onBefore(null)
+    await failedPush(h, h.tablet)
+    expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
+    const row = { ...(await h.tablet.get('pantry_items', 'a')), quantity: '1', category: 'shelf' }
+    putRow(h.ck, h.zone, 'pantry_items', row, '2026-12-01T13:00:00.000Z|elsewhere')
+    h.ck.expireTokens(h.zone)
+    for (let i = 0; i < 3; i++) expect((await h.tablet.sync()).kind).toBe('ok')
+    await expectPantry(h, ['a Flour 3'])
+  })
+
+  /** Both devices add flour while the iPad's Replace, which has neither, is under way. */
+  async function duringReplace(extra: readonly SimDevice[], h: House) {
+    await h.tablet.insert(...flour('a', '1', EARLY))
+    await h.phone.insert(...flour('b', '2'))
+    for (const d of [h.phone, ...extra, h.tablet, h.phone, ...extra, h.tablet]) expect((await d.sync()).kind).toBe('ok')
+  }
+
+  it('a Replace from a device that has only the other one: added once', async () => {
+    const h = await threeDevices([])
+    await h.phone.insert(...flour('b', '2'))
+    for (const d of [h.phone, h.ipad]) expect((await d.sync()).kind).toBe('ok')
+    await turnOffSync(h.ipad.db)
+    await h.tablet.insert(...flour('a', '1', EARLY))
+    await failedPush(h, h.tablet)
+    await claim(h)
+    await upload(h)
+    await expectPantry(h, ['a Flour 3'])
+  })
+
+  it('a third device syncs too while a Replace finishes: added once', async () => {
+    const h = await threeDevices([])
+    const other = await makeDevice(h.ck, { name: 'other', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.900Z' })
+    expect((await other.engine.join(h.zone)).kind).toBe('joined')
+    await claim(h)
+    let added = false
+    h.ck.onBefore(async (call) => {
+      if (added || call.method !== 'modifyAtomic') return
+      added = true
+      await duringReplace([other], h)
+    })
+    await upload(h)
+    h.ck.onBefore(null)
+    expect(added).toBe(true)
+    await expectPantry(h, ['a Flour 3'], [h.ipad, h.phone, h.tablet, other])
+  })
+
+  it('a Replace that does not finish: the amount does not grow, and the item that took it waits until another Replace ends', async () => {
+    const h = await threeDevices([])
+    await claim(h)
+    await duringReplace([], h)
+    for (let i = 0; i < 4; i++) {
+      await h.phone.update('pantry_items', 'b', { category: `shelf ${i}` })
+      for (const d of [h.phone, h.tablet]) expect((await d.sync()).kind).toBe('ok')
+      expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
+      expect(await pantry(h.phone)).toEqual(['b Flour 2'])
+      expect(h.ck.rowNames(h.zone)).not.toContain('pantry_items:a')
+    }
+    await upload(h)
+    await expectPantry(h, ['a Flour 3'])
+  })
+})
+
 describe('a dinner that lost its day', () => {
   const c = FOLDS[0]
 
