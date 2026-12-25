@@ -1,7 +1,11 @@
 /**
  * The life of the send screen, with no React in it: confirming and sending a cart add, settling the
- * app wide send guard, acknowledging an unknown outcome, searching (three at a time, with retry) and
- * wiping what Kroger returned when the app leaves the foreground.
+ * app wide send guard, acknowledging an unknown outcome, searching (three at a time, with retry, the
+ * shopper's own words and further pages) and wiping what was typed and what Kroger returned when the app
+ * leaves the foreground.
+ *
+ * One request per row: a row's newer request (new words, the next page, a retry) takes the row over and
+ * aborts the older one, so a late answer is never written. A stopped request puts its row back as it was.
  *
  * Background wipe and the epoch: leaving the foreground bumps `epoch`. Anything that started before
  * the bump (a search, a retry, a send that is still waiting for Kroger) holds the older epoch, so its
@@ -19,11 +23,12 @@
  */
 import type { CartLine, KrogerStore, Modality } from './client'
 import { KrogerHttpError } from './http'
-import { rankProducts, searchTermFor, type KrogerProduct } from './match'
+import { rankByWords, rankProducts, searchTermFor, typedTerm, type ProductPage } from './match'
 import type { ChoiceMemory } from './session'
 import type { GuardState, SendGuard } from './send-guard'
 import {
   IDLE,
+  WORDS_TOO_SHORT_MESSAGE,
   acknowledgeUncertain,
   beginConfirm,
   beginSend,
@@ -31,16 +36,23 @@ import {
   cancelConfirm,
   describeCartFailure,
   describeSent,
+  hasMore,
   includedCount,
+  matchesAnnouncement,
+  moreAnnouncement,
   performOneByOne,
   performSend,
+  revealMore,
   rowsForItems,
   rowsToSearch,
   selectedProduct,
   setQuantity,
   settleAborted,
   toggleSelect,
+  visibleMatches,
+  withPage,
   withResults,
+  withoutResults,
   wipeRows,
   unmarked,
   withEarlier,
@@ -49,6 +61,9 @@ import {
   type SendPhase,
   type SendRow,
 } from './send-state'
+
+/** A "See more" whose page brings nothing new tries the next one, this many pages at most. */
+export const MAX_PAGES_PER_TAP = 3
 
 /** A failure of this kind will fail every other item the same way, so a search stops at the first. */
 const FATAL_SEARCH_CODES = ['invalid_grant', 'unauthorized', 'bad_credentials', 'signed_out', 'rate_limited', 'not_connected', 'forbidden']
@@ -64,7 +79,9 @@ export interface SendControllerState {
 }
 
 export interface SendControllerDeps {
-  searchProducts(term: string, locationId: string, signal: AbortSignal): Promise<KrogerProduct[]>
+  searchProducts(term: string, locationId: string, signal: AbortSignal, start?: number): Promise<ProductPage>
+  /** Speaks a change the shopper asked for (VoiceOver). */
+  announce?: (text: string) => void
   addToCart(lines: CartLine[], modality: Modality): Promise<void>
   guard: SendGuard
   /** The list this screen sends from. Held in memory to tell its own sends from another list's; never logged. */
@@ -87,6 +104,16 @@ export interface SendController {
   loadItems(items: ReadonlyArray<{ id: string; text: string; checked: boolean }>): void
   search(store: KrogerStore): Promise<void>
   retry(itemId: string, store: KrogerStore): Promise<void>
+  /** Opens the item's "Change search" field, filled with the words the app used. */
+  openSearch(itemId: string): void
+  editSearch(itemId: string, text: string): void
+  cancelSearch(itemId: string): void
+  /** Searches the typed words. Too short words leave the field open with a message. */
+  submitSearch(itemId: string, store: KrogerStore): Promise<void>
+  /** Back to the results for the list item's own words, from memory when they were loaded before. */
+  originalSearch(itemId: string, store: KrogerStore): Promise<void>
+  /** "See more": the next three matches, asking for the next page when the loaded ones run out. */
+  more(itemId: string): Promise<void>
   toggle(itemId: string, upc: string): void
   setQuantity(itemId: string, quantity: number): void
   /** The user tapped an Add button. True when the confirmation should be shown. */
@@ -113,7 +140,8 @@ export function createSendController(deps: SendControllerDeps): SendController {
   const listeners = new Set<() => void>()
   let epoch = 0
   let search: AbortController | null = null
-  const retries = new Set<AbortController>()
+  /** The one request each row is waiting for, by item id. */
+  const requests = new Map<string, AbortController>()
   /** What the open confirmation will send: the rows and delivery choice seen when the user tapped Add. */
   let pending: { rows: SendRow[]; modality: Modality } | null = null
   let ownSend = false
@@ -138,6 +166,56 @@ export function createSendController(deps: SendControllerDeps): SendController {
     for (const l of [...listeners]) l()
   }
   const patchRow = (itemId: string, fn: (r: SendRow) => SendRow) => set({ rows: state.rows.map((r) => (r.itemId === itemId ? fn(r) : r)) })
+  const rowFor = (itemId: string) => state.rows.find((r) => r.itemId === itemId)
+
+  /** A send is being confirmed or is running, here or from another screen: the rows must not change under it. */
+  const busy = () => state.phase.kind === 'confirming' || state.phase.kind === 'sending' || deps.guard.state() === 'in_flight'
+
+  /** Stops the row's request, if any, and puts the row back as it was before it. */
+  function stop(itemId: string) {
+    const running = requests.get(itemId)
+    if (!running) return
+    requests.delete(itemId)
+    running.abort()
+    patchRow(itemId, (r) => settleAborted([r])[0])
+  }
+
+  /**
+   * Takes the row for a new request. `stale()` is true once a newer request took the row, the request was
+   * stopped or the app left the foreground: nothing may be written then. `parent` stops it with a whole search.
+   */
+  function claim(itemId: string, parent?: AbortSignal) {
+    stop(itemId)
+    const own = new AbortController()
+    requests.set(itemId, own)
+    const e = epoch
+    const onParent = () => {
+      if (requests.get(itemId) === own) stop(itemId)
+    }
+    parent?.addEventListener('abort', onParent)
+    return {
+      signal: own.signal,
+      stale: () => requests.get(itemId) !== own || own.signal.aborted || epoch !== e,
+      done: () => {
+        parent?.removeEventListener('abort', onParent)
+        if (requests.get(itemId) === own) requests.delete(itemId)
+      },
+    }
+  }
+
+  function abortRequests() {
+    for (const c of requests.values()) c.abort()
+    requests.clear()
+  }
+
+  const messageFor = (err: unknown) => {
+    if (err instanceof KrogerHttpError) return err.message
+    log('kroger-send', err)
+    return 'Could not search Kroger.'
+  }
+
+  const rank = (row: SendRow, words: string | null, products: ProductPage['products']) =>
+    words === null ? rankProducts(row.text, products) : rankByWords(words, products)
 
   /** One cart add. A failure is logged with its kind and how long it took, and nothing about the items or the account. */
   async function addLogged(lines: CartLine[], modality: Modality): Promise<void> {
@@ -150,24 +228,44 @@ export function createSendController(deps: SendControllerDeps): SendController {
     }
   }
 
-  async function searchOne(row: SendRow, store: KrogerStore, signal: AbortSignal): Promise<void> {
-    const term = searchTermFor(row.text)
+  /**
+   * Searches one row with the list item's words (`words` null) or the shopper's. Without `parent`, the
+   * search was asked for on this row alone, so its outcome is also spoken.
+   */
+  async function searchOne(row: SendRow, store: KrogerStore, words: string | null, parent?: AbortSignal): Promise<void> {
+    const term = words ?? searchTermFor(row.text)
     if (!term) return
-    const e = epoch
-    patchRow(row.itemId, (r) => ({ ...r, status: 'loading', error: null }))
-    // An answer that arrives after the app left the foreground, or after the search was stopped, is dropped.
-    const stale = () => signal.aborted || epoch !== e
+    const request = claim(row.itemId, parent)
+    patchRow(row.itemId, (r) => ({ ...r, status: 'loading', error: r.rejected ? r.error : null, paging: false, pageError: null }))
     try {
-      const found = await deps.searchProducts(term, store.locationId, signal)
-      if (stale()) return
-      const matches = rankProducts(row.text, found)
-      patchRow(row.itemId, (r) => withResults(r, matches, deps.memory.get(row.text)))
+      const page = await deps.searchProducts(term, store.locationId, request.signal)
+      // An answer that arrives after a newer request, or after the app left the foreground, is dropped.
+      if (request.stale()) return
+      const matches = rank(row, words, page.products)
+      patchRow(row.itemId, (r) => withResults(r, matches, deps.memory.get(r.text), { words, locationId: store.locationId, nextStart: page.nextStart }))
+      const answered = rowFor(row.itemId)
+      if (!parent && answered) deps.announce?.(matchesAnnouncement(visibleMatches(answered).length, answered.text))
     } catch (err) {
-      if (stale()) return
-      const message = err instanceof KrogerHttpError ? err.message : 'Could not search Kroger.'
-      if (!(err instanceof KrogerHttpError)) log('kroger-send', err)
-      patchRow(row.itemId, (r) => ({ ...r, status: 'error', error: message }))
+      if (request.stale()) return
+      const message = messageFor(err)
+      patchRow(row.itemId, (r) => ({ ...r, status: 'error', error: message, rejected: false, retryWords: words }))
+      if (!parent) deps.announce?.(message)
       if (err instanceof KrogerHttpError && FATAL_SEARCH_CODES.includes(err.code)) throw err
+    } finally {
+      request.done()
+    }
+  }
+
+  /** A search the shopper asked for on one row. */
+  async function searchRow(itemId: string, store: KrogerStore, words: string | null): Promise<void> {
+    const row = rowFor(itemId)
+    if (!row) return
+    // From here on the rows hold results, so they are no longer rebuilt from the list.
+    set({ searched: true })
+    try {
+      await searchOne(row, store, words)
+    } catch {
+      // The row already shows the error.
     }
   }
 
@@ -179,7 +277,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
     pending = null
     if (result.kind === 'added') {
       search?.abort()
-      for (const c of retries) c.abort()
+      abortRequests()
       deps.memory.clear()
       leftOut = null
       set({ rows: [], error: null, phase: result })
@@ -240,7 +338,12 @@ export function createSendController(deps: SendControllerDeps): SendController {
     loadItems(items) {
       if (state.searched || state.phase.kind === 'added') return
       const built = rowsForItems(items)
-      set({ rows: built.rows, skipped: built.skipped })
+      // A field already open stays open with what was typed, as long as its item reads the same.
+      const rows = built.rows.map((r) => {
+        const old = rowFor(r.itemId)
+        return old && old.text === r.text && old.draft !== null ? { ...r, draft: old.draft, draftError: old.draftError } : r
+      })
+      set({ rows, skipped: built.skipped })
     },
 
     async search(store) {
@@ -253,7 +356,11 @@ export function createSendController(deps: SendControllerDeps): SendController {
         let next = 0
         const worker = async () => {
           try {
-            while (next < todo.length && !ctl.signal.aborted) await searchOne(todo[next++], store, ctl.signal)
+            while (next < todo.length && !ctl.signal.aborted) {
+              // A row the shopper searched with their own words meanwhile is no longer this search's.
+              const row = rowFor(todo[next++].itemId)
+              if (row?.status === 'idle') await searchOne(row, store, null, ctl.signal)
+            }
           } catch (err) {
             ctl.abort() // stops the other two workers and their requests
             throw err
@@ -270,27 +377,96 @@ export function createSendController(deps: SendControllerDeps): SendController {
         if (search === ctl) set({ error: err instanceof KrogerHttpError ? err.message : 'Could not search Kroger.' })
       } finally {
         // A newer search, or the app leaving the foreground, owns the screen's state now.
-        if (search === ctl) {
-          set({ searching: false })
-          // Rows left spinning by an aborted search go back to idle, so Search shows again for them.
-          if (ctl.signal.aborted) set({ rows: settleAborted(state.rows) })
-        }
+        if (search === ctl) set({ searching: false })
       }
     },
 
     async retry(itemId, store) {
-      const row = state.rows.find((r) => r.itemId === itemId)
+      const row = rowFor(itemId)
+      if (!row || busy()) return
+      await searchRow(itemId, store, row.retryWords)
+    },
+
+    openSearch(itemId) {
+      if (busy()) return
+      patchRow(itemId, (r) => ({ ...r, draft: r.retryWords ?? r.words ?? searchTermFor(r.text) ?? r.text, draftError: null }))
+    },
+
+    editSearch(itemId, text) {
+      patchRow(itemId, (r) => (r.draft === null ? r : { ...r, draft: text, draftError: null }))
+    },
+
+    cancelSearch: (itemId) => patchRow(itemId, (r) => ({ ...r, draft: null, draftError: null })),
+
+    async submitSearch(itemId, store) {
+      const row = rowFor(itemId)
+      if (!row || row.draft === null || busy()) return
+      const term = typedTerm(row.draft)
+      if (!term) {
+        patchRow(itemId, (r) => ({ ...r, draftError: WORDS_TOO_SHORT_MESSAGE }))
+        deps.announce?.(WORDS_TOO_SHORT_MESSAGE)
+        return
+      }
+      patchRow(itemId, (r) => ({ ...r, draft: null, draftError: null }))
+      // The app's own words, sent unchanged, are the original search.
+      await searchRow(itemId, store, term === searchTermFor(row.text) ? null : term)
+    },
+
+    async originalSearch(itemId, store) {
+      if (busy()) return
+      // Whatever is still on its way for this row was for the other words.
+      stop(itemId)
+      const row = rowFor(itemId)
       if (!row) return
-      // Own controller, so leaving the foreground or the screen stops it like any search.
-      const ctl = new AbortController()
-      retries.add(ctl)
+      patchRow(itemId, (r) => ({ ...r, draft: null, draftError: null, retryWords: null }))
+      const held = row.original
+      if (held) {
+        patchRow(itemId, (r) => withResults(r, held.matches, deps.memory.get(r.text), held))
+        const back = rowFor(itemId)
+        if (back) deps.announce?.(matchesAnnouncement(visibleMatches(back).length, back.text))
+      } else if (searchTermFor(row.text)) {
+        await searchRow(itemId, store, null)
+      } else {
+        patchRow(itemId, withoutResults)
+      }
+    },
+
+    async more(itemId) {
+      const row = rowFor(itemId)
+      if (!row || busy() || row.status === 'loading' || row.paging || !hasMore(row)) return
+      const before = visibleMatches(row).length
+      const added = () => visibleMatches(rowFor(itemId) ?? row).length - before
+      const step = revealMore(row)
+      patchRow(itemId, () => step.row)
+      const term = row.words ?? searchTermFor(row.text)
+      if (!step.needsPage || !term || !row.locationId) {
+        deps.announce?.(moreAnnouncement(added(), row.text))
+        return
+      }
+      const request = claim(itemId)
+      patchRow(itemId, (r) => ({ ...r, paging: true }))
       try {
-        await searchOne(row, store, ctl.signal)
-      } catch {
-        // The row already shows the error.
+        let start = row.nextStart
+        for (let page = 0; start !== null && page < MAX_PAGES_PER_TAP; page++) {
+          const loaded = rowFor(itemId)?.matches.length ?? 0
+          const found = await deps.searchProducts(term, row.locationId, request.signal, start)
+          if (request.stale()) return
+          const ranked = rank(row, row.words, found.products)
+          patchRow(itemId, (r) => withPage(r, ranked, found.nextStart, deps.memory.get(r.text)))
+          start = found.nextStart
+          if ((rowFor(itemId)?.matches.length ?? 0) > loaded) break
+          // Pages of nothing but what is already listed: that is the end.
+          if (page === MAX_PAGES_PER_TAP - 1) patchRow(itemId, (r) => ({ ...r, nextStart: null }))
+        }
+        patchRow(itemId, (r) => ({ ...r, paging: false }))
+        deps.announce?.(moreAnnouncement(added(), row.text))
+      } catch (err) {
+        if (request.stale()) return
+        const message = messageFor(err)
+        patchRow(itemId, (r) => ({ ...r, paging: false, pageError: message }))
+        deps.announce?.(added() > 0 ? `${moreAnnouncement(added(), row.text)} ${message}` : message)
       } finally {
-        retries.delete(ctl)
-        if (ctl.signal.aborted) set({ rows: settleAborted(state.rows) })
+        request.done()
       }
     },
 
@@ -305,9 +481,15 @@ export function createSendController(deps: SendControllerDeps): SendController {
     setQuantity: (itemId, quantity) => patchRow(itemId, (r) => setQuantity(r, quantity)),
 
     requestConfirm(oneByOne, modality) {
+      // A row whose new results are still on their way is not ready to be confirmed.
+      if (state.rows.some((row) => row.status === 'loading')) return false
       const r = beginConfirm(state.phase, includedCount(state.rows), oneByOne, guardState())
       set({ phase: r.phase })
-      if (r.proceed) pending = { rows: state.rows, modality }
+      if (r.proceed) {
+        // A page still loading is dropped: the send keeps these rows and puts them back when it ends.
+        for (const id of [...requests.keys()]) stop(id)
+        pending = { rows: state.rows, modality }
+      }
       return r.proceed
     },
 
@@ -366,7 +548,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
     background() {
       epoch++
       search?.abort()
-      for (const c of retries) c.abort()
+      abortRequests()
       pending = null
       let phase = state.phase
       // A stale tap on the open confirmation must stop at beginSend, and a rejected banner would offer
@@ -387,7 +569,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
 
     dispose() {
       search?.abort()
-      for (const c of retries) c.abort()
+      abortRequests()
       // A screen opened again lists every item, so the same rule as background() applies to it. No effect
       // while a check is already due or a send is in flight (that send carries the count itself).
       if (leftOut) deps.guard.hold({ kind: 'partly', ...leftOut }, deps.listId)

@@ -6,7 +6,7 @@
  */
 import type { CartLine, KrogerStore, Modality } from './client'
 import { KrogerHttpError } from './http'
-import { searchTermFor, type KrogerProduct } from './match'
+import { MIN_SEARCH_CHARS, TOP_MATCHES, searchTermFor, type KrogerProduct } from './match'
 import type { GuardState } from './send-guard'
 
 /** At most this many list items are searched in one visit (the Products API allows 10,000 calls a day per Kroger app). */
@@ -21,7 +21,30 @@ export interface SendRow {
   itemId: string
   text: string
   status: RowStatus
+  /** Every product loaded for the search on screen, in the order shown. Later pages are only appended. */
   matches: KrogerProduct[]
+  /** How many of them the row lists. */
+  shown: number
+  /** A chosen product the results on screen do not list near the top: it is shown above them. */
+  kept: KrogerProduct | null
+  /** The shopper's own words the results are for; null for the list item's. */
+  words: string | null
+  /** The store the results are for, so a later page asks the same one. */
+  locationId: string | null
+  /** Where the next page starts; null when there is none. */
+  nextStart: number | null
+  /** A next page is being loaded. */
+  paging: boolean
+  pageError: string | null
+  /** The open "Change search" field; null while closed. */
+  draft: string | null
+  draftError: string | null
+  /** The words a failed search was for, for "Search again". */
+  retryWords: string | null
+  /** True once a search for this row has been answered. */
+  answered: boolean
+  /** The results for the list item's own words, held while the shopper's are on screen. */
+  original: OriginalResults | null
   /** The upc the user included; null while nothing is included. */
   selectedUpc: string | null
   /** A choice made earlier in this visit, shown highlighted but not included. */
@@ -32,12 +55,31 @@ export interface SendRow {
   rejected: boolean
 }
 
+export interface OriginalResults {
+  matches: KrogerProduct[]
+  shown: number
+  nextStart: number | null
+  locationId: string | null
+}
+
 export function newRow(itemId: string, text: string): SendRow {
   return {
     itemId,
     text,
     status: searchTermFor(text) ? 'idle' : 'too_short',
     matches: [],
+    shown: TOP_MATCHES,
+    kept: null,
+    words: null,
+    locationId: null,
+    nextStart: null,
+    paging: false,
+    pageError: null,
+    draft: null,
+    draftError: null,
+    retryWords: null,
+    answered: false,
+    original: null,
     selectedUpc: null,
     suggestedUpc: null,
     quantity: 1,
@@ -63,16 +105,56 @@ export function clampQuantity(product: KrogerProduct | undefined, quantity: numb
 }
 
 export function selectedProduct(row: SendRow): KrogerProduct | undefined {
-  return row.selectedUpc ? row.matches.find((m) => m.upc === row.selectedUpc) : undefined
+  if (!row.selectedUpc) return undefined
+  return row.kept?.upc === row.selectedUpc ? row.kept : row.matches.find((m) => m.upc === row.selectedUpc)
+}
+
+/** The loaded results other than the kept product, which is shown once, above them. */
+function listed(row: SendRow): KrogerProduct[] {
+  return row.kept ? row.matches.filter((m) => m.upc !== row.kept?.upc) : row.matches
+}
+
+/** The results the row lists below the kept product. */
+export function visibleMatches(row: SendRow): KrogerProduct[] {
+  return listed(row).slice(0, row.shown)
+}
+
+/** Every product on the row, in screen order. Only these can be tapped. */
+export function rowProducts(row: SendRow): KrogerProduct[] {
+  return row.kept ? [row.kept, ...visibleMatches(row)] : visibleMatches(row)
+}
+
+/** Whether "See more" has anything to show: results already loaded, or another page. */
+export function hasMore(row: SendRow): boolean {
+  return listed(row).length > row.shown || row.nextStart !== null
+}
+
+/**
+ * "See more": three more of the loaded results at once. `needsPage` says the next page is wanted to make up
+ * the three. After a page that failed, the row is still owed the rest of that step, so it asks for no more.
+ */
+export function revealMore(row: SendRow): { row: SendRow; needsPage: boolean } {
+  const length = listed(row).length
+  const shown = row.pageError ? row.shown : Math.min(row.shown, length) + TOP_MATCHES
+  return { row: { ...row, shown, pageError: null }, needsPage: shown > length && row.nextStart !== null }
+}
+
+/** A further page, ranked by the caller: what is new goes after what is loaded, so nothing shown moves. */
+export function withPage(row: SendRow, ranked: readonly KrogerProduct[], nextStart: number | null, suggestedUpc: string | undefined): SendRow {
+  const have = new Set(row.matches.map((m) => m.upc))
+  if (row.kept) have.add(row.kept.upc)
+  const fresh = ranked.filter((p) => !have.has(p.upc))
+  const suggested = row.suggestedUpc ?? (suggestedUpc && fresh.some((m) => m.upc === suggestedUpc) ? suggestedUpc : null)
+  return { ...row, matches: [...row.matches, ...fresh], nextStart, suggestedUpc: suggested }
 }
 
 /** Tap a product: include it, or tap the included one again to leave the item out. */
 export function toggleSelect(row: SendRow, upc: string): SendRow {
-  if (!row.matches.some((m) => m.upc === upc)) return row
+  const product = rowProducts(row).find((m) => m.upc === upc)
+  if (!product) return row
   // Changing the choice ends the "Kroger did not accept this item" mark from an earlier one-at-a-time send.
   const cleared = row.rejected ? { rejected: false, error: null } : {}
   if (row.selectedUpc === upc) return { ...row, ...cleared, selectedUpc: null }
-  const product = row.matches.find((m) => m.upc === upc)
   return { ...row, ...cleared, selectedUpc: upc, quantity: clampQuantity(product, row.quantity) }
 }
 
@@ -80,15 +162,56 @@ export function setQuantity(row: SendRow, quantity: number): SendRow {
   return { ...row, quantity: clampQuantity(selectedProduct(row), quantity) }
 }
 
-export function withResults(row: SendRow, matches: KrogerProduct[], suggestedUpc: string | undefined): SendRow {
+/** What a set of results was searched with. The default is the list item's words and no further page. */
+export interface SearchedWith {
+  words?: string | null
+  locationId?: string | null
+  nextStart?: number | null
+  shown?: number
+}
+
+/**
+ * New results for a row, replacing those on screen. A product already chosen stays chosen, with its
+ * quantity: in its place when the new results list it at the top, else kept above them.
+ */
+export function withResults(row: SendRow, matches: KrogerProduct[], suggestedUpc: string | undefined, found: SearchedWith = {}): SendRow {
+  const words = found.words ?? null
+  const shown = found.shown ?? TOP_MATCHES
+  const chosen = selectedProduct(row)
+  // The fresh copy of the chosen product, when the new results have one.
+  const current = chosen ? (matches.find((m) => m.upc === chosen.upc) ?? chosen) : undefined
+  const atTop = !!chosen && matches.slice(0, shown).some((m) => m.upc === chosen.upc)
+  const onScreen: OriginalResults | null = row.answered ? { matches: row.matches, shown: row.shown, nextStart: row.nextStart, locationId: row.locationId } : null
   return {
     ...row,
     status: 'done',
     matches,
+    shown,
+    kept: current && !atTop ? current : null,
+    words,
+    locationId: found.locationId ?? null,
+    nextStart: found.nextStart ?? null,
+    paging: false,
+    pageError: null,
+    retryWords: null,
+    answered: true,
+    original: words === null ? null : row.words === null ? onScreen : row.original,
     error: null,
     rejected: false,
-    selectedUpc: null,
+    selectedUpc: current?.upc ?? null,
+    quantity: current ? clampQuantity(current, row.quantity) : row.quantity,
     suggestedUpc: suggestedUpc && matches.some((m) => m.upc === suggestedUpc) ? suggestedUpc : null,
+  }
+}
+
+/** Back to the list item's words when there is nothing to search or show for them: only a chosen product stays. */
+export function withoutResults(row: SendRow): SendRow {
+  const chosen = selectedProduct(row)
+  return {
+    ...newRow(row.itemId, row.text),
+    kept: chosen ?? null,
+    selectedUpc: chosen?.upc ?? null,
+    quantity: row.quantity,
   }
 }
 
@@ -136,6 +259,35 @@ export const NOTHING_BOUGHT_MESSAGE = 'Nothing has been bought. Check out in you
 /** What VoiceOver reads for the spinner row of an item that is being searched. */
 export function searchingLabel(itemText: string): string {
   return `Searching ${STORE_NAME} for ${itemText}`
+}
+
+export const CHANGE_SEARCH_LABEL = 'Change search'
+export const SEARCH_WORDS_LABEL = 'Search'
+export const CANCEL_SEARCH_LABEL = 'Cancel'
+export const SEE_MORE_LABEL = 'See more'
+export const NO_MORE_MATCHES = 'No more matches'
+export const BACK_TO_ORIGINAL_LABEL = 'Back to the original search'
+export const KEPT_LABEL = 'Your choice from an earlier search'
+export const WORDS_TOO_SHORT_MESSAGE = `Type at least ${MIN_SEARCH_CHARS} characters to search ${STORE_NAME}.`
+export const SEARCH_WORDS_HINT = `At least ${MIN_SEARCH_CHARS} characters. ${STORE_NAME} searches the first 8 words. Your list item stays as it is.`
+export const ITEM_TOO_SHORT_MESSAGE = `This item is too short to search. Tap ${CHANGE_SEARCH_LABEL} to type other words.`
+
+export function searchedForMessage(words: string): string {
+  return `Searched for: ${words}`
+}
+
+export function nothingFoundMessage(typed: boolean): string {
+  return `${STORE_NAME} found nothing for ${typed ? 'these words' : 'this item'} at your store.`
+}
+
+/** Spoken when a search the shopper asked for on one item is answered. */
+export function matchesAnnouncement(count: number, itemText: string): string {
+  return count === 0 ? `${STORE_NAME} found nothing for ${itemText}.` : `${count} ${count === 1 ? 'match' : 'matches'} for ${itemText}.`
+}
+
+/** Spoken after "See more". */
+export function moreAnnouncement(added: number, itemText: string): string {
+  return added === 0 ? `${NO_MORE_MATCHES} for ${itemText}.` : `${added} more ${added === 1 ? 'match' : 'matches'} for ${itemText}.`
 }
 
 export const NOTHING_INCLUDED_MESSAGE = 'Nothing is included. Tap the products you want first.'
@@ -446,9 +598,15 @@ export function showSearch(rows: readonly SendRow[]): boolean {
   return rowsToSearch(rows).length > 0
 }
 
-/** After a search was stopped (a fatal error, leaving): rows still spinning go back to idle, so Search can run them again. */
+/**
+ * After a request was stopped (a fatal error, a newer request, leaving): rows still spinning go back to
+ * what they were, so Search can run them again.
+ */
 export function settleAborted(rows: readonly SendRow[]): SendRow[] {
-  return rows.map((r) => (r.status === 'loading' ? { ...r, status: 'idle' as const } : r))
+  return rows.map((r) => {
+    const status: RowStatus = r.status !== 'loading' ? r.status : r.answered ? 'done' : searchTermFor(r.text) ? 'idle' : 'too_short'
+    return r.status === status && !r.paging ? r : { ...r, status, paging: false }
+  })
 }
 
 /**

@@ -181,9 +181,9 @@ describe('ranking', () => {
     const ranked = rankProducts('milk', [p({ upc: 'a', description: 'Milk' }), p({ upc: 'b', description: 'Milk', price: { regular: 2, promo: null } }), p({ upc: 'c', description: 'Milk' })])
     expect(ranked.map((r) => r.upc)).toEqual(['b', 'a', 'c'])
   })
-  it('keeps the top three only and each upc once', () => {
+  it('keeps every product, each upc once', () => {
     const many = ['1', '2', '3', '4', '5'].map((u) => p({ upc: u, description: 'Milk' }))
-    expect(rankProducts('milk', [...many, p({ upc: '1', description: 'Milk' })])).toHaveLength(3)
+    expect(rankProducts('milk', [...many, p({ upc: '1', description: 'Milk' })]).map((r) => r.upc)).toEqual(['1', '2', '3', '4', '5'])
   })
   it('does not change any value of a product', () => {
     const before = JSON.stringify(products)
@@ -194,7 +194,7 @@ describe('ranking', () => {
   it('ranks the documented sample: whole milk finds the milk products before the syrup', () => {
     const ranked = rankProducts('whole milk', products)
     expect(ranked.map((r) => r.upc)[0]).toBe('0001111060903')
-    expect(ranked.map((r) => r.upc)).not.toContain('0001111099999')
+    expect(ranked.map((r) => r.upc).at(-1)).toBe('0001111099999')
   })
 })
 

@@ -84,7 +84,8 @@ describe('store chain', () => {
 describe('products', () => {
   it('searches by term and location with limit 10', async () => {
     const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: PRODUCTS_RESPONSE }])
-    const products = await client.searchProducts('whole milk', '01400376')
+    const { products, nextStart } = await client.searchProducts('whole milk', '01400376')
+    expect(nextStart).toBeNull()
     expect(products.map((p) => p.upc)).toEqual(['0001111041700', '0001111042210', '0001111060903', '0001111099999'])
     expect(f.calls[1].url).toBe('https://api.kroger.com/v1/products?filter.term=whole%20milk&filter.locationId=01400376&filter.limit=10')
   })
