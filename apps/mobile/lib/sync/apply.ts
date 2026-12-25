@@ -43,8 +43,8 @@ import {
   kvReadJson,
   kvWriteJson,
   readFollowedDeletions,
-  readHeldBack,
   readInflight,
+  readKeptBack,
   readReplaceLeft,
   writeFollowedDeletions,
   writeReplaceLeft,
@@ -334,22 +334,22 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         parseRecordName(e[0])?.table === 'events' && isPlainObject(e[1]) && [e[1].master, e[1].other, e[1].start].every((x) => typeof x === 'string')
     )
   )
-  // Rows CloudKit refused (8.1 step 3).
-  const heldBack = await readHeldBack(t)
+  // Rows CloudKit refused, or that wait for such a row (8.1 step 3).
+  const keptBack = await readKeptBack(t)
   /**
-   * Whether a row here was refused and iCloud has no version of it: no other device has it. It gives its place to a
-   * row that iCloud has (8.5, #422), or that one would be deleted everywhere for a row nobody else gets. An entry of
-   * an earlier build or edit counts too: the row is still not in iCloud.
+   * Whether a row here is kept back and iCloud has no version of it: no other device has it. It gives its place to a
+   * row that iCloud has (8.5, #422), or that one would be deleted everywhere for a row nobody else gets. A row that
+   * could go now, after an edit or an app update, counts too: it is still not in iCloud.
    */
-  const refusedHere = async (table: string, id: unknown): Promise<boolean> => {
+  const onlyHere = async (table: string, id: unknown): Promise<boolean> => {
     const name = recordName(table, String(id))
     // A version of it in this batch, or waiting in quarantine, is one iCloud has.
-    return name in heldBack && !toWrite.has(name) && !waiting(name) && (await knownOf(name))?.deleted !== false
+    return keptBack.has(name) && !toWrite.has(name) && !waiting(name) && (await knownOf(name))?.deleted !== false
   }
   /** The rows that can win a place: not a refused one, unless there is no other. */
   const contenders = async <T extends { id: string }>(table: string, rows: readonly T[]): Promise<readonly T[]> => {
     const out: T[] = []
-    for (const r of rows) if (!(await refusedHere(table, r.id))) out.push(r)
+    for (const r of rows) if (!(await onlyHere(table, r.id))) out.push(r)
     return out.length > 0 ? out : rows
   }
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
@@ -616,7 +616,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const p = parseRecordName(rec.name)
     if (!winner || !p || known.get(rec.name)?.changeTag !== rec.changeTag) return false
     const name = recordName(winner.table, winner.rowId)
-    if (await refusedHere(winner.table, winner.rowId)) return false
+    if (await onlyHere(winner.table, winner.rowId)) return false
     if (deletionNames.has(name) || pending.get(name) === 'D' || !isSyncTable(winner.table) || !(await rowExists(winner.table, winner.rowId))) return false
     return !!(await t.get(`SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND op <> 'D' LIMIT 1`, [p.table, p.rowId]))
   }
@@ -1017,7 +1017,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         const winner = derived.has(w.name) ? parseRecordName(followed.folds[w.name] ?? '') : null
         if (!winner) continue
         const name = recordName(winner.table, winner.rowId)
-        if (await refusedHere(winner.table, winner.rowId)) {
+        if (await onlyHere(winner.table, winner.rowId)) {
           back.set(winner.rowId, [...(back.get(winner.rowId) ?? []), w])
           continue
         }

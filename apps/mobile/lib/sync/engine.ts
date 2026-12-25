@@ -68,6 +68,7 @@ import {
   readFollowedDeletions,
   readHeldBack,
   readInflight,
+  readKeptBack,
   readReplaceLeft,
   readStatus,
   readTokens,
@@ -106,6 +107,8 @@ export const BATCH_SIZE = 200
 export const MAX_GROUP = 400
 /** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
+/** The tables in which only one row can have a place (8.5): those with a natural key, and the chores done. */
+const PLACE_TABLES: ReadonlySet<string> = new Set([...NATURAL_KEY_TABLES, 'task_completions'])
 /** A deletion this device derived is sent on a fetch of the zone at most this old (8.1 step 2, #407, #411). */
 export const FRESH_FETCH_MS = 5_000
 /** Fetches in a row made for that, before the deletion goes on the last one whatever its age. */
@@ -1175,6 +1178,11 @@ export class SyncEngine {
     const canonical = (w: Record<string, string[]>) => JSON.stringify(Object.keys(w).sort().map((k) => [k, [...w[k]].sort()]))
     const waitsChanged = !validWaits || canonical(nextWaits) !== canonical(rememberedWaits)
 
+    // New rows that wait for a held-back row: they give their place to a row in iCloud (8.5, #422). Not while the
+    // derived deletions wait: then saves wait for those too, and go with them.
+    const waitingRows = keepFollowed ? [] : [...waiting].filter((n) => notSent.has(n) && PLACE_TABLES.has(parseRecordName(n)!.table)).sort()
+    const waitingRowsChanged = JSON.stringify(waitingRows) !== ((await kvRead(this.db, KV_KEYS.syncWaitingRows)) ?? '[]')
+
     const status = await readStatus(this.db)
     const inflight = await readInflight(this.db)
     const pendingNames = new Set(lastEntry.keys())
@@ -1188,6 +1196,7 @@ export class SyncEngine {
       staleInflight.length > 0 ||
       refusedGone ||
       waitsChanged ||
+      waitingRowsChanged ||
       (status.deletionsWaiting ?? 0) !== deletionsWaiting ||
       (status.savesWaiting ?? 0) !== savesWaiting
     ) {
@@ -1203,6 +1212,10 @@ export class SyncEngine {
         if (waitsChanged) {
           if (Object.keys(nextWaits).length > 0) await kvWriteJson(t, KV_KEYS.syncSeriesWaits, nextWaits)
           else await kvDelete(t, KV_KEYS.syncSeriesWaits)
+        }
+        if (waitingRowsChanged) {
+          if (waitingRows.length > 0) await kvWriteJson(t, KV_KEYS.syncWaitingRows, waitingRows)
+          else await kvDelete(t, KV_KEYS.syncWaitingRows)
         }
         await writeStatus(t, { ...(await this.counts(t)), savesWaiting, deletionsWaiting })
       })
@@ -1318,7 +1331,7 @@ export class SyncEngine {
     /** Deletions of rows that lost their place to a refused one, decided again in this push (#422). */
     const decidedAgain = new Set<string>()
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
-      // A row that won a place here, and CloudKit then refused it (8.5, #422): the row that lost is still in iCloud. Its
+      // A row that won a place here, and is kept back since (refused, or waiting for a refused one, 8.5, #422): the row that lost is still in iCloud. Its
       // deletion does not go. The whole zone is read again instead, where that row takes the place. Once per row in a
       // push: a row the zone no longer has cannot come back, and its deletion may go.
       const lostToRefused = (await this.lostToRefused(items)).filter((n) => !decidedAgain.has(n))
@@ -1566,15 +1579,15 @@ export class SyncEngine {
     return false
   }
 
-  /** The planned deletions of rows that lost their place to a row that is held back and not in iCloud (8.5, #422). */
+  /** The planned deletions of rows that lost their place to a row that is kept back and not in iCloud (8.5, #422). */
   private async lostToRefused(items: readonly PushItem[]): Promise<string[]> {
     const { folds } = await readFollowedDeletions(this.db)
     if (Object.keys(folds).length === 0) return []
-    const heldBack = await readHeldBack(this.db)
+    const keptBack = await readKeptBack(this.db)
     const out: string[] = []
     for (const { name, op } of items) {
       const winner = op.kind === 'delete' ? folds[name] : undefined
-      if (winner !== undefined && winner in heldBack && !(await this.isLive(winner))) out.push(name)
+      if (winner !== undefined && keptBack.has(winner) && !(await this.isLive(winner))) out.push(name)
     }
     return out
   }
