@@ -272,14 +272,25 @@ describe('a person twice on one event', () => {
   })
 })
 
-describe('a person on an event twice, and a person deletes the event', () => {
-  it('here and elsewhere: a Replace that has it brings back the row that lost, since the winner went with the event', async () => {
-    const h = await folded(FOLDS[2])
-    await h.tablet.remove('events', 'P')
-    await failedPush(h, h.tablet)
+describe('a person on an event twice, and the event is deleted elsewhere', () => {
+  it('the winner, never sent, goes with the event: a Replace that has the event and the other row brings both back', async () => {
+    const h = await threeDevices([event('P')])
     await h.phone.remove('events', 'P')
+    let done = false
+    h.ck.onBefore(async (call) => {
+      if (done || call.method !== 'modifyAtomic' || call.user !== h.phone.user) return
+      done = true
+      await h.ipad.insert(...eventMember('b', 'P'))
+      expect((await h.ipad.sync()).kind).toBe('ok')
+      await turnOffSync(h.ipad.db)
+      await h.tablet.insert(...eventMember('a', 'P'))
+      await failedPush(h, h.tablet)
+    })
     expect((await h.phone.sync()).kind).toBe('ok')
-    await h.tablet.sync()
+    h.ck.onBefore(null)
+    await failedPush(h, h.tablet)
+    // Nobody deleted the winner itself, so the other row's deletion is nobody's choice either.
+    expect(await pendingDeletions(h.tablet)).toEqual(['event_members:a', 'event_members:b'])
     await claim(h)
     await upload(h)
     await expectRows(h, ['event_members:b', 'events:P'], ['event_members:a'])
@@ -388,13 +399,18 @@ describe('a pantry item whose amount another one took', () => {
     await expectPantry(h, [])
   })
 
-  it('both are in iCloud, and another device changes the one that took it, which replaces the merge here: a full fetch adds the other again', async () => {
+  it.each([['a full fetch brings both', true], ['the other one is changed later', false]] as const)('both are in iCloud, and another device changes the one that took it, which replaces the merge here; %s: added again, once', async (_name, together) => {
     const h = await bothInCloud()
     await failedPush(h, h.tablet)
     expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
     const row = { ...(await h.tablet.get('pantry_items', 'a')), quantity: '1', category: 'shelf' }
     putRow(h.ck, h.zone, 'pantry_items', row, '2026-12-01T13:00:00.000Z|elsewhere')
-    h.ck.expireTokens(h.zone)
+    if (together) h.ck.expireTokens(h.zone)
+    else {
+      await failedPush(h, h.tablet)
+      expect(await pantry(h.tablet)).toEqual(['a Flour 1'])
+      putRow(h.ck, h.zone, 'pantry_items', { ...(await h.phone.get('pantry_items', 'b')), category: 'shelf' }, '2026-12-01T13:00:01.000Z|elsewhere')
+    }
     for (let i = 0; i < 3; i++) expect((await h.tablet.sync()).kind).toBe('ok')
     await expectPantry(h, ['a Flour 3'])
   })
@@ -486,6 +502,17 @@ describe('a dinner that lost its day', () => {
     await upload(h)
     // The Replace fetched the zone after the tablet's push, and deletes what the iPad does not have.
     await expectRows(h, h.lost, ['meals:soup', h.winner])
+  })
+
+  it('a person changes the winner during a Replace that does not finish: that is sent', async () => {
+    const h = await folded(FOLDS[0])
+    await claim(h)
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    await h.tablet.update('meals', 'pizza', { title: 'Pizza with olives' })
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(await pendingSaves(h.tablet)).toEqual([])
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect((await h.phone.get('meals', 'pizza'))?.title).toBe('Pizza with olives')
   })
 
   it('a person plans another dinner that day during the Replace, once the winner is gone: every device keeps that one', async () => {
@@ -827,6 +854,7 @@ describe.each(FAMILIES.map((f) => [f.name, f] as const))('%s: a person deletes i
     for (let i = 0; i < 2; i++) for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.sync()).kind).toBe('ok')
     for (const n of all) expect(await has(h.ipad, n), n).toBe(true)
     for (const n of all.slice(0, -1)) expect(await has(h.tablet, n), n).toBe(true)
+    expect(JSON.parse((await h.ipad.kv(KV_KEYS.syncReplaceLeft)) ?? '[]')).toEqual([lastName])
     appUpdate(h)
     await expectRows(h, all)
   })

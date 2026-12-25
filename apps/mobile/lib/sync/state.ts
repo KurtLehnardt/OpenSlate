@@ -280,8 +280,8 @@ export function decidedByPerson(f: FollowedDeletions, name: string, deleting: (n
  * received from elsewhere too): the other deletion is theirs as well, and only the pending one said so (#411).
  */
 export function dropDecidedByPerson(f: FollowedDeletions, done: (winner: string) => boolean): boolean {
-  const theirs = Object.entries(f.folds).filter(([, winner]) => f.rows[winner] === undefined && done(winner))
-  for (const [name] of theirs) {
+  const theirs = Object.keys(f.folds).filter((name) => decidedByPerson(f, name, done))
+  for (const name of theirs) {
     delete f.rows[name]
     delete f.folds[name]
   }
