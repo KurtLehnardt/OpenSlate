@@ -327,11 +327,13 @@ describe('searching an item with other words on the Kroger send screen', () => {
     app.allowConsoleError(/kroger/)
     await searchWords(app, 'oat milk')
     await include(app, 'Oat Milk number 1')
+    await app.press('More Oat Milk number 1') // so that Fewer is on before the send
     await app.press('Add 1 to Kroger cart')
     await app.answerAlert('Add to my Kroger cart')
     const off = (label: string | RegExp) => app.screen.getByLabel(label).getAttribute('aria-disabled')
     expect(off(/Oat Milk number 2, .*Double tap to include/)).toBe('true')
     expect(off('More Oat Milk number 1')).toBe('true')
+    expect(off('Fewer Oat Milk number 1')).toBe('true')
     const before = searches.length
     expect(off('Search Kroger for 1 item')).toBe('true')
     expect(searches).toHaveLength(before)
@@ -340,6 +342,18 @@ describe('searching an item with other words on the Kroger send screen', () => {
     expect(off(/Oat Milk number 2, .*Double tap to include/)).not.toBe('true')
     expect(off('More Oat Milk number 1')).not.toBe('true')
     expect(off('Search Kroger for 1 item')).not.toBe('true')
+  })
+
+  it('offers the way back when the first search, with other words, failed', async () => {
+    const { app, searches, hold } = await onSendScreen()
+    app.allowConsoleError(/kroger/)
+    hold.fail = true
+    await searchWords(app, 'oat milk')
+    hold.fail = false
+    await app.press(BACK)
+    expect(searches.at(-1)).toEqual(['whole milk', null])
+    expect(listed(app)).toEqual(names('Whole', 1, 3))
+    expect(app.screen.queryByLabel(BACK)).toBeNull()
   })
 
   it('limits the field to what is sent', async () => {
