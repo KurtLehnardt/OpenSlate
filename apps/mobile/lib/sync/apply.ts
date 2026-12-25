@@ -832,12 +832,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const superseded = new Set(deletedAsReceived.filter((name) => pending.get(name) === 'D'))
   if (superseded.size > 0) {
     const cascades = async (table: string) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE').map((fk) => fk.table)
-    /** The tables a row of `table` can go with, through however many parents. */
-    const ancestors = async (table: string) => {
-      const all = new Set<string>()
-      for (const queue = [table]; queue.length > 0; ) for (const p of await cascades(queue.pop()!)) if (!all.has(p)) queue.push((all.add(p), p))
-      return all
-    }
     const log = await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])
     for (let i = log.length - 1; i >= 0; i--) {
       if (log[i].op !== 'D') continue
@@ -850,6 +844,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       const tables = new Set<string>()
       /** The tables of the received parents and of the rows noted. */
       const from = new Set<string>()
+      /** The tables the rows noted can go with. */
       const possible = new Set<string>()
       let j = i
       for (; j >= 0; j--) {
@@ -857,10 +852,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         if (e.op === 'D') {
           const name = recordName(e.table_name, e.row_id)
           // One noted before keeps its note, which knew every parent deleted with it.
-          if (followed.rows[name] === undefined && (await cascades(e.table_name)).some((table) => from.has(table))) {
+          const parents = await cascades(e.table_name)
+          if (followed.rows[name] === undefined && parents.some((table) => from.has(table))) {
             followed.rows[name] = run!
             from.add(e.table_name)
-            for (const table of await ancestors(e.table_name)) possible.add(table)
+            for (const table of parents) possible.add(table)
           }
           if (superseded.has(name)) {
             run ??= name

@@ -794,6 +794,38 @@ export class SyncEngine {
   }
 
   /**
+   * The pending deletions that wait for a Replace: the noted ones (sync.followedDeletions), and with one that may
+   * stand for a person's delete, those of the parents it may have gone with, their parents included (#407). Sent
+   * ahead of it, such a parent could come back, at once or after CloudKit refused it from the Replace, while the
+   * row's deletion still goes. A delete logs a parent after its children; only the parents of rows held in
+   * quarantine, which their run names, are logged before them.
+   */
+  private async withTheirParents(
+    entries: readonly { table_name: string; row_id: string; seq: number; op: string }[],
+    rows: Readonly<Record<string, string>>,
+    runs: Readonly<Record<string, readonly string[]>>
+  ): Promise<Set<string>> {
+    const inRuns = new Set(Object.values(runs).flat())
+    const wait = new Set<string>()
+    /** The tables a row found so far can go with. */
+    const above = new Set<string>()
+    for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
+      const name = recordName(e.table_name, e.row_id)
+      if (e.op !== 'D' || !(name in rows || inRuns.has(name) || above.has(e.table_name))) continue
+      wait.add(name)
+      if (rows[name] === '') continue
+      for (const queue = [e.table_name]; queue.length > 0; ) {
+        for (const fk of await this.foreignKeys(queue.pop()!)) {
+          if (fk.setNull || above.has(fk.table)) continue
+          above.add(fk.table)
+          queue.push(fk.table)
+        }
+      }
+    }
+    return wait
+  }
+
+  /**
    * Collect the pending changes up to `high` as ordered batch items (8.1 steps 1
    * to 3). `ungrouped`: groups CloudKit refused as one request in this push; their
    * items go one by one, in order (#288, #292).
@@ -815,11 +847,9 @@ export class SyncEngine {
     const detached = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncDetached)) ?? {}
     // Deletions that only followed a parent's are not sent while a Replace, which may bring that parent and the row
     // back, is not done or not wholly read here (8.4, #407). The record is an orphan in the cloud meanwhile, as it was.
-    // Nor are the deletions a person here made of a parent such a row may have gone with: sent ahead of the row's, the
-    // parent could come back, now or later, and the row's deletion would still go.
     const { rows: followed, runs } = await readFollowedDeletions(this.db)
-    const keepWith = new Set(Object.values(runs).flat())
     const keepFollowed = Object.keys(followed).length > 0 && ((await kvRead(this.db, KV_KEYS.syncReplacing)) !== null || (await readTokens(this.db)).zone === null)
+    const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, runs) : new Set<string>()
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
     const stale = new Set(
@@ -874,7 +904,7 @@ export class SyncEngine {
     const saves = new Map<string, { parents: string[]; live: boolean; holdsKey: boolean; override: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
-      if (keepFollowed && e.op === 'D' && (name in followed || keepWith.has(name))) {
+      if (e.op === 'D' && followedWait.has(name)) {
         // Perhaps, or for a parent certainly, a person's own deletion of the row, whose natural key a row added since
         // may take: that save waits too, since a table's deletions go ahead of it (8.1 step 2). A row that certainly
         // followed held a key of the parent it went with, which nothing else takes while that parent is gone.

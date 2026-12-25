@@ -434,7 +434,7 @@ const BOTH: Both[] = [
  * Every device has all the rows. The iPad turns sync off, a person on the tablet deletes what `both` says, and the
  * phone's deletions reach iCloud in `pulls`: the tablet, whose pushes all fail, pulls after each.
  */
-async function deletedOnBoth(both: Pick<Both, 'rows' | 'deletes'>, pulls: readonly (readonly string[])[], opts: { ipadBatch?: number; before?: (tablet: SimDevice) => Promise<void> } = {}) {
+async function deletedOnBoth(both: Pick<Both, 'rows' | 'deletes'>, pulls: readonly (readonly string[])[], opts: { ipadBatch?: number; before?: (tablet: SimDevice, phone: SimDevice) => Promise<void> } = {}) {
   const ck = new FakeCloudKit()
   const zone = ownerZone('owner')
   const { ipad, phone } = await makePair(ck, {
@@ -446,7 +446,7 @@ async function deletedOnBoth(both: Pick<Both, 'rows' | 'deletes'>, pulls: readon
   const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
   expect((await tablet.engine.join(zone)).kind).toBe('joined')
   await turnOffSync(ipad.db)
-  await opts.before?.(tablet)
+  await opts.before?.(tablet, phone)
   for (const [table, row] of both.deletes) await tablet.remove(table, String(row.id))
   for (const names of pulls) {
     for (const name of names) ck.remove(zone, name)
@@ -578,6 +578,27 @@ describe('a parent deleted on the tablet, of which the phone deleted only one ro
     expect((await h.tablet.sync()).kind).toBe('ok')
     await syncUntilQuiet([h.phone, h.tablet])
     for (const n of names) expect(h.ck.rowNames(h.zone)).not.toContain(n)
+  })
+
+  // The parent of a row held only in quarantine is noted by name, and its own parent is not (seed 7253 of a narrower fuzz).
+  it("a dinner whose event has a member the tablet holds in quarantine: the dinner's deletion and the event's wait together, and stand", async () => {
+    const dinner = [meal, event('E', { meal_id: 'M' })]
+    const h = await deletedOnBoth({ rows: dinner, deletes: [meal] }, [], {
+      before: async (tablet, phone) => {
+        tablet.remake({ extraValidate: (table, row) => (table === 'event_members' && row.id === 'x' ? 'stricter' : null) })
+        await phone.insert('event_members', { id: 'x', event_id: 'E', member_id: 'm2' })
+        expect((await phone.sync()).kind).toBe('ok')
+        expect((await tablet.sync()).kind).toBe('ok')
+        expect((await tablet.quarantine()).map((q) => q.record_name)).toEqual(['event_members:x'])
+      },
+    })
+    await h.claim()
+    const from = h.ck.calls.length
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(sentNames(h.ck, 'owner', from).flat()).toEqual([])
+    expect((await pendingDeletions(h.tablet)).sort()).toEqual(['event_members:x', 'events:E', 'meals:M'])
+    await h.upload()
+    await expectRows(h, [], [...dinner.map(nameOf), 'event_members:x'])
   })
 
   it("the event of a dinner: another dinner planned for that day during the Replace waits for the first one's deletion", async () => {
