@@ -780,8 +780,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         if (own === null) {
           // Already without a master here: only the master its version names changes.
           if (here && (await setMaster(v.id, next, v.local.updated_at, v.row.original_start))) moved.add(v.name)
-          else if (next !== null) detached[v.name] = next
-          else delete detached[v.name]
+          else if (next !== null) {
+            // With the original start under it, or an edit here would push that master with the slot of the deleted one.
+            if (await setMaster(v.id, null, v.local.updated_at, v.row.original_start)) moved.add(v.name)
+            detached[v.name] = next
+          } else delete detached[v.name]
           continue
         }
         if (await setMaster(v.id, here ? next : null, v.local.updated_at, v.row.original_start)) {

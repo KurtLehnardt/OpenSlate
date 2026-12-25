@@ -914,6 +914,51 @@ describe('an override held here without its master (#289)', () => {
     for (const d of [ipad, phone]) expect((await d.get('events', 'O'))?.recurrence_parent_id, d.name).toBe('N2')
   })
 
+  // Review of #419, a fuzz seed of its own: the master changed, but the original start stayed the deleted master's.
+  for (const edited of ['before', 'after'] as const) {
+    it(`split again backward while it waits (the first new master deleted, a second one it refuses too), the iPad editing it ${edited} it pulls that: the push sends the second master with its own slot`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await seriesPair(ck, { ipad: { engine: { extraValidate: strict } } })
+      await split(phone, 'Soccer!')
+      expect((await phone.sync()).kind).toBe('ok')
+      expect((await ipad.sync()).kind).toBe('ok')
+      expect(await events(ipad)).toEqual(['O<-'])
+      expect(JSON.parse((await ipad.kv('sync.detached'))!)).toEqual({ 'events:O': 'N' })
+      // Everything of N a day earlier, before its start: N2 on Mondays, O's slot moved with it, N deleted.
+      await phone.insert('events', { id: 'N2', household_id: 'h1', title: 'Soccer again!', start_time: '2026-11-30T17:00:00', end_time: '2026-11-30T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      await phone.update('events', 'O', { recurrence_parent_id: 'N2', original_start: '2026-12-07T17:00:00' })
+      await phone.remove('events', 'N')
+      expect((await phone.sync()).kind).toBe('ok')
+      const edit = async () => {
+        ipad.tick(60_000)
+        await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+      }
+      if (edited === 'before') await edit()
+      else {
+        // Only the row here follows: nothing is pushed for it.
+        const sent: string[] = []
+        ck.onBefore(async (call) => {
+          if (call.method === 'modifyAtomic') sent.push(...(call.names ?? []))
+        })
+        expect((await ipad.sync()).kind).toBe('ok')
+        ck.onBefore(null)
+        expect(sent).toEqual([])
+        await edit()
+      }
+      await syncUntilQuiet([ipad, phone])
+      await syncUntilQuiet([phone, ipad])
+      expect(ck.rows(zone)['events:O']).toMatchObject({ title: 'Soccer far field (iPad)', recurrence_parent_id: 'N2', original_start: '2026-12-07T17:00:00' })
+      ipad.remake({ build: '2', extraValidate: undefined })
+      await syncUntilQuiet([ipad, phone])
+      for (const d of [ipad, phone]) {
+        expect(await events(d), d.name).toEqual(['N2<-', 'O<N2'])
+        // Its day in the series is replaced by O, so the day does not show twice.
+        expect((await d.get('events', 'O'))?.original_start, d.name).toBe('2026-12-07T17:00:00')
+        expect(await members(d), d.name).toEqual(['emO@O'])
+      }
+    })
+  }
+
   it('its master is deleted elsewhere without it: it goes with it, and its deletion is pushed', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await seriesPair(ck, { ipad: { engine: { extraValidate: strict } } })
@@ -1911,6 +1956,36 @@ describe('a merge that put an override back under the old series, whose deletion
     await syncUntilQuiet([phone, ipad])
     for (const d of [ipad, phone]) expect(await events(d), d.name).toEqual([])
     expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual([])
+  })
+
+  it("the person on the iPad splits S again, to M, before S's deletion arrives: O stays under M and does not go to N", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await moveWithoutDeletion(ck)
+    ipad.tick(60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    ck.onBefore(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      ck.onBefore(null)
+      expect((await ipad.sync()).kind).toBe('ok')
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.record(zone, 'events:S')).toBeNull()
+    expect(JSON.parse(String(ck.record(zone, 'events:O')?.fields.data))).toMatchObject({ recurrence_parent_id: 'S' })
+    expect(await otherMasters(ipad)).toMatchObject({ 'events:O': { master: 'S', other: 'N' } })
+    // A split that keeps S: only its deletion, still to come, could move O now.
+    await ipad.insert('events', { id: 'M', household_id: 'h1', title: 'Soccer (new coach)', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await ipad.update('events', 'O', { recurrence_parent_id: 'M' })
+    await ipad.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['M<-', 'N<-', 'O<M'])
+    expect(await otherMasters(ipad)).toBeNull()
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect(await events(d), d.name).toEqual(['M<-', 'N<-', 'O<M'])
+      expect(await d.get('events', 'O'), d.name).toMatchObject({ title: 'Soccer far field (iPad)', original_start: '2026-12-09T17:00:00' })
+      expect(await members(d), d.name).toEqual(['emO@O'])
+    }
   })
 
   it('a stored sync.otherMasters that is not of its shape is dropped, and the pull goes on', async () => {

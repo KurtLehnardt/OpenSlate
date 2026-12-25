@@ -1596,7 +1596,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   /**
    * After every save request: the first time an edit of editWaitingMove lands in the cloud (the editing device's push),
    * it must not name the stale master that device had, over the moved version's master, unless a person gave the row
-   * that master (#347: a device that cannot compare takes R's master).
+   * that master (#347: a device that cannot compare takes R's master), or a person deleted the moved version's master
+   * (then it is known to be deleted, and the stale one holds: fuzz seed 470189).
    */
   const checkWaitingEdits = (call: FakeCall) => {
     if (call.method !== 'modifyAtomic' || waitingEdits.size === 0) return
@@ -1609,6 +1610,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       waitingEdits.delete(String(row.title))
       const got = (row.recurrence_parent_id as string | null) ?? null
       const want = ledger.masters.get(name)
+      // A person deleted the moved version's master: that version goes by the orphan rule, and this one stands.
+      if ((ledger.deletedBy.get(`events:${edit.moved}`)?.size ?? 0) > 0) continue
       if (got === edit.stale && got !== edit.moved && want && !want.has(got)) staleMasterPushes.push(`${name} pushed under ${got}, people gave it ${[...want].join(', ')}`)
     }
   }
