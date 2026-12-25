@@ -596,7 +596,7 @@ describe('a Replace that leaves a series to the push leaves the edited occurrenc
 })
 
 // Review of #402 round 2, B1: an edited occurrence whose slot is not new goes, though its series waits. Left to the push it
-// would keep back every events deletion, and with them every dinner.
+// kept back every events deletion, and with them every dinner, before #405.
 describe('what still syncs after a Replace that keeps a split\'s old series back (#346)', () => {
   const shown = async (d: SimDevice, title: RegExp) =>
     expandEventRows(await createRepos(d.db).events.listRange('h1', '2026-12-01T00:00:00', '2027-01-01T00:00:00'), '2026-12-01T00:00:00', '2027-01-01T00:00:00')

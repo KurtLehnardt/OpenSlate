@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, sentNames, syncUntilQuiet, type DeviceOptions, type SimDevice } from './testing/device'
-import { readOverrideMasters, readStatus, turnOffSync } from './state'
+import { noteOverrideMasters, readOverrideMasters, readStatus, turnOffSync } from './state'
 
 const zone = ownerZone('owner')
 const WEEKLY = 'RRULE:FREQ=WEEKLY'
@@ -414,6 +414,15 @@ describe('what this device knows of the masters in iCloud (sync.overrideMasters,
     })
   }
 
+  it('a device without the stored masters does not start them from a part of the zone: only a read of the whole zone does', async () => {
+    const { ipad } = await trio(new FakeCloudKit())
+    await ipad.db.run(`DELETE FROM kv WHERE key = 'sync.overrideMasters'`)
+    await noteOverrideMasters(ipad.db, new Map([['events:X', 'events:Y']]))
+    expect(await readOverrideMasters(ipad.db)).toBeNull()
+    await syncOk(ipad)
+    expect(await readOverrideMasters(ipad.db)).toEqual({ 'events:O': 'events:S' })
+  })
+
   it("O's version in iCloud cannot be read: every deletion of an event waits, as before, until it can", async () => {
     const ck = new FakeCloudKit()
     const { ipad } = await trio(ck)
@@ -427,6 +436,26 @@ describe('what this device knows of the masters in iCloud (sync.overrideMasters,
     expect('events:S' in cloudRows(ck)).toBe(true)
     expect('events:dentist' in cloudRows(ck)).toBe(true)
     expect(await waiting(ipad)).toEqual({ heldBack: 1, saves: 1, deletions: 2 })
+  })
+
+  it("a Replace that meets a version of O it cannot read, and holds O back: the old series stays, so the phone keeps O", async () => {
+    const ck = new FakeCloudKit()
+    // Q names the old series in iCloud too, readably, so its deletion is left to the end of the Replace. Q itself goes.
+    const { ipad, phone } = await trio(ck, {}, async (d) => {
+      await d.insert('events', { id: 'Q', household_id: 'h1', title: 'Semi-finals', start_time: '2026-12-16T19:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' })
+    })
+    await turnOffSync(ipad.db)
+    await ipad.insert('events', { id: 'R', household_id: 'h1', title: 'Soccer (indoors)', start_time: '2026-12-02T17:00:00', recurrence_rule: WEEKLY })
+    await ipad.update('events', 'Q', { recurrence_parent_id: 'R' })
+    await split(ipad, 'deletes')
+    ck.put(zone, 'events:O', 'Row', { t: 'events', rid: 'O', shape: 1, stamp: '2026-11-01T00:00:00.000Z|other', data: '[]' })
+    ipad.tick(600_000)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(cloudRows(ck)['events:Q']).toMatchObject({ recurrence_parent_id: 'R' })
+    expect('events:S' in cloudRows(ck)).toBe(true)
+    await phone.sync()
+    expect(await phone.get('events', 'O')).not.toBeNull()
   })
 })
 

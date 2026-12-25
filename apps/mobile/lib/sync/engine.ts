@@ -2011,8 +2011,8 @@ export class SyncEngine {
     }
     // Replace: the series masters in the zone whose save this upload left to the push (or that were edited since). An
     // override of one that is for another slot than in the zone waits with it: the series in the zone does not have
-    // that slot, so other devices would show its day twice. Any other override goes: one left to the push would keep
-    // every events deletion back there, and with them every save that holds a meal's key (8.1 step 3).
+    // that slot, so other devices would show its day twice. Any other override goes, so its edits do not wait for a
+    // series that cannot go.
     const mastersLeft = zoneRecords && [...seriesRows.values()].includes('override') ? await this.mastersLeft(marker.high) : new Set<string>()
     // Replace only: during a first upload no other device has the household, so an end sent alone takes nothing off any
     // of them, and one new series that cannot go would keep every series that ends before it out of iCloud.
@@ -2612,7 +2612,8 @@ export class SyncEngine {
         .map((r) => r.table_name)
         .filter((t) => isSyncTable(t))
     )
-    // The masters that the zone's versions of the events records among them name wait too (#405).
+    // The masters that the zone's versions of the events records among them name wait too (#405), and every events
+    // deletion when such a version cannot be read.
     const eventsNotSent = notSentInCloud.has('events')
       ? (
           await this.db.all<{ row_id: string }>(
@@ -2623,8 +2624,10 @@ export class SyncEngine {
           )
         ).map((r) => recordName('events', r.row_id))
       : []
-    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table)), false) : new Set<string>()
-    const keptMasters = this.keptMasters(eventsNotSent, (await readOverrideMasters(this.db)) ?? {})
+    const masters = await readOverrideMasters(this.db)
+    const masterUnknown = eventsNotSent.some((name) => !masters || masters[name] === '')
+    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table)), masterUnknown) : new Set<string>()
+    const keptMasters = this.keptMasters(eventsNotSent, masters ?? {})
     const waits = (n: { name: string; table: string }) => keep.has(n.table) || keptMasters.has(n.name)
     const later = names.filter(waits)
     if (later.length > 0) {
