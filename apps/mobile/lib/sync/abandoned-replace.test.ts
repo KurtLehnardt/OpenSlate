@@ -659,6 +659,21 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     }
   })
 
+  it('a dinner others changed meanwhile, then moved on the iPad, which plans another for its old day: both stay', async () => {
+    const h = await threeDevices([dinner('M')])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.update('meals', 'M', { title: 'Tacos' })
+    await hours(h, 26, [h.phone, h.tablet])
+    await h.ipad.update('meals', 'M', { date: '2026-12-05' })
+    await h.ipad.insert(...dinner('N'))
+    await upload(h)
+    await ok(h.phone)
+    await expectRows(h, ['meals:M', 'meals:N'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('meals', 'M'))?.date, d.name).toBe('2026-12-05')
+  })
+
   it('rows the iPad never had: one that others changed or added to meanwhile stays, one they did not goes', async () => {
     const h = await threeDevices([])
     await turnOffSync(h.ipad.db)
