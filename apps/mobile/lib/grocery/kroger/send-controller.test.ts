@@ -437,6 +437,20 @@ describe('a partly added send never leads to adding again without the check (iss
     expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
   })
 
+  it('an earlier partly added screen cannot pass the hold of a later send', async () => {
+    const h = await partlyAdded()
+    const later = harness({ guard: h.guard })
+    later.ctl.acknowledge()
+    await searchedAndIncluded(later)
+    later.ctl.requestConfirm(false, 'PICKUP')
+    const sent = later.ctl.confirmSend()
+    later.adds[0].done.reject(new KrogerHttpError('timeout', undefined, true))
+    await sent
+    h.ctl.toggle('b', products[0].upc)
+    expect(h.ctl.guardState()).toBe('unsure')
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(false)
+  })
+
   it('wiped while the confirmation for the rest is open: the same block', async () => {
     const h = await partlyAdded()
     h.ctl.toggle('b', products[0].upc)
@@ -574,6 +588,20 @@ describe('a screen opened while another screen is sending takes over the result 
     h.adds[2].done.reject(new KrogerHttpError('bad_request', 400))
     await sent
     expect(second.ctl.getState().phase).toEqual(blocked)
+    off()
+  })
+
+  it('a screen never shows its own partly added send as blocked while its rows are safe', async () => {
+    const seen: string[] = []
+    const { h, sent } = await oneAtATime()
+    const off = h.ctl.follow()
+    h.ctl.subscribe(() => seen.push(h.ctl.getState().phase.kind))
+    h.adds[1].done.resolve()
+    await tick()
+    h.adds[2].done.reject(new KrogerHttpError('bad_request', 400))
+    await sent
+    expect(seen).not.toContain('partly')
+    expect(seen.at(-1)).toBe('rejected')
     off()
   })
 

@@ -244,6 +244,15 @@ describe('the Kroger send screen', () => {
     cannotAdd(app)
   })
 
+  it('goes on to the next item through a brief inactive state', async () => {
+    const { app, puts } = await oneAtATime()
+    await appState(app, 'inactive')
+    await answer(app, puts[1], 201)
+    expect(puts).toHaveLength(3)
+    await answer(app, puts[2], 201)
+    expect(app.screen.text()).toContain('Added 2 items to your Kroger cart.')
+  })
+
   it('speaks the progress of a one-at-a-time send once, not for each item', async () => {
     const { app, puts } = await oneAtATime()
     const adding = () => app.natives.announcements.filter((a) => a.startsWith('Adding')).length

@@ -8,6 +8,8 @@ import {
   IDLE,
   addedMessage,
   ambiguousCartFailure,
+  beginConfirm,
+  canAdd,
   cartBarView,
   describeCartFailure,
   newRow,
@@ -158,6 +160,13 @@ describe('stopping in the background, and what is said about a partly added send
       detail: 'The list shows all of them again, so check your Kroger cart before adding more.',
     })
     expect(view({ kind: 'partly', confirmed: 0, total: 3 })?.title).toBe('Added none of the 3 items to your Kroger cart.')
+  })
+
+  it('blocks Add by itself, even with a free guard', () => {
+    const partly: SendPhase = { kind: 'partly', confirmed: 1, total: 2 }
+    expect(canAdd(partly, 2, false, 'free')).toBe(false)
+    expect(beginConfirm(partly, 2, false, 'free').proceed).toBe(false)
+    expect(beginConfirm(partly, 2, true, 'free').proceed).toBe(false)
   })
 
   it('offers the one-at-a-time send for the rest when that can help', () => {
