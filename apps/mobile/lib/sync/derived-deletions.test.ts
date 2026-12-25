@@ -29,6 +29,7 @@ async function has(d: SimDevice, name: string): Promise<boolean> {
   return (await d.get(table, id)) !== null
 }
 
+const pendingSaves = async (d: SimDevice) => [...new Set((await d.changeLog()).filter((e) => e.op !== 'D').map((e) => `${e.table_name}:${e.row_id}`))].sort()
 const pendingDeletions = async (d: SimDevice) => [...new Set((await d.changeLog()).filter((e) => e.op === 'D').map((e) => `${e.table_name}:${e.row_id}`))].sort()
 
 interface House {
@@ -355,7 +356,8 @@ describe('a pantry item whose amount another one took', () => {
     await expectPantry(h, [...want])
   })
 
-  it('both are in iCloud, and another device changes the one that took it, which replaces the merge here: a full fetch adds the other again', async () => {
+  /** The phone adds its flour while the tablet's is on its way: iCloud has both. */
+  async function bothInCloud(): Promise<House> {
     const h = await threeDevices([])
     await h.tablet.insert(...flour('a', '1', EARLY))
     let added = false
@@ -367,6 +369,27 @@ describe('a pantry item whose amount another one took', () => {
     })
     expect((await h.tablet.sync()).kind).toBe('ok')
     h.ck.onBefore(null)
+    return h
+  }
+
+  it('both are in iCloud, and a Replace does not finish: only the merged item waits, and other pantry items are sent', async () => {
+    const h = await bothInCloud()
+    await claim(h)
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    await h.tablet.insert('pantry_items', { id: 'c', household_id: 'h1', name: 'Rye', name_key: 'rye', quantity: '1' })
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect((await h.phone.get('pantry_items', 'c'))?.quantity).toBe('1')
+    await h.tablet.update('pantry_items', 'c', { quantity: '2' })
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(await pendingSaves(h.tablet)).toEqual(['pantry_items:a'])
+    await upload(h)
+    // The Replace has none of the three, and all were in iCloud before its upload: they go, as any other row.
+    await expectPantry(h, [])
+  })
+
+  it('both are in iCloud, and another device changes the one that took it, which replaces the merge here: a full fetch adds the other again', async () => {
+    const h = await bothInCloud()
     await failedPush(h, h.tablet)
     expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
     const row = { ...(await h.tablet.get('pantry_items', 'a')), quantity: '1', category: 'shelf' }

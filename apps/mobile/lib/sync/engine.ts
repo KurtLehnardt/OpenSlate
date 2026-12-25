@@ -1101,9 +1101,11 @@ export class SyncEngine {
         if (item.op.kind !== 'save' || !save || waiting.has(item.name)) continue
         if (!mergedWait.has(item.name) && !(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
         waiting.add(item.name)
+        changed = true
+        // The other pantry items go: a Replace can stop for good (see the deletion this one waits for, above).
+        if (mergedWait.has(item.name)) continue
         // A waiting master counts as held back (8.1 step 3: a row that waits counts the same way).
         hold(item.name, item.table, save.live, masterSaves.has(item.name), save.override)
-        changed = true
       }
       keep = await this.keptDeletionTables(notSentInCloud, deleting, overrideHeld)
       for (const nk of NATURAL_KEY_TABLES) {

@@ -2407,7 +2407,8 @@ function parseSeeds(spec: string): number[] {
   })
 }
 
-const SEEDS = process.env.SYNC_FUZZ_SEEDS ? parseSeeds(process.env.SYNC_FUZZ_SEEDS) : Array.from({ length: 20 }, (_, i) => i + 1)
+// Seeds 30, 46 and 56 choose between two masters that both hold (#408), which 1 to 20 do twice only.
+const SEEDS = parseSeeds(process.env.SYNC_FUZZ_SEEDS || '1-20,30,46,56')
 const OPS = Number(process.env.SYNC_FUZZ_OPS ?? 400)
 const ran: SeedStats[] = []
 
