@@ -802,7 +802,7 @@ describe('the push', () => {
     await expectEverywhere(h, [])
   })
 
-  it("sends the deletion of a dinner that lost its day while another device replaces the household, and keeps those of its event and member for later", async () => {
+  it('keeps the deletion of a dinner that lost its day for later too while another device replaces the household, with those of its event and member (#411)', async () => {
     const ck = new FakeCloudKit()
     const zone = ownerZone('owner')
     const { ipad, phone } = await makePair(ck)
@@ -831,8 +831,8 @@ describe('the push', () => {
     expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
     const from = ck.calls.length
     expect((await tablet.sync()).kind).toBe('ok')
-    expect(sentNames(ck, 'owner', from).flat()).toEqual(['meals:tacos'])
-    expect((await pendingDeletions(tablet)).sort()).toEqual(['event_members:x', 'events:E'])
+    expect(sentNames(ck, 'owner', from).flat()).toEqual([])
+    expect((await pendingDeletions(tablet)).sort()).toEqual(['event_members:x', 'events:E', 'meals:tacos'])
     expect((await ipad.upload()).kind).toBe('uploaded')
     await syncUntilQuiet([ipad, phone, tablet])
     for (const d of [ipad, phone, tablet]) {

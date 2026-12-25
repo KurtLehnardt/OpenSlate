@@ -35,7 +35,20 @@ import {
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
 import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
-import { deleteLogEntries, kvDelete, kvReadJson, kvWriteJson, readFollowedDeletions, readInflight, writeFollowedDeletions, type PauseReason } from './state'
+import {
+  decidedByPerson,
+  deleteLogEntries,
+  kvDelete,
+  kvRead,
+  kvReadJson,
+  kvWriteJson,
+  readFollowedDeletions,
+  readInflight,
+  readReplaceLeft,
+  writeFollowedDeletions,
+  writeReplaceLeft,
+  type PauseReason,
+} from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
 
 export interface ApplyEnv {
@@ -88,8 +101,9 @@ export interface ApplyResult {
   /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
   masterChoices: MasterChoice[]
   /**
-   * A Replace is done, and deletions that followed a parent's still wait here (8.4, #407): the next pull
-   * reads the whole zone, which has the rows the Replace left as they were (held back) and may keep.
+   * A Replace is done, or a row that was not here arrived, and derived deletions that it may have taken the reason
+   * from still wait here (8.4, #407, #411): the next pull reads the whole zone, which has the rows the Replace left
+   * as they were (held back) and may keep.
    */
   refetch?: boolean
 }
@@ -426,6 +440,29 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // --- candidates: the batch's records, then quarantine entries due a recheck --
   const recordNames = new Set(input.records.map((r) => r.name))
   const deletionNames = new Set(input.deletions)
+  // Rows this device's Replace could not put in iCloud beside their parent (8.4, #411). Another device deleted such a
+  // row there because it had no parent, or with a parent the Replace has brought back: it stays here, as a row to be
+  // sent that iCloud does not have, and goes with that parent. Not when its parent goes now: then all of it goes.
+  const left = await readReplaceLeft(t)
+  if (left.size > 0) {
+    const rows: { name: string; table: string; row: BackupRow }[] = []
+    for (const name of input.deletions) {
+      if (!left.has(name)) continue
+      const p = parseRecordName(name)!
+      const row = await localRow(p.table, p.rowId)
+      if (row) rows.push({ name, table: p.table, row })
+    }
+    // Parents first: a row stays only with the row it goes with.
+    rows.sort((a, b) => tableOrder(a.table) - tableOrder(b.table) || Number(!!a.row.recurrence_parent_id) - Number(!!b.row.recurrence_parent_id))
+    for (const { name, table, row } of rows) {
+      const parents = (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && !!row[fk.from])
+      if (parents.some((fk) => deletionNames.has(recordName(fk.table, String(row[fk.from]))))) continue
+      deletionNames.delete(name)
+      await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [table, row.id as SqlValue])
+      known.set(name, null)
+      if (!pending.has(name)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [table, row.id as SqlValue])
+    }
+  }
   const candidates: Candidate[] = input.records.map((rec) => ({ rec, firstSeenAt: null }))
   for (const e of quarantineAtStart) {
     quarantinedAtStart.set(e.record_name, e.stamp)
@@ -537,15 +574,18 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
    */
   const derived = new Set<string>()
   /**
-   * The rest of them (#407): deletions of rows this device had, or that arrived after their parent
-   * was deleted, noted when they were logged (kv sync.followedDeletions, written below). Once
-   * logged, such an entry looks like one a person made, and only the note tells them apart.
+   * The rest of them (#407, #411): deletions of rows this device had, or that arrived after their parent
+   * was deleted, and of rows that lost a natural key or a fold, noted when they were logged (kv
+   * sync.followedDeletions, written below). Once logged, such an entry looks like one a person made, and
+   * only the note tells them apart. A row that lost its key competes for it again: it loses again while the
+   * row it lost to is here, and is written when that one is gone (a Replace that has the other).
    */
   const followed = await readFollowedDeletions(t)
   const followedAtStart = JSON.stringify(followed)
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue
+    if (decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D')) continue
     if (run !== '') {
       // It may be a person's own deletion of the row: it followed only if this version goes with a row deleted in the same run.
       const { t: table, data, shape } = rec.fields
@@ -915,6 +955,13 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       // The whole run is done: no parent within it is walked from again.
       i = j + 1
     }
+  }
+  // A person here had deleted the row that another lost its key to: that decided the other's deletion too, and only the
+  // person's pending entry, which goes now, said so (#411).
+  for (const [name, winner] of Object.entries(followed.folds)) {
+    if (!superseded.has(winner) || followed.rows[winner] !== undefined) continue
+    delete followed.rows[name]
+    delete followed.folds[name]
   }
   // Delete wins over a pending local edit (8.4).
   await deleteLogEntries(
@@ -1452,12 +1499,22 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   await deleteLogEntries(t, goneAsReceived, { above: startSeq })
   for (const id of pushLocal) if (await rowExists('events', id)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES ('events', ?, 'U')`, [id])
   for (const name of quarantineDrop) if (!quarantineOut.has(name)) await t.run('DELETE FROM sync_quarantine WHERE record_name = ?', [name])
-  // The deletions this batch logged and leaves to the push followed from a parent's (the cascade of a
-  // received deletion or of a fold, the orphan rule), except a fold's own losers: noted, so that a
-  // version of the row that arrives before they are sent is not taken for one a person here deleted
-  // (step 4.1, #407). A note goes with its deletion.
-  const foldLosers = new Set(folds.map((f) => recordName(f.table, f.loser)))
+  // The deletions this batch logged and leaves to the push are derived: they followed from a parent's (the
+  // cascade of a received deletion or of a fold, the orphan rule), or the row lost a key or a fold (8.5). Noted,
+  // so that a version of the row that arrives before they are sent is not taken for one a person here deleted
+  // (step 4.1, #407, #411). A note goes with its deletion.
+  const lostTo = new Map(folds.map((f) => [recordName(f.table, f.loser), recordName(f.table, f.winner)]))
+  // A row that lost to one that now loses itself has lost to the new winner.
+  for (const [name, winner] of Object.entries(followed.folds)) followed.folds[name] = lostTo.get(winner) ?? winner
   const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
+  // Without a Replace in progress, a parent that comes to this device after its children's deletions were noted may be
+  // one a Replace could not send at first (#411): the children may be in iCloud, unchanged since, so not in the feed.
+  const arrived = new Set<string>()
+  if (input.mode === 'pull' && Object.keys(followed.rows).length > 0 && input.meta?.ready !== 0 && (await kvRead(t, KV_KEYS.syncReplacing)) === null) {
+    for (const w of written) if (!w.before) arrived.add(w.table)
+  }
+  const mayHaveParentBack = async (table: string) =>
+    arrived.size > 0 && (await foreignKeys(table)).some((fk) => fk.on_delete.toUpperCase() === 'CASCADE' && arrived.has(fk.table))
   let refetch = false
   const stillDeleting = new Set<string>()
   if (touched.length > 0 || Object.keys(followed.rows).length > 0) {
@@ -1467,14 +1524,39 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         WHERE c.op = 'D'`
     )) {
       const name = recordName(r.table_name, r.row_id)
-      if (foldLosers.has(name)) continue
       stillDeleting.add(name)
-      if (r.seq > startSeq) followed.rows[name] = ''
-      else if (replaceDone && name in followed.rows) refetch = true
+      if (r.seq > startSeq) {
+        followed.rows[name] = ''
+        const winner = lostTo.get(name)
+        if (winner === undefined) delete followed.folds[name]
+        else followed.folds[name] = winner
+      } else if (name in followed.rows && (replaceDone || (await mayHaveParentBack(r.table_name)))) refetch = true
     }
   }
-  for (const name of Object.keys(followed.rows)) if (!stillDeleting.has(name)) delete followed.rows[name]
+  for (const name of Object.keys(followed.rows)) {
+    if (stillDeleting.has(name)) continue
+    delete followed.rows[name]
+    delete followed.folds[name]
+  }
   if (JSON.stringify(followed) !== followedAtStart) await writeFollowedDeletions(t, followed)
+  // A row a Replace left out is one until it is in iCloud with its parent (the push sees to that too), or gone here.
+  if (left.size > 0) {
+    const live = async (name: string) => (await knownOf(name))?.deleted === false
+    const stay = new Set<string>()
+    for (const name of left) {
+      const p = parseRecordName(name)
+      const row = p && isSyncTable(p.table) ? await localRow(p.table, p.rowId) : null
+      if (!p || !row) continue
+      let apart = !(await live(name))
+      for (const fk of await foreignKeys(p.table)) {
+        if (apart || fk.on_delete.toUpperCase() !== 'CASCADE' || !row[fk.from]) continue
+        const parent = recordName(fk.table, String(row[fk.from]))
+        apart = left.has(parent) || !(await live(parent))
+      }
+      if (apart) stay.add(name)
+    }
+    if (stay.size !== left.size) await writeReplaceLeft(t, stay)
+  }
   for (const e of quarantineOut.values()) {
     await t.run(
       `INSERT INTO sync_quarantine (record_name, table_name, row_id, reason, detail, shape, stamp, change_tag, system_fields, data, first_seen_at)

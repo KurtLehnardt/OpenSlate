@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { KV_KEYS } from '../db/kv-keys'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, makePair, ownerZone, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, makePair, ownerZone, putRow, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync } from './state'
 
 vi.mock('expo-secure-store', () => ({
@@ -252,7 +252,8 @@ describe('a dinner that lost its day', () => {
     expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['lists:l1', 'meals:soup'])
     expect(await pendingDeletions(h.tablet)).toEqual([...h.lost].sort())
     await upload(h)
-    await expectRows(h, ['meals:soup', ...h.lost], [h.winner])
+    // The Replace fetched the zone after the tablet's push, and deletes what the iPad does not have.
+    await expectRows(h, h.lost, ['meals:soup', h.winner])
   })
 
   it('a person plans another dinner that day during the Replace, once the winner is gone: every device keeps that one', async () => {
@@ -281,19 +282,8 @@ describe('a dinner that lost its day', () => {
   it('the winner itself then loses the day to a third dinner, which a person deletes: none comes back', async () => {
     const h = await folded(c)
     const at = '2026-12-01T13:00:00.000Z'
-    h.phone.clock = Date.parse(at)
-    await h.phone.remove('meals', 'pizza')
-    await h.phone.insert(...dinner('soup', { created_at: at }))
-    // The phone's deletion of the pizza is lost: the tablet folds the two itself.
-    await h.phone.db.run(`DELETE FROM change_log WHERE op = 'D'`)
-    let failed = false
-    h.ck.onAfter(async (call) => {
-      if (failed || call.method !== 'modifyAtomic') return
-      failed = true
-      await failedPush(h, h.tablet)
-    })
-    expect((await h.phone.sync()).kind).toBe('ok')
-    h.ck.onAfter(null)
+    putRow(h.ck, h.zone, 'meals', { ...(await h.phone.fullRow('meals', { ...dinner('soup')[1], date: '2026-12-30', created_at: at, updated_at: at })), date: '2026-12-02' }, `${at}|elsewhere`)
+    await failedPush(h, h.tablet)
     expect(await has(h.tablet, 'meals:soup')).toBe(true)
     expect(await pendingDeletions(h.tablet)).toEqual(expect.arrayContaining(['meals:pizza', 'meals:tacos']))
     await h.tablet.remove('meals', 'soup')
@@ -402,13 +392,12 @@ describe.each(FAMILIES.map((f) => [f.name, f] as const))('%s: CloudKit refuses t
     refuse(h, h.parent)
     await claim(h)
     let sent = false
-    h.ck.onAfter(async (call) => {
-      if (call.method === 'modifyAtomic' && (call.names ?? []).includes(h.parent)) sent = true
-      else if (sent && call.method === 'modifyAtomic') throw new Error('stopped')
+    h.ck.onBefore(async (call) => {
+      if (sent && call.names?.[0] !== h.parent) throw new Error('stopped')
+      if ((call.names ?? []).includes(h.parent)) sent = true
     })
-    await h.ipad.upload().catch(() => undefined)
-    h.ck.onAfter(null)
-    expect(sent).toBe(true)
+    await expect(h.ipad.upload()).rejects.toThrow('stopped')
+    h.ck.onBefore(null)
     h.ipad.remake()
     await upload(h)
     await syncUntilQuiet([h.tablet, h.phone])
