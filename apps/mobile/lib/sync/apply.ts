@@ -38,6 +38,7 @@ import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
 import {
   decidedByPerson,
   deleteLogEntries,
+  dropDecidedByPerson,
   kvDelete,
   kvReadJson,
   kvWriteJson,
@@ -974,11 +975,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   // A person here had deleted the row that another lost its key to: that decided the other's deletion too, and only the
   // person's pending entry, which goes now, said so (#411).
-  for (const [name, winner] of Object.entries(followed.folds)) {
-    if (!superseded.has(winner) || followed.rows[winner] !== undefined) continue
-    delete followed.rows[name]
-    delete followed.folds[name]
-  }
+  dropDecidedByPerson(followed, (winner) => superseded.has(winner))
   // Delete wins over a pending local edit (8.4).
   await deleteLogEntries(
     t,
@@ -989,6 +986,22 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   for (const nk of NATURAL_KEYS) {
     const tableWrites = [...toWrite.values()].filter((x) => x.table === nk.table)
     if (tableWrites.length === 0) continue
+    if (nk.rule === 'pantry_fold') {
+      // The row it lost to took its amount already, so it does not compete again beside that row (#411): merged twice,
+      // the amount would count twice. Under another key it loses only while that row still has the merge, not sent yet
+      // (iCloud gets it after this deletion, 8.1 step 2) and not replaced by a version in this batch.
+      for (const w of tableWrites) {
+        const winner = derived.has(w.name) ? parseRecordName(followed.folds[w.name] ?? '') : null
+        if (!winner) continue
+        const name = recordName(winner.table, winner.rowId)
+        const theirs = toWrite.get(name)?.row ?? (await localRow(winner.table, winner.rowId))
+        if (!theirs) continue
+        const merged = !toWrite.has(name) && pending.has(name)
+        if (!merged && nk.columns.some((c) => theirs[c] !== w.row[c])) continue
+        folds.push({ table: nk.table, loser: w.id, winner: winner.rowId })
+        await loseIncoming(w)
+      }
+    }
     // A local row with an incoming version is represented by that version (which may move it to another key).
     const incomingIds = new Set(tableWrites.map((x) => x.id))
     const byKey = new Map<string, Write[]>()

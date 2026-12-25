@@ -54,6 +54,7 @@ import {
   compactTombstones,
   currentEpoch,
   deleteLogEntries,
+  dropDecidedByPerson,
   EpochChangedError,
   forgetSends,
   heldBackRecords,
@@ -864,6 +865,9 @@ export class SyncEngine {
     const replacing = Object.keys(followed).length > 0 && (await kvRead(this.db, KV_KEYS.syncReplacing)) !== null
     const keepFollowed = replacing || (Object.keys(followed).length > 0 && (await readTokens(this.db)).zone === null)
     const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, notes.runs) : new Set<string>()
+    // A pantry item took the amount of the one that lost to it. While iCloud has that one, the merged save waits with its
+    // deletion: another device would merge the two again, and count the amount twice.
+    const mergedWait = new Set([...followedWait].flatMap((n) => (parseRecordName(n)?.table === 'pantry_items' && notes.folds[n] ? [notes.folds[n]] : [])))
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
     const stale = new Set(
@@ -1095,7 +1099,7 @@ export class SyncEngine {
       for (const item of ordered) {
         const save = saves.get(item.name)
         if (item.op.kind !== 'save' || !save || waiting.has(item.name)) continue
-        if (!(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
+        if (!mergedWait.has(item.name) && !(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
         waiting.add(item.name)
         // A waiting master counts as held back (8.1 step 3: a row that waits counts the same way).
         hold(item.name, item.table, save.live, masterSaves.has(item.name), save.override)
@@ -1260,6 +1264,8 @@ export class SyncEngine {
       }
       if (hbChanged) await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
       await clearInflight(t, saved.map((x) => x.name))
+      const notes = await readFollowedDeletions(t)
+      if (dropDecidedByPerson(notes, (winner) => deleted.includes(winner))) await writeFollowedDeletions(t, notes)
       // In iCloud now: a deletion of it that arrives from here on means what it says (8.4, #411).
       const left = await readReplaceLeft(t)
       if (saved.filter((x) => left.delete(x.name)).length > 0) await writeReplaceLeft(t, left)

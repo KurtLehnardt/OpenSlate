@@ -275,6 +275,19 @@ export function decidedByPerson(f: FollowedDeletions, name: string, deleting: (n
   return winner !== undefined && f.rows[winner] === undefined && deleting(winner)
 }
 
+/**
+ * Drop the notes of rows whose winner a person here deleted, once that deletion is no longer pending (`done`: sent, or
+ * received from elsewhere too): the other deletion is theirs as well, and only the pending one said so (#411).
+ */
+export function dropDecidedByPerson(f: FollowedDeletions, done: (winner: string) => boolean): boolean {
+  const theirs = Object.entries(f.folds).filter(([, winner]) => f.rows[winner] === undefined && done(winner))
+  for (const [name] of theirs) {
+    delete f.rows[name]
+    delete f.folds[name]
+  }
+  return theirs.length > 0
+}
+
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** The notes, or none when the stored value is not of that shape. */
