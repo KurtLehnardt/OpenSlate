@@ -1,0 +1,172 @@
+/**
+ * What a send says for each outcome and reason, and what the bottom bar shows for it (issue #412).
+ */
+import { describe, expect, it } from 'vitest'
+import { KrogerHttpError } from './http'
+import { parseProducts } from './match'
+import {
+  IDLE,
+  addedMessage,
+  ambiguousCartFailure,
+  cartBarView,
+  describeCartFailure,
+  newRow,
+  performOneByOne,
+  sendingMessage,
+  setQuantity,
+  toggleSelect,
+  uncertainMessage,
+  withResults,
+  type AddToCart,
+  type SendPhase,
+  type SendRow,
+} from './send-state'
+import { PRODUCTS_RESPONSE } from './testing/fixtures'
+
+const products = parseProducts(PRODUCTS_RESPONSE)
+const row = (id: string, i: number): SendRow => setQuantity(toggleSelect(withResults(newRow(id, `item ${id}`), products.slice(0, 3), undefined), products[i].upc), 1)
+const view = (phase: SendPhase, over: Partial<Parameters<typeof cartBarView>[0]> = {}) => cartBarView({ phase, guard: 'free', count: 19, searched: true, searching: false, ...over })
+
+describe('the result texts', () => {
+  it('says how many items were added', () => {
+    expect(addedMessage(19)).toBe('Added 19 items to your Kroger cart.')
+    expect(addedMessage(1)).toBe('Added 1 item to your Kroger cart.')
+  })
+
+  it.each([
+    [{ kind: 'timeout' as const }, 'Kroger did not answer in time. Your 19 items are probably in the cart. Check your Kroger cart before adding again.'],
+    [{ kind: 'network' as const }, 'The connection failed before Kroger answered. Your 19 items are possibly in the cart. Check your Kroger cart before adding again.'],
+    [{ kind: 'cancelled' as const }, 'The request stopped before Kroger answered. Your 19 items are possibly in the cart. Check your Kroger cart before adding again.'],
+    [{ kind: 'server' as const, status: 503 }, 'Kroger had a server error (503) and did not confirm. Your 19 items are possibly in the cart. Check your Kroger cart before adding again.'],
+  ])('an unclear answer by reason: %o', (failure, text) => {
+    expect(uncertainMessage({ failure, count: 19 })).toBe(text)
+    expect(text).not.toMatch(/\bAdded\b/)
+  })
+
+  it('speaks of one item as one, and gives no reason it does not know', () => {
+    expect(uncertainMessage({ failure: { kind: 'timeout' }, count: 1 })).toContain('Your item is probably in the cart.')
+    expect(uncertainMessage()).toBe('Kroger did not confirm your last add. Your items are possibly in the cart. Check your Kroger cart before adding again.')
+  })
+
+  it('says how many were confirmed when a one-at-a-time send stops halfway', () => {
+    expect(uncertainMessage({ failure: { kind: 'network' }, count: 1, halted: { confirmed: 7, total: 19, refused: 2, unsent: 9 } })).toBe(
+      'Kroger confirmed 7 of 19 items. The connection failed before Kroger answered. 1 more item is possibly in the cart. Kroger did not accept 2. 9 were not sent. Check your Kroger cart before adding again.'
+    )
+    expect(uncertainMessage({ failure: { kind: 'timeout' }, count: 2, halted: { confirmed: 0, total: 3, refused: 0, unsent: 1 } })).toBe(
+      'Kroger confirmed 0 of 3 items. Kroger did not answer in time. 2 more items are probably in the cart. 1 was not sent. Check your Kroger cart before adding again.'
+    )
+  })
+
+  it('shows progress', () => {
+    expect(sendingMessage(19)).toBe('Adding 19 items to your Kroger cart. This can take up to a minute. Keep OpenSlate open.')
+    expect(sendingMessage(19, { at: 3, total: 19 })).toBe('Adding item 3 of 19 to your Kroger cart. Keep OpenSlate open.')
+  })
+})
+
+describe('the kind of failure', () => {
+  it('is unclear only when Kroger may have applied the add', () => {
+    expect(ambiguousCartFailure(new KrogerHttpError('cancelled', undefined, true))).toEqual({ kind: 'cancelled' })
+    expect(ambiguousCartFailure(new KrogerHttpError('server', 502, true))).toEqual({ kind: 'server', status: 502 })
+    expect(ambiguousCartFailure(new KrogerHttpError('timeout'))).toBeNull()
+    expect(ambiguousCartFailure(new KrogerHttpError('bad_request', 400))).toBeNull()
+    expect(ambiguousCartFailure(new Error('x'))).toBeNull()
+  })
+  it('is logged as its code and status only', () => {
+    expect(describeCartFailure(new KrogerHttpError('timeout', undefined, true))).toBe('timeout')
+    expect(describeCartFailure(new KrogerHttpError('server', 503, true))).toBe('HTTP 503 (server)')
+    expect(describeCartFailure(new Error('Bearer SECRET'))).toBe('unexpected error')
+  })
+})
+
+describe('a one-at-a-time send that stops on a clear refusal', () => {
+  const run = async (script: Array<'ok' | KrogerHttpError>) => {
+    const add: AddToCart = async () => {
+      const next = script.shift() ?? 'ok'
+      if (next !== 'ok') throw next
+    }
+    const progress: string[] = []
+    const out = await performOneByOne(add, [row('a', 0), row('b', 1), row('c', 2)], 'PICKUP', (at, total) => progress.push(`${at}/${total}`))
+    return { out, progress }
+  }
+
+  it('says how many were added before it stopped', async () => {
+    const { out, progress } = await run(['ok', new KrogerHttpError('rate_limited', 429)])
+    expect(out.phase).toEqual({
+      kind: 'rejected',
+      oneByOne: false,
+      confirmed: 1,
+      message: `Added 1 of 3 items to your Kroger cart. The rest were not added. ${new KrogerHttpError('rate_limited').message}`,
+    })
+    expect(progress).toEqual(['1/3', '2/3'])
+  })
+
+  it('has no count to give when nothing was added', async () => {
+    const { out } = await run([new KrogerHttpError('unauthorized', 401)])
+    expect(out.phase).toEqual({ kind: 'rejected', oneByOne: false, message: new KrogerHttpError('unauthorized').message })
+  })
+})
+
+describe('the bottom bar', () => {
+  it('is hidden before the first Search, and offers Add after it', () => {
+    expect(view(IDLE, { searched: false })).toBeNull()
+    expect(view(IDLE)).toMatchObject({ tone: 'none', title: null, detail: null, secondary: null, primary: { action: 'add', label: 'Add 19 to Kroger cart', disabled: false } })
+    expect(view(IDLE, { count: 0 })?.primary).toMatchObject({ disabled: true, spokenLabel: 'Add to Kroger cart. Include at least one product first.' })
+    expect(view(IDLE, { searching: true })?.primary.disabled).toBe(true)
+  })
+
+  it('does not change under the open confirmation', () => {
+    expect(view({ kind: 'confirming', back: IDLE })?.primary).toMatchObject({ action: 'add', disabled: true })
+  })
+
+  it('shows progress with Add disabled while sending, even after the rows were wiped', () => {
+    const bar = view({ kind: 'sending', count: 19 }, { guard: 'in_flight', count: 0, searched: false })
+    expect(bar).toMatchObject({ tone: 'progress', detail: sendingMessage(19), primary: { action: 'add', label: 'Add 19 to Kroger cart', disabled: true, busy: true } })
+    // A screen opened again while the send of an earlier one is still running.
+    expect(view(IDLE, { guard: 'in_flight', searched: false, count: 0 })?.primary).toMatchObject({ disabled: true, busy: true, spokenLabel: 'Adding to Kroger cart' })
+  })
+
+  it('turns into View cart after a confirmed add, with Done', () => {
+    expect(view({ kind: 'added', count: 19 }, { searched: false, count: 0 })).toMatchObject({
+      tone: 'success',
+      title: 'Added 19 items to your Kroger cart.',
+      detail: 'Nothing has been bought. Check out in your cart when you are ready.',
+      primary: { action: 'view', label: 'View Kroger cart', disabled: false },
+      secondary: { action: 'done', label: 'Done' },
+    })
+  })
+
+  it.each([
+    ['timeout', { kind: 'timeout' as const }],
+    ['network', { kind: 'network' as const }],
+    ['cancelled', { kind: 'cancelled' as const }],
+    ['server', { kind: 'server' as const, status: 500 }],
+  ])('turns into View cart after an unclear answer (%s), with the acknowledgement', (_n, failure) => {
+    expect(view({ kind: 'uncertain', failure, count: 19 }, { guard: 'unsure', searched: false, count: 0 })).toMatchObject({
+      tone: 'warning',
+      title: 'Kroger did not confirm',
+      detail: uncertainMessage({ failure, count: 19 }),
+      primary: { action: 'view', label: 'View Kroger cart' },
+      secondary: { action: 'acknowledge', label: 'I checked my Kroger cart' },
+    })
+  })
+
+  it('does the same on a screen opened again while the guard is still unsure', () => {
+    expect(view(IDLE, { guard: 'unsure', searched: false })).toMatchObject({ detail: uncertainMessage(), primary: { action: 'view' }, secondary: { action: 'acknowledge' } })
+  })
+
+  it('keeps Add after a refusal that added nothing, and offers one at a time when that can help', () => {
+    expect(view({ kind: 'rejected', message: 'm', oneByOne: true })).toMatchObject({
+      tone: 'error',
+      detail: 'm',
+      primary: { action: 'add', disabled: false },
+      secondary: { action: 'one_by_one', label: 'Send items one at a time' },
+    })
+    expect(view({ kind: 'rejected', message: 'm', oneByOne: false })?.secondary).toBeNull()
+  })
+
+  it('leads with View cart after a partly added send, with the rest still addable above it', () => {
+    const phase: SendPhase = { kind: 'rejected', message: 'm', oneByOne: false, confirmed: 3 }
+    expect(view(phase, { count: 16 })).toMatchObject({ primary: { action: 'view' }, secondary: { action: 'add', label: 'Add 16 to Kroger cart' } })
+    expect(view(phase, { count: 0 })).toMatchObject({ primary: { action: 'view' }, secondary: null })
+  })
+})

@@ -5,7 +5,6 @@ import {
   IDLE,
   ONE_BY_ONE_LABEL,
   REJECTED_ITEM_MESSAGE,
-  UNCERTAIN_MESSAGE,
   acknowledgeUncertain,
   beginConfirm,
   beginSend,
@@ -94,15 +93,14 @@ describe('one confirmation and one send at a time', () => {
 
 describe('a send whose outcome is unknown', () => {
   it.each([
-    ['a timeout', timeout],
-    ['a dropped connection', network],
-    ['a server error', server],
-  ])('%s leaves Add disabled until the user acknowledges', async (_name, make) => {
+    ['a timeout', timeout, { kind: 'timeout' }],
+    ['a dropped connection', network, { kind: 'network' }],
+    ['a server error', server, { kind: 'server', status: 503 }],
+  ])('%s leaves Add disabled until the user acknowledges, and keeps the reason', async (_name, make, failure) => {
     const { add, calls } = scripted([make()])
     const out = await performSend(add, [row('a', 0)], 'PICKUP')
-    expect(out.phase).toEqual({ kind: 'uncertain' })
+    expect(out.phase).toEqual({ kind: 'uncertain', failure, count: 1 })
     expect(out.rows).toHaveLength(1)
-    expect(UNCERTAIN_MESSAGE).toBe('Kroger may have added these items. Open your Kroger cart to check before trying again.')
     expect(canAdd(out.phase, 1, false)).toBe(false)
     expect(beginConfirm(out.phase, 1).proceed).toBe(false)
     expect(calls).toHaveLength(1)
@@ -172,7 +170,7 @@ describe('sending one at a time', () => {
   it('stops at an unknown outcome and does not send the remaining lines', async () => {
     const { add, calls } = scripted(['ok', timeout()])
     const out = await performOneByOne(add, [row('a', 0), row('b', 1), row('c', 2)], 'PICKUP')
-    expect(out.phase).toEqual({ kind: 'uncertain' })
+    expect(out.phase).toEqual({ kind: 'uncertain', failure: { kind: 'timeout' }, count: 1, halted: { confirmed: 1, total: 3, refused: 0, unsent: 1 } })
     expect(calls).toHaveLength(2)
     expect(out.rows.map((r) => r.itemId)).toEqual(['b', 'c'])
     expect(canAdd(out.phase, 2, false)).toBe(false)

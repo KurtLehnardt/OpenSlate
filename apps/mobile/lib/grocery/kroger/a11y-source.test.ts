@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 const root = join(import.meta.dirname, '../../..')
 const read = (p: string) => readFileSync(join(root, p), 'utf8')
 
-const SCREENS = ['app/settings/grocery.tsx', 'app/settings/labs.tsx', 'app/grocery/kroger-send.tsx', 'components/grocery/ProductMatchRow.tsx', 'components/grocery/ProductImage.tsx']
+const SCREENS = ['app/settings/grocery.tsx', 'app/settings/labs.tsx', 'app/grocery/kroger-send.tsx', 'components/grocery/KrogerCartBar.tsx', 'components/grocery/ProductMatchRow.tsx', 'components/grocery/ProductImage.tsx']
 
 /** The text of each <TouchableOpacity ...> element, opening tag to closing tag. */
 function touchables(src: string): string[] {
@@ -56,7 +56,7 @@ describe('Kroger screens: accessibility and design rules', () => {
     expect(read(file)).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)
   })
 
-  it.each(['app/settings/grocery.tsx', 'app/grocery/kroger-send.tsx', 'components/grocery/ProductMatchRow.tsx'])('%s: targets are at least 44 points', (file) => {
+  it.each(['app/settings/grocery.tsx', 'app/grocery/kroger-send.tsx', 'components/grocery/KrogerCartBar.tsx', 'components/grocery/ProductMatchRow.tsx'])('%s: targets are at least 44 points', (file) => {
     expect(read(file)).toMatch(/MIN_TAP_TARGET/)
   })
 
@@ -85,15 +85,14 @@ describe('Kroger screens: accessibility and design rules', () => {
     expect(src).not.toMatch(/cartLinkFor\(/)
   })
 
-  it('the cart note sits above the cart button, and the button names the banner', () => {
+  it('the cart note sits above the bottom bar, whose one view button opens the cart page', () => {
     const src = read('app/grocery/kroger-send.tsx')
-    expect(src).toMatch(/accessibilityLabel=\{`Open my \$\{cart\.banner\} cart`\}/)
-    expect(src).not.toMatch(/Open my Kroger cart|"Open cart"/)
-    const notes = [...src.matchAll(/cartStoreNote\(/g)].map((m) => m.index as number)
-    const buttons = [...src.matchAll(/Linking\.openURL\(cart\.url\)/g)].map((m) => m.index as number)
-    expect(notes).toHaveLength(2)
-    expect(buttons).toHaveLength(2)
-    notes.forEach((n, i) => expect(n).toBeLessThan(buttons[i]))
+    expect(src).not.toMatch(/Open my|"Open cart"/)
+    expect([...src.matchAll(/Linking\.openURL\(cart\.url\)/g)]).toHaveLength(1)
+    expect(src).toMatch(/cartStoreNote\(cart\.banner, cart\.domain\)/)
+    expect(src.indexOf('{storeNote}')).toBeGreaterThan(-1)
+    expect(src.indexOf('{storeNote}')).toBeLessThan(src.indexOf('<KrogerCartBar'))
+    expect(src).toMatch(/hint=\{`Opens \$\{cart\.domain\}`\}/)
   })
 })
 

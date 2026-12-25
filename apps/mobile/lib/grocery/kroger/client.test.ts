@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createKrogerClient, parseStore, parseStores, REFRESH_MARGIN_MS } from './client'
-import { KrogerHttpError } from './http'
+import { KROGER_CART_ADD_TIMEOUT_MS, KROGER_TIMEOUT_MS, KrogerHttpError } from './http'
 import {
   API_ERROR_403,
   APP_TOKEN_RESPONSE,
@@ -211,7 +211,7 @@ describe('cart: when the outcome is unknown', () => {
   })
   it('flags a PUT that timed out', async () => {
     const mem = memoryStorage({ creds, tokens: fresh })
-    const client = createKrogerClient({ fetchImpl: () => new Promise(() => undefined), storage: mem.storage, now: () => NOW, timeoutMs: 20 })
+    const client = createKrogerClient({ fetchImpl: () => new Promise(() => undefined), storage: mem.storage, now: () => NOW, cartAddTimeoutMs: 20 })
     await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ code: 'timeout', mayHaveApplied: true })
   })
   it('flags a 5xx answer to the PUT', async () => {
@@ -226,6 +226,63 @@ describe('cart: when the outcome is unknown', () => {
   it('does not flag a failed search, which changes nothing', async () => {
     const { client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 503, body: {} }])
     await expect(client.searchProducts('milk', '01400376')).rejects.toMatchObject({ code: 'server', mayHaveApplied: false })
+  })
+})
+
+describe('cart: the time limit and the status (issue #412)', () => {
+  const line = [{ upc: '1', quantity: 1 }]
+  afterEach(() => void vi.useRealTimers())
+
+  /** A client whose Kroger answers only when told to, on a fake clock. */
+  function slow() {
+    vi.useFakeTimers()
+    let answer!: () => void
+    const mem = memoryStorage({ creds, tokens: fresh })
+    const client = createKrogerClient({
+      fetchImpl: () => new Promise((resolve) => (answer = () => resolve({ status: 204, text: async () => '' }))),
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    return { client, answer: () => answer() }
+  }
+
+  it('still waits for the cart add after 15 seconds, and takes the answer', async () => {
+    const { client, answer } = slow()
+    const sent = client.addToCart(line, 'PICKUP')
+    await vi.advanceTimersByTimeAsync(KROGER_CART_ADD_TIMEOUT_MS - 1)
+    answer()
+    await expect(sent).resolves.toBeUndefined()
+  })
+
+  it('gives up on the cart add after 60 seconds', async () => {
+    const { client } = slow()
+    const result = client.addToCart(line, 'PICKUP').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(KROGER_CART_ADD_TIMEOUT_MS)
+    await expect(result).resolves.toMatchObject({ code: 'timeout', mayHaveApplied: true })
+    expect(KROGER_CART_ADD_TIMEOUT_MS).toBe(60_000)
+  })
+
+  it('leaves other requests at 15 seconds', async () => {
+    const { client } = slow()
+    const result = client.searchStores('45039').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(KROGER_TIMEOUT_MS)
+    await expect(result).resolves.toMatchObject({ code: 'timeout' })
+  })
+
+  const bodies: Array<[string, () => Promise<string>]> = [
+    ['fails', () => Promise.reject(new Error('connection lost'))],
+    ['never ends', () => new Promise<string>(() => undefined)],
+  ]
+  it.each(bodies)('counts a 2xx as added when the body %s', async (_name, text) => {
+    const mem = memoryStorage({ creds, tokens: fresh })
+    const client = createKrogerClient({ fetchImpl: async () => ({ status: 200, text }), storage: mem.storage, now: () => NOW, cartAddTimeoutMs: 20 })
+    await expect(client.addToCart(line, 'PICKUP')).resolves.toBeUndefined()
+  })
+
+  it.each(bodies)('a 400 whose body %s is still a clear refusal', async (_name, text) => {
+    const mem = memoryStorage({ creds, tokens: fresh })
+    const client = createKrogerClient({ fetchImpl: async () => ({ status: 400, text }), storage: mem.storage, now: () => NOW, cartAddTimeoutMs: 20 })
+    await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ code: 'bad_request', mayHaveApplied: false })
   })
 })
 

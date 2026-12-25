@@ -21,6 +21,7 @@ import {
   beginConfirm,
   beginSend,
   cancelConfirm,
+  describeCartFailure,
   includedCount,
   performOneByOne,
   performSend,
@@ -56,6 +57,7 @@ export interface SendControllerDeps {
   guard: SendGuard
   memory: ChoiceMemory
   logError?: (scope: string, err: unknown) => void
+  now?: () => number
 }
 
 export interface SendController {
@@ -83,6 +85,7 @@ export interface SendController {
 
 export function createSendController(deps: SendControllerDeps): SendController {
   const log = deps.logError ?? (() => undefined)
+  const now = deps.now ?? Date.now
   let state: SendControllerState = { rows: [], skipped: 0, searched: false, searching: false, error: null, phase: IDLE }
   const listeners = new Set<() => void>()
   let epoch = 0
@@ -96,6 +99,17 @@ export function createSendController(deps: SendControllerDeps): SendController {
     for (const l of [...listeners]) l()
   }
   const patchRow = (itemId: string, fn: (r: SendRow) => SendRow) => set({ rows: state.rows.map((r) => (r.itemId === itemId ? fn(r) : r)) })
+
+  /** One cart add. A failure is logged with its kind and how long it took, and nothing about the items or the account. */
+  async function addLogged(lines: CartLine[], modality: Modality): Promise<void> {
+    const started = now()
+    try {
+      await deps.addToCart(lines, modality)
+    } catch (err) {
+      log('kroger-cart-add', new Error(`Cart add failed: ${describeCartFailure(err)} after ${now() - started} ms`))
+      throw err
+    }
+  }
 
   async function searchOne(row: SendRow, store: KrogerStore, signal: AbortSignal): Promise<void> {
     const term = searchTermFor(row.text)
@@ -197,6 +211,8 @@ export function createSendController(deps: SendControllerDeps): SendController {
     },
 
     toggle(itemId, upc) {
+      // Choosing again after a partly added send starts the next add: its result leaves the bar.
+      if (state.phase.kind === 'rejected' && state.phase.confirmed) set({ phase: IDLE })
       patchRow(itemId, (r) => {
         const next = toggleSelect(r, upc)
         const p = selectedProduct(next)
@@ -230,12 +246,14 @@ export function createSendController(deps: SendControllerDeps): SendController {
         set({ phase: cancelConfirm(before) })
         return
       }
-      set({ error: null })
+      const count = includedCount(rows)
+      set({ error: null, phase: { kind: 'sending', count } })
       const e = epoch
-      const run = step.oneByOne ? performOneByOne : performSend
       let outcome: SendOutcome
       try {
-        outcome = await run((lines, m) => deps.addToCart(lines, m), rows, modality)
+        outcome = step.oneByOne
+          ? await performOneByOne(addLogged, rows, modality, (at, total) => set({ phase: { kind: 'sending', count, progress: { at, total } } }))
+          : await performSend(addLogged, rows, modality)
       } catch (err) {
         // The run reports its own failures; this is only a net so the guard is never left taken.
         log('kroger-send', err)
@@ -258,9 +276,10 @@ export function createSendController(deps: SendControllerDeps): SendController {
       pending = null
       let phase = state.phase
       // A stale tap on the open confirmation must stop at beginSend, and a rejected banner would offer
-      // a one-at-a-time send of rows that are gone.
+      // a one-at-a-time send of rows that are gone. A banner saying some items were added stays: opening
+      // the cart leaves the app, and the result must still be there on the way back.
       if (phase.kind === 'confirming') phase = cancelConfirm(phase)
-      if (phase.kind === 'rejected') phase = IDLE
+      if (phase.kind === 'rejected' && !phase.confirmed) phase = IDLE
       set({ searching: false, searched: false, error: null, rows: wipeRows(state.rows), phase })
     },
 

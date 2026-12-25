@@ -4,12 +4,19 @@
  * before a request is made.
  *
  * Rules: https only; the address must start with the allowed origin; a 15 second timeout that
- * also covers the body; redirects are not followed; no cookies or credentials; nothing is logged
- * here. Failures become a KrogerHttpError whose message is fixed text, never the request or the
+ * also covers the body (the cart add has its own, longer limit and reads no body); redirects are
+ * not followed; no cookies or credentials; nothing is logged here. Failures become a KrogerHttpError whose message is fixed text, never the request or the
  * response, so a token or secret cannot leak through an error.
  */
 
 export const KROGER_TIMEOUT_MS = 15_000
+
+/**
+ * The limit for the cart add (PUT /v1/cart/add), which alone cannot be repeated: the add is additive, and
+ * giving up early leaves the person to check their cart by hand and risk adding everything twice, while
+ * waiting longer only costs a progress indicator. 60 seconds is the usual default request timeout on iOS.
+ */
+export const KROGER_CART_ADD_TIMEOUT_MS = 60_000
 
 export type KrogerErrorCode =
   | 'network'
@@ -99,6 +106,11 @@ export interface HardenedOptions {
   /** The only origin that may be requested, for example https://host (no trailing slash). */
   allowedOrigin: string
   timeoutMs?: number
+  /**
+   * The caller needs the status only (the cart add, which answers 204 with no body). The body is not read,
+   * so an answer Kroger already gave is not turned into an unknown outcome by a body that fails or never ends.
+   */
+  statusOnly?: boolean
   /** The user's Cancel. */
   signal?: AbortSignal
 }
@@ -205,6 +217,7 @@ export async function hardenedFetch(req: HardenedRequest, options: HardenedOptio
       }),
       aborted,
     ])
+    if (options.statusOnly) return { status: resp.status, text: '' }
     const text = await Promise.race([resp.text(), aborted])
     return { status: resp.status, text }
   } catch (err) {

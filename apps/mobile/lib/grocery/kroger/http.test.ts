@@ -47,6 +47,21 @@ describe('guardFetch', () => {
   )
 })
 
+describe('hardenedFetch with statusOnly (issue #412)', () => {
+  const failing: Array<[string, () => Promise<string>]> = [
+    ['fails', () => Promise.reject(new Error('connection lost'))],
+    ['never ends', () => new Promise<string>(() => undefined)],
+  ]
+  it.each(failing)('returns the status when the body %s', async (_name, text) => {
+    const fetchImpl: KrogerFetch = async () => ({ status: 204, text })
+    await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl, allowedOrigin: ORIGIN, timeoutMs: 20, statusOnly: true })).resolves.toEqual({ status: 204, text: '' })
+  })
+  it('still fails such a body when the text is needed', async () => {
+    const fetchImpl: KrogerFetch = async () => ({ status: 200, text: () => new Promise<string>(() => undefined) })
+    await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl, allowedOrigin: ORIGIN, timeoutMs: 20 })).rejects.toMatchObject({ code: 'timeout' })
+  })
+})
+
 describe('hardenedFetch', () => {
   it('refuses another host without making a request', async () => {
     const f = scriptedFetch([])

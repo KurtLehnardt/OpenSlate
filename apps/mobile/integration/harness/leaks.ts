@@ -74,6 +74,7 @@ export const isProcessTimer = (t: PendingTimer) => PROCESS_LIFETIME_TIMERS.some(
  */
 export const PROCESS_LIFETIME_LISTENERS: { site: RegExp; why: string }[] = [
   { site: /at watchDeviceTimeZone \(.*\/lib\/wallclock\.ts:/, why: 'the device time zone watch starts once per process, on the first deviceTimeZone() call (at import time)' },
+  { site: /at watchAppStateForKroger \(.*\/components\/grocery\/krogerRuntime\.ts:/, why: 'the wipe of the remembered product choices is registered once per process, on the first visit to the send screen' },
 ]
 
 export interface LeftListener {
