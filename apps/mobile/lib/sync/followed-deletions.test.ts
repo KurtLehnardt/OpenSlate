@@ -615,19 +615,21 @@ describe('deletions a person made right before and after one that the phone made
     const rows = [
       event('E'),
       event('F'),
+      event('G'),
       eventMember('gone', 'F'),
       eventMember('y', 'E'),
+      eventMember('z', 'G'),
       chore('Q'),
       chore('P'),
       ['task_members', { id: 'q', task_id: 'Q', member_id: 'm2' }] as Row,
       ['task_members', { id: 'x', task_id: 'P', member_id: 'm2' }] as Row,
     ]
-    const h = await deletedOnBoth({ rows, deletes: [eventMember('gone', 'F'), chore('Q'), chore('P'), event('E')] }, [['tasks:P']])
+    const h = await deletedOnBoth({ rows, deletes: [eventMember('gone', 'F'), event('G'), chore('Q'), chore('P'), event('E')] }, [['tasks:P']])
     await h.claim()
     const from = h.ck.calls.length
     expect((await h.tablet.sync()).kind).toBe('ok')
     // q may have gone with P as far as the log tells, and went with Q. An event's member cannot have.
-    expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['event_members:gone', 'event_members:y', 'events:E'])
+    expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['event_members:gone', 'event_members:y', 'event_members:z', 'events:E', 'events:G'])
     expect((await pendingDeletions(h.tablet)).sort()).toEqual(['task_members:q', 'task_members:x', 'tasks:Q'])
     await h.upload()
     // The Replace saved the rows after the deletions sent during it, and so brought those back. The person's own deletion of Q stands.
