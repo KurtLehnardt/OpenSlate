@@ -233,6 +233,30 @@ describe('rows with children, and rows that compete for one place', () => {
     ])
   })
 
+  it('a dinner whose held move lost to an unsent edit here is still on its day: a new dinner there does not wait for it', async () => {
+    const dinner = { household_id: 'h1', date: '2026-12-05', meal_type: 'dinner' }
+    const h = await household({ ipad: 0, tablet: 0 }, (d) => d.insert('meals', { id: 'ml-a', ...dinner, title: 'Soup' }))
+    await h.phone.update('meals', 'ml-a', { date: '2026-12-06', title: 'Soup!' })
+    h.ipad.clock = h.phone.clock + 60_000
+    await h.ipad.update('meals', 'ml-a', { title: 'Stew' })
+    await h.phone.sync()
+    const offline = async () => {
+      h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+      await h.ipad.sync()
+      h.ck.clearInjections()
+    }
+    await offline()
+    expect((await h.ipad.quarantine()).map((q) => q.record_name)).toEqual(['meals:ml-a'])
+    h.phone.clock = h.ipad.clock + 60_000
+    await h.phone.insert('meals', { id: 'ml-b', ...dinner, title: 'Tacos' })
+    await h.phone.sync()
+    await offline()
+    // Decided at once by the rule of the key (8.5): the dinner added last has the day.
+    expect((await h.ipad.all('meals')).map((m) => m.id)).toEqual(['ml-b'])
+    update(h)
+    await expectSame(h)
+  })
+
   it('a pantry item whose new name is held does not fold with a new item of its old name: both amounts stay as they are', async () => {
     const h = await household(OFF, (d) => d.insert('pantry_items', { id: 'p-a', household_id: 'h1', name: 'Rice', name_key: 'rice', quantity: '1' }))
     await h.phone.update('pantry_items', 'p-a', { name: 'Flour!', name_key: 'flour!', quantity: '2' })
