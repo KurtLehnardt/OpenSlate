@@ -346,7 +346,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     // A version of it in this batch, or waiting in quarantine, is one iCloud has.
     return keptBack.has(name) && !toWrite.has(name) && !waiting(name) && (await knownOf(name))?.deleted !== false
   }
-  /** The rows that can win a place: not a refused one, unless there is no other. */
+  /** The rows that can win a place: not one that is only here, unless there is no other. */
   const contenders = async <T extends { id: string }>(table: string, rows: readonly T[]): Promise<readonly T[]> => {
     const out: T[] = []
     for (const r of rows) if (!(await onlyHere(table, r.id))) out.push(r)
@@ -1011,7 +1011,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       // The row it lost to took its amount and iCloud does not have that yet (it goes with or after this deletion, 8.1
       // step 2): it loses again, whatever its key, without a second merge (#411). A version of that row in this batch
       // does not have the amount: then the two are merged as any others.
-      /** By refused winner: the rows it merged, which are back. */
+      /** By winner that is only here: the rows it merged, which are back. */
       const back = new Map<string, Write[]>()
       for (const w of tableWrites) {
         const winner = derived.has(w.name) ? parseRecordName(followed.folds[w.name] ?? '') : null

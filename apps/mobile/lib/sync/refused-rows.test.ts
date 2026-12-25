@@ -362,7 +362,10 @@ describe.each(PLACES.map((p) => [p.name, p] as const))('%s: only the latest chan
     expect(await heldBack(h.ipad)).toEqual([mine[0]])
     // Saved by a device that had not heard of the iPad's row; the iPad is the one that finds the two.
     putRow(h.ck, h.zone, p.accepted[0], await h.phone.fullRow(...p.accepted), `${h.phone.iso()}|elsewhere`)
+    const from = h.ck.calls.length
     await ok(h.ipad)
+    // Decided at once, without another fetch. (A pantry item is merged, so its change is tried and refused again first.)
+    expect(h.ck.calls.slice(from).filter((c) => c.method === 'fetchChanges' && c.user === h.ipad.user)).toHaveLength(p.amount ? 2 : 1)
     expect(await has(h.ipad, mine[0])).toBe(true)
     expect(await has(h.ipad, theirs[0])).toBe(false)
     expect(h.ck.rowNames(h.zone)).toContain(mine[0])
@@ -475,6 +478,53 @@ describe('a new dinner that waits for a refused change of another (8.1 step 3)',
     appUpdate(h, h.ipad)
     await expectRows(h, ['meals:mon', 'meals:tacos'], ['meals:pizza'])
   })
+})
+
+it('a new dinner that waits only for a Replace: the rule of 8.5 decides, since it can go afterwards', async () => {
+  const old = [dinner('M'), event('E', { meal_id: 'M' }), eventMember('x', 'E')]
+  const h = await threeDevices(old)
+  await turnOffSync(h.ipad.db)
+  // Deleted by a device that did not know its member. The tablet then deletes the dinner, whose deletion waits for the
+  // Replace with the member's (8.4, #407), and so does a new dinner.
+  h.ck.remove(h.zone, 'events:E')
+  await h.tablet.remove('meals', 'M')
+  await noNetwork(h, h.tablet)
+  expect((await h.ipad.engine.replace(h.zone)).kind).toBe('uploading')
+  await add(h.tablet, [dinner('pizza', LATER)])
+  await ok(h.tablet)
+  expect(h.ck.rowNames(h.zone)).not.toContain('meals:pizza')
+  expect(await h.tablet.kv(KV_KEYS.syncWaitingRows)).toBeNull()
+  expect((await h.ipad.upload()).kind).toBe('uploaded')
+  const tacos = { ...(await h.phone.fullRow(...dinner('tacos', { date: '2026-12-09' }))), date: '2026-12-02' }
+  putRow(h.ck, h.zone, 'meals', tacos, '2026-12-03T10:00:00.000Z|elsewhere')
+  await expectRows(h, ['meals:pizza'], ['meals:tacos', ...old.map(nameOf)])
+})
+
+it('the other row is deleted in iCloud before the refusal is found, and only a full fetch shows it: the push ends, and the refused row stays here', async () => {
+  const h = await threeDevices([])
+  await add(h.phone, [dinner('tacos')])
+  await ok(h.phone)
+  await add(h.ipad, [dinner('pizza', LATER)])
+  await noNetwork(h, h.ipad)
+  refuse(h, h.ipad, 'meals:pizza')
+  await h.phone.remove('meals', 'tacos')
+  await ok(h.phone)
+  h.ck.expireTokens(h.zone)
+  const from = h.ck.calls.length
+  await ok(h.ipad)
+  await ok(h.ipad)
+  expect(h.ck.calls.length - from).toBeLessThan(20)
+  expect(await has(h.ipad, 'meals:pizza')).toBe(true)
+  expect((await h.ipad.changeLog()).filter((e) => e.op === 'D')).toEqual([])
+  appUpdate(h, h.ipad)
+  await expectRows(h, ['meals:pizza'], ['meals:tacos'])
+})
+
+it('a damaged list of waiting rows is ignored', async () => {
+  const h = await threeDevices([])
+  await h.ipad.db.run('INSERT INTO kv (key, value) VALUES (?, ?)', [KV_KEYS.syncWaitingRows, '{"a":1}'])
+  await add(h.phone, [dinner('tacos')])
+  await expectRows(h, ['meals:tacos'], [])
 })
 
 describe('a refused row that is in iCloud after all', () => {

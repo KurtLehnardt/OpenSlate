@@ -1331,9 +1331,9 @@ export class SyncEngine {
     /** Deletions of rows that lost their place to a refused one, decided again in this push (#422). */
     const decidedAgain = new Set<string>()
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
-      // A row that won a place here, and is kept back since (refused, or waiting for a refused one, 8.5, #422): the row that lost is still in iCloud. Its
-      // deletion does not go. The whole zone is read again instead, where that row takes the place. Once per row in a
-      // push: a row the zone no longer has cannot come back, and its deletion may go.
+      // A row won a place here and is kept back since (refused, or waiting for a refused one, 8.5, #422), while iCloud
+      // still has the row that lost. The deletion of that one does not go: the whole zone is read again instead, and it
+      // takes the place. Once per row in a push: one the zone no longer has cannot come back, and its deletion may go.
       const lostToRefused = (await this.lostToRefused(items)).filter((n) => !decidedAgain.has(n))
       if (lostToRefused.length > 0) {
         for (const n of lostToRefused) decidedAgain.add(n)
