@@ -572,6 +572,12 @@ async function deletedOn(d: SimDevice, name: string): Promise<boolean> {
   return (await d.db.get<{ op: string }>('SELECT op FROM change_log WHERE table_name = ? AND row_id = ? ORDER BY seq DESC LIMIT 1', [table, id]))?.op === 'D'
 }
 
+/** Whether `name`'s deletion on `d` is still to be sent: the last log entry of the row is a deletion. */
+async function deletionPending(d: SimDevice, name: string): Promise<boolean> {
+  const i = name.indexOf(':')
+  return (await d.db.get<{ op: string }>('SELECT op FROM change_log WHERE table_name = ? AND row_id = ? ORDER BY seq DESC LIMIT 1', [name.slice(0, i), name.slice(i + 1)]))?.op === 'D'
+}
+
 /** The rows `row` of `table` references through ON DELETE CASCADE, by record name. */
 async function cascadeParents(d: SimDevice, table: string, row: Record<string, unknown> | null): Promise<string[]> {
   if (!row) return []
@@ -615,6 +621,14 @@ class Ledger {
   /** The rows the versions a Replace saved cascade from: such a version can win over a person's later move. */
   readonly replaceParents = new Map<string, Set<string>>()
   readonly deletedBy = new Map<string, Set<string>>()
+  /**
+   * The rows of `deletedBy` a person deleted themselves, not by deleting a row they cascade from in the same
+   * operation, by device. Only these, and those that never reached iCloud, are accounted for by that person for
+   * good. Another that went with its parent is accounted for as any such row (deletedWithParent, or the parent gone
+   * at the end): when a Replace brings the parent back, the person's deletion of the parent no longer explains the
+   * child's loss (#407).
+   */
+  readonly chosen = new Map<string, Set<string>>()
   /**
    * Rows whose deletion a device sent while their parent (as a person last placed
    * them, or as a version a Replace saved names it) was deleted on that device:
@@ -763,6 +777,9 @@ class Ledger {
       const set = this.deletedBy.get(n) ?? new Set<string>()
       set.add(d.name)
       this.deletedBy.set(n, set)
+      const parents = await cascadeParents(d, n.slice(0, n.indexOf(':')), rowsBefore.get(n)!)
+      if (parents.some((p) => before.has(p) && !after.has(p))) continue
+      this.chosen.set(n, (this.chosen.get(n) ?? new Set<string>()).add(d.name))
     }
     return { before: rowsBefore, after: rowsAfter }
   }
@@ -841,7 +858,10 @@ class Ledger {
     // Rows the join did not write because their parent is gone from the zone (the orphan rule, #291).
     await this.noteDeletions(d, [...before].filter((n) => !after.has(n)))
     for (const n of after) {
-      if (!before.has(n)) this.deletedBy.get(n)?.delete(d.name)
+      if (!before.has(n)) {
+        this.deletedBy.get(n)?.delete(d.name)
+        this.chosen.get(n)?.delete(d.name)
+      }
       // Back in the household: a later loss of it needs an account of its own.
       this.deletedWithParent.delete(n)
     }
@@ -871,6 +891,7 @@ class Ledger {
    * of its own parent that it was not meant to outlive. A parent the sync
    * deleted on `d` by mistake (#288) accounts for nothing. `onDevice`: only a parent
    * deleted on `d` itself counts, and only while the zone does not have it either (noteRequest).
+   * Without it, a parent the zone has counts only while `d` has yet to send its deletion (#407).
    */
   async noteDeletions(d: SimDevice, names: readonly string[], opts: { onDevice?: boolean } = {}): Promise<void> {
     for (const n of names) {
@@ -890,13 +911,16 @@ class Ledger {
    * missing from the zone for deleted, 8.4) for a reason the ledger accounts for. With `onDevice` it must
    * be deleted on `d`, and a reason of its own counts only while it is gone from the zone too: one that is
    * still there may be a living parent that was deleted once. It can still go with its own parent (a meal's
-   * event, whose deletion `d` has yet to send).
+   * event, whose deletion `d` has yet to send). Without `onDevice`, a parent the zone has counts while its
+   * deletion on `d` is still to go (children go first), and not once `d` only remembers a deletion the zone no
+   * longer has: a Replace brought the parent back while the child's deletion was in flight, so the household
+   * keeps the parent and loses the child (#407).
    */
   private async deletedFor(d: SimDevice, p: string, seen: Set<string>, onDevice: boolean): Promise<boolean> {
     if (seen.has(p) || !((await deletedOn(d, p)) || (!onDevice && !this.inZone(p)))) return false
     seen.add(p)
     const reason = (this.deletedBy.get(p)?.size ?? 0) > 0 || this.lostTo.has(p) || this.replacedAway.has(p) || this.discarded.has(p) || this.deletedWithParent.has(p)
-    if (reason && (!onDevice || !this.inZone(p))) return true
+    if (reason && (!this.inZone(p) || (!onDevice && (await deletionPending(d, p))))) return true
     const replaced = this.replaceParents.get(p) ?? new Set<string>()
     for (const q of [...(this.created.get(p) ?? []), ...replaced]) {
       if ((replaced.has(q) || !this.outlives(p, q)) && (await this.deletedFor(d, q, seen, onDevice))) return true
@@ -925,7 +949,9 @@ class Ledger {
   /** Created rows that are missing from `present` with no account of why. */
   unaccounted(present: ReadonlySet<string>): string[] {
     const ok = new Set<string>(present)
-    for (const [n, by] of this.deletedBy) if (by.size > 0) ok.add(n)
+    for (const [n, by] of this.chosen) if (by.size > 0) ok.add(n)
+    // No other device ever had it, so no Replace could bring it back with its parent.
+    for (const [n, by] of this.deletedBy) if (by.size > 0 && !this.everInCloud.has(n)) ok.add(n)
     for (const n of this.discarded) ok.add(n)
     for (const n of this.replacedAway) ok.add(n)
     for (const n of this.deletedWithParent) ok.add(n)
@@ -2087,6 +2113,172 @@ describe('the no-loss check itself', () => {
       const present = new Set((await syncedRows(tablet)).keys())
       expect(present.has(`${parent}:${id}`)).toBe(true)
       expect(ledger.unaccounted(present)).toEqual([`${link}:late`])
+    })
+  })
+
+  // #407: the loss the check used to excuse, for each table whose rows go with a parent and may be deleted by a
+  // device that did not add them. The engine does not let it happen where it can see the Replace coming
+  // (followed-deletions.test.ts); what is left is a whole Replace while one request is in flight.
+  describe.each([
+    { parent: 'tasks', row: { id: 'P', household_id: 'h1', title: 'Laundry' }, link: 'task_members', child: { id: 'x', task_id: 'P', member_id: 'm2' } },
+    { parent: 'events', row: { id: 'P', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00' }, link: 'event_members', child: { id: 'x', event_id: 'P', member_id: 'm2' } },
+    { parent: 'lists', row: { id: 'P', household_id: 'h1', name: 'Hardware' }, link: 'list_items', child: { id: 'x', list_id: 'P', text: 'Nails' } },
+  ])('$link: a row in iCloud goes with its deleted parent, its deletion in flight (#407)', ({ parent, row, link, child }) => {
+    /**
+     * The phone deletes the parent while the tablet and the iPad still have it and the row, which the phone has
+     * not heard of; the iPad turns sync off. The tablet then syncs, noted as the fuzz notes a sync: it pulls the
+     * parent's deletion and sends the row's, and `inFlight` runs before that request lands.
+     */
+    async function run(inFlight: (h: { replace: () => Promise<void> }) => Promise<void>) {
+      const ck = new FakeCloudKit()
+      const zone = ownerZone('owner')
+      const { ipad, phone } = await makePair(ck, { seed: (d) => d.insert(parent, row) })
+      const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+      expect((await tablet.engine.join(zone)).kind).toBe('joined')
+      const ledger = await ledgerFor(ck, ipad)
+      const x = `${link}:x`
+      ledger.inZone = (n) => ck.record(zone, n) !== null
+      await ledger.userOp(phone, () => phone.remove(parent, 'P'))
+      let added = false
+      ck.onBefore(async (call) => {
+        if (added || call.method !== 'modifyAtomic') return
+        added = true
+        await ledger.userOp(tablet, () => tablet.insert(link, child))
+        expect((await tablet.sync()).kind).toBe('ok')
+        ledger.everInCloud.add(x)
+        expect((await ipad.sync()).kind).toBe('ok')
+        await turnOffSync(ipad.db)
+      })
+      expect((await ledger.duringSync(phone, () => phone.sync())).kind).toBe('ok')
+      expect(ledger.inZone(x) && !ledger.inZone(`${parent}:P`)).toBe(true)
+
+      const replace = async () => {
+        expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+        expect((await ipad.upload()).kind).toBe('uploaded')
+        // Saved again by a Replace: back in the household, as the fuzz notes it.
+        ledger.deletedWithParent.delete(x)
+      }
+      let nested = false
+      let sent = 0
+      ck.onBefore(async (call) => {
+        if (nested) return
+        await ledger.noteRequest(tablet)
+        if (call.method !== 'modifyAtomic') return
+        expect(call.names).toEqual([x])
+        sent++
+        nested = true
+        await inFlight({ replace })
+        nested = false
+      })
+      ck.onAfter(async (call) => {
+        if (!nested && call.method === 'modifyAtomic') await ledger.noteDeletions(tablet, (call.names ?? []).filter((n) => !ledger.inZone(n)))
+      })
+      expect((await ledger.duringSync(tablet, () => tablet.sync())).kind).toBe('ok')
+      ck.onBefore(null)
+      ck.onAfter(null)
+      expect(sent).toBe(1)
+      return { ck, ipad, phone, tablet, ledger, replace, x }
+    }
+
+    it('the check accounts for the row while its parent stays deleted', async () => {
+      const { phone, tablet, ledger, x } = await run(async () => undefined)
+      await syncUntilQuiet([phone, tablet])
+      const present = new Set((await syncedRows(tablet)).keys())
+      expect(present.has(x) || present.has(`${parent}:P`)).toBe(false)
+      expect(ledger.unaccounted(present)).toEqual([])
+    })
+
+    it('the check reports the row when a whole Replace, which brought both back, landed while the request was in flight', async () => {
+      const { ipad, phone, tablet, ledger, x } = await run(({ replace }) => replace())
+      await syncUntilQuiet([ipad, phone, tablet])
+      const present = new Set((await syncedRows(tablet)).keys())
+      // The residual of 8.4: CloudKit deletes whatever version it has. The check must not excuse it.
+      expect(present.has(`${parent}:P`)).toBe(true)
+      expect(present.has(x)).toBe(false)
+      expect(ledger.unaccounted(present)).toEqual([x])
+    })
+
+    it('a Replace after the request brings the row back: nothing is lost', async () => {
+      const { ipad, phone, tablet, ledger, replace, x } = await run(async () => undefined)
+      await replace()
+      await syncUntilQuiet([ipad, phone, tablet])
+      const present = new Set((await syncedRows(tablet)).keys())
+      expect(present.has(x) && present.has(`${parent}:P`)).toBe(true)
+      expect(ledger.unaccounted(present)).toEqual([])
+    })
+  })
+
+  // #407: a person who deletes a dinner chose that, not the loss of its event's member once a Replace has brought the
+  // dinner back. The check used to accept that member as deleted by them for good.
+  describe('a person deletes a dinner whose event has a member, and another device deletes the dinner too (#407)', () => {
+    const M = 'meals:M'
+    const E = 'events:E'
+    const X = 'event_members:x'
+    /** The tablet's person does each of `ops`; the other device's deletion of the dinner arrives while the tablet's push fails, and with `replace` the iPad then replaces the household. */
+    async function run(ops: ((tablet: SimDevice) => Promise<void>)[], opts: { replace: boolean }) {
+      const ck = new FakeCloudKit()
+      const zone = ownerZone('owner')
+      const { ipad, phone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert('meals', { id: 'M', household_id: 'h1', date: '2026-12-02', meal_type: 'dinner', title: 'Soup' })
+          await d.insert('events', { id: 'E', household_id: 'h1', title: 'Soup', start_time: '2026-12-02T17:00:00', meal_id: 'M' })
+          await d.insert('event_members', { id: 'x', event_id: 'E', member_id: 'm2' })
+        },
+      })
+      const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+      expect((await tablet.engine.join(zone)).kind).toBe('joined')
+      const ledger = await ledgerFor(ck, ipad)
+      ledger.inZone = (n) => ck.record(zone, n) !== null
+      await turnOffSync(ipad.db)
+      for (const op of ops) await ledger.userOp(tablet, () => op(tablet))
+      for (const n of [E, M]) ck.remove(zone, n)
+      ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+      expect((await ledger.duringSync(tablet, () => tablet.sync())).kind).toBe('error')
+      if (opts.replace) {
+        expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+        expect((await ipad.upload()).kind).toBe('uploaded')
+      }
+      ck.onBefore(async () => ledger.noteRequest(tablet))
+      ck.onAfter(async (call) => {
+        if (call.method === 'modifyAtomic') await ledger.noteDeletions(tablet, (call.names ?? []).filter((n) => !ledger.inZone(n)))
+      })
+      expect((await ledger.duringSync(tablet, () => tablet.sync())).kind).toBe('ok')
+      ck.onBefore(null)
+      ck.onAfter(null)
+      await syncUntilQuiet(opts.replace ? [ipad, phone, tablet] : [phone, tablet])
+      return { ledger, present: new Set((await syncedRows(tablet)).keys()) }
+    }
+
+    it('the check accounts for all of it while the dinner stays deleted', async () => {
+      const { ledger, present } = await run([(d) => d.remove('meals', 'M')], { replace: false })
+      expect([M, E, X].filter((n) => present.has(n))).toEqual([])
+      expect(ledger.unaccounted(present)).toEqual([])
+    })
+
+    it('the check reports whatever is missing once a Replace has brought the dinner back', async () => {
+      const { ledger, present } = await run([(d) => d.remove('meals', 'M')], { replace: true })
+      expect(ledger.unaccounted(present)).toEqual([])
+      expect([M, E, X].filter((n) => present.has(n))).toEqual([M, E, X])
+      present.delete(X)
+      expect(ledger.unaccounted(present)).toEqual([X])
+      present.delete(E)
+      expect(ledger.unaccounted(present)).toEqual([X, E].sort())
+    })
+
+    it('the check accepts, after a Replace too, a member the person had removed themselves', async () => {
+      const { ledger, present } = await run([(d) => d.remove('event_members', 'x')], { replace: true })
+      expect(present.has(M) && present.has(E)).toBe(true)
+      expect(present.has(X)).toBe(false)
+      expect(ledger.unaccounted(present)).toEqual([])
+    })
+
+    it('the check accepts, after a Replace too, a member that never reached iCloud and went with the dinner', async () => {
+      const { ledger, present } = await run(
+        [(d) => d.insert('event_members', { id: 'late', event_id: 'E', member_id: 'm1' }), (d) => d.remove('meals', 'M')],
+        { replace: true }
+      )
+      expect([M, E, X, 'event_members:late'].filter((n) => present.has(n))).toEqual([M, E, X])
+      expect(ledger.unaccounted(present)).toEqual([])
     })
   })
 })

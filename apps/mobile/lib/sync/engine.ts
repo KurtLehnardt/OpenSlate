@@ -64,6 +64,7 @@ import {
   kvWriteJson,
   MAX_RETRY_WAIT_MS,
   newEpoch,
+  readFollowedDeletions,
   readHeldBack,
   readInflight,
   readStatus,
@@ -71,6 +72,7 @@ import {
   readUploadMarker,
   readZone,
   turnOffSync,
+  writeFollowedDeletions,
   writeStatus,
   type HeldBackEntry,
   type OffNotice,
@@ -101,6 +103,10 @@ export const BATCH_SIZE = 200
 export const MAX_GROUP = 400
 /** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
+/** A deletion that only followed from a parent's is sent on a fetch of the zone at most this old (8.1 step 2, #407). */
+export const FRESH_FETCH_MS = 5_000
+/** Fetches in a row made for that, before the deletion goes on the last one whatever its age. */
+export const REFRESH_PULLS = 2
 /** Records per page of the zone change feed. */
 export const PAGE_SIZE = 400
 /** The upload heartbeat is refreshed at most this often (8.1 step 6). */
@@ -323,6 +329,8 @@ export class SyncEngine {
   private deviceIdCache: string | null = null
   private readonly fkCache = new Map<string, readonly ForeignKeyRef[]>()
   private readonly files: FileSync | null
+  /** When the last page of the zone's feed was asked for (ms): what this device knows of the zone is that old. */
+  private fetchedAt = 0
 
   constructor(opts: SyncEngineOptions) {
     this.db = opts.db
@@ -568,6 +576,7 @@ export class SyncEngine {
     for (;;) {
       if (ctx) await this.guard(ctx)
       if (check) await check()
+      this.fetchedAt = this.now().getTime()
       const page = await this.transport.fetchChanges(zone, next, this.pageSize)
       for (const r of page.records) buffer.set(r.name, r)
       for (const n of page.deleted) buffer.set(n, null)
@@ -669,7 +678,10 @@ export class SyncEngine {
         if (files) await noteFileRecords(t, files.records, files.deletions)
         // A new build (or iOS) tries again the files it gave up on, as it rechecks the quarantine (8.6).
         if (recheck) await t.run('UPDATE sync_files SET attempts = 0 WHERE attempts > 0')
-        if (tokens) await kvWriteJson(t, KV_KEYS.syncTokens, tokens)
+        // Deletions that followed a parent's wait while a Replace runs, and until the whole zone is read after it (#407).
+        if (input.meta?.ready === 0) await kvWrite(t, KV_KEYS.syncReplacing, '1')
+        else if (input.meta) await kvDelete(t, KV_KEYS.syncReplacing)
+        if (tokens) await kvWriteJson(t, KV_KEYS.syncTokens, r.refetch ? { ...tokens, zone: null } : tokens)
         if (recheck) await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
         await writeStatus(t, { paused: null, ...(await this.counts(t)) })
         return r
@@ -782,6 +794,38 @@ export class SyncEngine {
   }
 
   /**
+   * The pending deletions that wait for a Replace: the noted ones (sync.followedDeletions), and with one that may
+   * stand for a person's delete, those of the parents it may have gone with, their parents included (#407). Sent
+   * ahead of it, such a parent could come back, at once or after CloudKit refused it from the Replace, while the
+   * row's deletion still goes. A delete logs a parent after its children; only the parents of rows held in
+   * quarantine, which their run names, are logged before them.
+   */
+  private async withTheirParents(
+    entries: readonly { table_name: string; row_id: string; seq: number; op: string }[],
+    rows: Readonly<Record<string, string>>,
+    runs: Readonly<Record<string, readonly string[]>>
+  ): Promise<Set<string>> {
+    const inRuns = new Set(Object.values(runs).flat())
+    const wait = new Set<string>()
+    /** The tables a row found so far can go with. */
+    const above = new Set<string>()
+    for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
+      const name = recordName(e.table_name, e.row_id)
+      if (e.op !== 'D' || !(name in rows || inRuns.has(name) || above.has(e.table_name))) continue
+      wait.add(name)
+      if (rows[name] === '') continue
+      for (const queue = [e.table_name]; queue.length > 0; ) {
+        for (const fk of await this.foreignKeys(queue.pop()!)) {
+          if (fk.setNull || above.has(fk.table)) continue
+          above.add(fk.table)
+          queue.push(fk.table)
+        }
+      }
+    }
+    return wait
+  }
+
+  /**
    * Collect the pending changes up to `high` as ordered batch items (8.1 steps 1
    * to 3). `ungrouped`: groups CloudKit refused as one request in this push; their
    * items go one by one, in order (#288, #292).
@@ -801,6 +845,11 @@ export class SyncEngine {
     )
     const heldBack = await readHeldBack(this.db)
     const detached = (await kvReadJson<Record<string, string>>(this.db, KV_KEYS.syncDetached)) ?? {}
+    // Deletions that only followed a parent's are not sent while a Replace, which may bring that parent and the row
+    // back, is not done or not wholly read here (8.4, #407). The record is an orphan in the cloud meanwhile, as it was.
+    const { rows: followed, runs } = await readFollowedDeletions(this.db)
+    const keepFollowed = Object.keys(followed).length > 0 && ((await kvRead(this.db, KV_KEYS.syncReplacing)) !== null || (await readTokens(this.db)).zone === null)
+    const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, runs) : new Set<string>()
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
     // A deletion is never held back (8.1 step 3): an entry for one is tried again.
     const stale = new Set(
@@ -855,6 +904,13 @@ export class SyncEngine {
     const saves = new Map<string, { parents: string[]; live: boolean; holdsKey: boolean; override: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
+      if (e.op === 'D' && followedWait.has(name)) {
+        // Perhaps, or for a parent certainly, a person's own deletion of the row, whose natural key a row added since
+        // may take: that save waits too, since a table's deletions go ahead of it (8.1 step 2). A row that certainly
+        // followed held a key of the parent it went with, which nothing else takes while that parent is gone.
+        if (followed[name] !== '' && NATURAL_KEY_TABLES.has(e.table_name)) keysWait.add(e.table_name)
+        continue
+      }
       const known = await this.db.get<{ system_fields: string | null; stamp: string; deleted: number }>(
         'SELECT system_fields, stamp, deleted FROM sync_records WHERE table_name = ? AND row_id = ?',
         [e.table_name, e.row_id]
@@ -1228,14 +1284,21 @@ export class SyncEngine {
     let items = await this.plan(ctx, high, ungrouped)
     /** A batch went since the last pull (the cycle's, or one this push ran) (#324). */
     let sentSincePull = false
+    /** Pulls in a row made only because the last one was old. */
+    let refreshed = 0
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
       const batch = this.nextBatch(items)
       // A deletion this device derived from a deleted parent goes only after the zone is
       // fetched again, right before its batch, when a batch went since the last pull (8.4,
       // #324): a series split elsewhere may have moved that override off its deleted master
       // meanwhile, and the pull applies the move and drops the deletion (8.2 steps 4.1 and 6).
+      // The same when the last fetch is old (#407): iOS can suspend the app between the pull and
+      // the push, for hours, and a whole Replace fits in that. At most REFRESH_PULLS in a row, for a
+      // connection on which every fetch takes that long.
       // CloudKit deletions are unconditional, so this narrows the window; it cannot close it.
-      if (sentSincePull && (await this.holdsDerivedDeletion(batch))) {
+      const old = refreshed < REFRESH_PULLS && Math.abs(this.now().getTime() - this.fetchedAt) > FRESH_FETCH_MS
+      if ((sentSincePull || old) && (await this.holdsDerivedDeletion(batch))) {
+        refreshed = sentSincePull ? 0 : refreshed + 1
         sentSincePull = false
         const pulled = await this.pull(ctx)
         if (pulled.kind !== 'ok') return { pushed, hadConflicts, ended: pulled }
@@ -1244,6 +1307,7 @@ export class SyncEngine {
         continue
       }
       sentSincePull = true
+      refreshed = 0
       await this.guard(ctx)
       const sends = batch.flatMap((b) => (b.op.kind === 'save' ? [{ name: b.name, stamp: b.stamp }] : []))
       await this.noteInflight(ctx, sends)
@@ -1436,13 +1500,17 @@ export class SyncEngine {
   }
 
   /**
-   * Whether a batch holds a deletion this device derived from a deleted parent: of a
-   * record it holds only in quarantine, with no row here and no live sync_records entry,
-   * so no person here ever had it (8.2 step 4.1, 8.4, #291, #321).
+   * Whether a batch holds a deletion this device derived from a deleted parent: one noted as
+   * such (sync.followedDeletions, #407), or of a record it holds only in quarantine, with no
+   * row here and no live sync_records entry, so no person here ever had it (8.2 step 4.1, 8.4,
+   * #291, #321).
    */
   private async holdsDerivedDeletion(batch: readonly PushItem[]): Promise<boolean> {
+    if (!batch.some((item) => item.op.kind === 'delete')) return false
+    const followed = (await readFollowedDeletions(this.db)).rows
     for (const item of batch) {
       if (item.op.kind !== 'delete') continue
+      if (item.name in followed) return true
       if (!(await this.db.get('SELECT 1 AS x FROM sync_quarantine WHERE record_name = ?', [item.name]))) continue
       if ((await this.isLive(item.name)) || (await this.db.get(`SELECT 1 AS x FROM "${item.table}" WHERE id = ?`, [item.id]))) continue
       return true
@@ -1468,7 +1536,9 @@ export class SyncEngine {
    * that reference the deleted row through ON DELETE CASCADE (8.4, #291): a local
    * cascade has nothing to remove for them, and the zone would keep them, orphaned.
    * Their deletions are logged ahead of the push, and the parent's deletion is
-   * logged again after them, so within a table the children go first.
+   * logged again after them, so within a table the children go first. Each is noted
+   * with the deleted parent it goes with (sync.followedDeletions, #407): a Replace can
+   * bring that parent back before the deletion is sent.
    */
   private async deleteQuarantinedChildren(ctx: Ctx): Promise<void> {
     const held = await this.db.all<{ record_name: string; table_name: string; row_id: string; shape: number; data: string }>(
@@ -1487,6 +1557,7 @@ export class SyncEngine {
     if (deleted.size === 0) return
     const children: { table: string; id: string }[] = []
     const parents = new Map<string, { table: string; id: string }>()
+    const followed = await readFollowedDeletions(this.db)
     for (let changed = true; changed; ) {
       changed = false
       for (const h of held) {
@@ -1507,7 +1578,11 @@ export class SyncEngine {
         // A row here is removed by its own cascade, or is under another parent.
         if (await this.db.get(`SELECT 1 AS x FROM "${h.table_name}" WHERE id = ?`, [h.row_id])) continue
         children.push({ table: h.table_name, id: h.row_id })
-        parents.set(recordName(parent.table, parent.id), parent)
+        const parentName = recordName(parent.table, parent.id)
+        parents.set(parentName, parent)
+        const run = followed.rows[parentName] ?? parentName
+        followed.rows[h.record_name] = run
+        if (run !== '') followed.runs[run] = [...new Set([...(followed.runs[run] ?? []), parentName])]
         deleted.add(h.record_name)
         changed = true
       }
@@ -1520,6 +1595,7 @@ export class SyncEngine {
       for (const [name, p] of parents) {
         if (!derived.has(name) && children.some((c) => c.table === p.table)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'D')`, [p.table, p.id])
       }
+      await writeFollowedDeletions(t, followed)
     })
   }
 
@@ -2532,6 +2608,8 @@ export class SyncEngine {
           await kvWrite(t, KV_KEYS.syncEpoch, newEpoch())
           await kvWriteJson(t, KV_KEYS.syncZone, { scope: this.transport.scope, zoneName: zone.zoneName, ownerName: zone.ownerName } satisfies StoredZone)
           await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
+          // A Replace claimed between the check above and the fetch, as a pull notes it (8.1 step 2, #407).
+          if (fetched.meta?.ready === 0) await kvWrite(t, KV_KEYS.syncReplacing, '1')
           await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
           await kvDelete(t, KV_KEYS.syncJoin)
           const me = await kvRead(t, KV_KEYS.currentMemberId)

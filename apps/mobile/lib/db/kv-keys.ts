@@ -187,6 +187,14 @@ export const KV_KEYS = {
    * writes it too (section 8.1 step 6, #346).
    */
   syncSeriesWaits: 'sync.seriesWaits',
+  /**
+   * JSON { "rows": { "<record name>": "" | "<run>" }, "runs": { "<run>": ["<record name>", ...] } }: rows whose
+   * waiting deletion only followed from their parent's (section 8.4, #407), so a Replace that brings the parent
+   * back brings them back too. See FollowedDeletions in lib/sync/state.ts.
+   */
+  syncFollowedDeletions: 'sync.followedDeletions',
+  /** '1' while the household in iCloud is not ready, as the last pull saw it: another device's Replace runs or stopped (section 8.4, #407). */
+  syncReplacing: 'sync.replacing',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */

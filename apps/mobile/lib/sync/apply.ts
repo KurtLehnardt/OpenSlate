@@ -35,7 +35,7 @@ import {
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
 import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
-import { deleteLogEntries, kvDelete, kvReadJson, kvWriteJson, readInflight, type PauseReason } from './state'
+import { deleteLogEntries, kvDelete, kvReadJson, kvWriteJson, readFollowedDeletions, readInflight, writeFollowedDeletions, type PauseReason } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
 
 export interface ApplyEnv {
@@ -87,6 +87,11 @@ export interface ApplyResult {
   folds: Fold[]
   /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
   masterChoices: MasterChoice[]
+  /**
+   * A Replace is done, and deletions that followed a parent's still wait here (8.4, #407): the next pull
+   * reads the whole zone, which has the rows the Replace left as they were (held back) and may keep.
+   */
+  refetch?: boolean
 }
 
 /**
@@ -511,6 +516,25 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
    * elsewhere moved to a master that holds is therefore not deleted after the move.
    */
   const derived = new Set<string>()
+  /**
+   * The rest of them (#407): deletions of rows this device had, or that arrived after their parent
+   * was deleted, noted when they were logged (kv sync.followedDeletions, written below). Once
+   * logged, such an entry looks like one a person made, and only the note tells them apart.
+   */
+  const followed = await readFollowedDeletions(t)
+  const followedAtStart = JSON.stringify(followed)
+  for (const { rec } of candidates) {
+    const run = followed.rows[rec.name]
+    if (run === undefined || pending.get(rec.name) !== 'D') continue
+    if (run !== '') {
+      // It may be a person's own deletion of the row: it followed only if this version goes with a row deleted in the same run.
+      const { t: table, data, shape } = rec.fields
+      if (typeof table !== 'string' || typeof data !== 'string' || typeof shape !== 'number') continue
+      const parents = new Set(followed.runs[run] ?? [])
+      if (!(await cascadeParentsOf(table, data, shape)).some((p) => parents.has(p))) continue
+    }
+    derived.add(rec.name)
+  }
   for (const e of quarantineAtStart) {
     if (pending.get(e.record_name) !== 'D' || !isSyncTable(e.table_name)) continue
     const k = known.get(e.record_name)
@@ -551,7 +575,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       hold(rec, table, rowId, 'invalid', 'it was written by a newer version', c.firstSeenAt)
       continue
     }
-    const k = known.get(rec.name)
+    // The version this device had does not count for a row that went with its parent: a full fetch can bring that same one.
+    const k = rec.name in followed.rows && derived.has(rec.name) ? null : known.get(rec.name)
     const local = await localRow(table, rowId)
     const decision = decide({
       remote: { changeTag: rec.changeTag, stamp },
@@ -799,6 +824,55 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     known.set(name, { changeTag: null, systemFields: null, stamp: k?.stamp ?? makeStamp(nowIso, env.deviceId), deleted: true })
     release(name)
     deletedAsReceived.push(name)
+  }
+  // A person here deleted the parent too, and its children's deletions, which the same delete logged
+  // right before it, are still to go. The parent's own goes now (it is deleted in the cloud already), so
+  // a Replace that brings the parent back brings the children back too (#407). The log cannot tell a child
+  // the person had removed just before the parent: that one is noted as well, and comes back with it.
+  const superseded = new Set(deletedAsReceived.filter((name) => pending.get(name) === 'D'))
+  if (superseded.size > 0) {
+    const cascades = async (table: string) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE').map((fk) => fk.table)
+    const log = await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])
+    for (let i = log.length - 1; i >= 0; i--) {
+      if (log[i].op !== 'D') continue
+      // Back through the run of deletions this one ends. A row can have followed only from one deleted after it, of a
+      // table it references: those that may have followed from a parent whose deletion was received, or from another
+      // such row, are noted. They may as well have followed from any other parent deleted after them, whose own
+      // deletion is still to go, so the run has every row of it that they can have gone with.
+      let run: string | null = null
+      const deleted: string[] = []
+      const tables = new Set<string>()
+      /** The tables of the received parents and of the rows noted. */
+      const from = new Set<string>()
+      /** The tables the rows noted can go with. */
+      const possible = new Set<string>()
+      let j = i
+      for (; j >= 0; j--) {
+        const e = log[j]
+        if (e.op === 'D') {
+          const name = recordName(e.table_name, e.row_id)
+          // One noted before keeps its note, which knew every parent deleted with it.
+          const parents = await cascades(e.table_name)
+          if (followed.rows[name] === undefined && parents.some((table) => from.has(table))) {
+            followed.rows[name] = run!
+            from.add(e.table_name)
+            for (const table of parents) possible.add(table)
+          }
+          if (superseded.has(name)) {
+            run ??= name
+            from.add(e.table_name)
+          }
+          deleted.push(name)
+          tables.add(e.table_name)
+          continue
+        }
+        // The same delete also logs an edit of each row whose reference it cleared (a chore's completions).
+        if (e.op !== 'U' || !(await foreignKeys(e.table_name)).some((fk) => tables.has(fk.table) && fk.on_delete.toUpperCase() === 'SET NULL')) break
+      }
+      if (run !== null) followed.runs[run] = [...new Set([...(followed.runs[run] ?? []), ...deleted.filter((n) => possible.has(parseRecordName(n)!.table))])]
+      // The whole run is done: no parent within it is walked from again.
+      i = j + 1
+    }
   }
   // Delete wins over a pending local edit (8.4).
   await deleteLogEntries(
@@ -1327,6 +1401,29 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   await deleteLogEntries(t, goneAsReceived, { above: startSeq })
   for (const id of pushLocal) if (await rowExists('events', id)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES ('events', ?, 'U')`, [id])
   for (const name of quarantineDrop) if (!quarantineOut.has(name)) await t.run('DELETE FROM sync_quarantine WHERE record_name = ?', [name])
+  // The deletions this batch logged and leaves to the push followed from a parent's (the cascade of a
+  // received deletion or of a fold, the orphan rule), except a fold's own losers: noted, so that a
+  // version of the row that arrives before they are sent is not taken for one a person here deleted
+  // (step 4.1, #407). A note goes with its deletion.
+  const foldLosers = new Set(folds.map((f) => recordName(f.table, f.loser)))
+  const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
+  let refetch = false
+  const stillDeleting = new Set<string>()
+  if (touched.length > 0 || Object.keys(followed.rows).length > 0) {
+    for (const r of await t.all<{ table_name: string; row_id: string; seq: number }>(
+      `SELECT c.table_name, c.row_id, c.seq FROM change_log c
+         JOIN (SELECT max(seq) AS seq FROM change_log GROUP BY table_name, row_id) last ON last.seq = c.seq
+        WHERE c.op = 'D'`
+    )) {
+      const name = recordName(r.table_name, r.row_id)
+      if (foldLosers.has(name)) continue
+      stillDeleting.add(name)
+      if (r.seq > startSeq) followed.rows[name] = ''
+      else if (replaceDone && name in followed.rows) refetch = true
+    }
+  }
+  for (const name of Object.keys(followed.rows)) if (!stillDeleting.has(name)) delete followed.rows[name]
+  if (JSON.stringify(followed) !== followedAtStart) await writeFollowedDeletions(t, followed)
   for (const e of quarantineOut.values()) {
     await t.run(
       `INSERT INTO sync_quarantine (record_name, table_name, row_id, reason, detail, shape, stamp, change_tag, system_fields, data, first_seen_at)
@@ -1345,6 +1442,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     quarantined: [...quarantineOut.keys()],
     folds,
     masterChoices,
+    refetch,
   }
 }
 
