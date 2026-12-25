@@ -863,7 +863,8 @@ export class SyncEngine {
     // stays in the cloud meanwhile, as it was.
     const notes = await readFollowedDeletions(this.db)
     const followed = notes.rows
-    const keepFollowed = Object.keys(followed).length > 0 && ((await kvRead(this.db, KV_KEYS.syncReplacing)) !== null || (await readTokens(this.db)).zone === null)
+    const replacing = Object.keys(followed).length > 0 && (await kvRead(this.db, KV_KEYS.syncReplacing)) !== null
+    const keepFollowed = replacing || (Object.keys(followed).length > 0 && (await readTokens(this.db)).zone === null)
     const followedWait = keepFollowed ? await this.withTheirParents(entries, followed, notes.runs) : new Set<string>()
     // Not that of a row whose winner a person deleted: it goes when the winner's own deletion goes.
     const isDeleting = (n: string) => lastEntry.get(n)?.op === 'D'
@@ -926,6 +927,10 @@ export class SyncEngine {
         // may take: that save waits too, since a table's deletions go ahead of it (8.1 step 2). A row that certainly
         // followed held a key of the parent it went with, which nothing else takes while that parent is gone.
         if (followed[name] !== '' && NATURAL_KEY_TABLES.has(e.table_name)) keysWait.add(e.table_name)
+        // A row that lost a key may have another in the cloud, or the row it lost to may have left that key since: a
+        // save that takes it waits for the next pull, which reads the whole zone and decides this deletion. Not for a
+        // Replace, which can stop for good: it writes or deletes the row itself, and every device decides again then.
+        if (!replacing && notes.folds[name] !== undefined) keysWait.add(e.table_name)
         continue
       }
       const known = await this.db.get<{ system_fields: string | null; stamp: string; deleted: number }>(

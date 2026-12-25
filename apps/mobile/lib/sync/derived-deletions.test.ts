@@ -301,6 +301,29 @@ describe('a dinner that lost its day', () => {
     expect((await h.phone.get('meals', 'tacos'))?.date).toBe('2026-12-05')
   })
 
+  it('iCloud still has it on the day a person moved it from, and they planned another dinner there: that one waits for its deletion, and stays', async () => {
+    const h = await threeDevices([dinner('tacos', { date: '2026-12-05', created_at: LATER })])
+    await h.phone.insert(...dinner('pizza', { created_at: '2026-12-01T13:00:00.000Z' }))
+    for (const d of [h.phone, h.ipad]) expect((await d.sync()).kind).toBe('ok')
+    await h.tablet.update('meals', 'tacos', { date: '2026-12-02' })
+    await failedPush(h, h.tablet)
+    expect(await pendingDeletions(h.tablet)).toEqual(['meals:tacos'])
+    await h.tablet.insert(...dinner('soup', { date: '2026-12-05' }))
+    // The Replace leaves the tacos as they are in iCloud. After it the tablet reads the whole zone before it deletes them.
+    await turnOffSync(h.ipad.db)
+    refuse(h, 'meals:tacos')
+    await claim(h)
+    await upload(h)
+    const from = h.ck.calls.length
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect(sentNames(h.ck, 'owner', from).flat()).not.toContain('meals:soup')
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(h.ck.rowNames(h.zone).filter((n) => n.startsWith('meals:')).sort()).toEqual(['meals:pizza', 'meals:soup'])
+    appUpdate(h)
+    await expectRows(h, ['meals:pizza', 'meals:soup'], ['meals:tacos'])
+  })
+
   it('the winner itself then loses the day to a third dinner, which a person deletes: none comes back', async () => {
     const h = await folded(c)
     const at = '2026-12-01T13:00:00.000Z'
