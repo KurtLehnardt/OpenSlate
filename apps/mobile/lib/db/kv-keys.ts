@@ -202,6 +202,12 @@ export const KV_KEYS = {
   syncFollowedDeletions: 'sync.followedDeletions',
   /** '1' while the household in iCloud is not ready, as the last pull saw it: another device's Replace runs or stopped (section 8.4, #407). */
   syncReplacing: 'sync.replacing',
+  /**
+   * JSON ["<record name>", ...]: rows this device's own Replace could not put in iCloud beside their parent. A deletion
+   * of one that another device sends meanwhile does not remove it here (section 8.4, #411). See readReplaceLeft in
+   * lib/sync/state.ts.
+   */
+  syncReplaceLeft: 'sync.replaceLeft',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */
