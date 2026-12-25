@@ -1,9 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AppState, View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
+import {
+  AccessibilityInfo,
+  AppState,
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Alert,
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+} from 'react-native'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { KrogerCartBar } from '../../components/grocery/KrogerCartBar'
-import { ProductMatchRow } from '../../components/grocery/ProductMatchRow'
+import { ProductMatchRow, type RowSearchActions } from '../../components/grocery/ProductMatchRow'
 import { getKrogerClient, krogerProjectApp, krogerStorage, sendGuard, watchAppStateForKroger } from '../../components/grocery/krogerRuntime'
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery'
 import { getDb } from '../../lib/db/client'
@@ -37,7 +51,8 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
  * product, and nothing is sent until the user confirms. The app never checks out: when the items
  * are added it only offers to open the Kroger cart page. The result of a send and its buttons are
  * in the bottom bar (KrogerCartBar). When the send finishes, what Kroger returned is dropped from
- * memory (Kroger's rules: cart data is temporary).
+ * memory (Kroger's rules: cart data is temporary). Words typed under "Change search" are searched only on
+ * submit, and are held in memory like the results (Kroger's rules: searches are not stored or tracked).
  */
 export default function KrogerSendScreen() {
   const { listId } = useLocalSearchParams<{ listId: string }>()
@@ -60,7 +75,8 @@ export default function KrogerSendScreen() {
   const ctl = useMemo(
     () =>
       createSendController({
-        searchProducts: (term, locationId, signal) => getKrogerClient().searchProducts(term, locationId, signal),
+        searchProducts: (term, locationId, signal, start) => getKrogerClient().searchProducts(term, locationId, signal, start),
+        announce: (text) => AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true }),
         addToCart: (lines, m) => getKrogerClient().addToCart(lines, m),
         guard: sendGuard,
         listId,
@@ -86,7 +102,8 @@ export default function KrogerSendScreen() {
   // When the app leaves the foreground, what Kroger returned is dropped from the screen too (Kroger's terms).
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') ctl.background()
+      // Text not yet searched with survives a brief inactive state; the background drops it.
+      if (state !== 'active') ctl.background(state === 'inactive')
     })
     return () => sub.remove()
   }, [ctl])
@@ -126,12 +143,9 @@ export default function KrogerSendScreen() {
     if (list) ctl.loadItems(list.items)
   }, [ctl, list, searched, added])
 
-  const search = useCallback(() => {
-    if (!ready?.ok) return
-    const store = ready.store
-    void ctl.search(store)
-    // A store saved before the banner was kept: the Search tap already sends Kroger the store id, so ask
-    // for its banner now (once per store, with the sign-in the search uses). It never delays the search.
+  // A store saved before the banner was kept: a search already sends Kroger the store id, so ask for its
+  // banner then (once per store, with the sign-in the search uses). It never delays the search.
+  const fillBanner = useCallback((store: KrogerStore) => {
     if (!store.chain && !store.chainChecked) {
       // One controller serves every tap until the screen is left (which aborts it).
       const abort = backfillAbort.current && !backfillAbort.current.signal.aborted ? backfillAbort.current : new AbortController()
@@ -143,17 +157,96 @@ export default function KrogerSendScreen() {
         setReady((prev) => (prev?.ok && prev.store.locationId === next.locationId ? { ok: true, store: next } : prev))
       })().catch((err) => logError('kroger-send', err))
     }
-  }, [ready, ctl])
-  const retry = useCallback(
-    (itemId: string) => {
-      if (ready?.ok) void ctl.retry(itemId, ready.store)
+  }, [])
+  const search = useCallback(() => {
+    if (!ready?.ok) return
+    void ctl.search(ready.store)
+    fillBanner(ready.store)
+  }, [ready, ctl, fillBanner])
+
+  // The keyboard must not cover the field being typed in: the field is scrolled to the top of what is left.
+  const scroll = useRef<ScrollView>(null)
+  const rowTops = useRef(new Map<string, number>())
+  const fieldTops = useRef(new Map<string, number>())
+  const focused = useRef<string | null>(null)
+  const listHeight = useRef(0)
+  const contentHeight = useRef(0)
+  /** The last scroll stopped at the end of the list: more content may let it reach the field. */
+  const short = useRef(false)
+  const showField = useCallback(() => {
+    const id = focused.current
+    // A field that has closed since (searched, cancelled, wiped) no longer moves the list.
+    if (id === null || ctl.getState().rows.find((r) => r.itemId === id)?.draft == null) return
+    const top = rowTops.current.get(id)
+    if (top === undefined) return
+    const wanted = Math.max(0, top + (fieldTops.current.get(id) ?? 0) - 8)
+    // scrollTo goes past the end of the content when asked to, so the target is held to it here.
+    const end = listHeight.current > 0 && contentHeight.current > 0 ? Math.max(0, contentHeight.current - listHeight.current) : wanted
+    short.current = wanted > end
+    scroll.current?.scrollTo({ y: Math.min(wanted, end), animated: true })
+  }, [ctl])
+  /** Keeps a position, and follows the field when the one being typed in has moved. */
+  const place = useCallback(
+    (tops: Map<string, number>, itemId: string, top: number) => {
+      if (tops.get(itemId) === top) return
+      tops.set(itemId, top)
+      if (focused.current === itemId) showField()
     },
-    [ready, ctl]
+    [showField]
   )
+  const onPlace = useCallback((itemId: string, top: number) => place(rowTops.current, itemId, top), [place])
+  const onPlaceField = useCallback((itemId: string, top: number) => place(fieldTops.current, itemId, top), [place])
+
+  const rowSearch = useMemo<RowSearchActions>(() => {
+    const withStore = (run: (store: KrogerStore) => void) => {
+      if (ready?.ok) run(ready.store)
+    }
+    return {
+      retry: (itemId) => withStore((store) => void ctl.retry(itemId, store)),
+      open: ctl.openSearch,
+      edit: ctl.editSearch,
+      cancel: ctl.cancelSearch,
+      submit: (itemId) => {
+        if (!ready?.ok) return false
+        void ctl.submitSearch(itemId, ready.store)
+        // Words that are too short leave the field open: nothing was sent.
+        const sent = ctl.getState().rows.find((r) => r.itemId === itemId)?.draft === null
+        if (sent) fillBanner(ready.store)
+        return sent
+      },
+      original: (itemId) => withStore((store) => void ctl.originalSearch(itemId, store)),
+      more: (itemId) => void ctl.more(itemId),
+      focus: (itemId) => {
+        focused.current = itemId
+        showField()
+      },
+    }
+  }, [ready, ctl, fillBanner, showField])
   const onToggle = ctl.toggle
   const onQuantity = ctl.setQuantity
 
+  // Where the screen starts in the window (under the header): what the keyboard is measured against.
+  const frame = useRef<View>(null)
+  const [frameTop, setFrameTop] = useState(0)
+  const measureFrame = useCallback(() => {
+    frame.current?.measureInWindow((_x, y) => {
+      if (Number.isFinite(y)) setFrameTop(y)
+    })
+  }, [])
+  const [keyboardUp, setKeyboardUp] = useState(false)
+  useEffect(() => {
+    const ios = Platform.OS === 'ios'
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardUp(true))
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardUp(false))
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [])
+
   const count = includedCount(rows)
+  // Off under this screen's own send too: it puts its rows back when it ends.
+  const searchOff = searching || phase.kind === 'sending'
   const toSearch = rowsToSearch(rows).length
 
   /** Both sends go through the same confirmation. `oneByOne` is the "Send items one at a time" send. */
@@ -204,19 +297,19 @@ export default function KrogerSendScreen() {
             Prices for: {ready.store.name}
           </Text>
           <Text style={styles.hint}>
-            When you tap Search, the names of the unchecked items below and your store are sent to {STORE_NAME}. Then tap the products you want, set the
-            quantities, and confirm.
+            When you tap Search, the names of the unchecked items below and your store are sent to {STORE_NAME}, and so are words you type under Change
+            search. Then tap the products you want, set the quantities, and confirm.
           </Text>
           {skipped > 0 ? <Text style={styles.hint}>Only the first {MAX_ITEMS_PER_VISIT} items are searched. {skipped} more are left out this time.</Text> : null}
           {rows.length === 0 ? <Text style={styles.hint}>No unchecked items.</Text> : null}
           {showSearch(rows) ? (
             <TouchableOpacity
-              style={[styles.primary, { backgroundColor: accent }, searching && styles.dim]}
+              style={[styles.primary, { backgroundColor: accent }, searchOff && styles.dim]}
               onPress={search}
-              disabled={searching}
+              disabled={searchOff}
               accessibilityRole="button"
               accessibilityLabel={`Search ${STORE_NAME} for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}
-              accessibilityState={{ disabled: searching }}
+              accessibilityState={{ disabled: searchOff }}
             >
               <Text style={styles.primaryText}>{`Search ${STORE_NAME} for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}</Text>
             </TouchableOpacity>
@@ -242,7 +335,17 @@ export default function KrogerSendScreen() {
           </Text>
         ) : null}
         {rows.map((r) => (
-          <ProductMatchRow key={r.itemId} row={r} onToggle={onToggle} onQuantity={onQuantity} onRetry={retry} />
+          <ProductMatchRow
+            key={r.itemId}
+            row={r}
+            onToggle={onToggle}
+            onQuantity={onQuantity}
+            search={rowSearch}
+            searchDisabled={sending || phase.kind === 'confirming'}
+            tapsDisabled={phase.kind === 'sending'}
+            onPlace={onPlace}
+            onPlaceField={onPlaceField}
+          />
         ))}
       </>
     )
@@ -250,7 +353,9 @@ export default function KrogerSendScreen() {
 
   // Which site holds the cart: under an added cart, and in the bar beside the result of an unclear or partly added send.
   const storeNote = noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)
-  const bar = ready?.ok ? cartBarView({ phase, guard, count, searched, searching }) : null
+  // Add waits for a row whose new results are still on their way, as it does for a whole search.
+  const waiting = searching || rows.some((r) => r.status === 'loading')
+  const bar = ready?.ok ? cartBarView({ phase, guard, count, searched, searching: waiting }) : null
   const onBarAction = useCallback(
     (action: CartBarAction) => {
       if (action === 'add') send()
@@ -263,11 +368,28 @@ export default function KrogerSendScreen() {
   )
 
   return (
-    <View style={styles.container}>
+    <View ref={frame} collapsable={false} onLayout={measureFrame} style={styles.container}>
       {/* A beforeRemove listener cannot stop the native back button or the edge swipe, so they are turned off while sending. */}
       <Stack.Screen options={{ title: list?.name ? `Send to ${STORE_NAME}: ${list.name}` : `Send to ${STORE_NAME}`, gestureEnabled: !sending, headerBackVisible: !sending }} />
-      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, contentStyle]}>{body()}</ScrollView>
-      {bar ? <KrogerCartBar view={bar} hint={`Opens ${cart.domain}`} note={storeNote} onAction={onBarAction} /> : null}
+      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={frameTop}>
+        <ScrollView
+          ref={scroll}
+          style={styles.scroll}
+          contentContainerStyle={[styles.content, contentStyle]}
+          keyboardShouldPersistTaps="handled"
+          onLayout={(e) => {
+            listHeight.current = e.nativeEvent.layout.height
+            showField()
+          }}
+          onContentSizeChange={(_width, height) => {
+            contentHeight.current = height
+            if (short.current) showField()
+          }}
+        >
+          {body()}
+        </ScrollView>
+        {bar ? <KrogerCartBar view={bar} hint={`Opens ${cart.domain}`} note={storeNote} onAction={onBarAction} keyboardUp={keyboardUp} /> : null}
+      </KeyboardAvoidingView>
     </View>
   )
 }

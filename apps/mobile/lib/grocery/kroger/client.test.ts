@@ -84,9 +84,23 @@ describe('store chain', () => {
 describe('products', () => {
   it('searches by term and location with limit 10', async () => {
     const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: PRODUCTS_RESPONSE }])
-    const products = await client.searchProducts('whole milk', '01400376')
+    const { products, nextStart } = await client.searchProducts('whole milk', '01400376')
+    expect(nextStart).toBeNull()
     expect(products.map((p) => p.upc)).toEqual(['0001111041700', '0001111042210', '0001111060903', '0001111099999'])
     expect(f.calls[1].url).toBe('https://api.kroger.com/v1/products?filter.term=whole%20milk&filter.locationId=01400376&filter.limit=10')
+  })
+  it('asks for a further page with the number of products to skip', async () => {
+    const full = { data: Array.from({ length: 10 }, () => PRODUCTS_RESPONSE.data[0]), meta: { pagination: { total: 25, start: 0, limit: 10 } } }
+    const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: full }, { status: 200, body: full }, { status: 200, body: full }])
+    expect((await client.searchProducts('milk', '01400376')).nextStart).toBe(10)
+    expect((await client.searchProducts('milk', '01400376', undefined, 10)).nextStart).toBe(20)
+    expect((await client.searchProducts('milk', '01400376', undefined, 20)).nextStart).toBeNull()
+    expect(f.calls.slice(1).map((c) => c.url.split('filter.limit=10')[1])).toEqual(['', '&filter.start=10', '&filter.start=20'])
+  })
+  it('refuses a start outside what Kroger documents, without a request', async () => {
+    const { f, client } = setup([])
+    for (const start of [-10, 251, 2.5]) await expect(client.searchProducts('milk', '01400376', undefined, start)).rejects.toMatchObject({ code: 'bad_request' })
+    expect(f.calls).toHaveLength(0)
   })
   it('reuses the app token for later calls and gets a new one after a 401', async () => {
     const { f, client } = setup([

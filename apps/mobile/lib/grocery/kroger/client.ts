@@ -15,7 +15,7 @@
 import { brokerRefresh } from './broker'
 import { KROGER_CART_ADD_TIMEOUT_MS, KrogerHttpError, codeForStatus, hardenedFetch, parseJson, type KrogerFetch } from './http'
 import { normalizeChain } from './links'
-import { parseProducts, type KrogerProduct } from './match'
+import { MAX_SEARCH_START, SEARCH_PAGE_SIZE, nextPageStart, parseProducts, type ProductPage } from './match'
 import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, tokenMode, type KrogerCredentials, type KrogerTokens, type TokenIssuer } from './oauth'
 import type { KrogerStorage } from './storage'
 
@@ -64,7 +64,8 @@ export interface KrogerClient {
   searchStores(zip: string, signal?: AbortSignal): Promise<KrogerStoreChoice[]>
   /** One store by id (to learn its banner chain). Null when the answer has no valid store with that id. */
   getStore(locationId: string, signal?: AbortSignal): Promise<KrogerStoreChoice | null>
-  searchProducts(term: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct[]>
+  /** One page of products. `start` is the number of products to skip (a page's `nextStart`). */
+  searchProducts(term: string, locationId: string, signal?: AbortSignal, start?: number): Promise<ProductPage>
   addToCart(lines: readonly CartLine[], modality: Modality, signal?: AbortSignal): Promise<void>
 }
 
@@ -298,11 +299,15 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
       const store = parseStore(parseJson(res.text))
       return store && store.locationId === locationId ? store : null
     },
-    async searchProducts(term, locationId, signal) {
+    async searchProducts(term, locationId, signal, start = 0) {
       if (!LOCATION_ID.test(locationId) || term.trim().length < 3) throw new KrogerHttpError('bad_request')
-      const q = `filter.term=${encodeURIComponent(term)}&filter.locationId=${locationId}&filter.limit=10`
+      if (!Number.isInteger(start) || start < 0 || start > MAX_SEARCH_START) throw new KrogerHttpError('bad_request')
+      // filter.start is documented from 1, so the first page leaves it out.
+      const skip = start > 0 ? `&filter.start=${start}` : ''
+      const q = `filter.term=${encodeURIComponent(term)}&filter.locationId=${locationId}&filter.limit=${SEARCH_PAGE_SIZE}${skip}`
       const res = await send(`/v1/products?${q}`, 'GET', undefined, 'app', signal)
-      return parseProducts(parseJson(res.text))
+      const body = parseJson(res.text)
+      return { products: parseProducts(body), nextStart: nextPageStart(body, start) }
     },
     async addToCart(lines, modality, signal) {
       if (lines.length === 0) throw new KrogerHttpError('bad_request')

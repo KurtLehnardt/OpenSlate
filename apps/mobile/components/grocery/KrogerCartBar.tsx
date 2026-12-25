@@ -13,6 +13,8 @@ interface KrogerCartBarProps {
   /** Where the cart's store is set; shown after the result of an unclear or partly added send. */
   note: string
   onAction: (action: CartBarAction) => void
+  /** The keyboard covers the home indicator, so the bar needs no room for it. */
+  keyboardUp?: boolean
 }
 
 const ICONS = { success: 'check-circle', warning: 'alert-circle', error: 'close-circle' } as const
@@ -25,7 +27,7 @@ const RESULT_MAX_HEIGHT = 0.3
  * primary button is the lowest thing in the bar, so it stays in the same place when "Add" turns into "View
  * cart". What it shows is decided by cartBarView() (lib/grocery/kroger/send-state.ts).
  */
-export function KrogerCartBar({ view, hint, note, onAction }: KrogerCartBarProps) {
+export function KrogerCartBar({ view, hint, note, onAction, keyboardUp }: KrogerCartBarProps) {
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
   const contentStyle = useContentStyle('form')
@@ -44,7 +46,7 @@ export function KrogerCartBar({ view, hint, note, onAction }: KrogerCartBarProps
   const icon = tone === 'success' || tone === 'warning' || tone === 'error' ? ICONS[tone] : null
 
   return (
-    <View testID="cart-bar" style={[styles.bar, { paddingBottom: insets.bottom + 12, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <View testID="cart-bar" style={[styles.bar, { paddingBottom: (keyboardUp ? 0 : insets.bottom) + 12, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View testID="cart-bar-content" style={[contentStyle, styles.shrink]}>
         {shown ? (
           // Only this gives way when the screen is too short (large text on a small iPhone); the buttons never do.

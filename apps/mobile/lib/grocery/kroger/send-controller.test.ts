@@ -44,7 +44,7 @@ function harness(over: Partial<SendControllerDeps> = {}): Harness {
       const done = deferred<typeof products>()
       searches.push({ term, signal, done })
       signal.addEventListener('abort', () => done.reject(new KrogerHttpError('cancelled')))
-      return done.promise
+      return done.promise.then((found) => ({ products: found, nextStart: null }))
     },
     addToCart: (lines) => {
       const done = deferred()
@@ -196,7 +196,7 @@ describe('the confirmation and the background', () => {
     const ctl = createSendController({
       guard,
       memory: createChoiceMemory(),
-      searchProducts: async () => products,
+      searchProducts: async () => ({ products, nextStart: null }),
       addToCart: () => {
         throw new Error('boom')
       },
@@ -287,7 +287,7 @@ describe('logging a failed add (issue #412)', () => {
     const ctl = createSendController({
       guard: createSendGuard(),
       memory: createChoiceMemory(),
-      searchProducts: async () => products,
+      searchProducts: async () => ({ products, nextStart: null }),
       addToCart: async () => {
         time += 60_004
         throw err

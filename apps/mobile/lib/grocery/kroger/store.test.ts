@@ -188,8 +188,10 @@ describe('saved store', () => {
   it('makes no Kroger request when the send screen opens (the lookup is behind the Search tap)', () => {
     const src = readFileSync(join(__dirname, '../../../app/grocery/kroger-send.tsx'), 'utf8')
     expect(src.match(/getStore\(/g)).toHaveLength(1)
-    const search = src.slice(src.indexOf('const search = useCallback'), src.indexOf('const retry = useCallback'))
-    expect(search).toContain('getStore(')
+    const lookup = src.slice(src.indexOf('const fillBanner = useCallback'), src.indexOf('const search = useCallback'))
+    expect(lookup).toContain('getStore(')
+    // Called for the Search tap and for words submitted under "Change search", nowhere else.
+    expect(src.match(/fillBanner\(store\)|fillBanner\(ready\.store\)/g)).toHaveLength(2)
     expect(src).not.toContain('chainLookedUp')
   })
   it('clears, and reads damaged values as no store', async () => {

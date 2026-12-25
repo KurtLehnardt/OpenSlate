@@ -1,6 +1,6 @@
 /**
- * Turns Kroger product answers into rows the send screen can show, and ranks the best three for
- * a list item. Kroger's terms forbid changing product data, so nothing about a product is edited
+ * Turns Kroger product answers into rows the send screen can show, and ranks them for a list item
+ * or for the words the shopper typed. Kroger's terms forbid changing product data, so nothing about a product is edited
  * here: values are copied as returned and the ranking only chooses and orders products.
  */
 import { parseIngredientLine } from '@skylite/shared'
@@ -91,6 +91,32 @@ export function parseProducts(body: unknown): KrogerProduct[] {
 
 export const MAX_SEARCH_WORDS = 8
 export const MIN_SEARCH_CHARS = 3
+/** The longest term sent: room for 8 long words, and a bound on the request's address. */
+export const MAX_SEARCH_CHARS = 100
+/** Products asked for in one request. */
+export const SEARCH_PAGE_SIZE = 10
+/** The most filter.start ("the number of products to skip") may be, by the Products API reference. */
+export const MAX_SEARCH_START = 250
+
+/** One page of a product search. */
+export interface ProductPage {
+  products: KrogerProduct[]
+  /** Where the next page starts; null when there is none. */
+  nextStart: number | null
+}
+
+/**
+ * Where the page after the one that started at `start` begins. Kroger reports the total in
+ * `meta.pagination`; without it, a full page means there may be more. Null past filter.start's limit.
+ */
+export function nextPageStart(body: unknown, start: number): number | null {
+  const data = obj(body)?.data
+  const returned = Array.isArray(data) ? data.length : 0
+  const total = num(obj(obj(obj(body)?.meta)?.pagination)?.total)
+  const next = start + SEARCH_PAGE_SIZE
+  if (returned === 0 || next > MAX_SEARCH_START) return null
+  return (total === null ? returned >= SEARCH_PAGE_SIZE : next < total) ? next : null
+}
 
 /**
  * The item's core name: "1 cup milk" is "milk", "3 cloves garlic, minced" is "garlic". The amount and
@@ -114,16 +140,28 @@ export function coreName(itemText: string): string {
   return core
 }
 
-/** The words sent to Kroger for a list item, or null when the item is too short to search. Kroger allows at most 8 words. */
-export function searchTermFor(itemText: string): string | null {
-  const words = coreName(itemText)
+/** The words as Kroger takes them: at most 8 and 100 characters, at least 3 characters in all, or null. */
+function termFrom(text: string): string | null {
+  const words = text
     .replace(/[^\p{L}\p{N}%&'.-]+/gu, ' ')
     .trim()
     .split(/\s+/)
     .filter((w) => w !== '')
     .slice(0, MAX_SEARCH_WORDS)
-  const term = words.join(' ')
+  // Whole words while they fit; counted in code points, so no letter is cut in half.
+  while (words.length > 1 && [...words.join(' ')].length > MAX_SEARCH_CHARS) words.pop()
+  const term = [...words.join(' ')].slice(0, MAX_SEARCH_CHARS).join('')
   return term.length >= MIN_SEARCH_CHARS ? term : null
+}
+
+/** The words sent to Kroger for a list item, or null when the item is too short to search. */
+export function searchTermFor(itemText: string): string | null {
+  return termFrom(coreName(itemText))
+}
+
+/** The words sent for what the shopper typed: an amount or unit they typed stays. Null when too short. */
+export function typedTerm(typed: string): string | null {
+  return termFrom(typed)
 }
 
 function words(text: string): string[] {
@@ -141,18 +179,24 @@ function wordMatches(itemWord: string, haystack: Set<string>): boolean {
 /** Words that mark a different kind of product (candy, chocolate) when the item itself does not ask for them. */
 const OFF_CATEGORY_WORDS = ['candy', 'candies', 'chocolate']
 
+/** How many matches a row lists at first, and how many more each "See more" adds. */
 export const TOP_MATCHES = 3
 
+/** The products in the order to show them for a list item. See rankByWords. */
+export function rankProducts(itemText: string, products: readonly KrogerProduct[]): KrogerProduct[] {
+  return rankByWords(coreName(itemText), products)
+}
+
 /**
- * The best three for an item: most of the item's words in the description or brand (plurals count)
- * first, then fewer unrelated category words (candy, chocolate) the item did not ask for, then
+ * All the products, best first: most of the wanted words in the description or brand (plurals count)
+ * first, then fewer unrelated category words (candy, chocolate) that were not asked for, then
  * products Kroger does not mark temporarily out of stock, then products with a price, then Kroger's
  * own order. Products with the same upc appear once.
  */
-export function rankProducts(itemText: string, products: readonly KrogerProduct[]): KrogerProduct[] {
-  const itemWords = words(coreName(itemText))
+export function rankByWords(wanted: string, products: readonly KrogerProduct[]): KrogerProduct[] {
+  const itemWords = words(wanted)
   const squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-  const itemKey = squash(coreName(itemText))
+  const itemKey = squash(wanted)
   const asked = (w: string) => itemWords.some((iw) => iw === w || wordMatches(iw, new Set([w])) || wordMatches(w, new Set([iw])))
   const seen = new Set<string>()
   const scored = products
@@ -178,7 +222,7 @@ export function rankProducts(itemText: string, products: readonly KrogerProduct[
       }
     })
   scored.sort((a, b) => b.hits - a.hits || a.off - b.off || b.available - a.available || b.priced - a.priced || a.index - b.index)
-  return scored.slice(0, TOP_MATCHES).map((s) => s.p)
+  return scored.map((s) => s.p)
 }
 
 /** The price Kroger lists for the shopper: the promo price when there is one, else the regular price. Null when none. */

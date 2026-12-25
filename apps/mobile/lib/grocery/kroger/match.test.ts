@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PRODUCTS_RESPONSE } from './testing/fixtures'
-import { MAX_SEARCH_WORDS, formatDollars, parseProduct, parseProducts, pickImageUrl, rankProducts, searchTermFor, shownPrice, type KrogerProduct } from './match'
+import { MAX_SEARCH_CHARS, MAX_SEARCH_START, MAX_SEARCH_WORDS, formatDollars, nextPageStart, rankByWords, typedTerm, parseProduct, parseProducts, pickImageUrl, rankProducts, searchTermFor, shownPrice, type KrogerProduct } from './match'
 
 const products = parseProducts(PRODUCTS_RESPONSE)
 const p = (over: Partial<KrogerProduct>): KrogerProduct => ({
@@ -181,9 +181,9 @@ describe('ranking', () => {
     const ranked = rankProducts('milk', [p({ upc: 'a', description: 'Milk' }), p({ upc: 'b', description: 'Milk', price: { regular: 2, promo: null } }), p({ upc: 'c', description: 'Milk' })])
     expect(ranked.map((r) => r.upc)).toEqual(['b', 'a', 'c'])
   })
-  it('keeps the top three only and each upc once', () => {
+  it('keeps every product, each upc once', () => {
     const many = ['1', '2', '3', '4', '5'].map((u) => p({ upc: u, description: 'Milk' }))
-    expect(rankProducts('milk', [...many, p({ upc: '1', description: 'Milk' })])).toHaveLength(3)
+    expect(rankProducts('milk', [...many, p({ upc: '1', description: 'Milk' })]).map((r) => r.upc)).toEqual(['1', '2', '3', '4', '5'])
   })
   it('does not change any value of a product', () => {
     const before = JSON.stringify(products)
@@ -194,7 +194,41 @@ describe('ranking', () => {
   it('ranks the documented sample: whole milk finds the milk products before the syrup', () => {
     const ranked = rankProducts('whole milk', products)
     expect(ranked.map((r) => r.upc)[0]).toBe('0001111060903')
-    expect(ranked.map((r) => r.upc)).not.toContain('0001111099999')
+    expect(ranked.map((r) => r.upc).at(-1)).toBe('0001111099999')
+  })
+})
+
+describe('the words the shopper typed', () => {
+  it('go out as typed, amounts and all, cleaned the same way and held to the same limits', () => {
+    expect(typedTerm('2 cups oat milk')).toBe('2 cups oat milk')
+    expect(searchTermFor('2 cups oat milk')).toBe('oat milk')
+    expect(typedTerm('  milk, 2%  (organic)! ')).toBe('milk 2% organic')
+    expect(typedTerm('a b c d e f g h i j')!.split(' ')).toHaveLength(MAX_SEARCH_WORDS)
+    for (const short of ['', 'ab', '  a!  ', '!!!!']) expect(typedTerm(short)).toBeNull()
+  })
+  it('rank by every word typed, including a number and unit', () => {
+    const big = p({ upc: 'big', description: 'Cola 2 Liter' })
+    const small = p({ upc: 'small', description: 'Cola 12 Pack' })
+    expect(rankByWords('2 liter cola', [small, big]).map((x) => x.upc)).toEqual(['big', 'small'])
+  })
+})
+
+describe('where the next page starts', () => {
+  const body = (returned: number, total?: number) => ({ data: Array.from({ length: returned }, () => ({})), ...(total === undefined ? {} : { meta: { pagination: { total } } }) })
+  it('goes by the total Kroger reports', () => {
+    expect(nextPageStart(body(10, 11), 0)).toBe(10)
+    expect(nextPageStart(body(10, 10), 0)).toBeNull()
+    expect(nextPageStart(body(9, 40), 10)).toBe(20)
+    expect(nextPageStart(body(0, 40), 10)).toBeNull()
+  })
+  it('without a total, asks again only after a full page', () => {
+    expect(nextPageStart(body(10), 0)).toBe(10)
+    expect(nextPageStart(body(9), 0)).toBeNull()
+    expect(nextPageStart(null, 0)).toBeNull()
+  })
+  it('never passes the largest start Kroger takes', () => {
+    expect(nextPageStart(body(10, 9999), MAX_SEARCH_START - 10)).toBe(MAX_SEARCH_START)
+    expect(nextPageStart(body(10, 9999), MAX_SEARCH_START)).toBeNull()
   })
 })
 
@@ -204,5 +238,14 @@ describe('price', () => {
     expect(shownPrice({ regular: 2.49, promo: null })).toEqual({ amount: 2.49, regular: null })
     expect(shownPrice(null)).toBeNull()
     expect(formatDollars(1.5)).toBe('$1.50')
+  })
+})
+
+describe('the longest term sent', () => {
+  it('keeps whole words within 100 characters, and cuts a single longer one between letters', () => {
+    const long = Array.from({ length: 8 }, (_, i) => `${i}`.repeat(30)).join(' ')
+    expect(typedTerm(long)).toBe(['0', '1', '2'].map((c) => c.repeat(30)).join(' '))
+    expect([...typedTerm('𝒜'.repeat(150))!]).toHaveLength(MAX_SEARCH_CHARS)
+    expect(searchTermFor(long)!.length).toBeLessThanOrEqual(MAX_SEARCH_CHARS)
   })
 })

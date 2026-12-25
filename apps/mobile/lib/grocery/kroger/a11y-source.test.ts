@@ -40,6 +40,23 @@ describe('Kroger screens: accessibility and design rules', () => {
     for (const i of inputs) expect(i.slice(0, i.indexOf('/>'))).toMatch(/accessibilityLabel=/)
   })
 
+  it('the "Change search" field has a spoken label and submits from the keyboard', () => {
+    const inputs = read('components/grocery/ProductMatchRow.tsx').split('<TextInput').slice(1)
+    expect(inputs).toHaveLength(1)
+    const field = inputs[0].slice(0, inputs[0].indexOf('/>' + '\n'))
+    expect(field).toMatch(/accessibilityLabel=/)
+    expect(field).toMatch(/returnKeyType="search"/)
+    expect(field).toMatch(/minHeight|styles\.input/)
+  })
+
+  it('the send screen keeps the keyboard off the field and the bottom bar', () => {
+    const src = read('app/grocery/kroger-send.tsx')
+    const avoid = src.slice(src.indexOf('<KeyboardAvoidingView'), src.indexOf('</KeyboardAvoidingView>'))
+    expect(avoid).toContain('<ScrollView')
+    expect(avoid).toContain('<KrogerCartBar')
+    expect(avoid).toContain('keyboardShouldPersistTaps="handled"')
+  })
+
   it('the secret field hides what is typed', () => {
     const src = read('app/settings/grocery.tsx')
     const at = src.indexOf('accessibilityLabel="Kroger client secret"')
