@@ -443,15 +443,15 @@ export async function noteReplacing(d: Driver, meta: { ready: 0 | 1; tag: string
 export interface ReplaceZone {
   /** The records this device did not have, with their change tags. */
   lacked: Record<string, string>
-  /** The pantry_items records it had too. */
-  pantry: string[]
+  /** The pantry items here that were in iCloud then, with their change tags, or had been (''). */
+  pantry: Record<string, string>
 }
 
 /** Null for a Replace that a build before #413 started. */
 export async function readReplaceZone(d: Driver): Promise<ReplaceZone | null> {
   const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplaceZone)
-  if (!isPlain(v) || !isPlain(v.lacked) || !Array.isArray(v.pantry)) return null
-  return { lacked: v.lacked as Record<string, string>, pantry: v.pantry.filter((n): n is string => typeof n === 'string') }
+  if (!isPlain(v) || !isPlain(v.lacked) || !isPlain(v.pantry)) return null
+  return { lacked: v.lacked as Record<string, string>, pantry: v.pantry as Record<string, string> }
 }
 
 /**

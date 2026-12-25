@@ -441,6 +441,45 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     for (const d of [h.ipad, h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Flour 3'])
   })
 
+  it('a pantry item the iPad has, which took the amount of one added during it, or was changed: that stays', async () => {
+    for (const name of ['Flour', 'Rye']) {
+      const h = await threeDevices([pantryItem('a', 'Flour', '1', { created_at: EARLY }), pantryItem('o', 'Oats', '4')])
+      await turnOffSync(h.ipad.db)
+      await claim(h)
+      // Changed on the iPad since: its own version goes.
+      await h.ipad.update('pantry_items', 'o', { quantity: '3' })
+      await h.phone.insert(...pantryItem('b', 'Flour', '2')).catch(() => undefined)
+      putRow(h.ck, h.zone, 'pantry_items', { ...(await h.phone.get('pantry_items', 'a'))!, id: 'b', quantity: '2', created_at: LATER }, `${h.phone.iso()}|other`)
+      await h.phone.update('pantry_items', 'o', { quantity: '9' })
+      await hours(h, 26, [h.phone, h.tablet])
+      expect(await pantry(h.tablet)).toEqual(['a Flour 3', 'o Oats 9'])
+      if (name === 'Rye') await h.phone.update('pantry_items', 'a', { name, name_key: 'rye' })
+      await ok(h.phone)
+      await upload(h)
+      await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+      for (const d of [h.ipad, h.phone, h.tablet]) expect(await pantry(d)).toEqual([`a ${name} 3`, 'o Oats 3'])
+    }
+  })
+
+  it('a pantry item of the iPad that iCloud never took, and one of the same name added during the Replace: both amounts count', async () => {
+    const h = await threeDevices([])
+    await turnOffSync(h.ipad.db)
+    await h.ipad.insert(...pantryItem('b', 'Flour', '2'))
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'pantry_items:b', op: 'save', user: 'owner', times: 1_000 })
+    await claim(h)
+    await upload(h)
+    // Held back: its insert is no longer in the log. The person starts another Replace.
+    expect(await log(h.ipad)).toEqual(['U pantry_items:b'])
+    await turnOffSync(h.ipad.db)
+    h.ck.clearInjections()
+    await claim(h)
+    await h.phone.insert(...pantryItem('a', 'Flour', '1', { created_at: EARLY }))
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Flour 3'])
+  })
+
   it('the iPad is suspended for two days between two requests of one run: the same', async () => {
     const h = await threeDevices([])
     await h.ipad.insert(...pantryItem('b', 'Flour', '2'))
