@@ -1,0 +1,723 @@
+/**
+ * A Replace on another device that stops (docs/specs/household-sync.md 8.1 step 2, 8.4, 8.5, 11.2, #413): what waits
+ * for it goes after about a day, a Replace that goes on after that loses nothing, and the smaller rules around the
+ * wait: a row whose winner went with its parent, a pantry item iCloud never had, a renamed one, and the status.
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { KV_KEYS } from '../db/kv-keys'
+import { FakeCloudKit } from './testing/fake-cloudkit'
+import { makeDevice, makePair, ownerZone, putRow, syncUntilQuiet, type SimDevice } from './testing/device'
+import { countLines, turnOffQuestion } from './sharing-copy'
+import { readStatus, turnOffSync } from './state'
+
+vi.mock('expo-secure-store', () => ({
+  deleteItemAsync: async () => undefined,
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+}))
+
+type Row = [table: string, row: Record<string, unknown>]
+
+const HOUR = 60 * 60_000
+const DAY = 24 * HOUR
+const EARLY = '2026-12-01T09:00:00.000Z'
+const LATER = '2026-12-01T12:00:00.000Z'
+
+const nameOf = ([table, row]: Row) => `${table}:${String(row.id)}`
+const event = (id: string, extra: Record<string, unknown> = {}): Row => ['events', { id, household_id: 'h1', title: id, start_time: '2026-12-02T17:00:00', ...extra }]
+const eventMember = (id: string, of: string, member = 'm2'): Row => ['event_members', { id, event_id: of, member_id: member }]
+const chore = (id: string): Row => ['tasks', { id, household_id: 'h1', title: id }]
+const assigned = (id: string, to: string, member = 'm2'): Row => ['task_members', { id, task_id: to, member_id: member }]
+const dinner = (id: string, date = '2026-12-02', extra: Record<string, unknown> = {}): Row => ['meals', { id, household_id: 'h1', date, meal_type: 'dinner', title: id, ...extra }]
+const pantryItem = (id: string, name: string, quantity: string, extra: Record<string, unknown> = {}): Row => [
+  'pantry_items',
+  { id, household_id: 'h1', name, name_key: name.toLowerCase(), quantity, unit: 'cup', ...extra },
+]
+
+async function has(d: SimDevice, name: string): Promise<boolean> {
+  const [table, id] = name.split(':')
+  return (await d.get(table, id)) !== null
+}
+const pantry = async (d: SimDevice) => (await d.all('pantry_items')).map((r) => `${String(r.id)} ${String(r.name)} ${String(r.quantity)}`)
+const log = async (d: SimDevice) => [...new Set((await d.changeLog()).map((e) => `${e.op} ${e.table_name}:${e.row_id}`))].sort()
+
+interface House {
+  ck: FakeCloudKit
+  zone: ReturnType<typeof ownerZone>
+  ipad: SimDevice
+  phone: SimDevice
+  tablet: SimDevice
+}
+
+async function threeDevices(seed: readonly Row[], ipadBatch?: number): Promise<House> {
+  const ck = new FakeCloudKit()
+  const zone = ownerZone('owner')
+  const { ipad, phone } = await makePair(ck, {
+    ipad: { engine: ipadBatch ? { batchSize: ipadBatch } : {} },
+    seed: async (d) => {
+      for (const row of seed) await d.insert(...row)
+    },
+  })
+  const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+  expect((await tablet.engine.join(zone)).kind).toBe('joined')
+  return { ck, zone, ipad, phone, tablet }
+}
+
+const ok = async (d: SimDevice) => expect((await d.sync()).kind, d.name).toBe('ok')
+const claim = async (h: House) => expect((await h.ipad.engine.replace(h.zone)).kind).toBe('uploading')
+const upload = async (h: House) => expect((await h.ipad.upload()).kind).toBe('uploaded')
+
+/** The iPad's upload loses its connection after `requests` that change the zone. False when it needed no more than that. */
+async function uploadPart(h: House, requests: number): Promise<boolean> {
+  let done = 0
+  h.ck.onBefore(async (call) => {
+    if (call.method === 'modifyAtomic' && done++ === requests) h.ck.network = false
+  })
+  const r = await h.ipad.upload()
+  h.ck.onBefore(null)
+  h.ck.network = true
+  expect(['error', 'uploaded']).toContain(r.kind)
+  return r.kind === 'error'
+}
+
+/** Time goes by on every device; `syncing` sync every hour. */
+async function hours(h: House, n: number, syncing: readonly SimDevice[]) {
+  for (let i = 0; i < n; i++) {
+    for (const d of [h.ipad, h.phone, h.tablet]) d.tick(HOUR)
+    for (const d of syncing) await ok(d)
+  }
+}
+
+/** Sync until a push finds no network: at once, or after the full fetch such a deletion may have to wait for. */
+async function failedPush(h: House, d: SimDevice) {
+  h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: d.user })
+  let r = await d.sync()
+  if (r.kind === 'ok') r = await d.sync()
+  expect(r.kind).toBe('error')
+}
+
+/** Every device that syncs and the zone have `names` and none of `not`, and nothing waits. */
+async function expectRows(h: House, names: readonly string[], not: readonly string[] = [], devices: readonly SimDevice[] = [h.ipad, h.phone, h.tablet]) {
+  await syncUntilQuiet(devices, 20)
+  const all = [...names, ...not]
+  expect(all.filter((n) => h.ck.rowNames(h.zone).includes(n)), 'the zone').toEqual(names)
+  for (const d of devices) {
+    const here: string[] = []
+    for (const n of all) if (await has(d, n)) here.push(n)
+    expect(here, d.name).toEqual(names)
+    expect(await d.changeLog(), d.name).toEqual([])
+    expect(await d.kv(KV_KEYS.syncFollowedDeletions), d.name).toBeNull()
+  }
+}
+
+/**
+ * The phone deletes a chore, and a dinner with its event, that the iPad and the tablet have someone on; the iPad turns
+ * sync off, and the tablet's push of the deletions that follow fails. A person on the tablet deleted both too, so what
+ * they do next in those tables waits as well.
+ */
+const GONE: Row[] = [chore('P'), assigned('xP', 'P'), dinner('M'), event('E', { meal_id: 'M' }), eventMember('y', 'E')]
+async function deletedElsewhere(ipadBatch = 2): Promise<House> {
+  const h = await threeDevices([...GONE, chore('Q'), assigned('xQ', 'Q'), dinner('M2', '2026-12-03'), event('F'), eventMember('f', 'F'), event('G')], ipadBatch)
+  await turnOffSync(h.ipad.db)
+  await h.tablet.remove('meals', 'M')
+  await h.tablet.remove('tasks', 'P')
+  for (const n of ['tasks:P', 'meals:M']) h.ck.remove(h.zone, n)
+  await failedPush(h, h.tablet)
+  return h
+}
+/** What a person does on the tablet meanwhile. */
+const ADDED: Row[] = [dinner('New', '2026-12-10'), event('NewE', { meal_id: 'New' }), eventMember('NewA', 'NewE', 'm1'), chore('T9'), assigned('T9a', 'T9', 'm1'), event('Dentist'), eventMember('Da', 'Dentist', 'm1')]
+async function life(d: SimDevice) {
+  for (const row of ADDED) await d.insert(...row)
+  await d.insert('list_items', { id: 'eggs', list_id: 'l1', text: 'Eggs' })
+  await d.insert(...pantryItem('rice', 'Rice', '1'))
+  await d.remove('events', 'G')
+  await d.remove('tasks', 'Q')
+}
+const LIFE = [...ADDED.map(nameOf), 'list_items:eggs', 'pantry_items:rice']
+
+interface FoldCase {
+  name: string
+  seed: Row[]
+  winner: Row
+  loser: Row
+  under: Row[]
+}
+const FOLDS: FoldCase[] = [
+  { name: 'two dinners on one day', seed: [], winner: dinner('pizza', undefined, { created_at: LATER }), loser: dinner('tacos'), under: [event('E', { meal_id: 'tacos' }), eventMember('x', 'E')] },
+  { name: 'two events of one dinner', seed: [dinner('M')], winner: event('E1', { meal_id: 'M', created_at: LATER }), loser: event('E2', { meal_id: 'M' }), under: [eventMember('x', 'E2')] },
+  { name: 'one person on an event twice', seed: [event('P')], winner: eventMember('a', 'P'), loser: eventMember('b', 'P'), under: [] },
+  { name: 'one person on a chore twice', seed: [chore('P')], winner: assigned('a', 'P'), loser: assigned('b', 'P'), under: [] },
+  { name: 'one pantry item twice', seed: [], winner: pantryItem('a', 'Flour', '1', { created_at: EARLY }), loser: pantryItem('b', 'Flour', '2'), under: [] },
+  {
+    name: 'one chore done twice on a day',
+    seed: [chore('P')],
+    winner: ['task_completions', { id: 'a', task_id: 'P', member_id: 'm2', completed_at: '2026-12-01T17:00:00.000Z', status: 'done' }],
+    loser: ['task_completions', { id: 'b', task_id: 'P', member_id: 'm2', completed_at: '2026-12-01T18:00:00.000Z', status: 'done' }],
+    under: [],
+  },
+]
+const PANTRY = FOLDS[4]
+
+/** The tablet found the two on one key, and its deletion of the one that lost is not sent. The iPad, now off, has that one only. */
+async function folded(c: FoldCase, opts: { ipadBatch?: number } = {}) {
+  const h = await threeDevices(c.seed, opts.ipadBatch)
+  await h.phone.insert(...c.winner)
+  let made = false
+  h.ck.onBefore(async (call) => {
+    if (made || call.method !== 'modifyAtomic') return
+    made = true
+    for (const row of [c.loser, ...c.under]) await h.tablet.insert(...row)
+    await ok(h.tablet)
+    await ok(h.ipad)
+    await turnOffSync(h.ipad.db)
+  })
+  await ok(h.phone)
+  h.ck.onBefore(null)
+  await failedPush(h, h.tablet)
+  return { ...h, lost: [c.loser, ...c.under].map(nameOf), winner: nameOf(c.winner) }
+}
+
+describe('a Replace that its device never finishes', () => {
+  it('what waits on the tablet goes after about a day, and not before', async () => {
+    const h = await deletedElsewhere()
+    await claim(h)
+    await turnOffSync(h.ipad.db)
+    await life(h.tablet)
+    await ok(h.tablet)
+    const waiting = await log(h.tablet)
+    expect(waiting).toEqual(expect.arrayContaining(['D task_members:xP', 'D event_members:y', 'I task_members:T9a', 'D events:G', 'D tasks:Q']))
+    await hours(h, 23, [h.tablet])
+    expect(await log(h.tablet)).toEqual(waiting)
+    await hours(h, 2, [h.tablet])
+    await expectRows(h, [...LIFE, 'events:F', 'event_members:f'], [...GONE.map(nameOf), 'events:G', 'tasks:Q', 'task_members:xQ'], [h.tablet, h.phone])
+    // Later changes do not wait again.
+    await h.phone.remove('events', 'F')
+    await h.tablet.insert(...eventMember('late', 'F', 'm1'))
+    h.ck.onBefore(async (call) => {
+      if (call.method === 'modifyAtomic') h.ck.onBefore(null)
+    })
+    await ok(h.phone)
+    await expectRows(h, [], ['events:F', 'event_members:f', 'event_members:late'], [h.phone, h.tablet])
+  })
+
+  it.each(FOLDS.map((c) => [c.name, c] as const))('%s: the deletion of the one that lost goes too', async (_name, c) => {
+    const h = await folded(c)
+    await claim(h)
+    await turnOffSync(h.ipad.db)
+    await hours(h, 23, [h.tablet])
+    expect(await log(h.tablet)).toEqual(expect.arrayContaining(h.lost.map((n) => `D ${n}`)))
+    await hours(h, 2, [h.tablet])
+    await expectRows(h, [h.winner], h.lost, [h.tablet, h.phone])
+    if (c === PANTRY) expect(await pantry(h.phone)).toEqual(['a Flour 3'])
+  })
+
+  it('a pantry item changed again while its merge waits: the last amount reaches the other device', async () => {
+    const h = await folded(PANTRY)
+    await claim(h)
+    await turnOffSync(h.ipad.db)
+    await ok(h.tablet)
+    await h.tablet.update('pantry_items', 'a', { quantity: '7' })
+    await hours(h, 25, [h.tablet])
+    await syncUntilQuiet([h.tablet, h.phone])
+    expect(await pantry(h.phone)).toEqual(['a Flour 7'])
+    expect(await log(h.tablet)).toEqual([])
+  })
+
+  it("stopped anywhere: a row the Replace had brought back keeps what goes with it, although iCloud's change feed does not show that again", async () => {
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await deletedElsewhere(1)
+      await claim(h)
+      if (!(await uploadPart(h, requests))) break
+      stops++
+      await hours(h, 25, [h.tablet, h.phone])
+      await syncUntilQuiet([h.tablet, h.phone])
+      for (const d of [h.tablet, h.phone]) {
+        expect(await d.changeLog(), `${d.name}, stopped after ${requests}`).toEqual([])
+        for (const [parent, child] of [['tasks:P', 'task_members:xP'], ['events:E', 'event_members:y']]) {
+          expect(await has(d, child), `${child} on ${d.name}, stopped after ${requests}`).toBe(await has(d, parent))
+        }
+      }
+    }
+    expect(stops).toBeGreaterThan(10)
+  })
+
+  it('a device that wrote sync.replacing before there was a limit starts counting now', async () => {
+    const h = await deletedElsewhere()
+    await claim(h)
+    await turnOffSync(h.ipad.db)
+    await ok(h.tablet)
+    await h.tablet.db.run('UPDATE kv SET value = ? WHERE key = ?', ['1', KV_KEYS.syncReplacing])
+    await hours(h, 20, [h.tablet])
+    expect(await log(h.tablet)).toContain('D task_members:xP')
+    await hours(h, 5, [h.tablet])
+    await expectRows(h, [], GONE.map(nameOf), [h.tablet, h.phone])
+  })
+
+  it('a device that joined during it waits as long', async () => {
+    const h = await deletedElsewhere()
+    // The household is checked, then the Replace is claimed, then the join reads the zone.
+    let claimed = false
+    h.ck.onBefore(async (call) => {
+      if (claimed || call.method !== 'fetchChanges') return
+      claimed = true
+      await claim(h)
+    })
+    const late = await makeDevice(h.ck, { name: 'late', user: 'owner', scope: 'private', start: h.tablet.iso() })
+    expect((await late.engine.join(h.zone)).kind).toBe('joined')
+    h.ck.onBefore(null)
+    await turnOffSync(h.ipad.db)
+    expect(await log(late)).toContain('D task_members:xP')
+    for (let i = 0; i < 23; i++) {
+      late.tick(HOUR)
+      await ok(late)
+    }
+    expect(await log(late)).toContain('D task_members:xP')
+    for (let i = 0; i < 2; i++) {
+      late.tick(HOUR)
+      await ok(late)
+    }
+    expect(await log(late)).toEqual([])
+  })
+})
+
+describe('how long a device waits', () => {
+  it("the Replace shows it is still going, or is started again: the day starts again", async () => {
+    const h = await deletedElsewhere(1)
+    await claim(h)
+    await hours(h, 20, [h.tablet])
+    // The iPad sends one row and is suspended again.
+    expect(await uploadPart(h, 1)).toBe(true)
+    await hours(h, 20, [h.tablet])
+    expect(await log(h.tablet)).toContain('D task_members:xP')
+    await upload(h)
+    await expectRows(h, GONE.map(nameOf))
+  })
+
+  it('a full fetch (an expired token) brings the same Meta again, which is no sign of life', async () => {
+    const h = await deletedElsewhere()
+    await claim(h)
+    await turnOffSync(h.ipad.db)
+    await hours(h, 15, [h.tablet])
+    h.ck.expireTokens(h.zone)
+    await hours(h, 10, [h.tablet])
+    await expectRows(h, [], GONE.map(nameOf), [h.tablet, h.phone])
+  })
+
+  it.each([[365 * DAY], [-365 * DAY], [2 * DAY]])("the replacing device's clock is wrong by %i ms: nothing changes", async (wrong) => {
+    const h = await deletedElsewhere(1)
+    h.ipad.clock += wrong
+    await claim(h)
+    await hours(h, 12, [h.tablet])
+    expect(await log(h.tablet)).toContain('D task_members:xP')
+    await uploadPart(h, 3)
+    await hours(h, 12, [h.tablet])
+    expect(await log(h.tablet)).toContain('D task_members:xP')
+    await upload(h)
+    await expectRows(h, GONE.map(nameOf))
+  })
+
+  it.each([[365 * DAY], [-365 * DAY]])("the waiting device's clock jumps by %i ms in the middle of a Replace: it still waits, and still ends", async (jump) => {
+    for (const finished of [true, false]) {
+      const h = await deletedElsewhere()
+      await claim(h)
+      await ok(h.tablet)
+      h.tablet.clock += jump
+      await ok(h.tablet)
+      await ok(h.tablet)
+      await hours(h, 10, [h.tablet])
+      expect(await log(h.tablet), `finished ${finished}`).toContain('D task_members:xP')
+      if (finished) {
+        await upload(h)
+        await expectRows(h, GONE.map(nameOf))
+      } else {
+        await turnOffSync(h.ipad.db)
+        await hours(h, 15, [h.tablet])
+        expect(await log(h.tablet)).toEqual([])
+      }
+    }
+  })
+
+  it('a phone opened once a day sends what waits after a few days, never at the first look', async () => {
+    const h = await deletedElsewhere()
+    await claim(h)
+    await turnOffSync(h.ipad.db)
+    h.tablet.tick(30 * DAY)
+    await ok(h.tablet)
+    await ok(h.tablet)
+    expect(await log(h.tablet)).toContain('D task_members:xP')
+    let days = 0
+    while ((await log(h.tablet)).length > 0) {
+      expect(++days).toBeLessThan(5)
+      h.tablet.tick(DAY)
+      await ok(h.tablet)
+    }
+    expect(days).toBeGreaterThan(1)
+  })
+})
+
+describe('a Replace that goes on after the others stopped waiting', () => {
+  it.each([['the tablet'], ['the tablet, and the phone two days later'], ['both']])('stopped anywhere, %s sent what waited: every device ends with all of it', async (who) => {
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await deletedElsewhere(1)
+      await claim(h)
+      const stopped = await uploadPart(h, requests)
+      if (!stopped) break
+      stops++
+      // Both hold deletions that followed: the phone adds someone to a chore the iPad does not know was deleted.
+      await ok(h.tablet)
+      await life(h.tablet)
+      await hours(h, 26, who === 'both' ? [h.tablet, h.phone] : [h.tablet])
+      if (who.includes('later')) {
+        await h.phone.insert('list_items', { id: 'later', list_id: 'l1', text: 'Milk' })
+        await hours(h, 48, [h.phone])
+      }
+      await upload(h)
+      // The rows of the iPad, those people added since it began, and none lost: also those that had waited.
+      await expectRows(h, [...GONE.map(nameOf), ...LIFE, 'events:F', 'event_members:f', 'meals:M2', ...(who.includes('later') ? ['list_items:later'] : [])])
+    }
+    expect(stops).toBeGreaterThan(10)
+  })
+
+  it.each(FOLDS.map((c) => [c.name, c] as const))('%s, stopped anywhere, and the deletion of the one that lost sent: the one the iPad has is there', async (_name, c) => {
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await folded(c, { ipadBatch: 1 })
+      await claim(h)
+      if (!(await uploadPart(h, requests))) break
+      stops++
+      await hours(h, 26, [h.tablet])
+      expect(await log(h.tablet)).toEqual([])
+      await upload(h)
+      if (c === PANTRY) {
+        // Which of the two is left depends on what the tablet had sent. The amount is never less than the iPad's, nor counted twice.
+        await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+        const left = await pantry(h.ipad)
+        expect([['a Flour 3'], ['b Flour 2']], `stopped after ${requests}`).toContainEqual(left)
+        for (const d of [h.phone, h.tablet]) expect(await pantry(d)).toEqual(left)
+      } else await expectRows(h, h.lost, [h.winner])
+    }
+    expect(stops).toBeGreaterThan(5)
+  })
+
+  it.each(FOLDS.map((c) => [c.name, c] as const))('%s: the winner made after the Replace had saved the other, whose deletion was sent: one of them is left', async (_name, c) => {
+    const h = await threeDevices(c.seed)
+    await turnOffSync(h.ipad.db)
+    for (const row of [c.loser, ...c.under]) await h.ipad.insert(...row)
+    await claim(h)
+    // The Replace saves everything, and stops before it says so.
+    h.ck.onAfter(async (call) => {
+      if (call.method === 'modifyAtomic' && h.ck.rowNames(h.zone).includes(nameOf(c.under.at(-1) ?? c.loser))) h.ck.network = false
+    })
+    expect((await h.ipad.upload()).kind).toBe('error')
+    h.ck.onAfter(null)
+    h.ck.network = true
+    await h.phone.insert(...c.winner)
+    await hours(h, 26, [h.phone, h.tablet])
+    expect(h.ck.rowNames(h.zone)).toContain(nameOf(c.winner))
+    expect(h.ck.rowNames(h.zone)).not.toContain(nameOf(c.loser))
+    await upload(h)
+    await expectRows(h, [nameOf(c.winner)], [c.loser, ...c.under].map(nameOf))
+    if (c === PANTRY) for (const d of [h.ipad, h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Flour 3'])
+  })
+
+  it('a pantry item added during it takes the amount of the one the iPad has not sent again: counted once', async () => {
+    const h = await threeDevices([])
+    // The iPad's flour is in iCloud before the phone hears of it.
+    await h.ipad.insert(...pantryItem('b', 'Flour', '2'))
+    await ok(h.ipad)
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await h.phone.insert(...pantryItem('a', 'Flour', '1', { created_at: EARLY }))
+    await hours(h, 26, [h.phone, h.tablet])
+    expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Flour 3'])
+  })
+
+  it('the iPad is suspended for two days between two requests of one run: the same', async () => {
+    const h = await threeDevices([])
+    await h.ipad.insert(...pantryItem('b', 'Flour', '2'))
+    await ok(h.ipad)
+    await turnOffSync(h.ipad.db)
+    h.ipad.remake({ batchSize: 1 })
+    await claim(h)
+    let slept = false
+    h.ck.onAfter(async (call) => {
+      if (slept || call.method !== 'modifyAtomic') return
+      slept = true
+      await h.phone.insert(...pantryItem('a', 'Flour', '1', { created_at: EARLY }))
+      await hours(h, 48, [h.phone, h.tablet])
+      expect(await pantry(h.tablet)).toEqual(['a Flour 3'])
+    })
+    await upload(h)
+    h.ck.onAfter(null)
+    expect(slept).toBe(true)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Flour 3'])
+  })
+
+  it('what the iPad does not have, and nobody touched since it began, is deleted, as the question said', async () => {
+    const h = await threeDevices([event('F')], 1)
+    await turnOffSync(h.ipad.db)
+    await h.phone.insert(...event('Old'))
+    await h.phone.insert(...eventMember('oldA', 'Old'))
+    await ok(h.phone)
+    await claim(h)
+    await uploadPart(h, 4)
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    await expectRows(h, ['events:F'], ['events:Old', 'event_members:oldA'])
+  })
+
+  it('what a person deletes on the iPad while its Replace is stopped stays deleted, also when another device changes it', async () => {
+    const h = await threeDevices([event('F'), eventMember('f', 'F')], 1)
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    expect(await uploadPart(h, 100)).toBe(false)
+    const g = await threeDevices([event('F'), eventMember('f', 'F')], 1)
+    await turnOffSync(g.ipad.db)
+    await claim(g)
+    const total = h.ck.calls.filter((c) => c.method === 'modifyAtomic').length
+    expect(await uploadPart(g, Math.min(8, total))).toBe(true)
+    await g.ipad.remove('events', 'F')
+    await g.phone.update('events', 'F', { title: 'Renamed' })
+    await ok(g.phone)
+    await upload(g)
+    await expectRows(g, [], ['events:F', 'event_members:f'])
+  })
+
+  it("a Replace with another household's data keeps nothing of the old one", async () => {
+    const h = await threeDevices([event('F')], 1)
+    await turnOffSync(h.ipad.db)
+    for (const t of ['task_completions', 'event_members', 'task_members', 'events', 'tasks', 'list_items', 'lists', 'members', 'households']) await h.ipad.db.run(`DELETE FROM ${t}`)
+    await h.ipad.insert('households', { id: 'h2', name: 'Cabin', timezone: 'America/New_York' })
+    await claim(h)
+    await uploadPart(h, 1)
+    // Sent just before that device heard of the Replace.
+    putRow(h.ck, h.zone, 'households', (await h.phone.get('households', 'h1'))!, `${h.phone.iso()}|${h.phone.deviceId}`)
+    putRow(h.ck, h.zone, 'events', { ...(await h.phone.get('events', 'F'))!, title: 'x' }, `${h.phone.iso()}|${h.phone.deviceId}`)
+    await upload(h)
+    await syncUntilQuiet([h.ipad])
+    expect(h.ck.rowNames(h.zone)).toEqual(['households:h2'])
+  })
+})
+
+describe('two devices stop waiting at different times', () => {
+  it.each(FOLDS.map((c) => [c.name, c] as const))('%s: both hold the deletion of the one that lost', async (_name, c) => {
+    for (const finished of [false, true]) {
+      const h = await folded(c)
+      await failedPush({ ...h }, h.phone)
+      expect((await log(h.phone)).filter((e) => e.startsWith('D'))).toEqual(h.lost.map((n) => `D ${n}`).sort())
+      await claim(h)
+      await ok(h.phone)
+      await hours(h, 26, [h.tablet])
+      expect(await log(h.tablet)).toEqual([])
+      // The phone has waited for an hour only, by the time it hears of the tablet's.
+      await ok(h.phone)
+      if (finished) {
+        await upload(h)
+        await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+        if (c === PANTRY) expect(['a Flour 3', 'b Flour 2']).toContain((await pantry(h.phone)).join())
+        else await expectRows(h, h.lost, [h.winner])
+      } else {
+        await turnOffSync(h.ipad.db)
+        await hours(h, 26, [h.phone, h.tablet])
+        await expectRows(h, [h.winner], h.lost, [h.phone, h.tablet])
+        if (c === PANTRY) for (const d of [h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Flour 3'])
+      }
+    }
+  })
+})
+
+describe('a row that lost its key to one that then went with its parent', () => {
+  const PARENTS: [string, FoldCase, string][] = [
+    ['an event', { ...FOLDS[2], seed: [event('P'), eventMember('z', 'P', 'm1')] }, 'events:P'],
+    ['a chore', { ...FOLDS[3], seed: [chore('P'), assigned('z', 'P', 'm1')] }, 'tasks:P'],
+    ['a dinner', FOLDS[1], 'meals:M'],
+    ['a dinner whose event has a person twice', { ...FOLDS[2], seed: [dinner('M'), event('P', { meal_id: 'M' }), eventMember('z', 'P', 'm1')] }, 'meals:M'],
+    ['a series whose occurrence has a person twice', { ...FOLDS[2], seed: [event('S', { recurrence_rule: 'FREQ=WEEKLY' }), event('P', { recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' }), eventMember('z', 'P', 'm1')] }, 'events:S'],
+  ]
+  it.each(PARENTS)('%s, deleted by a person during a Replace, with 1 or 2 syncs before it brings it back: the row that lost comes with it', async (_name, c, parent) => {
+    for (const syncs of [1, 2, 3]) for (const batchSize of [1, 200]) {
+      const h = await folded(c, { ipadBatch: 1 })
+      h.tablet.remake({ batchSize })
+      await claim(h)
+      await ok(h.tablet)
+      const [table, id] = parent.split(':')
+      await h.tablet.remove(table, id)
+      for (let i = 0; i < syncs; i++) await ok(h.tablet)
+      await upload(h)
+      await expectRows(h, [...c.seed.map(nameOf), ...h.lost], [h.winner])
+    }
+  })
+
+  it('the winner deleted by a person on its own, and another event right after: the row that lost stays gone', async () => {
+    for (const syncs of [1, 2]) {
+      const h = await folded({ ...FOLDS[2], seed: [event('P'), event('Q'), eventMember('q', 'Q')] }, { ipadBatch: 1 })
+      await claim(h)
+      await ok(h.tablet)
+      await h.tablet.remove('event_members', 'a')
+      await h.tablet.remove('events', 'Q')
+      await ok(h.tablet)
+      expect(await log(h.tablet)).toEqual(expect.arrayContaining(['D event_members:b']))
+      for (let i = 1; i < syncs; i++) await ok(h.tablet)
+      // Nothing of theirs came back: the Replace has the row that lost as it was in iCloud.
+      await upload(h)
+      await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+      expect(await has(h.tablet, 'events:P')).toBe(true)
+      expect(await has(h.tablet, 'event_members:b')).toBe(false)
+    }
+  })
+})
+
+describe('a pantry item that took the amount of one iCloud never had', () => {
+  it('does not wait for a Replace: the merged amount goes at once', async () => {
+    const h = await threeDevices([])
+    await claim(h)
+    await h.tablet.insert(...pantryItem('a', 'Rice', '1', { created_at: EARLY }))
+    await ok(h.tablet)
+    await h.phone.insert(...pantryItem('b', 'Rice', '10'))
+    await ok(h.phone)
+    await ok(h.tablet)
+    expect(await pantry(h.tablet)).toEqual(['a Rice 11'])
+    expect(await log(h.phone)).toEqual([])
+  })
+
+  it.each([['an earlier save of it may have reached iCloud'], ['iCloud has it']])('%s: the merge waits', async (what) => {
+    const h = await threeDevices([])
+    await h.phone.insert(...pantryItem('b', 'Rice', '10'))
+    if (what === 'iCloud has it') await ok(h.phone)
+    else {
+      // Saved, and the answer lost.
+      h.ck.onAfter(async (call) => {
+        if (call.method !== 'modifyAtomic') return
+        h.ck.onAfter(null)
+        const { SyncTransportError } = await import('./types')
+        throw new SyncTransportError('responseLost')
+      })
+      expect((await h.phone.sync()).kind).toBe('error')
+    }
+    await h.tablet.insert(...pantryItem('a', 'Rice', '1', { created_at: EARLY }))
+    putRow(h.ck, h.zone, 'pantry_items', (await h.tablet.get('pantry_items', 'a'))!, `${h.tablet.iso()}|${h.tablet.deviceId}`)
+    await claim(h)
+    if (what !== 'iCloud has it') h.ck.expireTokens(h.zone)
+    await ok(h.phone)
+    expect(await pantry(h.phone)).toEqual(['a Rice 11'])
+    expect(await log(h.phone)).toEqual(expect.arrayContaining(['D pantry_items:b', 'U pantry_items:a']))
+  })
+})
+
+describe('a pantry item renamed while its merge waits for a Replace', () => {
+  it('a new item under its old name waits too: both are there after it, with their own amounts', async () => {
+    for (const finished of [true, false]) {
+      const h = await folded(PANTRY)
+      await claim(h)
+      await ok(h.tablet)
+      await h.tablet.update('pantry_items', 'a', { name: 'Rye', name_key: 'rye' })
+      await h.tablet.insert(...pantryItem('c', 'Flour', '5'))
+      await h.tablet.insert(...pantryItem('o', 'Oats', '4'))
+      await ok(h.tablet)
+      await ok(h.phone)
+      expect((await pantry(h.phone)).filter((x) => x.startsWith('c'))).toEqual([])
+      if (!finished) {
+        await turnOffSync(h.ipad.db)
+        await hours(h, 26, [h.tablet, h.phone])
+        await syncUntilQuiet([h.tablet, h.phone])
+        for (const d of [h.phone, h.tablet]) expect(await pantry(d)).toEqual(['a Rye 3', 'c Flour 5', 'o Oats 4'])
+      }
+    }
+  })
+
+  it('without a new item under its old name, other pantry items do not wait', async () => {
+    const h = await folded(PANTRY)
+    await claim(h)
+    await ok(h.tablet)
+    await h.tablet.update('pantry_items', 'a', { name: 'Rye', name_key: 'rye' })
+    await h.tablet.insert(...pantryItem('o', 'Oats', '4'))
+    await ok(h.tablet)
+    expect(h.ck.rowNames(h.zone)).toContain('pantry_items:o')
+  })
+})
+
+describe('what the screen says about changes that wait for a Replace', () => {
+  it('counts them on their own: the deletions, and the saves and deletions that wait with them', async () => {
+    const h = await deletedElsewhere()
+    await claim(h)
+    await life(h.tablet)
+    await ok(h.tablet)
+    const status = await readStatus(h.tablet.db)
+    const waiting = (await log(h.tablet)).length
+    expect(waiting).toBeGreaterThan(5)
+    expect(status).toMatchObject({ heldBack: 0, savesWaiting: 0, deletionsWaiting: 0, replaceWaiting: waiting })
+    expect(countLines(status)).toEqual([
+      `${waiting} changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent after a day or two.`,
+    ])
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    expect(countLines(await readStatus(h.tablet.db))).toEqual([])
+  })
+
+  it('counts the merged pantry item and the deletion it waits with', async () => {
+    const h = await folded(PANTRY)
+    await claim(h)
+    await ok(h.tablet)
+    expect(await readStatus(h.tablet.db)).toMatchObject({ savesWaiting: 0, deletionsWaiting: 0, replaceWaiting: 2 })
+    await turnOffSync(h.ipad.db)
+    await hours(h, 26, [h.tablet])
+    expect(countLines(await readStatus(h.tablet.db))).toEqual([])
+  })
+
+  it('beside a change that cannot be shared: each has its own sentence, and a change that waits for both counts there', async () => {
+    const h = await deletedElsewhere()
+    await claim(h)
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'lists:big', op: 'save', user: 'owner', times: 1_000 })
+    await h.tablet.insert('lists', { id: 'big', household_id: 'h1', name: 'Big' })
+    await h.tablet.insert('list_items', { id: 'on', list_id: 'big', text: 'x' })
+    await ok(h.tablet)
+    const status = await readStatus(h.tablet.db)
+    expect(status).toMatchObject({ heldBack: 1, savesWaiting: 1, deletionsWaiting: 0 })
+    const deletions = (await log(h.tablet)).filter((e) => e.startsWith('D')).length
+    expect(status.replaceWaiting).toBe(deletions)
+    expect(countLines(status)).toEqual([
+      '1 change on this device cannot be shared. It is tried again after the next edit or an app update.',
+      '1 more change waits for it.',
+      `${deletions} changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent after a day or two.`,
+    ])
+    expect(turnOffQuestion({ pending: 9, uploading: false, status }).message).toContain(
+      `That includes 2 changes that iCloud refuses or that wait for one. ${deletions} changes wait for another device to finish replacing the household in iCloud.`
+    )
+  })
+})
+
+describe('rules that had no test (#409)', () => {
+  it('a deletion this device logged itself makes no save of its table wait', async () => {
+    const h = await threeDevices([chore('P'), assigned('xP', 'P'), chore('Q')])
+    await turnOffSync(h.ipad.db)
+    h.ck.remove(h.zone, 'tasks:P')
+    await failedPush(h, h.tablet)
+    await claim(h)
+    await h.tablet.insert(...assigned('n', 'Q'))
+    await ok(h.tablet)
+    expect(h.ck.rowNames(h.zone)).toContain('task_members:n')
+    expect(await log(h.tablet)).toEqual(['D task_members:xP'])
+  })
+
+  it.each([['not json'], ['[]'], ['{"rows":{"task_members:xP":1},"runs":{}}'], ['{"rows":{"task_members:xP":""}}'], ['{"rows":{"task_members:xP":""},"runs":{"r":"x"}}'], ['null']])(
+    'a sync.followedDeletions of another shape (%s) counts as none: the deletion goes as a person’s, and nothing stops',
+    async (value) => {
+      const h = await threeDevices([chore('P'), assigned('xP', 'P')])
+      h.ck.remove(h.zone, 'tasks:P')
+      await failedPush(h, h.tablet)
+      await h.tablet.db.run('UPDATE kv SET value = ? WHERE key = ?', [value, KV_KEYS.syncFollowedDeletions])
+      await turnOffSync(h.ipad.db)
+      await claim(h)
+      await ok(h.tablet)
+      expect(await log(h.tablet)).toEqual([])
+      expect(h.ck.rowNames(h.zone)).not.toContain('task_members:xP')
+    }
+  )
+})
