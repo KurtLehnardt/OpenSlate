@@ -155,14 +155,16 @@ What Kroger documents, read on 2026-12-24 (Products API reference 1.3.0, https:/
 
 Behaviour:
 
-- Every item row has "Change search": before and after a search, when nothing was found, when the item is too short and after an error. It opens a field filled with the words the app used (the item text when there are none). The keyboard's Search key or the Search button sends them; nothing is sent while typing. The words go out as typed (punctuation cleaned, an amount or unit kept), at most 8 words; under 3 characters a message says so and nothing is sent. Results are ranked against the typed words. The list item is not changed.
-- The row then says "Searched for: <words>" and offers "Back to the original search", which shows the earlier results from memory, or searches the item's words if they were never searched.
+- Every item row has "Change search": before and after a search, when nothing was found, when the item is too short and after an error. It opens a field filled with the words the app used (the item text when there are none), limited to 100 characters. The keyboard's Search key or the Search button sends them; nothing is sent while typing. The words go out as typed (punctuation cleaned, an amount or unit kept), at most 8 words and 100 characters (whole words are dropped to fit); under 3 characters a message says so and nothing is sent. Results are ranked against the typed words. The list item is not changed.
+- The row then says "Searched for: <words>" and offers "Back to the original search", which shows the earlier results from memory, or searches the item's words if they were never searched. It is offered after a failed search with typed words too.
 - "See more" lists three more. Loaded results show first; when fewer than three are left, the next page of 10 is asked for (`filter.start`) with the same words and store. Pages are ranked one at a time and only appended, so nothing listed moves. No product is listed twice. At the end it says "No more matches". A page that fails keeps what is listed and offers "Try again". A page with nothing new tries the next, at most 3 per tap. VoiceOver is told how many were added.
 - A chosen product stays chosen, with its quantity (held to the newest order limit), until the user picks another or removes it. When new results do not have it in their first three it is shown above them as "Your choice from an earlier search". The remembered choice (R9) is still keyed by the list item's own text, never by typed words.
 - One request per row: a newer one aborts the older, and an answer that is not the row's current request is dropped. A whole search skips rows the user has searched meanwhile.
-- While the confirmation is open or a send runs (here or on another screen) no search or page starts. Add is off while a row's new results are loading, and a page still loading is dropped when the confirmation opens. The blocks of R10 and the send guard are unchanged.
-- Typed words and results are in memory only, never logged or saved, and are dropped by the background wipe (the open field too).
-- The screen is inside a `KeyboardAvoidingView`, so the bottom bar sits above the keyboard, and the list scrolls the field being typed in to the top of what is left.
+- While the confirmation is open or a send runs (here or on another screen) no search or page starts, and an open field cannot be cancelled. While this screen's own send runs, the whole-list Search and every product and quantity button are off (a send puts its rows back when it ends); a send from another screen leaves them on. Add is off while a row's new results are loading, and a page still loading is dropped when the confirmation opens. The blocks of R10 and the send guard are unchanged.
+- Typed words and results are in memory only, never logged or saved, and are dropped by the background wipe (the open field too). A brief inactive state (Control Center, a call) drops results and searched words but keeps text not yet searched with in its open field: Kroger has had no part in it. The background drops it.
+- Kroger's shared daily limit (`shared_limit`) stops a whole search, as the other failures that would repeat for every item do.
+- After words are sent, VoiceOver is put on the item's name.
+- The screen is inside a `KeyboardAvoidingView`, so the bottom bar sits above the keyboard, and the list scrolls the field being typed in to the top of what is left, never past the end of the list, and again when the field moves.
 - Tests: send-search.test.ts, match.test.ts, client.test.ts, a11y-source.test.ts, integration/journeys/kroger-search.test.tsx. Keyboard placement, VoiceOver and Dynamic Type are on the manual checklist.
 
 ## Test plan
@@ -184,7 +186,7 @@ Behaviour:
 7. Disconnect, and check that Settings shows no id, secret or store, and that Send to Kroger asks to connect.
 8. Erase all data, and confirm no Kroger key is left (a fresh install shows an empty Grocery store screen).
 9. VoiceOver pass over the three screens, and the screensaver coming on while a Kroger sheet is up.
-10. Change search on the last row of a long list, in portrait and landscape, on iPad and iPhone: the field and the bottom bar stay above the keyboard (also the floating keyboard). Paste into the field and use dictation: if iOS shows a permission prompt the app counts as inactive and the results are dropped.
+10. Change search on the last row of a long list, in portrait and landscape, on iPad and iPhone: the field and the bottom bar stay above the keyboard (also the floating keyboard). Paste into the field and use dictation: if iOS shows a permission prompt, the app counts as inactive and drops the results, and the typed text stays.
 11. See more several times on a common item: no repeats, "No more matches" or further pages, and nothing on screen moves. This checks `filter.start` against the live API.
 
 ## Deferred

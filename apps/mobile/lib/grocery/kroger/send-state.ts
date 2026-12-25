@@ -611,10 +611,14 @@ export function settleAborted(rows: readonly SendRow[]): SendRow[] {
 
 /**
  * The app left the foreground: Kroger's terms end cart and search derived data then, so every row goes
- * back to what it was before Search (matches, choices, suggestions and marks are dropped).
+ * back to what it was before Search (matches, choices, suggestions, marks and searched words are dropped).
+ * With `keepUnsent`, a field whose text was never searched with stays open.
  */
-export function wipeRows(rows: readonly SendRow[]): SendRow[] {
-  return rows.map((r) => newRow(r.itemId, r.text))
+export function wipeRows(rows: readonly SendRow[], keepUnsent = false): SendRow[] {
+  return rows.map((r) => {
+    const unsent = keepUnsent && r.draft !== null && r.draft !== r.words && r.draft !== r.retryWords
+    return unsent ? { ...newRow(r.itemId, r.text), draft: r.draft } : newRow(r.itemId, r.text)
+  })
 }
 
 export type CartBarAction = 'add' | 'view' | 'done' | 'acknowledge' | 'one_by_one'

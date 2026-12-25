@@ -91,6 +91,8 @@ export function parseProducts(body: unknown): KrogerProduct[] {
 
 export const MAX_SEARCH_WORDS = 8
 export const MIN_SEARCH_CHARS = 3
+/** The longest term sent: room for 8 long words, and a bound on the request's address. */
+export const MAX_SEARCH_CHARS = 100
 /** Products asked for in one request. */
 export const SEARCH_PAGE_SIZE = 10
 /** The most filter.start ("the number of products to skip") may be, by the Products API reference. */
@@ -138,7 +140,7 @@ export function coreName(itemText: string): string {
   return core
 }
 
-/** The words as Kroger takes them: at most 8, at least 3 characters in all, or null. */
+/** The words as Kroger takes them: at most 8 and 100 characters, at least 3 characters in all, or null. */
 function termFrom(text: string): string | null {
   const words = text
     .replace(/[^\p{L}\p{N}%&'.-]+/gu, ' ')
@@ -146,7 +148,9 @@ function termFrom(text: string): string | null {
     .split(/\s+/)
     .filter((w) => w !== '')
     .slice(0, MAX_SEARCH_WORDS)
-  const term = words.join(' ')
+  // Whole words while they fit; counted in code points, so no letter is cut in half.
+  while (words.length > 1 && [...words.join(' ')].length > MAX_SEARCH_CHARS) words.pop()
+  const term = [...words.join(' ')].slice(0, MAX_SEARCH_CHARS).join('')
   return term.length >= MIN_SEARCH_CHARS ? term : null
 }
 

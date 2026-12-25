@@ -3,7 +3,8 @@
  * Kroger is a fake route; nothing here reaches the network.
  */
 import { act } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { AccessibilityInfo, Keyboard } from 'react-native'
 import { SECURE_KEYS } from '../../lib/db/kv'
 import { APP_TOKEN_RESPONSE } from '../../lib/grocery/kroger/testing/fixtures'
 import { renderApp, type App, type RenderAppOptions } from '../harness/app'
@@ -216,38 +217,134 @@ describe('searching an item with other words on the Kroger send screen', () => {
     await app.press(CHANGE)
     await app.type(FIELD, 'more secrets')
 
+    // A brief inactive state drops what Kroger had a part in, and keeps the text not yet sent.
     await appState(app, 'inactive')
     await act(async () => held[0](answer(products(2, 'Oat Milk', 1, 3), 3)))
     await appState(app, 'active')
+    expect((app.screen.fields()[0] as HTMLInputElement).value).toBe('more secrets')
+    expect(app.screen.text()).not.toMatch(/Searched for|Oat Milk/)
+    expect(app.screen.text()).toContain('Not searched yet.')
+
+    await appState(app, 'inactive')
+    await appState(app, 'background')
+    await appState(app, 'active')
     expect(app.screen.fields()).toHaveLength(0)
     expect(app.screen.text()).not.toMatch(/secret|Searched for|Oat Milk/)
-    expect(app.screen.text()).toContain('Not searched yet.')
     await app.press(CHANGE)
     expect((app.screen.fields()[0] as HTMLInputElement).value).toBe('whole milk')
   })
 
-  it('brings the field into view when it takes the keyboard, and again when the screen shrinks', async () => {
+  it('brings the field into view when it takes the keyboard, and follows it as the screen changes', async () => {
     const { app } = await onSendScreen({ device: 'iphone' })
     await app.press(CHANGE)
-    // Nothing is laid out here: report where the row is, as the device would.
-    type Laid = HTMLElement & { __onLayout?: (e: unknown) => void }
-    let card = app.screen.fields()[0].parentElement as Laid
-    while (!card.__onLayout) card = card.parentElement as Laid
-    await act(async () => card.__onLayout!({ nativeEvent: { layout: { x: 0, y: 300, width: 390, height: 200 } } }))
+    // Nothing is laid out here: report the sizes and places, as the device would.
+    type Laid = HTMLElement & { __onLayout?: (e: unknown) => void; __onContentSizeChange?: (w: number, h: number) => void }
+    const laidOut = (from: HTMLElement) => {
+      let el = from.parentElement as Laid
+      while (!el.__onLayout) el = el.parentElement as Laid
+      return el
+    }
+    const box = laidOut(app.screen.fields()[0])
+    const card = laidOut(box)
+    const list = laidOut(card)
+    const put = (el: Laid, y: number, height = 200) => act(async () => el.__onLayout!({ nativeEvent: { layout: { x: 0, y, width: 390, height } } }))
+    const grow = (height: number) => act(async () => list.__onContentSizeChange!(390, height))
+    const targets = () => app.natives.scrolls.map((c) => (c.args[0] as { y: number }).y)
+    await put(card, 300)
+    await put(box, 60)
     app.natives.scrolls.length = 0
     await app.type(FIELD, 'oat')
-    expect(app.natives.scrolls).toEqual([{ method: 'scrollTo', args: [{ y: 292, animated: true }] }])
+    expect(targets()).toEqual([352]) // the field itself, not the top of its row
 
-    // The keyboard comes up and the list gets shorter.
-    let list = card.parentElement as Laid
-    while (!list.__onLayout) list = list.parentElement as Laid
-    const shrink = () => act(async () => list.__onLayout!({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 250 } } }))
-    await shrink()
-    expect(app.natives.scrolls).toHaveLength(2)
+    // The keyboard comes up and the list gets shorter; it has too little under the field to reach it.
+    await grow(500)
+    await put(list, 0, 250)
+    expect(targets().at(-1)).toBe(250)
+    // More rows of results arrive under it.
+    await grow(900)
+    expect(targets().at(-1)).toBe(352)
+    // The row moves as one above it grows.
+    await put(card, 420)
+    expect(targets().at(-1)).toBe(472)
 
-    // Once the field has closed, a later change of size leaves the list where the person put it.
+    // Once the field has closed, a later change leaves the list where the person put it.
     await app.submit(FIELD)
-    await shrink()
-    expect(app.natives.scrolls).toHaveLength(2)
+    const count = targets().length
+    await put(list, 0, 300)
+    await put(card, 500)
+    await grow(950)
+    expect(targets()).toHaveLength(count)
+  })
+
+  it('moves the bar and the screen for the keyboard', async () => {
+    const shown = new Map<string, () => void>()
+    const listen = vi.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, run: () => void) => {
+      shown.set(event, run)
+      return { remove: () => undefined }
+    }) as unknown as typeof Keyboard.addListener)
+    const { app } = await onSendScreen({ device: 'iphone' })
+    await searchWords(app, 'oat milk') // the bar appears once something was searched
+    const bar = () => JSON.parse(app.screen.getByTestId('cart-bar').getAttribute('data-style')!).paddingBottom as number
+    expect(bar()).toBe(34 + 12)
+    await act(async () => (shown.get('keyboardWillShow') ?? shown.get('keyboardDidShow'))!())
+    expect(bar()).toBe(12)
+    await act(async () => (shown.get('keyboardWillHide') ?? shown.get('keyboardDidHide'))!())
+    expect(bar()).toBe(34 + 12)
+
+    // The screen starts under the header: that is what the keyboard is measured against.
+    const view = document.querySelector('[data-keyboard-offset]')!
+    let frame = view.parentElement as HTMLElement & { __onLayout?: () => void; measureInWindow?: (cb: (x: number, y: number) => void) => void }
+    while (!frame.__onLayout) frame = frame.parentElement as typeof frame
+    frame.measureInWindow = (cb) => cb(0, 103)
+    await act(async () => frame.__onLayout!())
+    expect(view.getAttribute('data-keyboard-offset')).toBe('103')
+    listen.mockRestore()
+  })
+
+  it('puts VoiceOver on the item after its words are sent, and not when they are too short', async () => {
+    const focus = vi.spyOn(AccessibilityInfo, 'setAccessibilityFocus')
+    const { app } = await onSendScreen()
+    // Long enough for the calendar's own start-up timers to end too.
+    const settle = () => app.advance(60_000)
+    await searchWords(app, 'ab')
+    await settle()
+    expect(focus).not.toHaveBeenCalled()
+    await app.type(FIELD, 'oat milk')
+    await app.submit(FIELD)
+    await settle()
+    expect(focus).toHaveBeenCalledTimes(1)
+    focus.mockRestore()
+  })
+
+  it('shows products, quantity and the whole-list Search as off while the cart is being added', async () => {
+    // A second item that is never searched keeps the whole-list Search on the screen.
+    const { app, puts, searches } = await onSendScreen({
+      seed: async (ctx) => {
+        await seed(ctx)
+        await ctx.repos.listItems.create({ list_id: 'shop', text: 'rye bread' })
+      },
+    })
+    app.allowConsoleError(/kroger/)
+    await searchWords(app, 'oat milk')
+    await include(app, 'Oat Milk number 1')
+    await app.press('Add 1 to Kroger cart')
+    await app.answerAlert('Add to my Kroger cart')
+    const off = (label: string | RegExp) => app.screen.getByLabel(label).getAttribute('aria-disabled')
+    expect(off(/Oat Milk number 2, .*Double tap to include/)).toBe('true')
+    expect(off('More Oat Milk number 1')).toBe('true')
+    const before = searches.length
+    expect(off('Search Kroger for 1 item')).toBe('true')
+    expect(searches).toHaveLength(before)
+    await act(async () => puts[0].reply(400))
+    await app.waitForIdle()
+    expect(off(/Oat Milk number 2, .*Double tap to include/)).not.toBe('true')
+    expect(off('More Oat Milk number 1')).not.toBe('true')
+    expect(off('Search Kroger for 1 item')).not.toBe('true')
+  })
+
+  it('limits the field to what is sent', async () => {
+    const { app } = await onSendScreen()
+    await app.press(CHANGE)
+    expect((app.screen.fields()[0] as HTMLInputElement).maxLength).toBe(100)
   })
 })

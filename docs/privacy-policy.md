@@ -1,6 +1,6 @@
 # OpenSlate Privacy Policy
 
-Effective date: 2026-12-23
+Effective date: 2026-12-24
 
 OpenSlate is an open-source family organizer: calendar, tasks and rewards, lists, meals and recipes. This repository holds two separate products:
 

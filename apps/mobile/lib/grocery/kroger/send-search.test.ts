@@ -759,3 +759,169 @@ describe('the list changing before a search', () => {
     expect(visibleMatches(h.row())).toHaveLength(3)
   })
 })
+
+describe('a send of these rows', () => {
+  /** Both rows searched, one product of "milk" chosen. */
+  async function chosen() {
+    const h = harness()
+    await searched(h)
+    h.ctl.toggle('a', 'm1')
+    return h
+  }
+
+  it('takes no whole-list search while it is confirmed or runs, so a refusal loses nothing', async () => {
+    const h = harness()
+    await typed(h, 'oat milk', page(ids('o', 1, 3)))
+    h.ctl.toggle('a', 'o1')
+    h.ctl.requestConfirm(false, 'PICKUP')
+    await h.ctl.search(STORE)
+    const sent = h.ctl.confirmSend()
+    await h.ctl.search(STORE)
+    expect(h.calls).toHaveLength(1)
+    expect(h.row('b').status).toBe('idle')
+    await h.adds[0].fail(new KrogerHttpError('bad_request', 400))
+    await sent
+    expect(h.row().selectedUpc).toBe('o1')
+    // Once it has ended, the rest can be searched.
+    void h.ctl.search(STORE)
+    await tick()
+    expect(h.calls.map((c) => c.term)).toEqual(['oat milk', 'bread'])
+  })
+
+  it('takes no change of product or quantity, which its end would undo', async () => {
+    const h = await chosen()
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    h.ctl.toggle('a', 'm2')
+    h.ctl.toggle('b', 'b1')
+    h.ctl.setQuantity('a', 5)
+    expect([h.row().selectedUpc, h.row().quantity, h.row('b').selectedUpc]).toEqual(['m1', 1, null])
+    await h.adds[0].fail(new KrogerHttpError('bad_request', 400))
+    await sent
+    h.ctl.toggle('b', 'b1')
+    expect(h.row('b').selectedUpc).toBe('b1')
+  })
+
+  it('leaves an open field open: Cancel waits, so a refusal does not bring back a closed one', async () => {
+    const h = await chosen()
+    h.ctl.openSearch('b')
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    h.ctl.cancelSearch('b')
+    expect(h.row('b').draft).not.toBeNull()
+    await h.adds[0].fail(new KrogerHttpError('bad_request', 400))
+    await sent
+    h.ctl.cancelSearch('b')
+    expect(h.row('b').draft).toBeNull()
+  })
+})
+
+describe('the way back after other words failed', () => {
+  it('searches the item when it was never searched', async () => {
+    const h = harness()
+    const failed = submit(h, 'oat milk')
+    await h.last().fail()
+    await failed
+    const back = h.ctl.originalSearch('a', STORE)
+    await h.last().answer(page(ids('m', 1, 3)))
+    await back
+    expect(h.calls.map((c) => c.term)).toEqual(['oat milk', 'milk'])
+    expect([h.row().status, h.row().retryWords, h.shown()]).toEqual(['done', null, ['m1', 'm2', 'm3']])
+  })
+
+  it('shows the results already held without asking again', async () => {
+    const h = harness()
+    await searched(h)
+    const failed = submit(h, 'oat milk')
+    await h.last().fail()
+    await failed
+    await h.ctl.originalSearch('a', STORE)
+    expect(h.calls).toHaveLength(3)
+    expect([h.row().status, h.row().error, h.row().retryWords]).toEqual(['done', null, null])
+    expect(h.shown()).toEqual(['m1', 'm2', 'm3'])
+  })
+})
+
+describe('leaving the screen or the app', () => {
+  it('keeps text not yet searched with through a brief inactive state, and drops it in the background', async () => {
+    const h = harness()
+    await typed(h, 'oat milk', page(ids('o', 1, 3)))
+    h.ctl.openSearch('a')
+    h.ctl.editSearch('a', 'soy milk')
+    h.ctl.openSearch('b')
+    h.ctl.editSearch('b', 'rye')
+    h.ctl.background(true)
+    expect([h.row().draft, h.row('b').draft]).toEqual(['soy milk', 'rye'])
+    // Everything Kroger returned and everything sent to it is gone all the same.
+    expect([h.row().words, h.row().matches.length, h.row().original]).toEqual([null, 0, null])
+    h.ctl.background()
+    expect([h.row().draft, h.row('b').draft]).toEqual([null, null])
+  })
+
+  it('drops words already searched with from a field that only repeats them', async () => {
+    const h = harness()
+    await typed(h, 'oat milk', page(ids('o', 1, 3)))
+    h.ctl.openSearch('a')
+    h.ctl.background(true)
+    expect(h.row().draft).toBeNull()
+  })
+
+  it('a screen closed stops the request of a row', async () => {
+    const h = harness()
+    void submit(h, 'oat milk')
+    h.ctl.dispose()
+    expect(h.last().signal.aborted).toBe(true)
+  })
+
+  it('a send from another screen that is added stops the request of a row', async () => {
+    const h = harness()
+    const off = h.ctl.follow()
+    void submit(h, 'oat milk')
+    h.guard.begin(undefined)
+    h.guard.settle({ kind: 'added', count: 1 })
+    expect(h.last().signal.aborted).toBe(true)
+    off()
+  })
+})
+
+describe('what is said and what fails', () => {
+  it('a whole-list search announces no row by itself', async () => {
+    const h = harness()
+    await searched(h)
+    expect(h.spoken).toEqual([])
+  })
+
+  it.each(['unauthorized', 'shared_limit'] as const)('a search of one row that ends in %s does not reject', async (code) => {
+    const h = harness()
+    const done = submit(h, 'oat milk')
+    await h.last().fail(new KrogerHttpError(code))
+    await expect(done).resolves.toBeUndefined()
+    const again = h.ctl.retry('a', STORE)
+    await h.last().fail(new KrogerHttpError(code))
+    await expect(again).resolves.toBeUndefined()
+  })
+
+  it.each(['rate_limited', 'shared_limit'] as const)('%s stops a whole search after the requests already out', async (code) => {
+    const h = harness()
+    h.ctl.loadItems(Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, text: `thing ${i}`, checked: false })))
+    const done = h.ctl.search(STORE)
+    await tick()
+    await h.calls[0].fail(new KrogerHttpError(code))
+    await h.calls[1].answer(page([]))
+    await h.calls[2].answer(page([]))
+    await done
+    expect(h.calls).toHaveLength(3)
+    expect(h.ctl.getState().searching).toBe(false)
+  })
+})
+
+it('a chosen product kept from an earlier search is not listed again when a later page brings it', async () => {
+  const h = harness()
+  await searched(h)
+  h.ctl.toggle('a', 'm1')
+  await typed(h, 'oat milk', page(ids('o', 1, 3), 10))
+  const more = h.ctl.more('a')
+  await h.last().answer(page([p('m1'), ...ids('o', 4, 6)]))
+  await more
+  expect(h.shown()).toEqual(['m1', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6'])
+})

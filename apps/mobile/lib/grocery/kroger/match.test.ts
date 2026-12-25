@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PRODUCTS_RESPONSE } from './testing/fixtures'
-import { MAX_SEARCH_START, MAX_SEARCH_WORDS, formatDollars, nextPageStart, rankByWords, typedTerm, parseProduct, parseProducts, pickImageUrl, rankProducts, searchTermFor, shownPrice, type KrogerProduct } from './match'
+import { MAX_SEARCH_CHARS, MAX_SEARCH_START, MAX_SEARCH_WORDS, formatDollars, nextPageStart, rankByWords, typedTerm, parseProduct, parseProducts, pickImageUrl, rankProducts, searchTermFor, shownPrice, type KrogerProduct } from './match'
 
 const products = parseProducts(PRODUCTS_RESPONSE)
 const p = (over: Partial<KrogerProduct>): KrogerProduct => ({
@@ -238,5 +238,14 @@ describe('price', () => {
     expect(shownPrice({ regular: 2.49, promo: null })).toEqual({ amount: 2.49, regular: null })
     expect(shownPrice(null)).toBeNull()
     expect(formatDollars(1.5)).toBe('$1.50')
+  })
+})
+
+describe('the longest term sent', () => {
+  it('keeps whole words within 100 characters, and cuts a single longer one between letters', () => {
+    const long = Array.from({ length: 8 }, (_, i) => `${i}`.repeat(30)).join(' ')
+    expect(typedTerm(long)).toBe(['0', '1', '2'].map((c) => c.repeat(30)).join(' '))
+    expect([...typedTerm('𝒜'.repeat(150))!]).toHaveLength(MAX_SEARCH_CHARS)
+    expect(searchTermFor(long)!.length).toBeLessThanOrEqual(MAX_SEARCH_CHARS)
   })
 })

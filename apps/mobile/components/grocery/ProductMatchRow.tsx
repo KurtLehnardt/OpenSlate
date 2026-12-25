@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react'
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native'
+import React, { useEffect, useMemo, useRef } from 'react'
+import { AccessibilityInfo, View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, findNodeHandle } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
-import { formatDollars, shownPrice, type KrogerProduct } from '../../lib/grocery/kroger/match'
+import { MAX_SEARCH_CHARS, formatDollars, shownPrice, type KrogerProduct } from '../../lib/grocery/kroger/match'
 import {
   BACK_TO_ORIGINAL_LABEL,
   CANCEL_SEARCH_LABEL,
@@ -32,7 +32,8 @@ export interface RowSearchActions {
   open: (itemId: string) => void
   edit: (itemId: string, text: string) => void
   cancel: (itemId: string) => void
-  submit: (itemId: string) => void
+  /** True when the words were sent and the field closed. */
+  submit: (itemId: string) => boolean
   original: (itemId: string) => void
   more: (itemId: string) => void
   /** The search field took or lost the keyboard: the screen keeps it in view. */
@@ -46,8 +47,12 @@ interface ProductMatchRowProps {
   search: RowSearchActions
   /** True while a send is being confirmed or is running: no search and no "See more". */
   searchDisabled: boolean
+  /** True while this screen's own send runs: products and quantities cannot be changed. */
+  tapsDisabled: boolean
   /** Where the row starts in the list, for scrolling to it. */
   onPlace: (itemId: string, top: number) => void
+  /** Where the search field starts in the row. */
+  onPlaceField: (itemId: string, top: number) => void
 }
 
 function describe(p: KrogerProduct, included: boolean, kept: boolean): string {
@@ -70,7 +75,7 @@ function describe(p: KrogerProduct, included: boolean, kept: boolean): string {
  * for the included product. Product text is shown exactly as Kroger returned it: it wraps and is never cut
  * short.
  */
-function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDisabled, onPlace }: ProductMatchRowProps) {
+function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDisabled, tapsDisabled, onPlace, onPlaceField }: ProductMatchRowProps) {
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const chosen = selectedProduct(row)
@@ -79,10 +84,28 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
   const off = { disabled: searchDisabled }
   const showMore = row.matches.length > 0 && !loading && !row.paging && !row.pageError
 
+  // The field goes away when the words are sent, so VoiceOver is put back on the item's name.
+  const name = useRef<Text>(null)
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (focusTimer.current) clearTimeout(focusTimer.current)
+    },
+    []
+  )
+  const submit = () => {
+    if (!search.submit(row.itemId)) return
+    if (focusTimer.current) clearTimeout(focusTimer.current)
+    focusTimer.current = setTimeout(() => {
+      const node = name.current ? findNodeHandle(name.current) : null
+      if (node) AccessibilityInfo.setAccessibilityFocus(node)
+    }, 150)
+  }
+
   return (
     <View style={styles.card} onLayout={(e) => onPlace(row.itemId, e.nativeEvent.layout.y)}>
       <View style={styles.header}>
-        <Text style={styles.itemName} accessibilityRole="header">
+        <Text ref={name} style={styles.itemName} accessibilityRole="header">
           {row.text}
         </Text>
         {row.draft === null ? (
@@ -100,12 +123,13 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
       </View>
 
       {row.draft !== null ? (
-        <View style={styles.searchBox}>
+        <View style={styles.searchBox} onLayout={(e) => onPlaceField(row.itemId, e.nativeEvent.layout.y)}>
           <TextInput
             style={styles.input}
             value={row.draft}
             onChangeText={(t) => search.edit(row.itemId, t)}
-            onSubmitEditing={() => search.submit(row.itemId)}
+            onSubmitEditing={submit}
+            maxLength={MAX_SEARCH_CHARS}
             onFocus={() => search.focus(row.itemId)}
             onBlur={() => search.focus(null)}
             editable={!searchDisabled}
@@ -126,7 +150,7 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
           <View style={styles.searchButtons}>
             <TouchableOpacity
               style={[styles.button, { backgroundColor: accent }, dim]}
-              onPress={() => search.submit(row.itemId)}
+              onPress={submit}
               disabled={searchDisabled}
               accessibilityRole="button"
               accessibilityState={off}
@@ -134,16 +158,23 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
             >
               <Text style={styles.buttonTextOnAccent}>{SEARCH_WORDS_LABEL}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.button} onPress={() => search.cancel(row.itemId)} accessibilityRole="button" accessibilityLabel={`Cancel the search change for ${row.text}`}>
+            <TouchableOpacity
+              style={[styles.button, dim]}
+              onPress={() => search.cancel(row.itemId)}
+              disabled={searchDisabled}
+              accessibilityRole="button"
+              accessibilityState={off}
+              accessibilityLabel={`Cancel the search change for ${row.text}`}
+            >
               <Text style={styles.buttonText}>{CANCEL_SEARCH_LABEL}</Text>
             </TouchableOpacity>
           </View>
         </View>
       ) : null}
 
-      {row.words !== null ? (
+      {row.words !== null || row.retryWords !== null ? (
         <View>
-          <Text style={styles.hint}>{searchedForMessage(row.words)}</Text>
+          {row.words !== null ? <Text style={styles.hint}>{searchedForMessage(row.words)}</Text> : null}
           <TouchableOpacity
             style={[styles.link, dim]}
             onPress={() => search.original(row.itemId)}
@@ -196,10 +227,11 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
         return (
           <View key={p.upc} style={[styles.product, included && { borderColor: accent, borderWidth: 2 }]}>
             <TouchableOpacity
-              style={styles.productTap}
+              style={[styles.productTap, tapsDisabled && styles.dim]}
               onPress={() => onToggle(row.itemId, p.upc)}
+              disabled={tapsDisabled}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked: included }}
+              accessibilityState={{ checked: included, disabled: tapsDisabled }}
               accessibilityLabel={describe(p, included, kept)}
             >
               <ProductImage url={p.imageUrl} size={72} label={`Picture of ${p.description}`} />
@@ -228,10 +260,10 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
                 <TouchableOpacity
                   style={styles.stepButton}
                   onPress={() => onQuantity(row.itemId, row.quantity - 1)}
-                  disabled={row.quantity <= 1}
+                  disabled={tapsDisabled || row.quantity <= 1}
                   accessibilityRole="button"
                   accessibilityLabel={`Fewer ${p.description}`}
-                  accessibilityState={{ disabled: row.quantity <= 1 }}
+                  accessibilityState={{ disabled: tapsDisabled || row.quantity <= 1 }}
                 >
                   <MaterialCommunityIcons name="minus" size={22} color={row.quantity <= 1 ? colors.textDisabled : colors.textPrimary} />
                 </TouchableOpacity>
@@ -241,10 +273,10 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, search, searchDis
                 <TouchableOpacity
                   style={styles.stepButton}
                   onPress={() => onQuantity(row.itemId, row.quantity + 1)}
-                  disabled={row.quantity >= maxQuantityFor(chosen)}
+                  disabled={tapsDisabled || row.quantity >= maxQuantityFor(chosen)}
                   accessibilityRole="button"
                   accessibilityLabel={`More ${p.description}`}
-                  accessibilityState={{ disabled: row.quantity >= maxQuantityFor(chosen) }}
+                  accessibilityState={{ disabled: tapsDisabled || row.quantity >= maxQuantityFor(chosen) }}
                 >
                   <MaterialCommunityIcons name="plus" size={22} color={row.quantity >= maxQuantityFor(chosen) ? colors.textDisabled : colors.textPrimary} />
                 </TouchableOpacity>

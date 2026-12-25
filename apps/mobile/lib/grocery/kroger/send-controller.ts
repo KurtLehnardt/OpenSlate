@@ -66,7 +66,7 @@ import {
 export const MAX_PAGES_PER_TAP = 3
 
 /** A failure of this kind will fail every other item the same way, so a search stops at the first. */
-const FATAL_SEARCH_CODES = ['invalid_grant', 'unauthorized', 'bad_credentials', 'signed_out', 'rate_limited', 'not_connected', 'forbidden']
+const FATAL_SEARCH_CODES = ['invalid_grant', 'unauthorized', 'bad_credentials', 'signed_out', 'rate_limited', 'shared_limit', 'not_connected', 'forbidden']
 
 export interface SendControllerState {
   rows: SendRow[]
@@ -124,8 +124,11 @@ export interface SendController {
   confirmSend(): Promise<void>
   /** The user says they checked their Kroger cart. */
   acknowledge(): void
-  /** The app left the foreground. */
-  background(): void
+  /**
+   * The app left the foreground. `brief` is an inactive state (Control Center, a call): text typed but not
+   * yet searched with stays in its open field, since Kroger has had nothing to do with it.
+   */
+  background(brief?: boolean): void
   /** The screen is gone: stops searches. A send in flight still settles the guard. */
   dispose(): void
 }
@@ -347,6 +350,9 @@ export function createSendController(deps: SendControllerDeps): SendController {
     },
 
     async search(store) {
+      // This screen's send keeps the rows and puts them back when it ends, so results found now would be lost.
+      // A send from another screen does not touch these rows.
+      if (state.phase.kind === 'confirming' || state.phase.kind === 'sending') return
       search?.abort()
       const ctl = new AbortController()
       search = ctl
@@ -396,7 +402,10 @@ export function createSendController(deps: SendControllerDeps): SendController {
       patchRow(itemId, (r) => (r.draft === null ? r : { ...r, draft: text, draftError: null }))
     },
 
-    cancelSearch: (itemId) => patchRow(itemId, (r) => ({ ...r, draft: null, draftError: null })),
+    cancelSearch(itemId) {
+      if (busy()) return
+      patchRow(itemId, (r) => ({ ...r, draft: null, draftError: null }))
+    },
 
     async submitSearch(itemId, store) {
       const row = rowFor(itemId)
@@ -424,6 +433,9 @@ export function createSendController(deps: SendControllerDeps): SendController {
         patchRow(itemId, (r) => withResults(r, held.matches, deps.memory.get(r.text), held))
         const back = rowFor(itemId)
         if (back) deps.announce?.(matchesAnnouncement(visibleMatches(back).length, back.text))
+      } else if (row.words === null && row.answered) {
+        // A search with other words failed: the item's own results never left the row.
+        patchRow(itemId, (r) => ({ ...r, status: 'done', error: null }))
       } else if (searchTermFor(row.text)) {
         await searchRow(itemId, store, null)
       } else {
@@ -471,6 +483,8 @@ export function createSendController(deps: SendControllerDeps): SendController {
     },
 
     toggle(itemId, upc) {
+      // Nothing is chosen under a send of these rows: it would be undone when the send ends.
+      if (state.phase.kind === 'confirming' || state.phase.kind === 'sending') return
       patchRow(itemId, (r) => {
         const next = toggleSelect(r, upc)
         const p = selectedProduct(next)
@@ -478,7 +492,10 @@ export function createSendController(deps: SendControllerDeps): SendController {
         return next
       })
     },
-    setQuantity: (itemId, quantity) => patchRow(itemId, (r) => setQuantity(r, quantity)),
+    setQuantity(itemId, quantity) {
+      if (state.phase.kind === 'confirming' || state.phase.kind === 'sending') return
+      patchRow(itemId, (r) => setQuantity(r, quantity))
+    },
 
     requestConfirm(oneByOne, modality) {
       // A row whose new results are still on their way is not ready to be confirmed.
@@ -545,7 +562,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
       set({ phase: acknowledgeUncertain(state.phase) })
     },
 
-    background() {
+    background(brief = false) {
       epoch++
       search?.abort()
       abortRequests()
@@ -564,7 +581,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
       }
       leftOut = null
       if (phase.kind === 'rejected') phase = IDLE
-      set({ searching: false, searched: false, error: null, rows: wipeRows(state.rows), phase })
+      set({ searching: false, searched: false, error: null, rows: wipeRows(state.rows, brief), phase })
     },
 
     dispose() {
