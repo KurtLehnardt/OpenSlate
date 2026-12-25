@@ -755,15 +755,12 @@ export class SyncEngine {
 
   /**
    * The events whose pending deletion waits (8.1 step 3, #405): the masters that the versions in the cloud of the
-   * events records not sent (`notSent`) name, and theirs. Another device still has the override under that master, and
-   * the deletion's cascade would take it. A master holds no natural key (events_meal_single), so no save waits for it.
+   * events records not sent (`notSent`) name. Another device still has the override under that master, and the
+   * deletion's cascade would take it. A master is never an override itself (lib/event-series.ts), so nothing else
+   * cascades to it, and it holds no natural key (events_meal_single), so no save waits for its deletion.
    */
   private keptMasters(notSent: Iterable<string>, masters: Readonly<Record<string, string>>): Set<string> {
-    const keep = new Set<string>()
-    for (const name of notSent) {
-      for (let m = masters[name]; m && !keep.has(m); m = masters[m]) keep.add(m)
-    }
-    return keep
+    return new Set([...notSent].flatMap((name) => masters[name] || []))
   }
 
   /** The master that each of these events records names (sync.overrideMasters): '' when it cannot be read. */

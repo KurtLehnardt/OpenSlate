@@ -394,38 +394,36 @@ describe('what this device knows of the masters in iCloud (sync.overrideMasters,
 })
 
 describe('the cost in a large household (#405)', () => {
-  it('3,000 events, a third of them edited occurrences, and 1,000 deletions while a split is stuck: no query per deletion', async () => {
-    const run = async (deletions: number) => {
-      const ck = new FakeCloudKit()
-      const { ipad } = await makePair(ck, {
-        seed: async (d) => {
-          await seed(d)
-          await d.db.tx(async (t) => {
-            for (let i = 0; i < 1000; i++) {
-              await t.run(`INSERT INTO events (id, household_id, title, start_time, recurrence_rule) VALUES (?, 'h1', 'Series', '2026-12-02T09:00:00', ?)`, [`s${i}`, WEEKLY])
-              await t.run(
-                `INSERT INTO events (id, household_id, title, start_time, recurrence_parent_id, original_start) VALUES (?, 'h1', 'Edited', '2026-12-09T10:00:00', ?, '2026-12-09T09:00:00')`,
-                [`o${i}`, `s${i}`]
-              )
-              await t.run(`INSERT INTO events (id, household_id, title, start_time) VALUES (?, 'h1', 'Single', '2026-12-03T09:00:00')`, [`x${i}`])
-            }
-          })
-        },
-      })
-      await split(ipad, 'deletes')
-      await syncOk(ipad)
-      if (deletions > 0) await ipad.db.run(`DELETE FROM events WHERE id LIKE 'x%' AND CAST(substr(id, 2) AS INTEGER) < ?`, [deletions])
-      const engine = ipad.engine as unknown as { plan(ctx: unknown, high: number): Promise<{ name: string }[]> }
-      const epoch = await ipad.kv('sync.epoch')
-      const high = (await ipad.db.get<{ n: number }>('SELECT max(seq) AS n FROM change_log'))!.n
-      const at = performance.now()
-      const items = await engine.plan({ epoch, zone }, high)
-      return { items: items.length, ms: performance.now() - at }
-    }
-    const { items, ms } = await run(1000)
-    expect(items).toBe(1000)
-    // About 25 ms on a Mac; the bound only catches a scan of the household for each deletion.
-    expect(ms).toBeLessThan(2_000)
-    console.log(`plan: ${ms.toFixed(0)} ms`)
+  it('3,000 events, a third of them edited occurrences, and 1,000 deletions while a split is stuck: the plan runs no more statements for a deletion than before', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad } = await makePair(ck, {
+      seed: async (d) => {
+        await seed(d)
+        await d.db.tx(async (t) => {
+          for (let i = 0; i < 1000; i++) {
+            await t.run(`INSERT INTO events (id, household_id, title, start_time, recurrence_rule) VALUES (?, 'h1', 'Series', '2026-12-02T09:00:00', ?)`, [`s${i}`, WEEKLY])
+            await t.run(
+              `INSERT INTO events (id, household_id, title, start_time, recurrence_parent_id, original_start) VALUES (?, 'h1', 'Edited', '2026-12-09T10:00:00', ?, '2026-12-09T09:00:00')`,
+              [`o${i}`, `s${i}`]
+            )
+            await t.run(`INSERT INTO events (id, household_id, title, start_time) VALUES (?, 'h1', 'Single', '2026-12-03T09:00:00')`, [`x${i}`])
+          }
+        })
+      },
+    })
+    await split(ipad, 'deletes')
+    await syncOk(ipad)
+    await ipad.db.run(`DELETE FROM events WHERE id LIKE 'x%'`)
+    const engine = ipad.engine as unknown as { plan(ctx: unknown, high: number): Promise<unknown[]> }
+    const epoch = await ipad.kv('sync.epoch')
+    const high = (await ipad.db.get<{ n: number }>('SELECT max(seq) AS n FROM change_log'))!.n
+    let statements = 0
+    const counted = ['get', 'all'] as const
+    const real = counted.map((m) => ipad.db[m])
+    counted.forEach((m, i) => Object.assign(ipad.db, { [m]: (...args: unknown[]) => (statements++, (real[i] as (...a: unknown[]) => unknown).apply(ipad.db, args)) }))
+    expect(await engine.plan({ epoch, zone }, high)).toHaveLength(1000)
+    // One read of its sync_records entry for each pending row, as before, and a fixed number of others.
+    expect(statements).toBeGreaterThanOrEqual(1000)
+    expect(statements).toBeLessThan(1050)
   }, 60_000)
 })
