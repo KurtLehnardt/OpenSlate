@@ -40,7 +40,7 @@ Rules that shape the design (these are why some of issue #93 changes):
 - "Adding items to a customer's cart without their knowledge" is prohibited, and so is "Tracking, sharing, or storing data derived from items added to a customer's cart" and "Tracking, sharing, or storing data derived from customer searches or frequently viewed products." Issue #93 asks for the last choice per item to be remembered. A remembered choice is stored data derived from items added to the cart, so it is not persisted. The choice is kept in memory for the current visit only and is dropped when the app goes to the background or the send finishes. The Cart API page also allows "Temporarily storing or caching data for displaying items added to a cart. All data should be terminated when a user closes the application, site, or browser." A persistent "remember my choice" would need Kroger's written consent and is deferred. This is the one deliberate deviation from #93.
 - "Tracking, sharing, or storing data about the location of a customer" is prohibited. The ZIP code the user types is held in memory only and is never saved. What is saved is the store the user picked, as its `locationId` and name only (no street address, city, state or ZIP; the address is shown in the list of results while the user chooses and is then dropped), because the Products API needs a `locationId` to return prices. The user can clear it with Disconnect. The owner should confirm that they read a chosen store as a retail location rather than the customer's own location. The conservative alternative is to pick the store on every visit; that is a one-line change and is noted under deferred work.
 - Product and location data must be shown "exactly as it is returned from the server. For example, don't shorten or alter product descriptions." Descriptions wrap and are never truncated. Prices, names and sizes are not reformatted beyond showing the number as a price. The app may omit parts it does not need. Product images: "All images should be displayed in their original form" (no cropping, filters or overlays), so the image uses `contentFit="contain"` with nothing drawn over it. Image caching is memory only.
-- "Systematically scraping or gathering response data to create a database" and bots are prohibited. The app makes one search per unchecked item, only when the user opens the send screen and taps Search, and never in the background.
+- "Systematically scraping or gathering response data to create a database" and bots are prohibited. The app makes one search per unchecked item when the user opens the send screen and taps Search, and after that only when the user asks for one item (Change search, See more, Search again, R15). It never searches while the user types, and never in the background.
 - Comparing prices with other retailers is prohibited. The app does not.
 - "Remove, obscure, or alter any Kroger terms of service" and "Manipulating product data": ranking the top three only reorders and filters the items Kroger returned. It does not change any value.
 - Branding: the app uses text only and no Kroger logo. "When using the Add to Cart API, always make it clear to users which cart they're adding items to": the confirm step names the store and says "your Kroger cart". The user's registered app name "Cannot have Kroger anywhere in the name" (Branding Guidelines and the registration form); the setup steps below give a name.
@@ -52,12 +52,12 @@ Verdict: the approach is allowed. Nothing in the terms forbids a user registerin
 ### A4. Scopes, rate limits, environments
 
 - Scopes: `product.compact` for the Products API and `cart.basic:write` for the Cart API ("if you make a request to the Public Cart API, you must include the `cart.basic:write` scope in the token request"). The cart scope cannot be used with `client_credentials`: `scope cart.basic:write cannot be used for grant_type client_credentials`. `profile.full` and the Identity API are not needed, and the app does not request them: storing a profile id is prohibited. The app's Kroger registration must select the Cart, Products and Locations public APIs; the scopes follow from that ("your client credentials are assigned the appropriate OAuth2 Scopes").
-- Rate limits per registered app, per day: Products 10,000, Cart 5,000, Locations 1,600 per endpoint, and "If you receive a `429` response from an API, you have reached the daily rate limit." A household uses its own app, so the limits are per household. The app searches once per item (at most 50 items per visit) and shows a plain message on 429.
+- Rate limits per registered app, per day: Products 10,000, Cart 5,000, Locations 1,600 per endpoint, and "If you receive a `429` response from an API, you have reached the daily rate limit." A household uses its own app, so the limits are per household. The app searches once per item (at most 50 items per visit), then once for each search the user asks for on one item and once for each further page (R15), and shows a plain message on 429.
 - Environments: production is `https://api.kroger.com/v1/` and certification is `https://api-ce.kroger.com/v1/`. Credentials are locked to the environment chosen at registration. "At this time, user accounts are not available in the certification environment", so the Cart API can only be tested in production. The app uses production only and the certification host is not allowed anywhere.
 - Endpoints used (all documented):
   - `GET /v1/connect/oauth2/authorize` (in the system browser session), `POST /v1/connect/oauth2/token` (authorization_code, refresh_token, client_credentials).
   - `GET /v1/locations?filter.zipCode.near=ZIP&filter.limit=10`, then the location fields `locationId`, `name`, `chain`, `address`.
-  - `GET /v1/products?filter.term=...&filter.locationId=...&filter.limit=10`; fields `productId`, `upc`, `description`, `brand`, `images[].sizes[].url`, `items[0].size`, `items[0].price.regular|promo`, `items[0].inventory.stockLevel`, `items[0].fulfillment`.
+  - `GET /v1/products?filter.term=...&filter.locationId=...&filter.limit=10` (and `&filter.start=N` for a further page, R15); fields `productId`, `upc`, `description`, `brand`, `images[].sizes[].url`, `items[0].size`, `items[0].price.regular|promo`, `items[0].inventory.stockLevel`, `items[0].fulfillment`.
   - `PUT /v1/cart/add` with `{ "items": [{ "upc": "...", "quantity": 1, "modality": "PICKUP" }] }`, answering `204 No Content`.
 - Locations and Products are documented with "ClientContext" authorization, so the app gets a short-lived `client_credentials` token (scope `product.compact`, kept in memory only) for those two calls and uses the customer token only for the cart. Whether Locations needs a scope is not stated; step 4 of the manual checklist verifies it.
 
@@ -104,11 +104,11 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - Tests: client.test.ts ("locations"), store.test.ts ("saves nothing but the id and the name", "drops an address that an earlier build saved"), settings-state.test.ts ("ZIP").
 
 ### R8. Product search and ranking (issue #91)
-- One search per unchecked item with `filter.term` (at most 8 words, at least 3 characters; a shorter item is shown as "too short to search" so the user can edit the words) and `filter.locationId`. Results are ranked and the top three kept: more words from the item that appear in the description or brand first, then available (not `TEMPORARILY_OUT_OF_STOCK`) over unavailable, then has a price, then Kroger's own order. Nothing about a product is changed.
+- One search per unchecked item with `filter.term` (at most 8 words, at least 3 characters; a shorter item is shown as "too short to search" so the user can edit the words) and `filter.locationId`. Results are ranked and the top three listed (the rest are held for See more, R15): more words from the item that appear in the description or brand first, then fewer candy or chocolate words the item did not ask for, then available (not `TEMPORARILY_OUT_OF_STOCK`) over unavailable, then has a price, then Kroger's own order. Nothing about a product is changed. Nothing is labelled popular or most common (see R15).
 - Tests: match.test.ts ("ranking", "search term", "parsing"), client.test.ts ("products").
 
 ### R9. Confirm each item and quantity (issue #93)
-- For each unchecked item the user sees up to three products with image, name, brand, size and price, taps one to include it (none is included until tapped, so nothing is sent by default) and sets a quantity from 1 up to the product's maximum order quantity (or 99).
+- For each unchecked item the user sees three products (more with See more, R15) with image, name, brand, size and price, taps one to include it (none is included until tapped, so nothing is sent by default) and sets a quantity from 1 up to the product's maximum order quantity (or 99).
 - A choice made earlier in the same visit is pre-highlighted but still not included until tapped. It is kept in memory only (see A3), is dropped when the app goes to the background and after a send, and is never written to SQLite, kv, SecureStore or a file.
 - Tests: send-state.test.ts ("confirming each item", "quantity"), session.test.ts ("is dropped when the app leaves the foreground", "writes nothing to the database or the Keychain").
 
@@ -143,6 +143,28 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - Theme tokens only (the colour-literal guard passes), 44 point targets (`MIN_TAP_TARGET`), VoiceOver labels on every control and image, `usePresented` for each new Modal, no truncated product text.
 - Tests: a11y-source.test.ts, plus the existing colour-literal guard (theme/no-color-literals.test.ts). Product pictures use expo-image directly (components/grocery/ProductImage.tsx) because the existing RecipeImage only loads local files; it keeps nothing on disk.
 
+### R15. Search with your own words, and See more (issue #415)
+
+What Kroger documents, read on 2026-12-24 (Products API reference 1.3.0, https://developer.kroger.com/api-products/api/product-api-public, and API Basics, https://developer.kroger.com/documentation/public/getting-started/apis):
+
+- No popularity, sales or sort field, and no sort parameter. Search results "are based on how relevant the term is to the product description". The sample answer carries `ratingsAndReviews` (average rating and review count); it is not a sales figure and is not described as being for one store, so the app does not read it. Results are never called popular or most common.
+- `filter.start` is "the number of products to skip", an integer from 1 to 250. `filter.limit` is from 1 to 50. API Basics says answers carry `meta.pagination` with `total`, `start` and `limit`.
+- "Since searching by a term acts as a fuzzy search, the order of the results can change with each new request." So a later page may repeat a product, and the app drops repeats.
+- `inventory.stockLevel` is `HIGH`, `LOW` or `TEMPORARILY_OUT_OF_STOCK`, and is omitted when unavailable. `fulfillment.instore` does not mean in stock. The ranking of R8 already puts a product marked temporarily out of stock after the others, and treats a missing level as no information.
+- Unverified against the live API: that `filter.start` skips exactly that many (a first page leaves it out, later pages send 10, 20 and so on; an off by one would only repeat a product, which is dropped), and what Kroger answers past 250.
+
+Behaviour:
+
+- Every item row has "Change search": before and after a search, when nothing was found, when the item is too short and after an error. It opens a field filled with the words the app used (the item text when there are none). The keyboard's Search key or the Search button sends them; nothing is sent while typing. The words go out as typed (punctuation cleaned, an amount or unit kept), at most 8 words; under 3 characters a message says so and nothing is sent. Results are ranked against the typed words. The list item is not changed.
+- The row then says "Searched for: <words>" and offers "Back to the original search", which shows the earlier results from memory, or searches the item's words if they were never searched.
+- "See more" lists three more. Loaded results show first; when fewer than three are left, the next page of 10 is asked for (`filter.start`) with the same words and store. Pages are ranked one at a time and only appended, so nothing listed moves. No product is listed twice. At the end it says "No more matches". A page that fails keeps what is listed and offers "Try again". A page with nothing new tries the next, at most 3 per tap. VoiceOver is told how many were added.
+- A chosen product stays chosen, with its quantity (held to the newest order limit), until the user picks another or removes it. When new results do not have it in their first three it is shown above them as "Your choice from an earlier search". The remembered choice (R9) is still keyed by the list item's own text, never by typed words.
+- One request per row: a newer one aborts the older, and an answer that is not the row's current request is dropped. A whole search skips rows the user has searched meanwhile.
+- While the confirmation is open or a send runs (here or on another screen) no search or page starts. Add is off while a row's new results are loading, and a page still loading is dropped when the confirmation opens. The blocks of R10 and the send guard are unchanged.
+- Typed words and results are in memory only, never logged or saved, and are dropped by the background wipe (the open field too).
+- The screen is inside a `KeyboardAvoidingView`, so the bottom bar sits above the keyboard, and the list scrolls the field being typed in to the top of what is left.
+- Tests: send-search.test.ts, match.test.ts, client.test.ts, a11y-source.test.ts, integration/journeys/kroger-search.test.tsx. Keyboard placement, VoiceOver and Dynamic Type are on the manual checklist.
+
 ## Test plan
 
 - Unit tests with sanitized fixtures shaped exactly like the documented examples (`lib/grocery/kroger/fixtures.ts`): token response, locations list, products list, cart 204 and the documented error bodies. No real token or id appears in any fixture.
@@ -162,6 +184,8 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 7. Disconnect, and check that Settings shows no id, secret or store, and that Send to Kroger asks to connect.
 8. Erase all data, and confirm no Kroger key is left (a fresh install shows an empty Grocery store screen).
 9. VoiceOver pass over the three screens, and the screensaver coming on while a Kroger sheet is up.
+10. Change search on the last row of a long list, in portrait and landscape, on iPad and iPhone: the field and the bottom bar stay above the keyboard (also the floating keyboard). Paste into the field and use dictation: if iOS shows a permission prompt the app counts as inactive and the results are dropped.
+11. See more several times on a common item: no repeats, "No more matches" or further pages, and nothing on screen moves. This checks `filter.start` against the live API.
 
 ## Deferred
 

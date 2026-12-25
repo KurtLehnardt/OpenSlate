@@ -241,7 +241,13 @@ describe('searching an item with other words on the Kroger send screen', () => {
     // The keyboard comes up and the list gets shorter.
     let list = card.parentElement as Laid
     while (!list.__onLayout) list = list.parentElement as Laid
-    await act(async () => list.__onLayout!({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 250 } } }))
+    const shrink = () => act(async () => list.__onLayout!({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 250 } } }))
+    await shrink()
+    expect(app.natives.scrolls).toHaveLength(2)
+
+    // Once the field has closed, a later change of size leaves the list where the person put it.
+    await app.submit(FIELD)
+    await shrink()
     expect(app.natives.scrolls).toHaveLength(2)
   })
 })

@@ -688,7 +688,7 @@ export function cartBarView(s: { phase: SendPhase; guard: GuardState; count: num
       title: null,
       detail: phase.message,
       primary: add(s.count),
-      secondary: phase.oneByOne ? { action: 'one_by_one', label: ONE_BY_ONE_LABEL } : null,
+      secondary: phase.oneByOne && !s.searching ? { action: 'one_by_one', label: ONE_BY_ONE_LABEL } : null,
     }
   }
   return s.searched ? { tone: 'none', title: null, detail: null, primary: add(s.count), secondary: null } : null

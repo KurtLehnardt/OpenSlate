@@ -10,6 +10,7 @@ import { MAX_PAGES_PER_TAP, createSendController, type SendControllerDeps } from
 import { createSendGuard } from './send-guard'
 import {
   WORDS_TOO_SHORT_MESSAGE,
+  cartBarView,
   cartLines,
   hasMore,
   includedCount,
@@ -671,6 +672,28 @@ describe('while adding to the cart', () => {
     await h.last().answer(page(ids('o', 1, 3)))
     await done
     expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+  })
+
+  it('"Send items one at a time" is not offered while a row is still searching', async () => {
+    const h = harness()
+    await ready(h)
+    h.ctl.toggle('b', 'b1')
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    await h.adds[0].fail(new KrogerHttpError('bad_request', 400))
+    await sent
+    const bar = () => {
+      const s = h.ctl.getState()
+      const searching = s.rows.some((r) => r.status === 'loading')
+      return cartBarView({ phase: s.phase, guard: h.ctl.guardState(), count: includedCount(s.rows), searched: s.searched, searching })
+    }
+    expect(bar()?.secondary?.action).toBe('one_by_one')
+    const done = submit(h, 'oat milk')
+    expect(bar()?.secondary).toBeNull()
+    expect(bar()?.primary.disabled).toBe(true)
+    await h.last().answer(page(ids('o', 1, 3)))
+    await done
+    expect(bar()?.secondary?.action).toBe('one_by_one')
   })
 
   it('confirming drops a page still loading, so a refused send leaves nothing spinning', async () => {

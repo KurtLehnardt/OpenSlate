@@ -168,9 +168,12 @@ export default function KrogerSendScreen() {
   const rowTops = useRef(new Map<string, number>())
   const focused = useRef<string | null>(null)
   const showField = useCallback(() => {
-    const top = focused.current === null ? undefined : rowTops.current.get(focused.current)
+    const id = focused.current
+    // A field that has closed since (searched, cancelled, wiped) no longer moves the list.
+    if (id === null || ctl.getState().rows.find((r) => r.itemId === id)?.draft == null) return
+    const top = rowTops.current.get(id)
     if (top !== undefined) scroll.current?.scrollTo({ y: Math.max(0, top - 8), animated: true })
-  }, [])
+  }, [ctl])
   const onPlace = useCallback((itemId: string, top: number) => void rowTops.current.set(itemId, top), [])
 
   const rowSearch = useMemo<RowSearchActions>(() => {
