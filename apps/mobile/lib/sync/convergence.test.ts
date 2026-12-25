@@ -664,6 +664,10 @@ class Ledger {
   /** Whether the zone has the record now. */
   inZone: (n: string) => boolean = () => false
   readonly lostTo = new Map<string, Set<string>>()
+  /** Every row that lost to one, on any device. */
+  private readonly took = new Map<string, Set<string>>()
+  /** Pantry items: the largest amount a person gave each. */
+  private readonly given = new Map<string, number>()
   readonly everInCloud = new Set<string>()
   /** The device whose person last changed or deleted each row, and what the row then was (null: deleted). */
   readonly lastWriter = new Map<string, string>()
@@ -692,6 +696,7 @@ class Ledger {
     this.folds++
     const loser = `${f.table}:${f.loser}`
     const winner = `${f.table}:${f.winner}`
+    this.took.set(winner, (this.took.get(winner) ?? new Set<string>()).add(loser))
     const by = this.lastWriter.get(loser)
     const oneDevice = by !== undefined && by === this.lastWriter.get(winner) && !this.contested.has(loser) && !this.contested.has(winner)
     // The survivor of a fold is merged (pantry) or kept by the device that folded: a write of its own.
@@ -725,6 +730,9 @@ class Ledger {
       if ((this.lastContent.has(n) && this.lastContent.get(n) !== b) || this.syncWrote.has(n)) this.contested.add(n)
       else if (this.converged && (await this.converged(n, b, d))) this.contested.delete(n)
       this.syncWrote.delete(n)
+      if (n.startsWith('pantry_items:') && after.get(n)?.quantity !== before.get(n)?.quantity) {
+        this.given.set(n, Math.max(this.given.get(n) ?? 0, Number(after.get(n)?.quantity ?? 0)))
+      }
       this.lastWriter.set(n, d.name)
       this.lastContent.set(n, a)
       // A person's write of a row a Replace noted but did not delete (it is still in the zone, and no Replace
@@ -754,6 +762,19 @@ class Ledger {
     }
   }
 
+  /** Pantry items that hold more than people gave them and the items that lost to them, each counted once (#411). */
+  tooMuch(rows: ReadonlyMap<string, Record<string, unknown>>): string[] {
+    const out: string[] = []
+    for (const [name, row] of rows) {
+      if (!name.startsWith('pantry_items:')) continue
+      const from = new Set([name])
+      for (const n of from) for (const loser of this.took.get(n) ?? []) from.add(loser)
+      const given = [...from].reduce((sum, n) => sum + (this.given.get(n) ?? 0), 0)
+      if (Number(row.quantity ?? 0) > given) out.push(`${name} has ${String(row.quantity)}, given ${given} in ${[...from].join(', ')}`)
+    }
+    return out
+  }
+
   /** Run a person's operation on `d`: rows that appear were created, rows that go were deleted by that person. Returns the rows before and after. */
   async userOp(d: SimDevice, op: () => Promise<void>): Promise<{ before: Map<string, Record<string, unknown>>; after: Map<string, Record<string, unknown>> }> {
     const quarantined = (await d.quarantine()).map((q) => q.record_name)
@@ -780,6 +801,10 @@ class Ledger {
       const parents = await cascadeParents(d, n.slice(0, n.indexOf(':')), rowsBefore.get(n)!)
       if (parents.some((p) => before.has(p) && !after.has(p))) continue
       this.chosen.set(n, (this.chosen.get(n) ?? new Set<string>()).add(d.name))
+      // With it goes a row that lost to it here, whose deletion waits to be sent: a person's too from now on (8.5, #411).
+      for (const loser of this.took.get(n) ?? []) {
+        if (await deletionPending(d, loser)) this.chosen.set(loser, (this.chosen.get(loser) ?? new Set<string>()).add(d.name))
+      }
     }
     return { before: rowsBefore, after: rowsAfter }
   }
@@ -1701,9 +1726,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   // or sync is turned off on it.
   let current: SimDevice | null = null
   let nested = false
+  /** The change tags in iCloud, before a call, of the records it saves. */
+  const tagsBefore = new WeakMap<FakeCall, Map<string, string | undefined>>()
   /** What each device's running sync sends (checkKeptSplits, afterOkSync). */
   const noteSends = (call: FakeCall) => {
     if (call.method !== 'modifyAtomic' || !syncing) return
+    tagsBefore.set(call, new Map((call.saves ?? []).map((n) => [n, ck.record(zone, n)?.changeTag])))
     pushing.add(syncing)
     const sent = sentDuring.get(syncing)
     for (const n of call.names ?? []) sent?.add(n)
@@ -1773,8 +1801,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       if (typeof data !== 'string') continue
       // Saved again by a Replace: back in the household (N2, #287 round 2).
       ledger.deletedWithParent.delete(n)
-      // The same for one that lost a key before: only a later loss accounts for it (#411).
-      ledger.lostTo.delete(n)
+      // The same for one that lost a key before: only a later loss accounts for it (#411). Not when CloudKit refused
+      // the save, which leaves the version that was there.
+      const now = ck.record(zone, n)
+      if (now?.changeTag !== tagsBefore.get(call)?.get(n) && String(now?.fields.stamp).endsWith(`|${d.deviceId}`)) ledger.lostTo.delete(n)
       const saved = JSON.parse(data) as Record<string, unknown>
       if (n.startsWith('events:') && saved.original_start !== null && ledger.masters.has(n)) ledger.masters.get(n)!.add((saved.recurrence_parent_id as string | null) ?? null)
       const set = ledger.replaceParents.get(n) ?? new Set<string>()
@@ -1983,6 +2013,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   // The cloud holds exactly the household, record by record.
   const local = await syncedRows(a)
   expect(ck.rows(zone), `seed ${seed}: cloud records`).toEqual(Object.fromEntries(local))
+  expect(ledger.tooMuch(local), `seed ${seed}: pantry amounts counted twice`).toEqual([])
   // Nothing was lost.
   expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost (${ledger.oneDevice.join('; ')})`).toEqual([])
   // Phase 5: the files follow their rows. A cycle moves at most a few files each way, so the devices keep syncing
