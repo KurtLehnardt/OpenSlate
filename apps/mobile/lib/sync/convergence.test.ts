@@ -839,7 +839,8 @@ class Ledger {
    */
   async rejoin(d: SimDevice): Promise<void> {
     await this.noteUnsent(d)
-    const before = new Set((await syncedRows(d)).keys())
+    const rowsBefore = await syncedRows(d)
+    const before = new Set(rowsBefore.keys())
     const unsentNames = new Set((await d.changeLog()).map((e) => `${e.table_name}:${e.row_id}`))
     const res = await d.engine.join(ownerZone('owner'))
     if (res.kind !== 'joined') throw new Error(`rejoin ${d.name}: ${JSON.stringify(res)}`)
@@ -853,6 +854,12 @@ class Ledger {
       const held = await d.db.get<{ data: string }>('SELECT data FROM sync_quarantine WHERE record_name = ?', [n])
       const row = rowsAfter.get(n) ?? (held ? (JSON.parse(held.data) as Record<string, unknown>) : undefined)
       if (row) this.masters.get(n)!.add((row.recurrence_parent_id as string | null) ?? null)
+      // Moved here to a new series that never reached iCloud, so nor did the move: back under the old series, which
+      // this person sees it go with if they delete that series now (#408).
+      const to = rowsBefore.get(n)?.recurrence_parent_id
+      if (row && typeof to === 'string' && !this.everInCloud.has(`events:${to}`)) {
+        this.movedAway.get(n)?.get(`events:${String(row.recurrence_parent_id)}`)?.delete(d.name)
+      }
     }
     for (const n of before) if (!after.has(n) && !this.everInCloud.has(n)) this.discarded.add(n)
     // Rows the join did not write because their parent is gone from the zone (the orphan rule, #291).
@@ -1053,6 +1060,8 @@ interface SeedStats extends OpCounts {
   movedSplitsEarly: number
   /** Such splits whose old series a sync's plan found waiting for the new master, which it then had to remember (#350). */
   checkedWaits: number
+  /** Kept splits whose end a version from another device replaced before it was sent (#408). */
+  replacedEnds: number
   /** Kept splits whose old series' end a Replace kept back with their new master (#346). */
   replaceWaits: number
   /** Those of them, and those whose end landed, whose old series was not in iCloud but a link of a chain of splits (#346). */
@@ -1116,12 +1125,16 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   let syncing: SimDevice | null = null
   /** Per device whose sync is running, the records its requests carried so far (#317). */
   const sentDuring = new Map<SimDevice, Set<string>>()
+  /** The devices whose running sync has sent a save request: its push has planned (before that, it only pulled, #408). */
+  const pushing = new Set<SimDevice>()
   /** Runs after a sync that ended ok, with what it sent (set below, once the household exists). */
   let afterOkSync: ((d: SimDevice, sent: ReadonlySet<string>) => Promise<void>) | null = null
   /** Runs after a sync that finished a Replace (set below, #346). */
   let afterReplace: ((d: SimDevice) => Promise<void>) | null = null
   /** Before a sync: what its plan must find, read from the device as the test sees it (set below, #350). */
   let beforeSync: ((d: SimDevice) => Promise<() => Promise<void>>) | null = null
+  /** After every sync, whatever its result: the kept splits whose end a received version replaced (set below, #408). */
+  let afterAnySync: ((d: SimDevice) => Promise<void>) | null = null
   for (const d of devices) {
     for (const method of ['sync', 'upload'] as const) {
       const run = d[method].bind(d)
@@ -1130,10 +1143,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         syncing = d
         const sent = new Set<string>()
         sentDuring.set(d, sent)
+        pushing.delete(d)
         const afterPlan = method === 'sync' && beforeSync ? await beforeSync(d) : null
         return ledger.duringSync(d, async () => {
           try {
             const res = await run()
+            if (afterAnySync) await afterAnySync(d)
             if (res.kind === 'ok' && afterPlan) await afterPlan()
             if (res.kind === 'ok' && afterOkSync) await afterOkSync(d, sent)
             if (res.kind === 'uploaded' && afterReplace) await afterReplace(d)
@@ -1178,6 +1193,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     movedSplits: 0,
     movedSplitsEarly: 0,
     checkedWaits: 0,
+    replacedEnds: 0,
     replaceWaits: 0,
     replaceLinks: 0,
     masterHeld: 0,
@@ -1249,6 +1265,13 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     early?: boolean
     /** S's rule and start in the cloud after the last request, null when it was not there: what a Replace's save of S changes (#346). */
     inCloud: { rule: unknown; start: unknown } | null
+    /**
+     * The sync of `d` (its set in sentDuring) during whose pull a person moved N or S's end: no plan of its push
+     * compared the two as they were when it started (#408).
+     */
+    movedInPull?: ReadonlySet<string>
+    /** Whether N was in the zone when `d` last fetched it: `d` then plans with N in the cloud, though another device deletes it meanwhile (#408). */
+    fetchedNew?: boolean
     /** Made before the Replace that runs on `d` started, so that Replace sends S with this end, or keeps it back. */
     replacing?: boolean
   }
@@ -1369,6 +1392,26 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       if (!endWithoutNew.some((x) => x.startsWith(`${sp.s} ended (split on ${d.name})`))) endWithoutNew.push(message)
     }
   }
+  /**
+   * The end that a kept split on `d` gave S is not to land any more: `d` has no pending save of S, and its row is
+   * gone, has another end, or is the version of another device (another person's split at the same day). So a version
+   * of S that came from elsewhere (a Replace that brought S back as it was, a join) replaced that end before it was
+   * sent, and an end `d` puts in the cloud later is another edit's, with its own new series if it is a split's (#408).
+   * An end the engine dropped from its log, or sent without N, is neither: the row here still has it, saved by `d`.
+   */
+  const dropReplacedEnds = async (d: SimDevice) => {
+    if (off.has(d) || (await uploadMode(d)) !== null) return
+    for (const sp of keptSplits) {
+      if (sp.d !== d || sp.settled || (await logSeq(d, sp.s, 'max')) !== null) continue
+      const id = sp.s.slice('events:'.length)
+      const row = await d.get('events', id)
+      const known = await d.db.get<{ stamp: string }>(`SELECT stamp FROM sync_records WHERE table_name = 'events' AND row_id = ? AND deleted = 0`, [id])
+      if (row && row.recurrence_rule === sp.end && !(known && !known.stamp.endsWith(`|${d.deviceId}`))) continue
+      sp.settled = true
+      stats.replacedEnds++
+    }
+  }
+  afterAnySync = dropReplacedEnds
   /** Kept splits whose old series a plan found waiting for the new master, and which the device did not remember so (#350). */
   const missedWaits: string[] = []
   /** The smallest or largest seq of a row's log entries on `d`, null when it has none. */
@@ -1406,7 +1449,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
    * N this sync held back (CloudKit refused it, or its new member, and the push planned again), while S's pending
    * save was there all along. After a sync that ends ok, `d` remembers that S waits for N (sync.seriesWaits), unless
    * N went meanwhile (in the cloud, or no longer a pending save of a series on `d`), S went (gone, or the pending
-   * save the plan saw is not there any more), or sync was turned off. Which splits those are is read from what the
+   * save the plan saw is not there any more), or sync was turned off. Nor does a plan find the wait when a person moved
+   * either series while that sync still pulled (the residual of 8.1 step 3), or when N was in the zone as `d` fetched
+   * it and another device deleted it after that: the next pull brings that deletion (#408). Which splits those are is read from what the
    * test sees on `d`, never from the waits the engine writes: a wait it failed to remember would otherwise pass for
    * the residual (moved early, below).
    */
@@ -1420,6 +1465,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       const waits = JSON.parse((await d.kv('sync.seriesWaits')) ?? '{}') as Record<string, string[]>
       for (const sp of keptSplits) {
         if (sp.d !== d || !(atStart.has(sp) || (await planFindsHeld(d, sp)))) continue
+        if (sp.fetchedNew || (sp.movedInPull !== undefined && sp.movedInPull === sentDuring.get(d))) continue
         // S's pending save that the plan saw: an entry that was there when the sync started.
         const sFirst = await logSeq(d, sp.s, 'min')
         if (sFirst === null || sFirst > high) continue
@@ -1486,6 +1532,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     const { sp, nRow } = chosen
     sp.moved = true
     sp.early = !sp.planSawHeld
+    if (syncing === d && !pushing.has(d)) sp.movedInPull = sentDuring.get(d)
     const nId = sp.n.slice('events:'.length)
     const later = r.chance(0.5)
     await ledger.userOp(d, async () => {
@@ -1549,7 +1596,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   /**
    * After every save request: the first time an edit of editWaitingMove lands in the cloud (the editing device's push),
    * it must not name the stale master that device had, over the moved version's master, unless a person gave the row
-   * that master (#347: a device that cannot compare takes R's master).
+   * that master (#347: a device that cannot compare takes R's master), or a person deleted the moved version's master
+   * (then it is known to be deleted, and the stale one holds: fuzz seed 470189).
    */
   const checkWaitingEdits = (call: FakeCall) => {
     if (call.method !== 'modifyAtomic' || waitingEdits.size === 0) return
@@ -1562,10 +1610,13 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       waitingEdits.delete(String(row.title))
       const got = (row.recurrence_parent_id as string | null) ?? null
       const want = ledger.masters.get(name)
+      // A person deleted the moved version's master: that version goes by the orphan rule, and this one stands.
+      if ((ledger.deletedBy.get(`events:${edit.moved}`)?.size ?? 0) > 0) continue
       if (got === edit.stale && got !== edit.moved && want && !want.has(got)) staleMasterPushes.push(`${name} pushed under ${got}, people gave it ${[...want].join(', ')}`)
     }
   }
   const op = async (d: SimDevice, n: number) => {
+    await dropReplacedEnds(d)
     const before = await splitCount(d)
     const rows = await ledger.userOp(d, () => randomOp(d, r, n, stats))
     if ((await splitCount(d)) > before) stats.splits++
@@ -1653,6 +1704,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   /** What each device's running sync sends (checkKeptSplits, afterOkSync). */
   const noteSends = (call: FakeCall) => {
     if (call.method !== 'modifyAtomic' || !syncing) return
+    pushing.add(syncing)
     const sent = sentDuring.get(syncing)
     for (const n of call.names ?? []) sent?.add(n)
   }
@@ -1750,6 +1802,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         if (row?.recurrence_parent_id && !heldMasters.has(row.recurrence_parent_id)) stats.heldMasterOverrides++
       }
     }
+    if (call.method === 'fetchChanges') for (const sp of keptSplits) if (sp.d === syncing) sp.fetchedNew = ck.record(zone, sp.n) !== null
     await noteReplaceFetch(call, syncing)
     await noteReplaceSaves(call, syncing)
     if (call.method === 'modifyAtomic' && syncing) {
@@ -1999,6 +2052,36 @@ describe('the no-loss check itself', () => {
     present.delete('events:O')
     expect(ledger.unaccounted(present)).toEqual(['events:O'])
   })
+
+  // Fuzz seed 2080273 (#408).
+  for (const sent of [false, true]) {
+    it(`an override moved by a split ${sent ? 'that reached iCloud' : 'whose new series was held back, the move dropped by a join'}, then the old series deleted by the same person: its loss is ${sent ? 'reported' : 'accounted for'}`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+          await d.insert('events', { id: 'O', household_id: 'h1', title: 'Far field', start_time: '2026-12-09T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' })
+        },
+      })
+      const ledger = await ledgerFor(ck, ipad)
+      if (!sent) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:N', op: 'save', user: 'parent2', times: 1_000_000 })
+      await ledger.userOp(phone, async () => {
+        await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+        await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+        await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+      })
+      expect((await phone.sync()).kind).toBe('ok')
+      for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
+      await turnOffSync(phone.db)
+      await ledger.rejoin(phone)
+      expect((await phone.get('events', 'O'))?.recurrence_parent_id).toBe(sent ? 'N' : 'S')
+      await ledger.userOp(phone, () => phone.remove('events', 'S'))
+      const present = new Set((await syncedRows(phone)).keys())
+      expect(present.has('events:O')).toBe(sent)
+      present.delete('events:O')
+      expect(ledger.unaccounted(present)).toEqual(sent ? ['events:O'] : [])
+    })
+  }
 
   // Seed 130224 (#312), for both link tables: a chore (an event) and the row that gives it to a member.
   describe.each([
