@@ -568,6 +568,48 @@ describe('a series deleted on the tablet, of which the phone deleted one occurre
   })
 })
 
+describe('several events deleted, one after the other', () => {
+  // The tablet logged x1's deletion itself; x2's is the person's, right after it in the log.
+  it('one by the phone, then another by both: a Replace brings back both, each with its member', async () => {
+    const rows = [event('E1'), event('E2'), eventMember('x1', 'E1'), eventMember('x2', 'E2')]
+    const h = await deletedOnBoth({ rows, deletes: [] }, [['events:E1']])
+    expect(await pendingDeletions(h.tablet)).toEqual(['event_members:x1'])
+    await h.tablet.remove('events', 'E2')
+    h.ck.remove(h.zone, 'events:E2')
+    h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+    expect((await h.tablet.sync()).kind).toBe('error')
+    expect((await pendingDeletions(h.tablet)).sort()).toEqual(['event_members:x1', 'event_members:x2'])
+    await h.claim()
+    await h.upload()
+    await expectRows(h, rows.map(nameOf))
+  })
+})
+
+describe('deletions a person made right before and after one that the phone made too', () => {
+  it('go out during a Replace, except those that may have followed from it', async () => {
+    const rows = [
+      event('E'),
+      event('F'),
+      eventMember('gone', 'F'),
+      eventMember('y', 'E'),
+      chore('Q'),
+      chore('P'),
+      ['task_members', { id: 'q', task_id: 'Q', member_id: 'm2' }] as Row,
+      ['task_members', { id: 'x', task_id: 'P', member_id: 'm2' }] as Row,
+    ]
+    const h = await deletedOnBoth({ rows, deletes: [eventMember('gone', 'F'), chore('Q'), chore('P'), event('E')] }, [['tasks:P']])
+    await h.claim()
+    const from = h.ck.calls.length
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    // q may have gone with P as far as the log tells. An event's member cannot, nor can a chore.
+    expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['event_members:gone', 'event_members:y', 'events:E', 'tasks:Q'])
+    expect((await pendingDeletions(h.tablet)).sort()).toEqual(['task_members:q', 'task_members:x'])
+    await h.upload()
+    // The Replace saved the rows after those deletions, so it brought all of them back.
+    await expectRows(h, rows.map(nameOf))
+  })
+})
+
 describe('a person removes someone from one chore, then deletes another that the phone deleted too', () => {
   const two: Pick<Both, 'rows' | 'deletes'> = {
     rows: [chore('Q'), chore('P'), ['task_members', { id: 'm-old', task_id: 'Q', member_id: 'm2' }], ['task_members', { id: 'x', task_id: 'P', member_id: 'm2' }]],

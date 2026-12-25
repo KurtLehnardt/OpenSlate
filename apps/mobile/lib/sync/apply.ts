@@ -844,18 +844,15 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       /** The tables of the received parent and of what was deleted before it. */
       const fromReceived = new Set<string>()
       const referenced = new Set<string>()
-      const names = new Set<string>()
       let j = i
       for (; j >= 0; j--) {
         const e = log[j]
         if (e.op === 'D') {
           const name = recordName(e.table_name, e.row_id)
           const parents = await cascades(e.table_name)
-          const was = followed.rows[name]
-          if (run !== null && was !== '' && parents.some((table) => fromReceived.has(table))) {
+          // One noted before keeps its note, which knew every parent deleted with it.
+          if (run !== null && followed.rows[name] === undefined && parents.some((table) => fromReceived.has(table))) {
             for (const table of parents) referenced.add(table)
-            // Noted before (another parent's deletion came in an earlier pull): that run becomes part of this one.
-            if (was !== undefined) for (const n of followed.runs[was] ?? []) names.add(n)
             followed.rows[name] = run
           }
           if (run === null && superseded.has(name)) run = name
@@ -867,11 +864,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // The same delete also logs an edit of each row whose reference it cleared (a chore's completions).
         if (e.op !== 'U' || !(await foreignKeys(e.table_name)).some((fk) => tables.has(fk.table) && fk.on_delete.toUpperCase() === 'SET NULL')) break
       }
-      if (run !== null) {
-        for (const n of followed.runs[run] ?? []) names.add(n)
-        for (const n of deleted) if (referenced.has(parseRecordName(n)!.table)) names.add(n)
-        followed.runs[run] = [...names]
-      }
+      if (run !== null) followed.runs[run] = [...new Set([...(followed.runs[run] ?? []), ...deleted.filter((n) => referenced.has(parseRecordName(n)!.table))])]
       // The whole run is done: no parent within it is walked from again.
       i = j + 1
     }
