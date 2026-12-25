@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { KV_KEYS } from '../db/kv-keys'
+import { FRESH_FETCH_MS } from './engine'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, putRow, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync } from './state'
@@ -392,11 +393,202 @@ describe.each(CASES.map((c) => [c.name, c] as const))('%s: the parent deleted on
   })
 })
 
-describe('the push', () => {
-  const chore = CASES[0]
+interface Both {
+  name: string
+  rows: Row[]
+  /** What the person on the tablet deletes, one after the other. */
+  deletes: Row[]
+  /** The records the phone deletes, which knows no other row that goes with them, in the order they reach iCloud. */
+  phone: string[]
+}
 
+const chore = (id: string): Row => ['tasks', { id, household_id: 'h1', title: id }]
+const meal: Row = ['meals', { id: 'M', household_id: 'h1', date: '2026-12-02', meal_type: 'dinner', title: 'Soup' }]
+const series = event('S', { recurrence_rule: 'FREQ=WEEKLY' })
+const occurrence = (id: string, day: string): Row => event(id, { start_time: `${day}T18:00:00`, recurrence_parent_id: 'S', original_start: `${day}T17:00:00` })
+const eventMember = (id: string, of: string): Row => ['event_members', { id, event_id: of, member_id: 'm2' }]
+
+const BOTH: Both[] = [
+  { name: 'a dinner, whose event the phone knew and whose event member it did not', rows: [meal, event('E', { meal_id: 'M' }), eventMember('x', 'E')], deletes: [meal], phone: ['events:E', 'meals:M'] },
+  {
+    name: "a series, whose edited occurrences the phone knew and whose members it did not",
+    rows: [series, occurrence('O1', '2026-12-09'), occurrence('O2', '2026-12-16'), eventMember('x0', 'S'), eventMember('x1', 'O1'), eventMember('x2', 'O2')],
+    deletes: [series],
+    phone: ['events:O1', 'events:O2', 'events:S'],
+  },
+  {
+    name: 'two chores, one right after the other, whose assignments the phone did not know',
+    rows: [chore('P1'), chore('P2'), ['task_members', { id: 'x1', task_id: 'P1', member_id: 'm2' }], ['task_members', { id: 'x2', task_id: 'P2', member_id: 'm2' }]],
+    deletes: [chore('P1'), chore('P2')],
+    phone: ['tasks:P1', 'tasks:P2'],
+  },
+  {
+    name: 'an event, a chore and a list, one right after the other',
+    rows: [event('E'), chore('P'), ['lists', { id: 'L', household_id: 'h1', name: 'Hardware' }], eventMember('x1', 'E'), ['task_members', { id: 'x2', task_id: 'P', member_id: 'm2' }], ['list_items', { id: 'x3', list_id: 'L', text: 'Nails' }]],
+    deletes: [event('E'), chore('P'), ['lists', { id: 'L' }]],
+    phone: ['events:E', 'tasks:P', 'lists:L'],
+  },
+]
+
+/**
+ * Every device has all the rows. The iPad turns sync off, a person on the tablet deletes what `both` says, and the
+ * phone's deletions reach iCloud in `pulls`: the tablet, whose pushes all fail, pulls after each.
+ */
+async function deletedOnBoth(both: Pick<Both, 'rows' | 'deletes'>, pulls: readonly (readonly string[])[], opts: { ipadBatch?: number; before?: (tablet: SimDevice) => Promise<void> } = {}) {
+  const ck = new FakeCloudKit()
+  const zone = ownerZone('owner')
+  const { ipad, phone } = await makePair(ck, {
+    ipad: { engine: opts.ipadBatch ? { batchSize: opts.ipadBatch } : {} },
+    seed: async (d) => {
+      for (const row of both.rows) await d.insert(...row)
+    },
+  })
+  const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+  expect((await tablet.engine.join(zone)).kind).toBe('joined')
+  await turnOffSync(ipad.db)
+  await opts.before?.(tablet)
+  for (const [table, row] of both.deletes) await tablet.remove(table, String(row.id))
+  for (const names of pulls) {
+    for (const name of names) ck.remove(zone, name)
+    ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+    expect((await tablet.sync()).kind).toBe('error')
+  }
+  const claim = async () => expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+  const upload = async () => expect((await ipad.upload()).kind).toBe('uploaded')
+  return { ck, zone, ipad, phone, tablet, claim, upload }
+}
+
+/** Every device and the zone have `names` and none of `not`, and nothing waits. */
+async function expectRows(h: { ck: FakeCloudKit; zone: Household['zone']; ipad: SimDevice; phone: SimDevice; tablet: SimDevice }, names: readonly string[], not: readonly string[] = []) {
+  await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+  expect([...names, ...not].filter((n) => h.ck.rowNames(h.zone).includes(n)), 'the zone').toEqual(names)
+  for (const d of [h.ipad, h.phone, h.tablet]) {
+    const here: string[] = []
+    for (const n of [...names, ...not]) if (await has(d, n)) here.push(n)
+    expect(here, d.name).toEqual(names)
+    expect(await d.changeLog(), d.name).toEqual([])
+    expect(await d.kv(KV_KEYS.syncFollowedDeletions), d.name).toBeNull()
+    expect(await d.kv(KV_KEYS.syncReplacing), d.name).toBeNull()
+  }
+}
+
+describe.each(BOTH.map((b) => [b.name, b] as const))('deleted on the phone and on the tablet: %s', (_name, both) => {
+  const all = both.rows.map(nameOf)
+  const orders: [string, string[][]][] = [
+    ['in one pull', [both.phone]],
+    ['in a pull each', both.phone.map((n) => [n])],
+    ['in a pull each, the other way round', [...both.phone].reverse().map((n) => [n])],
+  ]
+
+  it.each(orders)("the phone's deletions arrive %s, and a Replace brings all of it back", async (_order, pulls) => {
+    const h = await deletedOnBoth(both, pulls)
+    await h.claim()
+    await h.upload()
+    await expectRows(h, all)
+  })
+
+  // A parent can come back in an earlier pull than its child, whose deletion must still be known to have followed.
+  it.each(orders)("the phone's deletions arrive %s, and the tablet syncs after each request of a Replace that saves one row at a time", async (_order, pulls) => {
+    const h = await deletedOnBoth(both, pulls, { ipadBatch: 1 })
+    await h.claim()
+    let nested = false
+    let syncs = 0
+    h.ck.onAfter(async (call) => {
+      if (nested || call.method !== 'modifyAtomic') return
+      nested = true
+      syncs++
+      h.tablet.tick()
+      expect((await h.tablet.sync()).kind).toBe('ok')
+      nested = false
+    })
+    await h.upload()
+    h.ck.onAfter(null)
+    expect(syncs).toBeGreaterThan(all.length)
+    await expectRows(h, all)
+  })
+
+  it("the Replace saves the rows while the tablet's push is in flight: that push carries none of the deletions", async () => {
+    const h = await deletedOnBoth(both, [both.phone])
+    await h.claim()
+    await h.tablet.update('lists', 'l1', { name: 'Shops' })
+    let carried: string[] | null = null
+    h.ck.onBefore(async (call) => {
+      if (carried || call.method !== 'modifyAtomic') return
+      carried = call.names ?? []
+      await h.upload()
+    })
+    await h.tablet.sync()
+    h.ck.onBefore(null)
+    expect(carried).toEqual(['lists:l1'])
+    await expectRows(h, all)
+  })
+
+  it('CloudKit refuses the last row from the Replace, which leaves it as it was: the tablet reads the whole zone, and keeps it', async () => {
+    const h = await deletedOnBoth(both, [both.phone])
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: all[all.length - 1], op: 'save', user: 'owner', times: 1_000_000 })
+    await h.claim()
+    await h.upload()
+    h.ck.clearInjections()
+    await h.tablet.sync()
+    await h.tablet.sync()
+    expect(await has(h.tablet, all[all.length - 1])).toBe(true)
+    h.ipad.remake({ build: '2' })
+    await expectRows(h, all)
+  })
+
+  it('no Replace: the tablet deletes the rest from iCloud', async () => {
+    const h = await deletedOnBoth(both, both.phone.map((n) => [n]))
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    for (const n of all) expect(h.ck.rowNames(h.zone)).not.toContain(n)
+    expect(await h.tablet.changeLog()).toEqual([])
+  })
+})
+
+describe('a person removes someone from one chore, then deletes another that the phone deleted too', () => {
+  const two: Pick<Both, 'rows' | 'deletes'> = {
+    rows: [chore('Q'), chore('P'), ['task_members', { id: 'm-old', task_id: 'Q', member_id: 'm2' }], ['task_members', { id: 'x', task_id: 'P', member_id: 'm2' }]],
+    deletes: [['task_members', { id: 'm-old' }], chore('P')],
+  }
+
+  it('the removal waits while another device replaces the household, and stands after it', async () => {
+    const h = await deletedOnBoth(two, [['tasks:P']])
+    await h.claim()
+    const from = h.ck.calls.length
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(sentNames(h.ck, 'owner', from).flat()).toEqual([])
+    expect((await pendingDeletions(h.tablet)).sort()).toEqual(['task_members:m-old', 'task_members:x'])
+    await h.upload()
+    await expectRows(h, ['tasks:Q', 'tasks:P', 'task_members:x'], ['task_members:m-old'])
+  })
+
+  // The old assignment has the smaller id, so a device that got the new one first would keep the old (8.5), and the
+  // removal, sent later, would take that too.
+  it('given the chore again during the Replace, they keep it: the new assignment waits for the removal', async () => {
+    const h = await deletedOnBoth(two, [['tasks:P']])
+    await h.claim()
+    await h.tablet.insert('task_members', { id: 'n-new', task_id: 'Q', member_id: 'm2' })
+    await h.tablet.update('lists', 'l1', { name: 'Shops' })
+    const from = h.ck.calls.length
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    expect(sentNames(h.ck, 'owner', from).flat()).toEqual(['lists:l1'])
+    await h.upload()
+    // A device that pulls after each request of the tablet's.
+    let nested = false
+    h.ck.onAfter(async (call) => {
+      if (nested || call.method !== 'modifyAtomic') return
+      nested = true
+      await h.phone.sync()
+      nested = false
+    })
+    await syncUntilQuiet([h.tablet])
+    h.ck.onAfter(null)
+    await expectRows(h, ['tasks:Q', 'tasks:P', 'task_members:x', 'task_members:n-new'], ['task_members:m-old'])
+  })
+})
+
+describe('the push', () => {
   it('fetches again before it sends such a deletion when a batch went since the pull: a Replace that landed meanwhile keeps the row (#324)', async () => {
-    const h = await household(chore)
+    const h = await household(CASES[0])
     h.noPush()
     expect((await h.tablet.sync()).kind).toBe('error')
     h.tablet.remake({ batchSize: 1 })
@@ -414,8 +606,73 @@ describe('the push', () => {
     await expectEverywhere(h, [h.parent, ...h.children])
   })
 
+  /** The iPad's whole Replace, right after the page of the zone's feed that the tablet is served next. */
+  function replaceAfterFetch(h: Household, then: () => void) {
+    let landed = false
+    h.ck.onAfter(async (call) => {
+      if (landed || call.method !== 'fetchChanges') return
+      landed = true
+      await h.replace()
+      then()
+    })
+    return () => landed
+  }
+
+  it('fetches again when the last fetch is old: iOS suspended the app for hours between the pull and the push, and a Replace went by', async () => {
+    const h = await household(CASES[0])
+    const landed = replaceAfterFetch(h, () => void (h.tablet.clock += 3 * 3_600_000))
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    h.ck.onAfter(null)
+    expect(landed()).toBe(true)
+    await expectEverywhere(h, [h.parent, ...h.children])
+  })
+
+  it('the same when the clock went back meanwhile', async () => {
+    const h = await household(CASES[0])
+    replaceAfterFetch(h, () => void (h.tablet.clock -= 3 * 3_600_000))
+    expect((await h.tablet.sync()).kind).toBe('ok')
+    h.ck.onAfter(null)
+    await expectEverywhere(h, [h.parent, ...h.children])
+  })
+
+  it('fetches once when the last fetch is recent, and sends the deletion after three when every fetch takes too long', async () => {
+    for (const [ms, fetches] of [[FRESH_FETCH_MS, 1], [FRESH_FETCH_MS + 1, 3]] as const) {
+      const h = await household(CASES[0])
+      h.ck.onAfter(async (call) => {
+        if (call.method === 'fetchChanges') h.tablet.clock += ms
+      })
+      const from = h.ck.calls.length
+      expect((await h.tablet.sync()).kind).toBe('ok')
+      h.ck.onAfter(null)
+      expect(h.ck.calls.slice(from).filter((call) => call.method === 'fetchChanges' || call.method === 'modifyAtomic').map((call) => call.method)).toEqual([
+        ...Array.from({ length: fetches }, () => 'fetchChanges'),
+        'modifyAtomic',
+      ])
+      expect(h.ck.rowNames(h.zone)).not.toContain('task_members:x')
+    }
+  })
+
+  it('waits on a device that joined while a Replace was claimed between its check of the household and its fetch', async () => {
+    const h = await household(CASES[0])
+    const fresh = await makeDevice(h.ck, { name: 'fresh', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.900Z' })
+    let claimed = false
+    h.ck.onBefore(async (call) => {
+      if (claimed || call.method !== 'fetchChanges') return
+      claimed = true
+      await h.claim()
+    })
+    expect((await fresh.engine.join(h.zone)).kind).toBe('joined')
+    h.ck.onBefore(null)
+    expect(await pendingDeletions(fresh)).toEqual(h.children)
+    const from = h.ck.calls.length
+    expect((await fresh.sync()).kind).toBe('ok')
+    expect(sentNames(h.ck, 'owner', from).flat()).toEqual([])
+    await h.upload()
+    await expectEverywhere(h, [h.parent, ...h.children], [fresh, h.tablet, h.ipad, h.phone])
+  })
+
   it('leaves such deletions waiting while another device replaces the household, sends everything else, and sends them once the Replace is done without the parent', async () => {
-    const h = await household(chore)
+    const h = await household(CASES[0])
     h.noPush()
     expect((await h.tablet.sync()).kind).toBe('error')
     // The iPad deleted the chore too, before its Replace: the assignment goes with it.

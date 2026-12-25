@@ -248,6 +248,47 @@ export interface RefusedDeletion {
   build: string
 }
 
+/** Rows whose pending deletion followed from a parent's, not from a person's choice (8.4, #407). */
+export interface FollowedDeletions {
+  /**
+   * Per record name, '' when this device logged the deletion itself while applying, so that it certainly
+   * followed; otherwise the name of its run (below), when a person here deleted the parent, and may have
+   * deleted the row on its own just before.
+   */
+  rows: Record<string, string>
+  /**
+   * Per run (named after the parent whose deletion ended it), the rows deleted in it that other rows can go
+   * with. A row of the run followed if its version goes with one of them. They are kept as long as a row of
+   * the run is noted, whatever became of them: a Replace can bring a parent back in an earlier pull than its child.
+   */
+  runs: Record<string, string[]>
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The notes, or none when the stored value is not of that shape. */
+export async function readFollowedDeletions(d: Driver): Promise<FollowedDeletions> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.syncFollowedDeletions)
+  if (
+    !isPlain(v) ||
+    !isPlain(v.rows) ||
+    !isPlain(v.runs) ||
+    !Object.values(v.rows).every((run) => typeof run === 'string') ||
+    !Object.values(v.runs).every((names) => Array.isArray(names) && names.every((n) => typeof n === 'string'))
+  ) {
+    return { rows: {}, runs: {} }
+  }
+  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]> }
+}
+
+/** Store the notes, without the runs no noted row is in; the key goes with the last row. */
+export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): Promise<void> {
+  const used = new Set(Object.values(f.rows))
+  const runs = Object.fromEntries(Object.entries(f.runs).filter(([run]) => used.has(run)))
+  if (used.size === 0) await kvDelete(d, KV_KEYS.syncFollowedDeletions)
+  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs })
+}
+
 export async function isSyncEnabled(d: Driver): Promise<boolean> {
   return (await kvRead(d, KV_KEYS.syncEnabled)) === '1'
 }

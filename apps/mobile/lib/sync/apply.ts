@@ -35,7 +35,7 @@ import {
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
 import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
-import { deleteLogEntries, kvDelete, kvReadJson, kvWriteJson, readInflight, type PauseReason } from './state'
+import { deleteLogEntries, kvDelete, kvReadJson, kvWriteJson, readFollowedDeletions, readInflight, writeFollowedDeletions, type PauseReason } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
 
 export interface ApplyEnv {
@@ -521,16 +521,17 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
    * was deleted, noted when they were logged (kv sync.followedDeletions, written below). Once
    * logged, such an entry looks like one a person made, and only the note tells them apart.
    */
-  const followed = (await kvReadJson<Record<string, string>>(t, KV_KEYS.syncFollowedDeletions)) ?? {}
+  const followed = await readFollowedDeletions(t)
   const followedAtStart = JSON.stringify(followed)
   for (const { rec } of candidates) {
-    const root = followed[rec.name]
-    if (root === undefined || pending.get(rec.name) !== 'D') continue
-    if (root !== '') {
-      // It may be a person's own deletion of the row: it followed only if this version goes with that parent.
+    const run = followed.rows[rec.name]
+    if (run === undefined || pending.get(rec.name) !== 'D') continue
+    if (run !== '') {
+      // It may be a person's own deletion of the row: it followed only if this version goes with a row deleted in the same run.
       const { t: table, data, shape } = rec.fields
       if (typeof table !== 'string' || typeof data !== 'string' || typeof shape !== 'number') continue
-      if (!(await cascadeParentsOf(table, data, shape)).some((p) => p === root || followed[p] === root)) continue
+      const parents = new Set(followed.runs[run] ?? [])
+      if (!(await cascadeParentsOf(table, data, shape)).some((p) => parents.has(p))) continue
     }
     derived.add(rec.name)
   }
@@ -575,7 +576,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       continue
     }
     // The version this device had does not count for a row that went with its parent: a full fetch can bring that same one.
-    const k = rec.name in followed && derived.has(rec.name) ? null : known.get(rec.name)
+    const k = rec.name in followed.rows && derived.has(rec.name) ? null : known.get(rec.name)
     const local = await localRow(table, rowId)
     const decision = decide({
       remote: { changeTag: rec.changeTag, stamp },
@@ -830,21 +831,40 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // the person had removed just before the parent: that one is noted as well, and comes back with it.
   const superseded = new Set(deletedAsReceived.filter((name) => pending.get(name) === 'D'))
   if (superseded.size > 0) {
+    const cascades = async (table: string) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === 'CASCADE').map((fk) => fk.table)
     const log = await t.all<{ table_name: string; row_id: string; op: string }>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq])
-    for (let i = log.length - 1; i > 0; i--) {
-      const root = recordName(log[i].table_name, log[i].row_id)
-      if (log[i].op !== 'D' || !superseded.has(root)) continue
+    for (let i = log.length - 1; i >= 0; i--) {
+      const run = recordName(log[i].table_name, log[i].row_id)
+      if (log[i].op !== 'D' || !superseded.has(run)) continue
+      // Back through the run of deletions this one ends. A row can have followed only from one deleted after it, of a
+      // table it references. A run noted before (another parent's deletion came in an earlier pull) becomes part of this one.
+      const deleted = [run]
       const tables = new Set([log[i].table_name])
-      for (let j = i - 1; j >= 0; j--) {
+      const referenced = new Set<string>()
+      const names = new Set(followed.runs[run] ?? [])
+      let j = i - 1
+      for (; j >= 0; j--) {
         const e = log[j]
         if (e.op === 'D') {
-          followed[recordName(e.table_name, e.row_id)] ??= root
+          const name = recordName(e.table_name, e.row_id)
+          const from = (await cascades(e.table_name)).filter((table) => tables.has(table))
+          const was = followed.rows[name]
+          if (from.length > 0 && was !== '') {
+            for (const table of from) referenced.add(table)
+            if (was !== undefined && was !== run) for (const n of followed.runs[was] ?? []) names.add(n)
+            followed.rows[name] = run
+          }
+          deleted.push(name)
           tables.add(e.table_name)
           continue
         }
         // The same delete also logs an edit of each row whose reference it cleared (a chore's completions).
         if (e.op !== 'U' || !(await foreignKeys(e.table_name)).some((fk) => tables.has(fk.table) && fk.on_delete.toUpperCase() === 'SET NULL')) break
       }
+      for (const n of deleted) if (referenced.has(parseRecordName(n)!.table)) names.add(n)
+      followed.runs[run] = [...names]
+      // The whole run is done: no parent within it is walked from again.
+      i = j + 1
     }
   }
   // Delete wins over a pending local edit (8.4).
@@ -1382,7 +1402,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
   let refetch = false
   const stillDeleting = new Set<string>()
-  if (touched.length > 0 || Object.keys(followed).length > 0) {
+  if (touched.length > 0 || Object.keys(followed.rows).length > 0) {
     for (const r of await t.all<{ table_name: string; row_id: string; seq: number }>(
       `SELECT c.table_name, c.row_id, c.seq FROM change_log c
          JOIN (SELECT max(seq) AS seq FROM change_log GROUP BY table_name, row_id) last ON last.seq = c.seq
@@ -1391,15 +1411,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       const name = recordName(r.table_name, r.row_id)
       if (foldLosers.has(name)) continue
       stillDeleting.add(name)
-      if (r.seq > startSeq) followed[name] = ''
-      else if (replaceDone && followed[name] === '') refetch = true
+      if (r.seq > startSeq) followed.rows[name] = ''
+      else if (replaceDone && name in followed.rows) refetch = true
     }
   }
-  for (const name of Object.keys(followed)) if (!stillDeleting.has(name)) delete followed[name]
-  if (JSON.stringify(followed) !== followedAtStart) {
-    if (Object.keys(followed).length === 0) await kvDelete(t, KV_KEYS.syncFollowedDeletions)
-    else await kvWriteJson(t, KV_KEYS.syncFollowedDeletions, followed)
-  }
+  for (const name of Object.keys(followed.rows)) if (!stillDeleting.has(name)) delete followed.rows[name]
+  if (JSON.stringify(followed) !== followedAtStart) await writeFollowedDeletions(t, followed)
   for (const e of quarantineOut.values()) {
     await t.run(
       `INSERT INTO sync_quarantine (record_name, table_name, row_id, reason, detail, shape, stamp, change_tag, system_fields, data, first_seen_at)

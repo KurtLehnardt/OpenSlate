@@ -188,10 +188,9 @@ export const KV_KEYS = {
    */
   syncSeriesWaits: 'sync.seriesWaits',
   /**
-   * JSON { "<record name>": "" | "<parent's record name>" }: rows whose waiting deletion only followed
-   * from their parent's (section 8.4, #407), so a Replace that brings the parent back brings them back
-   * too. '' when this device knows it did; a parent when a person here deleted that parent, and may have
-   * deleted the row on its own just before.
+   * JSON { "rows": { "<record name>": "" | "<run>" }, "runs": { "<run>": ["<record name>", ...] } }: rows whose
+   * waiting deletion only followed from their parent's (section 8.4, #407), so a Replace that brings the parent
+   * back brings them back too. See FollowedDeletions in lib/sync/state.ts.
    */
   syncFollowedDeletions: 'sync.followedDeletions',
   /** '1' while the household in iCloud is not ready, as the last pull saw it: another device's Replace runs or stopped (section 8.4, #407). */
