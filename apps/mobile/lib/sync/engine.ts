@@ -1300,8 +1300,8 @@ export class SyncEngine {
       }
       const deletedItems = deleted.flatMap((name) => byName.get(name) ?? [])
       await this.ackDeletes(t, deletedItems, high)
-      const inCloudNow = [...saved.flatMap((s) => byName.get(s.name) ?? []), ...deletedItems].filter((item) => item.table === 'events')
-      await noteOverrideMasters(t, new Map(inCloudNow.map((item) => [item.name, (item.op.kind === 'save' && item.master) || null])))
+      // Before the next pull too: a person may split the series again while this push runs, and the rest is planned again.
+      await noteOverrideMasters(t, new Map(saved.flatMap((s) => (byName.get(s.name)?.table === 'events' ? [[s.name, byName.get(s.name)?.master ?? null] as const] : []))))
       for (const item of deletedItems) {
         if (hb[item.name]) {
           delete hb[item.name]
@@ -2623,10 +2623,8 @@ export class SyncEngine {
           )
         ).map((r) => recordName('events', r.row_id))
       : []
-    const masters = await readOverrideMasters(this.db)
-    const masterUnknown = eventsNotSent.some((n) => !masters || masters[n] === '')
-    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table)), masterUnknown) : new Set<string>()
-    const keptMasters = this.keptMasters(eventsNotSent, masters ?? {})
+    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table)), false) : new Set<string>()
+    const keptMasters = this.keptMasters(eventsNotSent, (await readOverrideMasters(this.db)) ?? {})
     const waits = (n: { name: string; table: string }) => keep.has(n.table) || keptMasters.has(n.name)
     const later = names.filter(waits)
     if (later.length > 0) {

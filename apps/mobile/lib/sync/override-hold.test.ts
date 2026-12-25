@@ -4,7 +4,7 @@
  * occurrence off every other device. So that deletion waits. Every other deletion of an event goes, and every dinner.
  */
 import { describe, expect, it } from 'vitest'
-import { FakeCloudKit } from './testing/fake-cloudkit'
+import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, sentNames, syncUntilQuiet, type DeviceOptions, type SimDevice } from './testing/device'
 import { readOverrideMasters, readStatus, turnOffSync } from './state'
 
@@ -71,13 +71,14 @@ const syncOk = async (...devices: SimDevice[]) => {
 }
 
 /** After every request: an override in iCloud has its master there, so no device loses it to a cascade. */
-function watch(ck: FakeCloudKit): string[] {
+function watch(ck: FakeCloudKit, then: (c: FakeCall) => Promise<void> = async () => undefined): string[] {
   const bad: string[] = []
-  ck.onAfter((c) => {
+  ck.onAfter(async (c) => {
     const rows = cloudRows(ck)
     for (const [name, row] of Object.entries(rows)) {
       if (name.startsWith('events:') && row.recurrence_parent_id && !(`events:${String(row.recurrence_parent_id)}` in rows)) bad.push(`${c.method}: ${name} without ${String(row.recurrence_parent_id)}`)
     }
+    await then(c)
   })
   return bad
 }
@@ -209,6 +210,29 @@ describe('which deletions wait for an edited occurrence that cannot go (#405)', 
     })
   }
 
+  it('the person splits the series again while the push that sent the first split still runs, the second new series stuck: the rest of that push keeps the series O now has in iCloud', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck, { batchSize: 1, maxGroup: 1 })
+    await split(ipad, 'deletes', 'N1', {})
+    await ipad.insert('rewards', { id: 'rw1', household_id: 'h1', title: 'Ice cream', star_cost: 3 })
+    // CloudKit refuses the reward, so the push plans again from the log.
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'rewards:rw1', op: 'save', user: 'owner', times: 1_000_000 })
+    let again = false
+    const bad = watch(ck, async (c) => {
+      if (again || c.user !== 'owner' || !c.saves?.includes('rewards:rw1')) return
+      again = true
+      await ipad.insert('events', { id: 'N2', household_id: 'h1', title: 'Soccer (third coach)', description: HUGE, start_time: '2026-11-30T17:00:00', recurrence_rule: WEEKLY })
+      await ipad.update('events', 'O', { recurrence_parent_id: 'N2', original_start: '2026-12-21T17:00:00' })
+      await ipad.remove('events', 'N1')
+    })
+    await syncOk(ipad)
+    expect(again).toBe(true)
+    expect(bad).toEqual([])
+    await syncOk(phone, tablet)
+    for (const d of [phone, tablet]) expect(await d.get('events', 'O'), d.name).toMatchObject({ recurrence_parent_id: 'N1' })
+    expect(await waiting(ipad)).toEqual({ heldBack: 2, saves: 1, deletions: 1 })
+  })
+
   it("the phone moved O to its own new series meanwhile: O's version in iCloud names that one, so when it is deleted here with O under the stuck series, that deletion waits", async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, tablet } = await trio(ck)
@@ -306,27 +330,37 @@ describe('which deletions wait for an edited occurrence that cannot go (#405)', 
   })
 
   for (const batchSize of [200, 1]) {
-    it(`a Replace, ${batchSize} per batch, while the phone moves O to another series that this device does not have: that series is not deleted while O waits`, async () => {
+    it(`a Replace, ${batchSize} per batch, while the phone moves O to its own series, which this device lacks, and then CloudKit refuses O: that series is not deleted while O waits`, async () => {
       const ck = new FakeCloudKit()
-      const { ipad, phone, tablet } = await trio(ck, { batchSize })
-      // P is in iCloud before the Replace, and unknown here.
+      const { ipad, phone, tablet } = await trio(ck, { batchSize }, async (d) => {
+        await d.insert('events', { id: 'Q', household_id: 'h1', title: 'Semi-finals', start_time: '2026-12-16T19:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' })
+      })
       await turnOffSync(ipad.db)
-      await phone.insert('events', { id: 'P', household_id: 'h1', title: 'Soccer (phone)', start_time: '2026-12-02T17:30:00', recurrence_rule: WEEKLY })
+      // While the iPad is off, the phone makes P and moves Q to it.
+      await phone.insert('events', { id: 'P', household_id: 'h1', title: 'Soccer (phone)', start_time: '2026-12-02T17:00:00', recurrence_rule: WEEKLY })
+      await phone.update('events', 'Q', { recurrence_parent_id: 'P' })
       await syncOk(phone, tablet)
-      await ipad.update('events', 'O', { title: 'Finals (iPad)' })
+      ipad.tick(600_000)
       expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
-      ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:O', op: 'save', user: 'owner', times: 1_000_000 })
-      const bad = watch(ck)
-      let moved = false
+      let moved = 0
       ck.onBefore(async (c) => {
-        if (moved || c.user !== 'owner' || !c.names?.includes('events:O')) return
-        moved = true
+        if (moved > 0 || c.user !== 'owner' || !c.saves?.includes('events:O')) return
+        moved = 1
         await phone.update('events', 'O', { recurrence_parent_id: 'P' })
         await phone.sync()
       })
+      const bad = watch(ck, async (c) => {
+        // The first try met the phone's version; every later one is refused.
+        if (moved === 1 && c.user === 'owner' && c.saves?.includes('events:O')) {
+          moved = 2
+          ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:O', op: 'save', user: 'owner', times: 1_000_000 })
+        }
+      })
       expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
       ck.onBefore(null)
-      expect(moved).toBe(true)
+      expect(moved).toBe(2)
+      expect(cloudRows(ck)['events:O']).toMatchObject({ recurrence_parent_id: 'P' })
+      expect((await ipad.changeLog()).filter((e) => e.op === 'D').map((e) => e.row_id)).toEqual(['P'])
       expect(bad).toEqual([])
       ck.clearInjections()
       ipad.remake({ build: '2' })
@@ -343,6 +377,7 @@ describe('what this device knows of the masters in iCloud (sync.overrideMasters,
     const ck = new FakeCloudKit()
     const { ipad, phone, tablet } = await trio(ck)
     const all = async () => Promise.all([ipad, phone, tablet].map((d) => readOverrideMasters(d.db)))
+    expect(await readOverrideMasters(tablet.db), 'right after joining').toEqual({ 'events:O': 'events:S' })
     await syncUntilQuiet([ipad, phone, tablet])
     expect(await all()).toEqual(Array(3).fill({ 'events:O': 'events:S' }))
     await split(ipad, 'deletes', 'N', {})
@@ -384,7 +419,9 @@ describe('what this device knows of the masters in iCloud (sync.overrideMasters,
     const { ipad } = await trio(ck)
     await split(ipad, 'deletes')
     await syncOk(ipad)
-    await ipad.db.run(`UPDATE kv SET value = '{"events:O":""}' WHERE key = 'sync.overrideMasters'`)
+    ck.put(zone, 'events:O', 'Row', { t: 'events', rid: 'O', shape: 1, stamp: '2026-11-01T00:00:00.000Z|other', data: '[]' })
+    await syncOk(ipad)
+    expect(await readOverrideMasters(ipad.db)).toEqual({ 'events:O': '' })
     await ipad.remove('events', 'dentist')
     await syncOk(ipad)
     expect('events:S' in cloudRows(ck)).toBe(true)
