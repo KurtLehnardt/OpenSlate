@@ -63,11 +63,12 @@ export default function KrogerSendScreen() {
         searchProducts: (term, locationId, signal) => getKrogerClient().searchProducts(term, locationId, signal),
         addToCart: (lines, m) => getKrogerClient().addToCart(lines, m),
         guard: sendGuard,
+        listId,
         memory: choiceMemory,
         logError,
         inBackground: () => AppState.currentState === 'background',
       }),
-    []
+    [listId]
   )
   const { rows, skipped, searched, searching, error, phase } = useSyncExternalStore(ctl.subscribe, ctl.getState)
   // The app wide guard, so a send started before the user left this screen still blocks a second one.

@@ -10,6 +10,8 @@ import {
   ambiguousCartFailure,
   beginConfirm,
   canAdd,
+  unmarked,
+  withEarlier,
   cartBarView,
   describeCartFailure,
   newRow,
@@ -175,6 +177,55 @@ describe('stopping in the background, and what is said about a partly added send
   })
 })
 
+describe('what was added earlier is kept in the result of adding the rest', () => {
+  const earlier = { confirmed: 2, total: 3 }
+
+  it('a refused batch has no total of its own: the original one stays', () => {
+    expect(withEarlier(earlier, { kind: 'rejected', message: 'No.', oneByOne: false })).toEqual({
+      kind: 'rejected',
+      message: '2 items were added earlier. No.',
+      oneByOne: false,
+      confirmed: 2,
+      total: 3,
+    })
+    expect(withEarlier(earlier, { kind: 'rejected', message: 'No.', oneByOne: false, confirmed: 2, total: 2 })).toMatchObject({ confirmed: 4, total: 4 })
+  })
+
+  it('a stopped send of the rest counts both', () => {
+    const stopped = { refused: 0, unsent: 1 }
+    expect(withEarlier(earlier, { kind: 'partly', confirmed: 1, total: 2, stopped })).toEqual({ kind: 'partly', confirmed: 3, total: 4, stopped })
+    // Only one of what was left was chosen again: the original total stays.
+    expect(withEarlier({ confirmed: 2, total: 5 }, { kind: 'partly', confirmed: 0, total: 1, stopped })).toMatchObject({ confirmed: 2, total: 5 })
+  })
+
+  it.each<[string, SendPhase, string]>([
+    ['a batch', { kind: 'uncertain', failure: { kind: 'timeout' }, count: 1 }, '2 items were added earlier. Kroger did not answer in time. Your item is probably in the cart.'],
+    [
+      'a one-at-a-time send',
+      { kind: 'uncertain', failure: { kind: 'network' }, count: 1, halted: { confirmed: 0, total: 1, refused: 0, unsent: 0 } },
+      '2 items were added earlier. Kroger confirmed 0 of 1 item. The connection failed before Kroger answered.',
+    ],
+  ])('says so when the rest ends without an answer (%s)', (_name, next, start) => {
+    const phase = withEarlier(earlier, next)
+    expect(view(phase, { guard: 'unsure' })?.detail?.startsWith(start)).toBe(true)
+  })
+
+  it('counts refused items apart from unsent ones when a send stops', async () => {
+    const add: AddToCart = async (lines) => {
+      if (lines[0].upc === row('a', 0).selectedUpc) throw new KrogerHttpError('bad_request', 400)
+    }
+    let asked = 0
+    const out = await performOneByOne(add, [row('a', 0), row('b', 1), row('c', 2), row('d', 2)], 'PICKUP', { shouldStop: () => ++asked > 1 })
+    expect(out.phase).toEqual({ kind: 'partly', confirmed: 1, total: 4, stopped: { refused: 1, unsent: 2 } })
+  })
+
+  it('points at marked rows only where there are marks', async () => {
+    const out = await performOneByOne(async () => Promise.reject(new KrogerHttpError('bad_request', 400)), [row('a', 0), row('b', 1)], 'PICKUP')
+    expect(out.phase).toMatchObject({ message: 'Kroger did not accept any of the items. They are marked below.' })
+    expect(unmarked(out.phase)).toMatchObject({ kind: 'rejected', message: 'Kroger did not accept any of the items.', oneByOne: false })
+  })
+})
+
 describe('the bottom bar', () => {
   it('is hidden before the first Search, and offers Add after it', () => {
     expect(view(IDLE, { searched: false })).toBeNull()
@@ -220,7 +271,13 @@ describe('the bottom bar', () => {
   })
 
   it('does the same on a screen opened again while the guard is still unsure', () => {
-    expect(view(IDLE, { guard: 'unsure', searched: false })).toMatchObject({ detail: uncertainMessage(), primary: { action: 'view' }, secondary: { action: 'acknowledge' } })
+    // Such a block has nothing of its own to report (it can come from another list), so no counts and no claim.
+    expect(view(IDLE, { guard: 'unsure', searched: false })).toMatchObject({
+      title: 'Check your Kroger cart',
+      detail: 'Kroger may already have items from an earlier send. Check your Kroger cart before adding again.',
+      primary: { action: 'view' },
+      secondary: { action: 'acknowledge' },
+    })
   })
 
   it('keeps Add after a refusal that added nothing, and offers one at a time when that can help', () => {

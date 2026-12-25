@@ -75,4 +75,20 @@ describe('the app wide send guard', () => {
     g.begin()
     expect(g.result()).toBeNull()
   })
+
+  it('can be held after a send ended, and remembers which list it was for', () => {
+    const g = createSendGuard()
+    g.begin('one')
+    expect(g.list()).toBe('one')
+    g.hold(uncertain, 'two') // a send is in flight: nothing to change
+    expect([g.state(), g.list(), g.result()]).toEqual(['in_flight', 'one', null])
+    g.settle(added)
+    expect(g.list()).toBe('one')
+    const partly: SendPhase = { kind: 'partly', confirmed: 1, total: 2 }
+    g.hold(partly, 'two')
+    expect([g.state(), g.list(), g.result()]).toEqual(['unsure', 'two', partly])
+    expect(g.begin('one')).toBe(false)
+    g.acknowledge()
+    expect(g.state()).toBe('free')
+  })
 })

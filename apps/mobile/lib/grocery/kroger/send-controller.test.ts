@@ -413,12 +413,12 @@ describe('a partly added send never leads to adding again without the check (iss
     expect(h.ctl.getState().phase).toMatchObject({
       kind: 'rejected',
       confirmed: 1,
-      total: 1,
+      total: 2,
       message: `1 item was added earlier. ${new KrogerHttpError('rate_limited').message}`,
     })
     expect(h.guard.state()).toBe('unsure')
     h.ctl.background()
-    expect(h.ctl.getState().phase).toMatchObject({ kind: 'partly', confirmed: 1 })
+    expect(h.ctl.getState().phase).toEqual(blocked)
   })
 
   it('once the rows are wiped, Add waits for the check, and choosing products does not end that', async () => {
@@ -615,5 +615,185 @@ describe('a screen opened while another screen is sending takes over the result 
     await sent
     expect(h.ctl.getState().rows.filter((r) => r.selectedUpc)).toHaveLength(1)
     off()
+  })
+})
+
+/** One of the two items added, then the other's add ends in a server error: the person checks, only the rest on screen. */
+async function haltedAndChecked(over: Partial<SendControllerDeps> = {}) {
+  const { h, sent } = await oneAtATime(over)
+  h.adds[1].done.resolve()
+  await tick()
+  h.adds[2].done.reject(new KrogerHttpError('server', 500, true))
+  await sent
+  expect(h.ctl.getState().phase).toMatchObject({ kind: 'uncertain', halted: { confirmed: 1, total: 2 } })
+  h.ctl.acknowledge()
+  expect(h.ctl.getState().phase).toEqual({ kind: 'idle' })
+  expect(h.ctl.getState().rows.map((r) => r.itemId)).toEqual(['b'])
+  return h
+}
+
+/** Sends what is included from the rows on screen and ends it with `err`. */
+async function sendRest(h: Harness, err: KrogerHttpError) {
+  h.ctl.toggle('b', products[0].upc)
+  expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+  const at = h.adds.length
+  const sent = h.ctl.confirmSend()
+  h.adds[at].done.reject(err)
+  await sent
+}
+
+describe('rows that left added items out never come back without saying so (issue #412)', () => {
+  it('after the check, leaving the front blocks once more, and only once', async () => {
+    const h = await haltedAndChecked()
+    h.ctl.background() // Control Center
+    expect(h.ctl.getState().phase).toEqual(blocked)
+    expect(h.guard.state()).toBe('unsure')
+    await searchAndIncludeAgain(h)
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(false)
+
+    h.ctl.acknowledge()
+    expect(h.guard.state()).toBe('free')
+    h.ctl.background()
+    expect(h.ctl.getState().phase).toEqual({ kind: 'idle' })
+    await searchAndIncludeAgain(h)
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+  })
+
+  it('after the check, a screen opened again blocks once more, and only once', async () => {
+    const h = await haltedAndChecked()
+    h.ctl.dispose() // Back
+    const next = harness({ guard: h.guard })
+    expect(next.ctl.getState().phase).toEqual(blocked)
+    next.ctl.acknowledge()
+    next.ctl.dispose()
+    expect(harness({ guard: h.guard }).ctl.getState().phase).toEqual({ kind: 'idle' })
+    expect(h.guard.state()).toBe('free')
+  })
+
+  it('leaving a screen whose rows are whole adds no block', async () => {
+    const h = await haltedAndChecked()
+    h.ctl.background()
+    h.ctl.acknowledge()
+    h.ctl.dispose()
+    expect(h.guard.state()).toBe('free')
+  })
+
+  it('that block holds on a screen opened again', async () => {
+    const h = await haltedAndChecked()
+    h.ctl.background()
+    const next = harness({ guard: h.guard })
+    expect(next.ctl.getState().phase).toEqual(blocked)
+  })
+
+  it('leaving the front before the check keeps the reason, and nothing returns after the check', async () => {
+    const { h, sent } = await oneAtATime()
+    h.adds[1].done.resolve()
+    await tick()
+    h.adds[2].done.reject(new KrogerHttpError('server', 500, true))
+    await sent
+    h.ctl.background()
+    expect(h.ctl.getState().phase).toMatchObject({ kind: 'uncertain', halted: { confirmed: 1 } })
+    h.ctl.acknowledge()
+    h.ctl.background()
+    expect(h.ctl.getState().phase).toEqual({ kind: 'idle' })
+    expect(h.guard.state()).toBe('free')
+  })
+
+  it('a refusal of the rest after the check still counts what was added', async () => {
+    const h = await haltedAndChecked()
+    await sendRest(h, new KrogerHttpError('rate_limited', 429))
+    expect(h.ctl.getState().phase).toMatchObject({ kind: 'rejected', confirmed: 1, total: 2 })
+    expect(h.guard.state()).toBe('unsure')
+  })
+
+  it('an unknown outcome for the rest says what was added earlier', async () => {
+    const h = await haltedAndChecked()
+    await sendRest(h, new KrogerHttpError('timeout', undefined, true))
+    expect(h.ctl.getState().phase).toEqual({ kind: 'uncertain', failure: { kind: 'timeout' }, count: 1, earlier: 1 })
+    expect(harness({ guard: h.guard }).ctl.getState().phase).toMatchObject({ earlier: 1 })
+  })
+
+  it('a send of the rest that ends after a wipe gives the whole list back, blocked', async () => {
+    const h = await haltedAndChecked()
+    h.ctl.toggle('b', products[0].upc)
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    h.ctl.background()
+    h.adds[3].done.reject(new KrogerHttpError('bad_request', 400))
+    await sent
+    expect(h.ctl.getState().phase).toEqual(blocked)
+  })
+
+  it('a send that ends after a wipe keeps every row, the added ones too', async () => {
+    const { h, sent } = await oneAtATime()
+    h.ctl.background()
+    h.adds[1].done.resolve()
+    await tick()
+    h.adds[2].done.reject(new KrogerHttpError('server', 500, true))
+    await sent
+    expect(h.ctl.getState().rows.map((r) => r.itemId)).toEqual(['a', 'b'])
+  })
+
+  it('a refusal of everything that ends after a wipe points at no marks', async () => {
+    const { h, sent } = await oneAtATime()
+    h.ctl.background()
+    h.adds[1].done.reject(new KrogerHttpError('bad_request', 400))
+    await tick()
+    h.adds[2].done.reject(new KrogerHttpError('bad_request', 400))
+    await sent
+    expect(h.ctl.getState().phase).toEqual({ kind: 'rejected', oneByOne: false, message: 'Kroger did not accept any of the items.' })
+  })
+})
+
+describe('a send from another list only blocks, and leaves this list alone (issue #412)', () => {
+  const other = (guard: Harness['guard'], logged: string[] = []) =>
+    harness({ guard, listId: 'party-list', logError: (_s, err) => void logged.push(String(err)) })
+
+  it('a screen opened on another list gets no counts and keeps its rows', async () => {
+    const h = await partlyAdded({ listId: 'shop-list' })
+    const next = other(h.guard)
+    expect(next.ctl.getState().phase).toEqual({ kind: 'idle' })
+    await searchAndIncludeAgain(next, next.ctl)
+    expect(next.ctl.guardState()).toBe('unsure')
+    expect(next.ctl.requestConfirm(false, 'PICKUP')).toBe(false)
+    next.ctl.acknowledge()
+    expect(next.ctl.getState().rows).toHaveLength(2)
+    expect(next.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+  })
+
+  it('the same list is told apart by its id', async () => {
+    const h = await partlyAdded({ listId: 'shop-list' })
+    expect(harness({ guard: h.guard, listId: 'shop-list' }).ctl.getState().phase).toEqual(blocked)
+  })
+
+  it.each([
+    ['an added', null],
+    ['an unknown', new KrogerHttpError('network', undefined, true)],
+    ['a refused', new KrogerHttpError('rate_limited', 429)],
+  ])('%s send that ends does not touch the rows or the text there', async (_name, err) => {
+    const first = harness({ listId: 'shop-list' })
+    await searchedAndIncluded(first)
+    first.ctl.requestConfirm(false, 'PICKUP')
+    const sent = first.ctl.confirmSend()
+    const next = other(first.guard)
+    await searchAndIncludeAgain(next, next.ctl)
+    const off = next.ctl.follow()
+    const before = next.ctl.getState()
+    if (err) first.adds[0].done.reject(err)
+    else first.adds[0].done.resolve()
+    await sent
+    expect(next.ctl.getState()).toBe(before)
+    expect(next.ctl.guardState()).toBe(err?.mayHaveApplied ? 'unsure' : 'free')
+    off()
+  })
+
+  it('a block made when rows return is also for that list only, and no log carries a list id', async () => {
+    const logged: string[] = []
+    const h = await haltedAndChecked({ listId: 'shop-list', logError: (_s, err) => void logged.push(String(err)) })
+    h.ctl.background()
+    expect(h.guard.list()).toBe('shop-list')
+    expect(other(h.guard).ctl.getState().phase).toEqual({ kind: 'idle' })
+    expect(logged.length).toBeGreaterThan(0)
+    expect(logged.join(' ')).not.toContain('shop-list')
   })
 })

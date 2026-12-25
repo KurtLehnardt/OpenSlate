@@ -141,6 +141,11 @@ export function searchingLabel(itemText: string): string {
 export const NOTHING_INCLUDED_MESSAGE = 'Nothing is included. Tap the products you want first.'
 export const ONE_BY_ONE_LABEL = 'Send items one at a time'
 export const REJECTED_ITEM_MESSAGE = `${STORE_NAME} did not accept this item.`
+/** Appended to a refusal only while the refused rows carry their marks (see unmarked). */
+const MARKED_BELOW = ' They are marked below.'
+export const CHECK_CART_TITLE = `Check your ${STORE_NAME} cart`
+/** For a block with nothing of its own to report, such as after a send from another list: it says no counts. */
+export const EARLIER_SEND_MESSAGE = `${STORE_NAME} may already have items from an earlier send. Check your ${STORE_NAME} cart before adding again.`
 export const UNCERTAIN_TITLE = `${STORE_NAME} did not confirm`
 
 /** Why a cart add ended without a clear answer. */
@@ -164,8 +169,9 @@ export interface HaltedSend {
  * What to say after an unclear answer. Only a late answer says "probably": the request had been waiting on
  * Kroger. Every other failure says "possibly". With no `failure` (the screen was opened again) no reason is known.
  */
-export function uncertainMessage(send: { failure?: CartFailure; count?: number; halted?: HaltedSend } = {}): string {
-  const { failure, count, halted } = send
+export function uncertainMessage(send: { failure?: CartFailure; count?: number; halted?: HaltedSend; earlier?: number } = {}): string {
+  const { failure, count, halted, earlier } = send
+  const before = earlier ? addedEarlier(earlier) : null
   const why = !failure
     ? `${STORE_NAME} did not confirm your last add.`
     : failure.kind === 'timeout'
@@ -180,6 +186,7 @@ export function uncertainMessage(send: { failure?: CartFailure; count?: number; 
   if (halted) {
     const inDoubt = count ?? 1
     return [
+      before,
       `${STORE_NAME} confirmed ${halted.confirmed} of ${items(halted.total)}.`,
       why,
       `${inDoubt} more ${inDoubt === 1 ? 'item is' : 'items are'} ${likely} in the cart.`,
@@ -191,8 +198,10 @@ export function uncertainMessage(send: { failure?: CartFailure; count?: number; 
       .join(' ')
   }
   const what = count === undefined ? 'Your items are' : count === 1 ? 'Your item is' : `Your ${count} items are`
-  return `${why} ${what} ${likely} in the cart. ${check}`
+  return [before, why, `${what} ${likely} in the cart.`, check].filter(Boolean).join(' ')
 }
+
+const addedEarlier = (n: number) => `${items(n)} ${n === 1 ? 'was' : 'were'} added earlier.`
 
 /** The heading after a send that added only some items, once the list shows all of them again. */
 export function partlyTitle(confirmed: number, total: number): string {
@@ -241,8 +250,11 @@ export type SendPhase =
    * stopped in the background). Like an unknown outcome, Add waits until the user says they checked the cart.
    */
   | { kind: 'partly'; confirmed: number; total: number; stopped?: { refused: number; unsent: number } }
-  /** A send timed out, dropped or hit a server error: Kroger may have added it. */
-  | { kind: 'uncertain'; failure?: CartFailure; count?: number; halted?: HaltedSend }
+  /**
+   * A send timed out, dropped or hit a server error: Kroger may have added it. `earlier` counts the items an
+   * earlier send of the same rows had already added.
+   */
+  | { kind: 'uncertain'; failure?: CartFailure; count?: number; halted?: HaltedSend; earlier?: number }
 
 export const IDLE: SendPhase = { kind: 'idle' }
 
@@ -285,14 +297,26 @@ export function blockIfAdded(phase: SendPhase): SendPhase {
   return phase.kind === 'rejected' && phase.confirmed ? { kind: 'partly', confirmed: phase.confirmed, total: phase.total ?? phase.confirmed } : phase
 }
 
-/** The result of adding what was left after an earlier send had already added `earlier.confirmed` items. */
-export function withEarlier(earlier: SendPhase | null, next: SendPhase): SendPhase {
-  if (earlier?.kind !== 'rejected' || !earlier.confirmed) return next
+/** A refusal shown where no row is marked (wiped rows, or another screen's): no offer, and no pointer to marks. */
+export function unmarked(phase: SendPhase): SendPhase {
+  return phase.kind === 'rejected' ? { ...phase, oneByOne: false, message: phase.message.replace(MARKED_BELOW, '') } : phase
+}
+
+/** Items added by earlier sends and so left out of the rows on screen, and how many had been asked for. */
+export interface EarlierAdds {
+  confirmed: number
+  total: number
+}
+
+/** The result of adding what was left after `earlier` items had already been added. */
+export function withEarlier(earlier: EarlierAdds | null, next: SendPhase): SendPhase {
+  if (!earlier) return next
   const before = earlier.confirmed
-  if (next.kind === 'partly') return { ...next, confirmed: before + next.confirmed, total: before + next.total }
+  if (next.kind === 'partly') return { ...next, confirmed: before + next.confirmed, total: Math.max(earlier.total, before + next.total) }
+  if (next.kind === 'uncertain') return { ...next, earlier: before }
   if (next.kind !== 'rejected') return next
-  const message = `${items(before)} ${before === 1 ? 'was' : 'were'} added earlier. ${next.message}`
-  return { ...next, message, confirmed: before + (next.confirmed ?? 0), total: before + (next.total ?? 0) }
+  const message = `${addedEarlier(before)} ${next.message}`
+  return { ...next, message, confirmed: before + (next.confirmed ?? 0), total: Math.max(earlier.total, before + (next.total ?? 0)) }
 }
 
 export function canAdd(phase: SendPhase, includedItems: number, searching: boolean, guard: GuardState = 'free'): boolean {
@@ -407,7 +431,7 @@ export async function performOneByOne(
   }
   if (stop) return { phase: stop, rows: left }
   if (refused.size === 0) return { phase: { kind: 'added', count: addedCount }, rows: [] }
-  if (addedCount === 0) return { phase: { kind: 'rejected', message: `${STORE_NAME} did not accept any of the items. They are marked below.`, oneByOne: false }, rows: left }
+  if (addedCount === 0) return { phase: { kind: 'rejected', message: `${STORE_NAME} did not accept any of the items.${MARKED_BELOW}`, oneByOne: false }, rows: left }
   const message = `Added ${items(addedCount)} to your ${STORE_NAME} cart. ${STORE_NAME} did not accept the items marked below.`
   return { phase: { kind: 'rejected', message, oneByOne: false, confirmed: addedCount, total }, rows: left }
 }
@@ -485,10 +509,11 @@ export function cartBarView(s: { phase: SendPhase; guard: GuardState; count: num
     }
   }
   if (phase.kind === 'uncertain' || s.guard === 'unsure') {
+    const own = phase.kind === 'uncertain' ? phase : null
     return {
       tone: 'warning',
-      title: UNCERTAIN_TITLE,
-      detail: uncertainMessage(phase.kind === 'uncertain' ? phase : {}),
+      title: own ? UNCERTAIN_TITLE : CHECK_CART_TITLE,
+      detail: own ? uncertainMessage(own) : EARLIER_SEND_MESSAGE,
       primary: view,
       secondary: { action: 'acknowledge', label: ACKNOWLEDGE_LABEL },
     }

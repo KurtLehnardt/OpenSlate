@@ -29,9 +29,13 @@ const seed: SeedFn = async (ctx) => {
 const seedTwo: SeedFn = async (ctx) => {
   await seed(ctx)
   await ctx.repos.listItems.create({ list_id: 'shop', text: 'wheat bread' })
+  const household = await ctx.repos.households.get()
+  await ctx.repos.lists.create({ id: 'party', household_id: household!.id, name: 'Party', list_type: 'shopping' })
+  await ctx.repos.listItems.create({ list_id: 'party', text: 'paper plates' })
 }
 
 const SEND = '/grocery/kroger-send?listId=shop'
+const OTHER = '/grocery/kroger-send?listId=party'
 const ONE_BY_ONE = 'Send items one at a time'
 
 /** The include buttons of the products not yet included, row by row, three to a row. */
@@ -242,6 +246,64 @@ describe('the Kroger send screen', () => {
     expect(app.screen.text()).toContain(PARTLY)
     expect(app.screen.text()).toContain('Sending stopped because OpenSlate went to the background. 1 was not sent.')
     cannotAdd(app)
+  })
+
+  it('blocks again when rows that left an added item out return after the check', async () => {
+    const { app, puts } = await oneAtATime()
+    app.allowConsoleError(/kroger-cart-add\] Cart add failed: HTTP 500 \(server\) after \d+ ms \(sent\)/)
+    await answer(app, puts[1], 201)
+    await answer(app, puts[2], 500)
+    await app.press('I checked my Kroger cart')
+    await appState(app, 'inactive') // Control Center
+    await appState(app, 'active')
+    expect(app.screen.text()).toContain(PARTLY)
+    await searchAndIncludeAgain(app)
+    cannotAdd(app)
+
+    await app.press('I checked my Kroger cart')
+    await appState(app, 'inactive')
+    await appState(app, 'active')
+    expect(app.screen.text()).not.toContain('Added 1 of 2')
+    await searchAndIncludeAgain(app)
+    expect(lowest(app)).toBe('Add 2 to Kroger cart')
+    await app.press('Add 2 to Kroger cart')
+    await app.answerAlert('Cancel')
+  })
+
+  it('blocks again on a screen opened again after a check made with only the rest listed', async () => {
+    const { app, puts } = await oneAtATime()
+    app.allowConsoleError(/kroger-cart-add\] Cart add failed: HTTP 500 \(server\) after \d+ ms \(sent\)/)
+    await answer(app, puts[1], 201)
+    await answer(app, puts[2], 500)
+    await app.press('I checked my Kroger cart')
+    await app.press('Back')
+    await app.navigate(SEND)
+    expect(app.screen.text()).toContain(PARTLY)
+    await searchAndIncludeAgain(app)
+    cannotAdd(app)
+  })
+
+  it('only blocks on another list: no counts there, and its rows stay', async () => {
+    const { app, puts } = await oneAtATime()
+    await answer(app, puts[1], 201)
+    await answer(app, puts[2], 400)
+    await app.press('Back')
+    await app.navigate(OTHER)
+    expect(app.screen.text()).toContain('paper plates')
+    expect(app.screen.text()).toContain('Kroger may already have items from an earlier send.')
+    expect(app.screen.text()).not.toContain('Added 1')
+    await app.press('I checked my Kroger cart')
+    expect(app.screen.text()).not.toContain('earlier send')
+  })
+
+  it('keeps the rows of another list when a send ends while it is open', async () => {
+    const { app, puts } = await onSendScreen({ two: true })
+    await app.press('Add 2 to Kroger cart')
+    await app.answerAlert('Add to my Kroger cart')
+    await app.navigate(OTHER)
+    await answer(app, puts[0], 204)
+    expect(app.screen.text()).toContain('paper plates')
+    expect(app.screen.text()).not.toContain('to your Kroger cart.')
   })
 
   it('goes on to the next item through a brief inactive state', async () => {

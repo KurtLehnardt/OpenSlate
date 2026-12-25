@@ -10,7 +10,10 @@
  *
  * Partly added sends: while the rows on screen leave out what was added, the rest can be added. The guard
  * holds from the moment the send ends, and only this controller may pass it (guardState()). Once those rows
- * are wiped, or on a screen opened again, Add waits until the user says they checked their cart.
+ * are wiped, or on a screen opened again, Add waits until the user says they checked their cart. `leftOut`
+ * counts what the rows leave out, so this also happens when they had checked before the rows became whole
+ * (after the app left the foreground, or on a screen opened again).
+ * A screen of another list only ever takes the block, never the counts, and keeps its rows.
  *
  * The screen only renders `getState()` and forwards taps, so this file is tested on Node.
  */
@@ -39,7 +42,9 @@ import {
   toggleSelect,
   withResults,
   wipeRows,
+  unmarked,
   withEarlier,
+  type EarlierAdds,
   type SendOutcome,
   type SendPhase,
   type SendRow,
@@ -62,6 +67,8 @@ export interface SendControllerDeps {
   searchProducts(term: string, locationId: string, signal: AbortSignal): Promise<KrogerProduct[]>
   addToCart(lines: CartLine[], modality: Modality): Promise<void>
   guard: SendGuard
+  /** The list this screen sends from. Held in memory to tell its own sends from another list's; never logged. */
+  listId?: string
   memory: ChoiceMemory
   logError?: (scope: string, err: unknown) => void
   now?: () => number
@@ -101,7 +108,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
   const now = deps.now ?? Date.now
   // A screen opened again while a result still waits for the user's check starts from that result. Its rows
   // are the whole list again, so a partly added send is blocked like an unknown outcome.
-  const held = deps.guard.state() === 'unsure' ? deps.guard.result() : null
+  const held = deps.guard.state() === 'unsure' && deps.guard.list() === deps.listId ? deps.guard.result() : null
   let state: SendControllerState = { rows: [], skipped: 0, searched: false, searching: false, error: null, phase: held ? blockIfAdded(held) : IDLE }
   const listeners = new Set<() => void>()
   let epoch = 0
@@ -111,6 +118,8 @@ export function createSendController(deps: SendControllerDeps): SendController {
   let pending: { rows: SendRow[]; modality: Modality } | null = null
   let ownSend = false
   let lastGuard = deps.guard.state()
+  /** Added items that `state.rows` leave out. Null once the rows are the whole list again. */
+  let leftOut: EarlierAdds | null = null
 
   /** The partly added send whose remaining rows are still on screen (also while its confirmation is open). */
   function ownPartial(): SendPhase | null {
@@ -165,34 +174,47 @@ export function createSendController(deps: SendControllerDeps): SendController {
   /** A send from another screen ended while this one was showing its progress. */
   function adopt() {
     const result = deps.guard.result()
-    if (!result) return
+    // Another list's send: its counts say nothing about these rows. The guard still blocks adding if it must.
+    if (!result || deps.guard.list() !== deps.listId) return
     pending = null
     if (result.kind === 'added') {
       search?.abort()
       for (const c of retries) c.abort()
       deps.memory.clear()
+      leftOut = null
       set({ rows: [], error: null, phase: result })
       return
     }
-    // The one-at-a-time offer belongs to the screen that has those rows selected.
-    set({ error: null, phase: blockIfAdded(result.kind === 'rejected' ? { ...result, oneByOne: false } : result) })
+    // The one-at-a-time offer and the marks belong to the screen that sent.
+    set({ error: null, phase: blockIfAdded(unmarked(result)) })
   }
 
-  function finish(outcome: SendOutcome, e: number) {
+  function finish(outcome: SendOutcome, e: number, sent: number) {
     const wiped = epoch !== e
     if (outcome.phase.kind === 'added') {
       // Done: drop what Kroger returned for this list and the remembered choices.
       deps.memory.clear()
+      leftOut = null
       set({ rows: [], error: null, phase: outcome.phase })
       return
     }
     // The app went to the background during the send: what Kroger returned is not brought back, and a
     // "send one at a time" offer would have nothing included to send.
     let phase: SendPhase = outcome.phase
-    if (wiped && phase.kind === 'rejected') phase = blockIfAdded({ ...phase, oneByOne: false })
+    if (wiped && phase.kind === 'rejected') phase = blockIfAdded(unmarked(phase))
     // A blocked partly added send shows the whole list again, as its text says (not only the rows left over).
-    if (phase.kind === 'partly') set(wiped ? { error: null, phase } : { rows: wipeRows(state.rows), searched: false, error: null, phase })
-    else set({ rows: wiped ? wipeRows(outcome.rows) : outcome.rows, error: null, phase })
+    if (phase.kind === 'partly') {
+      leftOut = null
+      set(wiped ? { error: null, phase } : { rows: wipeRows(state.rows), searched: false, error: null, phase })
+    } else if (wiped) {
+      // The whole list, not what this send left over: nothing added stays hidden once the rows were wiped.
+      set({ rows: wipeRows(state.rows), error: null, phase })
+    } else {
+      const added = state.rows.length - outcome.rows.length
+      const before = leftOut?.confirmed ?? 0
+      if (added > 0) leftOut = { confirmed: before + added, total: Math.max(leftOut?.total ?? 0, before + sent) }
+      set({ rows: outcome.rows, error: null, phase })
+    }
   }
 
   return {
@@ -297,16 +319,17 @@ export function createSendController(deps: SendControllerDeps): SendController {
     async confirmSend() {
       // Only the one open confirmation can start a send, so a double tap never adds twice.
       const before = state.phase
-      const earlier = ownPartial()
+      const own = ownPartial()
+      const earlier = leftOut
       const step = beginSend(before)
       set({ phase: step.phase })
       if (!step.proceed || !pending) return
       const { rows, modality } = pending
       pending = null
       // Adding the rest of this screen's partly added send releases that send's own hold.
-      if (earlier && deps.guard.result() === earlier) deps.guard.acknowledge()
+      if (own && deps.guard.result() === own) deps.guard.acknowledge()
       ownSend = true
-      if (!deps.guard.begin()) {
+      if (!deps.guard.begin(deps.listId)) {
         ownSend = false
         set({ phase: cancelConfirm(before) })
         return
@@ -332,7 +355,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
       // meanwhile can show the result.
       deps.guard.settle(result)
       ownSend = false
-      finish({ ...outcome, phase: result }, e)
+      finish({ ...outcome, phase: result }, e, count)
     },
 
     acknowledge() {
@@ -351,6 +374,13 @@ export function createSendController(deps: SendControllerDeps): SendController {
       // to show the added items again.
       if (phase.kind === 'confirming') phase = cancelConfirm(phase)
       phase = blockIfAdded(phase)
+      // The rows are about to be whole again. If they left added items out, say so and block, even after an
+      // earlier check: that check was made with only the rest on screen. A send in flight carries the count itself.
+      if (leftOut && (phase.kind === 'idle' || phase.kind === 'rejected')) {
+        phase = { kind: 'partly', ...leftOut }
+        deps.guard.hold(phase, deps.listId)
+      }
+      leftOut = null
       if (phase.kind === 'rejected') phase = IDLE
       set({ searching: false, searched: false, error: null, rows: wipeRows(state.rows), phase })
     },
@@ -358,6 +388,9 @@ export function createSendController(deps: SendControllerDeps): SendController {
     dispose() {
       search?.abort()
       for (const c of retries) c.abort()
+      // A screen opened again lists every item, so the same rule as background() applies to it. No effect
+      // while a check is already due or a send is in flight (that send carries the count itself).
+      if (leftOut) deps.guard.hold({ kind: 'partly', ...leftOut }, deps.listId)
     },
   }
 }
