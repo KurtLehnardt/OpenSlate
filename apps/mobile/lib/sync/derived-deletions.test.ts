@@ -56,10 +56,12 @@ async function threeDevices(seed: readonly Row[], ipadBatch?: number): Promise<H
 const claim = async (h: House) => expect((await h.ipad.engine.replace(h.zone)).kind).toBe('uploading')
 const upload = async (h: House) => expect((await h.ipad.upload()).kind).toBe('uploaded')
 
-/** One sync whose push finds no network. */
+/** Sync until a push finds no network: at once, or after the full fetch such a deletion may have to wait for. */
 async function failedPush(h: House, d: SimDevice) {
   h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: d.user })
-  expect((await d.sync()).kind).toBe('error')
+  let r = await d.sync()
+  if (r.kind === 'ok') r = await d.sync()
+  expect(r.kind).toBe('error')
 }
 
 /** CloudKit refuses the saves of `name` until the iPad runs a new build. */
@@ -277,6 +279,26 @@ describe('a dinner that lost its day', () => {
     h.ck.onAfter(null)
     expect(planned).toBe(true)
     await expectRows(h, ['meals:soup'], [h.winner, ...h.lost])
+  })
+
+  it.each([['no Replace', false], ['a Replace that has it on its old day', true]] as const)('a person had moved it to that day, and iCloud still has it on its old one: %s', async (_n, replace) => {
+    const h = await threeDevices([dinner('tacos', { date: '2026-12-05' })])
+    if (replace) await turnOffSync(h.ipad.db)
+    await h.phone.insert(...dinner('pizza', { created_at: LATER }))
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await h.tablet.update('meals', 'tacos', { date: '2026-12-02' })
+    await failedPush(h, h.tablet)
+    expect(await pendingDeletions(h.tablet)).toEqual(['meals:tacos'])
+    h.ck.expireTokens(h.zone)
+    await failedPush(h, h.tablet)
+    // The full fetch brings it as it was before the move: it does not go back to a day a person took it from.
+    expect(await pendingDeletions(h.tablet)).toEqual(['meals:tacos'])
+    expect(await has(h.tablet, 'meals:tacos')).toBe(false)
+    if (!replace) return expectRows(h, ['meals:pizza'], ['meals:tacos'], [h.phone, h.tablet])
+    await claim(h)
+    await upload(h)
+    await expectRows(h, ['meals:tacos'], ['meals:pizza'])
+    expect((await h.phone.get('meals', 'tacos'))?.date).toBe('2026-12-05')
   })
 
   it('the winner itself then loses the day to a third dinner, which a person deletes: none comes back', async () => {

@@ -582,10 +582,23 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
    */
   const followed = await readFollowedDeletions(t)
   const followedAtStart = JSON.stringify(followed)
+  /**
+   * Whether the version that arrives is not the one that lost: a person here had moved the row to that key (another
+   * day, another name) and iCloud never got the move, so a full fetch brings the row as it was before, under its old
+   * key. Nobody changed it since, and the row it lost to is here: it stays deleted.
+   */
+  const beforeItsMove = async (rec: RemoteRecord): Promise<boolean> => {
+    const winner = parseRecordName(followed.folds[rec.name] ?? '')
+    const p = parseRecordName(rec.name)
+    if (!winner || !p || known.get(rec.name)?.changeTag !== rec.changeTag) return false
+    const name = recordName(winner.table, winner.rowId)
+    if (deletionNames.has(name) || pending.get(name) === 'D' || !isSyncTable(winner.table) || !(await rowExists(winner.table, winner.rowId))) return false
+    return !!(await t.get(`SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND op <> 'D' LIMIT 1`, [p.table, p.rowId]))
+  }
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue
-    if (decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D')) continue
+    if (decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D') || (await beforeItsMove(rec))) continue
     if (run !== '') {
       // It may be a person's own deletion of the row: it followed only if this version goes with a row deleted in the same run.
       const { t: table, data, shape } = rec.fields

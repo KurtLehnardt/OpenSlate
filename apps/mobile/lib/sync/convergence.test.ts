@@ -1773,6 +1773,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       if (typeof data !== 'string') continue
       // Saved again by a Replace: back in the household (N2, #287 round 2).
       ledger.deletedWithParent.delete(n)
+      // The same for one that lost a key before: only a later loss accounts for it (#411).
+      ledger.lostTo.delete(n)
       const saved = JSON.parse(data) as Record<string, unknown>
       if (n.startsWith('events:') && saved.original_start !== null && ledger.masters.has(n)) ledger.masters.get(n)!.add((saved.recurrence_parent_id as string | null) ?? null)
       const set = ledger.replaceParents.get(n) ?? new Set<string>()
