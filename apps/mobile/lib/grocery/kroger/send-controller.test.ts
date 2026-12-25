@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { KrogerHttpError } from './http'
 import { parseProducts } from './match'
-import { createSendController, type SendController } from './send-controller'
+import { createSendController, type SendController, type SendControllerDeps } from './send-controller'
 import { createSendGuard } from './send-guard'
 import { createChoiceMemory } from './session'
 import { PRODUCTS_RESPONSE } from './testing/fixtures'
@@ -32,8 +32,8 @@ interface Harness {
 }
 
 /** A controller whose searches and cart adds only answer when the test says so. */
-function harness(): Harness {
-  const guard = createSendGuard()
+function harness(over: Partial<SendControllerDeps> = {}): Harness {
+  const guard = (over.guard as Harness['guard'] | undefined) ?? createSendGuard()
   const memory = createChoiceMemory()
   const adds: Harness['adds'] = []
   const searches: Harness['searches'] = []
@@ -51,6 +51,7 @@ function harness(): Harness {
       adds.push({ upcs: lines.map((l) => l.upc), done })
       return done.promise
     },
+    ...over,
   })
   ctl.loadItems(ITEMS)
   return { ctl, guard, memory, adds, searches }
@@ -303,14 +304,16 @@ describe('logging a failed add (issue #412)', () => {
   }
 
   it.each([
-    [new KrogerHttpError('timeout', undefined, true), 'timeout', 'uncertain'],
-    [new KrogerHttpError('network', undefined, true), 'network', 'uncertain'],
-    [new KrogerHttpError('cancelled', undefined, true), 'cancelled', 'uncertain'],
-    [new KrogerHttpError('server', 502, true), 'HTTP 502 (server)', 'uncertain'],
-    [new KrogerHttpError('rate_limited', 429), 'HTTP 429 (rate_limited)', 'rejected'],
-  ])('logs the kind and the time taken for %s', async (err, kind, phase) => {
+    [new KrogerHttpError('timeout', undefined, true), 'timeout', ' (sent)', 'uncertain'],
+    [new KrogerHttpError('network', undefined, true), 'network', ' (sent)', 'uncertain'],
+    [new KrogerHttpError('cancelled', undefined, true), 'cancelled', ' (sent)', 'uncertain'],
+    [new KrogerHttpError('server', 502, true), 'HTTP 502 (server)', ' (sent)', 'uncertain'],
+    // The sign-in refresh timed out before the add was sent.
+    [new KrogerHttpError('timeout'), 'timeout', ' (not sent)', 'rejected'],
+    [new KrogerHttpError('rate_limited', 429), 'HTTP 429 (rate_limited)', '', 'rejected'],
+  ])('logs the kind, the time taken and whether it was sent for %s', async (err, kind, sent, phase) => {
     const out = await failing(err)
-    expect(out.logged).toEqual([['kroger-cart-add', `Cart add failed: ${kind} after 60004 ms`]])
+    expect(out.logged).toEqual([['kroger-cart-add', `Cart add failed: ${kind} after 60004 ms${sent}`]])
     expect(out.phase.kind).toBe(phase)
   })
 
@@ -339,33 +342,250 @@ describe('the result survives leaving the app (issue #412)', () => {
     h.ctl.background() // opening the cart leaves the app
     expect(h.ctl.getState().phase).toEqual({ kind: 'added', count: 1 })
   })
+})
 
-  it('a partly added send keeps its count through the background, and choosing again moves on', async () => {
-    const h = harness()
-    await searchedAndIncluded(h)
-    const second = h.ctl.getState().rows[1]
-    h.ctl.toggle(second.itemId, second.matches[1].upc)
-    const batch = await send(h)
-    h.adds[0].done.reject(new KrogerHttpError('bad_request', 400))
-    await batch.sent
-    const { sent } = await send(h, true)
-    await tick()
-    expect(h.ctl.getState().phase).toMatchObject({ kind: 'sending', progress: { at: 1, total: 2 } })
+/** Both items included with their own product, the batch refused (400) and the one-at-a-time send confirmed. */
+async function oneAtATime(over: Partial<SendControllerDeps> = {}) {
+  const h = harness(over)
+  await searchedAndIncluded(h)
+  const second = h.ctl.getState().rows[1]
+  h.ctl.toggle(second.itemId, second.matches[1].upc)
+  h.ctl.requestConfirm(false, 'PICKUP')
+  const batch = h.ctl.confirmSend()
+  h.adds[0].done.reject(new KrogerHttpError('bad_request', 400))
+  await batch
+  expect(h.ctl.requestConfirm(true, 'PICKUP')).toBe(true)
+  const sent = h.ctl.confirmSend()
+  await tick()
+  return { h, sent }
+}
+
+/** One of the two items added, the other refused. */
+async function partlyAdded(over: Partial<SendControllerDeps> = {}) {
+  const { h, sent } = await oneAtATime(over)
+  h.adds[1].done.resolve()
+  await tick()
+  h.adds[2].done.reject(new KrogerHttpError('bad_request', 400))
+  await sent
+  return h
+}
+
+/** Searches again after a wipe and includes both items, as someone about to add them again would. */
+async function searchAndIncludeAgain(h: Harness, ctl: SendController = h.ctl) {
+  const from = h.searches.length
+  ctl.loadItems(ITEMS)
+  const p = ctl.search(STORE)
+  await tick()
+  for (const s of h.searches.slice(from)) s.done.resolve(products)
+  await p
+  for (const r of ctl.getState().rows) if (!r.selectedUpc) ctl.toggle(r.itemId, r.matches[0].upc)
+  expect(ctl.getState().rows.filter((r) => r.selectedUpc)).toHaveLength(2)
+}
+
+const blocked = { kind: 'partly', confirmed: 1, total: 2 }
+
+describe('a partly added send never leads to adding again without the check (issue #412)', () => {
+  it('while its rows are on screen, only what is left is there, and it can be added', async () => {
+    const h = await partlyAdded()
+    expect(h.ctl.getState().rows.map((r) => r.itemId)).toEqual(['b'])
+    expect(h.ctl.getState().phase).toMatchObject({ kind: 'rejected', confirmed: 1, total: 2 })
+    expect(h.guard.state()).toBe('unsure')
+    expect(h.ctl.guardState()).toBe('free')
+    h.ctl.toggle('b', products[0].upc)
+    expect(h.ctl.getState().phase).toMatchObject({ kind: 'rejected', confirmed: 1 })
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+    const sent = h.ctl.confirmSend()
+    expect(h.adds).toHaveLength(4)
+    expect(h.adds[3].upcs).toEqual([products[0].upc])
+    h.adds[3].done.resolve()
+    await sent
+    expect(h.ctl.getState().phase).toEqual({ kind: 'added', count: 1 })
+    expect(h.guard.state()).toBe('free')
+  })
+
+  it('a refusal of the rest still counts what was added before, and still holds', async () => {
+    const h = await partlyAdded()
+    h.ctl.toggle('b', products[0].upc)
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    h.adds[3].done.reject(new KrogerHttpError('rate_limited', 429))
+    await sent
+    expect(h.ctl.getState().phase).toMatchObject({
+      kind: 'rejected',
+      confirmed: 1,
+      total: 1,
+      message: `1 item was added earlier. ${new KrogerHttpError('rate_limited').message}`,
+    })
+    expect(h.guard.state()).toBe('unsure')
+    h.ctl.background()
+    expect(h.ctl.getState().phase).toMatchObject({ kind: 'partly', confirmed: 1 })
+  })
+
+  it('once the rows are wiped, Add waits for the check, and choosing products does not end that', async () => {
+    const h = await partlyAdded()
+    h.ctl.background() // View Kroger cart leaves the app
+    expect(h.ctl.getState().phase).toEqual(blocked)
+    await searchAndIncludeAgain(h)
+    expect(h.ctl.getState().phase).toEqual(blocked)
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(false)
+    expect(h.ctl.requestConfirm(true, 'PICKUP')).toBe(false)
+    expect(h.ctl.guardState()).toBe('unsure')
+    expect(h.adds).toHaveLength(3)
+
+    h.ctl.acknowledge()
+    expect(h.ctl.getState().phase).toEqual({ kind: 'idle' })
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+  })
+
+  it('wiped while the confirmation for the rest is open: the same block', async () => {
+    const h = await partlyAdded()
+    h.ctl.toggle('b', products[0].upc)
+    expect(h.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+    h.ctl.background()
+    await h.ctl.confirmSend() // a stale tap on the alert
+    expect(h.ctl.getState().phase).toEqual(blocked)
+    expect(h.adds).toHaveLength(3)
+  })
+
+  it('wiped while the send was still running: blocked when it ends, with the whole list again', async () => {
+    const { h, sent } = await oneAtATime()
+    h.ctl.background() // a brief inactive state: the send goes on
     h.adds[1].done.resolve()
     await tick()
-    expect(h.ctl.getState().phase).toMatchObject({ kind: 'sending', progress: { at: 2, total: 2 } })
-    h.adds[2].done.reject(new KrogerHttpError('rate_limited', 429))
+    h.adds[2].done.reject(new KrogerHttpError('bad_request', 400))
     await sent
+    expect(h.ctl.getState().phase).toEqual(blocked)
+    expect(h.ctl.getState().rows.map((r) => r.itemId)).toEqual(['a', 'b'])
+    expect(h.ctl.guardState()).toBe('unsure')
+  })
+
+  it('a screen opened again is blocked too, with the counts', async () => {
+    const h = await partlyAdded()
+    h.ctl.dispose()
+    const next = harness({ guard: h.guard })
+    expect(next.ctl.getState().phase).toEqual(blocked)
+    await searchAndIncludeAgain(next, next.ctl)
+    expect(next.ctl.requestConfirm(false, 'PICKUP')).toBe(false)
+    expect(next.adds).toHaveLength(0)
+    next.ctl.acknowledge()
+    expect(next.ctl.requestConfirm(false, 'PICKUP')).toBe(true)
+  })
+
+  it('a screen opened again after an unknown outcome keeps the reason', async () => {
+    const h = harness()
+    await searchedAndIncluded(h)
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    h.adds[0].done.reject(new KrogerHttpError('timeout', undefined, true))
+    await sent
+    expect(harness({ guard: h.guard }).ctl.getState().phase).toEqual({ kind: 'uncertain', failure: { kind: 'timeout' }, count: 1 })
+  })
+})
+
+describe('one at a time stops once the app is in the background (issue #412)', () => {
+  it('sends no further item, and reports it as halted and blocked', async () => {
+    let background = false
+    const { h, sent } = await oneAtATime({ inBackground: () => background })
+    background = true
     h.ctl.background()
-    expect(h.ctl.getState().phase).toMatchObject({ kind: 'rejected', confirmed: 1 })
-    h.ctl.loadItems(ITEMS)
-    await (async () => {
-      const p = h.ctl.search(STORE)
-      await tick()
-      for (const s of h.searches.slice(2)) s.done.resolve(products)
-      await p
-    })()
-    h.ctl.toggle('b', products[0].upc)
-    expect(h.ctl.getState().phase).toEqual({ kind: 'idle' })
+    h.adds[1].done.resolve()
+    await sent
+    expect(h.adds).toHaveLength(2)
+    expect(h.ctl.getState().phase).toEqual({ kind: 'partly', confirmed: 1, total: 2, stopped: { refused: 0, unsent: 1 } })
+    expect(h.ctl.getState().rows.map((r) => r.itemId)).toEqual(['a', 'b'])
+    expect(h.guard.state()).toBe('unsure')
+    expect(h.ctl.guardState()).toBe('unsure')
+  })
+
+  it('stopped with no screen left to wipe it: the rows are wiped all the same', async () => {
+    const { h, sent } = await oneAtATime({ inBackground: () => true })
+    h.adds[1].done.resolve()
+    await sent
+    expect(h.adds).toHaveLength(2)
+    expect(noMatches(h)).toBe(true)
+    expect(h.ctl.getState().rows).toHaveLength(2)
+  })
+
+  it('goes on through a brief inactive state', async () => {
+    const { h, sent } = await oneAtATime({ inBackground: () => false })
+    h.ctl.background()
+    h.adds[1].done.resolve()
+    await tick()
+    expect(h.adds).toHaveLength(3)
+    h.adds[2].done.resolve()
+    await sent
+    expect(h.ctl.getState().phase).toEqual({ kind: 'added', count: 2 })
+  })
+})
+
+describe('a screen opened while another screen is sending takes over the result (issue #412)', () => {
+  async function inFlight() {
+    const first = harness()
+    await searchedAndIncluded(first)
+    first.ctl.requestConfirm(false, 'PICKUP')
+    const sent = first.ctl.confirmSend()
+    first.ctl.dispose()
+    const second = harness({ guard: first.guard })
+    const off = second.ctl.follow()
+    expect(second.ctl.guardState()).toBe('in_flight')
+    return { first, second, sent, off }
+  }
+
+  it('a success shows the count, and no product', async () => {
+    const { first, second, sent, off } = await inFlight()
+    first.adds[0].done.resolve()
+    await sent
+    expect(second.ctl.getState().phase).toEqual({ kind: 'added', count: 1 })
+    expect(second.ctl.getState().rows).toEqual([])
+    second.ctl.loadItems(ITEMS)
+    expect(second.ctl.getState().rows).toEqual([])
+    off()
+  })
+
+  it.each([
+    [new KrogerHttpError('network', undefined, true), { kind: 'uncertain', failure: { kind: 'network' }, count: 1 }],
+    [new KrogerHttpError('rate_limited', 429), { kind: 'rejected', oneByOne: false, message: new KrogerHttpError('rate_limited').message }],
+  ])('a failure is shown too: %s', async (err, phase) => {
+    const { first, second, sent, off } = await inFlight()
+    first.adds[0].done.reject(err)
+    await sent
+    expect(second.ctl.getState().phase).toEqual(phase)
+    off()
+  })
+
+  it('also when the send ended before it started listening', async () => {
+    const first = harness()
+    await searchedAndIncluded(first)
+    first.ctl.requestConfirm(false, 'PICKUP')
+    const sent = first.ctl.confirmSend()
+    const second = harness({ guard: first.guard })
+    first.adds[0].done.resolve()
+    await sent
+    second.ctl.follow()()
+    expect(second.ctl.getState().phase).toEqual({ kind: 'added', count: 1 })
+  })
+
+  it('a partly added send from the other screen is blocked here', async () => {
+    const { h, sent } = await oneAtATime()
+    const second = harness({ guard: h.guard })
+    const off = second.ctl.follow()
+    h.adds[1].done.resolve()
+    await tick()
+    h.adds[2].done.reject(new KrogerHttpError('bad_request', 400))
+    await sent
+    expect(second.ctl.getState().phase).toEqual(blocked)
+    off()
+  })
+
+  it('a screen never takes over its own send', async () => {
+    const h = harness()
+    const off = h.ctl.follow()
+    await searchedAndIncluded(h)
+    h.ctl.requestConfirm(false, 'PICKUP')
+    const sent = h.ctl.confirmSend()
+    h.adds[0].done.reject(new KrogerHttpError('bad_request', 400))
+    await sent
+    expect(h.ctl.getState().rows.filter((r) => r.selectedUpc)).toHaveLength(1)
+    off()
   })
 })

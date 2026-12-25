@@ -10,6 +10,8 @@ interface KrogerCartBarProps {
   view: CartBarView
   /** What "View cart" does, for VoiceOver (the site it opens). */
   hint: string
+  /** Where the cart's store is set; shown after the result of an unclear or partly added send. */
+  note: string
   onAction: (action: CartBarAction) => void
 }
 
@@ -23,7 +25,7 @@ const RESULT_MAX_HEIGHT = 0.3
  * primary button is the lowest thing in the bar, so it stays in the same place when "Add" turns into "View
  * cart". What it shows is decided by cartBarView() (lib/grocery/kroger/send-state.ts).
  */
-export function KrogerCartBar({ view, hint, onAction }: KrogerCartBarProps) {
+export function KrogerCartBar({ view, hint, note, onAction }: KrogerCartBarProps) {
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
   const contentStyle = useContentStyle('form')
@@ -42,10 +44,11 @@ export function KrogerCartBar({ view, hint, onAction }: KrogerCartBarProps) {
   const icon = tone === 'success' || tone === 'warning' || tone === 'error' ? ICONS[tone] : null
 
   return (
-    <View style={[styles.bar, { paddingBottom: insets.bottom + 12, paddingLeft: insets.left, paddingRight: insets.right }]}>
-      <View style={contentStyle}>
+    <View testID="cart-bar" style={[styles.bar, { paddingBottom: insets.bottom + 12, paddingLeft: insets.left, paddingRight: insets.right }]}>
+      <View testID="cart-bar-content" style={[contentStyle, styles.shrink]}>
         {shown ? (
-          <ScrollView style={{ maxHeight: height * RESULT_MAX_HEIGHT, flexGrow: 0 }} accessibilityLiveRegion="polite">
+          // Only this gives way when the screen is too short (large text on a small iPhone); the buttons never do.
+          <ScrollView testID="cart-bar-result" style={[styles.resultScroll, { maxHeight: height * RESULT_MAX_HEIGHT }]} accessibilityLiveRegion="polite">
             <View style={styles.result}>
               {icon ? (
                 <MaterialCommunityIcons
@@ -63,6 +66,7 @@ export function KrogerCartBar({ view, hint, onAction }: KrogerCartBarProps) {
                   </Text>
                 ) : null}
                 {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+                {tone === 'warning' ? <Text style={styles.note}>{note}</Text> : null}
               </View>
             </View>
           </ScrollView>
@@ -90,14 +94,17 @@ export function KrogerCartBar({ view, hint, onAction }: KrogerCartBarProps) {
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
-    bar: { paddingTop: 12, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+    bar: { flexShrink: 1, paddingTop: 12, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+    shrink: { flexShrink: 1 },
+    resultScroll: { flexGrow: 0, flexShrink: 1, minHeight: MIN_TAP_TARGET },
     result: { flexDirection: 'row', gap: 10, paddingBottom: 4 },
     resultText: { flex: 1 },
     title: { fontSize: 17, fontWeight: '700', color: colors.textPrimary, marginBottom: 2 },
     detail: { fontSize: 15, color: colors.textPrimary },
-    primary: { minHeight: MIN_TAP_TARGET, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, marginTop: 8 },
+    note: { fontSize: 13, color: colors.textSecondary, marginTop: 4 },
+    primary: { flexShrink: 0, minHeight: MIN_TAP_TARGET, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, marginTop: 8 },
     primaryText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600', textAlign: 'center' },
-    secondary: { minHeight: MIN_TAP_TARGET, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, marginTop: 8, backgroundColor: colors.surfaceSecondary },
+    secondary: { flexShrink: 0, minHeight: MIN_TAP_TARGET, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, marginTop: 8, backgroundColor: colors.surfaceSecondary },
     secondaryText: { color: colors.textPrimary, fontSize: 16, fontWeight: '600', textAlign: 'center' },
     dim: { opacity: 0.5 },
   })

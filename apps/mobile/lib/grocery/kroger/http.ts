@@ -217,7 +217,14 @@ export async function hardenedFetch(req: HardenedRequest, options: HardenedOptio
       }),
       aborted,
     ])
-    if (options.statusOnly) return { status: resp.status, text: '' }
+    if (options.statusOnly) {
+      const status = resp.status
+      // A body nobody reads, and that may never end, would keep the native request open. Aborting is safe
+      // here: the status is already read, the request has reached Kroger, and in Expo's fetch an abort after
+      // the response only cancels the URL task and the unread body. This function still returns the status.
+      controller.abort()
+      return { status, text: '' }
+    }
     const text = await Promise.race([resp.text(), aborted])
     return { status: resp.status, text }
   } catch (err) {

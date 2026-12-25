@@ -25,7 +25,6 @@ import {
   showSearch,
   type CartBarAction,
 } from '../../lib/grocery/kroger/send-state'
-import type { GuardState } from '../../lib/grocery/kroger/send-guard'
 import { createChainBackfill, getSavedStore } from '../../lib/grocery/kroger/store'
 import type { KrogerStore } from '../../lib/grocery/kroger/client'
 import { logError } from '../../lib/logger'
@@ -66,18 +65,16 @@ export default function KrogerSendScreen() {
         guard: sendGuard,
         memory: choiceMemory,
         logError,
+        inBackground: () => AppState.currentState === 'background',
       }),
     []
   )
   const { rows, skipped, searched, searching, error, phase } = useSyncExternalStore(ctl.subscribe, ctl.getState)
   // The app wide guard, so a send started before the user left this screen still blocks a second one.
-  const [guard, setGuard] = useState<GuardState>(sendGuard.state())
-  useEffect(() => {
-    setGuard(sendGuard.state())
-    return sendGuard.subscribe(setGuard)
-  }, [])
+  const guard = useSyncExternalStore(sendGuard.subscribe, ctl.guardState)
+  // Its result, when it ends, is shown here too.
+  useEffect(() => ctl.follow(), [ctl])
   const sending = phase.kind === 'sending' || guard === 'in_flight'
-  const unsure = phase.kind === 'uncertain' || guard === 'unsure'
   const added = phase.kind === 'added' ? phase.count : null
 
   useEffect(() => {
@@ -190,8 +187,7 @@ export default function KrogerSendScreen() {
         </View>
       )
     }
-    // The result and its buttons are in the bottom bar (KrogerCartBar); this is where the cart's store is explained.
-    const storeNote = noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)
+    // The result and its buttons are in the bottom bar (KrogerCartBar).
     if (added !== null) {
       return (
         <View style={styles.panel}>
@@ -202,11 +198,6 @@ export default function KrogerSendScreen() {
     }
     return (
       <>
-        {unsure ? (
-          <View style={styles.panel}>
-            <Text style={styles.panelText}>{storeNote}</Text>
-          </View>
-        ) : null}
         <View style={styles.panel}>
           <Text style={styles.panelText}>
             Prices for: {ready.store.name}
@@ -256,6 +247,8 @@ export default function KrogerSendScreen() {
     )
   }
 
+  // Which site holds the cart: under an added cart, and in the bar beside the result of an unclear or partly added send.
+  const storeNote = noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)
   const bar = ready?.ok ? cartBarView({ phase, guard, count, searched, searching }) : null
   const onBarAction = useCallback(
     (action: CartBarAction) => {
@@ -273,7 +266,7 @@ export default function KrogerSendScreen() {
       {/* A beforeRemove listener cannot stop the native back button or the edge swipe, so they are turned off while sending. */}
       <Stack.Screen options={{ title: list?.name ? `Send to ${STORE_NAME}: ${list.name}` : `Send to ${STORE_NAME}`, gestureEnabled: !sending, headerBackVisible: !sending }} />
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, contentStyle]}>{body()}</ScrollView>
-      {bar ? <KrogerCartBar view={bar} hint={`Opens ${cart.domain}`} onAction={onBarAction} /> : null}
+      {bar ? <KrogerCartBar view={bar} hint={`Opens ${cart.domain}`} note={storeNote} onAction={onBarAction} /> : null}
     </View>
   )
 }

@@ -58,7 +58,7 @@ describe('the result texts', () => {
   })
 
   it('shows progress', () => {
-    expect(sendingMessage(19)).toBe('Adding 19 items to your Kroger cart. This can take up to a minute. Keep OpenSlate open.')
+    expect(sendingMessage(19)).toBe('Adding 19 items to your Kroger cart. This can take a minute or more. Keep OpenSlate open.')
     expect(sendingMessage(19, { at: 3, total: 19 })).toBe('Adding item 3 of 19 to your Kroger cart. Keep OpenSlate open.')
   })
 })
@@ -85,7 +85,7 @@ describe('a one-at-a-time send that stops on a clear refusal', () => {
       if (next !== 'ok') throw next
     }
     const progress: string[] = []
-    const out = await performOneByOne(add, [row('a', 0), row('b', 1), row('c', 2)], 'PICKUP', (at, total) => progress.push(`${at}/${total}`))
+    const out = await performOneByOne(add, [row('a', 0), row('b', 1), row('c', 2)], 'PICKUP', { onProgress: (at, total) => progress.push(`${at}/${total}`) })
     return { out, progress }
   }
 
@@ -95,6 +95,7 @@ describe('a one-at-a-time send that stops on a clear refusal', () => {
       kind: 'rejected',
       oneByOne: false,
       confirmed: 1,
+      total: 3,
       message: `Added 1 of 3 items to your Kroger cart. The rest were not added. ${new KrogerHttpError('rate_limited').message}`,
     })
     expect(progress).toEqual(['1/3', '2/3'])
@@ -103,6 +104,65 @@ describe('a one-at-a-time send that stops on a clear refusal', () => {
   it('has no count to give when nothing was added', async () => {
     const { out } = await run([new KrogerHttpError('unauthorized', 401)])
     expect(out.phase).toEqual({ kind: 'rejected', oneByOne: false, message: new KrogerHttpError('unauthorized').message })
+  })
+})
+
+describe('two list items that chose the same product are one line, counted as two items', () => {
+  // a and b chose the same product; c and d their own.
+  const rows = () => [row('a', 0), row('b', 0), row('c', 1), row('d', 2)]
+  const run = async (script: Array<'ok' | KrogerHttpError>) => {
+    const add: AddToCart = async () => {
+      const next = script.shift() ?? 'ok'
+      if (next !== 'ok') throw next
+    }
+    const progress: string[] = []
+    const out = await performOneByOne(add, rows(), 'PICKUP', { onProgress: (at, total) => progress.push(`${at}/${total}`) })
+    return { out, progress }
+  }
+  const timeout = () => new KrogerHttpError('timeout', undefined, true)
+
+  it('confirmed counts both', async () => {
+    const { out, progress } = await run(['ok', timeout()])
+    expect(out.phase).toMatchObject({ count: 1, halted: { confirmed: 2, total: 4, refused: 0, unsent: 1 } })
+    expect(progress).toEqual(['1/4', '3/4'])
+  })
+  it('in doubt counts both', async () => {
+    const { out } = await run([timeout()])
+    expect(out.phase).toMatchObject({ count: 2, halted: { confirmed: 0, total: 4, refused: 0, unsent: 2 } })
+  })
+  it('refused counts both', async () => {
+    const { out, progress } = await run([new KrogerHttpError('bad_request', 400), 'ok', timeout()])
+    expect(out.phase).toMatchObject({ count: 1, halted: { confirmed: 1, total: 4, refused: 2, unsent: 0 } })
+    expect(progress).toEqual(['1/4', '3/4', '4/4'])
+  })
+})
+
+describe('stopping in the background, and what is said about a partly added send', () => {
+  it('sends the first line, then stops before the next, counting what was not sent', async () => {
+    let calls = 0
+    const out = await performOneByOne(async () => void calls++, [row('a', 0), row('b', 1), row('c', 2)], 'PICKUP', { shouldStop: () => true })
+    expect(calls).toBe(1)
+    expect(out.phase).toEqual({ kind: 'partly', confirmed: 1, total: 3, stopped: { refused: 0, unsent: 2 } })
+  })
+
+  it('says why it stopped, how many were added and that the list shows all of them again', () => {
+    expect(view({ kind: 'partly', confirmed: 2, total: 5, stopped: { refused: 1, unsent: 2 } }, { guard: 'unsure', searched: false, count: 0 })).toMatchObject({
+      tone: 'warning',
+      title: 'Added 2 of 5 items to your Kroger cart.',
+      detail: 'Sending stopped because OpenSlate went to the background. Kroger did not accept 1. 2 were not sent. The list shows all of them again, so check your Kroger cart before adding more.',
+      primary: { action: 'view' },
+      secondary: { action: 'acknowledge', label: 'I checked my Kroger cart' },
+    })
+    expect(view({ kind: 'partly', confirmed: 2, total: 3 }, { guard: 'unsure' })).toMatchObject({
+      title: 'Added 2 of 3 items to your Kroger cart.',
+      detail: 'The list shows all of them again, so check your Kroger cart before adding more.',
+    })
+    expect(view({ kind: 'partly', confirmed: 0, total: 3 })?.title).toBe('Added none of the 3 items to your Kroger cart.')
+  })
+
+  it('offers the one-at-a-time send for the rest when that can help', () => {
+    const phase: SendPhase = { kind: 'rejected', message: 'm', oneByOne: true, confirmed: 2, total: 4 }
+    expect(view(phase, { count: 2 })).toMatchObject({ primary: { action: 'view' }, secondary: { action: 'one_by_one' } })
   })
 })
 

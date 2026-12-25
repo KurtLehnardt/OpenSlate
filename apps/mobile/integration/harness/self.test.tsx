@@ -7,6 +7,7 @@
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderApp } from './app'
+import { leftListeners } from './leaks'
 
 describe('integration harness', () => {
   it('loads every route under app/ and starts on the index route', async () => {
@@ -144,6 +145,14 @@ describe('integration harness', () => {
     const { AppState } = await import('react-native')
     AppState.addEventListener('change', () => {})
     await expect(app.unmount()).rejects.toThrow(/1 native listener\(s\) still registered after the app unmounted:\n {2}- AppState change, added at[\s\S]*self\.test\.tsx/)
+  })
+
+  it('exempts one process-lifetime listener per site, not every one added there', () => {
+    const site = 'Error\n    at watchAppStateForKroger (/x/apps/mobile/components/grocery/krogerRuntime.ts:75:12)'
+    const listeners = [() => {}, () => {}, () => {}]
+    const origins = new Map<unknown, string>(listeners.map((l) => [l, site]))
+    expect(leftListeners({ 'AppState change': new Set(listeners.slice(0, 1)) }, origins)).toEqual([])
+    expect(leftListeners({ 'AppState change': new Set(listeners) }, origins)).toHaveLength(2)
   })
 
   it('fails on console.error unless the journey allowed it', async () => {

@@ -56,6 +56,30 @@ describe('hardenedFetch with statusOnly (issue #412)', () => {
     const fetchImpl: KrogerFetch = async () => ({ status: 204, text })
     await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl, allowedOrigin: ORIGIN, timeoutMs: 20, statusOnly: true })).resolves.toEqual({ status: 204, text: '' })
   })
+  it('aborts the request once the status is in, so an unread body does not keep it open', async () => {
+    let signal: AbortSignal | undefined
+    let abortedBeforeStatusRead = false
+    const fetchImpl: KrogerFetch = async (_u, init) => {
+      signal = init.signal
+      return {
+        // As a native response might after a cancel: the status must be read first.
+        get status() {
+          abortedBeforeStatusRead ||= init.signal.aborted
+          return init.signal.aborted ? -1 : 204
+        },
+        text: () => new Promise<string>(() => undefined),
+      }
+    }
+    await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl, allowedOrigin: ORIGIN, statusOnly: true })).resolves.toEqual({ status: 204, text: '' })
+    expect(signal?.aborted).toBe(true)
+    expect(abortedBeforeStatusRead).toBe(false)
+  })
+  it('does not abort a request whose body it read', async () => {
+    let signal: AbortSignal | undefined
+    const fetchImpl: KrogerFetch = async (_u, init) => ((signal = init.signal), { status: 200, text: async () => 'ok' })
+    await hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl, allowedOrigin: ORIGIN })
+    expect(signal?.aborted).toBe(false)
+  })
   it('still fails such a body when the text is needed', async () => {
     const fetchImpl: KrogerFetch = async () => ({ status: 200, text: () => new Promise<string>(() => undefined) })
     await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl, allowedOrigin: ORIGIN, timeoutMs: 20 })).rejects.toMatchObject({ code: 'timeout' })

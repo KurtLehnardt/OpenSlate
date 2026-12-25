@@ -262,11 +262,35 @@ describe('cart: the time limit and the status (issue #412)', () => {
     expect(KROGER_CART_ADD_TIMEOUT_MS).toBe(60_000)
   })
 
-  it('leaves other requests at 15 seconds', async () => {
-    const { client } = slow()
-    const result = client.searchStores('45039').catch((e: unknown) => e)
+  it.each<[string, (c: ReturnType<typeof createKrogerClient>) => Promise<unknown>]>([
+    ['the store search', (c) => c.searchStores('45039')],
+    ['one store', (c) => c.getStore('01400376')],
+    ['the product search', (c) => c.searchProducts('milk', '01400376')],
+  ])('leaves %s at 15 seconds', async (_name, call) => {
+    vi.useFakeTimers()
+    let requests = 0
+    const mem = memoryStorage({ creds, tokens: fresh })
+    const client = createKrogerClient({
+      // The token answers at once, so the time limit that runs out is the one of the request itself.
+      fetchImpl: async (url) => {
+        if (url.endsWith('/token')) return { status: 200, text: async () => JSON.stringify(APP_TOKEN_RESPONSE) }
+        requests++
+        return new Promise(() => undefined)
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    let failed: unknown = null
+    void call(client).catch((e: unknown) => (failed = e))
     await vi.advanceTimersByTimeAsync(KROGER_TIMEOUT_MS)
-    await expect(result).resolves.toMatchObject({ code: 'timeout' })
+    expect(requests).toBe(1)
+    expect(failed).toMatchObject({ code: 'timeout' })
+  })
+
+  it.each([301, 302, 307])('does not count a %i answer to the cart add as added', async (status) => {
+    const { f, client } = setup([{ status }])
+    await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ code: 'refused', status, mayHaveApplied: false })
+    expect(f.calls).toHaveLength(1)
   })
 
   const bodies: Array<[string, () => Promise<string>]> = [
@@ -299,7 +323,7 @@ describe('token refresh: what survives a bad refresh', () => {
   it('a refresh that takes too long is a timeout and wipes nothing', async () => {
     const mem = memoryStorage({ creds, tokens: stale })
     const client = createKrogerClient({ fetchImpl: () => new Promise(() => undefined), storage: mem.storage, now: () => NOW, refreshTimeoutMs: 20 })
-    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'timeout' })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'timeout', mayHaveApplied: false })
     expect(mem.peek().tokens).toEqual(stale)
   })
 

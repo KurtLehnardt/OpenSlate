@@ -551,7 +551,8 @@ function Header({ entry, base, canGoBack }: { entry: Entry; base: Record<string,
   const headerLeft = o.headerLeft as ((p: { canGoBack: boolean }) => ReactNode) | undefined
   const headerRight = o.headerRight as ((p: { canGoBack: boolean }) => ReactNode) | undefined
   return (
-    <View testID="stack-header" accessibilityRole="header">
+    // A test reads whether the swipe back is off (gestureEnabled: false) from the header's value.
+    <View testID="stack-header" accessibilityRole="header" accessibilityValue={o.gestureEnabled === false ? { text: 'no swipe back' } : undefined}>
       {headerLeft ? (
         headerLeft({ canGoBack })
       ) : canGoBack && o.headerBackVisible !== false ? (
