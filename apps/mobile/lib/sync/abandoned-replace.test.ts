@@ -339,6 +339,30 @@ describe('how long a device waits', () => {
     }
   })
 
+  it.each([
+    ['the replacing device', 365 * DAY],
+    ['the replacing device', -365 * DAY],
+    ['the waiting device', 365 * DAY],
+    ['the waiting device', -365 * DAY],
+  ])('the clock of %s is wrong by %i ms all the time: an abandoned Replace is waited for a day, and one with a sign of life longer', async (who, wrong) => {
+    for (const alive of [false, true]) {
+      const h = await deletedElsewhere(1)
+      if (who === 'the replacing device') h.ipad.clock += wrong
+      else h.tablet.clock += wrong
+      await claim(h)
+      await hours(h, 20, [h.tablet])
+      if (alive) await uploadPart(h, 1)
+      await hours(h, 3, [h.tablet])
+      expect(await log(h.tablet), `alive ${alive}`).toContain('D task_members:xP')
+      await hours(h, 3, [h.tablet])
+      if (alive) expect(await log(h.tablet)).toContain('D task_members:xP')
+      else expect(await log(h.tablet)).toEqual([])
+      if (!alive) continue
+      await hours(h, 20, [h.tablet])
+      expect(await log(h.tablet)).toEqual([])
+    }
+  })
+
   it('a phone opened once a day sends what waits after a few days, never at the first look', async () => {
     const h = await deletedElsewhere()
     await claim(h)
@@ -762,7 +786,7 @@ describe('a pantry item that took the amount of one iCloud never had', () => {
     expect(await log(h.phone)).toEqual([])
   })
 
-  it.each([['an earlier save of it may have reached iCloud'], ['iCloud has it']])('%s: the merge waits', async (what) => {
+  it.each([['an earlier save of it may have reached iCloud'], ['such a save did, and another device deleted it since'], ['iCloud has it']])('%s: the merge waits', async (what) => {
     const h = await threeDevices([])
     await h.phone.insert(...pantryItem('b', 'Rice', '10'))
     if (what === 'iCloud has it') await ok(h.phone)
@@ -778,6 +802,7 @@ describe('a pantry item that took the amount of one iCloud never had', () => {
     }
     await h.tablet.insert(...pantryItem('a', 'Rice', '1', { created_at: EARLY }))
     putRow(h.ck, h.zone, 'pantry_items', (await h.tablet.get('pantry_items', 'a'))!, `${h.tablet.iso()}|${h.tablet.deviceId}`)
+    if (what.startsWith('such')) h.ck.remove(h.zone, 'pantry_items:b')
     await claim(h)
     if (what !== 'iCloud has it') h.ck.expireTokens(h.zone)
     await ok(h.phone)
