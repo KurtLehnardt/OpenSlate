@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppState, View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { KrogerCartBar } from '../../components/grocery/KrogerCartBar'
 import { ProductMatchRow } from '../../components/grocery/ProductMatchRow'
 import { getKrogerClient, krogerProjectApp, krogerStorage, sendGuard, watchAppStateForKroger } from '../../components/grocery/krogerRuntime'
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery'
@@ -16,18 +16,15 @@ import { choiceMemory } from '../../lib/grocery/kroger/session'
 import { createSendController } from '../../lib/grocery/kroger/send-controller'
 import {
   MAX_ITEMS_PER_VISIT,
-  ONE_BY_ONE_LABEL,
-  UNCERTAIN_MESSAGE,
-  addedMessage,
-  canAdd,
-  cartButtonLabel,
+  STORE_NAME,
+  cartBarView,
   confirmMessage,
   confirmTitle,
   includedCount,
   rowsToSearch,
   showSearch,
+  type CartBarAction,
 } from '../../lib/grocery/kroger/send-state'
-import type { GuardState } from '../../lib/grocery/kroger/send-guard'
 import { createChainBackfill, getSavedStore } from '../../lib/grocery/kroger/store'
 import type { KrogerStore } from '../../lib/grocery/kroger/client'
 import { logError } from '../../lib/logger'
@@ -38,13 +35,13 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
  *
  * Nothing is searched until the user taps Search, nothing is included until the user taps a
  * product, and nothing is sent until the user confirms. The app never checks out: when the items
- * are added it only offers to open the Kroger cart page. When the send finishes, what Kroger
- * returned is dropped from memory (Kroger's rules: cart data is temporary).
+ * are added it only offers to open the Kroger cart page. The result of a send and its buttons are
+ * in the bottom bar (KrogerCartBar). When the send finishes, what Kroger returned is dropped from
+ * memory (Kroger's rules: cart data is temporary).
  */
 export default function KrogerSendScreen() {
   const { listId } = useLocalSearchParams<{ listId: string }>()
   const router = useRouter()
-  const insets = useSafeAreaInsets()
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
@@ -66,20 +63,19 @@ export default function KrogerSendScreen() {
         searchProducts: (term, locationId, signal) => getKrogerClient().searchProducts(term, locationId, signal),
         addToCart: (lines, m) => getKrogerClient().addToCart(lines, m),
         guard: sendGuard,
+        listId,
         memory: choiceMemory,
         logError,
+        inBackground: () => AppState.currentState === 'background',
       }),
-    []
+    [listId]
   )
   const { rows, skipped, searched, searching, error, phase } = useSyncExternalStore(ctl.subscribe, ctl.getState)
   // The app wide guard, so a send started before the user left this screen still blocks a second one.
-  const [guard, setGuard] = useState<GuardState>(sendGuard.state())
-  useEffect(() => {
-    setGuard(sendGuard.state())
-    return sendGuard.subscribe(setGuard)
-  }, [])
+  const guard = useSyncExternalStore(sendGuard.subscribe, ctl.guardState)
+  // Its result, when it ends, is shown here too.
+  useEffect(() => ctl.follow(), [ctl])
   const sending = phase.kind === 'sending' || guard === 'in_flight'
-  const unsure = phase.kind === 'uncertain' || guard === 'unsure'
   const added = phase.kind === 'added' ? phase.count : null
 
   useEffect(() => {
@@ -110,11 +106,11 @@ export default function KrogerSendScreen() {
         const decision = decideEntry({ labsOn, listType: list?.list_type ?? undefined, connected, storeChosen: store !== null })
         if (!current) return
         if (decision === 'open' && store) setReady({ ok: true, store })
-        else if (decision === 'hidden') setReady({ ok: false, message: 'Kroger is not turned on for this list.' })
+        else if (decision === 'hidden') setReady({ ok: false, message: `${STORE_NAME} is not turned on for this list.` })
         else setReady({ ok: false, message: setupMessage(connected, store !== null) })
       })().catch((err) => {
         logError('kroger-send', err)
-        if (current) setReady({ ok: false, message: 'Could not read the Kroger settings.' })
+        if (current) setReady({ ok: false, message: `Could not read the ${STORE_NAME} settings.` })
       })
       return () => {
         current = false
@@ -170,7 +166,7 @@ export default function KrogerSendScreen() {
         confirmMessage(ready.store, modality, oneByOne),
         [
           { text: 'Cancel', style: 'cancel', onPress: () => ctl.cancelConfirm() },
-          { text: oneByOne ? 'Add one at a time' : 'Add to my Kroger cart', onPress: () => void ctl.confirmSend() },
+          { text: oneByOne ? 'Add one at a time' : `Add to my ${STORE_NAME} cart`, onPress: () => void ctl.confirmSend() },
         ],
         { onDismiss: () => ctl.cancelConfirm() }
       )
@@ -192,20 +188,12 @@ export default function KrogerSendScreen() {
         </View>
       )
     }
+    // The result and its buttons are in the bottom bar (KrogerCartBar).
     if (added !== null) {
       return (
         <View style={styles.panel}>
-          <Text style={styles.panelTitle} accessibilityRole="header">
-            {addedMessage(added)}
-          </Text>
-          <Text style={styles.panelText}>Nothing has been bought. Open your cart to review the items and check out.</Text>
-          <Text style={styles.panelText}>{noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)}</Text>
-          <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(cart.url)} accessibilityRole="button" accessibilityLabel={`Open my ${cart.banner} cart`}>
-            <Text style={styles.primaryText}>{`Open my ${cart.banner} cart`}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.secondary} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Done">
-            <Text style={styles.secondaryText}>Done</Text>
-          </TouchableOpacity>
+          <Text style={styles.panelText}>Review the items and check out in your cart.</Text>
+          <Text style={styles.panelText}>{storeNote}</Text>
         </View>
       )
     }
@@ -216,7 +204,7 @@ export default function KrogerSendScreen() {
             Prices for: {ready.store.name}
           </Text>
           <Text style={styles.hint}>
-            When you tap Search, the names of the unchecked items below and your store are sent to Kroger. Then tap the products you want, set the
+            When you tap Search, the names of the unchecked items below and your store are sent to {STORE_NAME}. Then tap the products you want, set the
             quantities, and confirm.
           </Text>
           {skipped > 0 ? <Text style={styles.hint}>Only the first {MAX_ITEMS_PER_VISIT} items are searched. {skipped} more are left out this time.</Text> : null}
@@ -227,10 +215,10 @@ export default function KrogerSendScreen() {
               onPress={search}
               disabled={searching}
               accessibilityRole="button"
-              accessibilityLabel={`Search Kroger for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}
+              accessibilityLabel={`Search ${STORE_NAME} for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}
               accessibilityState={{ disabled: searching }}
             >
-              <Text style={styles.primaryText}>{`Search Kroger for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}</Text>
+              <Text style={styles.primaryText}>{`Search ${STORE_NAME} for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}</Text>
             </TouchableOpacity>
           ) : null}
           <View style={styles.chips} accessibilityRole="radiogroup">
@@ -253,32 +241,6 @@ export default function KrogerSendScreen() {
             {error}
           </Text>
         ) : null}
-        {phase.kind === 'rejected' ? (
-          <View>
-            <Text style={styles.error} accessibilityRole="alert">
-              {phase.message}
-            </Text>
-            {phase.oneByOne ? (
-              <TouchableOpacity style={styles.secondary} onPress={sendOneByOne} accessibilityRole="button" accessibilityLabel={ONE_BY_ONE_LABEL}>
-                <Text style={styles.secondaryText}>{ONE_BY_ONE_LABEL}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        ) : null}
-        {unsure ? (
-          <View style={styles.panel}>
-            <Text style={styles.panelTitle} accessibilityRole="alert">
-              {UNCERTAIN_MESSAGE}
-            </Text>
-            <Text style={styles.panelText}>{noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)}</Text>
-            <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(cart.url)} accessibilityRole="button" accessibilityLabel={`Open my ${cart.banner} cart`}>
-              <Text style={styles.primaryText}>{`Open my ${cart.banner} cart`}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.secondary} onPress={ctl.acknowledge} accessibilityRole="button" accessibilityLabel="I checked my Kroger cart">
-              <Text style={styles.secondaryText}>I checked my Kroger cart</Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
         {rows.map((r) => (
           <ProductMatchRow key={r.itemId} row={r} onToggle={onToggle} onQuantity={onQuantity} onRetry={retry} />
         ))}
@@ -286,27 +248,26 @@ export default function KrogerSendScreen() {
     )
   }
 
-  const showBar = ready?.ok === true && added === null && searched
+  // Which site holds the cart: under an added cart, and in the bar beside the result of an unclear or partly added send.
+  const storeNote = noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)
+  const bar = ready?.ok ? cartBarView({ phase, guard, count, searched, searching }) : null
+  const onBarAction = useCallback(
+    (action: CartBarAction) => {
+      if (action === 'add') send()
+      else if (action === 'one_by_one') sendOneByOne()
+      else if (action === 'view') void Linking.openURL(cart.url).catch((err) => logError('kroger-send', err))
+      else if (action === 'acknowledge') ctl.acknowledge()
+      else router.back()
+    },
+    [send, sendOneByOne, cart.url, ctl, router]
+  )
 
   return (
     <View style={styles.container}>
       {/* A beforeRemove listener cannot stop the native back button or the edge swipe, so they are turned off while sending. */}
-      <Stack.Screen options={{ title: list?.name ? `Send to Kroger: ${list.name}` : 'Send to Kroger', gestureEnabled: !sending, headerBackVisible: !sending }} />
-      <ScrollView contentContainerStyle={[styles.content, contentStyle, showBar && { paddingBottom: 100 + insets.bottom }]}>{body()}</ScrollView>
-      {showBar ? (
-        <View style={[styles.bar, { paddingBottom: insets.bottom + 12 }]}>
-          <TouchableOpacity
-            style={[styles.primary, styles.barButton, { backgroundColor: accent }, !canAdd(phase, count, searching, guard) && styles.dim]}
-            onPress={send}
-            disabled={!canAdd(phase, count, searching, guard)}
-            accessibilityRole="button"
-            accessibilityLabel={unsure ? 'Add to Kroger cart. Check your Kroger cart first.' : count === 0 ? 'Add to Kroger cart. Include at least one product first.' : cartButtonLabel(count)}
-            accessibilityState={{ disabled: !canAdd(phase, count, searching, guard), busy: sending }}
-          >
-            {sending ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.primaryText}>{cartButtonLabel(count)}</Text>}
-          </TouchableOpacity>
-        </View>
-      ) : null}
+      <Stack.Screen options={{ title: list?.name ? `Send to ${STORE_NAME}: ${list.name}` : `Send to ${STORE_NAME}`, gestureEnabled: !sending, headerBackVisible: !sending }} />
+      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, contentStyle]}>{body()}</ScrollView>
+      {bar ? <KrogerCartBar view={bar} hint={`Opens ${cart.domain}`} note={storeNote} onAction={onBarAction} /> : null}
     </View>
   )
 }
@@ -314,21 +275,17 @@ export default function KrogerSendScreen() {
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
+    scroll: { flex: 1 },
     content: { paddingVertical: 16, paddingBottom: 40 },
     wait: { marginTop: 40 },
     panel: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, marginBottom: 12 },
-    panelTitle: { fontSize: 18, fontWeight: '700', color: colors.textPrimary, marginBottom: 8 },
     panelText: { fontSize: 15, color: colors.textPrimary, marginBottom: 8 },
     hint: { fontSize: 13, color: colors.textSecondary, marginBottom: 8 },
     error: { fontSize: 14, color: colors.dangerText, backgroundColor: colors.dangerLight, padding: 12, borderRadius: 10, marginBottom: 12 },
     primary: { minHeight: MIN_TAP_TARGET, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, marginTop: 8 },
     primaryText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600' },
-    secondary: { minHeight: MIN_TAP_TARGET, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 8, backgroundColor: colors.surfaceSecondary },
-    secondaryText: { color: colors.textPrimary, fontSize: 16, fontWeight: '600' },
     dim: { opacity: 0.5 },
     chips: { flexDirection: 'row', gap: 8, marginTop: 8 },
     chip: { minHeight: MIN_TAP_TARGET, paddingHorizontal: 16, borderRadius: 22, justifyContent: 'center', backgroundColor: colors.surfaceSecondary },
     chipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
-    bar: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 12, paddingHorizontal: 16, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-    barButton: { marginTop: 0 },
   })

@@ -74,6 +74,7 @@ export const isProcessTimer = (t: PendingTimer) => PROCESS_LIFETIME_TIMERS.some(
  */
 export const PROCESS_LIFETIME_LISTENERS: { site: RegExp; why: string }[] = [
   { site: /at watchDeviceTimeZone \(.*\/lib\/wallclock\.ts:/, why: 'the device time zone watch starts once per process, on the first deviceTimeZone() call (at import time)' },
+  { site: /at watchAppStateForKroger \(.*\/components\/grocery\/krogerRuntime\.ts:/, why: 'the wipe of the remembered product choices is registered once per process, on the first visit to the send screen' },
 ]
 
 export interface LeftListener {
@@ -84,10 +85,16 @@ export interface LeftListener {
 /** The listeners still registered after unmount that a component should have removed. */
 export function leftListeners(sets: Record<string, Set<unknown>>, origins: Map<unknown, string>): LeftListener[] {
   const out: LeftListener[] = []
+  // One per exempt site and launch: a second one from the same place is a leak like any other.
+  const exempted = new Set<RegExp>()
   for (const [kind, set] of Object.entries(sets)) {
     for (const fn of set) {
       const stack = origins.get(fn) ?? ''
-      if (PROCESS_LIFETIME_LISTENERS.some((p) => p.site.test(stack))) continue
+      const exempt = PROCESS_LIFETIME_LISTENERS.find((p) => p.site.test(stack))
+      if (exempt && !exempted.has(exempt.site)) {
+        exempted.add(exempt.site)
+        continue
+      }
       out.push({ kind, createdBy: appFrames(stack) })
     }
   }

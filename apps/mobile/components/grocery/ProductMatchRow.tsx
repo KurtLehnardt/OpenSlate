@@ -2,7 +2,7 @@ import React, { useMemo } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { formatDollars, shownPrice, type KrogerProduct } from '../../lib/grocery/kroger/match'
-import { REJECTED_ITEM_MESSAGE, maxQuantityFor, searchingLabel, selectedProduct, type SendRow } from '../../lib/grocery/kroger/send-state'
+import { REJECTED_ITEM_MESSAGE, STORE_NAME, maxQuantityFor, searchingLabel, selectedProduct, type SendRow } from '../../lib/grocery/kroger/send-state'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { ProductImage } from './ProductImage'
 
@@ -46,14 +46,14 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, onRetry }: Produc
       {row.status === 'loading' ? (
         <View style={styles.statusRow} accessible accessibilityLabel={searchingLabel(row.text)}>
           <ActivityIndicator color={accent} />
-          <Text style={styles.hint}>Searching Kroger</Text>
+          <Text style={styles.hint}>Searching {STORE_NAME}</Text>
         </View>
       ) : null}
       {row.status === 'too_short' ? <Text style={styles.hint}>This item is too short to search. Edit it on the list to add more words.</Text> : null}
       {row.status === 'error' ? (
         <View>
           <Text style={styles.error} accessibilityRole="alert">
-            {row.error ?? 'Could not search Kroger.'}
+            {row.error ?? `Could not search ${STORE_NAME}.`}
           </Text>
           <TouchableOpacity style={styles.link} onPress={() => onRetry(row.itemId)} accessibilityRole="button" accessibilityLabel={`Search again for ${row.text}`}>
             <Text style={[styles.linkText, { color: accent }]}>Search again</Text>
@@ -65,7 +65,7 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, onRetry }: Produc
           {row.error ?? REJECTED_ITEM_MESSAGE}
         </Text>
       ) : null}
-      {row.status === 'done' && row.matches.length === 0 ? <Text style={styles.hint}>Kroger found nothing for this item at your store.</Text> : null}
+      {row.status === 'done' && row.matches.length === 0 ? <Text style={styles.hint}>{STORE_NAME} found nothing for this item at your store.</Text> : null}
 
       {row.matches.map((p) => {
         const included = row.selectedUpc === p.upc

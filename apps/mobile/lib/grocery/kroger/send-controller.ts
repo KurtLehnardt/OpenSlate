@@ -8,19 +8,29 @@
  * late answer cannot bring matches, products or prices back onto the screen. A send still settles the
  * guard and reports its phase, but its rows come back wiped.
  *
+ * Partly added sends: while the rows on screen leave out what was added, the rest can be added. The guard
+ * holds from the moment the send ends, and only this controller may pass it (guardState()). Once those rows
+ * are wiped, or on a screen opened again, Add waits until the user says they checked their cart. `leftOut`
+ * counts what the rows leave out, so this also happens when they had checked before the rows became whole
+ * (after the app left the foreground, or on a screen opened again).
+ * A screen of another list only ever takes the block, never the counts, and keeps its rows.
+ *
  * The screen only renders `getState()` and forwards taps, so this file is tested on Node.
  */
 import type { CartLine, KrogerStore, Modality } from './client'
 import { KrogerHttpError } from './http'
 import { rankProducts, searchTermFor, type KrogerProduct } from './match'
 import type { ChoiceMemory } from './session'
-import type { SendGuard } from './send-guard'
+import type { GuardState, SendGuard } from './send-guard'
 import {
   IDLE,
   acknowledgeUncertain,
   beginConfirm,
   beginSend,
+  blockIfAdded,
   cancelConfirm,
+  describeCartFailure,
+  describeSent,
   includedCount,
   performOneByOne,
   performSend,
@@ -32,6 +42,9 @@ import {
   toggleSelect,
   withResults,
   wipeRows,
+  unmarked,
+  withEarlier,
+  type EarlierAdds,
   type SendOutcome,
   type SendPhase,
   type SendRow,
@@ -54,13 +67,22 @@ export interface SendControllerDeps {
   searchProducts(term: string, locationId: string, signal: AbortSignal): Promise<KrogerProduct[]>
   addToCart(lines: CartLine[], modality: Modality): Promise<void>
   guard: SendGuard
+  /** The list this screen sends from. Held in memory to tell its own sends from another list's; never logged. */
+  listId?: string
   memory: ChoiceMemory
   logError?: (scope: string, err: unknown) => void
+  now?: () => number
+  /** True while the app is really in the background (not for a brief "inactive", such as Control Center). */
+  inBackground?: () => boolean
 }
 
 export interface SendController {
   getState(): SendControllerState
   subscribe(listener: () => void): () => void
+  /** The app wide guard as this screen may act on it: its own partly added send does not stop it adding the rest. */
+  guardState(): GuardState
+  /** Takes over the result of a send that another screen started, when it ends. Returns the unsubscribe. */
+  follow(): () => void
   /** Builds the rows from the list's items. Does nothing once a search began or the items were added. */
   loadItems(items: ReadonlyArray<{ id: string; text: string; checked: boolean }>): void
   search(store: KrogerStore): Promise<void>
@@ -83,19 +105,50 @@ export interface SendController {
 
 export function createSendController(deps: SendControllerDeps): SendController {
   const log = deps.logError ?? (() => undefined)
-  let state: SendControllerState = { rows: [], skipped: 0, searched: false, searching: false, error: null, phase: IDLE }
+  const now = deps.now ?? Date.now
+  // A screen opened again while a result still waits for the user's check starts from that result. Its rows
+  // are the whole list again, so a partly added send is blocked like an unknown outcome.
+  const held = deps.guard.state() === 'unsure' && deps.guard.list() === deps.listId ? deps.guard.result() : null
+  let state: SendControllerState = { rows: [], skipped: 0, searched: false, searching: false, error: null, phase: held ? blockIfAdded(held) : IDLE }
   const listeners = new Set<() => void>()
   let epoch = 0
   let search: AbortController | null = null
   const retries = new Set<AbortController>()
   /** What the open confirmation will send: the rows and delivery choice seen when the user tapped Add. */
   let pending: { rows: SendRow[]; modality: Modality } | null = null
+  let ownSend = false
+  let lastGuard = deps.guard.state()
+  /** Added items that `state.rows` leave out. Null once the rows are the whole list again. */
+  let leftOut: EarlierAdds | null = null
+
+  /** The partly added send whose remaining rows are still on screen (also while its confirmation is open). */
+  function ownPartial(): SendPhase | null {
+    const p = state.phase.kind === 'confirming' ? state.phase.back : state.phase
+    return p?.kind === 'rejected' && p.confirmed ? p : null
+  }
+
+  function guardState(): GuardState {
+    const s = deps.guard.state()
+    const own = ownPartial()
+    return s === 'unsure' && own !== null && deps.guard.result() === own ? 'free' : s
+  }
 
   const set = (patch: Partial<SendControllerState>) => {
     state = { ...state, ...patch }
     for (const l of [...listeners]) l()
   }
   const patchRow = (itemId: string, fn: (r: SendRow) => SendRow) => set({ rows: state.rows.map((r) => (r.itemId === itemId ? fn(r) : r)) })
+
+  /** One cart add. A failure is logged with its kind and how long it took, and nothing about the items or the account. */
+  async function addLogged(lines: CartLine[], modality: Modality): Promise<void> {
+    const started = now()
+    try {
+      await deps.addToCart(lines, modality)
+    } catch (err) {
+      log('kroger-cart-add', new Error(`Cart add failed: ${describeCartFailure(err)} after ${now() - started} ms${describeSent(err)}`))
+      throw err
+    }
+  }
 
   async function searchOne(row: SendRow, store: KrogerStore, signal: AbortSignal): Promise<void> {
     const term = searchTermFor(row.text)
@@ -118,22 +171,67 @@ export function createSendController(deps: SendControllerDeps): SendController {
     }
   }
 
-  function finish(outcome: SendOutcome, e: number) {
+  /** A send from another screen ended while this one was showing its progress. */
+  function adopt() {
+    const result = deps.guard.result()
+    // Another list's send: its counts say nothing about these rows. The guard still blocks adding if it must.
+    if (!result || deps.guard.list() !== deps.listId) return
+    pending = null
+    if (result.kind === 'added') {
+      search?.abort()
+      for (const c of retries) c.abort()
+      deps.memory.clear()
+      leftOut = null
+      set({ rows: [], error: null, phase: result })
+      return
+    }
+    // The one-at-a-time offer and the marks belong to the screen that sent.
+    set({ error: null, phase: blockIfAdded(unmarked(result)) })
+  }
+
+  function finish(outcome: SendOutcome, e: number, sent: number) {
     const wiped = epoch !== e
     if (outcome.phase.kind === 'added') {
       // Done: drop what Kroger returned for this list and the remembered choices.
       deps.memory.clear()
+      leftOut = null
       set({ rows: [], error: null, phase: outcome.phase })
       return
     }
     // The app went to the background during the send: what Kroger returned is not brought back, and a
     // "send one at a time" offer would have nothing included to send.
-    const phase = wiped && outcome.phase.kind === 'rejected' ? { ...outcome.phase, oneByOne: false } : outcome.phase
-    set({ rows: wiped ? wipeRows(outcome.rows) : outcome.rows, error: null, phase })
+    let phase: SendPhase = outcome.phase
+    if (wiped && phase.kind === 'rejected') phase = blockIfAdded(unmarked(phase))
+    // A blocked partly added send shows the whole list again, as its text says (not only the rows left over).
+    if (phase.kind === 'partly') {
+      leftOut = null
+      set(wiped ? { error: null, phase } : { rows: wipeRows(state.rows), searched: false, error: null, phase })
+    } else if (wiped) {
+      // The whole list, not what this send left over: nothing added stays hidden once the rows were wiped.
+      set({ rows: wipeRows(state.rows), error: null, phase })
+    } else {
+      const added = state.rows.length - outcome.rows.length
+      const before = leftOut?.confirmed ?? 0
+      if (added > 0) leftOut = { confirmed: before + added, total: Math.max(leftOut?.total ?? 0, before + sent) }
+      set({ rows: outcome.rows, error: null, phase })
+    }
   }
 
   return {
     getState: () => state,
+    guardState,
+
+    follow() {
+      const check = () => {
+        const next = deps.guard.state()
+        const ended = lastGuard === 'in_flight' && next !== 'in_flight'
+        lastGuard = next
+        if (ended && !ownSend) adopt()
+      }
+      const off = deps.guard.subscribe(check)
+      check()
+      return off
+    },
     subscribe(l) {
       listeners.add(l)
       return () => void listeners.delete(l)
@@ -207,7 +305,7 @@ export function createSendController(deps: SendControllerDeps): SendController {
     setQuantity: (itemId, quantity) => patchRow(itemId, (r) => setQuantity(r, quantity)),
 
     requestConfirm(oneByOne, modality) {
-      const r = beginConfirm(state.phase, includedCount(state.rows), oneByOne, deps.guard.state())
+      const r = beginConfirm(state.phase, includedCount(state.rows), oneByOne, guardState())
       set({ phase: r.phase })
       if (r.proceed) pending = { rows: state.rows, modality }
       return r.proceed
@@ -221,29 +319,43 @@ export function createSendController(deps: SendControllerDeps): SendController {
     async confirmSend() {
       // Only the one open confirmation can start a send, so a double tap never adds twice.
       const before = state.phase
+      const own = ownPartial()
+      const earlier = leftOut
       const step = beginSend(before)
       set({ phase: step.phase })
       if (!step.proceed || !pending) return
       const { rows, modality } = pending
       pending = null
-      if (!deps.guard.begin()) {
+      // Adding the rest of this screen's partly added send releases that send's own hold.
+      if (own && deps.guard.result() === own) deps.guard.acknowledge()
+      ownSend = true
+      if (!deps.guard.begin(deps.listId)) {
+        ownSend = false
         set({ phase: cancelConfirm(before) })
         return
       }
-      set({ error: null })
+      const count = includedCount(rows)
+      set({ error: null, phase: { kind: 'sending', count } })
       const e = epoch
-      const run = step.oneByOne ? performOneByOne : performSend
       let outcome: SendOutcome
       try {
-        outcome = await run((lines, m) => deps.addToCart(lines, m), rows, modality)
+        outcome = step.oneByOne
+          ? await performOneByOne(addLogged, rows, modality, {
+              onProgress: (at, total) => set({ phase: { kind: 'sending', count, progress: { at, total } } }),
+              shouldStop: deps.inBackground,
+            })
+          : await performSend(addLogged, rows, modality)
       } catch (err) {
         // The run reports its own failures; this is only a net so the guard is never left taken.
         log('kroger-send', err)
         outcome = { phase: { kind: 'uncertain' }, rows: [...rows] }
       }
-      // Settled even when the screen has been left, so the guard never stays taken.
-      deps.guard.settle(outcome.phase.kind === 'added' ? 'added' : outcome.phase.kind === 'uncertain' ? 'uncertain' : 'rejected')
-      finish(outcome, e)
+      const result = withEarlier(earlier, outcome.phase)
+      // Settled even when the screen has been left, so the guard never stays taken, and a screen opened
+      // meanwhile can show the result.
+      deps.guard.settle(result)
+      ownSend = false
+      finish({ ...outcome, phase: result }, e, count)
     },
 
     acknowledge() {
@@ -258,8 +370,17 @@ export function createSendController(deps: SendControllerDeps): SendController {
       pending = null
       let phase = state.phase
       // A stale tap on the open confirmation must stop at beginSend, and a rejected banner would offer
-      // a one-at-a-time send of rows that are gone.
+      // a one-at-a-time send of rows that are gone. A partly added send becomes a block: the list is about
+      // to show the added items again.
       if (phase.kind === 'confirming') phase = cancelConfirm(phase)
+      phase = blockIfAdded(phase)
+      // The rows are about to be whole again. If they left added items out, say so and block, even after an
+      // earlier check: that check was made with only the rest on screen. A send in flight carries the count itself.
+      if (leftOut && (phase.kind === 'idle' || phase.kind === 'rejected')) {
+        phase = { kind: 'partly', ...leftOut }
+        deps.guard.hold(phase, deps.listId)
+      }
+      leftOut = null
       if (phase.kind === 'rejected') phase = IDLE
       set({ searching: false, searched: false, error: null, rows: wipeRows(state.rows), phase })
     },
@@ -267,6 +388,9 @@ export function createSendController(deps: SendControllerDeps): SendController {
     dispose() {
       search?.abort()
       for (const c of retries) c.abort()
+      // A screen opened again lists every item, so the same rule as background() applies to it. No effect
+      // while a check is already due or a send is in flight (that send carries the count itself).
+      if (leftOut) deps.guard.hold({ kind: 'partly', ...leftOut }, deps.listId)
     },
   }
 }
