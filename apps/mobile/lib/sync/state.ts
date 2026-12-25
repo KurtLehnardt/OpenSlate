@@ -294,8 +294,8 @@ export type ReferencedTables = (table: string, on: 'cascade' | 'setNull') => Pro
 /**
  * The rows that `name` can have gone with, when a person here deleted one of them and the cascade took `name`. A delete
  * logs a row before the parent it went with, so they are the deletions right after its own, of a table it can go with,
- * directly or through another such row. An edit between them that only cleared a reference to a deleted row belongs to
- * the same delete.
+ * directly or through another such row. An edit between them of a row that can have a reference to one of them, which the
+ * delete clears before or after that row's own entry, belongs to the same delete.
  */
 async function goneWith(log: readonly LogEntry[], name: string, tables: ReferencedTables): Promise<string[]> {
   let at = log.length - 1
@@ -306,7 +306,7 @@ async function goneWith(log: readonly LogEntry[], name: string, tables: Referenc
   const out: string[] = []
   for (const e of log.slice(at + 1)) {
     if (e.op !== 'D') {
-      if (e.op === 'U' && (await tables(e.table_name, 'setNull')).some((t) => deleted.has(t))) continue
+      if (e.op === 'U' && (await tables(e.table_name, 'setNull')).some((t) => deleted.has(t) || above.has(t))) continue
       break
     }
     deleted.add(e.table_name)

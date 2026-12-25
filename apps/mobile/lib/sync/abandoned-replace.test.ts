@@ -659,6 +659,21 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     }
   })
 
+  it('rows the iPad never had: one that others changed or added to meanwhile stays, one they did not goes', async () => {
+    const h = await threeDevices([])
+    await turnOffSync(h.ipad.db)
+    for (const row of [event('E'), event('F'), chore('T'), chore('U')]) await h.phone.insert(...row)
+    await ok(h.phone)
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.update('events', 'E', { title: 'Later' })
+    await h.phone.insert(...assigned('xU', 'U'))
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    await expectRows(h, ['events:E', 'tasks:U', 'task_members:xU'], ['events:F', 'tasks:T'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('events', 'E'))?.title, d.name).toBe('Later')
+  })
+
   it('a dinner moved meanwhile to a recipe the iPad never had keeps it, though the recipe is older than the Replace', async () => {
     const h = await threeDevices([dinner('M')])
     await turnOffSync(h.ipad.db)
@@ -693,6 +708,8 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     const h = await threeDevices([event('F')], 1)
     await turnOffSync(h.ipad.db)
     for (const t of ['task_completions', 'event_members', 'task_members', 'events', 'tasks', 'list_items', 'lists', 'members', 'households']) await h.ipad.db.run(`DELETE FROM ${t}`)
+    // A restored backup leaves no deletions in the log.
+    await h.ipad.db.run('DELETE FROM change_log')
     await h.ipad.insert('households', { id: 'h2', name: 'Cabin', timezone: 'America/New_York' })
     await claim(h)
     await uploadPart(h, 1)
@@ -736,6 +753,7 @@ describe('a row that lost its key to one that then went with its parent', () => 
   const PARENTS: [string, FoldCase, string][] = [
     ['an event', { ...FOLDS[2], seed: [event('P'), eventMember('z', 'P', 'm1')] }, 'events:P'],
     ['a chore', { ...FOLDS[3], seed: [chore('P'), assigned('z', 'P', 'm1')] }, 'tasks:P'],
+    ['a chore that was done once', { ...FOLDS[3], seed: [chore('P'), assigned('z', 'P', 'm1'), ['task_completions', { id: 'done', task_id: 'P', member_id: 'm1', completed_at: '2026-12-01T09:00:00.000Z' }]] }, 'tasks:P'],
     ['a dinner', FOLDS[1], 'meals:M'],
     ['a dinner whose event has a person twice', { ...FOLDS[2], seed: [dinner('M'), event('P', { meal_id: 'M' }), eventMember('z', 'P', 'm1')] }, 'meals:M'],
     ['a series whose occurrence has a person twice', { ...FOLDS[2], seed: [event('S', { recurrence_rule: 'FREQ=WEEKLY' }), event('P', { recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' }), eventMember('z', 'P', 'm1')] }, 'events:S'],
