@@ -6,8 +6,8 @@
 import type { EventRecord } from '../../../db/rows'
 import { expandEventRows } from '../../../recurrence'
 import { MEMBER_COLORS } from '../../../member-colors'
-import type { Rng } from './household'
 import type { Choice, Family } from './family'
+import type { FamilyDevice, Rng } from './household'
 import type { Person } from './people'
 
 const SECOND = 1_000
@@ -24,7 +24,7 @@ const CHORES = ['Dishes', 'Vacuum', 'Trash', 'Laundry']
 const EVENTS = ['Piano', 'Dentist', 'Football', 'Dinner out']
 
 /** What two people can see to at once: a part of the names of the actions in `act`. */
-const TOPICS = ['list', 'item', 'chore', 'reward', 'event', 'day', 'series', 'dinner', 'recipe', 'pantry', 'photo', 'album', 'member']
+const TOPICS = ['list', 'item', 'chore', 'reward', 'event', 'day', 'series', 'dinner', 'recipe', 'pantry', 'photo', 'album', 'member', 'member']
 
 export interface LifeStats {
   actions: number
@@ -34,6 +34,10 @@ export interface LifeStats {
   turnedOn: Record<string, number>
   left: number
   between: number
+  /** Actions while another device was uploading the household. */
+  duringUpload: number
+  /** Uploads that a closed app or a person stopped in the middle. */
+  stopped: number
 }
 
 interface Row {
@@ -41,9 +45,11 @@ interface Row {
 }
 
 export class Life {
-  readonly stats: LifeStats = { actions: 0, closed: 0, offline: 0, turnedOff: 0, turnedOn: {}, left: 0, between: 0 }
+  readonly stats: LifeStats = { actions: 0, closed: 0, offline: 0, turnedOff: 0, turnedOn: {}, left: 0, between: 0, duringUpload: 0, stopped: 0 }
   private readonly r: Rng
   private words = 0
+  /** The devices whose person stopped a Replace or a merge in the middle. */
+  private readonly halfway = new Set<FamilyDevice>()
   /** Whether somebody acts in the middle of a device's request now. */
   private within = false
   /** While two people see to the same thing: which of the rows on their screens it is (0 to 1). */
@@ -72,6 +78,7 @@ export class Life {
       const about = r.pick(TOPICS)
       this.focus = r.next()
       for (const q of f.people) if (q !== p || r.chance(0.3)) await this.act(q, about)
+      if (r.chance(0.5) && !this.without.has('between')) await this.sameMoment(about)
       this.focus = null
     } else {
       await this.happens(p)
@@ -85,6 +92,27 @@ export class Life {
       if (!q.device.syncOn && r.chance(0.25) && !this.without.has('sharing')) await this.sharing(q)
     }
     await this.pass(r.pick(PAUSES))
+  }
+
+  /** Somebody else changes the same thing, and their device sends it, after this device has looked and before it saves. */
+  private async sameMoment(about: string): Promise<void> {
+    const { f, r } = this
+    const [p, other] = [r.pick(f.people), r.pick(f.people)]
+    const d = p.device
+    if (d === other.device || !d.running || !d.online) return
+    await this.act(p, about)
+    d.onRequest = async (method, phase) => {
+      if (this.within || method !== 'modifyAtomic' || phase !== 'before') return
+      d.onRequest = null
+      this.within = true
+      this.stats.between++
+      f.house.note(`(while ${d.name} is about to save:)`)
+      await this.act(other, about)
+      await other.device.sync()
+      this.within = false
+    }
+    await d.sync()
+    d.onRequest = null
   }
 
   private async pass(ms: number): Promise<void> {
@@ -166,11 +194,52 @@ export class Life {
       stats.turnedOff++
       return f.turnOff(p)
     }
-    const choice = r.pick<Choice>(['use', 'use', 'replace', 'merge'])
+    // Merge is only offered after an upload that stopped (7.2 step 4).
+    const choice = r.pick<Choice>(this.halfway.delete(d) ? ['merge', 'merge', 'merge', 'replace', 'use'] : ['use', 'use', 'replace', 'merge'])
     if (this.without.has(choice)) return
+    if (!this.without.has('uploads')) this.disturb(p)
     const said = await f.turnOn(p, choice)
+    d.onRequest = null
+    if (d.running) d.keepOpen()
+    else stats.stopped++
     const key = `${choice}: ${said}`
     stats.turnedOn[key] = (stats.turnedOn[key] ?? 0) + 1
+  }
+
+  /** What the upload that follows a turn-on meets: the app is closed, or the others go on meanwhile, and the person may stop it. */
+  private disturb(p: Person): void {
+    const { r, f } = this
+    const d = p.device
+    const how = r.next()
+    if (how < 0.3) d.closeAfter(20 + r.int(400))
+    if (how < 0.3 || how > 0.85) return
+    const stops = r.chance(0.6)
+    let left = 1 + r.int(stops ? 5 : 12)
+    const began = () => f.began.replace + f.began.merge
+    const before = began()
+    d.onRequest = async () => {
+      if (this.within || --left > 0) return
+      // Only a Replace or a merge can be stopped, and only once the choice was made.
+      if (stops && !(began() > before && this.uploading(d))) return
+      d.onRequest = null
+      this.within = true
+      f.house.note(`(while ${d.name} is in the middle of ${this.uploading(d) ? 'an upload' : 'turning sharing on'}:)`)
+      for (const q of f.people) {
+        if (q.device === d) continue
+        await this.act(q)
+        if (r.chance(0.6)) await q.device.sync()
+      }
+      if (stops) {
+        this.stats.stopped++
+        this.halfway.add(d)
+        await f.turnOff(p)
+      }
+      this.within = false
+    }
+  }
+
+  private uploading(d: FamilyDevice): boolean {
+    return d.installed && d.kv('sync.upload') !== null
   }
 
   /** A row of this device's own database, as the person sees it on the screen, or null. */
@@ -191,6 +260,7 @@ export class Life {
     await d.openApp()
     if (!d.running) return
     this.stats.actions++
+    if (this.f.devices.some((o) => o !== d && this.uploading(o))) this.stats.duringUpload++
     const day = (n: number) => `2026-12-${String(n).padStart(2, '0')}`
     const active = () => this.one<{ id: string; role: string }>(p, 'SELECT id, role FROM members WHERE deleted_at IS NULL ORDER BY id')
     const list = () => this.one(p, 'SELECT id FROM lists ORDER BY id')
@@ -206,7 +276,7 @@ export class Life {
       'delete item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.deleteItem(i.id)),
       'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
 
-      'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 1 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),
+      'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 2 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),
       'edit chore': async () => this.on(chore(), (c) => p.editChore(c.id, r.chance(0.5) ? { title: this.word('Chore') } : { star_value: 1 + r.int(5) })),
       'assign chore': async () => this.on(chore(), (c) => p.editChore(c.id, { memberIds: [...new Set([active()!.id, active()!.id])] })),
       'delete chore': async () => (r.chance(0.5) ? this.on(chore(), (c) => p.deleteChore(c.id)) : null),
@@ -215,10 +285,19 @@ export class Life {
       'skip chore': async () => this.on(chore(), (c) => p.skipChore(c.id, active()!.id)),
       'undo completion': async () => this.on(this.one(p, 'SELECT id FROM task_completions ORDER BY id'), (c) => p.undoCompletion(c.id)),
 
-      'add reward': () => p.addReward(this.word('Reward'), 1 + r.int(2)),
-      'edit reward': async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.editReward(w.id, { star_cost: 1 + r.int(6) })),
+      'add reward': () => p.addReward(this.word('Reward'), 1),
+      'edit reward': async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.editReward(w.id, { star_cost: 1 + r.int(3) })),
       'delete reward': async () => (r.chance(0.4) ? this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.deleteReward(w.id)) : null),
-      redeem: async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.redeem(w.id, (this.one(p, "SELECT member_id AS id FROM task_completions WHERE status = 'done' ORDER BY id") ?? active()!).id)),
+      'redeem reward': async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.redeem(w.id, (this.one(p, "SELECT member_id AS id FROM task_completions WHERE status = 'done' ORDER BY id") ?? active()!).id)),
+      // A child gets what it did a chore for.
+      'chore for a reward': async () =>
+        this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) =>
+          this.on(chore(), async (c) => {
+            const m = active()!.id
+            await p.completeChore(c.id, m)
+            return p.redeem(w.id, m)
+          })
+        ),
       'decide redemption': async () => this.on(this.one(p, "SELECT id FROM reward_redemptions WHERE status = 'pending' ORDER BY id"), (x) => p.decideRedemption(x.id, r.chance(0.7))),
 
       'add event': () => p.addEvent({ title: this.word(r.pick(EVENTS)), start_time: `${day(2 + r.int(18))}T10:00:00`, end_time: null, memberIds: r.chance(0.5) ? [active()!.id] : [] }),
@@ -268,6 +347,7 @@ export class Life {
 
       'add member': async () => (r.chance(0.3) ? p.addMember(this.word('Guest'), r.pick(MEMBER_COLORS), r.pick(['member', 'child'] as const)) : null),
       'edit member': async () => this.on(active(), (m) => p.editMember(m.id, { color: r.pick(MEMBER_COLORS) })),
+      'edit another member': async () => this.on(active(), (m) => p.editMember(m.id, { color: r.pick(MEMBER_COLORS) })),
       'remove member': async () => (r.chance(0.3) ? this.on(this.one(p, "SELECT id FROM members WHERE deleted_at IS NULL AND name LIKE 'Guest%' ORDER BY id"), (m) => p.removeMember(m.id)) : null),
       'rename household': () => p.renameHousehold(this.word('Home')),
       'change settings': () => p.patchSettings({ [r.pick(['a', 'b'])]: ++this.words }),

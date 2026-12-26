@@ -92,6 +92,27 @@ describe('1. two people add the same thing at the same time', () => {
     expect(everywhere(f, 'SELECT id, quantity FROM pantry_items')).toEqual([{ id: first.id, quantity: '5' }])
   })
 
+  it('KNOWN FAULT, not fixed: an item is renamed to another one while somebody changes it, and the amount of the other counts twice', async () => {
+    const f = await sharing()
+    const milk = got(await f.wall.addPantry('1 milk'))
+    await f.wall.addPantry('3 flour')
+    await f.sync()
+    // Cleo's rename reaches iCloud after Ben's phone has looked for changes, and before it saves its own.
+    during(f.phoneB, 'modifyAtomic', 'before', async () => {
+      await f.wall.editPantry(milk.id, { name: 'flour' })
+      await f.ipad.sync()
+    })
+    await f.ben.editPantry(milk.id, { quantity: '2' })
+    await f.phoneB.sync()
+    expect(f.phoneB.onRequest).toBeNull()
+    await f.everybodyBack()
+    const known = KNOWN_FAULTS.find((k) => k.name.startsWith('an item is renamed to another one'))!
+    const faults = await f.faults()
+    expect(faults.filter((x) => !known.is.test(x)), `${f.story()}\n`).toEqual([])
+    if (faults.length === 0) throw new Error(`"${known.name}" is fixed: write this story as an ordinary test with 4 flour, and take the fault out of KNOWN_FAULTS`)
+    expect(everywhere(f, 'SELECT name, quantity FROM pantry_items')).toEqual([{ name: 'flour', quantity: '7' }])
+  })
+
   it('a dinner for the same day: the one planned last stays, with its calendar event (8.5)', async () => {
     const f = await sharing()
     const soup = got(await f.wall.addRecipe('Soup'))
@@ -474,7 +495,25 @@ describe('9b. a person goes on while their phone is sending', () => {
 })
 
 describe('10. one device replaces the household in iCloud while another has changes waiting', () => {
-  it('what the other added stays, its later edit stays, and the rest is as on the replacing device (11.2)', async () => {
+  it('what the other added before it stays, and its edit gives way to the replacing device (11.2)', async () => {
+    const f = await sharing()
+    const list = got(await f.wall.addList('Groceries'))
+    await f.wall.addItem(list.id, 'Milk')
+    const chore = got(await f.wall.addChore('Dishes'))
+    await f.sync()
+    await f.turnOff(f.wall)
+    // Ben has changes waiting when the iPad replaces the household.
+    offline(f.phoneB)
+    await f.ben.addItem(list.id, 'Bread')
+    await f.ben.editChore(chore.id, { title: 'Dishes tonight' })
+    await f.house.wait(MINUTE)
+    await f.turnOn(f.wall, 'replace')
+    await allWell(f)
+    expect(everywhere(f, 'SELECT text FROM list_items ORDER BY text')).toEqual([{ text: 'Bread' }, { text: 'Milk' }])
+    expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Dishes' }])
+  })
+
+  it('what the other adds after it stays, its later edit stays, and the rest is as on the replacing device (11.2)', async () => {
     const f = await sharing()
     const list = got(await f.wall.addList('Groceries'))
     await f.wall.addItem(list.id, 'Milk')
@@ -488,7 +527,7 @@ describe('10. one device replaces the household in iCloud while another has chan
     const lost = got(await f.ann.addChore('Only in iCloud'))
     await f.ann.editChore(other.id, { title: 'Vacuum downstairs' })
     await f.house.wait(MINUTE)
-    // Ben has changes waiting when the iPad replaces the household.
+    // Ben's phone has no network when the iPad replaces the household, and he goes on.
     offline(f.phoneB)
     await f.turnOn(f.wall, 'replace')
     await f.house.wait(MINUTE)
@@ -664,5 +703,60 @@ describe('the checks themselves', () => {
     expect(f.record.faults(new Map(Object.entries(rest))).join()).toMatch(/"Milk" is missing: the wall tablet entered it and nobody deleted it/)
     await f.wall.deleteItem(item.id)
     expect(f.record.faults(rows).join()).toMatch(/"Milk" is back: the wall tablet deleted it/)
+  })
+
+  it('find a member who vanished, and what is lost without a reason', async () => {
+    const f = await sharing()
+    const list = got(await f.wall.addList('Groceries'))
+    await f.sync()
+    await f.turnOff(f.ann)
+    await f.ann.deleteList(list.id)
+    await f.turnOn(f.ann, 'use')
+    const soup = got(await f.wall.planMeal('2026-12-03', 'Soup'))
+    await f.sync()
+    await f.wall.moveMeal(soup.id, '2026-12-05')
+    await f.sync()
+    const pasta = got(await f.ben.planMeal('2026-12-03', 'Pasta'))
+    const milk = got(await f.wall.addItem(list.id, 'Milk'))
+    const piano = got(await f.wall.addEvent({ title: 'Piano', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=DAILY' }))
+    await f.wall.editEvent(occurrenceId(piano, '2026-12-04T17:00:00'), { title: 'Recital' }, 'this')
+    offline(f.phoneA, f.phoneB)
+    const eggs = got(await f.ann.addPantry('2 eggs'))
+    await f.ben.addPantry('3 eggs')
+    await allWell(f)
+
+    const rows = f.ipad.rows()
+    const said = (...changes: [name: string, change: object | null][]) => {
+      const wrong = new Map(rows)
+      for (const [name, change] of changes) {
+        if (change) wrong.set(name, { ...rows.get(name)!, ...change })
+        else wrong.delete(name)
+      }
+      return f.checkRows(wrong).join('\n')
+    }
+    expect(said()).toBe('')
+    expect(said([`members:${f.members.ben}`, { deleted_at: '2026-12-02T00:00:00.000Z' }])).toMatch(/"Ben" is not a member any more, though nobody removed them/)
+    // Ann had deleted the list while her phone was not sharing, and took the household back before anybody heard of it.
+    expect(said([`list_items:${milk.id}`, null])).toMatch(/"Milk" is missing/)
+    expect(said([`list_items:${milk.id}`, null], [`lists:${list.id}`, null])).toMatch(/"Groceries" is missing/)
+    // Another dinner had that day before, and had left it.
+    expect(said([`meals:${pasta.id}`, null])).toMatch(/"Pasta" is missing/)
+    const [recital] = [...rows].find(([, row]) => row.recurrence_parent_id)!
+    expect(said([recital, { recurrence_parent_id: null }])).toMatch(/an edited day has no series any more: "Recital"/)
+    expect(said([`pantry_items:${eggs.id}`, { quantity: '3' }])).toMatch(/the pantry has 3 "eggs", less than the 5 it must have/)
+  })
+
+  it('find an item that waited on a phone and was lost when another device replaced the household', async () => {
+    const f = await sharing()
+    const list = got(await f.wall.addList('Groceries'))
+    await f.sync()
+    await f.turnOff(f.wall)
+    offline(f.phoneB)
+    const bread = got(await f.ben.addItem(list.id, 'Bread'))
+    await f.turnOn(f.wall, 'replace')
+    await allWell(f)
+    const rows = f.ipad.rows()
+    rows.delete(`list_items:${bread.id}`)
+    expect(f.checkRows(rows).join()).toMatch(/"Bread" is missing: Ben's phone entered it and nobody deleted it/)
   })
 })

@@ -383,7 +383,7 @@ export class FamilyDevice {
       this.house.activity++
       if (launch.step()) return never()
       this.house.pass(40)
-      await this.onRequest?.(method, 'before')
+      await this.meanwhile(method, 'before')
       if (launch.dead) return never()
       if (!this.online && !LOCAL_REQUESTS.has(method)) throw failure('networkUnavailable')
       const lost = this.loseAnswerOf === method
@@ -393,9 +393,11 @@ export class FamilyDevice {
         throw err
       })
       this.trace(method, args, lost ? 'the answer is lost' : answer)
+      if (lost) this.house.met.lostAnswers++
+      if (method === 'modifyAtomic' && !(answer as ModifyResult).ok) this.house.met.refusedSaves++
       this.house.activity++
       this.house.pass(40)
-      await this.onRequest?.(method, 'after')
+      await this.meanwhile(method, 'after')
       if (launch.step()) return never()
       if (lost) throw failure('responseLost')
       return method === 'fetchDatabaseChanges' && !this.house.oldDeletionsReported ? this.latestOnly(answer as DatabaseChanges) : answer
@@ -409,6 +411,16 @@ export class FamilyDevice {
         return (...args: unknown[]) => request(String(key), async () => fn.apply(target, args), args)
       },
     })
+  }
+
+  private async meanwhile(method: string, phase: 'before' | 'after'): Promise<void> {
+    if (!this.onRequest) return
+    this.house.held++
+    try {
+      await this.onRequest(method, phase)
+    } finally {
+      this.house.held--
+    }
   }
 
   /** One request in the diary (Household.traced): what it asked for and what came back, by record name. */
@@ -475,8 +487,12 @@ export class Household {
   time: number
   /** Counts statements and requests: nothing is under way when it stands still. */
   activity = 0
+  /** How many requests are held up by an `onRequest` that has not finished. */
+  held = 0
   /** Called before each moment that passes. */
   onTick: (() => void) | null = null
+  /** What came of requests so far, for a test that must have met it. */
+  readonly met = { lostAnswers: 0, refusedSaves: 0 }
   /** Whether every request goes into the diary too. */
   traced = false
   /** Whether iCloud still reports the deletion of a zone that the user has again (FamilyDevice.latestOnly). */
@@ -567,11 +583,15 @@ export class Household {
     for (const [id, t] of this.timers) if (t.device === device) this.timers.delete(id)
   }
 
-  /** Until nothing is under way: no statement and no request for two rounds of the event loop. */
+  /**
+   * Until nothing is under way: no statement and no request for two rounds of the event loop, and nobody still acting
+   * in the middle of a request (except for what waits there itself).
+   */
   async settle(): Promise<void> {
+    const held = this.held
     for (let quiet = 0, seen = -1; quiet < 2; ) {
       await macrotask()
-      quiet = this.activity === seen ? quiet + 1 : 0
+      quiet = this.activity === seen && this.held <= held ? quiet + 1 : 0
       seen = this.activity
     }
   }
