@@ -782,4 +782,28 @@ describe('the checks themselves', () => {
     rows.delete(`list_items:${bread.id}`)
     expect(f.checkRows(rows).join()).toMatch(/"Bread" is missing: Ben's phone entered it and nobody deleted it/)
   })
+
+  it('know a photo that nobody has only when the person who added it deleted it before it was sent', async () => {
+    const f = await sharing()
+    f.house.ck.inject({ method: 'saveFile', code: 'networkFailure', times: 100 })
+    const add = async (content: string) => {
+      const before = new Set(f.phoneA.rows().keys())
+      await f.ann.addPhoto(null, content)
+      return got([...f.phoneA.rows().keys()].find((name) => name.startsWith('media:') && !before.has(name)))
+    }
+    const [beach, garden] = [await add('beach'), await add('garden')]
+    await f.sync()
+    expect(f.record.wasSent(beach) && f.record.wasSent(garden)).toBe(true)
+    await f.turnOff(f.ann)
+    await f.ann.deletePhoto(beach.slice('media:'.length))
+    f.house.ck.clearInjections()
+    await f.turnOn(f.ann, 'use')
+    // The garden is on every device now; the beach is an empty place ("Not shared yet", section 9).
+    await allWell(f)
+    expect(f.ipad.rows().has(beach)).toBe(true)
+    expect([f.record.photoNeverSent(beach), f.record.photoNeverSent(garden)]).toEqual([true, false])
+
+    for (const d of f.devices) d.disk.remove(d.filePath('photo', String(d.rows().get(garden)!.file_name)))
+    expect((await f.faults()).join()).toMatch(/photo .* differs: \[null,null,null\]/)
+  })
 })

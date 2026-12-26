@@ -315,6 +315,8 @@ export class Family {
     for (const [name, row] of final) {
       if (parseRecordName(name)!.table !== 'media') continue
       const contents = this.devices.map((d) => d.disk.read(d.filePath('photo', String(row.file_name)))?.content ?? null)
+      const nowhere = contents.every((c) => c === null) && !ck.fileNames(this.zone).includes(`file:photo:${String(row.file_name)}`)
+      if (nowhere && this.record.photoNeverSent(name)) continue
       if (contents[0] === null || contents.some((c) => c !== contents[0])) out.push(`photo ${String(row.file_name)} differs: ${JSON.stringify(contents)}`)
     }
 

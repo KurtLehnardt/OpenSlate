@@ -401,6 +401,15 @@ export class FamilyRecord {
   }
 
   /**
+   * Whether the person who added this photo deleted it before its file was sent, and joined before the deletion was sent:
+   * the row is back (11.2), and nobody has the file ("Not shared yet", section 9).
+   */
+  photoNeverSent(name: string): boolean {
+    const e = this.entries.get(name)
+    return !!e && e.deletions.some((d) => d.undone === NEVER_SENT && d.by === e.versions[0]?.by)
+  }
+
+  /**
    * How much of the pantry item `key` can count twice because an item was renamed to it, which took over the amount of
    * the one that had the name, while another device changed the renamed item without knowing (KNOWN_FAULTS); 0 when
    * nothing like it happened.
@@ -489,7 +498,8 @@ export class FamilyRecord {
       for (const other of byKey.get(key) ?? []) {
         if (other === e || asked.includes(other)) continue
         if (!this.metOn(key, e, other)) continue
-        if (final.has(other.name) || other.mayGo || other.deletions.some((d) => d.at > entered)) return true
+        // A deletion counts from when this row's device had not heard of it yet (it still had the other row).
+        if (final.has(other.name) || other.mayGo || other.deletions.some((d) => d.at > entered || e.versions[0].saw.has(other.name))) return true
         // The other row moved on, and lost its next place to a third one.
         if (other.deletions.length === 0 && this.absenceExplained(other, final, byKey, [...asked, e])) return true
       }
@@ -574,8 +584,15 @@ export class FamilyRecord {
       (PARENTS[e.table] ?? []).some(([column, table]) =>
         this.entries.get(`${table}:${String(w.row[column])}`)?.deletions.some((d) => d.by !== w.by && d.undone !== null && d.undone !== NEVER_SENT && w.at < d.until)
       )
+    // 8.4: a removal is sticky, and the device that made it stamps the version it merges it with anew. An edit of the
+    // removed member made elsewhere without knowing the removal is concurrent with that, and the later stamp wins (8.3).
+    const removedMeanwhile = (w: Version) =>
+      e.table === 'members' &&
+      row.deleted_at !== null &&
+      w.row.deleted_at === null &&
+      e.versions.some((x) => x.row.deleted_at === row.deleted_at && x.by !== w.by && x.at < w.at && !this.chainOf(w).has(x))
     const superseded = (v: Version) =>
-      e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v) && !cleared(w, v) && !undone(w, v) && !dropped(w))
+      e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v) && !cleared(w, v) && !undone(w, v) && !dropped(w) && !removedMeanwhile(w))
     return e.versions.some((v) => plain(v.row, v.at) === shown && !superseded(v))
   }
 }
