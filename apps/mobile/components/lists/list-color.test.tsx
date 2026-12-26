@@ -28,6 +28,11 @@ vi.mock('react-native', async () => {
   const { createElement: h } = await import('react')
   return {
     ...reactNativeMock,
+    // The two props of the dialog that only matter on a device, kept where a test can read them.
+    Modal: ({ visible, supportedOrientations, children }: { visible?: boolean; supportedOrientations?: string[]; children?: ReactNode }) =>
+      visible ? h('div', { 'data-orientations': supportedOrientations?.join(' ') }, children) : null,
+    ScrollView: ({ keyboardShouldPersistTaps, ...p }: { keyboardShouldPersistTaps?: string; children?: ReactNode }) =>
+      h('div', { 'data-persist-taps': keyboardShouldPersistTaps }, h(reactNativeMock.ScrollView, p)),
     FlatList: () => null,
     RefreshControl: () => null,
     ActivityIndicator: () => null,
@@ -217,6 +222,12 @@ describe('the list dialog', () => {
     expect(d.calls).toEqual({ colors: [null], submit: 1 })
   })
 
+  it('works with the keyboard up and in landscape: one tap picks a colour', () => {
+    const { host } = dialog('Food', null)
+    expect(labelled(host, 'List color')!.closest('[data-persist-taps]')!.getAttribute('data-persist-taps')).toBe('handled')
+    expect(host.querySelector('[data-orientations]')!.getAttribute('data-orientations')!.split(' ')).toContain('landscape')
+  })
+
   it('cannot save without a name', async () => {
     const d = dialog('  ', null)
     expect(labelled(d.host, 'Save list')!.getAttribute('aria-disabled')).toBe('true')
@@ -317,6 +328,7 @@ describe('the list header', () => {
     await click(title(host))
     await click(labelled(host, 'Color Teal')!)
     await click(labelled(host, 'Cancel')!)
+    expect(labelled(host, 'List name')).toBeUndefined()
     await click(title(host))
     expect(labelled(host, 'No color')!.getAttribute('aria-selected')).toBe('true')
     await click(labelled(host, 'Save list')!)
