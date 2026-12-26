@@ -1251,9 +1251,17 @@ export async function runMigrations(d: Driver, migrations: readonly Migration[] 
 export const CHANGE_LOG_COMPACT_THRESHOLD = 5000
 
 /**
- * Keep only the latest change_log row per (table_name, row_id); surviving
- * rows keep their seq, so the log stays in order. A no-op (one COUNT) while
+ * Keep only the latest change_log row per (table_name, row_id), and the first
+ * one that is not a deletion; surviving rows keep their seq, so the log stays in order. A no-op (one COUNT) while
  * the log has at most `threshold` rows. Resolves the number of rows removed.
+ *
+ * That first one tells sync that a row it deleted, because the row lost its
+ * place, had been moved here before and iCloud never got the move, and since
+ * when (docs/specs/household-sync.md 8.2 step 4.1). The push deletes both.
+ *
+ * The inserts of the household stay too: a restore logs one after the deletions
+ * of the rows it replaced, and a merge tells by it that no person made those
+ * (7.2 step 4, #432).
  *
  * Safe whenever no sync push is in flight (it runs at startup, before sync).
  */
@@ -1266,7 +1274,9 @@ export async function compactChangeLog(
   if (!row || row.n <= threshold) return 0
   const { changes } = await d.run(
     `DELETE FROM change_log
-      WHERE seq NOT IN (SELECT max(seq) FROM change_log GROUP BY table_name, row_id)`
+      WHERE seq NOT IN (SELECT max(seq) FROM change_log GROUP BY table_name, row_id)
+        AND seq NOT IN (SELECT min(seq) FROM change_log WHERE op <> 'D' GROUP BY table_name, row_id)
+        AND NOT (table_name = 'households' AND op = 'I')`
   )
   return changes
 }

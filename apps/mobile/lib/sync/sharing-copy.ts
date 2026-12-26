@@ -249,7 +249,7 @@ export function turnOnMessage(r: TurnOnResult | MarkerFailed | AppBusy): Message
     case 'not_owner':
       return { title: 'Not available', message: 'Only the owner of the household can turn on sharing this way.' }
     case 'busy':
-      return { title: 'Another device is uploading', message: 'Another device is uploading the household, or it stopped before it finished. Try again when it has finished. If it does not finish, try again after ten minutes or more: this device then shows what you can do, if nothing has changed in iCloud since.' }
+      return { title: 'Another device is uploading', message: 'Another device is uploading the household, or it stopped before it finished. Try again when it has finished. If it does not finish, try again after ten minutes or more: this device then shows what you can do, if that upload has not gone on since.' }
     case 'update_required':
       return { title: 'Update OpenSlate first', message: 'The household in iCloud was written by a newer version of OpenSlate. Update OpenSlate on this device, then try again.' }
     case 'other_household':
@@ -366,7 +366,7 @@ export const REPLACE_QUESTION: Message = {
 export const MERGE_QUESTION: Message = {
   title: 'Merge with the household in iCloud?',
   message:
-    'What is in iCloud and what is on this device both stay, for every device that shares the household. Where the same thing was changed in both, the later change stays. What was deleted on this device is deleted in iCloud too. Something that was deleted on another device can come back if this device still has it.',
+    'What is in iCloud and what is on this device both stay, for every device that shares the household. Of two dinners on the same day, only the one added last stays. Where the same thing was changed in both, the later change stays. What was deleted on this device is deleted in iCloud too, but not what was deleted before a backup was restored on it. Something that was deleted on another device can come back if this device still has it.',
 }
 
 /** The question before Delete the household from iCloud (7.2 step 4, 11.1). */
