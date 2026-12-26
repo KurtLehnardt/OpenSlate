@@ -42,7 +42,7 @@ export type Choice = 'use' | 'replace' | 'merge'
 const MINUTE = 60_000
 
 /** The iPad's PIN, and a secret in its Keychain: neither may ever leave the iPad (section 10). */
-const PIN = '4826'
+export const PIN = '4826'
 export const CANARY_SECRET = 'canary-kroger-secret'
 const CANARY_TIME = '07:37'
 

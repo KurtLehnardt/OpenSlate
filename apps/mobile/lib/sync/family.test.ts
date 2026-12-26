@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { expandEventRows, occurrenceId } from '../recurrence'
 import { STALE_UPLOAD_MS } from './engine'
 import type { FamilyDevice } from './testing/family/household'
-import { Family, KNOWN_FAULTS } from './testing/family/family'
+import { CANARY_SECRET, Family, KNOWN_FAULTS, PIN } from './testing/family/family'
 
 vi.mock('expo-secure-store', () => import('./testing/family/keychain'))
 vi.mock('../db/expo-driver', () => ({
@@ -52,6 +52,15 @@ async function allWell(f: Family): Promise<void> {
   await f.everybodyBack()
   const faults = await f.faults()
   expect(faults, `${f.story()}\n`).toEqual([])
+}
+
+/** The next time this device sends a request of this kind, `fn` happens before it, or before its answer comes. */
+function during(d: FamilyDevice, method: string, when: 'before' | 'after', fn: () => Promise<unknown>): void {
+  d.onRequest = async (m, w) => {
+    if (m !== method || w !== when) return
+    d.onRequest = null
+    await fn()
+  }
 }
 
 /** An answer a person got; the story continues only when the app did what was asked. */
@@ -132,6 +141,23 @@ describe('3. one deletes a list while the other adds an item to it', () => {
   }
 })
 
+describe('3b. the list is deleted between the pull and the push of the other phone', () => {
+  it('the item reaches iCloud after the deletion, and is gone too (8.4)', async () => {
+    const f = await sharing()
+    const list = got(await f.wall.addList('Party'))
+    await f.sync()
+    during(f.phoneB, 'modifyAtomic', 'before', async () => {
+      await f.ann.deleteList(list.id)
+      await f.phoneA.sync()
+    })
+    await f.ben.addItem(list.id, 'Balloons')
+    await f.house.wait(5_000)
+    expect(f.phoneB.onRequest).toBeNull()
+    await allWell(f)
+    expect(everywhere(f, 'SELECT id FROM list_items')).toEqual([])
+  })
+})
+
 describe('4. one deletes an event while the other changes it', () => {
   for (const first of ['the deletion', 'the change'] as const) {
     it(`the event is gone with its people (8.4), ${first} sent first`, async () => {
@@ -163,17 +189,21 @@ describe('5. one removes a family member while the other gives them a chore', ()
     expect(everywhere(f, "SELECT name FROM members WHERE deleted_at IS NULL ORDER BY name")).toEqual([{ name: 'Ann' }, { name: 'Ben' }, { name: 'Cleo' }])
   })
 
-  it('a later edit of the member does not bring them back (8.4)', async () => {
-    const f = await sharing()
-    const gran = got(await f.wall.addMember('Gran', '#0EA5E9', 'member'))
-    await f.sync()
-    offline(f.phoneA, f.phoneB)
-    await f.ann.removeMember(gran.id)
-    await f.ben.editMember(gran.id, { name: 'Grandma' })
-    await allWell(f)
-    const [row] = everywhere<{ name: string; removed: number }>(f, `SELECT name, deleted_at IS NOT NULL AS removed FROM members WHERE id = '${gran.id}'`)
-    expect(row).toEqual({ name: 'Grandma', removed: 1 })
-  })
+  for (const first of ['the removal', 'the edit'] as const) {
+    it(`a later edit of the member does not bring them back (8.4), ${first} sent first`, async () => {
+      const f = await sharing()
+      const gran = got(await f.wall.addMember('Gran', '#0EA5E9', 'member'))
+      await f.sync()
+      offline(f.phoneA, f.phoneB)
+      await f.ann.removeMember(gran.id)
+      await f.ben.editMember(gran.id, { name: 'Grandma' })
+      ;(first === 'the removal' ? f.phoneA : f.phoneB).online = true
+      await f.house.wait(5 * MINUTE)
+      await allWell(f)
+      const [row] = everywhere<{ name: string; removed: number }>(f, `SELECT name, deleted_at IS NOT NULL AS removed FROM members WHERE id = '${gran.id}'`)
+      expect(row).toEqual({ name: 'Grandma', removed: 1 })
+    })
+  }
 })
 
 describe('6. a child marks a chore done on both devices', () => {
@@ -411,6 +441,36 @@ describe('9. the app is closed in the middle of a sync', () => {
   }, 60_000)
 })
 
+describe('9b. a person goes on while their phone is sending', () => {
+  for (const when of ['before', 'after'] as const) {
+    it(`an edit made ${when === 'before' ? 'just before the request goes out' : 'before the answer comes'} is sent too (8.1 step 4)`, async () => {
+      const f = await sharing()
+      const chore = got(await f.wall.addChore('Dishes'))
+      await f.sync()
+      during(f.phoneA, 'modifyAtomic', when, () => f.ann.editChore(chore.id, { title: 'Dishes and pans' }))
+      await f.ann.editChore(chore.id, { title: 'Dishes tonight' })
+      await f.house.wait(5_000)
+      expect(f.phoneA.onRequest).toBeNull()
+      await allWell(f)
+      expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Dishes and pans' }])
+    })
+  }
+
+  it('an edit after an answer that was lost stays, also when the clock has stepped back (8.3 rule 4)', async () => {
+    const f = await sharing()
+    const chore = got(await f.wall.addChore('Dishes'))
+    await f.sync()
+    f.phoneA.loseAnswerOf = 'modifyAtomic'
+    await f.ann.editChore(chore.id, { title: 'Dishes tonight' })
+    await f.house.wait(5_000)
+    expect(f.phoneA.loseAnswerOf).toBeNull()
+    f.phoneA.skew -= 60 * MINUTE
+    await f.ann.editChore(chore.id, { title: 'Dishes tomorrow' })
+    await allWell(f)
+    expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Dishes tomorrow' }])
+  })
+})
+
 describe('10. one device replaces the household in iCloud while another has changes waiting', () => {
   it('what the other added stays, its later edit stays, and the rest is as on the replacing device (11.2)', async () => {
     const f = await sharing()
@@ -436,6 +496,25 @@ describe('10. one device replaces the household in iCloud while another has chan
     expect(everywhere(f, 'SELECT text FROM list_items ORDER BY text')).toEqual([{ text: 'Bread' }, { text: 'Milk' }])
     expect(everywhere(f, 'SELECT title FROM tasks ORDER BY title')).toEqual([{ title: 'Dishes tonight' }, { title: 'Vacuum upstairs' }])
     expect(everywhere(f, `SELECT id FROM tasks WHERE id = '${lost.id}'`)).toEqual([])
+  })
+
+  it('a chore that the replacing device lacks stays when somebody changes it meanwhile, and goes when nobody does (11.2, #436)', async () => {
+    const f = await sharing()
+    await f.wall.addChore('Dishes')
+    await f.sync()
+    await f.turnOff(f.wall)
+    const changed = got(await f.ann.addChore('Vacuum'))
+    await f.ann.addChore('Laundry')
+    await f.phoneA.sync()
+    await f.phoneB.sync()
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editChore(changed.id, { title: 'Vacuum upstairs' })
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    expect(f.ipad.onRequest).toBeNull()
+    await allWell(f)
+    expect(everywhere(f, 'SELECT title FROM tasks ORDER BY title')).toEqual([{ title: 'Dishes' }, { title: 'Vacuum upstairs' }])
   })
 })
 
@@ -526,6 +605,20 @@ describe('12. the clocks of the devices disagree', () => {
     expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Ann, 20 minutes behind' }])
   })
 
+  it('an edit made on another one is later than it for everybody, also for a third phone that saw neither (8.3)', async () => {
+    const f = await sharing({ skews: [20 * MINUTE, 0, 10 * MINUTE] })
+    const chore = got(await f.wall.addChore('Dishes'))
+    await f.sync()
+    offline(f.phoneB)
+    await f.wall.editChore(chore.id, { title: 'Cleo, 20 minutes ahead' })
+    await f.ben.editChore(chore.id, { title: 'Ben, 10 minutes ahead' })
+    await f.house.wait(2 * MINUTE)
+    await f.ann.editChore(chore.id, { title: 'Ann, after Cleo' })
+    await f.house.wait(2 * MINUTE)
+    await allWell(f)
+    expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Ann, after Cleo' }])
+  })
+
   it('of two edits made without seeing each other, the clocks decide, and every device agrees (8.3)', async () => {
     const f = await sharing({ skews: [0, 0, 20 * MINUTE] })
     const chore = got(await f.wall.addChore('Dishes'))
@@ -536,5 +629,26 @@ describe('12. the clocks of the devices disagree', () => {
     await f.ann.editChore(chore.id, { title: 'Ann, five minutes later' })
     await allWell(f)
     expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Ben, first, clock ahead' }])
+  })
+})
+
+describe('the checks themselves', () => {
+  it('find a secret of the iPad in iCloud and on another device, a lost row, and a row that is back', async () => {
+    const f = await sharing()
+    const list = got(await f.wall.addList('Groceries'))
+    const item = got(await f.wall.addItem(list.id, 'Milk'))
+    await f.wall.addItem(list.id, `the PIN is ${PIN} and ${CANARY_SECRET}`)
+    await f.everybodyBack()
+    const said = (await f.faults()).join('\n')
+    expect(said).toContain('the PIN of the iPad is in iCloud')
+    expect(said).toMatch(/a secret of the iPad is in iCloud: canary-krog/)
+    expect(said).toMatch(/a secret of the iPad is on Ben's phone: canary-krog/)
+
+    const rows = f.ipad.rows()
+    const name = `list_items:${item.id}`
+    const { [name]: _, ...rest } = Object.fromEntries(rows)
+    expect(f.record.faults(new Map(Object.entries(rest))).join()).toMatch(/"Milk" is missing: the iPad entered it and nobody deleted it/)
+    await f.wall.deleteItem(item.id)
+    expect(f.record.faults(rows).join()).toMatch(/"Milk" is back: the iPad deleted it/)
   })
 })
