@@ -59,6 +59,8 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(statusText(view({ status: { ...EMPTY_STATUS, lastSuccessAt: 'T' } }), at)).toBe('On. Last synced at T.')
     expect(uploadText({ mode: 'first', high: 1, table: null, afterId: null })).toContain(`(part 1 of ${SYNC_TABLES.length})`)
     expect(uploadText({ mode: 'replace', high: 1, table: SYNC_TABLES[2], afterId: 'x' })).toMatch(/^Replacing the household in iCloud with this device's data \(part 3 of/)
+    // Also after "Use the household in iCloud" on a stopped upload, which sends none of this device's data (#432).
+    expect(uploadText({ mode: 'replace', how: 'merge', high: 1, table: null, afterId: null })).toMatch(/^Finishing the upload of the household to iCloud \(part 1 of/)
   })
 
   it('counts what cannot be shared, what waits for it and what cannot be shown here', () => {
