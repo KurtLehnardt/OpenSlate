@@ -653,6 +653,40 @@ describe('a row that CloudKit refuses from the Replace, and that another device 
     expect(refusals).toBeGreaterThan(1)
     expect(await titles(h, 'events', 'E')).toEqual(['ipad', 'ipad', 'ipad'])
   })
+
+  it('a row that waits for a refused one, edited there before the Replace goes through the rows again: that edit stays', async () => {
+    const h = await house([event('G'), list('L'), item('i', 'L'), chore('c1')], [])
+    await h.ipad.insert(...list('N'))
+    await h.ipad.update('list_items', 'i', { list_id: 'N' })
+    await choose(h)
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'lists:N', op: 'save', user: 'owner', times: 1_000_000 })
+    for (const d of all(h)) d.tick(HOUR)
+    await h.phone.update('events', 'G', { title: 'phone' })
+    await ok(h.phone)
+    // It leaves G as the phone has it, and stops after the item's turn.
+    let entries = 0
+    h.ck.onBefore(async (call) => {
+      if (call.user !== 'owner' || call.method !== 'modifyAtomic' || !h.ck.network) return
+      entries = (await h.ipad.changeLog()).filter((e) => e.row_id === 'i').length
+      if (entries > 1) h.ck.network = false
+    })
+    expect((await h.ipad.upload()).kind).toBe('error')
+    h.ck.onBefore(null)
+    h.ck.network = true
+    expect(entries).toBeGreaterThan(1)
+    // An edit of G here: the Replace goes through the rows from the start.
+    await h.ipad.update('events', 'G', { title: 'ipad' })
+    for (const d of all(h)) d.tick(HOUR)
+    await h.phone.update('list_items', 'i', { text: 'phone' })
+    await ok(h.phone)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.clearInjections()
+    h.ipad.remake({ build: '2' })
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect((await h.ipad.get('list_items', 'i'))?.text).toBe('phone')
+    expect(await titles(h, 'events', 'G')).toEqual(['ipad', 'ipad', 'ipad'])
+  })
 })
 
 describe('the iPad is suspended while it waits for the answer to its look (#436)', () => {
@@ -786,9 +820,15 @@ describe('random writes of other devices between the requests of a Replace (#436
       const parent = PARENT[name.split(':')[0]]
       if (parent && row[parent[1]]) touched.add(`${parent[0]}:${String(row[parent[1]])}`)
     }
+    // In some of the seeds CloudKit refuses the saves of one row from the iPad's Apple ID until the Replace is done.
+    // The tablet is on the same one, so only the phone writes then.
+    const chance = random(seed + 1_000_000)
+    const refused = chance() < 0.4 ? ['tasks:t1b', 'events:e1', 'recipes:r1', 'lists:L1'][Math.floor(chance() * 4)] : null
+    if (refused) h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: refused, op: 'save', user: 'owner', times: 1_000_000 })
     let n = 0
     const write = async () => {
-      const d = pick([h.phone, h.tablet])
+      const either = pick([h.phone, h.tablet])
+      const d = refused ? h.phone : either
       const id = `${d.name}${++n}`
       const kind = pick(['pantry', 'pantry', 'add', 'child', 'child', 'edit', 'edit', 'edit', 'move', 'move', 'delete'])
       if (kind === 'pantry') {
@@ -867,6 +907,10 @@ describe('random writes of other devices between the requests of a Replace (#436
       expect(++runs).toBeLessThan(6)
     }
     h.ck.onBefore(null)
+    if (refused) {
+      h.ck.clearInjections()
+      h.ipad.remake({ build: '2' })
+    }
     await syncUntilQuiet(all(h), 20)
     await expectOne(h, 'at the end')
 
