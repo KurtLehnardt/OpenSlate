@@ -3,10 +3,13 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ReviewOptions, ShoppingPreview } from '../../lib/meal-plan/review';
 import { ToggleRow } from './PlanOptionsPanel';
+import { ListColorDot } from '../lists/ListColorDot';
+import { listColorName, listColorOf } from '../../lib/list-colors';
 
 interface ShoppingListChoice {
   id: string;
   name: string;
+  color?: string | null;
 }
 
 interface Props {
@@ -58,6 +61,7 @@ export function PlanShoppingSummary({ options, onChange, lists, preview, busy }:
           <View style={styles.chips}>
             {lists.map((list) => {
               const selected = list.id === options.listId;
+              const color = listColorOf(list);
               return (
                 <TouchableOpacity
                   key={list.id}
@@ -68,9 +72,10 @@ export function PlanShoppingSummary({ options, onChange, lists, preview, busy }:
                   ]}
                   onPress={() => onChange({ listId: list.id })}
                   accessibilityRole="button"
-                  accessibilityLabel={`Shopping list ${list.name}`}
+                  accessibilityLabel={`Shopping list ${list.name}${color ? `, ${listColorName(color)}` : ''}`}
                   accessibilityState={{ selected }}
                 >
+                  {color ? <ListColorDot color={color} ring={selected ? colors.textOnAccent : colors.textSecondary} /> : null}
                   <Text style={[styles.chipText, { color: selected ? colors.textOnAccent : colors.textPrimary }]}>{list.name}</Text>
                 </TouchableOpacity>
               );
@@ -113,6 +118,8 @@ const makeStyles = (colors: Palette) =>
     heading: { fontSize: 14, fontWeight: '600', color: colors.textSecondary, marginTop: spacing.sm },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     chip: {
+      flexDirection: 'row',
+      gap: 6,
       minHeight: MIN_TAP_TARGET,
       minWidth: MIN_TAP_TARGET,
       paddingHorizontal: 14,

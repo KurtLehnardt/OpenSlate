@@ -3,7 +3,8 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ListWithItems } from '../../hooks/queries/useListsQuery';
-import { useAppTheme, type Palette } from '../../theme';
+import { readableOnLoose, useAppTheme, type Palette } from '../../theme';
+import { listColorName, listColorOf } from '../../lib/list-colors';
 import { DEFAULT_LIST_TYPE, LIST_TYPE_ICONS, LIST_TYPE_LABELS, listTypeOf } from '../../lib/list-types';
 
 interface ListCardProps {
@@ -34,6 +35,9 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
   const type = listTypeOf(list) ?? DEFAULT_LIST_TYPE;
   const typeLabel = LIST_TYPE_LABELS[type];
 
+  // null: no colour, and the card is the plain one.
+  const color = listColorOf(list);
+
   const progressText =
     list.totalCount > 0
       ? `${list.checkedCount}/${list.totalCount} done`
@@ -44,17 +48,23 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
       style={[styles.card, selected && [styles.cardSelected, { borderColor: accent }]]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`${list.name}, ${typeLabel} list, ${progressText}`}
+      accessibilityLabel={`${list.name}, ${typeLabel} list, ${progressText}${color ? `, ${listColorName(color)}` : ''}`}
       accessibilityState={onPress ? { selected } : undefined}
       activeOpacity={0.7}
     >
+      {color ? (
+        // The list's colour, large enough to find from across a room, with the type icon on it.
+        <View testID="list-color-tile" style={[styles.colorTile, { backgroundColor: color }]} accessible={false}>
+          <MaterialCommunityIcons name={LIST_TYPE_ICONS[type]} size={24} color={readableOnLoose(color)} />
+        </View>
+      ) : null}
       <View style={styles.content}>
         <Text style={styles.name} numberOfLines={1}>
           {list.name}
         </Text>
         <View style={styles.metaRow}>
           <View style={styles.typeBadge} accessible={false}>
-            <MaterialCommunityIcons name={LIST_TYPE_ICONS[type]} size={14} color={colors.textSecondary} />
+            {color ? null : <MaterialCommunityIcons name={LIST_TYPE_ICONS[type]} size={14} color={colors.textSecondary} />}
             <Text style={styles.typeText}>{typeLabel}</Text>
           </View>
           <Text style={styles.progress}>{progressText}</Text>
@@ -91,6 +101,14 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   cardSelected: {
     backgroundColor: colors.primaryLight,
+  },
+  colorTile: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
   },
   content: {
     flex: 1,

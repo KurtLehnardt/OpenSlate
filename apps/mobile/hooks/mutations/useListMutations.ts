@@ -25,9 +25,9 @@ export function useUpdateList() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ id, name, list_type }: { id: string; name?: string; list_type?: ListType }) => {
+    mutationFn: async ({ id, ...changes }: { id: string; name?: string; list_type?: ListType; color?: string | null }) => {
       const repos = await getRepos();
-      await repos.lists.update(id, listPatch({ name, list_type }));
+      await repos.lists.update(id, listPatch(changes));
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });

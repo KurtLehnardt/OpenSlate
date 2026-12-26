@@ -1,4 +1,3 @@
-import { usePresented } from '../../../hooks/usePresented';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
@@ -7,8 +6,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   RefreshControl,
-  TextInput,
-  Modal,
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,6 +13,7 @@ import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useLis
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
 import { ListDetail } from '../../../components/lists/ListDetail';
+import { ListFormModal } from '../../../components/lists/ListFormModal';
 import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane';
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
 import { DETAIL_MIN_WIDTH } from '../../../lib/layout';
@@ -24,19 +22,15 @@ import { useAppTheme, type Palette } from '../../../theme';
 import { ChipSelect } from '../../../components/ui/ChipSelect';
 import {
   DEFAULT_LIST_TYPE,
-  LIST_TYPES,
   LIST_TYPE_FILTERS,
   LIST_TYPE_FILTER_LABELS,
-  LIST_TYPE_LABELS,
   filterAfterTypeChange,
   filterListsByType,
   listTypeFilterFromLabel,
-  listTypeFromLabel,
   type ListType,
   type ListTypeFilter,
 } from '../../../lib/list-types';
 
-const TYPE_OPTIONS = LIST_TYPES.map((t) => LIST_TYPE_LABELS[t]);
 const FILTER_OPTIONS = LIST_TYPE_FILTERS.map((f) => LIST_TYPE_FILTER_LABELS[f]);
 
 /**
@@ -201,12 +195,12 @@ function ListsDetailPane({ ids, isLoading, selectedId, everSplit, onDeleted }: L
 export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
   const createList = useCreateList();
-  const { accent, colors } = useAppTheme();
+  const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [showNewList, setShowNewList] = useState(false);
-  const newListVisible = usePresented(showNewList);
   const [newListName, setNewListName] = useState('');
   const [newListType, setNewListType] = useState<ListType>(DEFAULT_LIST_TYPE);
+  const [newListColor, setNewListColor] = useState<string | null>(null);
   const [filter, setFilter] = useState<ListTypeFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [everSplit, setEverSplit] = useState(false);
@@ -235,11 +229,12 @@ export default function ListsScreen() {
     setShowNewList(false);
     setNewListName('');
     setNewListType(DEFAULT_LIST_TYPE);
+    setNewListColor(null);
   };
 
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
-    const created = await createList.mutateAsync({ name: newListName.trim(), list_type: newListType });
+    const created = await createList.mutateAsync({ name: newListName.trim(), list_type: newListType, color: newListColor });
     // Keep the new list visible: a filter for another type would hide it.
     if (filter !== 'all' && filter !== created.list_type) setFilter('all');
     closeNewList();
@@ -289,54 +284,19 @@ export default function ListsScreen() {
         }
       />
 
-      {/* New list modal */}
-      <Modal visible={newListVisible} transparent animationType="fade" onRequestClose={closeNewList}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>New List</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={newListName}
-              onChangeText={setNewListName}
-              placeholder="List name"
-              placeholderTextColor={colors.placeholder}
-              accessibilityLabel="List name"
-              autoFocus
-              onSubmitEditing={handleCreateList}
-            />
-            <Text style={styles.modalLabel}>Type</Text>
-            <ChipSelect
-              options={TYPE_OPTIONS}
-              selected={[LIST_TYPE_LABELS[newListType]]}
-              multi={false}
-              // A list always has a type: tapping the chosen chip keeps it.
-              onChange={(next) => setNewListType((prev) => listTypeFromLabel(next[0]) ?? prev)}
-              allowAdd={false}
-              addLabel="Add list type"
-              groupLabel="List type"
-            />
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={styles.modalButton}
-                onPress={closeNewList}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel"
-              >
-                <Text style={styles.modalButtonCancel}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: accent }]}
-                onPress={handleCreateList}
-                accessibilityRole="button"
-                accessibilityLabel="Create list"
-                disabled={!newListName.trim()}
-              >
-                <Text style={[styles.modalButtonPrimaryText, { color: colors.textOnAccent }]}>Create</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <ListFormModal
+        visible={showNewList}
+        title="New List"
+        name={newListName}
+        onChangeName={setNewListName}
+        color={newListColor}
+        onChangeColor={setNewListColor}
+        type={{ value: newListType, onChange: setNewListType }}
+        submitText="Create"
+        submitLabel="Create list"
+        onSubmit={handleCreateList}
+        onCancel={closeNewList}
+      />
     </SafeAreaView>
   );
 }
@@ -394,66 +354,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '300',
     marginTop: -2,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    padding: 24,
-    width: '85%',
-    maxWidth: 400,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    marginBottom: 16,
-  },
-  modalInput: {
-    backgroundColor: colors.background,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    color: colors.textPrimary,
-    minHeight: 44,
-  },
-  modalLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    marginTop: 16,
-    marginBottom: 8,
-  },
   filterRow: {
     paddingTop: 12,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginTop: 20,
-    gap: 12,
-  },
-  modalButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 10,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  modalButtonCancel: {
-    fontSize: 16,
-    color: colors.textSecondary,
-  },
-  modalButtonPrimaryText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.textOnAccent,
   },
 });

@@ -12,6 +12,8 @@ import { useAddWeekToList } from '../../hooks/mutations/useWeekToList';
 import { createSubmitGuard } from '../../lib/submit-guard';
 import { GROCERIES_LIST_NAME, shoppingListsOnly } from '../../lib/list-types';
 import { resolveTargetListId } from '../../lib/meal-plan/review';
+import { listColorName, listColorOf } from '../../lib/list-colors';
+import { ListColorDot } from './ListColorDot';
 import { resolveMealPlanSettings } from '../../lib/meal-plan/settings';
 import { weekSummary, type WeekAdded, type WeekRow } from '../../lib/meal-plan/week-groceries';
 
@@ -195,6 +197,7 @@ export function AddToListSheet<T extends ListPreview>({ visible, onClose, title,
               <View style={styles.chips}>
                 {lists.map((list) => {
                   const selected = list.id === listId;
+                  const color = listColorOf(list);
                   return (
                     <TouchableOpacity
                       key={list.id}
@@ -205,9 +208,10 @@ export function AddToListSheet<T extends ListPreview>({ visible, onClose, title,
                       ]}
                       onPress={() => setPickedId(list.id)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Shopping list ${list.name}`}
+                      accessibilityLabel={`Shopping list ${list.name}${color ? `, ${listColorName(color)}` : ''}`}
                       accessibilityState={{ selected }}
                     >
+                      {color ? <ListColorDot color={color} ring={selected ? colors.textOnAccent : colors.textSecondary} /> : null}
                       <Text style={[styles.chipText, { color: selected ? colors.textOnAccent : colors.textPrimary }]}>{list.name}</Text>
                     </TouchableOpacity>
                   );
@@ -337,6 +341,8 @@ const makeStyles = (colors: Palette) =>
     linkText: { fontSize: 15, fontWeight: '600' },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     chip: {
+      flexDirection: 'row',
+      gap: 6,
       minHeight: MIN_TAP_TARGET,
       minWidth: MIN_TAP_TARGET,
       paddingHorizontal: 14,
