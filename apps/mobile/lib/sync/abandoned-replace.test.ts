@@ -674,6 +674,17 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('meals', 'M'))?.date, d.name).toBe('2026-12-05')
   })
 
+  it('a Replace that stopped, with nothing changed meanwhile, goes on without reading the whole zone after it', async () => {
+    const h = await threeDevices([event('E'), chore('P')], 1)
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    expect(await uploadPart(h, 4)).toBe(true)
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    // The versions its first run saved are its own.
+    expect(JSON.parse((await h.ipad.kv('sync.tokens'))!).zone).not.toBeNull()
+  })
+
   it('rows the iPad never had: one that others changed or added to meanwhile stays, one they did not goes', async () => {
     const h = await threeDevices([])
     await turnOffSync(h.ipad.db)
@@ -841,6 +852,34 @@ describe('a pantry item that took the amount of one iCloud never had', () => {
     await ok(h.phone)
     expect(await pantry(h.phone)).toEqual(['a Rice 11'])
     expect(await log(h.phone)).toEqual(expect.arrayContaining(['D pantry_items:b', expect.stringMatching(/pantry_items:a$/)]))
+  })
+})
+
+describe('a pantry item that took the amount of another, and that CloudKit refuses (#422)', () => {
+  it.each([[true], [false]])('during a Replace that finishes: %s: the whole amount stays', async (finished) => {
+    const h = await threeDevices([])
+    await h.phone.insert(...pantryItem('b', 'Rice', '10'))
+    await ok(h.phone)
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await h.tablet.insert(...pantryItem('a', 'Rice', '1', { created_at: EARLY }))
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'pantry_items:a', op: 'save', user: 'owner', times: 1_000 })
+    await ok(h.tablet)
+    expect(await pantry(h.tablet)).toEqual(['a Rice 11'])
+    expect(await log(h.tablet)).toContain('D pantry_items:b')
+    if (finished) await upload(h)
+    else await turnOffSync(h.ipad.db)
+    await hours(h, 27, [h.tablet, h.phone])
+    await syncUntilQuiet([h.tablet, h.phone])
+    // Without the Replace the item iCloud has takes the amount. The Replace deletes that item, which the iPad did not
+    // have when it was chosen: then the tablet keeps its own, held back until CloudKit takes it.
+    expect(await pantry(h.tablet)).toEqual([finished ? 'a Rice 11' : 'b Rice 11'])
+    expect(await pantry(h.phone)).toEqual(finished ? [] : ['b Rice 11'])
+    if (!finished) return
+    h.ck.clearInjections()
+    h.tablet.remake({ build: '2' })
+    await syncUntilQuiet([h.tablet, h.phone])
+    expect(await pantry(h.phone)).toEqual(['a Rice 11'])
   })
 })
 

@@ -220,6 +220,11 @@ export const KV_KEYS = {
    * readReplaceLeft in lib/sync/state.ts.
    */
   syncReplaceLeft: 'sync.replaceLeft',
+  /**
+   * JSON [record name]: new rows that wait for a held-back row (8.1 step 3), as of the last push. Like a held-back row
+   * that is not in iCloud, they give their place to a row that is (8.5, #422). See readKeptBack in lib/sync/state.ts.
+   */
+  syncWaitingRows: 'sync.waitingRows',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */
