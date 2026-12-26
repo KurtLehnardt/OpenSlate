@@ -959,6 +959,49 @@ describe('a pantry item that took the amount of one iCloud never had', () => {
   })
 })
 
+describe('a pantry item whose version in iCloud this device holds in quarantine (#410)', () => {
+  const stricter = (_table: string, row: Readonly<Record<string, unknown>>) => (row.category === 'new' ? 'stricter' : null)
+  it.each([
+    ['the answer to its save was lost', false],
+    ['the answer to its save was lost, and the change token expired', true],
+  ])('%s: the item that took its amount is not sent before the Replace is over', async (_name, expired) => {
+    for (const finished of [true, false]) {
+      const h = await threeDevices([])
+      h.tablet.remake({ extraValidate: stricter })
+      await h.tablet.insert(...pantryItem('b', 'Rice', '10'))
+      h.ck.onAfter(async (call) => {
+        if (call.method !== 'modifyAtomic') return
+        h.ck.onAfter(null)
+        const { SyncTransportError } = await import('./types')
+        throw new SyncTransportError('responseLost')
+      })
+      expect((await h.tablet.sync()).kind).toBe('error')
+      // The phone gives it a category this build does not know. The iPad has it as the phone has.
+      await ok(h.phone)
+      h.phone.tick(HOUR)
+      await h.phone.update('pantry_items', 'b', { category: 'new' })
+      await ok(h.phone)
+      await ok(h.ipad)
+      await turnOffSync(h.ipad.db)
+      await claim(h)
+      putRow(h.ck, h.zone, 'pantry_items', { ...(await h.phone.get('pantry_items', 'b'))!, ...pantryItem('a', 'Rice', '1', { created_at: EARLY })[1], category: null }, `${h.phone.iso()}|${h.phone.deviceId}`)
+      if (expired) h.ck.expireTokens(h.zone)
+      for (let i = 0; i < 4; i++) {
+        await ok(h.tablet)
+        const inCloud = JSON.parse(String(h.ck.record(h.zone, 'pantry_items:a')!.fields.data)) as { quantity: string }
+        expect(inCloud.quantity, `sync ${i}`).toBe('1')
+      }
+      if (finished) await upload(h)
+      else await turnOffSync(h.ipad.db)
+      await hours(h, 27, finished ? [h.phone, h.tablet, h.ipad] : [h.phone, h.tablet])
+      h.tablet.remake({ build: '2', extraValidate: undefined })
+      const on = finished ? [h.ipad, h.phone, h.tablet] : [h.phone, h.tablet]
+      await syncUntilQuiet(on, 20)
+      for (const d of on) expect(await pantry(d), `${d.name}, finished ${finished}`).toEqual(['a Rice 11'])
+    }
+  })
+})
+
 describe('a pantry item that took the amount of another, and that CloudKit refuses (#422)', () => {
   it.each([[true], [false]])('during a Replace that finishes: %s: the whole amount stays', async (finished) => {
     const h = await threeDevices([])
