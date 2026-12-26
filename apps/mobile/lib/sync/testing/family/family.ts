@@ -23,10 +23,16 @@ import { FamilyRecord } from './record'
  * cause, which the message names: two devices, each without the other's change. Take an entry out with its fix.
  */
 export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = [
+  // The faults of repeating events: how often they came up in the seeds 50001 to 53200 and 60001 to 63200, and in which.
+  // 1 of 6,400: 51233.
   { name: 'a merge or a Replace chooses between two versions of a series: a deleted day is back', is: /^a day deleted from a series is back: .* \(a merge or a Replace chose the version that had it\)$/ },
+  // 5 of 6,400: 52170, 52490, 61798, 63017, 63158.
   { name: 'a Replace deletes the new series of a split while somebody changes the old one: the later days are gone', is: /^a day of a series is missing: .* \(a Replace deleted the new series that had it\)$/ },
+  // 1 of 6,400: 60396.
   { name: 'a Replace puts the old series of a split back without its end, and somebody changes that at once: every later day shows twice', is: /^a series shows twice: .* \(a Replace had put the old series back without its end, and somebody changed it then\)$/ },
+  // 3 of 6,400: 51529, 60854, 62145.
   { name: 'two people split a series on the same day, and one deletes the new series before it is sent: it is back', is: /^(events:\S+ ".*" is back|a day deleted from a series is back): .* \(two people split the series on the same day, and one deleted the new series\)$/ },
+  // The other faults.
   { name: 'a Replace is cut off after it sent a new row, and somebody edits that row before it goes on: the edit is lost', is: /^\S+ shows a version that somebody had changed \(a Replace that was cut off sent its new row again\)/ },
   { name: 'an item is renamed to another one while somebody changes it: the amount of the other counts twice', is: /^the pantry has .*, more than .* \(an item was renamed to it while another device changed that item\)$/ },
 ]
