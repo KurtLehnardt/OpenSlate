@@ -38,7 +38,6 @@ import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
 import {
   decidedByPerson,
   deleteLogEntries,
-  dropDecidedByPerson,
   kvDelete,
   kvReadJson,
   kvWriteJson,
@@ -46,8 +45,11 @@ import {
   readInflight,
   readKeptBack,
   readReplaceLeft,
+  settleDecidedByPerson,
+  waitsForReplace,
   writeFollowedDeletions,
   writeReplaceLeft,
+  type LogEntry,
   type PauseReason,
 } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
@@ -102,9 +104,9 @@ export interface ApplyResult {
   /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
   masterChoices: MasterChoice[]
   /**
-   * A Replace is done, and derived deletions that it may have taken the reason from still wait here (8.4, #407,
-   * #411): the next pull reads the whole zone, which has the rows the Replace left as they were (held back) and may
-   * keep.
+   * Derived deletions still wait here, and the reason for them may be gone: a Replace is done (8.4, #407, #411), or a
+   * row they went with came back (#425). The next pull reads the whole zone, which has the rows that the change feed
+   * does not show again.
    */
   refetch?: boolean
 }
@@ -212,7 +214,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** The household calendar day of an instant (task_completions fold); the UTC day when the zone is unusable. */
-function householdDay(iso: unknown, tz: string): string {
+export function householdDay(iso: unknown, tz: string): string {
   const s = typeof iso === 'string' ? iso : ''
   try {
     return toWallClock(new Date(s), tz).slice(0, 10)
@@ -413,7 +415,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const pushLocal: string[] = []
   /** Events versions that lost to a pending local edit (8.3 rule 4): their master can still move the row (#288). */
   const losing: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
-  /** Stamps of the quarantine entries this batch started with. */
+  /** Change tags of the quarantine entries this batch started with. */
   const quarantinedAtStart = new Map<string, string>()
 
   const upsertKnown = async (name: string, changeTag: string, systemFields: string, stamp: string) => {
@@ -489,7 +491,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   const candidates: Candidate[] = input.records.map((rec) => ({ rec, firstSeenAt: null }))
   for (const e of quarantineAtStart) {
-    quarantinedAtStart.set(e.record_name, e.stamp)
+    quarantinedAtStart.set(e.record_name, e.change_tag)
     if (recordNames.has(e.record_name) || deletionNames.has(e.record_name)) continue
     if (input.mode === 'reconcile' && input.zoneNames && !input.zoneNames.has(e.record_name)) {
       // The feed that would have reported the deletion has expired (8.4).
@@ -497,15 +499,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       continue
     }
     if (e.reason !== 'parent_unknown' && !(e.reason === 'invalid' && env.recheckInvalid)) continue
-    // The stamp check of 8.6: a stale entry would revert the row to an older version. Not
-    // against a tombstone: applying or acknowledging a deletion drops the record's entry, so
-    // an entry next to a tombstone arrived after the deletion (the record was created again,
-    // a Replace), whatever its stamp says about another device's clock.
-    const k = known.get(e.record_name)
-    if (k && !k.deleted && !(e.stamp > k.stamp)) {
-      quarantineDrop.add(e.record_name)
-      continue
-    }
+    // No look at its stamp (8.6): applying, saving or deleting any version of a record drops its entry, so
+    // an entry with another change tag than sync_records arrived after what is here, next to a tombstone
+    // too, whatever the clock of the device that wrote it says (#410). One with the same tag lost to a
+    // local edit still to be sent: the conflict rule drops it as this device's own (8.3 rule 1), except for
+    // a row whose deletion here only followed from another change (`derived` below), which may come back.
     candidates.push({
       rec: {
         name: e.record_name,
@@ -523,11 +521,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // another key: it holds no key here, so it is never deleted for a collision on a key
   // it may already have left. A row that wants its key waits instead (step 5).
   const waiting = (name: string): boolean => {
-    const stamp = quarantineOut.get(name)?.stamp ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
-    if (stamp === undefined) return false
-    const k = known.get(name)
-    // Next to a tombstone an entry is a version that came after the deletion (see the recheck).
-    return !k || k.deleted || stamp > k.stamp
+    const tag = quarantineOut.get(name)?.changeTag ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
+    if (tag === undefined) return false
+    // By change tag, not by stamp (see the recheck above); a tombstone has none.
+    return known.get(name)?.changeTag !== tag
   }
   /**
    * Whether a row is known to be deleted: by this batch, a pending local deletion, or a
@@ -997,9 +994,14 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       i = j + 1
     }
   }
-  // A person here had deleted the row that another lost its key to: that decided the other's deletion too, and only the
-  // person's pending entry, which goes now, said so (#411).
-  dropDecidedByPerson(followed, (winner) => superseded.has(winner))
+  // A person here had deleted the row that another lost its key to, or a parent of it: that decided the other's deletion
+  // too, and only the person's pending entries, which go now, said so (#411, #413).
+  await settleDecidedByPerson(
+    followed,
+    (winner) => superseded.has(winner),
+    () => t.all<LogEntry>('SELECT table_name, row_id, op FROM change_log WHERE seq <= ? ORDER BY seq', [startSeq]),
+    async (table, on) => (await foreignKeys(table)).filter((fk) => fk.on_delete.toUpperCase() === (on === 'cascade' ? 'CASCADE' : 'SET NULL')).map((fk) => fk.table)
+  )
   // Delete wins over a pending local edit (8.4).
   await deleteLogEntries(
     t,
@@ -1566,7 +1568,15 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         }
       }
     }
-    for (const name of dropped) dropEntries.add(name)
+    for (const name of dropped) {
+      dropEntries.add(name)
+      // Not written: the record is only in quarantine here now, like one that has just arrived. With its entry in
+      // sync_records left, the next recheck would take the held version for this device's own and drop it (8.3 rule 1).
+      const p = parseRecordName(name)
+      if (!p || writtenNow.has(name) || known.get(name)?.deleted !== false || (await rowExists(p.table, p.rowId))) continue
+      await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [p.table, p.rowId])
+      known.set(name, null)
+    }
   }
   const named = (names: Iterable<string>) =>
     [...names].map((n) => parseRecordName(n)!).map((p) => ({ table: p.table, id: p.rowId }))
@@ -1587,6 +1597,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
   let refetch = false
   const stillDeleting = new Set<string>()
+  /** The tables of the deletions noted before this batch that still wait. */
+  const waitingTables = new Set<string>()
   if (touched.length > 0 || Object.keys(followed.rows).length > 0) {
     for (const r of await t.all<{ table_name: string; row_id: string; seq: number }>(
       `SELECT c.table_name, c.row_id, c.seq FROM change_log c
@@ -1598,15 +1610,44 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (r.seq > startSeq) {
         followed.rows[name] = ''
         const winner = lostTo.get(name)
-        if (winner === undefined) delete followed.folds[name]
-        else followed.folds[name] = winner
-      } else if (replaceDone && name in followed.rows) refetch = true
+        if (winner === undefined) {
+          delete followed.folds[name]
+          delete followed.keys[name]
+        } else {
+          followed.folds[name] = winner
+          // The key the two were merged under. One that loses again keeps the first: the winner may have another name now.
+          if (r.table_name === 'pantry_items' && followed.keys[name] === undefined) {
+            const key = (await localRow('pantry_items', parseRecordName(winner)!.rowId))?.name_key
+            if (typeof key === 'string') followed.keys[name] = key
+          }
+        }
+      } else if (name in followed.rows) {
+        waitingTables.add(r.table_name)
+        if (replaceDone) refetch = true
+      }
+    }
+  }
+  // A noted row came back because someone changed it, while noted deletions of rows that can go with it still wait: the
+  // feed has the row alone, since nobody changed those (#425). Not during a Replace: the whole zone is read after it.
+  if (input.mode === 'pull' && !refetch && waitingTables.size > 0 && input.meta?.ready !== 0) {
+    const back = new Set([...derived].filter((name) => name in followed.rows && !stillDeleting.has(name)).map((name) => parseRecordName(name)!.table))
+    if (back.size > 0 && !(await waitsForReplace(t))) {
+      const above = new Set<string>()
+      for (const queue = [...waitingTables]; queue.length > 0; ) {
+        for (const fk of await foreignKeys(queue.pop()!)) {
+          if (fk.on_delete.toUpperCase() !== 'CASCADE' || above.has(fk.table)) continue
+          above.add(fk.table)
+          queue.push(fk.table)
+        }
+      }
+      refetch = [...back].some((table) => above.has(table))
     }
   }
   for (const name of Object.keys(followed.rows)) {
     if (stillDeleting.has(name)) continue
     delete followed.rows[name]
     delete followed.folds[name]
+    delete followed.keys[name]
   }
   if (JSON.stringify(followed) !== followedAtStart) await writeFollowedDeletions(t, followed)
   // Such a row is one until it is in iCloud with its parent (the push sees to that too), or gone here.

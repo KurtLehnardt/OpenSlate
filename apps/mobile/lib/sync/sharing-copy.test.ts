@@ -70,6 +70,20 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     ])
   })
 
+  it('counts what waits for a Replace in a sentence of its own, and "them" never stands alone (#413)', () => {
+    const line = (n: number) => countLines({ ...EMPTY_STATUS, replaceWaiting: n })
+    expect(line(1)).toEqual(['1 change on this device waits until another device has finished replacing the household in iCloud. If it does not finish, it is sent without waiting any longer after a while.'])
+    expect(line(5)).toEqual(['5 changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent without waiting any longer after a while.'])
+    expect(countLines({ ...EMPTY_STATUS, heldBack: 2, savesWaiting: 1, replaceWaiting: 3 })).toEqual([
+      '2 changes on this device cannot be shared. They are tried again after the next edit or an app update.',
+      '1 more change waits for them.',
+      '3 changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent without waiting any longer after a while.',
+    ])
+    // What they waited for was sent since the last count.
+    expect(countLines({ ...EMPTY_STATUS, savesWaiting: 4, deletionsWaiting: 1 })).toEqual(['5 changes on this device wait to be sent.'])
+    expect(countLines({ ...EMPTY_STATUS, savesWaiting: 1 })).toEqual(['1 change on this device waits to be sent.'])
+  })
+
   it('names a change that cannot be shared: an event by its title and when, any other row by its kind only (#342)', () => {
     const when = (start: string, allDay: boolean) => `${allDay ? 'day' : 'at'} ${start}`
     const ev = (title: string, allDay = false, recurring = false) => ({ table: 'events', id: 'e', exists: true, event: { title, start: '2026-12-16T17:00:00', allDay, recurring } })
@@ -95,6 +109,10 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(full.message).toContain('This device is still uploading the household.')
     expect(full.message).toContain('12 changes on this device have not been sent.')
     expect(full.message).toContain('3 changes that iCloud refuses or that wait')
+    const replace = (n: number) => turnOffQuestion({ pending: 12, uploading: false, status: { ...EMPTY_STATUS, replaceWaiting: n } }).message
+    expect(replace(4)).toContain('4 changes wait for another device to finish replacing the household in iCloud.')
+    expect(replace(1)).toContain('1 change waits for another device to finish replacing the household in iCloud.')
+    expect(replace(4)).not.toContain('That includes')
   })
 
   it('asks before Use the household in iCloud, with the changes that will be lost (11.2)', () => {
