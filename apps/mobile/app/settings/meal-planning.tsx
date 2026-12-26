@@ -14,6 +14,8 @@ import { getRepos } from '../../lib/db/client'
 import { logError } from '../../lib/logger'
 import { mergeOptions } from '../../lib/chips'
 import { shoppingListsOnly } from '../../lib/list-types'
+import { listColorName, listColorOf } from '../../lib/list-colors'
+import { ListColorDot } from '../../components/lists/ListColorDot'
 import { MEAL_SLOTS, type MealSlot } from '../../lib/meal-event-time'
 import { slotLabel } from '../../lib/meal-plan/review'
 import { categoriesFromOverrides, categoryNames as categoryNamesOf, effectiveSlots, shownCategories } from '../../lib/meal-plan/categories'
@@ -395,19 +397,21 @@ export default function MealPlanningSettingsScreen() {
 
         <Text style={[styles.subLabel, styles.spaced]}>Shopping list for groceries</Text>
         <View style={styles.chipRow} accessibilityRole="radiogroup">
-          {[{ id: null as string | null, name: 'Default list' }, ...shoppingLists].map((l) => {
+          {[{ id: null as string | null, name: 'Default list', color: null }, ...shoppingLists].map((l) => {
             const selected = draft.listId === l.id
+            const color = listColorOf(l)
             return (
               <TouchableOpacity
                 key={l.id ?? 'default'}
-                style={[styles.chip, selected && { backgroundColor: accent }, !canEdit && styles.dim]}
+                style={[styles.chip, styles.listChip, selected && { backgroundColor: accent }, !canEdit && styles.dim]}
                 disabled={!canEdit}
                 onPress={() => change({ listId: l.id })}
                 accessibilityRole="radio"
-                accessibilityLabel={l.id === null ? 'Use the default shopping list' : `Shopping list ${l.name}`}
+                accessibilityLabel={l.id === null ? 'Use the default shopping list' : `Shopping list ${l.name}${color ? `, ${listColorName(color)}` : ''}`}
                 accessibilityState={{ selected, disabled: !canEdit }}
               >
-                <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{l.name}</Text>
+                {color ? <ListColorDot color={color} ring={selected ? colors.textOnAccent : colors.textSecondary} /> : null}
+                <Text style={[styles.chipText, styles.listChipText, selected && { color: colors.textOnAccent }]}>{l.name}</Text>
               </TouchableOpacity>
             )
           })}
@@ -567,6 +571,9 @@ const makeStyles = (colors: Palette) =>
       justifyContent: 'center',
     },
     chipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+    // A list choice: room for the colour dot, and a long name wraps inside the chip.
+    listChip: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+    listChipText: { flexShrink: 1 },
     dim: { opacity: 0.5 },
     stepper: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     stepButton: { width: MIN_TAP_TARGET, height: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },

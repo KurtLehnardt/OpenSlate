@@ -61,6 +61,7 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
   }
 })
 vi.mock('./ListItemRow', () => ({ ListItemRow: () => null }))
+vi.mock('./ListFormModal', () => ({ ListFormModal: () => null }))
 
 const { adminUnlock, registerPinPrompter } = await import('../../lib/pin-guard')
 const { ListDetail } = await import('./ListDetail')
