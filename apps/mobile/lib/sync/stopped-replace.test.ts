@@ -477,6 +477,22 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     expect(stopped).toBeGreaterThan(5)
   })
 
+  it('which series an edited occurrence is under in iCloud (sync.overrideMasters, #405) is forgotten at turn-off, and read from the whole zone by a merge', async () => {
+    const at = { start_time: '2026-12-16T17:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' }
+    const h = await house([event('S', { recurrence_rule: 'FREQ=WEEKLY' }), event('O', at)])
+    await stoppedReplace(h, 0)
+    expect(await h.ipad.kv(KV_KEYS.syncOverrideMasters)).toBeNull()
+    together(h, HOUR)
+    await h.phone.insert(...event('S2', { start_time: '2026-12-16T17:00:00', recurrence_rule: 'FREQ=WEEKLY' }))
+    await h.phone.update('events', 'O', { recurrence_parent_id: 'S2' })
+    await h.phone.insert(...event('O2', { ...at, start_time: '2026-12-09T17:00:00', original_start: '2026-12-09T17:00:00' }))
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await merge(h)
+    await h.ipad.db.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [KV_KEYS.syncOverrideMasters, JSON.stringify({ 'events:gone': 'events:S' })])
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(JSON.parse((await h.ipad.kv(KV_KEYS.syncOverrideMasters))!)).toEqual({ 'events:O': 'events:S2', 'events:O2': 'events:S' })
+  })
+
   it('a version with no valid stamp does not count, also when it is the same as here: every device can read the row afterwards', async () => {
     const h = await house([chore('a1'), chore('a2')])
     await stoppedReplace(h, 0)
