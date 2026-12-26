@@ -14,7 +14,7 @@ import { FakeCloudKit } from './testing/fake-cloudkit'
 import type { Fold } from './apply'
 import { noSeriesChanges, settleSeries } from './series'
 import { turnOffSync } from './state'
-import { makeDevice, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, ownerZone, putRow, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
 import { SyncTransportError } from './types'
 
 const [FROM, TO] = ['2026-12-02T00:00:00', '2026-12-10T00:00:00']
@@ -478,6 +478,22 @@ describe('one sync is enough', () => {
   atOnce('when the split comes between the pull and the push: a deleted day', split(4, 'Violin'), remove(6, 'this'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), '7 Violin'], true)
   atOnce('when the split comes between the pull and the push: "this and following" deleted from the same day', split(4, 'Violin'), remove(4, 'thisAndFollowing'), days('Piano', 2, 3), true)
   atOnce('when the split comes between the pull and the push: the end taken away', split(4, 'Violin'), edit(2, { recurrence_rule: 'FREQ=DAILY' }, 'all'), [...days('Piano', 2, 3), ...days('Violin', 4, 9)], true)
+
+  it('a merged series is sent, also when the version it was merged with is saved again before that', async () => {
+    const h = await house()
+    await remove(6, 'this')(h.phone)
+    h.ipad.tick(60_000)
+    await remove(4, 'this')(h.ipad)
+    expect((await h.ipad.sync()).kind).toBe('ok')
+    h.ck.inject({ method: 'modifyAtomic', code: 'networkFailure', user: 'parent2' })
+    expect((await h.phone.sync()).kind).not.toBe('ok')
+    // As a Replace saves it: the same row with a new stamp.
+    const row = (await h.ipad.get('events', 'S'))!
+    putRow(h.ck, ownerZone('owner'), 'events', row, `${new Date(Date.parse(String(row.updated_at)) + 1000).toISOString()}|dev-other`)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), '5 Piano', ...days('Piano', 7, 9)])
+    await settled(h, 'the end')
+  })
 
   it('of two edited days of one day, the one that lost is noted with the one it lost to (8.5)', async () => {
     const folds: Fold[] = []

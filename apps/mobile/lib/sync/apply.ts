@@ -423,6 +423,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   /** The versions of series that this batch brought, as received. */
   const seriesInCloud = new Map<string, SeriesVersion | null>()
   const seriesChanges = noSeriesChanges()
+  /** Received versions that a merge changed: sent, also when the row here had that content already. */
+  const mergedHere = new Set<string>()
   /**
    * Merge the deleted days and the end of a series that changed on two devices (8.11 rule 1): the columns of the winner that
    * change with it, or null. A version this device sent itself and edited since is no other person's.
@@ -844,7 +846,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       }
       if (table === 'events' && local) {
         const merge = mergeOf(rowId, row, local)
-        if (merge?.patch) Object.assign(row, merge.patch)
+        if (merge?.patch) {
+          Object.assign(row, merge.patch)
+          mergedHere.add(rowId)
+        }
         if (merge?.rest) seriesChanges.merged.set(rowId, { rest: merge.rest, wonHere: false })
       }
     }
@@ -1583,6 +1588,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   for (const w of written) {
     if (w.table !== 'events') continue
     seriesInCloud.set(w.id, seriesVersion(w.received))
+    if (mergedHere.has(w.id)) pushLocal.push(w.id)
     const [was, now] = [seriesVersion(w.before), seriesVersion(w.row)]
     // A split can also make an event that does not repeat.
     if (!was && (now || (!w.before && seriesLineage(w.id).day !== null))) seriesChanges.arrived.add(w.id)
