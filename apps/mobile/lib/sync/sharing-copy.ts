@@ -12,7 +12,7 @@ import { SYNC_TABLES } from './codec'
 import type { JoinResult, TurnOnResult } from './engine'
 import type { AppBusy, HeldBackItem, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
 import type { OffNotice, PauseReason, SyncStatus, UploadMarker } from './state'
-import { CONNECTION_CODES, RETRYABLE_CODES, type Invitation, type Participant } from './types'
+import { CONNECTION_CODES, RETRYABLE_CODES, SharingError, SyncTransportError, type Invitation, type Participant } from './types'
 
 export interface Message {
   title: string
@@ -72,6 +72,25 @@ export function fileCountLines(c: { uploading: number; downloading: number; tooL
 /** The connection wording, for no network and for an answer that never came alike. */
 export const WAITING_FOR_CONNECTION = 'Waiting for a connection. Changes stay on this device and are sent once it can reach iCloud.'
 
+/** CloudKit's own names for no connection and no answer: a failed record or sharing call carries them as they are. */
+const isConnection = (code: string): boolean => CONNECTION_CODES.has(code) || code === 'networkFailure' || code === 'serverResponseLost'
+
+/** What the words about full iCloud storage need to know about this device. */
+export interface StorageInfo {
+  /** An invited device: the storage that is full is the owner's, not its own. */
+  invited?: boolean
+  /** The size of the photos and videos on this device, as a label ('1.2 GB'), when known. */
+  mediaSize?: string | null
+}
+
+/** iCloud storage is full, and what helps while sharing is on (#461). */
+function storageFullText({ invited, mediaSize }: StorageInfo): string {
+  const help = invited
+    ? "The owner's iCloud storage is full. The owner can free up space or get more iCloud storage, or you can turn off Include photos and videos on this device, then Sync now."
+    : 'iCloud storage is full. Free up space or get more iCloud storage, or turn off Include photos and videos, then Sync now.'
+  return mediaSize ? `${help} The photos and videos on this device take ${mediaSize}.` : help
+}
+
 /** Why the engine (or the copied-device check) turned sync off without being asked. */
 export function noticeText(notice: OffNotice): string {
   switch (notice) {
@@ -85,14 +104,14 @@ export function noticeText(notice: OffNotice): string {
 }
 
 /** Why sync is paused (8.9). */
-export function pauseText(reason: PauseReason, record?: string | null): string {
+export function pauseText(reason: PauseReason, record?: string | null, storage: StorageInfo = {}): string {
   switch (reason) {
     case 'newer_shape':
       return 'Update OpenSlate on this device to keep syncing. Another device wrote the household with a newer version.'
     case 'account_changed':
       return 'Sync is paused: this device is not signed in to the iCloud account that holds the household. Sign in again in the Settings app, or turn sync off. Everything on this device stays.'
     case 'quota':
-      return 'iCloud storage is full. Changes from this device wait until there is room; changes from other devices still arrive.'
+      return `${storageFullText(storage)} Changes from this device wait until there is room; changes from other devices still arrive.`
     case 'household_mismatch':
       return 'This device belongs to a different household than the one in iCloud. Use the household in iCloud, or turn sync off.'
     case 'needs_verification':
@@ -104,9 +123,18 @@ export function pauseText(reason: PauseReason, record?: string | null): string {
   }
 }
 
-/** The last error of a run that did not pause. Connection problems read alike; other passing errors as "tries again". */
-export function errorText(code: string): string {
-  if (CONNECTION_CODES.has(code)) return WAITING_FOR_CONNECTION
+/**
+ * The last error of a run that did not pause. Connection problems read alike; other passing errors as "tries again". A
+ * code a person can act on has its own words, also when it did not pause (the first upload and a Replace, #461).
+ */
+export function errorText(code: string, storage: StorageInfo = {}): string {
+  if (isConnection(code)) return WAITING_FOR_CONNECTION
+  if (code === 'quotaExceeded') return `${storageFullText(storage)} Changes stay on this device.`
+  if (code === 'notAuthenticated' || code === 'accountChanged') {
+    return 'This device is not signed in to iCloud. Sign in with your Apple Account in the Settings app, then Sync now. Changes stay on this device.'
+  }
+  if (code === 'accountTemporarilyUnavailable') return 'iCloud needs attention in the Settings app. Then Sync now. Changes stay on this device.'
+  if (code === 'permissionFailure') return `${pauseText('permission')} Changes stay on this device.`
   if (code === 'keychainUnavailable') return "Sync waits: this device's Keychain cannot be read yet. Unlock the device, and sync goes on by itself."
   if (code === 'internalError' || code === 'internal' || code === 'brokenReference') {
     return 'Sync could not finish this time and tries again later. Changes stay on this device.'
@@ -201,11 +229,12 @@ export function moreHeldBack(n: number): string | null {
 }
 
 /** The status line: off, uploading, paused, waiting, or when it last synced. */
-export function statusText(view: SyncView, formatTime: (iso: string) => string): string {
+export function statusText(view: SyncView, formatTime: (iso: string) => string, info: Pick<StorageInfo, 'mediaSize'> = {}): string {
   if (!view.enabled) return 'Off on this device.'
-  if (view.status.paused) return pauseText(view.status.paused, view.status.pausedRecord)
+  const storage = { ...info, invited: view.zone?.scope === 'shared' }
+  if (view.status.paused) return pauseText(view.status.paused, view.status.pausedRecord, storage)
   if (view.upload) return uploadText(view.upload)
-  if (view.status.lastError) return errorText(view.status.lastError)
+  if (view.status.lastError) return errorText(view.status.lastError, storage)
   if (view.running) return 'Syncing...'
   return view.status.lastSuccessAt ? `On. Last synced ${formatTime(view.status.lastSuccessAt)}.` : 'On. Not synced yet.'
 }
@@ -535,9 +564,18 @@ export function invitationMessage(r: InvitationJoinResult): Message | null {
   }
 }
 
+/**
+ * The code a failed sharing or transport call carries, to say in words; null for anything else, a fault of the app or of
+ * the module (internalError of the transport) included.
+ */
+export function failureCode(err: unknown): string | null {
+  if (err instanceof SharingError) return err.code
+  return err instanceof SyncTransportError && err.code !== 'internalError' ? err.code : null
+}
+
 /** Why a sharing call failed, in plain words (CloudKit's code, or the app's own). */
-export function sharingErrorText(code: string): string {
-  if (CONNECTION_CODES.has(code)) return 'There is no connection to iCloud. Connect to the internet and try again.'
+export function sharingErrorText(code: string, { invited }: Pick<StorageInfo, 'invited'> = {}): string {
+  if (isConnection(code)) return 'There is no connection to iCloud. Connect to the internet and try again.'
   switch (code) {
     case 'invalidLink':
       return 'That is not an iCloud invitation link. Copy the whole link from the invitation (it starts with https://www.icloud.com/share/) and paste it here.'
@@ -552,7 +590,11 @@ export function sharingErrorText(code: string): string {
     case 'accountChanged':
       return 'This device is not signed in to iCloud. Sign in with your Apple Account in the Settings app, then try again.'
     case 'quotaExceeded':
-      return "The owner's iCloud storage is full."
+      return invited
+        ? "The owner's iCloud storage is full. The owner can free up space or get more iCloud storage; then try again."
+        : 'iCloud storage is full. Free up space or get more iCloud storage, then try again.'
+    case 'accountTemporarilyUnavailable':
+      return 'iCloud needs attention in the Settings app. Open it, then try again.'
     case 'participantNotFound':
       return "That person is no longer in the household's share, or iCloud could not find them. The list has been read again."
     case 'tooManyParticipants':

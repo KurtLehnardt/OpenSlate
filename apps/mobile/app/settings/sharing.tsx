@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
@@ -14,6 +14,7 @@ import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRun
 import { householdJoin } from '../../components/sync/syncStore'
 import {
   getIncludePhotosAndVideos,
+  photosAndVideosBytes,
   setIncludePhotosAndVideos,
   sharedFileCounts,
   sharingCopy,
@@ -26,6 +27,7 @@ import {
 } from '../../components/sync/syncRuntime'
 import { deleteInviteQrCodes } from '../../lib/backup/cache-files'
 import { dayKeyLabel } from '../../lib/dates'
+import { formatBytes } from '../../lib/backup/archive'
 import { eraseFlow } from '../../lib/backup/flows'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { logError } from '../../lib/logger'
@@ -49,6 +51,7 @@ const {
   backUpRoute,
   countLines,
   errorText,
+  failureCode,
   fileCountLines,
   heldBackLabel,
   joinMessage,
@@ -175,6 +178,13 @@ export default function HouseholdSharingScreen() {
 
   const enabledNow = view?.enabled === true
 
+  /** The size of the photos and videos here, read only while the words say iCloud storage is full (#461). */
+  const mediaSize = useMemo(() => {
+    if (view?.status.paused !== 'quota' && view?.status.lastError !== 'quotaExceeded') return null
+    const bytes = photosAndVideosBytes()
+    return bytes ? formatBytes(bytes) : null
+  }, [view])
+
   // Include photos and videos and the file counts (section 9), read again with every new view (after each run).
   useEffect(() => {
     if (!enabledNow) {
@@ -218,7 +228,7 @@ export default function HouseholdSharingScreen() {
       setPeople(await runtime.people())
       setPeopleError(null)
     } catch (err) {
-      setPeopleError(sharingErrorText(err instanceof SharingError ? err.code : 'internalError'))
+      setPeopleError(sharingErrorText(failureCode(err) ?? 'internalError'))
       if (!(err instanceof SharingError)) logError('sync', err, { op: 'people' })
     }
   }, [runtime])
@@ -248,11 +258,9 @@ export default function HouseholdSharingScreen() {
     try {
       await fn()
     } catch (err) {
-      if (err instanceof SharingError) await alert({ title: 'Household sharing', message: sharingErrorText(err.code) })
-      else {
-        logError('sync', err, { op: kind })
-        await alert(FAILED)
-      }
+      if (!(err instanceof SharingError)) logError('sync', err, { op: kind })
+      const code = failureCode(err)
+      await alert(code ? { title: 'Household sharing', message: sharingErrorText(code, { invited: view?.zone?.scope === 'shared' }) } : FAILED)
     } finally {
       setBusy(null)
       await refresh()
@@ -545,13 +553,15 @@ export default function HouseholdSharingScreen() {
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Status</Text>
         {view ? (
           <Text style={[styles.body, { color: colors.textPrimary }]} accessibilityLiveRegion="polite">
-            {statusText(view, formatTime)}
+            {statusText(view, formatTime, { mediaSize })}
           </Text>
         ) : (
           <ActivityIndicator color={accent} />
         )}
         {enabled && view?.upload && view.status.lastError && !view.status.paused ? (
-          <Text style={[styles.hint, { color: colors.textSecondary }]}>{errorText(view.status.lastError)}</Text>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            {errorText(view.status.lastError, { invited: view.zone?.scope === 'shared', mediaSize })}
+          </Text>
         ) : null}
         {enabled && view && view.pending > 0 && !view.upload ? (
           <Text style={[styles.hint, { color: colors.textSecondary }]}>

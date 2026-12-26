@@ -88,6 +88,16 @@ const deviceFiles: SyncFileStore = {
   },
 }
 
+/** How much room the photos and videos on this device take (the media folder), or null when that cannot be read. */
+export function photosAndVideosBytes(): number | null {
+  try {
+    const dir = new Directory(Paths.document, FILE_FOLDER.photo)
+    return dir.exists ? dir.size : null
+  } catch {
+    return null
+  }
+}
+
 /** Include photos and videos (Settings, Household sharing; section 9): on unless turned off on this device. */
 export async function getIncludePhotosAndVideos(): Promise<boolean> {
   return includesFiles(await getDb())
