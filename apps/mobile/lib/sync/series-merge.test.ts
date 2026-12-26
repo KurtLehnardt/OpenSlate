@@ -814,6 +814,23 @@ describe('Replace and Merge (7.2, 11.2)', () => {
     await settled(h, 'the end')
   })
 
+  it('Replace: two splits share the days out, also when the other one was sent while it uploads', async () => {
+    const h = await house('FREQ=DAILY', { batchSize: 1 })
+    await turnOffSync(h.ipad.db)
+    await split(4, 'Violin')(h.ipad)
+    h.ck.onAfter(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'owner') return
+      h.ck.onAfter(null)
+      await split(6, 'Drums')(h.phone)
+      expect((await h.phone.sync()).kind).toBe('ok')
+    })
+    expect((await h.ipad.engine.replace(ownerZone('owner'))).kind).toBe('uploading')
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Drums', 6, 9)])
+    await settled(h, 'the end')
+  })
+
   it('Replace: a series that it did not know was split ends again before the new series, which somebody changed meanwhile', async () => {
     const h = await house('FREQ=DAILY', { batchSize: 1 })
     await turnOffSync(h.ipad.db)
@@ -848,7 +865,7 @@ describe('a version that a stricter build cannot take yet', () => {
         waiting: (id) => waiting.includes(id),
         contenders: async (rows) => rows,
         known: () => true,
-        waited: () => false,
+        late: () => false,
         removed: (id) => void removed.push(id),
       })
       return [removed, (await ipad.all('events')).filter((e) => e.recurrence_parent_id !== null).map((e) => `${e.id} ${e.recurrence_parent_id}`)]

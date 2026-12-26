@@ -1610,7 +1610,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     waiting: waits,
     contenders: (rows) => contenders('events', rows),
     known: (id) => id in seriesBase || inCloud.has(id),
-    waited: (id) => quarantinedAtStart.has(recordName('events', id)),
+    late: (id) => input.mode === 'reconcile' || quarantinedAtStart.has(recordName('events', id)),
     removed: (id, winner) => {
       lost.add(recordName('events', id))
       if (winner !== undefined) folds.push({ table: 'events', loser: id, winner })

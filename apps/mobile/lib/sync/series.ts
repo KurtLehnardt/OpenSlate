@@ -165,8 +165,8 @@ export interface SettleHooks {
   contenders: <T extends { id: string }>(rows: readonly T[]) => Promise<readonly T[]>
   /** Whether iCloud had the series before, as far as this device knew: then no split of just now made it. */
   known: (id: string) => boolean
-  /** Whether a version of the row waited in quarantine before this batch. */
-  waited: (id: string) => boolean
+  /** Whether the row can have been in iCloud for longer: it waited in quarantine, or this is the first look after a Replace. */
+  late: (id: string) => boolean
   /** The row was deleted here, for the other one when it lost its place to it. */
   removed: (id: string, winner?: string) => void
 }
@@ -357,7 +357,7 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       for (const mark of marks.get(a)!) deleteOn(a, mark, (s) => s === b && !beyond(a, mark, b, a === y))
     }
     for (const y of series.values()) {
-      if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || (hooks.known(y.id) && !hooks.waited(x.id)) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
+      if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || (hooks.known(y.id) && !hooks.late(x.id)) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
       const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : x.cut < y.cut
       let [a, b] = first ? [x, y] : [y, x]
       // The first one goes when they start on the same day, but not for one that only this device has.
