@@ -65,7 +65,7 @@ export class Family {
   private constructor(opts: HouseholdOptions & { skews?: readonly [number, number, number] }) {
     this.house = new Household(opts)
     const [ipad, a, b] = opts.skews ?? [0, 0, 0]
-    this.ipad = this.house.addDevice({ name: 'the iPad', user: OWNER, skew: ipad })
+    this.ipad = this.house.addDevice({ name: 'the wall tablet', user: OWNER, skew: ipad })
     this.phoneA = this.house.addDevice({ name: "Ann's phone", user: OWNER, skew: a })
     this.phoneB = this.house.addDevice({ name: "Ben's phone", user: GUEST, skew: b })
     this.wall = new Person('Cleo', this.ipad, this.record)
@@ -297,16 +297,16 @@ export class Family {
     const inCloud = JSON.stringify([ck.rows(this.zone), ck.meta(this.zone), ck.fileNames(this.zone)])
     const secrets = [...this.ipad.keychain].filter(([key, value]) => key !== 'openslate.sync_device_marker' && value.length > 5).map(([, value]) => value)
     for (const secret of [...secrets, `canary-${CANARY_TIME}`, JSON.stringify(CANARY_TIME)]) {
-      if (inCloud.includes(secret)) out.push(`a secret of the iPad is in iCloud: ${secret.slice(0, 12)}…`)
+      if (inCloud.includes(secret)) out.push(`a secret of the tablet is in iCloud: ${secret.slice(0, 12)}…`)
       for (const d of this.devices.slice(1)) {
         const local = JSON.stringify([d.read('SELECT * FROM kv'), d.read('SELECT * FROM notification_prefs'), [...d.keychain], [...d.rows().values()]])
-        if (local.includes(secret)) out.push(`a secret of the iPad is on ${d.name}: ${secret.slice(0, 12)}…`)
+        if (local.includes(secret)) out.push(`a secret of the tablet is on ${d.name}: ${secret.slice(0, 12)}…`)
       }
     }
 
     // Four digits can be a part of an id or a time; the PIN itself would stand alone.
     const pin = new RegExp(`(?<![0-9a-f.:-])${PIN}(?![0-9a-f])`)
-    if (pin.test(inCloud)) out.push('the PIN of the iPad is in iCloud')
+    if (pin.test(inCloud)) out.push('the PIN of the tablet is in iCloud')
 
     // The databases are sound.
     for (const d of this.devices) {

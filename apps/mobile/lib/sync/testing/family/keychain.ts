@@ -1,7 +1,6 @@
 /**
  * expo-secure-store for a process that holds several simulated devices: every call goes to the Keychain of the device
- * that acts now (./household.ts switches it). A test file uses it with
- * `vi.mock('expo-secure-store', () => import('./testing/family/keychain'))`.
+ * that acts now (./household.ts switches it). A test file puts it in the place of expo-secure-store with vi.mock.
  */
 export type Keychain = Map<string, string>
 

@@ -633,22 +633,22 @@ describe('12. the clocks of the devices disagree', () => {
 })
 
 describe('the checks themselves', () => {
-  it('find a secret of the iPad in iCloud and on another device, a lost row, and a row that is back', async () => {
+  it('find a secret of the tablet in iCloud and on another device, a lost row, and a row that is back', async () => {
     const f = await sharing()
     const list = got(await f.wall.addList('Groceries'))
     const item = got(await f.wall.addItem(list.id, 'Milk'))
     await f.wall.addItem(list.id, `the PIN is ${PIN} and ${CANARY_SECRET}`)
     await f.everybodyBack()
     const said = (await f.faults()).join('\n')
-    expect(said).toContain('the PIN of the iPad is in iCloud')
-    expect(said).toMatch(/a secret of the iPad is in iCloud: canary-krog/)
-    expect(said).toMatch(/a secret of the iPad is on Ben's phone: canary-krog/)
+    expect(said).toContain('the PIN of the tablet is in iCloud')
+    expect(said).toMatch(/a secret of the tablet is in iCloud: canary-krog/)
+    expect(said).toMatch(/a secret of the tablet is on Ben's phone: canary-krog/)
 
     const rows = f.ipad.rows()
     const name = `list_items:${item.id}`
     const { [name]: _, ...rest } = Object.fromEntries(rows)
-    expect(f.record.faults(new Map(Object.entries(rest))).join()).toMatch(/"Milk" is missing: the iPad entered it and nobody deleted it/)
+    expect(f.record.faults(new Map(Object.entries(rest))).join()).toMatch(/"Milk" is missing: the wall tablet entered it and nobody deleted it/)
     await f.wall.deleteItem(item.id)
-    expect(f.record.faults(rows).join()).toMatch(/"Milk" is back: the iPad deleted it/)
+    expect(f.record.faults(rows).join()).toMatch(/"Milk" is back: the wall tablet deleted it/)
   })
 })
