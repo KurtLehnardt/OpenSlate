@@ -1255,6 +1255,10 @@ export const CHANGE_LOG_COMPACT_THRESHOLD = 5000
  * rows keep their seq, so the log stays in order. A no-op (one COUNT) while
  * the log has at most `threshold` rows. Resolves the number of rows removed.
  *
+ * The inserts of the household stay too: a restore logs one after the deletions
+ * of the rows it replaced, and a merge tells by it that no person made those
+ * (docs/specs/household-sync.md 7.2 step 4, #432).
+ *
  * Safe whenever no sync push is in flight (it runs at startup, before sync).
  */
 export async function compactChangeLog(
@@ -1266,7 +1270,8 @@ export async function compactChangeLog(
   if (!row || row.n <= threshold) return 0
   const { changes } = await d.run(
     `DELETE FROM change_log
-      WHERE seq NOT IN (SELECT max(seq) FROM change_log GROUP BY table_name, row_id)`
+      WHERE seq NOT IN (SELECT max(seq) FROM change_log GROUP BY table_name, row_id)
+        AND NOT (table_name = 'households' AND op = 'I')`
   )
   return changes
 }

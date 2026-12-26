@@ -26,6 +26,12 @@ export const KV_KEYS = {
    */
   firstUpload: 'first_upload',
   /**
+   * JSON array of the ids of the pantry items that an unfinished upload of this device saved in iCloud (docs/specs/household-sync.md
+   * 11.2 step 2, #432). Not a `sync.*` key, because it has to outlive turning sync off: one that is gone from iCloud when
+   * the upload goes on or a merge follows gave its amount to another item. Device state; not in BACKUP_KV_KEYS.
+   */
+  uploadedPantry: 'uploaded_pantry',
+  /**
    * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
    * database. Absent means the database is new (first run, reinstall).
    */

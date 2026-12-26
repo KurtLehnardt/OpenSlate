@@ -10,7 +10,7 @@
 import type { Driver } from '../db/driver'
 import { KV_KEYS, type KvKey } from '../db/kv-keys'
 import { generateId } from '../utils'
-import { SYNC_TABLES } from './codec'
+import { recordName, SYNC_TABLES } from './codec'
 import type { Scope, ZoneRef } from './types'
 
 export async function kvRead(d: Driver, key: KvKey): Promise<string | null> {
@@ -586,10 +586,21 @@ export async function assertEpoch(d: Driver, epoch: string): Promise<void> {
  * happens unless sync is still on under that epoch, checked inside the same
  * transaction: a join or a new turn-on that committed meanwhile is never turned
  * off by a cycle of the session it replaced. Returns whether sync was turned off.
+ *
+ * A Replace that has not finished can have logged deletions of records that
+ * this device never had, for the push to send later (11.2 step 4). They go with
+ * it: a later merge would take them for a person's (7.2 step 4, #432).
  */
 export async function turnOffSync(d: Driver, opts: { notice?: OffNotice; epoch?: string } = {}): Promise<boolean> {
   return d.tx(async (t) => {
     if (opts.epoch !== undefined && (await currentEpoch(t)) !== opts.epoch) return false
+    const marker = await readUploadMarker(t)
+    const lacked = (await readReplaceZone(t))?.lacked ?? {}
+    if (marker && Object.keys(lacked).length > 0) {
+      for (const r of await t.all<{ seq: number; table_name: string; row_id: string }>(`SELECT seq, table_name, row_id FROM change_log WHERE op = 'D' AND seq > ?`, [marker.high])) {
+        if (recordName(r.table_name, r.row_id) in lacked) await t.run('DELETE FROM change_log WHERE seq = ?', [r.seq])
+      }
+    }
     await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     await t.run('DELETE FROM sync_records')
     await t.run('DELETE FROM sync_quarantine')

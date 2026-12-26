@@ -311,6 +311,11 @@ class UploadTakenOver extends Error {}
 /** A Replace went on after a long gap (iOS suspended the app): what it knows of the zone is old, and it starts another run (#413). */
 class UploadSlept extends Error {}
 
+/** A merge met a version that another device saved since it read the zone: it reads the zone again and decides again (#432). */
+class MergeConflict extends Error {}
+/** How often one run of a merge does that. The next run goes on. */
+const MERGE_READS = 3
+
 const META_NAME = 'meta'
 
 /** Meta's fields from its record; throws on a record that is not one. */
@@ -1887,6 +1892,8 @@ export class SyncEngine {
       `SELECT id FROM pantry_items WHERE id NOT IN (SELECT row_id FROM change_log WHERE table_name = 'pantry_items')`
     )
     const had = Object.fromEntries(sent.map((r) => [recordName('pantry_items', r.id), '']))
+    // And one that an upload saved before it stopped, whose entry is still there (#432).
+    for (const id of (await kvReadJson<string[]>(this.db, KV_KEYS.uploadedPantry)) ?? []) had[recordName('pantry_items', id)] = ''
     for (const [name, rec] of zoneRecords) {
       const p = parseRecordName(name)
       if (p && isSyncTable(p.table) && !(name in lacked)) had[name] = rec.changeTag
@@ -1964,10 +1971,13 @@ export class SyncEngine {
     for (const name of lacked) if (await won(name)) await keep(name)
     for (const name of lacked) if (name in found.lacked ? found.lacked[name] !== zoneRecords.get(name)!.changeTag : !deleted.has(name)) await keep(name)
     const theirs = new Set<string>()
-    for (const [name, row] of await this.changedElsewhere(zoneRecords, found, high)) {
-      const parents = await this.parentsOf(parseRecordName(name)!.table, row)
+    for (const [name, row] of await this.changedElsewhere(zoneRecords, found, high, how === 'merge')) {
+      const { table } = parseRecordName(name)!
+      const parents = await this.parentsOf(table, row)
       let ok = true
-      for (const parent of parents) if (ok && !(await canStay(parent))) ok = false
+      // In a merge a later version also stays when it only refers to a record that goes (a dinner's recipe): the pull
+      // after it clears that (8.4).
+      for (const parent of how === 'merge' ? await this.cascadeParents(table, row) : parents) if (ok && !(await canStay(parent))) ok = false
       if (!ok) continue
       theirs.add(name)
       for (const parent of parents) await keep(parent)
@@ -1982,18 +1992,27 @@ export class SyncEngine {
    * named was deleted there: the Replace brings that row back, and the reference with it. One of a member removed
    * here: a removal stands (8.4). And one of a series that a split made here ends sooner than in the zone: without that
    * end the days after it would show twice, once for each of the two series (8.1 step 3).
+   *
+   * In a merge (#432) the later version stays, whoever made it and whenever: so this looks at every record, and an edit
+   * made here since does not count more than another. A version that is the same as the one here is not sent again: with
+   * a new stamp it would win over an edit that another device could not send yet. And a member removed there stays removed.
    */
-  private async changedElsewhere(zoneRecords: ReadonlyMap<string, RemoteRecord>, found: ReplaceZone, high: number): Promise<Map<string, BackupRow>> {
+  private async changedElsewhere(zoneRecords: ReadonlyMap<string, RemoteRecord>, found: ReplaceZone, high: number, merge: boolean): Promise<Map<string, BackupRow>> {
     const out = new Map<string, BackupRow>()
     const deviceId = await this.deviceId()
-    for (const [name, tag] of Object.entries(found.had)) {
+    for (const [name, tag] of merge ? [...zoneRecords.keys()].map((n) => [n, ''] as const) : Object.entries(found.had)) {
       const rec = zoneRecords.get(name)
       const p = parseRecordName(name)
       // The tag of its own save, by an earlier run, is not another device's.
-      if (!rec || !p || rec.changeTag === tag || rec.changeTag === (await this.liveTag(name))) continue
+      if (!rec || !p || !isSyncTable(p.table) || rec.changeTag === tag || rec.changeTag === (await this.liveTag(name))) continue
       const row = this.zoneRow(rec)
       const own = await this.db.get<BackupRow>(`SELECT * FROM "${p.table}" WHERE id = ?`, [p.rowId])
-      if (!row || !own || (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high]))) continue
+      if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high])))) continue
+      const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
+      if (merge && (differs.length === 0 || (p.table === 'members' && own.deleted_at === null && (row.deleted_at ?? null) !== null))) {
+        out.set(name, row as BackupRow)
+        continue
+      }
       if (isStamp(rec.fields.stamp) && compareStamps(rec.fields.stamp, nextStamp(own.updated_at, null, deviceId)) < 0) continue
       if (p.table === 'members' && own.deleted_at !== null && (row.deleted_at ?? null) === null) continue
       if (p.table === 'events' && own.recurrence_parent_id === null && own.recurrence_rule !== null && seriesEnds(String(own.recurrence_rule))) {
@@ -2003,7 +2022,6 @@ export class SyncEngine {
       const fks = await this.foreignKeys(p.table)
       const cleared = (col: string) =>
         (row[col] ?? null) === null && fks.some((fk) => fk.setNull && fk.from === col && !zoneRecords.has(recordName(fk.table, String(own[col]))))
-      const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
       if (differs.length > 0 && differs.every(cleared)) continue
       out.set(name, row as BackupRow)
     }
@@ -2085,7 +2103,7 @@ export class SyncEngine {
    * Run (or resume) the first upload or a Replace (8.1 step 6, 11.2). The
    * scheduler calls this instead of a cycle while the marker exists.
    */
-  async runUpload(): Promise<CycleResult> {
+  async runUpload(conflicts = 0): Promise<CycleResult> {
     const epoch = await currentEpoch(this.db)
     if (epoch === null) return { kind: 'off' }
     let marker0 = await readUploadMarker(this.db)
@@ -2268,7 +2286,8 @@ export class SyncEngine {
       await this.finishUpload(ctx, marker)
       return { kind: 'uploaded' }
     } catch (err) {
-      if (err instanceof UploadSlept) return this.runUpload()
+      if (err instanceof UploadSlept) return this.runUpload(conflicts)
+      if (err instanceof MergeConflict) return conflicts < MERGE_READS ? this.runUpload(conflicts + 1) : this.recordError(ctx, 'batchFailed')
       return this.handleError(ctx, err)
     }
   }
@@ -2411,9 +2430,10 @@ export class SyncEngine {
       }
       let stamp: string
       if (zoneRecords) {
-        // Replace overwrites: the stamp outranks the record in the zone (11.2 step 3).
+        // Replace overwrites: the stamp outranks the record in the zone (11.2 step 3). A merge sends the row with its own
+        // time, so a later edit that another device could not send yet still wins (#432).
         const rStamp = r && isStamp(r.fields.stamp) ? (r.fields.stamp as string) : null
-        stamp = makeStamp(rStamp ? maxIso(nowIso, addMs(stampTime(rStamp), 1)) : nowIso, deviceId)
+        stamp = marker.how === 'merge' ? nextStamp(row.updated_at, rStamp, deviceId) : makeStamp(rStamp ? maxIso(nowIso, addMs(stampTime(rStamp), 1)) : nowIso, deviceId)
       } else {
         const known = await this.db.get<{ stamp: string }>('SELECT stamp FROM sync_records WHERE table_name = ? AND row_id = ?', [
           table,
@@ -2471,6 +2491,7 @@ export class SyncEngine {
       if (res.ok) break
       const savedNames = new Set(res.saved.map((s) => s.name))
       const next: Up[] = []
+      let decideAgain = false
       for (const up of pending) {
         if (savedNames.has(up.name)) continue
         const conflict = res.conflicts.find((c) => c.name === up.name)
@@ -2485,6 +2506,10 @@ export class SyncEngine {
           if (rStamp === up.stamp) {
             // This device's own save whose acknowledgement was lost (8.3 rule 2).
             done.push({ up, changeTag: conflict.server.changeTag, systemFields: conflict.server.systemFields })
+            continue
+          }
+          if (marker.how === 'merge') {
+            decideAgain = true
             continue
           }
           // Someone wrote meanwhile: take the server's system fields and outrank its stamp.
@@ -2506,6 +2531,11 @@ export class SyncEngine {
         } else {
           next.push(up) // batchRequestFailed: sent again
         }
+      }
+      if (decideAgain) {
+        // Keep what saved; the marker stays, so the next run goes through the rest of this batch again.
+        await this.ackUpload(ctx, null, done, held, [])
+        throw new MergeConflict()
       }
       // What depends on a row held back just now waits with it (in batch order, parents first).
       pending = []
@@ -2630,6 +2660,8 @@ export class SyncEngine {
         )
       }
       await clearInflight(t, done.map((d) => d.up.name))
+      const pantry = done.flatMap((d) => (d.up.table === 'pantry_items' ? [d.up.id] : []))
+      if (pantry.length > 0) await kvWriteJson(t, KV_KEYS.uploadedPantry, [...new Set([...((await kvReadJson<string[]>(t, KV_KEYS.uploadedPantry)) ?? []), ...pantry])])
       if (held.length > 0) {
         // A held-back row keeps a log entry above the upload's high-water mark,
         // so the ordinary push tries it again after its next edit or an app update.
@@ -2976,6 +3008,7 @@ export class SyncEngine {
       await kvDelete(t, KV_KEYS.syncUpload)
       await kvDelete(t, KV_KEYS.syncReplaceZone)
       await kvDelete(t, KV_KEYS.firstUpload)
+      await kvDelete(t, KV_KEYS.uploadedPantry)
       if (marker.wholeFetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
       await writeStatus(t, { lastSuccessAt: this.nowIso(), lastError: null, paused: null, ...(await this.counts(t)) })
     })
@@ -3042,6 +3075,7 @@ export class SyncEngine {
           await t.run('DELETE FROM sync_quarantine')
           await t.run('DELETE FROM sync_files')
           await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%' AND key <> ?`, [KV_KEYS.syncJoin])
+          await kvDelete(t, KV_KEYS.uploadedPantry)
           const r = await applyBatch(t, env, {
             mode: 'join',
             records: fetched.records,

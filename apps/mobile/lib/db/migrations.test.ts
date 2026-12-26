@@ -576,6 +576,19 @@ describe('compactChangeLog', () => {
     expect(await compactChangeLog(db, { threshold: 0 })).toBe(3)
     expect(await ops()).toEqual(['list_items:a:I', 'lists:b:D', 'lists:a:U'])
   })
+
+  it('keeps where a restore began, the insert of the household, although it was edited since (#432)', async () => {
+    await db.batch(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, ?)`, [
+      ['households', 'h1', 'U'],
+      ['households', 'h1', 'D'],
+      ['households', 'h1', 'I'],
+      ['lists', 'c', 'D'],
+      ['households', 'h1', 'U'],
+      ['households', 'h1', 'U'],
+    ])
+    await compactChangeLog(db, { threshold: 0 })
+    expect(await ops()).toEqual(['list_items:a:I', 'lists:b:D', 'lists:a:U', 'households:h1:I', 'lists:c:D', 'households:h1:U'])
+  })
 })
 
 // ---------------------------------------------------------------------------

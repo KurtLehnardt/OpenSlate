@@ -6,9 +6,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { eraseAll, exportJson, importBackup } from '../db/backup'
 import { KV_KEYS } from '../db/kv-keys'
+import { compactChangeLog } from '../db/migrations'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, makePair, ownerZone, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, makePair, ownerZone, seedHousehold, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync, waitsForReplace } from './state'
+import { SYNC_SHAPE_VERSION } from './codec'
 import { STALE_UPLOAD_MS } from './engine'
 
 vi.mock('expo-secure-store', () => ({
@@ -33,10 +35,11 @@ interface House {
   tablet: SimDevice
 }
 
-async function house(seed: readonly Row[] = []): Promise<House> {
+async function house(seed: readonly Row[] = [], ids: { ipad?: string; phone?: string } = {}): Promise<House> {
   const ck = new FakeCloudKit()
   const { ipad, phone } = await makePair(ck, {
-    ipad: { engine: { batchSize: 2 } },
+    ipad: { engine: { batchSize: 2 }, deviceId: ids.ipad },
+    phone: { deviceId: ids.phone },
     seed: async (d) => {
       for (const row of seed) await d.insert(...row)
     },
@@ -224,6 +227,292 @@ describe('what a merge keeps (#432)', () => {
     expect(h.ck.meta(zone)).toEqual(meta)
     expect(h.ck.rowNames(zone)).toEqual(names)
     expect(await other.kv('sync.enabled')).toBeNull()
+  })
+})
+
+/** Every device's clock goes on by `ms` from the latest of them. */
+const together = (h: House, ms: number) => {
+  const at = Math.max(h.ipad.clock, h.phone.clock, h.tablet.clock) + ms
+  for (const d of [h.ipad, h.phone, h.tablet]) d.clock = at
+}
+const merge = async (h: House) => {
+  expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
+}
+const cups = async (d: SimDevice, name: string) => (await d.all('pantry_items')).filter((p) => p.name === name).reduce((sum, p) => sum + Number(p.quantity), 0)
+/** Runs `then` once, before the iPad's request number `n` that changes rows (0: the first). */
+const beforeRequest = (h: House, n: number, then: () => Promise<unknown>) => {
+  let i = 0
+  h.ck.onBefore(async (c) => {
+    if (c.method === 'modifyAtomic' && c.user === h.ipad.user && i++ === n) await then()
+  })
+}
+
+describe('a merge leaves the later edit of another device (#432)', () => {
+  it.each([
+    ['larger', 'zz-ipad', 'aa-phone'],
+    ['smaller', 'aa-ipad', 'zz-phone'],
+  ])('rows that are the same in iCloud are not sent, also when the device id here is the %s one: an edit the phone could not send yet stays', async (_what, ipad, phone) => {
+    const h = await house([chore('a1'), chore('a2')], { ipad, phone })
+    together(h, HOUR)
+    await h.phone.update('tasks', 'a1', { title: 'by phone' })
+    await syncUntilQuiet([h.phone, h.ipad, h.tablet])
+    await stoppedReplace(h, 0)
+    together(h, 48 * HOUR)
+    await h.phone.update('tasks', 'a1', { title: 'edited offline' })
+    together(h, HOUR)
+    await merge(h)
+    const from = h.ck.calls.length
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(sentNames(h.ck, h.ipad.user, from)).toEqual([])
+    await expectSame(h, ['tasks:a1'])
+    expect((await h.ipad.get('tasks', 'a1'))?.title).toBe('edited offline')
+  })
+
+  it('a chore edited here on Monday, on the phone without a connection on Wednesday, and merged on Thursday', async () => {
+    const h = await house([chore('a1')])
+    await stoppedReplace(h, 0)
+    together(h, HOUR)
+    await h.ipad.update('tasks', 'a1', { title: 'monday' })
+    together(h, 48 * HOUR)
+    await h.phone.update('tasks', 'a1', { title: 'wednesday' })
+    together(h, 24 * HOUR)
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:a1'])
+    expect((await h.ipad.get('tasks', 'a1'))?.title).toBe('wednesday')
+  })
+
+  it.each([
+    ['later than', 'phone', 0],
+    ['earlier than', 'ipad', 0],
+    ['earlier than', 'tablet', 1],
+  ])('the phone sends, while the merge runs, an edit made %s the one here: the latest of all stays, that of the %s', async (order, winner, offline) => {
+    const h = await house([chore('a1')])
+    await stoppedReplace(h, 0)
+    together(h, HOUR)
+    if (order === 'earlier than') await h.phone.update('tasks', 'a1', { title: 'phone' })
+    together(h, HOUR)
+    await h.ipad.update('tasks', 'a1', { title: 'ipad' })
+    together(h, HOUR)
+    if (offline) await h.tablet.update('tasks', 'a1', { title: 'tablet' })
+    together(h, HOUR)
+    await merge(h)
+    beforeRequest(h, 0, async () => {
+      if (order === 'later than') await h.phone.update('tasks', 'a1', { title: 'phone' })
+      expect((await h.phone.sync()).kind).toBe('ok')
+      expect((h.ck.rows(zone)['tasks:a1'] as { title: string }).title).toBe('phone')
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onBefore(null)
+    await expectSame(h, ['tasks:a1'])
+    expect((await h.ipad.get('tasks', 'a1'))?.title).toBe(winner)
+  })
+
+  it('edited here while the merge was interrupted, and later on the phone, before it goes on', async () => {
+    const h = await house([chore('a1'), chore('a2')])
+    await stoppedReplace(h, 0)
+    await h.ipad.insert(...chore('b1'))
+    await h.ipad.insert(...chore('b2'))
+    await merge(h)
+    await uploadPart(h.ck, h.ipad, 0)
+    together(h, HOUR)
+    for (const id of ['a1', 'a2']) await h.ipad.update('tasks', id, { title: 'ipad' })
+    together(h, HOUR)
+    await h.phone.update('tasks', 'a1', { title: 'phone' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:b2'])
+    expect([(await h.phone.get('tasks', 'a1'))?.title, (await h.phone.get('tasks', 'a2'))?.title]).toEqual(['phone', 'ipad'])
+  })
+
+  it('a new chore was saved but the answer was lost, and the phone edited it before the merge goes on', async () => {
+    const h = await house()
+    await stoppedReplace(h, 0)
+    await h.ipad.insert(...chore('b1'))
+    await merge(h)
+    h.ck.onAfter((c) => {
+      if (c.method === 'modifyAtomic' && c.user === h.ipad.user) throw new Error('killed')
+    })
+    await expect(h.ipad.upload()).rejects.toThrow('killed')
+    h.ck.onAfter(null)
+    expect(h.ck.rowNames(zone)).toContain('tasks:b1')
+    together(h, HOUR)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await h.phone.update('tasks', 'b1', { title: 'phone' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:b1'])
+    expect((await h.ipad.get('tasks', 'b1'))?.title).toBe('phone')
+  })
+
+  it('a dinner edited on the phone, whose recipe was deleted here', async () => {
+    const h = await house([['recipes', { id: 'R', household_id: 'h1', title: 'Soup' }], dinner('d1', '2026-12-05')])
+    await h.ipad.update('meals', 'd1', { recipe_id: 'R' })
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet])
+    await stoppedReplace(h, 0)
+    await h.ipad.remove('recipes', 'R')
+    // Deleting the recipe cleared the reference, at the time of this device's clock.
+    await h.ipad.update('meals', 'd1', {})
+    together(h, HOUR)
+    await h.phone.update('meals', 'd1', { title: 'phone' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    together(h, HOUR)
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['meals:d1'])
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect(await d.get('meals', 'd1')).toMatchObject({ title: 'phone', recipe_id: null })
+      expect(await d.all('recipes')).toEqual([])
+    }
+  })
+
+  it.each([false, true])('a person removed on the phone, and renamed here later, stays removed (sent while the merge runs: %s)', async (during) => {
+    const h = await house()
+    await stoppedReplace(h, 0)
+    together(h, HOUR)
+    await h.phone.update('members', 'm2', { deleted_at: h.phone.iso() })
+    if (!during) expect((await h.phone.sync()).kind).toBe('ok')
+    together(h, HOUR)
+    await h.ipad.update('members', 'm2', { name: 'Bobby' })
+    await merge(h)
+    if (during) beforeRequest(h, 0, async () => expect((await h.phone.sync()).kind).toBe('ok'))
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onBefore(null)
+    await expectSame(h, ['members:m2'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('members', 'm2'))?.deleted_at).not.toBeNull()
+  })
+
+  it('another device that changes the same chore before every request does not keep one run busy for ever', async () => {
+    const h = await house([chore('a1')])
+    await stoppedReplace(h, 0)
+    together(h, HOUR)
+    // The clock of the phone is behind: the edit here is always the later one.
+    h.phone.clock -= 24 * HOUR
+    await h.ipad.update('tasks', 'a1', { title: 'ipad' })
+    await merge(h)
+    let writes = 0
+    h.ck.onBefore((c) => {
+      if (c.method !== 'modifyAtomic' || c.user !== h.ipad.user) return
+      writes++
+      const row = { ...(h.ck.rows(zone)['tasks:a1'] as Record<string, unknown>), title: `phone ${writes}` }
+      h.ck.put(zone, 'tasks:a1', 'Row', { t: 'tasks', rid: 'a1', shape: SYNC_SHAPE_VERSION, stamp: `2026-12-01T10:30:00.${String(writes).padStart(3, '0')}Z|other`, data: JSON.stringify(row) })
+    })
+    expect(await h.ipad.engine.run()).toMatchObject({ kind: 'error', code: 'batchFailed' })
+    expect(writes).toBeLessThanOrEqual(5)
+    h.ck.onBefore(null)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:a1'])
+    expect((await h.phone.get('tasks', 'a1'))?.title).toBe('ipad')
+  })
+})
+
+describe('a pantry amount counts once after a stopped upload and a merge (#432)', () => {
+  /** The upload loses its connection at the Meta save that would finish it. */
+  const uploadAllButTheEnd = async (h: House) => {
+    h.ck.onBefore((c) => {
+      if (c.method === 'saveMeta' && h.ck.rowNames(zone).includes('pantry_items:riceM')) h.ck.network = false
+    })
+    expect((await h.ipad.upload()).kind).toBe('error')
+    h.ck.onBefore(null)
+    h.ck.network = true
+    expect(h.ck.meta(zone)?.ready).toBe(0)
+    expect(h.ck.rowNames(zone)).toContain('pantry_items:riceM')
+    await turnOffSync(h.ipad.db)
+  }
+
+  for (const how of ['Replace', 'merge']) {
+    it.each(['riceA', 'riceZ'])(`a stopped ${how} had saved the item, and it was merged into %s, or that one into it, on another device`, async (id) => {
+      const h = await house()
+      await turnOffSync(h.ipad.db)
+      if (how === 'merge') await stoppedReplace(h, 0)
+      await h.ipad.insert(...pantryItem('riceM', 'Rice', '2'))
+      if (how === 'merge') await merge(h)
+      else expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+      h.ipad.tick(2 * 60_000)
+      await uploadAllButTheEnd(h)
+      await h.phone.insert(...pantryItem(id, 'Rice', '3'))
+      await hours(h, 30, [h.phone, h.tablet])
+      expect(await cups(h.phone, 'Rice')).toBe(5)
+      await merge(h)
+      expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+      await expectSame(h, [])
+      for (const d of [h.ipad, h.phone, h.tablet]) expect(await cups(d, 'Rice')).toBe(5)
+      expect(await h.ipad.kv(KV_KEYS.uploadedPantry)).toBeNull()
+    })
+  }
+
+  it('an item that was never in iCloud is not taken for one that was: both amounts count', async () => {
+    const h = await house()
+    await stoppedReplace(h, 0)
+    await h.ipad.insert(...pantryItem('riceM', 'Rice', '2'))
+    await h.phone.insert(...pantryItem('riceP', 'Rice', '3'))
+    await hours(h, 30, [h.phone, h.tablet])
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, [])
+    expect(await cups(h.phone, 'Rice')).toBe(5)
+  })
+
+  it('joining a household forgets what this device had saved', async () => {
+    const h = await house()
+    await turnOffSync(h.ipad.db)
+    await h.ipad.insert(...pantryItem('riceM', 'Rice', '2'))
+    expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+    h.ipad.tick(2 * 60_000)
+    await uploadAllButTheEnd(h)
+    expect(JSON.parse((await h.ipad.kv(KV_KEYS.uploadedPantry))!)).toEqual(['riceM'])
+    expect((await h.ipad.engine.join(zone, { stopped: true })).kind).toBe('joined')
+    expect(await h.ipad.kv(KV_KEYS.uploadedPantry)).toBeNull()
+  })
+})
+
+describe('which deletions a merge takes for a person\'s (#432)', () => {
+  it.each([false, true])('not those of a restore, also when the log was compacted since (the household edited after the restore: %s)', async (edited) => {
+    const h = await house([chore('old')])
+    const backup = await exportJson(h.ipad.db)
+    await h.phone.insert(...event('Dentist'))
+    await syncUntilQuiet([h.phone, h.ipad, h.tablet])
+    await turnOffSync(h.ipad.db)
+    await importBackup(h.ipad.db, backup)
+    await h.ipad.remove('tasks', 'old')
+    if (edited) await h.ipad.update('households', 'h1', { name: 'Renamed' })
+    await compactChangeLog(h.ipad.db, { threshold: 0 })
+    await stoppedReplace(h, 0)
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['events:Dentist'], ['tasks:old'])
+  })
+
+  it('not those that a Replace left to be sent later; a person\'s own stay', async () => {
+    const h = await house([dinner('d1', '2026-12-05'), ['recipes', { id: 'mine', household_id: 'h1', title: 'mine' }]])
+    await turnOffSync(h.ipad.db)
+    await h.ipad.remove('recipes', 'mine')
+    await h.phone.insert('recipes', { id: 'theirs', household_id: 'h1', title: 'theirs' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+    // A dinner edited after the Replace saved it may reference a recipe in iCloud, so the recipes' deletions wait (11.2 step 4).
+    let edited = false
+    h.ck.onAfter(async (c) => {
+      if (edited || c.method !== 'modifyAtomic' || !c.names?.includes('meals:d1')) return
+      edited = true
+      await h.ipad.update('meals', 'd1', { title: 'Pizza' })
+    })
+    const logged = async () => (await h.ipad.changeLog()).filter((e) => e.op === 'D').map((e) => e.row_id)
+    h.ck.onBefore(async (c) => {
+      if (c.method === 'saveMeta' && (await logged()).includes('theirs')) h.ck.network = false
+    })
+    h.ipad.tick(2 * 60_000)
+    expect((await h.ipad.upload()).kind).toBe('error')
+    h.ck.onAfter(null)
+    h.ck.onBefore(null)
+    h.ck.network = true
+    expect(await logged()).toContain('theirs')
+    await turnOffSync(h.ipad.db)
+    expect(await logged()).toEqual(['mine'])
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['meals:d1'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.all('recipes')).map((r) => r.id)).toEqual(['theirs'])
   })
 })
 
