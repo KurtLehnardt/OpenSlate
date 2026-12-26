@@ -44,6 +44,8 @@ export class Life {
   readonly stats: LifeStats = { actions: 0, closed: 0, offline: 0, turnedOff: 0, turnedOn: {}, left: 0, between: 0 }
   private readonly r: Rng
   private words = 0
+  /** Whether somebody acts in the middle of a device's request now. */
+  private within = false
   /** While two people see to the same thing: which of the rows on their screens it is (0 to 1). */
   private focus: number | null = null
 
@@ -93,12 +95,15 @@ export class Life {
       const other = r.pick(f.people)
       let left = 1 + r.int(12)
       d.onRequest = async () => {
-        if (--left > 0) return
+        // One at a time: two devices that wait inside a request for each other's sync would wait forever.
+        if (this.within || --left > 0) return
         d.onRequest = null
+        this.within = true
         this.stats.between++
         f.house.note(`(while ${d.name} is in the middle of a sync:)`)
         await this.act(other)
         if (other.device !== d && r.chance(0.5)) await other.device.sync()
+        this.within = false
       }
     }
     await f.house.wait(ms)
