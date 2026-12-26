@@ -340,6 +340,23 @@ describe('a dinner on a day that a person gave to it while a Replace was stopped
     }
   })
 
+  it('stays there when a person edited the deleted dinner on the replacing device before the Replace was chosen', async () => {
+    const h = await household()
+    await start(h)
+    await turnOffSync(h.ipad.db)
+    h.ipad.tick(120_000)
+    await h.ipad.update('meals', 'M', { title: 'M with rice' })
+    await duringReplace(h, 'stopped', async () => {
+      h.phone.tick(600_000)
+      await h.phone.remove('meals', 'M')
+      await h.phone.update('meals', 'N', { date: '2026-12-05' })
+      await h.phone.sync()
+    })
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    for (const d of h.all) expect([await meals(d), await events(d)]).toEqual([['N 2026-12-05'], []])
+  })
+
   it('the replacing device saves a dinner that was never in iCloud', async () => {
     const h = await household()
     await start(h)
