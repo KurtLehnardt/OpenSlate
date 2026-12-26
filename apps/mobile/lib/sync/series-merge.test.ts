@@ -763,13 +763,16 @@ describe('Replace and Merge (7.2, 11.2)', () => {
     await settled(h, 'the end')
   })
 
-  it('Merge: a new series that iCloud has already stays, whatever was deleted from the one before it', async () => {
+  it.each([
+    ['as it is on both', acts(), 'Violin'],
+    ['changed in iCloud', edit(7, { title: 'Cello' }, 'all'), 'Cello'],
+  ])('Merge: a new series that iCloud has already stays, whatever was deleted from the one before it: %s', async (_what, change, title) => {
     const h = await house()
     await split(7, 'Violin')(h.ipad)
     await syncUntilQuiet(h.all)
-    await upload(h, 'merge', remove(2, 'this'), acts(remove(5, 'thisAndFollowing'), split(4, 'Drums')))
+    await upload(h, 'merge', remove(2, 'this'), acts(remove(5, 'thisAndFollowing'), split(4, 'Drums'), change))
     await syncUntilQuiet(h.all)
-    for (const d of h.all) expect(await calendar(d), d.name).toEqual(['3 Piano', '4 Drums', ...days('Violin', 7, 9)])
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual(['3 Piano', '4 Drums', ...days(title, 7, 9)])
     await settled(h, 'the end')
   })
 

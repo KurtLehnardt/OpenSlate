@@ -1602,11 +1602,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   for (const name of [...moved, ...movedOnly.map((m) => recordName(m.table, m.id))]) seriesChanges.placed.add(parseRecordName(name)!.rowId)
   const waits = (id: string) => !writtenNow.has(recordName('events', id)) && waiting(recordName('events', id))
   for (const id of [...seriesChanges.merged.keys()]) if (waits(id)) seriesChanges.merged.delete(id)
-  // Series of splits that iCloud had before this batch, whose saves are not in sync_records yet. All that a merge finds was there.
+  // Series of splits that iCloud had before this batch, whose saves are not in sync_records yet. After a merge that has all that the upload found there.
   const inCloud = new Set(
     (await t.all<{ row_id: string }>(`SELECT row_id FROM sync_records WHERE table_name = 'events' AND deleted = 0 AND row_id GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'`)).map((r) => r.row_id)
   )
-  if (input.mode === 'reconcile') for (const r of input.records) inCloud.add(parseRecordName(r.name)?.rowId ?? '')
   await settleSeries(t, seriesChanges, {
     waiting: waits,
     contenders: (rows) => contenders('events', rows),
