@@ -6,6 +6,7 @@ import { byTestId, mount } from '../testing/mount'
 
 const state = vi.hoisted(() => ({ always: true, next: [] as unknown[] }))
 vi.mock('react-native', async () => (await import('../testing/rn-dom-mock')).reactNativeMock)
+vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: { white: 'white' } }) }))
 vi.mock('../../hooks/useCountdowns', () => ({ useCountdowns: () => state.next, useCountdownsAlways: () => ({ always: state.always }) }))
 const { ScreensaverCountdown } = await import('./ScreensaverCountdown')
 
@@ -21,7 +22,8 @@ it('shows the next one in the look of the date and reports it for VoiceOver', ()
   const row = byTestId(m.host, 'screensaver-countdown')!
   expect(row.textContent).toBe('Trip to the lake in 12 days')
   const [title, days] = Array.from(row.children).map((c) => JSON.parse(c.getAttribute('data-style')!))
-  expect([title.fontSize, title.flexShrink, days.fontSize, days.flexShrink]).toEqual([32, 1, 32, undefined])
+  expect(title).toEqual({ fontSize: 32, flexShrink: 1, color: 'white' })
+  expect(days).toEqual({ fontSize: 32, color: 'white' })
   expect(onText).toHaveBeenLastCalledWith('Trip to the lake in 12 days')
   m.unmount()
   expect(onText).toHaveBeenLastCalledWith(null)

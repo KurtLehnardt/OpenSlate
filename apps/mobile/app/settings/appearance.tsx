@@ -197,7 +197,7 @@ export default function AppearanceScreen() {
         />
       </View>
       <Text style={styles.footnote}>
-        The top of the calendar shows the next countdowns in any case. Turn on Show countdown in an event to add one.
+        The top of the calendar shows the next countdowns in any case. Turn on &quot;Show countdown&quot; in an event to add one.
       </Text>
     </ScrollView>
   )

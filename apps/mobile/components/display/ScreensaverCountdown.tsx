@@ -2,9 +2,10 @@ import React, { useEffect } from 'react'
 import { StyleSheet, Text, View, type TextStyle } from 'react-native'
 import { useCountdowns, useCountdownsAlways } from '../../hooks/useCountdowns'
 import { countdownWords } from '../../lib/countdowns'
+import { useAppTheme } from '../../theme'
 
 interface Props {
-  /** The look of the date line above it (size, colour, opacity, halo). */
+  /** The look of the date line above it (size, opacity, halo). */
   style: TextStyle
   /** The widest it may be, so that a long title never widens (and so shrinks) the clock. */
   maxWidth: number
@@ -23,6 +24,9 @@ export function ScreensaverCountdown(props: Props) {
 }
 
 function NextCountdown({ style, maxWidth, onText }: Props) {
+  const { colors } = useAppTheme()
+  // White over black or a photo, as the clock and the date.
+  const color = colors.white
   const [next] = useCountdowns({ limit: 1 })
   const words = next ? countdownWords(next) : ''
   const text = next ? `${next.title} ${words}` : null
@@ -34,10 +38,10 @@ function NextCountdown({ style, maxWidth, onText }: Props) {
   return (
     <View style={[styles.row, { maxWidth }]} testID="screensaver-countdown">
       {/* A long title is cut, never the days. */}
-      <Text style={[style, styles.title]} numberOfLines={1}>
+      <Text style={[style, styles.title, { color }]} numberOfLines={1}>
         {next.title}
       </Text>
-      <Text style={style} numberOfLines={1}>{` ${words}`}</Text>
+      <Text style={[style, { color }]} numberOfLines={1}>{` ${words}`}</Text>
     </View>
   )
 }
