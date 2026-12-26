@@ -12,7 +12,7 @@ import type { BackupRow } from '../../../db/row-validator'
 import type { EventRecord } from '../../../db/rows'
 import { parseRecordName } from '../../codec'
 import type { UploadMarker } from '../../state'
-import type { ZoneRef } from '../../types'
+import { RECORD_TYPES, type ZoneRef } from '../../types'
 import { AppClosed, Household, type FamilyDevice, type HouseholdOptions } from './household'
 import { Person } from './people'
 import { FamilyRecord } from './record'
@@ -22,7 +22,10 @@ import { FamilyRecord } from './record'
  * it can find others; family.test.ts tells the smallest story of each as a failing test. Each holds only for its own
  * cause, which the message names: two devices, each without the other's change. Take an entry out with its fix.
  */
-export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = []
+export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = [
+  { name: 'a Replace is cut off after it sent a new row, and somebody edits that row before it goes on: the edit is lost', is: /^\S+ shows a version that somebody had changed \(a Replace that was cut off sent its new row again\)/ },
+  { name: 'an item is renamed to another one while somebody changes it: the amount of the other counts twice', is: /^the pantry has .*, more than .* \(an item was renamed to it while another device changed that item\)$/ },
+]
 
 export const OWNER = 'parent-a'
 export const GUEST = 'parent-b'
@@ -53,6 +56,8 @@ export class Family {
   /** The member ids of the household, once it is set up. */
   members = { ann: '', ben: '', cleo: '' }
   readonly zone: ZoneRef
+  /** How often a device began to replace the household in iCloud, or to merge with it. */
+  readonly began = { replace: 0, merge: 0 }
 
   private constructor(opts: HouseholdOptions & { skews?: readonly [number, number, number] }) {
     this.house = new Household(opts)
@@ -66,12 +71,17 @@ export class Family {
     this.zone = this.house.zone(OWNER)
     // The household's own note of what has been in iCloud: a row that never was can only be on the device it was entered on.
     this.house.ck.onAfter((call) => {
-      if (call.method === 'modifyAtomic') for (const name of call.saves ?? []) this.record.everInCloud.add(name)
+      if (call.method !== 'modifyAtomic') return
+      for (const name of call.names ?? []) {
+        const saved = this.house.ck.zone(this.zone)?.records.get(name)
+        if (!saved) this.record.gone(name)
+        if (saved?.type === RECORD_TYPES.row) this.record.reached(name, JSON.parse(String(saved.fields.data)) as BackupRow)
+      }
     })
     // The app forgets the upload marker when the upload has finished, and when sharing is turned off.
     this.house.onTick = () => {
       const d = this.record.uploader
-      if (d && d.kv('sync.upload') === null) this.record.uploaded()
+      if (d && d.kv('sync.upload') === null) this.record.uploaded(d.syncOn)
     }
     this.house.ck.onShareSheet = (ref) => this.house.ck.invite(ref, GUEST)
   }
@@ -87,34 +97,47 @@ export class Family {
   /** A family that has set up the wall iPad; nobody shares anything yet. */
   static async atHome(opts: HouseholdOptions & { skews?: readonly [number, number, number] }): Promise<Family> {
     const f = new Family(opts)
-    await f.ipad.start()
-    const saved = await f.wall.onboard(
-      'Home',
-      [
-        { name: 'Ann', color: MEMBER_COLORS[0], role: 'admin' },
-        { name: 'Ben', color: MEMBER_COLORS[1], role: 'admin' },
-        { name: 'Cleo', color: MEMBER_COLORS[2], role: 'child' },
-      ],
-      { mode: 'shared', pin: PIN, timezone: TIMEZONE }
-    )
-    if (!saved) throw new Error(f.story())
-    const id = (name: string) => saved.created.find((m) => m.name === name)!.id
-    f.members = { ann: id('Ann'), ben: id('Ben'), cleo: id('Cleo') }
-    f.ipad.keychain.set('openslate.kroger_client_secret', CANARY_SECRET)
-    await f.wall.setPrivatePreference(CANARY_TIME)
-    return f
+    return f.orDispose(async () => {
+      await f.ipad.start()
+      const saved = await f.wall.onboard(
+        'Home',
+        [
+          { name: 'Ann', color: MEMBER_COLORS[0], role: 'admin' },
+          { name: 'Ben', color: MEMBER_COLORS[1], role: 'admin' },
+          { name: 'Cleo', color: MEMBER_COLORS[2], role: 'child' },
+        ],
+        { mode: 'shared', pin: PIN, timezone: TIMEZONE }
+      )
+      if (!saved) throw new Error(f.story())
+      const id = (name: string) => saved.created.find((m) => m.name === name)!.id
+      f.members = { ann: id('Ann'), ben: id('Ben'), cleo: id('Cleo') }
+      f.ipad.keychain.set('openslate.kroger_client_secret', CANARY_SECRET)
+      await f.wall.setPrivatePreference(CANARY_TIME)
+    })
+  }
+
+  /** The family once `fn` has set it up; when that fails, nothing of it stays behind (the globals it replaced). */
+  private async orDispose(fn: () => Promise<void>): Promise<Family> {
+    try {
+      await fn()
+      return this
+    } catch (err) {
+      this.dispose()
+      throw err
+    }
   }
 
   /** The usual start: everybody shares one household and is up to date. `before` fills the iPad first. */
   static async sharing(opts: HouseholdOptions & { skews?: readonly [number, number, number]; before?: (f: Family) => Promise<void> }): Promise<Family> {
     const f = await Family.atHome(opts)
-    await opts.before?.(f)
-    await f.turnOn(f.wall, 'use')
-    await f.house.wait(MINUTE)
-    await f.setUpPhoneA()
-    await f.setUpPhoneB()
-    await f.sync()
-    return f
+    return f.orDispose(async () => {
+      await opts.before?.(f)
+      await f.turnOn(f.wall, 'use')
+      await f.house.wait(MINUTE)
+      await f.setUpPhoneA()
+      await f.setUpPhoneB()
+      await f.sync()
+    })
   }
 
   /** Parent A's phone: the app is set up on its own first, then takes the household in iCloud (7.5). */
@@ -141,7 +164,7 @@ export class Family {
   async turnOn(p: Person, choice: Choice): Promise<string> {
     const d = p.device
     let asked = ''
-    const said = await this.sharingAction(d, async () => {
+    const said = await this.sharingAction(d, choice === 'merge', async () => {
       const r = await d.rt.turnOn()
       if (r.kind === 'choose' || r.kind === 'stalled') {
         const stopped = r.kind === 'stalled'
@@ -182,7 +205,7 @@ export class Family {
       return `no invitation: ${invited.kind}`
     }
     const d = this.phoneB
-    const said = await this.sharingAction(d, async () => {
+    const said = await this.sharingAction(d, false, async () => {
       ck.tapLink(GUEST, link.url)
       const invitation = await d.rt.checkInvitations()
       if (!invitation) return 'no invitation'
@@ -194,10 +217,15 @@ export class Family {
     return said
   }
 
-  /** Runs a turn-on or a join, and tells the record what it did to what this device had. */
-  private async sharingAction(d: FamilyDevice, fn: () => Promise<string>): Promise<string> {
+  /**
+   * Runs a turn-on or a join, and tells the record what it did to what this device had. `merges`: the person chose to
+   * merge. A join that finishes a stopped upload leaves the marker of a merge too (7.2 step 4), and when the app closes
+   * in the middle nobody says "joined".
+   */
+  private async sharingAction(d: FamilyDevice, merges: boolean, fn: () => Promise<string>): Promise<string> {
     const before = d.rows()
     const wasOn = d.syncOn
+    const since = this.record.moment()
     let said: string
     try {
       said = await d.call(fn)
@@ -206,9 +234,13 @@ export class Family {
     }
     if (wasOn || !d.syncOn) return said
     const marker = JSON.parse(d.kv('sync.upload') ?? 'null') as UploadMarker | null
-    if (marker?.mode === 'replace' && marker.how === undefined) this.record.replaced(d, before)
-    else if (marker?.how === 'merge' && said !== 'joined') this.record.merged(d, before)
-    else if (marker === null || said === 'joined') {
+    if (marker?.mode === 'replace' && marker.how === undefined) {
+      this.began.replace++
+      this.record.replaced(d, before, since)
+    } else if (marker?.how === 'merge' && merges) {
+      this.began.merge++
+      this.record.merged(d, before)
+    } else if (marker === null || marker.how === 'merge') {
       const others = this.devices.filter((o) => o !== d && o.syncOn).map((o) => o.rows())
       this.record.joined(d, before, d.rows(), others)
     }
@@ -275,13 +307,14 @@ export class Family {
     out.push(...differences(this.ipad.name, final, 'iCloud', new Map(Object.entries(cloud) as [string, BackupRow][])))
     this.devices.slice(1).forEach((d, i) => out.push(...differences(this.ipad.name, final, d.name, rows[i + 1])))
 
-    out.push(...this.record.faults(final))
-    out.push(...this.starFaults(final), ...this.pantryFaults(final), ...this.calendarFaults(final))
+    out.push(...this.checkRows(final))
 
     // Every photo of the household is on every device, with the same content.
     for (const [name, row] of final) {
       if (parseRecordName(name)!.table !== 'media') continue
       const contents = this.devices.map((d) => d.disk.read(d.filePath('photo', String(row.file_name)))?.content ?? null)
+      const nowhere = contents.every((c) => c === null) && !ck.fileNames(this.zone).includes(`file:photo:${String(row.file_name)}`)
+      if (nowhere && this.record.photoNeverSent(name)) continue
       if (contents[0] === null || contents.some((c) => c !== contents[0])) out.push(`photo ${String(row.file_name)} differs: ${JSON.stringify(contents)}`)
     }
 
@@ -316,6 +349,11 @@ export class Family {
     return out
   }
 
+  /** What is wrong in the rows of the household, against what people entered. */
+  checkRows(final: ReadonlyMap<string, BackupRow>): string[] {
+    return [...this.record.faults(final), ...this.starFaults(final), ...this.pantryFaults(final), ...this.calendarFaults(final)]
+  }
+
   /** A chore counts once for a member and a day, done rather than skipped (8.5). A chore that was deleted has no row of its own to compare by. */
   private starFaults(final: ReadonlyMap<string, BackupRow>): string[] {
     const seen = new Map<string, number>()
@@ -327,7 +365,7 @@ export class Family {
     return [...seen].filter(([, n]) => n > 1).map(([key, n]) => `stars count ${n} times: chore ${key}`)
   }
 
-  /** One item per name (8.5), with no more of it than people put in. */
+  /** One item per name (8.5), with no more of it than people put in, and no less than is sure. */
   private pantryFaults(final: ReadonlyMap<string, BackupRow>): string[] {
     const out: string[] = []
     const names = new Set<string>()
@@ -337,7 +375,13 @@ export class Family {
       if (names.has(key)) out.push(`the pantry has "${String(row.name)}" twice`)
       names.add(key)
       const most = this.record.pantryAdded.get(key) ?? 0
-      if (Number(row.quantity ?? 0) > most + 1e-6) out.push(`the pantry has ${String(row.quantity)} "${String(row.name)}", more than the ${most} people put in`)
+      if (Number(row.quantity ?? 0) > most + 1e-6) {
+        const twice = this.record.renamedMeanwhile(key)
+        const why = twice > 0 && Number(row.quantity) <= most + twice + 1e-6 ? ' (an item was renamed to it while another device changed that item)' : ''
+        out.push(`the pantry has ${String(row.quantity)} "${String(row.name)}", more than the ${most} people put in${why}`)
+      }
+      const least = this.record.pantryLeast(key)
+      if (Number(row.quantity ?? 0) < least - 1e-6) out.push(`the pantry has ${String(row.quantity)} "${String(row.name)}", less than the ${least} it must have`)
     }
     return out
   }
@@ -358,6 +402,7 @@ export class Family {
       const other = slots.get(slot)
       if (other) out.push(`an edited day of a series shows twice: "${e.title}" ${start} ${apart(this.record.enteredApart(name, `events:${other.id}`), 'edit')}`)
       slots.set(slot, e)
+      if (this.record.broughtBack(name)) continue
       const master = events.find((m) => m.id === e.recurrence_parent_id)
       if (!master?.recurrence_rule) continue
       if (isDeletedSlot(master.exdates, start)) {
@@ -366,6 +411,7 @@ export class Family {
         out.push(`an edited day has left its series: "${e.title}" ${start} of ${master.recurrence_rule} from ${master.start_time} ${this.record.putBack(name, `events:${master.id}`, (r) => outside(r, start)) ? '(a Replace had put it back under this series)' : apart(this.record.cameApart(name, (r) => outside(r, start)))}`)
       }
     }
+    for (const e of events) if (e.original_start && !e.recurrence_parent_id) out.push(`an edited day has no series any more: "${e.title}" ${e.original_start}`)
     // Two series that came from one share out its days (lib/event-series.ts).
     const series = events.filter((e) => e.recurrence_rule)
     const days = series.map((m) => new Set(expandEventRows([m], '2026-11-25T00:00:00', '2027-01-31T00:00:00').map((e) => e.start_time.slice(0, 10))))

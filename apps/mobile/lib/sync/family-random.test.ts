@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { Family, KNOWN_FAULTS } from './testing/family/family'
+import { Rng } from './testing/family/household'
 import { Life, type LifeStats } from './testing/family/life'
 
 vi.mock('expo-secure-store', () => import('./testing/family/keychain'))
@@ -30,26 +31,29 @@ const MOMENTS = Number(process.env.FAMILY_MOMENTS ?? 60)
 const WITHOUT = new Set<string>((process.env.FAMILY_WITHOUT ?? '').split(',').filter(Boolean))
 const setDate = (ms: number | null) => void (ms === null ? vi.useRealTimers() : vi.setSystemTime(ms))
 
-const ran: LifeStats[] = []
+const ran: (LifeStats & { met: Family['house']['met']; began: Family['began']; redeemed: number })[] = []
 /** The seeds in which each known fault came up. */
 const known = new Map<string, number[]>()
 
 async function live(seed: number): Promise<{ faults: string[]; story: string }> {
-  // The clocks of the devices differ by up to two minutes.
-  const skew = (n: number) => ((Math.imul(seed, 2654435761 + n * 7919) >>> 8) % 240_000) - 120_000
-  const f = await Family.sharing({ seed, setDate, skews: [skew(0), skew(1), skew(2)] })
-  f.house.traced = process.env.FAMILY_TRACE === '1'
+  // The clock of each device is up to two minutes ahead or behind, so two of them can be four minutes apart.
+  const clocks = new Rng(seed ^ 0xc10c)
+  const skew = () => clocks.int(240_000) - 120_000
+  let f: Family | null = null
   try {
+    f = await Family.sharing({ seed, setDate, skews: [skew(), skew(), skew()] })
+    f.house.traced = process.env.FAMILY_TRACE === '1'
     const life = new Life(f, WITHOUT)
     for (let i = 0; i < MOMENTS; i++) await life.moment()
     f.house.note('--- everybody comes home ---')
     await f.everybodyBack()
-    ran.push(life.stats)
+    const redeemed = [...f.record.entries.keys()].filter((name) => name.startsWith('reward_redemptions:')).length
+    ran.push({ ...life.stats, met: f.house.met, began: f.began, redeemed })
     return { faults: await f.faults(), story: f.story() }
   } catch (err) {
-    return { faults: [`the test itself failed: ${err instanceof Error ? err.stack : String(err)}`], story: f.story() }
+    return { faults: [`the test itself failed: ${err instanceof Error ? err.stack : String(err)}`], story: f?.story() ?? 'the family was not set up' }
   } finally {
-    f.dispose()
+    f?.dispose()
   }
 }
 
@@ -64,12 +68,22 @@ describe('a family lives with the app for some days, and nothing they entered is
   }
 
   it('the seeds went through everything that can happen to a device', () => {
-    const total = (pick: (s: LifeStats) => number) => ran.reduce((n, s) => n + pick(s), 0)
-    if (process.env.FAMILY_SEEDS) return void process.stdout.write(`known faults: ${JSON.stringify([...known])}\n`)
-    expect(total((s) => s.closed)).toBeGreaterThan(0)
-    expect(total((s) => s.offline)).toBeGreaterThan(0)
-    expect(total((s) => s.turnedOff)).toBeGreaterThan(0)
-    expect(total((s) => s.left)).toBeGreaterThan(0)
-    expect(total((s) => s.between)).toBeGreaterThan(0)
+    const total = (pick: (s: (typeof ran)[number]) => number) => ran.reduce((n, s) => n + pick(s), 0)
+    const totals = {
+      closed: total((s) => s.closed),
+      offline: total((s) => s.offline),
+      turnedOff: total((s) => s.turnedOff),
+      left: total((s) => s.left),
+      between: total((s) => s.between),
+      replaced: total((s) => s.began.replace),
+      merged: total((s) => s.began.merge),
+      stoppedUploads: total((s) => s.stopped),
+      actionsDuringUpload: total((s) => s.duringUpload),
+      lostAnswers: total((s) => s.met.lostAnswers),
+      refusedSaves: total((s) => s.met.refusedSaves),
+      redeemed: total((s) => s.redeemed),
+    }
+    if (process.env.FAMILY_SEEDS) return void process.stdout.write(`totals: ${JSON.stringify(totals)}\nknown faults: ${JSON.stringify([...known])}\n`)
+    for (const [what, n] of Object.entries(totals)) expect(n, what).toBeGreaterThan(0)
   })
 })
