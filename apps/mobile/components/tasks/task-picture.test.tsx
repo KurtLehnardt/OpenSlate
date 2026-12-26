@@ -127,6 +127,11 @@ describe.each([
     expect(label).toBe(labelOf(render(null).host))
   })
 
+  it('bounds the width, so an emoji that iOS draws as several people stays in its place', () => {
+    const p = style(picture(render('👨🏽‍👩🏽‍👧🏽‍👦🏽').host)!)
+    expect(p.maxWidth).toBeLessThanOrEqual((p.fontSize as number) * 2)
+  })
+
   it('a task without a picture, and one this app cannot draw, look exactly the same as a task of before', () => {
     const before = render(undefined).host.innerHTML
     expect(before).toContain('Brush teeth')
