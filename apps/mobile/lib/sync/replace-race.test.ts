@@ -490,6 +490,20 @@ describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
     await h.ipad.update('meals', 'M', { title: 'Shorter' })
   }
 
+  it('known limit: a recipe edited after the Replace has finished, and before that deletion is sent, goes', async () => {
+    const h = await refusing()
+    await choose(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await h.phone.update('recipes', 'R', { title: 'phone' })
+    await ok(h.phone)
+    await ok(h.ipad)
+    expect(inZone(h, 'recipes:R')).toBe(true)
+    await accept(h)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect(inZone(h, 'recipes:R')).toBe(false)
+  })
+
   it('when it deletes nothing itself, a recipe edited while it ran stays too', async () => {
     const h = await refusing([])
     await choose(h)
@@ -540,11 +554,11 @@ describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
 
 describe('the iPad is suspended while it waits for the answer to its look (#436)', () => {
   it('an event edited meanwhile stays', async () => {
-    const h = await house([event('E')], [event('X'), event('Old')])
+    const h = await house([event('E')], [event('X'), event('Zold')])
     await choose(h)
     let reads = 0
     h.ck.onAfter(async (call) => {
-      // The first is the reading of the zone, the second the look.
+      // The first is the reading of the zone, the second the look before X goes, the first of the two.
       if (call.user !== h.ipad.user || call.method !== 'fetchChanges' || ++reads !== 2) return
       for (const d of all(h)) d.tick(5 * 60_000)
       await h.phone.update('events', 'X', { title: 'phone' })
@@ -555,7 +569,7 @@ describe('the iPad is suspended while it waits for the answer to its look (#436)
     await syncUntilQuiet(all(h), 20)
     await expectOne(h, 'at the end')
     expect(await titles(h, 'events', 'X')).toEqual(['phone', 'phone', 'phone'])
-    expect(inZone(h, 'events:Old')).toBe(false)
+    expect(inZone(h, 'events:Zold')).toBe(false)
   })
 })
 
@@ -675,13 +689,15 @@ describe('random writes of other devices between the requests of a Replace (#436
       const id = `${d.name}${++n}`
       const kind = pick(['pantry', 'pantry', 'add', 'child', 'child', 'edit', 'edit', 'edit', 'move', 'move', 'delete'])
       if (kind === 'pantry') {
-        // Before it hears of an item of that name elsewhere.
+        // Before it hears of an item of that name elsewhere. Once for each name: with three items of one name the amount
+        // can be wrong without a Replace too (8.5, the known limits).
         const name = pick(['Flour', 'Salt', 'Honey'])
+        if (cups.has(name)) return
         if ((await d.all('pantry_items')).some((p) => p.name === name)) return
         await d.insert(...pantryItem(id, name, '3', next() < 0.5 ? { created_at: EARLY } : {}))
         await ok(d)
-        // The iPad's own salt may not be in iCloud yet, and the one another device added is.
-        cups.set(name, name === 'Salt' ? (cups.get(name) ?? 2) + 3 : await sum(d, name))
+        // The iPad's own salt may not be in iCloud yet.
+        cups.set(name, name === 'Salt' ? 2 + 3 : await sum(d, name))
         return
       }
       await ok(d)
