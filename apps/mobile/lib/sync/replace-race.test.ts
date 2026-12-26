@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { exportJson, importBackup } from '../db/backup'
+import { compactChangeLog } from '../db/migrations'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, putRow, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync } from './state'
@@ -863,6 +864,106 @@ describe('what is still lost: a change between the look and the deletion itself 
       await expectOne(h, 'at the end')
       expect([inZone(h, 'events:X'), inZone(h, 'event_members:x')]).toEqual([false, false])
     }
+  })
+})
+
+describe('the app starts again during a Replace or a merge, and compacts the change log (#436)', () => {
+  const weekly = { recurrence_rule: 'FREQ=WEEKLY' }
+  const refuse = (h: House, record: string, op: 'save' | 'delete') => h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, op, user: 'owner', times: 1_000_000 })
+  /** The iPad's upload loses its connection at its first request after `last` was answered. */
+  const stopAfter = async (h: House, last: (call: { method: string; names?: string[]; saves?: string[] }) => boolean) => {
+    let reached = false
+    h.ck.onAfter((call) => {
+      if (call.user === h.ipad.user && last(call)) reached = true
+    })
+    h.ck.onBefore((call) => {
+      if (reached && call.user === h.ipad.user) h.ck.network = false
+    })
+    expect((await h.ipad.engine.run()).kind).toBe('error')
+    h.ck.onAfter(null)
+    h.ck.onBefore(null)
+    h.ck.network = true
+    expect(reached).toBe(true)
+  }
+  /** The app starts again and the upload goes on, now that CloudKit refuses nothing. */
+  const goOn = async (h: House, meanwhile?: () => Promise<unknown>) => {
+    await compactChangeLog(h.ipad.db, { threshold: 0 })
+    h.ipad.remake()
+    for (const d of all(h)) d.tick(HOUR)
+    await meanwhile?.()
+    h.ck.clearInjections()
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ipad.remake({ build: '2' })
+    for (const d of all(h)) d.tick(HOUR)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+  }
+
+  it('a series deleted here before the Replace was chosen, whose deletion CloudKit refused, stays deleted when the phone edits it', async () => {
+    const h = await house([event('E'), event('X', weekly), chore('c1'), chore('c2')], [])
+    await h.ipad.remove('events', 'X')
+    await choose(h)
+    refuse(h, 'events:X', 'delete')
+    await stopAfter(h, (call) => call.method === 'modifyAtomic' && !!call.names?.includes('events:X'))
+    await goOn(h, async () => {
+      await h.phone.update('events', 'X', { title: 'phone' })
+      await ok(h.phone)
+    })
+    expect(inZone(h, 'events:X')).toBe(false)
+  })
+
+  it('a split made here before the merge was chosen, whose old series CloudKit refused, still ends that series', async () => {
+    const h = await house([event('F')], [], 4)
+    // S was made here while sync was off. An upload saved it, stopped, and sync was turned off again.
+    await h.ipad.insert(...event('S', weekly))
+    expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
+    await stopAfter(h, (call) => !!call.saves?.includes('events:S'))
+    await turnOffSync(h.ipad.db)
+    await ok(h.phone)
+    for (const d of all(h)) d.tick(HOUR)
+    await h.ipad.insert(...event('N', { ...weekly, start_time: '2027-01-05T17:00:00' }))
+    await h.ipad.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20270101T235959Z' })
+    await h.ipad.update('events', 'F', { title: 'ipad' })
+    for (const d of all(h)) d.tick(HOUR)
+    expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
+    refuse(h, 'events:S', 'save')
+    // The phone's edit of F makes the run decide again after the refusal, and there it stops.
+    const hook = afterRequest(h, 0, async () => {
+      await h.phone.update('events', 'S', { title: 'phone' })
+      await h.phone.update('events', 'F', { title: 'phone' })
+      await ok(h.phone)
+      h.ck.onBefore((call) => {
+        if (call.user === h.ipad.user && call.method === 'fetchMeta') h.ck.network = false
+      })
+    })
+    expect((await h.ipad.engine.run()).kind).toBe('error')
+    expect(hook.ran()).toBe(true)
+    h.ck.onAfter(null)
+    h.ck.onBefore(null)
+    h.ck.network = true
+    await goOn(h)
+    expect(inZone(h, 'events:N')).toBe(true)
+    for (const d of all(h)) expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe('FREQ=WEEKLY;UNTIL=20270101T235959Z')
+  })
+
+  it.each([['has finished', false], ['was given up by turning sync off', true]])('once the upload %s, the log is compacted again', async (_when, off) => {
+    const h = await house([chore('c1')], [])
+    await choose(h)
+    await uploadPart(h, 0)
+    for (const title of ['a', 'b', 'c', 'd']) await h.ipad.update('tasks', 'c1', { title })
+    const entries = async () => (await h.ipad.changeLog()).filter((e) => e.row_id === 'c1').length
+    const before = await entries()
+    expect(before).toBeGreaterThanOrEqual(4)
+    expect(await compactChangeLog(h.ipad.db, { threshold: 0 })).toBe(0)
+    expect(await entries()).toBe(before)
+    if (off) await turnOffSync(h.ipad.db)
+    else {
+      expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+      await syncUntilQuiet(all(h), 20)
+      for (const title of ['e', 'f', 'g', 'h']) await h.ipad.update('tasks', 'c1', { title })
+    }
+    expect(await compactChangeLog(h.ipad.db, { threshold: 0 })).toBeGreaterThan(0)
+    expect(await entries()).toBeLessThanOrEqual(2)
   })
 })
 

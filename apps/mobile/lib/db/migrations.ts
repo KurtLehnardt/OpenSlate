@@ -1263,6 +1263,10 @@ export const CHANGE_LOG_COMPACT_THRESHOLD = 5000
  * of the rows it replaced, and a merge tells by it that no person made those
  * (7.2 step 4, #432).
  *
+ * Nothing goes while an upload is unfinished: a run that goes on tells by the
+ * entries in between what a person did here (11.2 step 2, #436). The next start
+ * after the upload has finished, or sync was turned off, compacts again.
+ *
  * Safe whenever no sync push is in flight (it runs at startup, before sync).
  */
 export async function compactChangeLog(
@@ -1272,6 +1276,7 @@ export async function compactChangeLog(
   const threshold = opts.threshold ?? CHANGE_LOG_COMPACT_THRESHOLD
   const row = await d.get<{ n: number }>('SELECT count(*) AS n FROM change_log')
   if (!row || row.n <= threshold) return 0
+  if (await d.get("SELECT 1 AS x FROM kv WHERE key = 'sync.upload'")) return 0
   const { changes } = await d.run(
     `DELETE FROM change_log
       WHERE seq NOT IN (SELECT max(seq) FROM change_log GROUP BY table_name, row_id)
