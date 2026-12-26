@@ -2175,7 +2175,7 @@ export class SyncEngine {
   /**
    * Replace: the dinners here that were in iCloud when it was chosen and are gone since, while another device gave their
    * day to a dinner that stays, and what goes with them. Saved again, such a dinner could win the day back, and the other
-   * one would be gone. Not one that a person here changed since.
+   * one would be gone. Not one that a person here changed since, or gave an event or a person.
    */
   private async daysGivenAway(
     zoneRecords: ReadonlyMap<string, RemoteRecord>,
@@ -2190,6 +2190,14 @@ export class SyncEngine {
     }
     days.delete(null)
     if (days.size === 0) return []
+    const changed = async (id: string): Promise<boolean> =>
+      !!(await this.db.get(
+        `SELECT 1 AS x FROM change_log WHERE seq > ? AND (
+           (table_name = 'meals' AND row_id = ?)
+           OR (table_name = 'events' AND row_id IN (SELECT id FROM events WHERE meal_id = ?))
+           OR (table_name = 'event_members' AND row_id IN (SELECT m.id FROM event_members m JOIN events e ON e.id = m.event_id WHERE e.meal_id = ?)))`,
+        [high, id, id, id]
+      ))
     const out = new Map<string, { name: string; table: string; rowId: string }>()
     for (const table of ['meals', ...CASCADE_CHILDREN.meals]) {
       for (const row of await this.db.all<BackupRow>(`SELECT * FROM "${table}"`)) {
@@ -2198,7 +2206,7 @@ export class SyncEngine {
         if (zoneRecords.has(name) || !(name in found.had)) continue
         const gone =
           table === 'meals'
-            ? days.has(await this.collisionKey(table, row)) && !(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'meals' AND row_id = ? AND seq > ?`, [rowId, high]))
+            ? days.has(await this.collisionKey(table, row)) && !(await changed(rowId))
             : (await this.cascadeParents(table, row)).some((p) => out.has(p))
         if (gone) out.set(name, { name, table, rowId })
       }
