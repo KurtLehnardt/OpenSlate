@@ -495,12 +495,14 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   colorPill: {
     maxWidth: '100%',
-    paddingHorizontal: 12,
+    // Narrow in the stack header, where an iPhone leaves the name little room.
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 10,
   },
   colorPillEmbedded: {
     alignSelf: 'flex-start',
+    paddingHorizontal: 12,
     paddingVertical: 6,
   },
   embeddedHeader: {
