@@ -1575,10 +1575,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     }
     for (const name of dropped) {
       dropEntries.add(name)
-      const p = parseRecordName(name)!
-      // Its version waits in quarantine and the row is gone here. With the change tag this device knew, the recheck would
-      // take the version for one it has decided, and drop it (8.6, #425).
-      if (!writtenNow.has(name) && !(await rowExists(p.table, p.rowId))) await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ? AND deleted = 0', [p.table, p.rowId])
+      // Not written: the record is only in quarantine here now, like one that has just arrived. With its entry in
+      // sync_records left, the next recheck would take the held version for this device's own and drop it (8.3 rule 1).
+      const p = parseRecordName(name)
+      if (!p || writtenNow.has(name) || known.get(name)?.deleted !== false || (await rowExists(p.table, p.rowId))) continue
+      await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [p.table, p.rowId])
+      known.set(name, null)
     }
   }
   const named = (names: Iterable<string>) =>
@@ -1632,7 +1634,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   // A noted row came back because someone changed it, while noted deletions of rows that can go with it still wait: the
   // feed has the row alone, since nobody changed those (#425). Not during a Replace: the whole zone is read after it.
-  if ((input.mode === 'pull' || input.mode === 'conflict') && !refetch && waitingTables.size > 0 && input.meta?.ready !== 0) {
+  if (input.mode === 'pull' && !refetch && waitingTables.size > 0 && input.meta?.ready !== 0) {
     const back = new Set([...derived].filter((name) => name in followed.rows && !stillDeleting.has(name)).map((name) => parseRecordName(name)!.table))
     if (back.size > 0 && !(await waitsForReplace(t))) {
       const above = new Set<string>()
