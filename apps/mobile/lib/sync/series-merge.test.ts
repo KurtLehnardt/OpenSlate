@@ -388,6 +388,8 @@ describe('the old series is deleted after a split (8.11 rule 4)', () => {
 
   story('and an end set elsewhere is the end of the new series', headGone, rename('Piano', { recurrence_rule: 'FREQ=DAILY;UNTIL=20261207T235959Z' }), days('Violin', 4, 7))
 
+  story('a day edited elsewhere for the first time goes with the old series (8.4)', headGone, one(6, 'Recital'), days('Violin', 4, 9))
+
   story('without a split it is just gone', remove(2, 'all'), remove(6, 'this'), [])
 })
 
