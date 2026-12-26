@@ -54,7 +54,7 @@ interface Entry {
 }
 
 /** The parents whose deletion takes the row with it (ON DELETE CASCADE), households apart. */
-const PARENTS: Readonly<Record<string, readonly (readonly [column: string, table: string])[]>> = {
+export const PARENTS: Readonly<Record<string, readonly (readonly [column: string, table: string])[]>> = {
   list_items: [['list_id', 'lists']],
   event_members: [['event_id', 'events'], ['member_id', 'members']],
   task_members: [['task_id', 'tasks'], ['member_id', 'members']],
@@ -64,11 +64,12 @@ const PARENTS: Readonly<Record<string, readonly (readonly [column: string, table
 }
 
 /** References that are cleared when the row they name is deleted (ON DELETE SET NULL). */
-const CLEARED: Readonly<Record<string, readonly (readonly [column: string, table: string])[]>> = {
+export const CLEARED: Readonly<Record<string, readonly (readonly [column: string, table: string])[]>> = {
   events: [['member_id', 'members']],
   tasks: [['assigned_member_id', 'members']],
   task_completions: [['task_id', 'tasks'], ['completed_by', 'members']],
   meals: [['recipe_id', 'recipes']],
+  meal_series: [['recipe_id', 'recipes']],
   reward_redemptions: [['reward_id', 'rewards'], ['approved_by', 'members']],
   albums: [['cover_media_id', 'media']],
   media: [['album_id', 'albums']],

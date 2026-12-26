@@ -9,9 +9,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { expandEventRows, occurrenceId } from '../recurrence'
+import { SYNC_TABLES } from './codec'
 import { STALE_UPLOAD_MS } from './engine'
 import type { FamilyDevice } from './testing/family/household'
 import { CANARY_SECRET, Family, KNOWN_FAULTS, PIN } from './testing/family/family'
+import { CLEARED, PARENTS } from './testing/family/record'
 
 vi.mock('expo-secure-store', () => import('./testing/family/keychain'))
 vi.mock('../db/expo-driver', () => ({
@@ -633,6 +635,18 @@ describe('12. the clocks of the devices disagree', () => {
 })
 
 describe('the checks themselves', () => {
+  it('know every reference between the shared tables, and what a deletion does with it', async () => {
+    const f = await sharing()
+    const known = (of: typeof PARENTS, rule: string) => Object.entries(of).flatMap(([table, refs]) => refs.map(([column, parent]) => `${table}.${column} ${parent} ${rule}`))
+    const real = SYNC_TABLES.flatMap((table) =>
+      f.ipad
+        .read<{ from: string; table: string; on_delete: string }>(`PRAGMA foreign_key_list("${table}")`)
+        .filter((fk) => fk.table !== 'households')
+        .map((fk) => `${table}.${fk.from} ${fk.table} ${fk.on_delete}`)
+    )
+    expect([...known(PARENTS, 'CASCADE'), ...known(CLEARED, 'SET NULL')].sort()).toEqual(real.sort())
+  })
+
   it('find a secret of the tablet in iCloud and on another device, a lost row, and a row that is back', async () => {
     const f = await sharing()
     const list = got(await f.wall.addList('Groceries'))

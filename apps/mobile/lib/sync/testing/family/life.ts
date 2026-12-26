@@ -204,7 +204,7 @@ export class Life {
       'check item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.checkItem(i.id, r.chance(0.7))),
       'rename item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.renameItem(i.id, this.word('Item'))),
       'delete item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.deleteItem(i.id)),
-      'clear checked': async () => this.on(list(), (l) => p.clearChecked(l.id)),
+      'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
 
       'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 1 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),
       'edit chore': async () => this.on(chore(), (c) => p.editChore(c.id, r.chance(0.5) ? { title: this.word('Chore') } : { star_value: 1 + r.int(5) })),
@@ -215,10 +215,10 @@ export class Life {
       'skip chore': async () => this.on(chore(), (c) => p.skipChore(c.id, active()!.id)),
       'undo completion': async () => this.on(this.one(p, 'SELECT id FROM task_completions ORDER BY id'), (c) => p.undoCompletion(c.id)),
 
-      'add reward': () => p.addReward(this.word('Reward'), 1 + r.int(4)),
+      'add reward': () => p.addReward(this.word('Reward'), 1 + r.int(2)),
       'edit reward': async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.editReward(w.id, { star_cost: 1 + r.int(6) })),
       'delete reward': async () => (r.chance(0.4) ? this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.deleteReward(w.id)) : null),
-      redeem: async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.redeem(w.id, active()!.id)),
+      redeem: async () => this.on(this.one(p, 'SELECT id FROM rewards ORDER BY id'), (w) => p.redeem(w.id, (this.one(p, "SELECT member_id AS id FROM task_completions WHERE status = 'done' ORDER BY id") ?? active()!).id)),
       'decide redemption': async () => this.on(this.one(p, "SELECT id FROM reward_redemptions WHERE status = 'pending' ORDER BY id"), (x) => p.decideRedemption(x.id, r.chance(0.7))),
 
       'add event': () => p.addEvent({ title: this.word(r.pick(EVENTS)), start_time: `${day(2 + r.int(18))}T10:00:00`, end_time: null, memberIds: r.chance(0.5) ? [active()!.id] : [] }),
@@ -245,7 +245,7 @@ export class Life {
       'add dish': async () => this.on(this.one(p, 'SELECT id FROM meals ORDER BY id'), (m) => p.changeDishes({ kind: 'add', mealId: m.id, title: this.word('Side') })),
       'dinner for': async () => this.on(this.one(p, 'SELECT id FROM meals ORDER BY id'), (m) => p.setMealMembers(m.id, [active()!.id])),
       'delete dinner': async () => this.on(this.one(p, 'SELECT id FROM meals ORDER BY id'), (m) => p.deleteMeal(m.id)),
-      'repeat dinner': async () => this.on(this.one(p, 'SELECT id FROM meals ORDER BY id'), (m) => p.mealSeries({ kind: 'makeRepeat', mealId: m.id, rule: 'FREQ=DAILY', endDate: null })),
+      'repeat dinner': async () => this.on(this.one(p, 'SELECT id FROM meals ORDER BY id'), (m) => p.mealSeries({ kind: 'makeRepeat', mealId: m.id, rule: r.pick(['RRULE:FREQ=DAILY', 'RRULE:FREQ=WEEKLY;BYDAY=TU,FR']), endDate: null })),
       'skip repeated dinner': async () => this.on(this.one(p, 'SELECT id FROM meal_series ORDER BY id'), (s) => p.mealSeries({ kind: 'skipDay', seriesId: s.id, day: day(8 + r.int(6)) })),
       'change repeated dinner': async () => this.on(this.one(p, 'SELECT id FROM meal_series ORDER BY id'), (s) => p.mealSeries({ kind: 'editFrom', seriesId: s.id, day: day(8 + r.int(6)), change: { dishes: [{ title: this.word('Dish') }] } })),
       'stop repeated dinner': async () => this.on(this.one(p, 'SELECT id FROM meal_series ORDER BY id'), (s) => p.mealSeries({ kind: 'stopFrom', seriesId: s.id, day: day(8 + r.int(6)) })),
