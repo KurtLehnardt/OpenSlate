@@ -308,12 +308,16 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     expect((await h.ipad.get('tasks', 'a1'))?.title).toBe(winner)
   })
 
-  it('edited here while the merge was interrupted, and later on the phone, before it goes on', async () => {
+  it.each([
+    ['merge', 'phone'],
+    ['Replace', 'ipad'],
+  ])('edited here while the %s was interrupted, and later on the phone, before it goes on: that of the %s stays', async (how, winner) => {
     const h = await house([chore('a1'), chore('a2')])
     await stoppedReplace(h, 0)
     await h.ipad.insert(...chore('b1'))
     await h.ipad.insert(...chore('b2'))
-    await merge(h)
+    if (how === 'merge') await merge(h)
+    else expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
     await uploadPart(h.ck, h.ipad, 0)
     together(h, HOUR)
     for (const id of ['a1', 'a2']) await h.ipad.update('tasks', id, { title: 'ipad' })
@@ -322,7 +326,7 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     expect((await h.phone.sync()).kind).toBe('ok')
     expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
     await expectSame(h, ['tasks:b2'])
-    expect([(await h.phone.get('tasks', 'a1'))?.title, (await h.phone.get('tasks', 'a2'))?.title]).toEqual(['phone', 'ipad'])
+    expect([(await h.phone.get('tasks', 'a1'))?.title, (await h.phone.get('tasks', 'a2'))?.title]).toEqual([winner, 'ipad'])
   })
 
   it('a new chore was saved but the answer was lost, and the phone edited it before the merge goes on', async () => {
@@ -345,23 +349,31 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     expect((await h.ipad.get('tasks', 'b1'))?.title).toBe('phone')
   })
 
-  it('a dinner edited on the phone, whose recipe was deleted here', async () => {
+  it.each([
+    ['merge', 'phone'],
+    ['Replace', 'd1'],
+  ])('a dinner edited on the phone, whose recipe was deleted here before a %s: the title is "%s"', async (how, title) => {
     const h = await house([['recipes', { id: 'R', household_id: 'h1', title: 'Soup' }], dinner('d1', '2026-12-05')])
     await h.ipad.update('meals', 'd1', { recipe_id: 'R' })
     await syncUntilQuiet([h.ipad, h.phone, h.tablet])
-    await stoppedReplace(h, 0)
+    if (how === 'merge') await stoppedReplace(h, 0)
+    else await turnOffSync(h.ipad.db)
     await h.ipad.remove('recipes', 'R')
     // Deleting the recipe cleared the reference, at the time of this device's clock.
     await h.ipad.update('meals', 'd1', {})
+    if (how === 'Replace') {
+      expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+      await uploadPart(h.ck, h.ipad, 0)
+    }
     together(h, HOUR)
     await h.phone.update('meals', 'd1', { title: 'phone' })
     expect((await h.phone.sync()).kind).toBe('ok')
     together(h, HOUR)
-    await merge(h)
+    if (how === 'merge') await merge(h)
     expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
     await expectSame(h, ['meals:d1'])
     for (const d of [h.ipad, h.phone, h.tablet]) {
-      expect(await d.get('meals', 'd1')).toMatchObject({ title: 'phone', recipe_id: null })
+      expect(await d.get('meals', 'd1')).toMatchObject({ title, recipe_id: null })
       expect(await d.all('recipes')).toEqual([])
     }
   })
@@ -380,6 +392,40 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     h.ck.onBefore(null)
     await expectSame(h, ['members:m2'])
     for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('members', 'm2'))?.deleted_at).not.toBeNull()
+  })
+
+  it('a person removed here, and renamed on the phone later, stays removed: what is sent is newer than the version in iCloud', async () => {
+    const h = await house()
+    await stoppedReplace(h, 0)
+    together(h, HOUR)
+    await h.ipad.update('members', 'm2', { deleted_at: h.ipad.iso() })
+    together(h, HOUR)
+    await h.phone.update('members', 'm2', { name: 'Bobby' })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    const stamp = () => String(h.ck.record(zone, 'members:m2')?.fields.stamp)
+    const before = stamp()
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(stamp() > before).toBe(true)
+    await expectSame(h, ['members:m2'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('members', 'm2'))?.deleted_at).not.toBeNull()
+  })
+
+  it('a Replace still does what its question says: an edit the phone could not send, and an older removal sent since, do not stay', async () => {
+    const h = await house([chore('a1')])
+    await turnOffSync(h.ipad.db)
+    together(h, HOUR)
+    await h.phone.update('tasks', 'a1', { title: 'edited offline' })
+    const removed = { ...(await h.phone.get('members', 'm2'))!, deleted_at: h.phone.iso(), updated_at: h.phone.iso() }
+    together(h, HOUR)
+    await h.ipad.update('members', 'm2', { name: 'Bobby' })
+    expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+    await uploadPart(h.ck, h.ipad, 0)
+    h.ck.put(zone, 'members:m2', 'Row', { ...h.ck.record(zone, 'members:m2')!.fields, stamp: `${removed.updated_at}|other`, data: JSON.stringify(removed) })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:a1'])
+    expect((await h.phone.get('tasks', 'a1'))?.title).toBe('a1')
+    expect(await h.phone.get('members', 'm2')).toMatchObject({ name: 'Bobby', deleted_at: null })
   })
 
   it('another device that changes the same chore before every request does not keep one run busy for ever', async () => {
@@ -453,14 +499,14 @@ describe('a pantry amount counts once after a stopped upload and a merge (#432)'
     expect(await cups(h.phone, 'Rice')).toBe(5)
   })
 
-  it('joining a household forgets what this device had saved', async () => {
+  it('every item saved is noted, in whichever request; joining a household forgets them', async () => {
     const h = await house()
     await turnOffSync(h.ipad.db)
-    await h.ipad.insert(...pantryItem('riceM', 'Rice', '2'))
+    for (const [id, name] of [['eggsM', 'Eggs'], ['flourM', 'Flour'], ['oatsM', 'Oats'], ['riceM', 'Rice']]) await h.ipad.insert(...pantryItem(id, name, '2'))
     expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
     h.ipad.tick(2 * 60_000)
     await uploadAllButTheEnd(h)
-    expect(JSON.parse((await h.ipad.kv(KV_KEYS.uploadedPantry))!)).toEqual(['riceM'])
+    expect(JSON.parse((await h.ipad.kv(KV_KEYS.uploadedPantry))!)).toEqual(['eggsM', 'flourM', 'oatsM', 'riceM'])
     expect((await h.ipad.engine.join(zone, { stopped: true })).kind).toBe('joined')
     expect(await h.ipad.kv(KV_KEYS.uploadedPantry)).toBeNull()
   })
@@ -862,7 +908,7 @@ function random(seed: number): () => number {
 const [FROM, TO] = (process.env.SYNC_MERGE_SEEDS || '432001-432030').split('-').map(Number)
 
 describe('random edits around a stopped Replace that ends in a merge (#432)', () => {
-  it.each(Array.from({ length: TO - FROM + 1 }, (_, i) => FROM + i))('seed %d: nothing added since is lost, nothing deleted here comes back, and every device ends the same', async (seed) => {
+  it.each(Array.from({ length: TO - FROM + 1 }, (_, i) => FROM + i))('seed %d: nothing added since is lost, the latest title of each row stays, every pantry amount counts once, and every device ends the same', async (seed) => {
     const next = random(seed)
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(next() * xs.length)]
     const h = await house([chore('s1'), chore('s2'), event('s3'), dinner('s4', '2026-12-05'), pantryItem('s5', 'Rice', '1')])
@@ -871,8 +917,13 @@ describe('random edits around a stopped Replace that ends in a merge (#432)', ()
     /** Chores and events a person added once the Replace was chosen, and those deleted since, by the device that did it. */
     const added = new Set<string>()
     const deleted = new Set<string>()
+    /** The latest title a person gave a chore or an event, and the cups of each pantry item they added, both since then. */
+    const titles = new Map<string, string>()
+    const amounts = new Map<string, number>()
     let chosen = false
     const edit = async (d: SimDevice) => {
+      // One clock for all, so that it is clear which edit is the latest.
+      together(h, 1000)
       const id = `${d.name}${++n}`
       const kind = pick(['tasks', 'events', 'meals', 'pantry_items', 'list_items', 'assign', 'edit', 'edit', 'delete'])
       if (kind === 'tasks') await d.insert(...chore(id))
@@ -881,8 +932,13 @@ describe('random edits around a stopped Replace that ends in a merge (#432)', ()
         const date = `2026-12-0${1 + Math.floor(next() * 9)}`
         if (!(await d.all('meals')).some((m) => m.date === date)) await d.insert(...dinner(id, date))
       } else if (kind === 'pantry_items') {
-        const name = pick(['Rice', 'Flour', 'Milk'])
-        if (!(await d.all('pantry_items')).some((p) => p.name === name)) await d.insert(...pantryItem(id, name, '1'))
+        // Other names once the Replace was chosen: what others added before, it may delete.
+        const name = pick(chosen ? ['Eggs', 'Oats', 'Salt'] : ['Rice', 'Flour', 'Milk'])
+        const amount = 1 + Math.floor(next() * 9)
+        if (!(await d.all('pantry_items')).some((p) => p.name === name)) {
+          await d.insert(...pantryItem(id, name, String(amount)))
+          if (chosen) amounts.set(name, (amounts.get(name) ?? 0) + amount)
+        }
       } else if (kind === 'list_items') {
         if (await d.get('lists', 'l1')) await d.insert('list_items', { id, list_id: 'l1', text: id })
       } else if (kind === 'assign') {
@@ -894,8 +950,10 @@ describe('random edits around a stopped Replace that ends in a merge (#432)', ()
         const table = pick(['tasks', 'events'])
         const row = pick(await d.all(table))
         if (!row) return
-        if (kind === 'edit') await d.update(table, String(row.id), { title: `${id} edited` })
-        else {
+        if (kind === 'edit') {
+          await d.update(table, String(row.id), { title: `${id} edited` })
+          if (chosen) titles.set(`${table}:${String(row.id)}`, `${id} edited`)
+        } else {
           await d.remove(table, String(row.id))
           deleted.add(`${table}:${String(row.id)}`)
         }
@@ -907,7 +965,7 @@ describe('random edits around a stopped Replace that ends in a merge (#432)', ()
       for (let i = 0; i < steps; i++) {
         const d = pick(devices)
         if (next() < 0.6) await edit(d)
-        else if (await d.kv('sync.enabled')) expect(['ok', 'error']).toContain((await d.sync()).kind)
+        else if (await d.kv('sync.enabled')) expect(['ok', 'error', 'uploaded']).toContain((await d.sync()).kind)
       }
     }
     await life(all, 12)
@@ -925,18 +983,42 @@ describe('random edits around a stopped Replace that ends in a merge (#432)', ()
     h.ck.network = true
     if (part.kind === 'uploaded') return
     await turnOffSync(h.ipad.db)
-    await life(all, 15)
-    await hours(h, pick([1, 30]), [h.phone, h.tablet])
-    await life(all, 15)
-    expect(await h.ipad.engine.turnOn()).toEqual(mine)
-    expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
-    // Others go on while the merge runs.
-    let requests = 0
-    h.ck.onBefore(async (call) => {
-      if (call.method === 'modifyAtomic' && call.user === h.ipad.user && ++requests === 2) await edit(h.phone)
-    })
-    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
-    h.ck.onBefore(null)
+    // Up to two merges that stop too, turned off or not, and then one that finishes.
+    for (let stops = Math.floor(next() * 3); ; stops--) {
+      await life(all, 10)
+      await hours(h, pick([1, 30]), next() < 0.5 ? [h.phone, h.tablet] : [h.phone])
+      await life(all, 10)
+      if (!(await h.ipad.kv('sync.upload'))) {
+        if (h.ck.meta(zone)?.ready === 1) break
+        expect(await h.ipad.engine.turnOn()).toEqual(mine)
+        expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
+      }
+      const cut = stops > 0 ? Math.floor(next() * 8) : -1
+      const race = Math.floor(next() * 4)
+      let requests = 0
+      h.ck.onBefore(async (call) => {
+        if (!['modifyAtomic', 'saveMeta'].includes(call.method) || call.user !== h.ipad.user) return
+        if (requests === cut) h.ck.network = false
+        // Others go on while the merge runs, and send it at once or later.
+        else if (requests === race) {
+          await edit(h.phone)
+          if (next() < 0.5) await h.phone.sync()
+        }
+        requests++
+      })
+      const r = await h.ipad.upload()
+      h.ck.onBefore(null)
+      h.ck.network = true
+      if (cut < 0) expect(r).toEqual({ kind: 'uploaded' })
+      if (r.kind === 'uploaded') break
+      if (next() < 0.7) await turnOffSync(h.ipad.db)
+    }
     await expectSame(h, [...added].filter((name) => !deleted.has(name)))
+    for (const [name, title] of titles) {
+      const [table, id] = name.split(':')
+      const row = await h.phone.get(table, id)
+      if (row && !deleted.has(name)) expect(row.title, name).toBe(title)
+    }
+    for (const [name, amount] of amounts) expect(await cups(h.phone, name), name).toBe(amount)
   })
 })

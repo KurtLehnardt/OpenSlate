@@ -63,7 +63,7 @@ describe('getDb', () => {
     await node.batch('INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, ?)', rows)
     expo.next = node
     const d = await getDb()
-    expect(await d.get('SELECT count(*) AS n FROM change_log')).toEqual({ n: 10 })
+    expect(await d.get('SELECT count(*) AS n FROM change_log')).toEqual({ n: 20 }) // the first and the last of each row
     node.close()
   })
 })

@@ -2009,7 +2009,7 @@ export class SyncEngine {
       const own = await this.db.get<BackupRow>(`SELECT * FROM "${p.table}" WHERE id = ?`, [p.rowId])
       if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high])))) continue
       const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
-      if (merge && (differs.length === 0 || (p.table === 'members' && own.deleted_at === null && (row.deleted_at ?? null) !== null))) {
+      if (merge && (differs.length === 0 || (p.table === 'members' && (row.deleted_at ?? null) !== null))) {
         out.set(name, row as BackupRow)
         continue
       }
