@@ -13,6 +13,10 @@
 // a migration of the app never needs a schema change. The record types carry
 // no security roles: roles apply only to the public database, which household
 // sync never uses. Users is CloudKit's own record type, as every container has it.
+//
+// cloudkit.share is CloudKit's own type too: the record of the household's share
+// (Invite a parent). Production cannot create it on first use, and an import
+// without it would ask CloudKit to delete it, so it stays in this file.
 
 DEFINE SCHEMA
 
@@ -67,5 +71,20 @@ DEFINE SCHEMA
         "___recordID"   REFERENCE,
         roles           LIST<INT64>,
         GRANT WRITE TO "_creator",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE "cloudkit.share" (
+        "___createTime"               TIMESTAMP,
+        "___createdBy"                REFERENCE,
+        "___etag"                     STRING,
+        "___modTime"                  TIMESTAMP,
+        "___modifiedBy"               REFERENCE,
+        "___recordID"                 REFERENCE,
+        "cloudkit.thumbnailImageData" BYTES,
+        "cloudkit.title"              STRING,
+        "cloudkit.type"               STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
         GRANT READ TO "_world"
     );
