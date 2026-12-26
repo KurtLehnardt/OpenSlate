@@ -31,7 +31,8 @@ export function listChanges(
   const name = draft.name.trim();
   if (!name) return null;
   const changes: { name?: string; color?: string | null } = {};
-  if (name !== opened.name) changes.name = name;
+  // Compared trimmed on both sides: a stored name with outer spaces is not rewritten by a Save that did not touch it.
+  if (name !== opened.name.trim()) changes.name = name;
   if (draft.color !== opened.color) changes.color = draft.color;
   return Object.keys(changes).length > 0 ? changes : null;
 }

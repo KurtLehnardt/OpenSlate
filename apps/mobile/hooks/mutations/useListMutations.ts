@@ -27,7 +27,8 @@ export function useUpdateList() {
   return useMutation({
     mutationFn: async ({ id, ...changes }: { id: string; name?: string; list_type?: ListType; color?: string | null }) => {
       const repos = await getRepos();
-      await repos.lists.update(id, listPatch(changes));
+      // null: there is no such list any more.
+      return repos.lists.update(id, listPatch(changes));
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });

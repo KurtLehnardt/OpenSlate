@@ -50,60 +50,65 @@ export function ListFormModal({
       onRequestClose={onCancel}
       supportedOrientations={['portrait', 'landscape']}
     >
-      {/* The keyboard is up while the name is edited: the card must stay above it, and scroll when it does not fit. */}
+      {/*
+        The keyboard is up while the name is edited. The card stays above it (this view overrides its own bottom
+        padding, so the gap is on the view inside) and scrolls as a whole: on a landscape iPhone little room is left.
+      */}
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={styles.content} accessibilityViewIsModal>
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
-          <ScrollView style={styles.fields} keyboardShouldPersistTaps="handled">
-            <TextInput
-              style={styles.input}
-              value={name}
-              onChangeText={onChangeName}
-              placeholder="List name"
-              placeholderTextColor={colors.placeholder}
-              accessibilityLabel="List name"
-              autoFocus
-              onSubmitEditing={onSubmit}
-            />
-            {type ? (
-              <>
-                <Text style={styles.label}>Type</Text>
-                <ChipSelect
-                  options={TYPE_OPTIONS}
-                  selected={[LIST_TYPE_LABELS[type.value]]}
-                  multi={false}
-                  // A list always has a type: tapping the chosen chip keeps it.
-                  onChange={(next) => type.onChange(listTypeFromLabel(next[0]) ?? type.value)}
-                  allowAdd={false}
-                  addLabel="Add list type"
-                  groupLabel="List type"
-                />
-              </>
-            ) : null}
-            <Text style={styles.label}>Color</Text>
-            <ColorSwatchRow
-              value={color}
-              onChange={onChangeColor}
-              groupLabel="List color"
-              none={{ text: 'No color', label: 'No color' }}
-              wrap
-            />
-          </ScrollView>
-          <View style={styles.buttons}>
-            <TouchableOpacity style={styles.button} onPress={onCancel} accessibilityRole="button" accessibilityLabel="Cancel">
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.button, { backgroundColor: accent }, empty && styles.dim]}
-              onPress={onSubmit}
-              accessibilityRole="button"
-              accessibilityLabel={submitLabel}
-              disabled={empty}
-            >
-              <Text style={[styles.submitText, { color: colors.textOnAccent }]}>{submitText}</Text>
-            </TouchableOpacity>
+        <View style={styles.space} testID="list-dialog-space">
+          <View style={styles.content} accessibilityViewIsModal>
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.fields} keyboardShouldPersistTaps="handled">
+              <Text style={styles.title} accessibilityRole="header">
+                {title}
+              </Text>
+              <TextInput
+                style={styles.input}
+                value={name}
+                onChangeText={onChangeName}
+                placeholder="List name"
+                placeholderTextColor={colors.placeholder}
+                accessibilityLabel="List name"
+                autoFocus
+                onSubmitEditing={onSubmit}
+              />
+              {type ? (
+                <>
+                  <Text style={styles.label}>Type</Text>
+                  <ChipSelect
+                    options={TYPE_OPTIONS}
+                    selected={[LIST_TYPE_LABELS[type.value]]}
+                    multi={false}
+                    // A list always has a type: tapping the chosen chip keeps it.
+                    onChange={(next) => type.onChange(listTypeFromLabel(next[0]) ?? type.value)}
+                    allowAdd={false}
+                    addLabel="Add list type"
+                    groupLabel="List type"
+                  />
+                </>
+              ) : null}
+              <Text style={styles.label}>Color</Text>
+              <ColorSwatchRow
+                value={color}
+                onChange={onChangeColor}
+                groupLabel="List color"
+                none={{ text: 'No color', label: 'No color' }}
+                wrap
+              />
+              <View style={styles.buttons}>
+                <TouchableOpacity style={styles.button} onPress={onCancel} accessibilityRole="button" accessibilityLabel="Cancel">
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.button, { backgroundColor: accent }, empty && styles.dim]}
+                  onPress={onSubmit}
+                  accessibilityRole="button"
+                  accessibilityLabel={submitLabel}
+                  disabled={empty}
+                >
+                  <Text style={[styles.submitText, { color: colors.textOnAccent }]}>{submitText}</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -113,23 +118,19 @@ export function ListFormModal({
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
-    overlay: {
-      flex: 1,
-      backgroundColor: colors.overlay,
-      justifyContent: 'center',
-      alignItems: 'center',
-      paddingVertical: 24,
-    },
+    overlay: { flex: 1, backgroundColor: colors.overlay },
+    space: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 16 },
     content: {
       backgroundColor: colors.surface,
       borderRadius: 16,
-      padding: 24,
       width: '85%',
       maxWidth: 400,
       maxHeight: '100%',
+      overflow: 'hidden',
     },
+    scroll: { flexGrow: 0, flexShrink: 1 },
+    fields: { padding: 24 },
     title: { fontSize: 18, fontWeight: '600', color: colors.textPrimary, marginBottom: 16 },
-    fields: { flexGrow: 0, flexShrink: 1 },
     input: {
       backgroundColor: colors.background,
       borderRadius: 10,
@@ -142,7 +143,7 @@ const makeStyles = (colors: Palette) =>
       minHeight: MIN_TAP_TARGET,
     },
     label: { fontSize: 14, fontWeight: '600', color: colors.textPrimary, marginTop: 16, marginBottom: 8 },
-    buttons: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 20, gap: 12 },
+    buttons: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 20, gap: 12 },
     button: {
       paddingHorizontal: 20,
       paddingVertical: 10,

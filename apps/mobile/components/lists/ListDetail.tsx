@@ -209,7 +209,9 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     const changes = listChanges(edit.opened, edit.draft);
     saving.current = true;
     try {
-      if (changes) await updateList.mutateAsync({ id, ...changes });
+      // The list can be deleted on another device while the dialog is open: the query is then empty, or the update finds no row.
+      const gone = !list || (!!changes && (await updateList.mutateAsync({ id, ...changes })) === null);
+      if (gone) Alert.alert('The list no longer exists', 'It was deleted, perhaps on another device. Nothing was saved.');
       setEdit(null);
     } catch (err) {
       Alert.alert('Could not save the list', err instanceof Error ? err.message : 'Please try again.');

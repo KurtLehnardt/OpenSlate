@@ -58,6 +58,13 @@ describe('listChanges (the Edit list dialog)', () => {
     expect(listChanges({ name: 'Food', color: null }, { name: 'Shop', color: '#EF4444' })).toEqual({ name: 'Shop', color: '#EF4444' })
   })
 
+  it('an untouched Save leaves a stored name with outer spaces as it is', () => {
+    const padded = { name: ' Food ', color: null }
+    expect(listChanges(padded, { ...padded })).toBeNull()
+    expect(listChanges(padded, { name: ' Food ', color: '#EF4444' })).toEqual({ color: '#EF4444' })
+    expect(listChanges(padded, { name: 'Shop ', color: null })).toEqual({ name: 'Shop' })
+  })
+
   it('never renames a list to nothing', () => {
     expect(listChanges(opened, { name: '   ', color: null })).toBeNull()
   })

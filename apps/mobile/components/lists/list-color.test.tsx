@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   lists: [] as Record<string, unknown>[],
   updates: [] as Record<string, unknown>[],
   updateFails: false,
+  updateFindsNoRow: false,
   alerts: [] as string[],
   header: null as null | { headerTitle: () => ReactNode },
 }))
@@ -36,7 +37,7 @@ vi.mock('react-native', async () => {
     FlatList: () => null,
     RefreshControl: () => null,
     ActivityIndicator: () => null,
-    KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => h('div', null, children),
+    KeyboardAvoidingView: ({ children, style }: { children?: ReactNode; style?: unknown }) => h(reactNativeMock.View, { style } as never, children),
     Keyboard: { addListener: () => ({ remove: () => undefined }), dismiss: () => undefined },
     useWindowDimensions: () => ({ width: 1024, height: 768 }),
     Alert: { alert: (title: string) => void state.alerts.push(title) },
@@ -90,6 +91,7 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
       mutateAsync: async (input: Record<string, unknown>) => {
         if (state.updateFails) throw new Error('disk full')
         state.updates.push(input)
+        return state.updateFindsNoRow ? null : undefined
       },
     }),
   }
@@ -128,7 +130,7 @@ const type = async (input: HTMLInputElement, text: string) =>
   })
 
 beforeEach(() => {
-  Object.assign(state, { list: list(null), lists: [], updates: [], updateFails: false, alerts: [], header: null })
+  Object.assign(state, { list: list(null), lists: [], updates: [], updateFails: false, updateFindsNoRow: false, alerts: [], header: null })
   document.body.innerHTML = ''
 })
 
@@ -226,6 +228,21 @@ describe('the list dialog', () => {
     const { host } = dialog('Food', null)
     expect(labelled(host, 'List color')!.closest('[data-persist-taps]')!.getAttribute('data-persist-taps')).toBe('handled')
     expect(host.querySelector('[data-orientations]')!.getAttribute('data-orientations')!.split(' ')).toContain('landscape')
+  })
+
+  it('scrolls as a whole, so nothing is fixed between the keyboard and the fields', () => {
+    const { host } = dialog('Food', null)
+    const scroll = labelled(host, 'List color')!.closest('[data-persist-taps]')!
+    for (const inside of [labelled(host, 'List name')!, labelled(host, 'Cancel')!, labelled(host, 'Save list')!]) {
+      expect(scroll.contains(inside)).toBe(true)
+    }
+    expect(scroll.textContent).toContain('Edit list')
+    // The keyboard view sets its own bottom padding, so the gap to the keyboard is on the view inside it.
+    const gap = all(host, '[data-testid="list-dialog-space"]')[0]
+    expect(style(gap).paddingVertical).toBe(16)
+    expect(style(gap.parentElement!).paddingVertical).toBeUndefined()
+    // Very large text: the buttons go onto two lines instead of leaving the card.
+    expect(style(labelled(host, 'Save list')!.parentElement!).flexWrap).toBe('wrap')
   })
 
   it('cannot save without a name', async () => {
@@ -341,6 +358,16 @@ describe('the list header', () => {
     expect(state.updates).toEqual([{ id: 'l1', name: 'Food' }])
   })
 
+  it('a list deleted just before the write, still on screen, is reported too', async () => {
+    state.updateFindsNoRow = true
+    const { host } = pane()
+    await click(title(host))
+    await click(labelled(host, 'Color Teal')!)
+    await click(labelled(host, 'Save list')!)
+    expect(state.alerts).toEqual(['The list no longer exists'])
+    expect(labelled(host, 'List name')).toBeUndefined()
+  })
+
   it('a failed save says so and keeps the dialog with what was chosen', async () => {
     state.updateFails = true
     const { host } = pane()
@@ -361,6 +388,9 @@ describe('shopping list chips', () => {
     expect(style(dot).backgroundColor).toBe(TEAL)
     expect(plain.querySelector('[data-testid="list-color-dot"]')).toBeNull()
     expect(coloured.textContent).toBe('Groceries')
+    // A long name wraps inside the chip instead of making it wider than the sheet.
+    expect(style(coloured).maxWidth).toBe('100%')
+    expect(style(coloured.lastElementChild!).flexShrink).toBe(1)
   }
 
   it('in the Add to list sheet, a coloured list has a dot and VoiceOver names the colour', () => {

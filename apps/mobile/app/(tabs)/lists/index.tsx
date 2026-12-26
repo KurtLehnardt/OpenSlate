@@ -7,6 +7,7 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
@@ -232,12 +233,21 @@ export default function ListsScreen() {
     setNewListColor(null);
   };
 
+  const saving = useRef(false);
   const handleCreateList = async () => {
-    if (!newListName.trim()) return;
-    const created = await createList.mutateAsync({ name: newListName.trim(), list_type: newListType, color: newListColor });
-    // Keep the new list visible: a filter for another type would hide it.
-    if (filter !== 'all' && filter !== created.list_type) setFilter('all');
-    closeNewList();
+    // A double tap, or the button and the return key, must make one list.
+    if (!newListName.trim() || saving.current) return;
+    saving.current = true;
+    try {
+      const created = await createList.mutateAsync({ name: newListName.trim(), list_type: newListType, color: newListColor });
+      // Keep the new list visible: a filter for another type would hide it.
+      if (filter !== 'all' && filter !== created.list_type) setFilter('all');
+      closeNewList();
+    } catch (err) {
+      Alert.alert('Could not create the list', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      saving.current = false;
+    }
   };
 
   const handleOpenNewList = useCallback(() => {

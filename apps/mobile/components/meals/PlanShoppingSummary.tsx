@@ -120,6 +120,7 @@ const makeStyles = (colors: Palette) =>
     chip: {
       flexDirection: 'row',
       gap: 6,
+      maxWidth: '100%',
       minHeight: MIN_TAP_TARGET,
       minWidth: MIN_TAP_TARGET,
       paddingHorizontal: 14,
@@ -128,7 +129,7 @@ const makeStyles = (colors: Palette) =>
       justifyContent: 'center',
       alignItems: 'center',
     },
-    chipText: { fontSize: 14 },
+    chipText: { fontSize: 14, flexShrink: 1 },
     section: {
       backgroundColor: colors.surface,
       borderWidth: 1,
