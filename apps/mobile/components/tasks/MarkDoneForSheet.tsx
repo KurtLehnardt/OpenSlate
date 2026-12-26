@@ -17,6 +17,7 @@ import {
 } from '../../lib/mark-done-for'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import type { TaskWithMembers } from '../../lib/db/repos/types'
+import { TaskPicture } from './TaskPicture'
 
 /** A task with today's completions per member (TaskWithCompletions fits). */
 export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[]; skippedTodayBy?: string[]; lastDoneBy?: Record<string, string> }
@@ -130,6 +131,11 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose, onComplete
         </View>
         <ScrollView contentContainerStyle={styles.list}>
           {shown ? (
+            <View style={styles.taskPicture}>
+              <TaskPicture icon={shown.icon} size={64} />
+            </View>
+          ) : null}
+          {shown ? (
             <Text style={styles.taskTitle} numberOfLines={2}>
               {shown.title}
             </Text>
@@ -194,6 +200,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   headerTitle: { fontSize: 17, fontWeight: '600', color: colors.textPrimary },
   doneText: { fontSize: 16, fontWeight: '600' },
   list: { padding: 16, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  taskPicture: { alignSelf: 'flex-start' },
   taskTitle: { fontSize: 15, color: colors.textSecondary, marginBottom: 12 },
   empty: { fontSize: 15, color: colors.textSecondary, textAlign: 'center', marginTop: 24 },
   row: {

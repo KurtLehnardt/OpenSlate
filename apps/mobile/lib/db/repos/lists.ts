@@ -32,14 +32,15 @@ export function createListsRepo(d: Driver): ListsRepo {
     async create(input) {
       const id = input.id ?? generateId()
       await d.run(
-        `INSERT INTO lists (id, household_id, name, is_default, list_type, sort_order)
-         VALUES (?, ?, ?, ?, ?, coalesce(?, ${NEXT_SORT}))`,
+        `INSERT INTO lists (id, household_id, name, is_default, list_type, color, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, coalesce(?, ${NEXT_SORT}))`,
         [
           id,
           input.household_id,
           input.name,
           input.is_default ? 1 : 0,
           input.list_type ?? DEFAULT_LIST_TYPE,
+          input.color ?? null,
           input.sort_order ?? null,
           input.household_id,
         ]

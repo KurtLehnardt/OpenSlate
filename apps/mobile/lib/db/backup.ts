@@ -12,7 +12,8 @@
  * scheduling columns and task_completions.status, 10 since household sync; 8 added the calendar
  * subscriptions, ics_subscriptions; 10 changed no backed-up table, it added the
  * device-only sync tables; 11 added the meals dish and member columns and
- * meal_series, the repeating meals). An older backup is upgraded step by step
+ * meal_series, the repeating meals; 13 added tasks.icon, events.countdown and
+ * lists.color). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
@@ -86,7 +87,7 @@ import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
-import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, SYNC_DEVICE_TABLES, v11MealRow, v6SourceFromDescription } from './migrations'
+import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, SYNC_DEVICE_TABLES, V13_TABLES, v11MealRow, v13Row, v6SourceFromDescription } from './migrations'
 import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
 import { BackupError, checkSemantics, checkType, columnsOf, type BackupRow } from './row-validator'
 
@@ -246,6 +247,27 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // v12 added sync_files, a device-only table that is never in a backup
   // (DEVICE_ONLY_TABLES), and changed no backed-up table. Nothing to rewrite.
   12: (tables) => tables,
+  // v13 added tasks.icon, events.countdown and lists.color. A v1-v12 backup has
+  // none of them: every such row gets its column at the migration's default
+  // through v13Row, the same row function the v13 migration and
+  // SYNC_ROW_UPGRADES[4] apply (a value a row already has is kept). So its tasks
+  // restore without a picture, its events without a countdown and its lists in
+  // the default colour.
+  13: (tables) => withRowsV13(tables),
+}
+
+/**
+ * The v13 upgrade: v13Row on every tasks, events and lists row. Every row, not
+ * only some (validateBackup requires one shape per table). Rows are only read
+ * when they have the expected shape; anything else is left for validateBackup.
+ */
+function withRowsV13(tables: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...tables }
+  for (const table of V13_TABLES) {
+    const rows = tables[table]
+    if (Array.isArray(rows)) out[table] = rows.map((row: unknown) => (isPlainObject(row) ? v13Row(table, row) : row))
+  }
+  return out
 }
 
 /**

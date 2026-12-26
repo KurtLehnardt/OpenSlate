@@ -25,6 +25,7 @@ import { scheduleFields, scheduleFormFrom, scheduleProblem, type ScheduleForm } 
 import type { TaskScheduleFields as TaskScheduleColumns } from '../../lib/db/rows';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { TaskScheduleFields } from './TaskScheduleFields';
+import { TaskPictureField } from './TaskPictureField';
 import type { Task } from '@skylite/shared';
 import { createAfterDismiss } from '../../lib/after-dismiss';
 import { getDb, getRepos } from '../../lib/db/client';
@@ -35,8 +36,8 @@ import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard';
 interface TaskFormProps {
   visible: boolean;
   onClose: () => void;
-  /** The task being edited; memberIds (schema v4) and the schedule (schema v9) are read when present. */
-  editTask?: (Task & Partial<TaskScheduleColumns> & { memberIds?: string[] | null }) | null;
+  /** The task being edited; memberIds (schema v4), the schedule (schema v9) and the picture (schema v13) are read when present. */
+  editTask?: (Task & Partial<TaskScheduleColumns> & { memberIds?: string[] | null; icon?: string | null }) | null;
 }
 
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
@@ -56,6 +57,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   React.useEffect(() => () => afterClose.cancel(), [afterClose]);
 
   const [title, setTitle] = useState('');
+  // The picture as stored (schema v13; lib/task-picture.ts), so saving never changes one this build cannot draw.
+  const [icon, setIcon] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
   // Text still sitting in the category '+' input; committed on Save.
@@ -79,6 +82,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   React.useEffect(() => {
     if (visible) {
       setTitle(editTask?.title ?? '');
+      setIcon(editTask?.icon ?? null);
       setDescription(editTask?.description ?? '');
       setCategory(editTask?.category ?? '');
       // Soft-deleted members are not in the picker: leave them out of the state.
@@ -117,6 +121,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
 
     const data = {
       title: title.trim(),
+      icon: icon ?? undefined,
       description: description.trim() || undefined,
       // Chip spelling, so 'chores' and 'Chores' never become two filters.
       category: chosen.trim() ? canonicalOption(chosen, categoryOptions) : undefined,
@@ -185,6 +190,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
 
   const resetForm = () => {
     setTitle('');
+    setIcon(null);
     setDescription('');
     setCategory('');
     categoryDraft.current = '';
@@ -261,6 +267,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               accessibilityLabel="Task title"
               autoFocus
             />
+
+            {/* Picture: for a child who cannot read yet */}
+            <Text style={styles.label}>Picture</Text>
+            <TaskPictureField value={icon} onChange={setIcon} title={title} />
 
             {/* Description */}
             <Text style={styles.label}>Description</Text>

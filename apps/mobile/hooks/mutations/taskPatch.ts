@@ -10,6 +10,8 @@ export interface TaskFormFields {
   memberIds?: string[]
   star_value?: number
   recurrence?: string
+  /** The picture (schema v13): one emoji; undefined when present clears it. */
+  icon?: string
   /**
    * The schema v9 schedule (lib/task-form-schedule.ts scheduleFields). Sent
    * whole by the form: null clears a column, an absent key leaves it alone.
@@ -19,7 +21,7 @@ export interface TaskFormFields {
 
 const SCHEDULE_KEYS = ['time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days'] as const
 
-const CLEARABLE = ['description', 'category', 'assigned_member_id', 'recurrence'] as const
+const CLEARABLE = ['description', 'category', 'assigned_member_id', 'recurrence', 'icon'] as const
 
 /**
  * The repo patch for an edit. The task form sends `undefined` for a field the

@@ -615,7 +615,7 @@ describe('downloads never overwrite, and one file never stalls the rest (#345 ro
 
 describe('the new sync shape (8.7)', () => {
   it(`a phase 4 build (sync shape 2) pauses on a shape ${SYNC_SHAPE_VERSION} record: it applies, pushes and downloads nothing until it is updated`, async () => {
-    expect(SYNC_SHAPE_VERSION).toBe(3)
+    expect(SYNC_SHAPE_VERSION).toBeGreaterThanOrEqual(3)
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck)
     const PHASE_4: SyncCodec = { shape: 2, upgrades: { 2: SYNC_ROW_UPGRADES[2] } }

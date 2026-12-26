@@ -68,7 +68,7 @@ describe('sync shape', () => {
   })
 
   it(`shape ${SYNC_SHAPE_VERSION} is every logged table, albums and media included (phase 5), in foreign-key order`, () => {
-    expect(SYNC_SHAPE_VERSION).toBe(3)
+    expect(SYNC_SHAPE_VERSION).toBe(4)
     expect(SYNC_TABLES).toEqual(SYNCED_TABLES)
     expect(Object.keys(loadShape(SYNC_SHAPE_VERSION)!.tables)).toEqual([...SYNC_TABLES])
     expect(SYNC_TABLES).toContain('meal_series')
@@ -81,6 +81,17 @@ describe('sync shape', () => {
   it('SYNC_ROW_UPGRADES[3] is the identity on every table (shape 3 changed no column)', () => {
     const row = { id: 'x', title: 'Summer' }
     for (const table of SYNC_TABLES) expect(SYNC_ROW_UPGRADES[3](table, row), table).toBe(row)
+  })
+
+  it('SYNC_ROW_UPGRADES[4] is the v13 row function: tasks, events and lists gain one column, every other table is left alone', () => {
+    const row = { id: 'x', title: 'Summer' }
+    const added: Record<string, unknown> = { tasks: { icon: null }, events: { countdown: 0 }, lists: { color: null } }
+    for (const table of SYNC_TABLES) {
+      if (table in added) expect(SYNC_ROW_UPGRADES[4](table, row), table).toEqual({ ...row, ...(added[table] as object) })
+      else expect(SYNC_ROW_UPGRADES[4](table, row), table).toBe(row)
+    }
+    // A value the row already has is kept.
+    expect(SYNC_ROW_UPGRADES[4]('tasks', { ...row, icon: '🦷' })).toEqual({ ...row, icon: '🦷' })
   })
 
   it('every table of every older shape, run through the row upgrades, has exactly its current columns; every added table is listed as new', async () => {

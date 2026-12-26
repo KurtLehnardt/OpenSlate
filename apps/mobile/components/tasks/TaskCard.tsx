@@ -17,9 +17,13 @@ import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
 import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment';
 import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget, undoSkipLabel, undoSkipTargets } from '../../lib/mark-done-for';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
+import { taskPicture } from '../../lib/task-picture';
+import { TaskPicture } from './TaskPicture';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
 const MAX_STAR_ICONS = 5;
+/** The task's picture (#247), as tall as the card's two lines. */
+const PICTURE_SIZE = 44;
 const MARK_DONE_FOR_LABEL = 'Mark done for…';
 const SKIP_LABEL = 'Skip for today';
 
@@ -270,6 +274,70 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
     ...(!completion.canComplete ? [assignedToHint(activeAssigned.map((m) => m.name))] : []),
   ].join(', ');
 
+  const content = (
+    <>
+      <View style={styles.header}>
+        <View style={styles.titleRow}>
+          {assignedMember && (
+            <View
+              style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
+            />
+          )}
+          <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={1}>
+            {task.title}
+          </Text>
+        </View>
+        <Animated.View
+          style={[styles.stars, { transform: [{ scale: starScale }] }]}
+          accessible
+          accessibilityLabel={`${starValue} star${starValue !== 1 ? 's' : ''}`}
+        >
+          {Array.from({ length: starIcons }, (_, i) => (
+            <Ionicons key={i} name="star" size={14} color={colors.warning} />
+          ))}
+          {starValue > MAX_STAR_ICONS && (
+            <Text style={[styles.starOverflow, { color: colors.goldText }]}>x{starValue}</Text>
+          )}
+        </Animated.View>
+      </View>
+
+      <View style={[styles.footer, styles.footerWrap]}>
+        {assigned.length > 0 && (
+          <View style={styles.assignees}>
+            <MemberAvatarStack members={assigned} size={20} />
+            <Text style={styles.assignee} numberOfLines={1}>
+              {joinNames(assigned.map((m) => m.name))}
+            </Text>
+          </View>
+        )}
+        {task.category && (
+          <View style={styles.categoryBadge}>
+            <Text style={styles.categoryText}>{task.category}</Text>
+          </View>
+        )}
+        {blockLabel && task.time_block && (
+          <View style={styles.categoryBadge}>
+            <Text style={styles.categoryText}>{TIME_BLOCK_LABELS[task.time_block]}</Text>
+          </View>
+        )}
+        {repeatText && (
+          <View style={styles.recurrenceBadge}>
+            <Text style={styles.recurrenceText}>{repeatText}</Text>
+          </View>
+        )}
+        {skipped && <Text style={styles.progress}>Skipped today</Text>}
+        {!done && dueText && (
+          <View style={overdue ? [styles.dueBadge, { backgroundColor: colors.dangerLight }] : undefined}>
+            <Text style={[styles.dueText, overdue && { color: colors.dangerText, fontWeight: '600' }]}>{dueText}</Text>
+          </View>
+        )}
+        {streak && <Text style={styles.progress}>{streak}</Text>}
+        {completion.shared && <Text style={styles.progress}>{sharedProgressLabel(completion)}</Text>}
+        {!completion.canComplete && <Text style={styles.progress}>{assignedToHint(activeAssigned.map((m) => m.name))}</Text>}
+      </View>
+    </>
+  );
+
   return (
     <Swipeable
       ref={swipeableRef}
@@ -302,65 +370,14 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
           }
         }}
       >
-        <View style={styles.header}>
-          <View style={styles.titleRow}>
-            {assignedMember && (
-              <View
-                style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
-              />
-            )}
-            <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={1}>
-              {task.title}
-            </Text>
+        {taskPicture(task.icon) ? (
+          <View style={styles.withPicture}>
+            <TaskPicture icon={task.icon} size={PICTURE_SIZE} />
+            <View style={styles.besidePicture}>{content}</View>
           </View>
-          <Animated.View
-            style={[styles.stars, { transform: [{ scale: starScale }] }]}
-            accessible
-            accessibilityLabel={`${starValue} star${starValue !== 1 ? 's' : ''}`}
-          >
-            {Array.from({ length: starIcons }, (_, i) => (
-              <Ionicons key={i} name="star" size={14} color={colors.warning} />
-            ))}
-            {starValue > MAX_STAR_ICONS && (
-              <Text style={[styles.starOverflow, { color: colors.goldText }]}>x{starValue}</Text>
-            )}
-          </Animated.View>
-        </View>
-
-        <View style={[styles.footer, styles.footerWrap]}>
-          {assigned.length > 0 && (
-            <View style={styles.assignees}>
-              <MemberAvatarStack members={assigned} size={20} />
-              <Text style={styles.assignee} numberOfLines={1}>
-                {joinNames(assigned.map((m) => m.name))}
-              </Text>
-            </View>
-          )}
-          {task.category && (
-            <View style={styles.categoryBadge}>
-              <Text style={styles.categoryText}>{task.category}</Text>
-            </View>
-          )}
-          {blockLabel && task.time_block && (
-            <View style={styles.categoryBadge}>
-              <Text style={styles.categoryText}>{TIME_BLOCK_LABELS[task.time_block]}</Text>
-            </View>
-          )}
-          {repeatText && (
-            <View style={styles.recurrenceBadge}>
-              <Text style={styles.recurrenceText}>{repeatText}</Text>
-            </View>
-          )}
-          {skipped && <Text style={styles.progress}>Skipped today</Text>}
-          {!done && dueText && (
-            <View style={overdue ? [styles.dueBadge, { backgroundColor: colors.dangerLight }] : undefined}>
-              <Text style={[styles.dueText, overdue && { color: colors.dangerText, fontWeight: '600' }]}>{dueText}</Text>
-            </View>
-          )}
-          {streak && <Text style={styles.progress}>{streak}</Text>}
-          {completion.shared && <Text style={styles.progress}>{sharedProgressLabel(completion)}</Text>}
-          {!completion.canComplete && <Text style={styles.progress}>{assignedToHint(activeAssigned.map((m) => m.name))}</Text>}
-        </View>
+        ) : (
+          content
+        )}
       </TouchableOpacity>
     </Swipeable>
   );
@@ -395,6 +412,15 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   cardCompleted: {
     opacity: 0.6,
+  },
+  // Only on a card whose task has a picture.
+  withPicture: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  besidePicture: {
+    flex: 1,
   },
   header: {
     flexDirection: 'row',

@@ -18,14 +18,14 @@ import type { TaskWithMembers, TasksRepo } from './types'
 
 const TASK_COLUMNS = [
   'id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value',
-  'created_at', 'updated_at', 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
+  'created_at', 'updated_at', 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from', 'icon',
 ] as const
 const COLUMNS = TASK_COLUMNS.join(', ')
 
 /** Columns create() and update() may write (id and created_at are handled apart). */
 const WRITABLE = [
   'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value',
-  'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
+  'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from', 'icon',
 ] as const
 
 const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', 'created_at', 'updated_at', 'completed_by', 'status'] as const

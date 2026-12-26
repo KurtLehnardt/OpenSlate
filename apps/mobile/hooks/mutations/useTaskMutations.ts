@@ -19,6 +19,8 @@ type CreateTaskInput = {
   memberIds?: string[];
   star_value?: number;
   recurrence?: string;
+  /** The picture (schema v13): one emoji. */
+  icon?: string;
   /** The schema v9 schedule (lib/task-form-schedule.ts scheduleFields). */
   schedule?: TaskScheduleFields;
 };
@@ -44,6 +46,7 @@ export function useCreateTask() {
         memberIds: input.memberIds,
         star_value: input.star_value ?? 1,
         recurrence: input.recurrence ?? null,
+        icon: input.icon ?? null,
         ...input.schedule,
       });
     },

@@ -29,13 +29,17 @@ import type { BoardClock } from '../../hooks/useBoardClock';
 import { useTimeFormat } from '../../hooks/useTimeFormat';
 import { TIME_BLOCK_LABELS, type TimeBlock } from '../../lib/time-blocks';
 import { useAppTheme, type Palette } from '../../theme';
+import { taskPicture } from '../../lib/task-picture';
 import { ProgressBar } from './MemberProgress';
+import { TaskPicture } from './TaskPicture';
 
 /** Space between columns, and around the board. */
 const GAP = 16;
 /** Chore rows and their checkbox: sized for a child's finger from across the room. */
 const ROW_MIN_HEIGHT = 76;
 const CHECK_SIZE = 56;
+/** A chore's picture (#247): what a child who cannot read yet looks for, from across the room. */
+const PICTURE_SIZE = 72;
 /** The star-pop animation on a completed chore. */
 const POP_MS = 200;
 
@@ -298,9 +302,45 @@ function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: Chore
   }, [column, item, route.kind, reduceMotion, onTap, pop]);
 
   const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [1, 1.25] });
+  const picture = taskPicture(task.icon);
+  const check = (
+    <Animated.View
+      style={[
+        styles.check,
+        done && item.skipped
+          ? { backgroundColor: colors.surfaceSecondary, borderColor: colors.textSecondary }
+          : done
+            ? { backgroundColor: colors.taskComplete, borderColor: colors.taskComplete }
+            : { borderColor: colors.textSecondary },
+        { transform: [{ scale }] },
+      ]}
+    >
+      {done &&
+        (item.skipped ? (
+          <Ionicons name="play-skip-forward" size={30} color={colors.textSecondary} />
+        ) : (
+          <Ionicons name="checkmark" size={36} color={colors.textOnTaskComplete} />
+        ))}
+    </Animated.View>
+  );
+  const text = (
+    <View style={styles.choreText}>
+      <Text style={[styles.choreTitle, done && !item.skipped && styles.choreTitleDone]} numberOfLines={3}>
+        {task.title}
+      </Text>
+      {due && <Text style={[styles.choreDue, board?.overdue && { color: colors.dangerText }]}>{due}</Text>}
+      {item.skipped && <Text style={styles.choreDue}>Skipped today</Text>}
+    </View>
+  );
+  const starCount = (
+    <View style={styles.stars}>
+      <Ionicons name="star" size={22} color={colors.warning} />
+      <Text style={styles.starCount}>{stars}</Text>
+    </View>
+  );
   return (
     <TouchableOpacity
-      style={[styles.chore, done && styles.choreDone]}
+      style={[styles.chore, picture !== null && styles.chorePicture, done && styles.choreDone]}
       onPress={press}
       activeOpacity={0.7}
       accessibilityRole="button"
@@ -308,35 +348,24 @@ function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: Chore
       accessibilityHint={wallTapHint(route, { memberName: column.memberId ? column.name : undefined, deviceMode })}
       accessibilityState={{ checked: done }}
     >
-      <Animated.View
-        style={[
-          styles.check,
-          done && item.skipped
-            ? { backgroundColor: colors.surfaceSecondary, borderColor: colors.textSecondary }
-            : done
-              ? { backgroundColor: colors.taskComplete, borderColor: colors.taskComplete }
-              : { borderColor: colors.textSecondary },
-          { transform: [{ scale }] },
-        ]}
-      >
-        {done &&
-          (item.skipped ? (
-            <Ionicons name="play-skip-forward" size={30} color={colors.textSecondary} />
-          ) : (
-            <Ionicons name="checkmark" size={36} color={colors.textOnTaskComplete} />
-          ))}
-      </Animated.View>
-      <View style={styles.choreText}>
-        <Text style={[styles.choreTitle, done && !item.skipped && styles.choreTitleDone]} numberOfLines={3}>
-          {task.title}
-        </Text>
-        {due && <Text style={[styles.choreDue, board?.overdue && { color: colors.dangerText }]}>{due}</Text>}
-        {item.skipped && <Text style={styles.choreDue}>Skipped today</Text>}
-      </View>
-      <View style={styles.stars}>
-        <Ionicons name="star" size={22} color={colors.warning} />
-        <Text style={styles.starCount}>{stars}</Text>
-      </View>
+      {picture ? (
+        <>
+          <View style={styles.pictureRow}>
+            {check}
+            <TaskPicture icon={task.icon} size={PICTURE_SIZE} />
+          </View>
+          <View style={styles.pictureText}>
+            {text}
+            {starCount}
+          </View>
+        </>
+      ) : (
+        <>
+          {check}
+          {text}
+          {starCount}
+        </>
+      )}
     </TouchableOpacity>
   );
 }
@@ -436,6 +465,23 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 16,
     backgroundColor: colors.background,
+  },
+  // A chore with a picture: the checkbox and the picture on top, the title and
+  // stars below, because the narrowest column has no room for all four in a row.
+  chorePicture: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 6,
+  },
+  pictureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  pictureText: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
   },
   choreDone: {
     opacity: 0.6,
