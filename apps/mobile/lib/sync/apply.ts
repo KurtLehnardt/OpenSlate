@@ -1561,7 +1561,15 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         }
       }
     }
-    for (const name of dropped) dropEntries.add(name)
+    for (const name of dropped) {
+      dropEntries.add(name)
+      // Not written: the record is only in quarantine here now, like one that has just arrived. With its entry in
+      // sync_records left, the next recheck would take the held version for this device's own and drop it (8.3 rule 1).
+      const p = parseRecordName(name)
+      if (!p || writtenNow.has(name) || known.get(name)?.deleted !== false || (await rowExists(p.table, p.rowId))) continue
+      await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ?', [p.table, p.rowId])
+      known.set(name, null)
+    }
   }
   const named = (names: Iterable<string>) =>
     [...names].map((n) => parseRecordName(n)!).map((p) => ({ table: p.table, id: p.rowId }))

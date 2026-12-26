@@ -359,6 +359,118 @@ describe('a held version that is older than what iCloud has', () => {
     expect((await h.phone.all('meals')).map((m) => [m.id, m.date, m.title])).toEqual([['ml-a', '2026-12-06', 'Soup!']])
   })
 
+  describe('a row that lost its place while its held version had lost to an unsent edit, once the winner is deleted, and a version that still cannot be written then', () => {
+    const at = { household_id: 'h1', start_time: '2026-12-11T18:00:00' }
+    const dinner = (id: string, date: string) => ({ id, household_id: 'h1', date, meal_type: 'dinner', title: id })
+    /** `loser` is on the iPad and moved by `move` on the phone; `edit` is the iPad's; `winner` takes the place it had. */
+    interface Place {
+      table: string
+      seed?: (d: SimDevice) => Promise<void>
+      loser: Record<string, unknown>
+      move: Record<string, unknown>
+      edit: Record<string, unknown>
+      winner: Record<string, unknown>
+    }
+    const chore = (d: SimDevice) => d.insert('tasks', { id: 'c1', household_id: 'h1', title: 'Dishes' })
+    const twoDinners = async (d: SimDevice) => {
+      await d.insert('meals', dinner('d1', '2026-12-11'))
+      await d.insert('meals', dinner('d2', '2026-12-12'))
+    }
+    const PLACES: Place[] = [
+      { table: 'meals', loser: dinner('x-b', '2026-12-05'), move: { date: '2026-12-06' }, edit: { title: 'Stew' }, winner: dinner('x-a', '2026-12-05') },
+      { table: 'events', seed: twoDinners, loser: { id: 'x-b', ...at, title: 'E', meal_id: 'd1' }, move: { meal_id: 'd2' }, edit: { title: 'mine' }, winner: { id: 'x-a', ...at, title: 'F', meal_id: 'd1' } },
+      {
+        table: 'pantry_items',
+        loser: { id: 'x-b', household_id: 'h1', name: 'Rice', name_key: 'rice', quantity: '1' },
+        move: { name: 'Flour', name_key: 'flour' },
+        edit: { quantity: '3' },
+        // Added first, so it wins.
+        winner: { id: 'x-a', household_id: 'h1', name: 'Rice', name_key: 'rice', quantity: '10', created_at: '2026-11-01T10:00:00.000Z' },
+      },
+      { table: 'event_members', seed: (d) => d.insert('events', { id: 'e1', ...at, title: 'E' }), loser: { id: 'x-b', event_id: 'e1', member_id: 'm1' }, move: { member_id: 'm2' }, edit: {}, winner: { id: 'x-a', event_id: 'e1', member_id: 'm1' } },
+      { table: 'task_members', seed: chore, loser: { id: 'x-b', task_id: 'c1', member_id: 'm1' }, move: { member_id: 'm2' }, edit: {}, winner: { id: 'x-a', task_id: 'c1', member_id: 'm1' } },
+      {
+        table: 'task_completions',
+        seed: chore,
+        loser: { id: 'x-b', task_id: 'c1', member_id: 'm1', completed_at: '2026-12-05T18:00:00.000Z' },
+        move: { completed_at: '2026-12-08T18:00:00.000Z' },
+        edit: { completed_at: '2026-12-05T18:30:00.000Z' },
+        winner: { id: 'x-a', task_id: 'c1', member_id: 'm1', completed_at: '2026-12-05T19:00:00.000Z' },
+      },
+    ]
+    /** The iPad's build `build` refuses the records in `names`. */
+    const refuse = (h: Household, build: string, names: readonly string[]) =>
+      h.ipad.remake({ build, extraValidate: (t, row) => (names.includes(`${t}:${String(row.id)}`) ? 'stricter' : null) })
+
+    /** The iPad has lost its row to the winner, which is deleted from iCloud, and still holds the phone's version of the row. */
+    async function lost(place: Place, held: readonly string[] = [], before: (d: SimDevice) => Promise<void> = async () => undefined) {
+      const { table } = place
+      const h = await household({ ipad: 0, tablet: 0 }, async (d) => {
+        await place.seed?.(d)
+        await d.insert(table, place.loser)
+      })
+      const offline = async () => {
+        h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+        await h.ipad.sync()
+        h.ck.clearInjections()
+      }
+      const names = [`${table}:x-b`, ...held]
+      refuse(h, '1', names)
+      await before(h.phone)
+      await h.phone.update(table, 'x-b', place.move)
+      h.ipad.clock = h.phone.clock + 60_000
+      await h.ipad.update(table, 'x-b', place.edit)
+      await h.phone.sync()
+      await offline()
+      expect((await h.ipad.quarantine()).map((e) => e.record_name)).toContain(`${table}:x-b`)
+      h.phone.clock = h.ipad.clock + 60_000
+      await h.phone.insert(table, place.winner)
+      await h.phone.sync()
+      await offline()
+      expect(await h.ipad.get(table, 'x-b')).toBeNull()
+      expect(await h.ipad.get(table, 'x-a')).not.toBeNull()
+      await h.phone.remove(table, 'x-a')
+      await h.phone.sync()
+      return { h, names, offline }
+    }
+    const expectBack = async (h: Household, place: Place) => {
+      await expectSame(h, place.table)
+      expect(await h.ipad.get(place.table, 'x-b'), place.table).toMatchObject(place.move)
+    }
+
+    for (const place of PLACES) {
+      it(`${place.table}: an update that still refuses it, then one that accepts it`, async () => {
+        const { h, names } = await lost(place)
+        refuse(h, '1b', names)
+        await h.ipad.sync()
+        expect((await h.ipad.quarantine()).map((e) => e.record_name)).toEqual(names)
+        update(h)
+        await expectBack(h, place)
+      })
+
+      it(`${place.table}: the token expires on the old build, then an update that accepts it`, async () => {
+        const { h, names, offline } = await lost(place)
+        h.ck.expireTokens(h.zone)
+        await offline()
+        expect((await h.ipad.quarantine()).map((e) => e.record_name)).toEqual(names)
+        update(h)
+        await expectBack(h, place)
+      })
+    }
+
+    it('events: an update that accepts the event while its dinner is still held, then one that accepts the dinner', async () => {
+      const place: Place = { ...PLACES[1], move: { meal_id: 'd9' } }
+      const { h, offline } = await lost(place, ['meals:d9'], (d) => d.insert('meals', dinner('d9', '2026-12-19')))
+      refuse(h, '1b', ['meals:d9'])
+      await offline()
+      await h.ipad.sync()
+      await h.ipad.sync()
+      expect((await h.ipad.quarantine()).map((e) => `${e.record_name} ${e.reason}`)).toEqual(['events:x-b parent_unknown', 'meals:d9 invalid'])
+      update(h)
+      await expectBack(h, place)
+    })
+  })
+
   it('two devices: a chore deleted from iCloud while the phone is off, and brought back by its Replace, is the same on both', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck, { phone: { user: 'owner', scope: 'private' } })
