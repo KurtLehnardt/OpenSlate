@@ -389,6 +389,33 @@ describe('the deletions of a dinner and of what goes with it go in one request (
       }
     })
   }
+
+  for (const separate of [false, true]) {
+    it(`two dinners lose their days and CloudKit refuses their deletions as too large for one request: they go without the group in the same push, ${separate ? 'each half as a call of its own' : 'halved within one call'}`, async () => {
+      const { ipad, phone } = await household({
+        seed: async (d) => {
+          await seedDinners(d)
+          await d.insert('meals', meal('A2', 2))
+          await d.insert('events', event('E2', { meal_id: 'A2' }))
+          await d.insert('event_members', { id: 'EM2', event_id: 'E2', member_id: 'm2' })
+        },
+      })
+      const ck = phone.ck
+      ck.itemLimit = 2
+      ck.separateHalves = separate
+      phone.clock = ipad.clock + 60_000
+      await phone.insert('meals', meal('N', 5))
+      await phone.insert('meals', meal('N2', 6))
+      elsewhere(ck, phone, 'meals', 'A', { date: day(5) })
+      elsewhere(ck, phone, 'meals', 'A2', { date: day(6) })
+      const from = ck.calls.length
+      expect((await phone.sync()).kind).toBe('ok')
+      const lost = ['event_members:EM', 'event_members:EM2', 'events:E', 'events:E2', 'meals:A', 'meals:A2']
+      expect(sentNames(ck, 'parent2', from).some((names) => lost.every((n) => names.includes(n)))).toBe(true)
+      expect(ck.rowNames(zone).filter((n) => lost.includes(n))).toEqual([])
+      await expectEverywhere(ck, [phone, ipad], { meals: [`B ${day(3)}`, `N ${day(5)}`, `N2 ${day(6)}`], events: [], people: [] })
+    })
+  }
 })
 
 describe('a row that comes back by a recheck of the version held in quarantine (#410, #425)', () => {
