@@ -61,6 +61,8 @@ interface Entry {
   mayGo: string | null
   /** The Replace that was the first to send this row: whoever has it from another device knows that Replace. */
   firstSentAt: number | null
+  /** The Replaces that deleted this row, and the later Replace or merge that brought it back: its device's rows, and when it was done. */
+  away: { back: Rows | null; until: number }[]
   /** The Replaces that a device lost touch with in the middle and that were the first to send this row: from when until when. */
   cutOff: { from: number; until: number }[]
 }
@@ -286,9 +288,13 @@ export class FamilyRecord {
       const row = rows.get(e.name)
       if (!row) {
         // A row that never was in iCloud is not deleted there: its device still sends it.
-        if (this.everInCloud.has(e.name)) e.mayGo = 'not on the device that replaced the household (11.2)'
+        if (this.everInCloud.has(e.name)) {
+          e.mayGo = 'not on the device that replaced the household (11.2)'
+          e.away.push({ back: null, until: Infinity })
+        }
         continue
       }
+      for (const a of e.away) a.back ??= rows
       for (const d of e.deletions) d.undone ??= d.at > since.at ? DURING : REPLACED
       for (const v of e.versions) {
         if (v.text === text(row)) [v.revivedAt, v.revivedClock] = [at, Infinity]
@@ -307,6 +313,11 @@ export class FamilyRecord {
       // The stamp of a Replace is later than the version in iCloud too, also when that one is from a clock ahead (11.2 step 3).
       const latest = Math.max(device.now(), ...e.versions.filter((v) => v.at < at).map((v) => v.clock + 1))
       if (!merge) for (const v of e.versions) if (v.revivedAt === at) v.revivedClock = latest
+      for (const a of e.away) {
+        if (!a.back || a.until !== Infinity) continue
+        if (finished) a.until = this.seq
+        else a.back = null
+      }
       for (const d of e.deletions) {
         if (d.undone === null || d.until !== Infinity) continue
         // Nobody has the row back yet when it was given up.
@@ -328,6 +339,7 @@ export class FamilyRecord {
     this.replacing = { device, rows, at, fresh: [], breaks: device.breaks, merge: true }
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
+      if (row) for (const a of e.away) a.back ??= rows
       if (!row || e.deletions.length === 0) continue
       for (const d of e.deletions) if (d.undone === null || d.undone === STOPPED) d.undone = MERGED
       // It is back as that device has it: a version in iCloud to compare with is gone (#443).
@@ -471,7 +483,7 @@ export class FamilyRecord {
 
   private entry(name: string): Entry {
     let e = this.entries.get(name)
-    if (!e) this.entries.set(name, (e = { name, table: parseRecordName(name)!.table, versions: [], deletions: [], mayGo: null, firstSentAt: null, cutOff: [] }))
+    if (!e) this.entries.set(name, (e = { name, table: parseRecordName(name)!.table, versions: [], deletions: [], mayGo: null, firstSentAt: null, away: [], cutOff: [] }))
     return e
   }
 
@@ -497,6 +509,8 @@ export class FamilyRecord {
         const parent = this.entries.get(`${table}:${id}`)
         // Also when a Replace brought the parent back afterwards (11.2, #312): the row had gone with the deletion.
         if (!final.has(`${table}:${id}`) || (parent && this.wentWith(parent, e.versions[0].at))) return true
+        // The same when it was a Replace that deleted the parent, and the device that brought it back never had this row.
+        if (parent?.away.some((a) => a.back && !a.back.has(e.name) && e.versions[0].at < a.until)) return true
       }
     }
     // 8.5: one row per natural key. Another row has, or had until a person deleted it, the key of this one.
