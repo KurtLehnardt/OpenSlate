@@ -3,17 +3,22 @@ import type { EventRecord } from './db/rows'
 import { RRule } from 'rrule'
 import { expandRecurringEvents, type Event } from '@skylite/shared'
 import {
+  deletedFromMark,
   expandEventRows,
   fastForwardSeries,
   floating,
   fromFloating,
+  isDeletedFromMark,
+  isDeletedSlot,
   isSeriesOccurrence,
   occurrenceId,
   parseOccurrenceId,
   rangeBoundToWallClock,
   seriesEndBound,
+  seriesLineage,
   shiftWallClock,
   splitRule,
+  splitSeriesId,
 } from './recurrence'
 import { parseWallClock } from './wallclock'
 import { perfBudget } from './testing/perf-budget'
@@ -58,6 +63,35 @@ describe('occurrence ids', () => {
     expect(parseOccurrenceId('abc~2026')).toBeNull()
     expect(parseOccurrenceId('abc~20261341T090000')).toBeNull()
     expect(parseOccurrenceId('~20260308T090000')).toBeNull()
+  })
+})
+
+describe('series that came from one by splits (spec 8.11)', () => {
+  it('the id names the first series and the day of the split', () => {
+    const first = { id: 'abc-123', start_time: '2026-03-01T09:00:00' }
+    const id = splitSeriesId(first, '2026-03-08T09:00:00')
+    expect(id).toBe('abc-123.20260308')
+    expect(seriesLineage(id)).toEqual({ root: 'abc-123', day: '2026-03-08' })
+    expect(seriesLineage('abc-123')).toEqual({ root: 'abc-123', day: null })
+    expect(seriesLineage('abc.20261341')).toEqual({ root: 'abc.20261341', day: null })
+  })
+
+  it('a series split off, and moved by two days since, counts its days back', () => {
+    expect(splitSeriesId({ id: 'abc-123.20260308', start_time: '2026-03-10T09:00:00' }, '2026-03-15T09:00:00')).toBe('abc-123.20260313')
+  })
+})
+
+describe('days deleted with "this and following" (spec 8.11)', () => {
+  it('the mark covers every later slot, also when it moved with the series, and hides nothing in the calendar', () => {
+    const mark = deletedFromMark('2026-03-01T09:00:00')
+    expect(mark).toBe('2026-02-28T23:59:59')
+    expect([isDeletedFromMark(mark), isDeletedFromMark('2026-03-01T09:00:00')]).toEqual([true, false])
+    expect(isDeletedSlot([mark], '2026-02-28T09:00:00')).toBe(false)
+    expect(isDeletedSlot([mark], '2026-03-01T09:00:00')).toBe(true)
+    expect(isDeletedSlot([shiftWallClock(mark, 3_600_000)], '2026-03-01T10:00:00')).toBe(true)
+    expect(isDeletedSlot(['2026-03-01T09:00:00'], '2026-03-02T09:00:00')).toBe(false)
+    const row = ev({ recurrence_rule: 'FREQ=DAILY', start_time: '2026-02-27T09:00:00', exdates: [mark] })
+    expect(expandEventRows([row], '2026-02-27T00:00:00', '2026-03-03T00:00:00')).toHaveLength(4)
   })
 })
 

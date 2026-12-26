@@ -1594,9 +1594,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     }
   }
   for (const name of [...moved, ...movedOnly.map((m) => recordName(m.table, m.id))]) seriesChanges.placed.add(parseRecordName(name)!.rowId)
-  for (const id of [...seriesChanges.merged.keys()]) if (!(await rowExists('events', id)) || waiting(recordName('events', id))) seriesChanges.merged.delete(id)
+  const waits = (id: string) => !writtenNow.has(recordName('events', id)) && waiting(recordName('events', id))
+  for (const id of [...seriesChanges.merged.keys()]) if (waits(id)) seriesChanges.merged.delete(id)
   await settleSeries(t, seriesChanges, {
-    waiting: (id) => waiting(recordName('events', id)),
+    waiting: waits,
     contenders: (rows) => contenders('events', rows),
     known: (id) => id in seriesBase,
     changed: (id) => void pushLocal.push(id),

@@ -396,3 +396,114 @@ describe('both delete "this and following", and one of them has split the series
 
   story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
 })
+
+describe('what the merge has to work with', () => {
+  const forget = async (h: House, value: string | null) => {
+    for (const d of h.all) await (value === null ? d.db.run(`DELETE FROM kv WHERE key = 'sync.seriesBase'`) : d.db.run(`UPDATE kv SET value = ? WHERE key = 'sync.seriesBase'`, [value]))
+  }
+  // The app was updated while a change waited, or the key is damaged.
+  for (const [what, value] of [['no common version', null], ['a damaged one', '{"S":{"rule":7},"T":[]}'], ['no JSON', '{']] as const) {
+    it(`${what}: the deleted days of both and the sooner end stand`, async () => {
+      for (const [a, b, expected] of [
+        [remove(4, 'this'), remove(6, 'this'), [...days('Piano', 2, 3), '5 Piano', ...days('Piano', 7, 9)]],
+        [split(4, 'Violin'), rename('Piano with Eva'), [...days('Piano with Eva', 2, 3), ...days('Violin', 4, 9)]],
+      ] as const) {
+        for (const order of ORDERS) {
+          const h = await house()
+          await a(h.ipad)
+          h.phone.tick(60_000)
+          await b(h.phone)
+          await forget(h, value)
+          await syncUntilQuiet(order.map((i) => h.all[i]))
+          for (const d of h.all) expect(await calendar(d), `${order.join()}: ${d.name}`).toEqual(expected)
+          await settled(h, order.join())
+        }
+      }
+    })
+  }
+
+  it('a deletion that waits still has the version that both knew, also after a sync that could not send it', async () => {
+    const h = await house()
+    await split(4, 'Violin')(h.ipad)
+    await remove(2, 'all')(h.ipad)
+    await remove(6, 'this')(h.phone)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    h.ck.inject({ method: 'modifyAtomic', code: 'networkFailure', user: 'owner' })
+    expect((await h.ipad.sync()).kind).not.toBe('ok')
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Violin', 4, 5), ...days('Violin', 7, 9)])
+    await settled(h, 'the end')
+  })
+})
+
+describe('a new series that CloudKit refuses (#317, #342)', () => {
+  const refused = (h: House, name: string) => h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: `events:${name}`, op: 'save', user: 'parent2', times: 1_000_000 })
+
+  it.each([
+    ['renames the series', rename('Piano with Eva'), days('Piano with Eva', 2, 9), [...days('Piano with Eva', 2, 3), ...days('Violin', 4, 9)]],
+    ['deletes a day of it', remove(6, 'this'), [...days('Piano', 2, 5), ...days('Piano', 7, 9)], [...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Violin', 7, 9)]],
+    ['deletes "this and following"', remove(6, 'thisAndFollowing'), days('Piano', 2, 5), [...days('Piano', 2, 3), ...days('Violin', 4, 5)]],
+  ])('the other %s: the old series ends elsewhere only when the new one is there', async (_what, act, meanwhile, then) => {
+    const h = await house()
+    refused(h, 'S.20261204')
+    await split(4, 'Violin')(h.phone)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    h.ipad.tick(60_000)
+    await act(h.ipad)
+    await syncUntilQuiet(h.all)
+    for (const d of [h.ipad, h.tablet]) expect(await calendar(d), d.name).toEqual(meanwhile)
+    expect(await calendar(h.phone)).toEqual(then)
+    h.ck.clearInjections()
+    h.phone.remake({ build: '2' })
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual(then)
+    await settled(h, 'the end')
+  })
+
+  it('a refused edited day gives way to one of the same day that iCloud has (#422)', async () => {
+    const h = await house()
+    h.phone.tick(600_000)
+    await one(4, 'Recital')(h.phone)
+    const id = (await h.phone.all('events')).find((e) => e.title === 'Recital')!.id as string
+    refused(h, id)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await one(4, 'No piano')(h.ipad)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), '4 No piano', ...days('Piano', 5, 9)])
+    h.ck.clearInjections()
+    await settled(h, 'the end')
+  })
+
+  it('of two new series on one day the one that iCloud has stays', async () => {
+    const h = await house()
+    refused(h, 'S.20261206')
+    await split(6, 'Drums')(h.phone)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await split(4, 'Violin', { start_time: at(6) })(h.ipad)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 6, 9)])
+    h.ck.clearInjections()
+    await settled(h, 'the end')
+  })
+})
+
+describe('a version that a stricter build cannot take yet', () => {
+  it.each([
+    ['the new series', 'Violin', split(4, 'Violin'), remove(6, 'this'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Violin', 7, 9)]],
+    ['the edited day', 'Recital', one(5, 'Recital'), split(4, 'Violin'), [...days('Piano', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 9)]],
+    ['one of two edited days', 'Recital', one(5, 'Recital'), one(5, 'No piano'), [...days('Piano', 2, 4), '5 No piano', ...days('Piano', 6, 9)]],
+  ])('%s: all is right once the app is updated', async (_what, title, a, b, expected) => {
+    for (const order of ORDERS) {
+      const h = await house()
+      for (const d of [h.tablet, h.phone]) d.remake({ extraValidate: (_table, row) => (row.title === title ? 'not yet' : null) })
+      await a(h.ipad)
+      h.phone.tick(60_000)
+      await b(h.phone)
+      await syncUntilQuiet(order.map((i) => h.all[i]))
+      for (const d of [h.tablet, h.phone]) d.remake({ build: '2', extraValidate: undefined })
+      await syncUntilQuiet(order.map((i) => h.all[i]))
+      for (const d of h.all) expect(await calendar(d), `${order.join()}: ${d.name}`).toEqual(expected)
+      await settled(h, order.join())
+    }
+  })
+})
