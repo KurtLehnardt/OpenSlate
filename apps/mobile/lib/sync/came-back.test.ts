@@ -141,6 +141,16 @@ describe('a dinner that lost its day for a moment keeps its calendar event and t
     await expectEverywhere(ck, [phone, ipad], { meals: [`A ${day(5)}`, `B ${day(3)}`], ...ALL })
   })
 
+  it('only the dinner that won moves on, here or elsewhere, and nobody touches A: A stays away with all that goes with it, on every device', async () => {
+    for (const here of [true, false]) {
+      const { ck, ipad, phone, whole } = await lostOnThePhone({ sent: !here })
+      if (here) await phone.update('meals', 'N', { date: day(7) })
+      else elsewhere(ck, phone, 'meals', 'N', { date: day(7) })
+      await expectEverywhere(ck, [phone, ipad], { meals: [`B ${day(3)}`, `N ${day(7)}`], events: [], people: [] })
+      expect(whole()).toBe(0)
+    }
+  })
+
   it('the token expires before the whole zone is read', async () => {
     const { ck, ipad, phone } = await lostOnThePhone()
     elsewhere(ck, phone, 'meals', 'A', { date: day(6) })
@@ -377,6 +387,58 @@ describe('the deletions of a dinner and of what goes with it go in one request (
         expect([events, people].flat().length).toBe(there ? 2 : 0)
         if (requests < at) break
       }
+    })
+  }
+})
+
+describe('a row that comes back by a recheck of the version held in quarantine (#410, #425)', () => {
+  type Held = { table: 'meals' | 'events'; id: string; move: Record<string, unknown>; edit: Record<string, unknown>; winner: Record<string, unknown> }
+  const HELD: Held[] = [
+    { table: 'meals', id: 'A', move: { date: day(6) }, edit: { title: 'mine' }, winner: meal('N', 1) },
+    { table: 'events', id: 'E', move: { meal_id: 'B' }, edit: { title: 'mine' }, winner: event('N', { meal_id: 'A' }) },
+  ]
+  /** The phone holds a moved version of the row, which lost to its own unsent edit; then the row loses its place, and the winner is deleted. */
+  async function held(c: Held) {
+    const { ipad, phone } = await household()
+    const ck = phone.ck
+    const refuse = (build: string) => phone.remake({ build, extraValidate: (t, row) => (t === c.table && row.id === c.id ? 'stricter' : null) })
+    refuse('1')
+    elsewhere(ck, phone, c.table, c.id, c.move)
+    phone.tick(60_000)
+    await phone.update(c.table, c.id, c.edit)
+    noPush(ck)
+    expect((await phone.sync()).kind).toBe('error')
+    phone.tick(60_000)
+    putRow(ck, zone, c.table, await winnerRow(phone, c), `${phone.iso()}|elsewhere`)
+    noPush(ck)
+    expect((await phone.sync()).kind).toBe('error')
+    expect(await phone.get(c.table, c.id)).toBeNull()
+    expect(await phone.get('event_members', 'EM')).toBeNull()
+    ck.remove(zone, `${c.table}:N`)
+    return { ck, ipad, phone, refuse }
+  }
+  /** The winner as another device writes it: on a key this device has a row on, so not through fullRow. */
+  async function winnerRow(d: SimDevice, c: Held) {
+    const own = (await d.get(c.table, c.id))!
+    const at = d.tick()
+    return { ...own, ...c.winner, created_at: at, updated_at: at }
+  }
+  const WANT = { meals: { meals: [`A ${day(6)}`, `B ${day(3)}`], ...ALL }, events: { meals: [`A ${day(1)}`, `B ${day(3)}`], ...ALL } }
+
+  for (const c of HELD) {
+    it(`${c.table}: with the update that accepts it, all that goes with it comes back`, async () => {
+      const { ck, ipad, phone } = await held(c)
+      phone.remake({ build: '2', extraValidate: undefined })
+      await expectEverywhere(ck, [phone, ipad], WANT[c.table])
+    })
+
+    it(`${c.table}: the same after an update that still refuses it`, async () => {
+      const { ck, ipad, phone, refuse } = await held(c)
+      refuse('1b')
+      await phone.sync()
+      await syncUntilQuiet([phone])
+      phone.remake({ build: '2', extraValidate: undefined })
+      await expectEverywhere(ck, [phone, ipad], WANT[c.table])
     })
   }
 })
