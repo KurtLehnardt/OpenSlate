@@ -279,6 +279,24 @@ describe('"this and following" while another changes the series (8.11 rules 1, 4
 
   story('split twice, and the other deletes a part of both', acts(split(4, 'Violin'), split(7, 'Drums')), remove(6, 'thisAndFollowing'), [...days('Piano', 2, 3), ...days('Violin', 4, 5)])
 
+  story(
+    'a series split off before stays when somebody deletes the days before it, while another splits those',
+    split(5, 'Violin'),
+    remove(4, 'thisAndFollowing'),
+    [...days('Piano', 2, 3), ...days('Drums', 7, 9)],
+    { before: split(7, 'Drums') }
+  )
+
+  story(
+    'or renames the series meanwhile',
+    rename('Piano with Eva'),
+    remove(4, 'thisAndFollowing'),
+    (later) => [...days(later === 'a' ? 'Piano with Eva' : 'Piano', 2, 3), ...days('Drums', 7, 9)],
+    { before: split(7, 'Drums') }
+  )
+
+  story('the split leaves one event, and the other deletes from before it', split(6, 'Drums', { recurrence_rule: null }), remove(4, 'thisAndFollowing'), days('Piano', 2, 3))
+
   story('the other takes the end of the series away: the new series goes on', split(4, 'Violin'), rename('Piano', { recurrence_rule: 'FREQ=DAILY' }), [...days('Piano', 2, 3), ...days('Violin', 4, 9)], {
     rule: 'FREQ=DAILY;UNTIL=20261207T235959Z',
   })
@@ -325,6 +343,20 @@ describe('two splits of one series (8.11 rules 2 and 3, #454)', () => {
     acts(split(4, 'Violin'), remove(8, 'this'), one(7, 'Recital')),
     split(6, 'Drums'),
     [...days('Piano', 2, 3), ...days('Violin', 4, 5), '6 Drums', '7 Recital', '9 Drums']
+  )
+
+  story('one deletes the end of its new series, the other splits twice', acts(split(4, 'Violin'), remove(7, 'thisAndFollowing')), acts(split(5, 'Flute'), split(8, 'Drums')), [
+    ...days('Piano', 2, 3),
+    '4 Violin',
+    ...days('Flute', 5, 6),
+  ])
+
+  story(
+    'one deletes the end of its new series: what was split off before stays',
+    acts(split(4, 'Violin'), remove(6, 'thisAndFollowing')),
+    split(5, 'Flute'),
+    [...days('Piano', 2, 3), '4 Violin', '5 Flute', ...days('Drums', 8, 9)],
+    { before: split(8, 'Drums') }
   )
 
   story('one splits twice', acts(split(4, 'Violin'), split(7, 'Flute')), split(5, 'Drums'), [...days('Piano', 2, 3), '4 Violin', ...days('Drums', 5, 6), ...days('Flute', 7, 9)])

@@ -2986,7 +2986,9 @@ export class SyncEngine {
       const pantry = done.flatMap((d) => (d.up.table === 'pantry_items' ? [d.up.id] : []))
       if (pantry.length > 0) await kvWriteJson(t, KV_KEYS.uploadedPantry, [...new Set([...((await kvReadJson<string[]>(t, KV_KEYS.uploadedPantry)) ?? []), ...pantry])])
       await noteOverrideMasters(t, new Map([...this.overrideVersions(seen), ...done.flatMap(({ up }) => (up.table === 'events' ? [[up.name, up.master] as const] : []))]))
-      await noteSeriesBase(t, this.savedSeries(done.flatMap(({ up }) => (up.table === 'events' ? [{ id: up.id, fields: up.fields }] : []))))
+      // A series that could not be sent is merged against the version that stays in the zone.
+      const stays = [...held, ...waiting].flatMap((n) => (n.table === 'events' && n.zone ? [[n.id, seriesVersion(this.zoneRow(n.zone))] as const] : []))
+      await noteSeriesBase(t, new Map([...this.savedSeries(done.flatMap(({ up }) => (up.table === 'events' ? [{ id: up.id, fields: up.fields }] : []))), ...stays]), true)
       // Replace: the entry of a row not sent that nobody here edited since it was chosen is no person's (#436).
       const upload = held.length + waiting.length > 0 ? await readUploadMarker(t) : null
       const replaceHeld = upload?.mode === 'replace' ? await this.replaceHeld(t) : {}

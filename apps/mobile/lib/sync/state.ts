@@ -566,17 +566,17 @@ export async function readSeriesBase(d: Driver): Promise<Record<string, SeriesVe
 
 /**
  * Keep sync.seriesBase in step: `inCloud` are versions of events rows that this device just applied, resolved a conflict
- * with or saved, by id. A series without a pending entry is here as iCloud has it, which also fills in what a device
- * that synced before the key lacks.
+ * with, saved or could not replace, by id. Except while an upload runs, a series without a pending entry is here as iCloud
+ * has it, which also fills in what a device that synced before the key lacks.
  */
-export async function noteSeriesBase(d: Driver, inCloud: ReadonlyMap<string, SeriesVersion | null>): Promise<void> {
+export async function noteSeriesBase(d: Driver, inCloud: ReadonlyMap<string, SeriesVersion | null>, uploading = false): Promise<void> {
   const base = await readSeriesBase(d)
   const pending = new Set((await d.all<{ row_id: string }>(`SELECT DISTINCT row_id FROM change_log WHERE table_name = 'events'`)).map((r) => r.row_id))
   const now: Record<string, SeriesVersion> = {}
   for (const row of await d.all<{ id: string; recurrence_rule: string; start_time: string; exdates: string }>(
     'SELECT id, recurrence_rule, start_time, exdates FROM events WHERE recurrence_rule IS NOT NULL ORDER BY id'
   )) {
-    const version = !pending.has(row.id) ? seriesVersion(row) : inCloud.has(row.id) ? inCloud.get(row.id) : base[row.id]
+    const version = !uploading && !pending.has(row.id) ? seriesVersion(row) : inCloud.has(row.id) ? inCloud.get(row.id) : base[row.id]
     if (version) now[row.id] = version
   }
   if (Object.keys(now).length === 0) await kvDelete(d, KV_KEYS.syncSeriesBase)

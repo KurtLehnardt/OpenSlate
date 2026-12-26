@@ -7,7 +7,9 @@
  * reason is one named branch below, with its section, and holds only for the rows it concerns.
  */
 import type { BackupRow } from '../../../db/row-validator'
+import type { EventRecord } from '../../../db/rows'
 import { householdDateKey } from '../../../dates'
+import { expandEventRows, seriesLineage } from '../../../recurrence'
 import { parseRecordName } from '../../codec'
 import type { FamilyDevice } from './household'
 
@@ -53,6 +55,15 @@ interface Entry {
   mayGo: string | null
 }
 
+/** A day that a person took out of a repeating event. */
+interface DayGone {
+  by: string
+  /** They deleted the row of the series, and which rows they had then. */
+  whole: Rows | null
+  /** Undone: not sent before a join, or a Replace or merge brought the day back. */
+  undone: boolean
+}
+
 /** The parents whose deletion takes the row with it (ON DELETE CASCADE), households apart. */
 export const PARENTS: Readonly<Record<string, readonly (readonly [column: string, table: string])[]>> = {
   list_items: [['list_id', 'lists']],
@@ -87,6 +98,8 @@ export function naturalKey(table: string, row: BackupRow, timezone: string): str
     case 'meals':
       return `${row.date}|${row.meal_type}`
     case 'events':
+      // An edited day of a repeating event (8.11 rule 7): also under a series that a split made of the first one.
+      if (row.recurrence_parent_id && row.original_start) return `day|${seriesLineage(String(row.recurrence_parent_id)).root}|${row.original_start}`
       return row.meal_id ? `meal|${row.meal_id}` : null
     case 'task_completions':
       return row.task_id ? `${row.task_id}|${row.member_id}|${householdDateKey(new Date(String(row.completed_at)), timezone)}` : null
@@ -100,6 +113,13 @@ const text = (row: BackupRow) => {
   return JSON.stringify(rest)
 }
 
+/** The days a repeating event has in the year after the story, by its rule and without its deleted days. */
+function seriesDays(row: BackupRow | undefined): string[] {
+  if (!row?.recurrence_rule) return []
+  const series = { ...row, exdates: JSON.parse(String(row.exdates)) as string[] } as unknown as EventRecord
+  return expandEventRows([series], '2026-11-25T00:00:00', '2027-12-01T00:00:00').map((e) => e.start_time.slice(0, 10))
+}
+
 const title = (row: BackupRow | undefined) => String(row?.title ?? row?.name ?? row?.text ?? row?.caption ?? '')
 
 export class FamilyRecord {
@@ -110,6 +130,10 @@ export class FamilyRecord {
   readonly pantryAdded = new Map<string, number>()
   /** A series that a split made, and the series it was split from ("this and following" makes both changes at once). */
   private readonly splitFrom = new Map<string, string>()
+  /** By the first series of those that splits made of one: every day that people gave it, and who took which out. */
+  private readonly days = new Map<string, Map<string, DayGone[]>>()
+  /** Such series of which all may be gone: never sent, or not on a device that replaced the household. */
+  private readonly familyMayGo = new Set<string>()
   private seq = 0
   /** The Replace that is under way: the device, and the rows it is uploading. */
   private replacing: { device: FamilyDevice; rows: Rows; at: number } | null = null
@@ -155,7 +179,67 @@ export class FamilyRecord {
     const made = done.entered.find((name) => isSeries(name, after.get(name)))
     const ended = [...done.changed, ...done.deleted].find((name) => isSeries(name, before.get(name)))
     if (made && ended) this.splitFrom.set(made, ended)
+    this.noteDays(device, before, after, [...done.entered, ...done.changed, ...done.deleted])
     return done
+  }
+
+  /** The first of the series that splits made of one. */
+  private rootOf(name: string): string {
+    return seriesLineage(this.lineage(name).at(-1)!.slice('events:'.length)).root
+  }
+
+  /** The days of each repeating event, by its first series, that `rows` have in any of the series that splits made of it. */
+  private familyDays(rows: Rows, only?: ReadonlySet<string>): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>()
+    for (const [name, row] of rows) {
+      if (!name.startsWith('events:') || !row.recurrence_rule) continue
+      const root = this.rootOf(name)
+      if (!only || only.has(root)) out.set(root, new Set([...(out.get(root) ?? []), ...seriesDays(row)]))
+    }
+    return out
+  }
+
+  private noteDays(device: FamilyDevice, before: Rows, after: Rows, touched: readonly string[]): void {
+    const names = touched.filter((name) => name.startsWith('events:') && (before.get(name)?.recurrence_rule || after.get(name)?.recurrence_rule))
+    const roots = new Set(names.map((name) => this.rootOf(name)))
+    const [had, has] = [this.familyDays(before, roots), this.familyDays(after, roots)]
+    for (const root of roots) {
+      const days = this.days.get(root) ?? new Map<string, DayGone[]>()
+      this.days.set(root, days)
+      for (const day of has.get(root) ?? []) if (!days.has(day)) days.set(day, [])
+      for (const day of had.get(root) ?? []) if (!has.get(root)?.has(day)) days.get(day)!.push({ by: device.name, whole: names.some((n) => !after.has(n)) ? before : null, undone: false })
+    }
+  }
+
+  /** What `rows` have of the days that somebody took out is back for a reason. */
+  private daysUndone(rows: Rows, by?: string): void {
+    const has = this.familyDays(rows)
+    for (const [root, days] of this.days) {
+      for (const [day, gone] of days) if (has.get(root)?.has(day)) for (const g of gone) if (by === undefined || g.by === by) g.undone = true
+    }
+  }
+
+  /**
+   * The days of every repeating event (8.11): one that nobody took out is there, whatever others did to the series
+   * meanwhile, and one that somebody took out is not.
+   */
+  private dayFaults(final: Rows): string[] {
+    const out: string[] = []
+    const has = this.familyDays(final)
+    for (const [root, days] of this.days) {
+      const name = title(this.entries.get(`events:${root}`)?.versions.at(-1)?.row)
+      for (const [day, gone] of days) {
+        if (!has.get(root)?.has(day)) {
+          if (gone.length === 0 && !this.familyMayGo.has(root)) out.push(`a day of a series is missing: "${name}" ${day} of ${root}, and nobody deleted it`)
+          continue
+        }
+        // 8.11, accepted: the new series of a split stays when somebody deletes the whole old one without knowing of it.
+        const other = (g: DayGone) => !!g.whole && [...final].some(([n, row]) => n.startsWith('events:') && this.rootOf(n) === root && !g.whole!.has(n) && seriesDays(row).includes(day))
+        const back = gone.find((g) => !g.undone && !other(g))
+        if (back) out.push(`a day deleted from a series is back: "${name}" ${day} of ${root}, deleted on ${back.by}`)
+      }
+    }
+    return out
   }
 
   /** The series that a series came from by splits, itself first. */
@@ -217,6 +301,8 @@ export class FamilyRecord {
         v = v.over
       }
     }
+    this.daysUndone(after, device.name)
+    for (const [root] of this.days) if (!this.everInCloud.has(`events:${root}`)) this.familyMayGo.add(root)
     for (const name of after.keys()) {
       if (before.has(name)) continue
       for (const d of this.entries.get(name)?.deletions ?? []) if (d.by === device.name) d.undone ??= 'not sent before its device joined (11.2)'
@@ -228,6 +314,9 @@ export class FamilyRecord {
     this.uploaded()
     const at = ++this.seq
     this.replacing = { device, rows, at }
+    this.daysUndone(rows)
+    const has = this.familyDays(rows)
+    for (const root of this.days.keys()) if (!has.has(root)) this.familyMayGo.add(root)
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
       if (!row) {
@@ -262,6 +351,7 @@ export class FamilyRecord {
   /** The device merged its household with the one in iCloud (7.2 step 4): a row that it has and others deleted can be back. */
   merged(device: FamilyDevice, rows: Rows): void {
     this.uploaded()
+    this.daysUndone(rows)
     const at = ++this.seq
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
@@ -304,22 +394,6 @@ export class FamilyRecord {
     return !!ended
   }
 
-  /**
-   * The days that people deleted from a series and that it has again, though its rule and start are as they were then.
-   * `lost`: the version the household has was made without the deletion, so it won as a whole (8.3).
-   */
-  daysBack(name: string, row: BackupRow): { day: string; by: string; lost: boolean }[] {
-    const e = this.entries.get(name)
-    if (!e) return []
-    const days = (r: BackupRow) => JSON.parse(String(r.exdates)) as string[]
-    const from = this.chain(e, row)
-    return e.versions.flatMap((v) => {
-      if (!v.over || v.dropped || v.overwritten || v.row.recurrence_rule !== row.recurrence_rule || v.row.start_time !== row.start_time) return []
-      const added = days(v.row).filter((day) => !days(v.over!.row).includes(day) && !days(row).includes(day))
-      return added.map((day) => ({ day, by: v.by, lost: !from.has(v) }))
-    })
-  }
-
   /** What the household at the end has wrong against this record; empty when all is as entered. */
   faults(final: Rows): string[] {
     const out: string[] = []
@@ -348,7 +422,7 @@ export class FamilyRecord {
         out.push(`${e.name} "${title(row)}" is a member again, though somebody removed them`)
       }
     }
-    return out
+    return [...out, ...this.dayFaults(final)]
   }
 
   private entry(name: string): Entry {
@@ -378,6 +452,16 @@ export class FamilyRecord {
         if (!final.has(`${table}:${id}`) || (parent && parent.deletions.length > 0)) return true
       }
     }
+    if (e.table === 'events' && !e.versions[0].row.meal_id) {
+      const days = this.days.get(this.rootOf(e.name))
+      // 8.11 rule 6: an edited day that somebody deleted goes.
+      const { recurrence_parent_id: series, original_start: slot } = e.versions[0].row
+      if (series && this.days.get(this.rootOf(`events:${String(series)}`))?.get(String(slot).slice(0, 10))?.length) return true
+      // 8.11 rules 3 and 4: the new series of a split goes when others deleted all its days, or a split at the same time has them.
+      const { root, day } = seriesLineage(e.name.slice('events:'.length))
+      const later = [...final].filter(([n]) => n > e.name && n.startsWith(`events:${root}.`)).flatMap(([, row]) => seriesDays(row))
+      if (day && seriesDays(e.versions.at(-1)!.row).every((x) => days?.get(x)?.length || later.includes(x))) return true
+    }
     // 8.5: one row per natural key. Another row has, or had until a person deleted it, the key of this one.
     const entered = e.versions[0].at
     for (const key of this.keys(e)) {
@@ -397,6 +481,8 @@ export class FamilyRecord {
       for (const [column, table] of CLEARED[e.table] ?? []) if (o[column] !== null && !final.has(`${table}:${String(o[column])}`)) o[column] = null
       // 8.3: which series an edited occurrence is under is decided on its own; checked apart. 8.4: a removal is sticky; checked above.
       if (e.table === 'events') for (const c of ['recurrence_parent_id', 'original_start']) delete o[c]
+      // 8.11: the end and the deleted days of a series are merged; checked apart.
+      if (e.table === 'events' && o.recurrence_rule !== null) for (const c of ['recurrence_rule', 'exdates']) delete o[c]
       if (e.table === 'members') delete o.deleted_at
       return text(o)
     }

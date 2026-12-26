@@ -4,7 +4,7 @@
  * they do in Settings, Household sharing (app/settings/sharing.tsx and components/sync/HouseholdJoinHost.tsx, which
  * call the runtime as here), and the checks at the end, when everybody is online and synced.
  */
-import { expandEventRows, isSeriesOccurrence } from '../../../recurrence'
+import { expandEventRows, isDeletedSlot, isSeriesOccurrence } from '../../../recurrence'
 import { householdDateKey } from '../../../dates'
 import { pantryNameKey } from '../../../pantry-key'
 import { MEMBER_COLORS } from '../../../member-colors'
@@ -22,15 +22,7 @@ import { FamilyRecord } from './record'
  * it can find others; family.test.ts tells the smallest story of each as a failing test. Each holds only for its own
  * cause, which the message names: two devices, each without the other's change. Take an entry out with its fix.
  */
-export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = [
-  { name: 'two people edit the same day of a series: it shows twice', is: /^an edited day of a series shows twice: .* \(neither device had the other's edit\)$/ },
-  { name: 'one deletes a day of a series and another edits it: it still shows', is: /^a deleted day of a series still shows: .* \(neither device had the other's change\)$/ },
-  { name: 'a day edited for the first time while another splits the series: it shows twice', is: /^an edited day has left its series: .* \(neither device had the other's change\)$/ },
-  { name: 'a Replace undoes a split while another device splits the same series: an edited day shows twice', is: /^an edited day has left its series: .* \(a Replace had put it back under this series\)$/ },
-  { name: 'two people split the same series: every later day shows twice', is: /^a series shows twice: .* \(split on two devices, neither had the other split\)$/ },
-  { name: 'one splits a series and another changes it: every later day shows twice', is: /^a series shows twice: .* \(another change of the old series won over its end\)$/ },
-  { name: 'two people change a series, one of them deletes a day: the day is back', is: /^a day deleted from a series is back: .* \(another change of the series won\)$/ },
-]
+export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = []
 
 export const OWNER = 'parent-a'
 export const GUEST = 'parent-b'
@@ -359,11 +351,6 @@ export class Family {
     const deleted = (r: BackupRow, day: string) => (JSON.parse(String(r.exdates)) as string[]).includes(day)
     const outside = (r: BackupRow, day: string) => !r.recurrence_rule || !isSeriesOccurrence({ ...r, exdates: [] } as unknown as EventRecord, day)
     for (const e of events) {
-      if (e.recurrence_rule) {
-        for (const d of this.record.daysBack(`events:${e.id}`, final.get(`events:${e.id}`)!)) {
-          out.push(`a day deleted from a series is back: "${e.title}" ${d.day}, deleted on ${d.by} ${d.lost ? '(another change of the series won)' : '(nobody changed the series without it)'}`)
-        }
-      }
       if (!e.recurrence_parent_id || !e.original_start) continue
       const start = e.original_start
       const name = `events:${e.id}`
@@ -373,7 +360,7 @@ export class Family {
       slots.set(slot, e)
       const master = events.find((m) => m.id === e.recurrence_parent_id)
       if (!master?.recurrence_rule) continue
-      if (master.exdates.includes(start)) {
+      if (isDeletedSlot(master.exdates, start)) {
         out.push(`a deleted day of a series still shows: "${e.title}" ${start} ${apart(this.record.cameApart(name, (r) => deleted(r, start)))}`)
       } else if (!isSeriesOccurrence(master, start)) {
         out.push(`an edited day has left its series: "${e.title}" ${start} of ${master.recurrence_rule} from ${master.start_time} ${this.record.putBack(name, `events:${master.id}`, (r) => outside(r, start)) ? '(a Replace had put it back under this series)' : apart(this.record.cameApart(name, (r) => outside(r, start)))}`)

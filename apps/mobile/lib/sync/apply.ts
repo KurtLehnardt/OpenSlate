@@ -1591,6 +1591,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   await settleSeries(t, seriesChanges, {
     waiting: (id) => waiting(recordName('events', id)),
     contenders: (rows) => contenders('events', rows),
+    known: (id) => id in seriesBase,
     changed: (id) => void pushLocal.push(id),
     removed: (id, winner) => {
       lost.add(recordName('events', id))
