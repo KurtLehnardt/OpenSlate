@@ -8,6 +8,9 @@
  *   subtracted as calendar days, so daylight saving never adds or takes one.
  * - An event is "today" for the whole of its first day. One that goes on after
  *   that day is "on now" until it ends.
+ * - What is still to come goes first, then what is on now, then what is
+ *   finished today, so that with room for one the school holidays never hide
+ *   Christmas, nor this morning's playdate tonight's concert.
  * - A series counts to its next occurrence, found with the calendar's own
  *   expansion (lib/recurrence.ts expandEventRows), so a deleted, moved or
  *   edited day counts exactly as the calendar shows it.
@@ -32,7 +35,7 @@ export interface Countdown {
 
 export interface Countdowns {
   items: Countdown[]
-  /** Wall-clock time at which one that is on now ends, so the answer changes before midnight; null when none is. */
+  /** Wall-clock time later today at which one that has begun or begins today is over, so the answer changes before midnight; null when none is. */
   changesAt: string | null
 }
 
@@ -52,6 +55,9 @@ const SEARCH_DAYS = [31, 400, 100 * 366] as const
 
 const dayOf = (wallClock: string) => wallClock.slice(0, 10)
 
+/** An event without an end is over once it has begun. */
+const endOf = (e: Occurrence<EventView>) => e.end_time ?? e.start_time
+
 const byStart = (a: Occurrence<EventView>, b: Occurrence<EventView>) =>
   a.start_time < b.start_time ? -1 : a.start_time > b.start_time ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 
@@ -68,8 +74,8 @@ function continues(later: EventView, earlier: EventView): boolean {
 }
 
 /**
- * The next countdowns at `now` (wall clock, household zone), nearest first,
- * from the rows of events.listCountdowns. Each event or series is there once.
+ * The next countdowns at `now` (wall clock, household zone), nearest first
+ * among those still to come, from the rows of events.listCountdowns. Each event or series is there once.
  * `visible` is what the calendar shows (its member filter): a hidden entry is
  * passed over, for a series in favour of its next visible one.
  */
@@ -112,10 +118,15 @@ export function nextCountdowns(
   const shown: typeof found = []
   for (const f of found) if (!shown.some((s) => continues(f.row, s.row))) shown.push(f)
 
+  // `continues` needs the order of the starts; what is shown first is what is still to come.
+  const rank = ({ entry: e }: (typeof found)[number]) => (dayOf(e.start_time) < today ? 1 : !e.all_day && endOf(e) <= now ? 2 : 0)
+  shown.sort((a, b) => rank(a) - rank(b) || byStart(a.entry, b.entry))
+
   let changesAt: string | null = null
   const items = shown.map(({ entry }): Countdown => {
     const onNow = dayOf(entry.start_time) < today
-    if (onNow && (changesAt === null || entry.end_time! < changesAt)) changesAt = entry.end_time
+    const end = endOf(entry)
+    if (dayOf(end) === today && end > now && (changesAt === null || end < changesAt)) changesAt = end
     return { id: entry.id, title: entry.title, days: onNow ? 0 : daysBetween(today, dayOf(entry.start_time)), onNow, event: entry }
   })
   return { items: items.slice(0, limit), changesAt }

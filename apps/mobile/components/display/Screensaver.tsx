@@ -361,7 +361,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
             </Text>
             <ScreensaverCountdown
               style={StyleSheet.flatten([styles.date, { fontSize: look.dateFontSize, marginTop: look.dateMarginTop, opacity: look.dateOpacity }, haloStyle])}
-              maxWidth={look.timeFontSize * 4}
+              align={big ? 'center' : 'flex-start'}
               onText={setCountdown}
             />
           </View>

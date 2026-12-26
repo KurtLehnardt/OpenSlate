@@ -89,6 +89,34 @@ describe('which ones', () => {
     expect(await says('2026-12-14', { limit: 1 })).toEqual(['Trip in 6 days'])
   })
 
+  it('with room for one, what is on now makes way for what is still to come', async () => {
+    await allDay('School holidays', '2026-12-19', {}, '2027-01-03')
+    await allDay('Christmas', '2026-12-25')
+    const one = { limit: 1 }
+    expect(await says('2026-12-24', one)).toEqual(['Christmas tomorrow'])
+    expect(await says('2026-12-25', one)).toEqual(['Christmas today'])
+    expect(await says('2026-12-26', one)).toEqual(['School holidays on now'])
+    expect(await says('2026-12-24')).toEqual(['Christmas tomorrow', 'School holidays on now'])
+  })
+
+  it('what is finished today comes after what is still to come and what is on now, and the end is named', async () => {
+    await timed('Playdate', '2026-12-14T10:00:00', '2026-12-14T11:00:00')
+    await timed('Concert', '2026-12-14T19:00:00', '2026-12-14T21:00:00')
+    await allDay('Fair', '2026-12-13', {}, '2026-12-15')
+    expect(await compute('2026-12-14T10:30:00', { limit: 1 })).toMatchObject({ items: [{ title: 'Playdate' }], changesAt: '2026-12-14T11:00:00' })
+    expect(await compute('2026-12-14T18:00:00', { limit: 1 })).toMatchObject({ items: [{ title: 'Concert' }], changesAt: '2026-12-14T21:00:00' })
+    expect(await says('2026-12-14T18:00:00')).toEqual(['Concert today', 'Fair on now', 'Playdate today'])
+    expect(await says('2026-12-14T21:00:00')).toEqual(['Fair on now', 'Playdate today', 'Concert today'])
+  })
+
+  it('one without an end is finished once it has begun, an all-day one never before midnight', async () => {
+    await timed('Bus', '2026-12-14T10:00:00', null)
+    await allDay('Birthday', '2026-12-14', { end_time: null })
+    expect(await says('2026-12-14T09:00:00')).toEqual(['Birthday today', 'Bus today'])
+    await allDay('Trip', '2026-12-20')
+    expect(await says('2026-12-14T10:00:00')).toEqual(['Birthday today', 'Trip in 6 days', 'Bus today'])
+  })
+
   it('an event is "today" all day and gone the next day', async () => {
     await timed('Play', '2026-12-14T10:00:00', '2026-12-14T11:00:00')
     expect(await says('2026-12-14T09:00:00')).toEqual(['Play today'])
@@ -202,6 +230,54 @@ describe('a repeating event', () => {
     await dentist('2026-12-20', 'ann')
     await dentist('2026-12-22', 'bo')
     expect(await says('2026-12-14')).toEqual(['Dentist in 6 days', 'Dentist in 8 days'])
+  })
+
+  it('two endless series of the same title and people are both shown', async () => {
+    for (const day of ['2026-12-20', '2026-12-22']) await allDay('Dentist', day, { member_id: 'ann', recurrence_rule: 'RRULE:FREQ=MONTHLY' })
+    expect(await says('2026-12-14')).toEqual(['Dentist in 6 days', 'Dentist in 8 days'])
+  })
+
+  it('a series that starts after another has ended continues it only with the same people', async () => {
+    const swim = (day: string, member_id: string, rule = 'RRULE:FREQ=WEEKLY') => allDay('Swimming', day, { member_id, recurrence_rule: rule })
+    await swim('2026-12-01', 'ann', 'RRULE:FREQ=WEEKLY;UNTIL=20261216T000000Z')
+    await swim('2026-12-22', 'bo')
+    expect(await says('2026-12-14')).toEqual(['Swimming tomorrow', 'Swimming in 8 days'])
+    await swim('2026-12-23', 'ann')
+    expect(await says('2026-12-14')).toEqual(['Swimming tomorrow', 'Swimming in 8 days'])
+  })
+
+  describe.each(['all', 'thisAndFollowing'] as const)('from a day edited on its own, for "%s"', (scope) => {
+    /** A yearly series whose days in 2026 and 2028 were edited on their own; the ids of those days. */
+    async function edited(series: boolean, first: boolean, later: boolean) {
+      const { id } = await birthday('2019-03-14', { countdown: series })
+      const a = await saveCountdown(`${id}~20260314T000000`, first, 'this', { title: 'Party 2026' })
+      const b = await saveCountdown(`${id}~20280314T000000`, later, 'this', { title: 'Party 2028' })
+      return [a.id, b.id]
+    }
+    /** The switch of the entry shown in March of 2026, 2027 and 2028. */
+    const flags = async () => {
+      const rows = await db.all<{ countdown: number; start_time: string; recurrence_rule: string | null }>('SELECT countdown, start_time, recurrence_rule FROM events ORDER BY start_time')
+      const at = (y: string) => rows.find((r) => r.start_time.startsWith(y) && !r.recurrence_rule)!.countdown
+      return [at('2026'), rows.filter((r) => r.recurrence_rule).at(-1)!.countdown, at('2028')]
+    }
+
+    it.each([true, false])('switching it to %s covers the other edited days, whatever the series had', async (on) => {
+      for (const series of [true, false]) {
+        const [day] = await edited(series, !on, !on)
+        await saveCountdown(day, on, scope)
+        expect(await flags()).toEqual([+on, +on, +on])
+        await db.exec('DELETE FROM events')
+      }
+    })
+
+    it.each([true, false])('a new title alone, with the switch showing %s, changes no switch', async (on) => {
+      const [day, later] = await edited(!on, on, on)
+      await saveCountdown(day, on, scope, { title: 'Party' })
+      expect(await flags()).toEqual([+on, +!on, +on])
+      expect(await repos.events.get(later)).toMatchObject({ countdown: on })
+      const series = await db.all<{ title: string }>(`SELECT title FROM events WHERE recurrence_rule IS NOT NULL ORDER BY start_time`)
+      expect(series.at(-1)!.title).toBe('Party')
+    })
   })
 
   it('switching it on for all events includes the days that were edited before', async () => {
