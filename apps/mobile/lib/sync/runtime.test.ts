@@ -328,7 +328,7 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     expect((await hb.rt.view()).enabled).toBe(false)
     b.clock = a.clock + STALE_UPLOAD_MS + 60_000
     const stalled = await hb.rt.turnOn()
-    expect(stalled).toEqual({ kind: 'stalled', zone: ownerZone('owner') })
+    expect(stalled).toEqual({ kind: 'stalled', zone: ownerZone('owner'), householdId: 'h1', mine: false })
     if (stalled.kind !== 'stalled') return
     expect((await hb.rt.replace(stalled.zone)).kind).toBe('uploading')
     await hb.rt.syncNow()

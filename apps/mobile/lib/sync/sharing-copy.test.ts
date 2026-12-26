@@ -105,7 +105,7 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
   it('warns before Turn off with the unsent changes, the unfinished upload and what waits (11.1)', () => {
     const plain = turnOffQuestion({ pending: 0, uploading: false, status: { ...EMPTY_STATUS } })
     expect(plain.message).toBe('Sync stops on this device. Everything on it stays, and other devices keep syncing with each other.')
-    const full = turnOffQuestion({ pending: 12, uploading: true, status: { ...EMPTY_STATUS, heldBack: 1, savesWaiting: 2 } })
+    const full = turnOffQuestion({ pending: 12, uploading: 'first', status: { ...EMPTY_STATUS, heldBack: 1, savesWaiting: 2 } })
     expect(full.message).toContain('This device is still uploading the household.')
     expect(full.message).toContain('12 changes on this device have not been sent.')
     expect(full.message).toContain('3 changes that iCloud refuses or that wait')

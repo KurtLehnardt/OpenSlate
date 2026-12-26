@@ -143,6 +143,11 @@ export async function readTokens(d: Driver): Promise<StoredTokens> {
 /** The resumable upload marker (8.1 step 6, 11.2). */
 export interface UploadMarker {
   mode: 'first' | 'replace'
+  /**
+   * What an upload in the mode 'replace' is for the person, when it is not a Replace (7.2 step 4, #432): this device's
+   * first upload, which goes on after it stopped, or a merge, which deletes only what was deleted here.
+   */
+  how?: 'first' | 'merge'
   /** change_log high-water mark when the upload started; entries at or below it are deleted at the end. */
   high: number
   /** The table the upload has reached (null: not started). */
@@ -455,6 +460,20 @@ export interface ReplaceZone {
   /** The records it had, with their change tags, and its pantry items that had been in iCloud and were gone (''). */
   had: Record<string, string>
 }
+
+/**
+ * Whether the upload in iCloud that names this device, with this `Meta.heartbeatAt`, is its first upload (7.2 step 4,
+ * #432). Nobody else has that household, so it can go on without a question. `Meta` does not say what kind of upload it
+ * is, so this device notes each heartbeat of a first upload before it sends it. Any other upload leaves a heartbeat that
+ * is not noted, and so does one of a build before this note, or of an app that was erased since: those are asked about.
+ */
+export async function isFirstUpload(d: Driver, heartbeatAt: string): Promise<boolean> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.firstUpload)
+  return Array.isArray(v) && v.includes(heartbeatAt)
+}
+
+/** Note the heartbeats a first upload may have left in iCloud: the one that is there, and the one about to be sent. */
+export const noteFirstUpload = (d: Driver, heartbeats: readonly string[]) => kvWriteJson(d, KV_KEYS.firstUpload, heartbeats)
 
 /** Null for a Replace that a build before #413 started. */
 export async function readReplaceZone(d: Driver): Promise<ReplaceZone | null> {

@@ -116,11 +116,20 @@ export function errorText(code: string): string {
   return `Sync could not finish (${code}) and tries again later. Changes stay on this device.`
 }
 
+/** What an upload is for the person: the first one, a Replace, or a merge (7.2 step 4, #432). */
+export type UploadKind = 'first' | 'replace' | 'merge'
+export const uploadKind = (marker: UploadMarker): UploadKind => marker.how ?? marker.mode
+
+const UPLOAD_TEXT: Readonly<Record<UploadKind, string>> = {
+  first: 'Uploading the household to iCloud',
+  replace: "Replacing the household in iCloud with this device's data",
+  merge: "Merging this device's data with the household in iCloud",
+}
+
 /** How far the first upload or a Replace has got (it runs table by table, 8.1 step 6). */
 export function uploadText(marker: UploadMarker): string {
   const done = marker.table === null ? 0 : Math.max(0, SYNC_TABLES.indexOf(marker.table as (typeof SYNC_TABLES)[number]))
-  const what = marker.mode === 'replace' ? "Replacing the household in iCloud with this device's data" : 'Uploading the household to iCloud'
-  return `${what} (part ${Math.min(done + 1, SYNC_TABLES.length)} of ${SYNC_TABLES.length}). It goes on by itself, also after the app is closed and opened again.`
+  return `${UPLOAD_TEXT[uploadKind(marker)]} (part ${Math.min(done + 1, SYNC_TABLES.length)} of ${SYNC_TABLES.length}). It goes on by itself, also after the app is closed and opened again.`
 }
 
 /** The counts the status shows (8.1 steps 2 and 3, 8.6): held back, waiting for it, waiting for a Replace, and held in quarantine. */
@@ -243,6 +252,11 @@ export function turnOnMessage(r: TurnOnResult | MarkerFailed | AppBusy): Message
       return { title: 'Another device is uploading', message: 'Another device is uploading the household. Try again when it has finished.' }
     case 'update_required':
       return { title: 'Update OpenSlate first', message: 'The household in iCloud was written by a newer version of OpenSlate. Update OpenSlate on this device, then try again.' }
+    case 'other_household':
+      return {
+        title: 'Not the same household',
+        message: 'iCloud has data of a household that is not the one on this device, so the two cannot be merged. Nothing was changed.',
+      }
     case 'conflict':
       return { title: 'Choose again', message: 'Another device changed the household in iCloud at the same moment. Choose again.' }
     case 'marker_failed':
@@ -300,10 +314,16 @@ export interface JoinImpact {
    */
   unsentAlbums?: number
   unsentPhotos?: number
+  /** The upload of the household in iCloud stopped before it finished (7.2 step 4, #432). */
+  stopped?: boolean
 }
 
 /** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
 export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
+  if (impact.stopped) {
+    const q = joinQuestion({ ...impact, stopped: false })
+    return { ...q, message: `${q.message} The upload of the household in iCloud stopped before it finished, so some of it can be missing.` }
+  }
   const lost =
     impact.pending > 0
       ? ` ${plural(impact.pending, 'change on this device has', 'changes on this device have')} not reached iCloud and will be lost.`
@@ -342,6 +362,13 @@ export const REPLACE_QUESTION: Message = {
     "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted, photos and videos included. Changes made on other devices after you choose this stay.",
 }
 
+/** The question before Merge with the household in iCloud (7.2 step 4, #432). */
+export const MERGE_QUESTION: Message = {
+  title: 'Merge with the household in iCloud?',
+  message:
+    'What is in iCloud and what is on this device both stay, for every device that shares the household. Where the same thing was changed in both, the later change stays. What was deleted on this device is deleted in iCloud too. Something that was deleted on another device can come back if this device still has it.',
+}
+
 /** The question before Delete the household from iCloud (7.2 step 4, 11.1). */
 export const DELETE_QUESTION: Message = {
   title: 'Delete the household from iCloud?',
@@ -351,18 +378,35 @@ export const DELETE_QUESTION: Message = {
 /** What the person chooses between when the zone already holds a ready household (11.2). */
 export const CHOOSE_TEXT = 'iCloud already has a household. Choose which copy to keep.'
 
-/** When another device's upload stopped (7.2 step 4): Replace or Delete; using it is not offered. */
-export const STALLED_TEXT =
-  "Another device started uploading the household to iCloud and stopped before it finished. Replace it with this device's data, or delete it from iCloud and start again."
+/**
+ * When an upload stopped (7.2 step 4, #432), and nobody can tell whether other devices use the household: merge with it,
+ * or use it when it is not the household on this device, or Replace. Delete is offered for another device's upload.
+ */
+export function stalledText(info: { mine: boolean; sameHousehold: boolean }): string {
+  const parts = [`${info.mine ? 'This device' : 'Another device'} started uploading the household to iCloud and stopped before it finished. Other devices may use it and may have added to it since.`]
+  parts.push(
+    info.sameHousehold
+      ? "Merge keeps what is in iCloud and what is on this device. Replace keeps only this device's data."
+      : "The household in iCloud is not the one on this device. Use it on this device, or replace it with this device's data."
+  )
+  if (!info.mine) parts.push('You can also delete it from iCloud and start again.')
+  return parts.join(' ')
+}
+
+/** What turning off during an upload means (11.1): only a first upload goes on by itself after turning on again (#432). */
+const TURN_OFF_UPLOAD: Readonly<Record<UploadKind, string>> = {
+  first:
+    'This device is still uploading the household. Turning off stops the upload, and the household in iCloud stays incomplete. Turning sharing on again on this device goes on with the upload.',
+  replace:
+    'This device is still replacing the household in iCloud. Turning off stops that before it is finished, and other devices can go on changing the household. Turning sharing on again on this device asks whether to merge with it or to replace it.',
+  merge:
+    'This device is still merging its data with the household in iCloud. Turning off stops that before it is finished, and other devices can go on changing the household. Turning sharing on again on this device asks whether to merge with it or to replace it.',
+}
 
 /** The warning before Turn off (11.1). */
-export function turnOffQuestion(info: { pending: number; uploading: boolean; status: SyncStatus }): Message {
+export function turnOffQuestion(info: { pending: number; uploading: false | UploadKind; status: SyncStatus }): Message {
   const parts = ['Sync stops on this device. Everything on it stays, and other devices keep syncing with each other.']
-  if (info.uploading) {
-    parts.push(
-      'This device is still uploading the household. Turning off stops the upload, and the household in iCloud stays incomplete until this device turns sharing on again or it is deleted from iCloud.'
-    )
-  }
+  if (info.uploading) parts.push(TURN_OFF_UPLOAD[info.uploading])
   if (info.pending > 0) {
     parts.push(
       `${plural(info.pending, 'change on this device has', 'changes on this device have')} not been sent. They stay on this device, but if you later choose Use the household in iCloud they are replaced.`

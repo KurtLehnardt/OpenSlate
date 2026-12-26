@@ -20,6 +20,12 @@ export const KV_KEYS = {
    */
   deviceId: 'device_id',
   /**
+   * Set while this device's first upload to iCloud has not finished: a JSON array of the `Meta.heartbeatAt` values that
+   * upload may have left in iCloud (lib/sync/state.ts isFirstUpload, #432). Not a `sync.*` key, because it has to
+   * outlive turning sync off. Device state; not in BACKUP_KV_KEYS.
+   */
+  firstUpload: 'first_upload',
+  /**
    * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
    * database. Absent means the database is new (first run, reinstall).
    */

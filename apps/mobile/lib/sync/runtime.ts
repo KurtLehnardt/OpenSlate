@@ -310,15 +310,18 @@ export interface SyncRuntime {
    * the household the question was about (the turn-on choice's): when Meta names another one
    * by then (another device ran Replace meanwhile), nothing is joined and the answer is
    * 'changed' (#331 item 3). Null or absent: not known, and the question assumed another
-   * household already.
+   * household already. `stopped`: the person was told that its upload stopped before it finished (7.2
+   * step 4, #432); it is joined all the same, unless another device goes on with that upload by now ('not_ready').
    */
-  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null): Promise<JoinResult | MarkerFailed | AppBusy>
+  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null, opts?: { stopped?: boolean }): Promise<JoinResult | MarkerFailed | AppBusy>
   /**
    * Replace iCloud with this device's data (11.2); the caller asked for confirmation
    * and the PIN. Meta is read again first: an upload that another device resumed
    * meanwhile (fresh heartbeat) answers busy and nothing is claimed.
    */
   replace(zone: ZoneRef): Promise<TurnOnResult | MarkerFailed | AppBusy>
+  /** Merge this device's data with a household whose upload stopped (7.2 step 4, #432), with the same checks as Replace. */
+  merge(zone: ZoneRef): Promise<TurnOnResult | MarkerFailed | AppBusy>
   /**
    * Delete the household from iCloud after another device's upload stopped (7.2 step
    * 4); the caller asked for confirmation and the PIN. Meta is read again first, and
@@ -663,6 +666,20 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     }
   }
 
+  const replace = async (zone: ZoneRef, opts?: { merge: boolean }): Promise<TurnOnResult | MarkerFailed | AppBusy> => {
+    await ready()
+    if (deps.isBlocked()) return { kind: 'app_busy' }
+    if (!(await ensureMarker())) return { kind: 'marker_failed' }
+    try {
+      if ((await uploadState(zone)) === 'busy') return { kind: 'busy' }
+      const r = await engine('private').replace(zone, opts)
+      if (r.kind === 'uploading') kick()
+      return r
+    } finally {
+      notify()
+    }
+  }
+
   /** The share's title: the household's name. */
   const householdName = async (): Promise<string> => (await db.get<{ name: string }>('SELECT name FROM households'))?.name ?? ''
 
@@ -738,12 +755,13 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       }
     },
 
-    async useHouseholdInICloud(zone, householdId) {
+    async useHouseholdInICloud(zone, householdId, opts = {}) {
       await ready()
       if (deps.isBlocked()) return { kind: 'app_busy' }
       if (!(await ensureMarker())) return { kind: 'marker_failed' }
       try {
-        const r = await (await current()).join(zone, { householdId: householdId ?? null })
+        if (opts.stopped && (await uploadState(zone)) === 'busy') return { kind: 'not_ready' }
+        const r = await (await current()).join(zone, { householdId: householdId ?? null, stopped: opts.stopped })
         if (r.kind === 'joined') kick()
         return r
       } finally {
@@ -751,19 +769,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       }
     },
 
-    async replace(zone) {
-      await ready()
-      if (deps.isBlocked()) return { kind: 'app_busy' }
-      if (!(await ensureMarker())) return { kind: 'marker_failed' }
-      try {
-        if ((await uploadState(zone)) === 'busy') return { kind: 'busy' }
-        const r = await engine('private').replace(zone)
-        if (r.kind === 'uploading') kick()
-        return r
-      } finally {
-        notify()
-      }
-    },
+    replace: (zone) => replace(zone),
+
+    merge: (zone) => replace(zone, { merge: true }),
 
     async deleteFromICloud(zone) {
       await ready()

@@ -57,6 +57,7 @@ import {
   EpochChangedError,
   forgetSends,
   heldBackRecords,
+  isFirstUpload,
   kvDelete,
   kvRead,
   kvReadJson,
@@ -64,6 +65,7 @@ import {
   kvWriteJson,
   MAX_RETRY_WAIT_MS,
   newEpoch,
+  noteFirstUpload,
   noteReplacing,
   readFollowedDeletions,
   readHeldBack,
@@ -177,8 +179,13 @@ export type TurnOnResult =
   | { kind: 'choose'; zone: ZoneRef; householdId: string }
   /** Another device is uploading (fresh heartbeat): try again later; nothing changed. */
   | { kind: 'busy' }
-  /** Another device's upload stopped: offer Replace and Delete the household from iCloud. */
-  | { kind: 'stalled'; zone: ZoneRef }
+  /**
+   * An upload stopped before it finished, and other devices may use the household (7.2 step 4): offer to merge, or to
+   * use the household in iCloud when it is another one than here, and Replace. `mine`: this device's own upload (#432).
+   */
+  | { kind: 'stalled'; zone: ZoneRef; householdId: string; mine: boolean }
+  /** Merge: the zone has another household than this device, so nothing was changed. */
+  | { kind: 'other_household' }
   | { kind: 'update_required' }
   /** Another device claimed Meta at the same time: go back to the choice. */
   | { kind: 'conflict' }
@@ -1759,7 +1766,7 @@ export class SyncEngine {
   }
 
   /** One transaction that turns sync on with a new epoch and the upload marker (7.2 step 3). */
-  private async startUpload(zone: ZoneRef, mode: UploadMarker['mode'], found?: ReplaceZone): Promise<void> {
+  private async startUpload(zone: ZoneRef, mode: UploadMarker['mode'], found?: ReplaceZone, how?: UploadMarker['how']): Promise<void> {
     await this.db.tx(async (t) => {
       await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
       await t.run('DELETE FROM sync_records')
@@ -1770,7 +1777,7 @@ export class SyncEngine {
       // The upload sends every albums and media row too (phase 5).
       await markMediaBaseline(t)
       await kvWriteJson(t, KV_KEYS.syncZone, { scope: this.transport.scope, zoneName: zone.zoneName, ownerName: zone.ownerName } satisfies StoredZone)
-      const marker: UploadMarker = { mode, high: await this.maxSeq(t), table: null, afterId: null, shape: this.codec.shape }
+      const marker: UploadMarker = { mode, ...(how ? { how } : {}), high: await this.maxSeq(t), table: null, afterId: null, shape: this.codec.shape }
       await kvWriteJson(t, KV_KEYS.syncUpload, marker)
       if (found) await kvWriteJson(t, KV_KEYS.syncReplaceZone, found)
       await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
@@ -1793,12 +1800,14 @@ export class SyncEngine {
     const zone = zones.private.find((z) => z.zoneName === ZONE_NAME) ?? (await this.transport.createZone(ZONE_NAME))
     let metaRec = await this.transport.fetchMeta(zone)
     if (!metaRec) {
+      const heartbeatAt = this.nowIso()
+      await noteFirstUpload(this.db, [heartbeatAt])
       const created = await this.transport.createMeta(zone, {
         proto: SYNC_PROTOCOL_VERSION,
         householdId,
         ready: 0,
         uploader: await this.deviceId(),
-        heartbeatAt: this.nowIso(),
+        heartbeatAt,
       })
       if (created.created) {
         await this.startUpload(zone, 'first')
@@ -1809,18 +1818,24 @@ export class SyncEngine {
     const meta = readMeta(metaRec)
     if (meta.proto > SYNC_PROTOCOL_VERSION) return { kind: 'update_required' }
     if (meta.ready === 1) return { kind: 'choose', zone, householdId: meta.householdId }
-    // This device's own upload stopped (Turn off, Erase all data, a crash): start over through Replace.
-    if (meta.uploader === (await this.deviceId())) return this.replace(zone)
+    // This device's own upload stopped (Turn off, a crash). A first upload starts over through Replace. After a Replace
+    // the other devices went on with the household, and a new one would delete what they added, so a person chooses (#432).
+    const mine = meta.uploader === (await this.deviceId())
+    if (mine && (await isFirstUpload(this.db, meta.heartbeatAt))) return this.replace(zone)
+    if (mine) return { kind: 'stalled', zone, householdId: meta.householdId, mine }
     const beat = Date.parse(meta.heartbeatAt)
     if (!Number.isNaN(beat) && this.now().getTime() - beat < STALE_UPLOAD_MS) return { kind: 'busy' }
-    return { kind: 'stalled', zone }
+    return { kind: 'stalled', zone, householdId: meta.householdId, mine }
   }
 
   /**
    * Replace iCloud with this device's data (11.2): claim Meta with a
    * conditional save, then the resumable upload in 'replace' mode.
+   *
+   * With `merge` (7.2 step 4, #432) the upload deletes nothing but what a person deleted here. It takes every record in
+   * the zone for one that another device changed since, so of two versions of a row the later one stays (#413).
    */
-  async replace(zone?: ZoneRef): Promise<TurnOnResult> {
+  async replace(zone?: ZoneRef, opts: { merge?: boolean } = {}): Promise<TurnOnResult> {
     if (this.transport.scope !== 'private') return { kind: 'not_owner' }
     const householdId = await this.localHouseholdId()
     if (!householdId) return { kind: 'no_household' }
@@ -1835,6 +1850,7 @@ export class SyncEngine {
       heartbeatAt: this.nowIso(),
     }
     if (!metaRec) {
+      await noteFirstUpload(this.db, [claim.heartbeatAt])
       const created = await this.transport.createMeta(z, claim)
       if (!created.created) return { kind: 'conflict' }
       await this.startUpload(z, 'first')
@@ -1846,11 +1862,17 @@ export class SyncEngine {
     // not know: Replace is refused before anything changes (8.7, 11.2).
     const { records } = await this.fetchAll(null, z, null)
     if (records.some((r) => isNewerShape(r, this.codec))) return { kind: 'update_required' }
+    if (opts.merge && records.some((r) => parseRecordName(r.name)?.table === 'households' && r.name !== recordName('households', householdId))) {
+      return { kind: 'other_household' }
+    }
     // Read before the claim: what another device sends from here on stays (#413).
-    const found = await this.replaceZone(records)
+    const found = opts.merge ? allElsewhere(await this.replaceZone(records)) : await this.replaceZone(records)
+    const was = readMeta(metaRec).heartbeatAt
+    const first = await isFirstUpload(this.db, was)
+    if (first) await noteFirstUpload(this.db, [was, claim.heartbeatAt])
     const saved = await this.transport.saveMeta(z, claim, metaRec.systemFields)
     if (!saved.ok) return { kind: 'conflict' }
-    await this.startUpload(z, 'replace', found)
+    await this.startUpload(z, 'replace', found, opts.merge ? 'merge' : first ? 'first' : undefined)
     return { kind: 'uploading', mode: 'replace' }
   }
 
@@ -1886,7 +1908,7 @@ export class SyncEngine {
    * That version stays too, with what it references: people went on using the other devices, and a pantry item can have
    * the amount of one added there meanwhile, which is gone from iCloud (8.5). Not one that references a record that goes.
    */
-  private async keptRecords(zoneRecords: Map<string, RemoteRecord>, found: ReplaceZone, high: number): Promise<{ kept: Set<string>; theirs: Set<string> }> {
+  private async keptRecords(zoneRecords: Map<string, RemoteRecord>, found: ReplaceZone, { high, how }: UploadMarker): Promise<{ kept: Set<string>; theirs: Set<string> }> {
     const deleted = new Set(
       (await this.db.all<{ table_name: string; row_id: string }>(`SELECT DISTINCT table_name, row_id FROM change_log WHERE op = 'D'`)).map((r) => recordName(r.table_name, r.row_id))
     )
@@ -1912,6 +1934,18 @@ export class SyncEngine {
       return ok
     }
     const kept = new Set<string>()
+    if (how === 'merge') {
+      // Everything but what was deleted here, and what goes with that. So also a record this device cannot read.
+      for (const name of lacked) if (!deleted.has(name)) kept.add(name)
+      for (let more = true; more; ) {
+        more = false
+        for (const name of kept) {
+          const row = rowOf(name)
+          const parents = row ? await this.cascadeParents(parseRecordName(name)!.table, row) : []
+          if (parents.some((p) => lacked.has(p) && !kept.has(p))) more = kept.delete(name)
+        }
+      }
+    }
     const keep = async (name: string): Promise<void> => {
       if (kept.has(name) || !lacked.has(name) || !(await canStay(name))) return
       kept.add(name)
@@ -2079,18 +2113,22 @@ export class SyncEngine {
         return { kind: 'uploaded' }
       }
       let lastBeat = -Infinity
+      let beat = meta.heartbeatAt
       const saveMeta = async (next: MetaFields) => {
         for (let i = 0; i < 2; i++) {
           await this.guard(ctx)
+          if (await isFirstUpload(this.db, beat)) await noteFirstUpload(this.db, [beat, next.heartbeatAt])
           const r = await this.transport.saveMeta(zone, next, metaFields)
           if (r.ok) {
             metaFields = r.systemFields
             meta = next
+            beat = next.heartbeatAt
             return
           }
           const server = readMeta(r.server)
           if (server.uploader !== deviceId) throw new UploadTakenOver()
           metaFields = r.server.systemFields
+          beat = server.heartbeatAt
         }
         throw new SyncTransportError('serviceUnavailable', 'Meta keeps changing')
       }
@@ -2121,7 +2159,7 @@ export class SyncEngine {
         zoneRecords = new Map(fetched.records.map((r) => [r.name, r]))
         const found = await readReplaceZone(this.db)
         if (found) {
-          const stays = await this.keptRecords(zoneRecords, found, marker0.high)
+          const stays = await this.keptRecords(zoneRecords, found, marker0)
           kept = stays.kept
           theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! }))]
         }
@@ -2934,6 +2972,7 @@ export class SyncEngine {
       ])
       await kvDelete(t, KV_KEYS.syncUpload)
       await kvDelete(t, KV_KEYS.syncReplaceZone)
+      await kvDelete(t, KV_KEYS.firstUpload)
       if (marker.wholeFetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
       await writeStatus(t, { lastSuccessAt: this.nowIso(), lastError: null, paused: null, ...(await this.counts(t)) })
     })
@@ -2951,8 +2990,11 @@ export class SyncEngine {
    * With `householdId` (the household the question was about, which decided what it
    * said about albums and photos), a Meta that names another household answers
    * 'changed' before anything local changes (#331 item 3).
+   *
+   * With `stopped` (7.2 step 4, #432) the household may be one whose upload stopped before it finished. This device
+   * takes that upload over before it changes anything here, and finishes it after the join, with nothing deleted.
    */
-  async join(zone: ZoneRef, opts: { householdId?: string | null } = {}): Promise<JoinResult> {
+  async join(zone: ZoneRef, opts: { householdId?: string | null; stopped?: boolean } = {}): Promise<JoinResult> {
     if (!this.joinLock.tryStart()) return { kind: 'busy' }
     const token = newEpoch()
     try {
@@ -2966,7 +3008,8 @@ export class SyncEngine {
       if (!metaRec) return { kind: 'not_ready' }
       const meta = readMeta(metaRec)
       if (meta.proto > SYNC_PROTOCOL_VERSION) return { kind: 'update_required' }
-      if (meta.ready !== 1) return { kind: 'not_ready' }
+      const takeOver = opts.stopped === true && meta.ready !== 1
+      if (meta.ready !== 1 && !takeOver) return { kind: 'not_ready' }
       if (opts.householdId != null && meta.householdId !== opts.householdId) return { kind: 'changed' }
       const fetched = await this.fetchAll(null, zone, null, stillOurs)
       if (fetched.records.some((r) => isNewerShape(r, this.codec))) {
@@ -2975,6 +3018,12 @@ export class SyncEngine {
       const household = fetched.records.find((r) => r.name === recordName('households', meta.householdId))
       const problem = household ? await this.householdProblem(household) : 'the household is missing from iCloud'
       if (problem) return { kind: 'household_invalid', detail: problem }
+      if (takeOver) {
+        await stillOurs()
+        const claimed = await this.transport.saveMeta(zone, { ...meta, uploader: await this.deviceId(), heartbeatAt: this.nowIso() }, metaRec.systemFields)
+        // The other device went on with its upload, or finished it.
+        if (!claimed.ok) return { kind: 'changed' }
+      }
 
       const env = await this.env(false)
       const attempt = (forceQuarantine?: ReadonlySet<string>) =>
@@ -3006,8 +3055,15 @@ export class SyncEngine {
           await kvWrite(t, KV_KEYS.syncEpoch, newEpoch())
           await kvWriteJson(t, KV_KEYS.syncZone, { scope: this.transport.scope, zoneName: zone.zoneName, ownerName: zone.ownerName } satisfies StoredZone)
           await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
+          if (takeOver) {
+            // Every row that came is known as it is in iCloud, so the upload sends none of them again.
+            const had = Object.fromEntries(fetched.records.map((rec) => [rec.name, rec.changeTag]))
+            const marker: UploadMarker = { mode: 'replace', how: 'merge', high: 0, table: null, afterId: null, shape: this.codec.shape }
+            await kvWriteJson(t, KV_KEYS.syncUpload, marker)
+            await kvWriteJson(t, KV_KEYS.syncReplaceZone, { lacked: {}, had } satisfies ReplaceZone)
+          }
           // A Replace claimed between the check above and the fetch, as a pull notes it (8.1 step 2, #407).
-          if (fetched.meta) await noteReplacing(t, { ready: fetched.meta.ready, tag: fetched.metaTag }, this.now().getTime(), true)
+          else if (fetched.meta) await noteReplacing(t, { ready: fetched.meta.ready, tag: fetched.metaTag }, this.now().getTime(), true)
           await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
           await kvDelete(t, KV_KEYS.syncJoin)
           const me = await kvRead(t, KV_KEYS.currentMemberId)
@@ -3057,6 +3113,9 @@ export class SyncEngine {
 }
 
 class JoinCancelled extends Error {}
+
+/** What a merge remembers of the zone: as if other devices had changed every record in it since (#432). */
+const allElsewhere = ({ had }: ReplaceZone): ReplaceZone => ({ lacked: {}, had: Object.fromEntries(Object.keys(had).map((name) => [name, ''])) })
 
 /**
  * The strongly connected components of a graph (Tarjan's algorithm, iterative),
