@@ -627,8 +627,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   /**
    * Whether a person here gave the old day of a dinner that lost its new one to the dinner `id`: it has an unsent change,
-   * and could take that day only after the other had left it. The save waits for the deletion of the other (8.1 step 2),
-   * so iCloud never had both on that day.
+   * and could take that day only after the other had left it.
    */
   const tookItsDay = async (rec: RemoteRecord, id: string): Promise<boolean> =>
     derived.has(rec.name) && (pending.get(recordName('meals', id)) ?? 'D') !== 'D' && (await beforeItsMove(rec, true))
@@ -803,8 +802,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
 
   // --- step 4.2: natural keys, after this batch's deletions --------------------
-  /** The created_at of the meals that lose their day in this batch. */
-  const createdOf = new Map<string, string>()
   const loseIncoming = async (w: Write) => {
     toWrite.delete(w.name)
     lost.add(w.name)
@@ -1150,7 +1147,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       for (const h of holders) {
         if (h === winner) continue
         folds.push({ table: nk.table, loser: h.id, winner: winner.id })
-        if (nk.table === 'meals') createdOf.set(recordName(nk.table, h.id), h.createdAt)
         if (h.w) await loseIncoming(h.w)
         else await loseLocal(nk.table, h.id)
       }
@@ -1639,8 +1635,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
             const key = (await localRow('pantry_items', parseRecordName(winner)!.rowId))?.name_key
             if (typeof key === 'string') followed.keys[name] = key
           }
-          const created = createdOf.get(name)
-          if (created !== undefined) followed.created[name] = created
         }
       } else if (name in followed.rows) {
         waitingTables.add(r.table_name)
