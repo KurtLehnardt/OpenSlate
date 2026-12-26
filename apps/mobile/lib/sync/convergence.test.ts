@@ -65,7 +65,7 @@ import { SYNC_TABLES } from './codec'
 import { readUploadMarker, turnOffSync } from './state'
 import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
 import { SyncTransportError } from './types'
-import { makeDevice, makePair, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { canStep, makeDevice, makePair, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
 
 vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async () => undefined,
@@ -127,6 +127,19 @@ function sectionColumns(n: number, sections: readonly string[]): { is_section?: 
   return {}
 }
 
+/**
+ * A step up or down (#250) of an item or a section that has a neighbour, on every fourth operation. Chosen by the number
+ * and not drawn, like sectionColumns.
+ */
+async function listStep(d: SimDevice, n: number): Promise<void> {
+  if (n % 4 !== 2) return
+  const direction = n % 16 < 8 ? 'up' : 'down'
+  const rows = await d.db.all<{ id: string; list_id: string; is_section: number }>(canStep(direction))
+  // The sections are the first rows: one of them on every other step.
+  const row = rows[n % 8 === 2 ? 0 : n % rows.length]
+  if (row) await d.listChange((repos) => (row.is_section ? stepSection : stepItem)(repos, row.list_id, row.id, direction))
+}
+
 /** Run one random local operation on `d`. A local constraint failure (the app would not do it) is skipped. */
 async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Promise<void> {
   const id = (p: string) => `${p}-${d.name}-${n}`
@@ -137,6 +150,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Prom
     return xs.length ? r.pick(xs) : null
   }
   const hh = (await d.db.get<{ id: string }>('SELECT id FROM households'))!.id
+  await listStep(d, n)
   try {
     switch (r.int(34)) {
       case 0: {
@@ -147,12 +161,6 @@ async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Prom
       case 1: {
         const item = await any('list_items')
         // Now and then too large to send (held back on every build until edited again).
-        if (item && n % 4 === 2) {
-          // A step up or down, of an item or of a section. Also chosen by the number, like sectionColumns.
-          const { list_id, is_section } = (await d.get('list_items', item))!
-          const direction = n % 8 === 2 ? 'up' : 'down'
-          await d.listChange((repos) => (is_section ? stepSection : stepItem)(repos, String(list_id), item, direction))
-        }
         if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2), ...sectionColumns(n, await ids('list_items', 'is_section = 1')) })
         break
       }

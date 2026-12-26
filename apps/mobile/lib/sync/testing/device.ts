@@ -17,6 +17,7 @@ import { createRepos } from '../../db/repos'
 import type { Repos } from '../../db/repos/types'
 import { MIGRATIONS, runMigrations, type Migration } from '../../db/migrations'
 import { openNodeDriver } from '../../db/testing/node-driver'
+import type { Direction } from '../../list-sections'
 import type { BackupRow } from '../../db/row-validator'
 import { MEMBER_COLORS } from '../../member-colors'
 import { SYNC_SHAPE_VERSION } from '../codec'
@@ -25,6 +26,11 @@ import { FILE_FOLDER, type SyncFileStore } from '../files'
 import { pendingChangeCount } from '../state'
 import { ZONE_NAME, type FileKind, type Scope, type ZoneRef } from '../types'
 import { FakeDisk, type FakeCloudKit } from './fake-cloudkit'
+
+/** The items and sections with a neighbour above ('up') or below them ('down') to trade places with, sections first. */
+export const canStep = (direction: Direction) => `SELECT id, list_id, is_section FROM list_items i WHERE EXISTS
+  (SELECT 1 FROM list_items o WHERE o.list_id = i.list_id AND o.is_section = i.is_section AND o.section_id IS i.section_id
+     AND (o.sort_order, o.id) ${direction === 'up' ? '<' : '>'} (i.sort_order, i.id)) ORDER BY is_section DESC, id`
 
 /** A device's files as the engine sees them (the app's is components/sync/syncRuntime.ts's). */
 export function diskStore(disk: FakeDisk): SyncFileStore {
