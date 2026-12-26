@@ -61,7 +61,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { pantryNameKey } from '../pantry-key'
 import type { Fold, MasterChoice } from './apply'
 import { SYNC_TABLES } from './codec'
-import { turnOffSync } from './state'
+import { readUploadMarker, turnOffSync } from './state'
 import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
 import { SyncTransportError } from './types'
 import { makeDevice, makePair, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
@@ -1067,6 +1067,8 @@ interface SeedStats extends OpCounts {
   /** Replaces chosen (Replace iCloud with this device's data), and started over after a turn-off part way. */
   replaces: number
   resumedReplaces: number
+  /** Those of them that went on as a merge (#432). */
+  merges: number
   /** Syncs of a Replace after which rows were held back. */
   replaceHolds: number
   /** Deletions a Replace left in the log for the push (what a held-back row may still reference, #285). */
@@ -1225,6 +1227,7 @@ async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<
     splits: 0,
     replaces: 0,
     resumedReplaces: 0,
+    merges: 0,
     replaceHolds: 0,
     deferredDeletions: 0,
     replaceRefusals: 0,
@@ -1709,11 +1712,15 @@ async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<
       stats.replaceRefusals++
     }
   }
-  /** The device was turned off during its own Replace: Turn on starts the upload over (7.2 step 4). */
+  /** The device was turned off during its own Replace: Turn on asks, and the person merges or replaces again (7.2 step 4, #432). */
   const resume = async (d: SimDevice) => {
     let on: Awaited<ReturnType<SimDevice['engine']['turnOn']>>
     try {
       on = await d.engine.turnOn()
+      if (on.kind !== 'stalled' || !on.mine) throw new Error(`turnOn ${d.name}: ${JSON.stringify(on)}`)
+      const merge = r.chance(0.5)
+      on = await d.engine.replace(zone, { merge })
+      if (merge && on.kind === 'uploading') stats.merges++
     } catch (err) {
       if (err instanceof SyncTransportError) return
       throw err
@@ -1790,7 +1797,9 @@ async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<
     const local = await syncedRows(d)
     const pendingHere = ledger.replacePending.get(d.name) ?? new Set<string>()
     ledger.replacePending.set(d.name, pendingHere)
-    for (const n of ck.rowNames(zone)) {
+    // A merge deletes only what a person deleted on the device (#432), so nothing in the zone goes because of it.
+    const merges = (await readUploadMarker(d.db))?.how === 'merge'
+    for (const n of merges ? [] : ck.rowNames(zone)) {
       if (local.has(n) || !(SYNC_TABLES as readonly string[]).includes(n.slice(0, n.indexOf(':')))) continue
       ledger.replacedAway.add(n)
       pendingHere.add(n)
