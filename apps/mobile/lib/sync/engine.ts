@@ -2234,8 +2234,6 @@ export class SyncEngine {
       const tz = (await this.db.get<{ timezone: string }>('SELECT timezone FROM households'))?.timezone ?? 'UTC'
       values = [row.task_id, row.member_id, householdDay(row.completed_at, tz)]
     } else return null
-    // An edited day of a series has its own place (8.11 rule 7).
-    if (table === 'events' && row.recurrence_parent_id && row.original_start) values = [row.recurrence_parent_id, row.original_start]
     return values.some((v) => v === null || v === undefined) ? null : JSON.stringify([table, ...values])
   }
 

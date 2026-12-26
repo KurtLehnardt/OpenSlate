@@ -11,6 +11,7 @@ import type { Repos } from '../db/repos/types'
 import { deleteEvent, updateEvent, type EditMode, type EventFields } from '../event-series'
 import { expandEventRows, occurrenceId, parseOccurrenceId } from '../recurrence'
 import { FakeCloudKit } from './testing/fake-cloudkit'
+import type { Fold } from './apply'
 import { noSeriesChanges, settleSeries } from './series'
 import { turnOffSync } from './state'
 import { makeDevice, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
@@ -449,6 +450,47 @@ describe('both delete "this and following", and one of them has split the series
   story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
 })
 
+describe('one sync is enough', () => {
+  /** The iPad does `a` and syncs; the phone, which did `b`, shows all as it must be after its first sync. */
+  const atOnce = (title: string, a: Act, b: Act, expected: string[], whilePushing = false) =>
+    it(title, async () => {
+      const h = await house('FREQ=DAILY;UNTIL=20261207T235959Z')
+      await a(h.ipad)
+      h.phone.tick(60_000)
+      await b(h.phone)
+      if (!whilePushing) await syncUntilQuiet([h.ipad])
+      else {
+        h.ck.onBefore(async (call) => {
+          if (call.method !== 'modifyAtomic') return
+          h.ck.onBefore(null)
+          await syncUntilQuiet([h.ipad])
+        })
+      }
+      expect((await h.phone.sync()).kind).toBe('ok')
+      expect(await calendar(h.phone)).toEqual(expected)
+      await syncUntilQuiet(h.all)
+      for (const d of h.all) expect(await calendar(d), d.name).toEqual(expected)
+      await settled(h, 'the end')
+    })
+
+  atOnce('a day edited for the first time goes to the new series', split(4, 'Violin'), one(5, 'Recital'), [...days('Piano', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 7)])
+  atOnce('also when the old series was renamed there too', split(4, 'Violin'), acts(one(5, 'Recital'), rename('Cello')), [...days('Cello', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 7)])
+  atOnce('when the split comes between the pull and the push: a deleted day', split(4, 'Violin'), remove(6, 'this'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), '7 Violin'], true)
+  atOnce('when the split comes between the pull and the push: the end taken away', split(4, 'Violin'), edit(2, { recurrence_rule: 'FREQ=DAILY' }, 'all'), [...days('Piano', 2, 3), ...days('Violin', 4, 9)], true)
+
+  it('of two edited days of one day, the one that lost is noted with the one it lost to (8.5)', async () => {
+    const folds: Fold[] = []
+    const h = await house('FREQ=DAILY', { onFold: (f) => void folds.push(f) })
+    await one(4, 'Recital')(h.ipad)
+    h.phone.tick(60_000)
+    await one(4, 'Practice')(h.phone)
+    const [first] = (await h.ipad.all('events')).filter((e) => e.title === 'Recital')
+    const [last] = (await h.phone.all('events')).filter((e) => e.title === 'Practice')
+    await syncUntilQuiet([h.ipad, h.phone])
+    expect(folds).toEqual([{ table: 'events', loser: first.id, winner: last.id }])
+  })
+})
+
 describe('what a person does after it was settled', () => {
   it('a day that was deleted, and that a changed repeat brings back, stays when the series is split again', async () => {
     const h = await house()
@@ -514,7 +556,12 @@ describe('what the merge has to work with', () => {
     for (const d of h.all) await (value === null ? d.db.run(`DELETE FROM kv WHERE key = 'sync.seriesBase'`) : d.db.run(`UPDATE kv SET value = ? WHERE key = 'sync.seriesBase'`, [value]))
   }
   // The app was updated while a change waited, or the key is damaged.
-  for (const [what, value] of [['no common version', null], ['a damaged one', '{"S":{"rule":7},"T":[]}'], ['no JSON', '{']] as const) {
+  for (const [what, value] of [
+    ['no common version', null],
+    ['a damaged one', '{"S":{"rule":7,"start":"2026-12-02T17:00:00","exdates":[]},"T":[]}'],
+    ['one without its start', '{"S":{"rule":"FREQ=DAILY","exdates":[]}}'],
+    ['no JSON', '{'],
+  ] as const) {
     it(`${what}: the deleted days of both and the sooner end stand`, async () => {
       for (const [a, b, expected] of [
         [remove(4, 'this'), remove(6, 'this'), [...days('Piano', 2, 3), '5 Piano', ...days('Piano', 7, 9)]],
@@ -534,14 +581,35 @@ describe('what the merge has to work with', () => {
     })
   }
 
+  it('what a device sent itself is the common version from then on, also before its next pull', async () => {
+    const h = await house()
+    await remove(4, 'this')(h.phone)
+    // While the answer is on its way, the tablet deletes another day, and the phone changes the repeat, which brings the first one back.
+    h.ck.onAfter(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      h.ck.onAfter(null)
+      await h.tablet.sync()
+      await remove(6, 'this')(h.tablet)
+      await h.tablet.sync()
+    })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    h.phone.tick(60_000)
+    await edit(2, { recurrence_rule: 'FREQ=DAILY;UNTIL=20261208T235959Z' }, 'all')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 5), ...days('Piano', 7, 8)])
+    await settled(h, 'the end')
+  })
+
   it('a deletion that waits still has the version that both knew, also after a sync that could not send it', async () => {
     const h = await house()
     await split(4, 'Violin')(h.ipad)
     await remove(2, 'all')(h.ipad)
-    await remove(6, 'this')(h.phone)
+    await h.phone.insert('lists', { id: 'l2', household_id: 'h1', name: 'Trip' })
     expect((await h.phone.sync()).kind).toBe('ok')
     h.ck.inject({ method: 'modifyAtomic', code: 'networkFailure', user: 'owner' })
     expect((await h.ipad.sync()).kind).not.toBe('ok')
+    await remove(6, 'this')(h.phone)
+    expect((await h.phone.sync()).kind).toBe('ok')
     await syncUntilQuiet(h.all)
     for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Violin', 4, 5), ...days('Violin', 7, 9)])
     await settled(h, 'the end')
@@ -595,6 +663,33 @@ describe('a new series that CloudKit refuses (#317, #342)', () => {
     await syncUntilQuiet(h.all)
     for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 6, 9)])
     h.ck.clearInjections()
+    await settled(h, 'the end')
+  })
+})
+
+describe('Replace and Merge (7.2, 11.2)', () => {
+  /** The phone goes on while sync is off on the iPad; then the iPad uploads its household. */
+  const upload = async (h: House, choice: 'replace' | 'merge', here: Act, there: Act) => {
+    await turnOffSync(h.ipad.db)
+    await there(h.phone)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    h.ipad.tick(60_000)
+    await here(h.ipad)
+    expect((await h.ipad.engine.replace(ownerZone('owner'), { merge: choice === 'merge' })).kind).toBe('uploading')
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+  }
+
+  it.each(['replace', 'merge'] as const)('%s: a series that iCloud refused is merged against the version that stayed there', async (choice) => {
+    const h = await house('FREQ=DAILY', { batchSize: 1 })
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:S', op: 'save', user: 'owner', times: 1_000_000 })
+    // The iPad changes the repeat and never knew of the 4th; the 6th is deleted once the phone and the iPad are together again.
+    await upload(h, choice, edit(2, { recurrence_rule: 'FREQ=DAILY;UNTIL=20261208T235959Z' }, 'all'), remove(4, 'this'))
+    await remove(6, 'this')(h.phone)
+    await syncUntilQuiet([h.phone, h.ipad])
+    h.ck.clearInjections()
+    h.ipad.remake({ build: '2' })
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 5), ...days('Piano', 7, 8)])
     await settled(h, 'the end')
   })
 })
