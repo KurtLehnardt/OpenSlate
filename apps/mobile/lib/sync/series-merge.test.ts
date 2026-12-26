@@ -693,6 +693,26 @@ describe('Replace and Merge (7.2, 11.2)', () => {
     for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 5), ...days('Piano', 7, 8)])
     await settled(h, 'the end')
   })
+
+  it('Replace: a series that it did not know was split ends again before the new series, which somebody changed meanwhile', async () => {
+    const h = await house('FREQ=DAILY', { batchSize: 1 })
+    await turnOffSync(h.ipad.db)
+    await split(4, 'Violin')(h.phone)
+    await syncUntilQuiet([h.phone, h.tablet])
+    h.ipad.tick(60_000)
+    expect((await h.ipad.engine.replace(ownerZone('owner'))).kind).toBe('uploading')
+    h.ck.onAfter(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'owner') return
+      h.ck.onAfter(null)
+      h.phone.tick(120_000)
+      await edit(5, { title: 'Cello' }, 'all')(h.phone)
+      expect((await h.phone.sync()).kind).toBe('ok')
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Cello', 4, 9)])
+    await settled(h, 'the end')
+  })
 })
 
 describe('a version that a stricter build cannot take yet', () => {

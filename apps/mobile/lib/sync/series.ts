@@ -331,6 +331,11 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     if (!x || x.cut === null) continue
     // What a series that was here still has of its days, because this one waited in quarantine.
     for (const y of series.values()) if (y.root === x.root && (y.cut ?? '') < x.cut && y.rule !== null && !step.arrived.has(y.id) && !hooks.waiting(y.id)) handOver(y)
+    // The first series has its end from the split. Without it, a Replace put back the version from before the split.
+    const root = series.get(x.root)
+    if (root && root.rule !== null && !deleted.has(root) && !step.changed.has(root.id) && !hooks.waiting(x.id) && !hooks.waiting(root.id) && x.cut > dayOf(root.start)) {
+      if (!sooner(lastDay({ rule: root.rule, start: root.start }), x.cut)) endAfter(root, `${moveDay(x.cut, -1)}${LAST_SECOND}`)
+    }
     for (const y of series.values()) {
       if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
       const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : x.cut < y.cut
