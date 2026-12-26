@@ -65,8 +65,16 @@ describe('list sections', () => {
       expect(app.screen.getByLabel('No section').getAttribute('aria-checked')).toBe('true')
       await app.press('Dairy')
       expect(app.screen.dialogs()).toEqual([])
+      expect(app.natives.announcements).toContain('Moved to Dairy')
+      // The section it is in already: the sheet closes, and nothing is said to have moved.
+      const said = app.natives.announcements.length
+      await app.press('Move Milk')
+      await app.press('Dairy')
+      expect(app.screen.dialogs()).toEqual([])
+      expect(app.natives.announcements).toHaveLength(said)
       // Straight into a section, several in a row, until it is left again.
       await app.press('Add item to Produce')
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Add item to Produce')
       await app.type(/^Add item to Produce$/, 'Pears')
       await app.submit(/^Add item to Produce$/)
       await app.type(/^Add item to Produce$/, 'Limes')
@@ -77,6 +85,8 @@ describe('list sections', () => {
 
       const all = ['Kale, unchecked', 'Foil, unchecked', '# Dairy', 'Milk, unchecked', '# Produce', 'Pears, unchecked', 'Limes, unchecked']
       expect(shown(app)).toEqual(all)
+      // One button per row, also for an item that is not the first of its section.
+      expect(app.screen.queryByLabel('Move up')).toBeNull()
       expect(stored(app)).toEqual({ sections: ['Dairy', 'Produce'], items: ['Kale', 'Dairy: Milk', 'Produce: Pears', 'Produce: Limes', 'Foil'] })
 
       await app.relaunch()
@@ -202,6 +212,8 @@ describe('list sections', () => {
   it('the name typed in the Edit list dialog is saved on the way to the sections', async () => {
     const app = await open(['Milk'])
     await app.press(/^List name: Groceries/)
+    await app.type('List name', ' ')
+    expect(app.screen.getByLabel('Add sections').getAttribute('aria-disabled')).toBe('true')
     await app.type('List name', 'Food')
     await app.press('Add sections')
     await app.type('New section name', 'Dairy')

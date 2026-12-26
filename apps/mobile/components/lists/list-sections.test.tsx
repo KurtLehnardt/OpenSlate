@@ -158,6 +158,18 @@ describe('the sheet that edits the sections', () => {
     expect(closed).toHaveBeenCalledTimes(1)
   })
 
+  it('leaving a name saves it, and a name typed back as it was is not written', async () => {
+    const { host } = sheet()
+    const dairy = labelled(host, 'Name of section Dairy')
+    await type(dairy, 'Dairyy')
+    await type(dairy, 'Dairy')
+    await act(async () => void dairy.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    expect(state.changes).toEqual([])
+    await type(dairy, 'Cold things')
+    await act(async () => void dairy.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    expect(state.changes).toEqual([{ type: 'rename', id: 'd', name: 'Cold things' }])
+  })
+
   it('starts empty when it is opened again', async () => {
     const { host, show } = sheet()
     await type(labelled(host, 'Name of section Dairy'), 'Half')
