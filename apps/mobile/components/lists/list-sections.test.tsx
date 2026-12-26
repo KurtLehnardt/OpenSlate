@@ -4,7 +4,7 @@
  * button, the sheet that edits the sections and the one that moves an item. The
  * journey (integration/journeys/list-sections.test.tsx) runs them on a database.
  */
-import { act, createElement } from 'react'
+import { act, createElement, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListSection } from '../../lib/db/repos/types'
 import type { ListItemRecord } from '../../lib/db/rows'
@@ -21,8 +21,11 @@ const state = vi.hoisted(() => ({
 
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
+  const { createElement: h } = await import('react')
   return {
     ...reactNativeMock,
+    Modal: ({ visible, supportedOrientations, children }: { visible?: boolean; supportedOrientations?: string[]; children?: ReactNode }) =>
+      visible ? h('div', { 'data-orientations': supportedOrientations?.join(' ') }, children) : null,
     Alert: { alert: (title: string, message: string) => void state.alerts.push({ title, message }) },
     AccessibilityInfo: { announceForAccessibility: (text: string) => void state.said.push(text) },
   }
@@ -192,6 +195,14 @@ describe('the sheet that edits the sections', () => {
     expect(sheet({ sections: [] }).host.textContent).toContain(hint)
     expect(sheet().host.textContent).not.toContain(hint)
   })
+})
+
+it('both sheets open on a phone on its side', () => {
+  const sheets = [
+    createElement(SectionsSheet, { visible: true, listId: 'l1', sections: [DAIRY], items: ITEMS, onClose: vi.fn() }),
+    createElement(MoveItemSheet, { item: ITEMS[1], sections: [DAIRY], items: ITEMS, onShift: vi.fn(), onPick: vi.fn(), onClose: vi.fn() }),
+  ]
+  for (const s of sheets) expect(mount(s).host.querySelector('[data-orientations]')!.getAttribute('data-orientations')).toBe('portrait landscape')
 })
 
 describe('the sheet that moves an item', () => {

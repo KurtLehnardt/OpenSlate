@@ -55,7 +55,13 @@ export function MoveItemSheet({ item, sections, items, onShift, onPick, onClose 
   )
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+      supportedOrientations={['portrait', 'landscape']}
+    >
       <SafeAreaView style={shared.container} edges={['bottom', 'left', 'right']}>
         <View style={shared.header}>
           <Text style={[shared.title, { color: colors.textPrimary }]} accessibilityRole="header" numberOfLines={2}>

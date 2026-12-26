@@ -102,7 +102,13 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
   )
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={close}
+      supportedOrientations={['portrait', 'landscape']}
+    >
       <SafeAreaView style={shared.container} edges={['bottom', 'left', 'right']}>
         <View style={shared.header}>
           <Text style={[shared.title, { color: colors.textPrimary }]} accessibilityRole="header">
