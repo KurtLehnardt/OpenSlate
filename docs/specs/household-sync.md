@@ -569,7 +569,7 @@ A repeating event is one row for the series (its start, its repeat rule with the
 **Rule 4: what a person did to the days of a series follows those days into the new series.** When rule 1 merges a series that a split on the other device had ended:
 
 - a day deleted from the old series is deleted from the new one instead. While no series has that day here, because the new one waits in quarantine, it stays in the list of the old one, and the new one gets it when it arrives (a mark of "this and following", below, only when it is later than the end of the old series);
-- days deleted with "this and following" are deleted from the new series as well, and one that had only such days goes. The app marks such a deletion in `exdates` with the last second of the last day that stays (`2026-12-04T23:59:59`), which is never the time of an event. An app version that does not know the mark ignores it. The deletion reaches only what the person saw as days of that series: the series that the other device split off it at the same time, not one that had been split off before;
+- days deleted with "this and following" are deleted from the new series as well, and one that had only such days goes. The app marks such a deletion in `exdates` with the last second of the last day that stays (`2026-12-04T23:59:59`), which is never the time of an event. An app version that does not know the mark ignores it. The deletion reaches only what the person saw as days of that series: the series that the other device split off it at the same time, not one that had been split off before. It counts also when the same person then split the series before those days, and the mark went to that new series;
 - an end that the other device moved is the end of the new series, when nobody changed that one's own.
 
 The same holds when the other device deleted the old series after the split. The device compares what its own person did to the old series with the last version that both had, and gives it to the new series.
@@ -604,7 +604,7 @@ What the family sees, the same on every device and whichever syncs first. The se
 | splits from the 4th on | takes the end of the series away, or moves it | The new series gets that end. |
 | deletes the whole series | any of these | The series is gone, with a day that the other edited for the first time (8.4). A new series that a split made stays, since what the person deleted did not have it. |
 
-A merge after an upload that stopped (7.2 step 4) still decides on whole rows, since it has no common version: the later version of a series stays with its deleted days and its end.
+A merge after an upload that stopped (7.2 step 4) and a Replace that finds a later change of another device (11.2 step 2) still decide on whole rows, since they have no common version: one of the two versions of a series stays, with its deleted days and its end. A Replace also deletes a new series that its device did not have (11.2), so when a later change of the old series stays, the days from the split on are gone.
 
 **An app version without these rules** decides as before when it is the one that resolves a conflict, so a deleted day or an end can still be lost there, and its splits have random ids, which rules 3 to 5 cannot place. Those days show twice, as before. It reads all that the new version writes, and nothing goes back and forth between the two.
 

@@ -336,6 +336,13 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     if (root && root.rule !== null && !deleted.has(root) && !step.changed.has(root.id) && !hooks.waiting(x.id) && !hooks.waiting(root.id) && x.cut > dayOf(root.start)) {
       if (!sooner(lastDay({ rule: root.rule, start: root.start }), x.cut)) endAfter(root, `${moveDay(x.cut, -1)}${LAST_SECOND}`)
     }
+    // Rule 4 when the person who deleted "this and following" also split the series before that: the mark is in their new
+    // series. A series that iCloud does not have yet was made at the same time as this one.
+    for (const y of series.values()) {
+      if (y.root !== x.root || y.cut === null || step.arrived.has(y.id) || hooks.known(y.id) || deleted.has(y)) continue
+      const [a, b] = y.cut < x.cut ? [y, x] : [x, y]
+      for (const mark of a.exdates.filter(isDeletedFromMark)) deleteOn(a, mark, (s) => s === b)
+    }
     for (const y of series.values()) {
       if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
       const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : x.cut < y.cut

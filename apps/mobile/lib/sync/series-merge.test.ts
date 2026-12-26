@@ -447,6 +447,11 @@ describe('the old series is deleted after a split (8.11 rule 4)', () => {
 describe('both delete "this and following", and one of them has split the series (8.11 rule 4)', () => {
   story('the new series goes, though its own side deleted only the days before it', acts(split(7, 'Violin'), remove(4, 'thisAndFollowing')), remove(4, 'thisAndFollowing'), days('Piano', 2, 3))
 
+  story('the deletion counts also when its person splits the series before it afterwards', acts(remove(7, 'thisAndFollowing'), split(5, 'Violin')), split(7, 'Drums'), [
+    ...days('Piano', 2, 4),
+    ...days('Violin', 5, 6),
+  ])
+
   story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
 })
 
