@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { eraseAll, exportJson, importBackup } from '../db/backup'
 import { KV_KEYS } from '../db/kv-keys'
 import { compactChangeLog } from '../db/migrations'
+import { expandEventRows } from '../recurrence'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, seedHousehold, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync, waitsForReplace } from './state'
@@ -35,10 +36,10 @@ interface House {
   tablet: SimDevice
 }
 
-async function house(seed: readonly Row[] = [], ids: { ipad?: string; phone?: string } = {}): Promise<House> {
+async function house(seed: readonly Row[] = [], ids: { ipad?: string; phone?: string; batch?: number } = {}): Promise<House> {
   const ck = new FakeCloudKit()
   const { ipad, phone } = await makePair(ck, {
-    ipad: { engine: { batchSize: 2 }, deviceId: ids.ipad },
+    ipad: { engine: { batchSize: ids.batch ?? 2 }, deviceId: ids.ipad },
     phone: { deviceId: ids.phone },
     seed: async (d) => {
       for (const row of seed) await d.insert(...row)
@@ -426,6 +427,67 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     await expectSame(h, ['tasks:a1'])
     expect((await h.phone.get('tasks', 'a1'))?.title).toBe('a1')
     expect(await h.phone.get('members', 'm2')).toMatchObject({ name: 'Bobby', deleted_at: null })
+  })
+
+  it.each([
+    ['iPad', 'phone'],
+    ['phone', 'iPad'],
+  ])('an edited occurrence that a split on the %s moved to a new series, and that is edited on the %s later: its day is there once', async (splits) => {
+    /** Whether the upload needs more requests than that; it loses its connection there. */
+    const stops = async (h: House, requests: number) => {
+      let done = 0
+      h.ck.onBefore(async (call) => {
+        if (call.method === 'modifyAtomic' && done++ === requests) h.ck.network = false
+      })
+      const { kind } = await h.ipad.upload()
+      h.ck.onBefore(null)
+      h.ck.network = true
+      return kind === 'error'
+    }
+    let stopped = 0
+    for (let requests = 0; requests < 40; requests++) {
+      const h = await house([event('S', { recurrence_rule: 'FREQ=WEEKLY' }), event('O', { start_time: '2026-12-16T17:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' })], { batch: 1 })
+      const [splitting, other] = splits === 'iPad' ? [h.ipad, h.phone] : [h.phone, h.ipad]
+      await turnOffSync(h.ipad.db)
+      expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+      if (splits === 'phone') await uploadPart(h.ck, h.ipad, 1)
+      // This and following, from the edited occurrence on.
+      together(h, HOUR)
+      await splitting.insert(...event('S2', { start_time: '2026-12-16T17:00:00', recurrence_rule: 'FREQ=WEEKLY' }))
+      await splitting.update('events', 'O', { recurrence_parent_id: 'S2' })
+      await splitting.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261215T235959Z' })
+      if (splits === 'iPad' && !(await stops(h, requests))) break
+      await turnOffSync(h.ipad.db)
+      together(h, HOUR)
+      await other.update('events', 'O', { title: 'later' })
+      for (let i = 0; i < 7; i++) await h.ipad.insert(...chore(`c${i}`))
+      await hours(h, 26, [h.phone, h.tablet])
+      await merge(h)
+      if (splits === 'iPad' || (await stops(h, requests))) {
+        stopped++
+        expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+      } else requests = 40
+      await expectSame(h, ['events:S', 'events:S2', 'events:O'])
+      for (const d of [h.ipad, h.phone, h.tablet]) {
+        const shown = expandEventRows((await d.all('events')).map((e) => ({ ...e, exdates: [] })) as never, '2026-12-01T00:00:00', '2026-12-31T00:00:00').map((o) => `${o.start_time.slice(8, 10)} ${o.title === 'later' ? 'O' : o.title}`)
+        expect(shown, `${d.name}, stopped after ${requests}`).toEqual(['02 S', '09 S', '16 O', '23 S2', '30 S2'])
+      }
+    }
+    expect(stopped).toBeGreaterThan(5)
+  })
+
+  it('a version with no valid stamp does not count, also when it is the same as here: every device can read the row afterwards', async () => {
+    const h = await house([chore('a1'), chore('a2')])
+    await stoppedReplace(h, 0)
+    for (const id of ['a1', 'a2']) {
+      const rec = h.ck.record(zone, `tasks:${id}`)!
+      h.ck.put(zone, `tasks:${id}`, 'Row', { ...rec.fields, stamp: 'yesterday', ...(id === 'a2' ? { data: JSON.stringify({ ...JSON.parse(String(rec.fields.data)), title: 'odd' }) } : {}) })
+    }
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:a1', 'tasks:a2'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('tasks', 'a2'))?.title, d.name).toBe('a2')
+    for (const id of ['a1', 'a2']) expect(h.ck.record(zone, `tasks:${id}`)?.fields.stamp, id).not.toBe('yesterday')
   })
 
   it('another device that changes the same chore before every request does not keep one run busy for ever', async () => {

@@ -1044,7 +1044,7 @@ export class SyncEngine {
         table: e.table_name,
         id: e.row_id,
         seq: e.seq,
-        op: { kind: 'save', name, fields, systemFields: known && known.deleted === 0 ? known.system_fields : null },
+        op: { kind: 'save', name, fields, systemFields: known && known.deleted === 0 ? known.system_fields || null : null },
         stamp,
         child: e.table_name === 'events' && row.recurrence_parent_id !== null,
         master: e.table_name === 'events' && row.recurrence_parent_id !== null ? recordName('events', String(row.recurrence_parent_id)) : null,
@@ -1987,15 +1987,18 @@ export class SyncEngine {
 
   /**
    * Replace: the zone's versions of the rows here that another device changed there since it was chosen, and nobody here
-   * did (#413). Four of them do not count. One older than the version here, by their stamps (8.3): a person here edited
-   * the row after that, while sync was off, and the other device sent its edit only now. A version that differs only in references that were cleared when the row they
+   * did (#413). Five of them do not count. One older than the version here, by their stamps (8.3): a person here edited
+   * the row after that, while sync was off, and the other device sent its edit only now. One with no valid stamp, which
+   * no device can apply, counts as older. A version that differs only in references that were cleared when the row they
    * named was deleted there: the Replace brings that row back, and the reference with it. One of a member removed
-   * here: a removal stands (8.4). And one of a series that a split made here ends sooner than in the zone: without that
+   * here: a removal stands (8.4). One of an edited occurrence that a split made here moved to a series the zone did not
+   * have: the zone still has it under the series it left. And one of a series that a split made here ends sooner than in the zone: without that
    * end the days after it would show twice, once for each of the two series (8.1 step 3).
    *
    * In a merge (#432) the later version stays, whoever made it and whenever: so this looks at every record, and an edit
    * made here since does not count more than another. A version that is the same as the one here is not sent again: with
    * a new stamp it would win over an edit that another device could not send yet. And a member removed there stays removed.
+   * An edited occurrence that a split moved to a new series, here or there, stays in that one.
    */
   private async changedElsewhere(zoneRecords: ReadonlyMap<string, RemoteRecord>, found: ReplaceZone, high: number, merge: boolean): Promise<Map<string, BackupRow>> {
     const out = new Map<string, BackupRow>()
@@ -2008,13 +2011,25 @@ export class SyncEngine {
       const row = this.zoneRow(rec)
       const own = await this.db.get<BackupRow>(`SELECT * FROM "${p.table}" WHERE id = ?`, [p.rowId])
       if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high])))) continue
+      if (!isStamp(rec.fields.stamp)) continue
       const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
       if (merge && (differs.length === 0 || (p.table === 'members' && (row.deleted_at ?? null) !== null))) {
         out.set(name, row as BackupRow)
         continue
       }
-      if (isStamp(rec.fields.stamp) && compareStamps(rec.fields.stamp, nextStamp(own.updated_at, null, deviceId)) < 0) continue
+      if (merge && p.table === 'events' && own.recurrence_parent_id !== null && (row.recurrence_parent_id ?? null) !== null && row.recurrence_parent_id !== own.recurrence_parent_id) {
+        // Only a split moves an occurrence, and it creates the series it moves it to: the version under the newer one stays (8.3).
+        const [mine, other] = [String(own.recurrence_parent_id), String(row.recurrence_parent_id)]
+        const created = async (id: string, there: RemoteRecord | undefined) =>
+          String((await this.db.get<{ created_at: string }>('SELECT created_at FROM events WHERE id = ?', [id]))?.created_at ?? (there && this.zoneRow(there)?.created_at) ?? '')
+        const [a, b] = [await created(mine, undefined), await created(other, zoneRecords.get(recordName('events', other)))]
+        if (b > a || (b === a && other > mine)) out.set(name, row as BackupRow)
+        continue
+      }
+      if (compareStamps(rec.fields.stamp, nextStamp(own.updated_at, null, deviceId)) < 0) continue
       if (p.table === 'members' && own.deleted_at !== null && (row.deleted_at ?? null) === null) continue
+      // An occurrence that a split made here moved to a new series: under the series it left, its day would show twice.
+      if (p.table === 'events' && own.recurrence_parent_id !== null && own.recurrence_parent_id !== row.recurrence_parent_id && found.had[recordName('events', String(own.recurrence_parent_id))] === undefined) continue
       if (p.table === 'events' && own.recurrence_parent_id === null && own.recurrence_rule !== null && seriesEnds(String(own.recurrence_rule))) {
         const changed = await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ?`, [p.rowId])
         if (changed && this.endsSooner({ rule: String(own.recurrence_rule), start: String(own.start_time) }, rec)) continue
