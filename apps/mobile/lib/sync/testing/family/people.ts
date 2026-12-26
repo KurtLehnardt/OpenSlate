@@ -18,6 +18,8 @@ import type { DeviceMode } from '../../../device-mode'
 import { createEvent, deleteEvent, updateEvent, type EditMode, type EventFields } from '../../../event-series'
 import { setCurrentMemberId } from '../../../household/current-member'
 import { editMember, removeMember, type MemberRole } from '../../../household/edit-member'
+import { stepItem, stepSection } from '../../../list-steps'
+import type { Direction } from '../../../list-sections'
 import { completeTaskFor, memberDueToday, skipTaskFor } from '../../../mark-done-for'
 import { runDishChange, type MealDishChange } from '../../../meal-dish-change'
 import { applyMealPlan } from '../../../meal-plan/apply'
@@ -285,6 +287,15 @@ export class Person {
 
   moveItem(id: string, sectionId: string | null) {
     return this.act(`moves item ${id.slice(0, 8)} to ${sectionId ? `section ${sectionId.slice(0, 8)}` : 'no section'}`, (repos) => repos.listItems.moveToSection(id, sectionId))
+  }
+
+  /** lib/list-steps.ts: the arrows of an item, with or without sections, and of a section. */
+  stepItem(listId: string, id: string, direction: Direction) {
+    return this.act(`moves item ${id.slice(0, 8)} one place ${direction}`, (repos) => stepItem(repos, listId, id, direction))
+  }
+
+  stepSection(listId: string, id: string, direction: Direction) {
+    return this.act(`moves section ${id.slice(0, 8)} one place ${direction}`, (repos) => stepSection(repos, listId, id, direction))
   }
 
   clearChecked(listId: string) {

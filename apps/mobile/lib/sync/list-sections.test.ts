@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { v14Row } from '../db/migrations'
 import { createRepos } from '../db/repos'
 import { listRows } from '../list-sections'
+import { stepItem } from '../list-steps'
 import { DEFAULT_CODEC, SYNC_ROW_UPGRADES, type SyncCodec } from './codec'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makePair, putRow, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
@@ -49,6 +50,32 @@ async function pair() {
   }
   return { ck, ipad, phone, zone, settle }
 }
+
+describe('a step up or down while another device checks items off without a network', () => {
+  it.each([
+    ['in a list with sections, after an item left a gap', true],
+    ['in a list without sections, after an item was deleted', false],
+  ])('%s: every check mark stays', async (_name, sections) => {
+    const { ipad, phone } = await makePair(new FakeCloudKit(), {
+      seed: async (d) => {
+        if (sections) await insertSection(d, 'dairy', 'Dairy')
+        for (let i = 2; i < 20; i++) await insertItem(d, `i${i + 10}`, `Item ${i}`, null, i - 1)
+      },
+    })
+    const checked = ['i20', 'i21', 'i24', 'i29']
+    for (const id of checked) await phone.update('list_items', id, { checked: 1 })
+    ipad.tick(60_000)
+    if (sections) await ipad.listChange((r) => r.listItems.moveToSection('i13', 'dairy'))
+    else await ipad.remove('list_items', 'i13')
+    // A minute later than the check marks, so every row it writes would win.
+    expect(await ipad.listChange((r) => stepItem(r, 'l1', 'i15', 'up'))).toEqual(['i14', 'i15'])
+    phone.tick(180_000)
+    await syncUntilQuiet([ipad, phone])
+    const rows = await ipad.all('list_items')
+    expect(rows.filter((r) => r.checked).map((r) => r.id)).toEqual(checked)
+    expect(await phone.all('list_items')).toEqual(rows)
+  })
+})
 
 describe('two devices change the sections of one list at the same time', () => {
   it('each adds a section and puts an item in it: both sections and both items stay', async () => {

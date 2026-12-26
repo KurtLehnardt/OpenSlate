@@ -209,6 +209,37 @@ describe('list sections', () => {
     expect(app.screen.dialogs()).toEqual([])
   })
 
+  it('a section deleted on another device while its name is typed: Done says so; one deleted here does not', async () => {
+    const app = await open([], { Dairy: [], Produce: [] })
+    const repos = await app.repos()
+    await app.press('Edit sections')
+    await app.type('Name of section Dairy', 'Cold things')
+    await repos.listSections.remove(app.db.get<{ id: string }>("SELECT id FROM list_items WHERE text = 'Dairy'")!.id)
+    await app.waitForIdle()
+    await app.press('Done')
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not rename the section', message: 'The section no longer exists.' })
+    await app.answerAlert('OK')
+
+    const alerts = app.natives.alerts.length
+    await app.press('Edit sections')
+    await app.type('Name of section Produce', 'Fruit')
+    await app.press('Delete section Produce')
+    await app.answerAlert('Delete')
+    await app.press('Done')
+    expect(app.natives.alerts).toHaveLength(alerts + 1)
+    expect(stored(app).sections).toEqual([])
+  })
+
+  it('the arrows of a list without sections write two rows after a deletion', async () => {
+    const app = await open(['Milk', 'Eggs', 'Brie', 'Kale', 'Foil'])
+    await (await app.repos()).listItems.remove(app.db.get<{ id: string }>("SELECT id FROM list_items WHERE text = 'Eggs'")!.id)
+    await app.waitForIdle()
+    const before = ops(app).length
+    await app.press(app.screen.getAllByLabel('Move up')[0])
+    expect(ops(app).slice(before).sort()).toEqual(['U Brie', 'U Milk'])
+    expect(shown(app).map((s) => s.split(',')[0])).toEqual(['Brie', 'Milk', 'Kale', 'Foil'])
+  })
+
   it('the name typed in the Edit list dialog is saved on the way to the sections', async () => {
     const app = await open(['Milk'])
     await app.press(/^List name: Groceries/)

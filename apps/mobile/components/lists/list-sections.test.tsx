@@ -152,6 +152,17 @@ describe('the sheet that edits the sections', () => {
     expect(newName(host).value).toBe('Frozen')
   })
 
+  it('a new name that cannot be saved is reported and what was typed stays', async () => {
+    state.pending = []
+    const { host } = sheet()
+    const dairy = labelled(host, 'Name of section Dairy') as HTMLInputElement
+    await type(dairy, 'Cold things')
+    await act(async () => void dairy.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    await act(async () => state.pending![0](new Error('disk full')))
+    expect(state.alerts).toEqual([{ title: 'Could not rename the section', message: 'disk full' }])
+    expect(dairy.value).toBe('Cold things')
+  })
+
   it('Done saves a name still being typed; an untouched or blank one is not written', async () => {
     const { host, closed } = sheet()
     await type(labelled(host, 'Name of section Dairy'), 'Cold things')

@@ -1,6 +1,7 @@
 import type { Driver } from '../driver'
 import { emit } from '../bus'
 import { generateId } from '../../utils'
+import { reorderRows } from './places'
 import type { ListSection, ListSectionsRepo } from './types'
 
 const SELECT = 'SELECT id, list_id, text AS name, sort_order FROM list_items'
@@ -40,17 +41,7 @@ export function createListSectionsRepo(d: Driver): ListSectionsRepo {
     },
 
     async reorder(listId, orderedIds) {
-      await d.tx(async (t) => {
-        const current = (
-          await t.all<{ id: string }>('SELECT id FROM list_items WHERE list_id = ? AND is_section = 1 ORDER BY sort_order, id', [listId])
-        ).map((r) => r.id)
-        const wanted = new Set(orderedIds)
-        const final = [...[...wanted].filter((id) => current.includes(id)), ...current.filter((id) => !wanted.has(id))]
-        await t.batch(
-          'UPDATE list_items SET sort_order = ? WHERE id = ? AND sort_order <> ?',
-          final.map((id, i) => [i, id, i])
-        )
-      })
+      await reorderRows(d, listId, { is_section: 1 }, orderedIds)
       emit('list_items')
     },
   }

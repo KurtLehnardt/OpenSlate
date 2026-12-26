@@ -58,6 +58,7 @@
  * SYNC_FUZZ_SEEDS=1-200 SYNC_FUZZ_OPS=600 pnpm vitest run lib/sync/convergence.test.ts
  */
 import { describe, expect, it, vi } from 'vitest'
+import { stepItem, stepSection } from '../list-steps'
 import { pantryNameKey } from '../pantry-key'
 import type { Fold, MasterChoice } from './apply'
 import { SYNC_TABLES } from './codec'
@@ -146,6 +147,12 @@ async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Prom
       case 1: {
         const item = await any('list_items')
         // Now and then too large to send (held back on every build until edited again).
+        if (item && n % 4 === 2) {
+          // A step up or down, of an item or of a section. Also chosen by the number, like sectionColumns.
+          const { list_id, is_section } = (await d.get('list_items', item))!
+          const direction = n % 8 === 2 ? 'up' : 'down'
+          await d.listChange((repos) => (is_section ? stepSection : stepItem)(repos, String(list_id), item, direction))
+        }
         if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2), ...sectionColumns(n, await ids('list_items', 'is_section = 1')) })
         break
       }

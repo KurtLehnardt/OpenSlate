@@ -2,6 +2,7 @@ import type { Driver } from '../driver'
 import { emit } from '../bus'
 import { generateId } from '../../utils'
 import { decodeRow, decodeRows, encodeRow, type ListItemRecord } from '../rows'
+import { reorderRows } from './places'
 import type { ListItemsRepo } from './types'
 
 // Sections (v14) are rows of the same table with a numbering of their own: every query over a list leaves them out.
@@ -89,34 +90,8 @@ export function createListItemsRepo(d: Driver): ListItemsRepo {
       return res.changes
     },
 
-    /**
-     * Renumber the list's items 0..n-1 in the given order, all or nothing.
-     * Ids must be listed once; an id that is not (or no longer) an item of
-     * this list, e.g. deleted concurrently, is skipped rather than failing the
-     * whole reorder. Items not mentioned follow in their current order, so
-     * sort_order stays contiguous.
-     */
     async reorder(listId, orderedIds) {
-      await d.tx(async (t) => {
-        const current = (
-          await t.all<{ id: string }>('SELECT id FROM list_items WHERE list_id = ? AND is_section = 0 ORDER BY sort_order, id', [
-            listId,
-          ])
-        ).map((r) => r.id)
-        const known = new Set(current)
-        const seen = new Set<string>()
-        const ordered: string[] = []
-        for (const id of orderedIds) {
-          if (seen.has(id)) throw new Error(`listItems.reorder: duplicate id ${id}`)
-          seen.add(id)
-          if (known.has(id)) ordered.push(id)
-        }
-        const final = [...ordered, ...current.filter((id) => !seen.has(id))]
-        await t.batch(
-          'UPDATE list_items SET sort_order = ? WHERE id = ? AND sort_order <> ?',
-          final.map((id, i) => [i, id, i])
-        )
-      })
+      await reorderRows(d, listId, { is_section: 0 }, orderedIds)
       emit('list_items')
     },
   }

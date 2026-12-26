@@ -3,7 +3,8 @@ import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { listPatch, newListRecord, type NewListInput } from './listInput';
 import type { ListType } from '../../lib/list-types';
-import { movedItem, movedSection, type Direction } from '../../lib/list-sections';
+import type { Direction } from '../../lib/list-sections';
+import { stepItem, stepSection } from '../../lib/list-steps';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
@@ -122,42 +123,13 @@ export function useClearChecked() {
   });
 }
 
-/**
- * `items` is the FULL ordered list of the list's items: the repo renumbers
- * 0..n-1 in the order given by `sort_order` (the values only order the
- * entries; ids not listed are appended after, ids deleted meanwhile are
- * skipped). On failure the list is refetched so the UI shows the stored order.
- */
-export function useReorderItems() {
-  const queryClient = useQueryClient();
-  const { household } = useHousehold();
-
-  return useMutation({
-    mutationFn: async ({ items, listId }: { items: { id: string; sort_order: number }[]; listId: string }) => {
-      // One atomic renumbering; the repo keeps sort_order contiguous.
-      const orderedIds = [...items].sort((a, b) => a.sort_order - b.sort_order).map((i) => i.id);
-      const repos = await getRepos();
-      await repos.listItems.reorder(listId, orderedIds);
-      return { listId };
-    },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
-      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
-    },
-    onError: (_err, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
-      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
-    },
-  });
-}
-
-/** One change of a list's sections (#250). A section or an item that is gone meanwhile is left alone. */
+/** One change of a list's sections (#250), or of the order of its items. A section or an item that is gone meanwhile is left alone. */
 export type SectionChange =
   | { type: 'add'; name: string }
   | { type: 'rename'; id: string; name: string }
   | { type: 'remove'; id: string }
   | { type: 'shift'; id: string; direction: Direction }
-  /** One place up or down within the item's own section. */
+  /** One place up or down within the item's own section, or in a list without sections. */
   | { type: 'shiftItem'; itemId: string; direction: Direction }
   /** Puts an item at the end of a section, or of the items without one (null). */
   | { type: 'moveItem'; itemId: string; sectionId: string | null };
@@ -175,17 +147,10 @@ export function useChangeSections() {
           return repos.listSections.rename(change.id, change.name);
         case 'remove':
           return repos.listSections.remove(change.id);
-        // Worked out from the stored order, not from the screen's, so that quick taps add up.
         case 'shift':
-          return repos.tx(async (r) => {
-            const ids = movedSection(await r.listSections.list(listId), change.id, change.direction);
-            if (ids) await r.listSections.reorder(listId, ids);
-          });
+          return stepSection(repos, listId, change.id, change.direction);
         case 'shiftItem':
-          return repos.tx(async (r) => {
-            const ids = movedItem(await r.listSections.list(listId), await r.listItems.list(listId), change.itemId, change.direction);
-            if (ids) await r.listItems.reorder(listId, ids);
-          });
+          return stepItem(repos, listId, change.itemId, change.direction);
         case 'moveItem':
           return repos.listItems.moveToSection(change.itemId, change.sectionId);
       }

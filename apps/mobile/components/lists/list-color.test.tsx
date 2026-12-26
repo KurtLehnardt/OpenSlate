@@ -86,7 +86,6 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
     useClearChecked: () => idle,
     useCreateList: () => idle,
     useDeleteList: () => idle,
-    useReorderItems: () => idle,
     useUpdateList: () => ({
       ...idle,
       mutateAsync: async (input: Record<string, unknown>) => {

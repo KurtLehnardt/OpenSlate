@@ -46,15 +46,14 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
     wasVisible.current = visible
   }, [visible])
 
-  /** false when it was not saved; the person has been told. */
-  const save = async (change: SectionChange, failed: string): Promise<boolean> => {
-    if (!listId) return false
+  /** false when what it changes is gone, null when it was not saved and the person has been told. */
+  const save = async (change: SectionChange, failed: string): Promise<boolean | null> => {
+    if (!listId) return null
     try {
-      await changeSections.mutateAsync({ listId, change })
-      return true
+      return (await changeSections.mutateAsync({ listId, change })) !== false
     } catch (err) {
       Alert.alert(failed, err instanceof Error ? err.message : 'Please try again.')
-      return false
+      return null
     }
   }
 
@@ -65,17 +64,24 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
       if (text && (await save({ type: 'add', name: text }, 'Could not add the section'))) setName((now) => (now === name ? '' : now))
     })
 
-  const rename = async (section: ListSection) => {
-    const draft = drafts[section.id]
-    if (draft === undefined) return
+  const forget = (id: string) => setDrafts(({ [id]: _, ...rest }) => rest)
+
+  const rename = async (id: string) => {
+    const draft = drafts[id]
+    if (draft === undefined || !listId) return
     const text = draft.trim()
     // A blank name is not saved: the old one comes back.
-    if (text && text !== section.name && !(await save({ type: 'rename', id: section.id, name: text }, 'Could not rename the section'))) return
-    setDrafts(({ [section.id]: now, ...rest }) => (now === undefined || now === draft ? rest : { ...rest, [section.id]: now }))
+    if (text && text !== sections.find((s) => s.id === id)?.name) {
+      const found = await save({ type: 'rename', id, name: text }, 'Could not rename the section')
+      if (found === null) return
+      if (!found) Alert.alert('Could not rename the section', 'The section no longer exists.')
+    }
+    setDrafts(({ [id]: now, ...rest }) => (now === undefined || now === draft ? rest : { ...rest, [id]: now }))
   }
 
   const close = () => {
-    for (const s of sections) void rename(s)
+    // Also one that another device deleted while its name was being typed.
+    for (const id of Object.keys(drafts)) void rename(id)
     void add()
     onClose()
   }
@@ -84,7 +90,14 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
     const { title, message } = deleteSectionPrompt(section, sections, items)
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => void save({ type: 'remove', id: section.id }, 'Could not delete the section') },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          forget(section.id)
+          void save({ type: 'remove', id: section.id }, 'Could not delete the section')
+        },
+      },
     ])
   }
 
@@ -152,7 +165,7 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
                 style={styles.name}
                 value={drafts[s.id] ?? s.name}
                 onChangeText={(text) => setDrafts((d) => ({ ...d, [s.id]: text }))}
-                onEndEditing={() => void rename(s)}
+                onEndEditing={() => void rename(s.id)}
                 accessibilityLabel={`Name of section ${s.name}`}
                 maxLength={MAX_NAME_CHARS}
                 returnKeyType="done"

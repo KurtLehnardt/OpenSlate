@@ -13,6 +13,8 @@
  * runs in every test as it does on a device.
  */
 import type { Driver } from '../../db/driver'
+import { createRepos } from '../../db/repos'
+import type { Repos } from '../../db/repos/types'
 import { MIGRATIONS, runMigrations, type Migration } from '../../db/migrations'
 import { openNodeDriver } from '../../db/testing/node-driver'
 import type { BackupRow } from '../../db/row-validator'
@@ -162,6 +164,16 @@ export class SimDevice {
       `UPDATE "${table}" SET ${cols.map((c) => `"${c}" = ?`).join(', ')} WHERE id = ?`,
       [...cols.map((c) => full[c as keyof typeof full] as string | number | null), id]
     )
+  }
+
+  /** What a repository does to list_items, with updated_at from the device clock. Resolves to the rows it wrote. */
+  async listChange(run: (repos: Repos) => Promise<unknown>): Promise<string[]> {
+    const at = this.tick()
+    const before = new Map((await this.all('list_items')).map((r) => [r.id, JSON.stringify({ ...r, updated_at: null })]))
+    await run(createRepos(this.db))
+    const written = (await this.all('list_items')).filter((r) => before.get(r.id) !== JSON.stringify({ ...r, updated_at: null })).map((r) => String(r.id))
+    for (const id of written) await this.db.run('UPDATE list_items SET updated_at = ? WHERE id = ?', [at, id])
+    return written
   }
 
   async remove(table: string, id: string): Promise<void> {

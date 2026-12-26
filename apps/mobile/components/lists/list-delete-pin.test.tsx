@@ -58,7 +58,6 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
     useClearChecked: () => idle,
     useDeleteList: () => ({ ...idle, mutateAsync: async (id: string) => void state.deleted.push(id) }),
     useUpdateList: () => idle,
-    useReorderItems: () => idle,
   }
 })
 vi.mock('./ListItemRow', () => ({ ListItemRow: () => null }))

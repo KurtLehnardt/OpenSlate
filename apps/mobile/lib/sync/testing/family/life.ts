@@ -19,8 +19,9 @@ const PAUSES = [0, 0, SECOND, 4 * SECOND, 4 * SECOND, 20 * SECOND, MINUTE, 3 * M
 
 const ITEMS = ['Milk', 'Bread', 'Apples', 'Soap', 'Rice']
 /** The items and the sections of the lists, as rows of the person's own device. */
-const ITEM = 'SELECT id FROM list_items WHERE is_section = 0 ORDER BY id'
-const SECTION = 'SELECT id FROM list_items WHERE is_section = 1 ORDER BY id'
+const ITEM = 'SELECT id, list_id FROM list_items WHERE is_section = 0 ORDER BY id'
+const SECTION = 'SELECT id, list_id FROM list_items WHERE is_section = 1 ORDER BY id'
+type ListRow = { id: string; list_id: string }
 const FOOD = ['eggs', 'rice', 'flour', 'milk']
 const DISHES = ['Soup', 'Pasta', 'Tacos', 'Curry']
 const CHORES = ['Dishes', 'Vacuum', 'Trash', 'Laundry']
@@ -277,15 +278,25 @@ export class Life {
       'add item': async () => this.on(list(), (l) => p.addItem(l.id, r.pick(ITEMS))),
       'add another item': async () => this.on(list(), (l) => p.addItem(l.id, r.pick(ITEMS))),
       'check item': async () => this.on(this.one(p, ITEM), (i) => p.checkItem(i.id, r.chance(0.7))),
-      'rename item': async () => this.on(this.one(p, ITEM), (i) => p.renameItem(i.id, this.word('Item'))),
+      // The steps up and down follow another action and draw nothing, so that the seeds keep the actions they were chosen for.
+      'rename item': async () =>
+        this.on(this.one<ListRow>(p, ITEM), async (i) => {
+          await p.renameItem(i.id, this.word('Item'))
+          await p.stepItem(i.list_id, i.id, this.words % 2 ? 'up' : 'down')
+        }),
       'delete item': async () => this.on(this.one(p, ITEM), (i) => p.deleteItem(i.id)),
       'add section': async () => this.on(list(), (l) => p.addSection(l.id, this.word('Section'))),
-      'rename section': async () => this.on(this.one(p, SECTION), (s) => p.renameSection(s.id, this.word('Section'))),
+      'rename section': async () =>
+        this.on(this.one<ListRow>(p, SECTION), async (s) => {
+          await p.renameSection(s.id, this.word('Section'))
+          await p.stepSection(s.list_id, s.id, this.words % 2 ? 'up' : 'down')
+        }),
       'delete section': async () => (r.chance(0.4) ? this.on(this.one(p, SECTION), (s) => p.deleteSection(s.id)) : null),
       'move item': async () =>
-        this.on(this.one<{ id: string; list_id: string }>(p, 'SELECT id, list_id FROM list_items WHERE is_section = 0 ORDER BY id'), (i) =>
-          p.moveItem(i.id, r.chance(0.2) ? null : (this.one(p, `SELECT id FROM list_items WHERE is_section = 1 AND list_id = '${i.list_id}' ORDER BY id`)?.id ?? null))
-        ),
+        this.on(this.one<ListRow>(p, ITEM), async (i) => {
+          await p.moveItem(i.id, r.chance(0.2) ? null : (this.one(p, `SELECT id FROM list_items WHERE is_section = 1 AND list_id = '${i.list_id}' ORDER BY id`)?.id ?? null))
+          await p.stepItem(i.list_id, i.id, 'up')
+        }),
       'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 AND is_section = 0 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
 
       'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 2 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),

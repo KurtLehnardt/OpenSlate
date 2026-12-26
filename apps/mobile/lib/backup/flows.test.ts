@@ -599,6 +599,14 @@ describe('F12 calendar subscriptions in the backup screens', () => {
   })
 })
 
+describe('sections of a list in the backup screens (schema v14)', () => {
+  it('the restore confirmation does not count them as list items', async () => {
+    const { describeCounts } = await import('./flows')
+    const counts = { list_items: 3 } as Parameters<typeof describeCounts>[0]
+    expect(describeCounts(counts, { list_items: [{ id: 'a', is_section: 0 }, { id: 'b', is_section: 1 }, { id: 'c', is_section: 0 }] })).toContain('2 list items')
+  })
+})
+
 describe('repeating meals in the backup screens (schema v11)', () => {
   it('the restore confirmation counts them as "repeating meals", after the meals', async () => {
     const { describeCounts } = await import('./flows')

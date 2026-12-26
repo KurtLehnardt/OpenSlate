@@ -26,7 +26,6 @@ import {
   useClearChecked,
   useDeleteList,
   useUpdateList,
-  useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
 import { ListFormModal } from './ListFormModal';
@@ -92,6 +91,8 @@ function stackHeaderHeight(topInset: number, landscape: boolean): number {
   return 56 + topInset;
 }
 
+const moveFailed = (err: unknown) => Alert.alert('Could not move the item', err instanceof Error ? err.message : 'Please try again.');
+
 export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -101,7 +102,6 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const addItem = useAddItem();
   const deleteList = useDeleteList();
   const updateList = useUpdateList();
-  const reorderItems = useReorderItems();
   const clearChecked = useClearChecked();
   const changeSections = useChangeSections();
   const router = useRouter();
@@ -275,8 +275,6 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   }, []);
 
   const moving = listItems.find((i) => i.id === movingId) ?? null;
-  const moveFailed = (err: unknown) => Alert.alert('Could not move the item', err instanceof Error ? err.message : 'Please try again.');
-
   const handlePickSection = (section: ListSection | null) => {
     setMovingId(null);
     if (!id || !moving || sectionOf(moving, sections) === section) return;
@@ -317,16 +315,10 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const handleMoveItem = useCallback(
     (index: number, direction: 'up' | 'down') => {
       if (!list || !id) return;
-      const items = [...list.items];
-      const targetIndex = direction === 'up' ? index - 1 : index + 1;
-      if (targetIndex < 0 || targetIndex >= items.length) return;
-
-      // Swap
-      [items[index], items[targetIndex]] = [items[targetIndex], items[index]];
-      const reordered = items.map((item, i) => ({ id: item.id, sort_order: i }));
-      reorderItems.mutate({ items: reordered, listId: id });
+      const item = list.items[index];
+      if (item) changeSections.mutate({ listId: id, change: { type: 'shiftItem', itemId: item.id, direction } }, { onError: moveFailed });
     },
-    [list, id, reorderItems]
+    [list, id, changeSections]
   );
 
   // `onMove` must stay referentially stable or React.memo on ListItemRow is a

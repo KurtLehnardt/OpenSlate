@@ -37,14 +37,14 @@ describe('listRows', () => {
 })
 
 describe('movedItem', () => {
-  it('trades places with the neighbour in the same section, whatever lies between them', () => {
-    expect(movedItem([DAIRY, PRODUCE], ITEMS, 'eggs', 'up')).toEqual(['bags', 'eggs', 'kale', 'foil', 'milk'])
-    expect(movedItem([DAIRY, PRODUCE], ITEMS, 'bags', 'down')).toEqual(['foil', 'milk', 'kale', 'bags', 'eggs'])
+  it('trades places with the neighbour in the same section, and leaves out the items of other sections', () => {
+    expect(movedItem([DAIRY, PRODUCE], ITEMS, 'eggs', 'up')).toEqual(['eggs', 'milk'])
+    expect(movedItem([DAIRY, PRODUCE], ITEMS, 'bags', 'down')).toEqual(['foil', 'bags'])
   })
 
   it('works from the sort order when it is given the items in screen order', () => {
     const shown = itemsInOrder([DAIRY, PRODUCE], ITEMS)
-    expect(movedItem([DAIRY, PRODUCE], shown, 'eggs', 'up')).toEqual(['bags', 'eggs', 'kale', 'foil', 'milk'])
+    expect(movedItem([DAIRY, PRODUCE], shown, 'eggs', 'up')).toEqual(['eggs', 'milk'])
   })
 
   it('is null at the end of the section and for an item that is gone', () => {

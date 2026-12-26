@@ -3,12 +3,14 @@
  * Adding into a section on a phone (#250): the list scrolls to the heading of
  * that section, again once the keyboard is up, and "Clear checked" gives its
  * place to the list. On a phone on its side there is no room for both.
+ * Also: the Sections sheet waits until the Edit list dialog is gone.
  */
 import { act, createElement, useImperativeHandle, type ReactNode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../testing/mount'
 
-const state = vi.hoisted(() => ({ keyboard: {} as Record<string, () => void>, scrolls: [] as unknown[] }))
+type Form = { visible: boolean; sections: { onPress: () => void }; onDismiss: () => void }
+const state = vi.hoisted(() => ({ keyboard: {} as Record<string, () => void>, scrolls: [] as unknown[], form: null as null | Form }))
 
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
@@ -36,7 +38,7 @@ vi.mock('react-native', async () => {
 vi.mock('react-native-gesture-handler', async () => ({ Swipeable: (await import('../testing/rn-dom-mock')).reactNativeMock.View }))
 vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, useRouter: () => ({ push: () => undefined }) }))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: () => null, useSafeAreaInsets: () => ({ top: 0, bottom: 21, left: 0, right: 0 }) }))
+vi.mock('react-native-safe-area-context', async () => ({ SafeAreaView: (await import('../testing/rn-dom-mock')).reactNativeMock.View, useSafeAreaInsets: () => ({ top: 0, bottom: 21, left: 0, right: 0 }) }))
 vi.mock('../../lib/pin', () => ({ hasPinOrUnknown: async () => false }))
 vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }), MIN_TAP_TARGET: 44 }))
 vi.mock('../../hooks/useKrogerLabs', () => ({ useKrogerLabs: () => false }))
@@ -53,10 +55,10 @@ vi.mock('../../hooks/queries/useListsQuery', () => {
 vi.mock('../../hooks/mutations/useListMutations', () => {
   const idle = () => ({ isPending: false, mutate: () => undefined, mutateAsync: async () => undefined })
   return Object.fromEntries(
-    ['useAddItem', 'useChangeSections', 'useClearChecked', 'useDeleteItem', 'useDeleteList', 'useReorderItems', 'useToggleItem', 'useUpdateList'].map((k) => [k, idle])
+    ['useAddItem', 'useChangeSections', 'useClearChecked', 'useDeleteItem', 'useDeleteList', 'useToggleItem', 'useUpdateList'].map((k) => [k, idle])
   )
 })
-vi.mock('./ListFormModal', () => ({ ListFormModal: () => null }))
+vi.mock('./ListFormModal', () => ({ ListFormModal: (p: Form) => ((state.form = p), null) }))
 
 const { ListDetail } = await import('./ListDetail')
 const has = (host: HTMLElement, label: string | RegExp) =>
@@ -89,4 +91,15 @@ it('without a section to add to, the keyboard changes nothing', async () => {
   await show()
   expect(state.scrolls).toEqual([])
   expect(has(host, /clear/i)).toBe(true)
+})
+
+it('the Sections sheet opens only once the Edit list dialog is dismissed: iOS refuses a second modal before', async () => {
+  const { host } = mount(createElement(ListDetail, { id: 'l1', embedded: true } as never))
+  await press(host, 'List name: Groceries. Tap to edit')
+  expect(state.form!.visible).toBe(true)
+  await act(async () => state.form!.sections.onPress())
+  expect(state.form!.visible).toBe(false)
+  expect(has(host, 'New section name')).toBe(false)
+  await act(async () => state.form!.onDismiss())
+  expect(has(host, 'New section name')).toBe(true)
 })

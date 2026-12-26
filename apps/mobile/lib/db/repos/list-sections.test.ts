@@ -43,12 +43,13 @@ describe('listSections', () => {
     expect(await repos.listSections.remove(produce)).toBe(false)
   })
 
-  it('a reorder skips a section that is gone and keeps one it does not know of', async () => {
+  it('a reorder skips a section that is gone and leaves one it does not know of where it is', async () => {
     const [a, b, c] = [await section('A'), await section('B'), await section('C')]
     await repos.listSections.remove(b)
-    await repos.listSections.reorder('L1', [c, b])
-    expect(await names()).toEqual(['C', 'A'])
-    expect(a).toBeTruthy()
+    const d = await section('D')
+    await repos.listSections.reorder('L1', [d, b, a])
+    expect(await names()).toEqual(['D', 'C', 'A'])
+    expect(c).toBeTruthy()
   })
 
   it('never touches an item: rename and remove do nothing for the id of one', async () => {
@@ -96,8 +97,8 @@ describe('items and sections', () => {
     await db.run('UPDATE list_items SET checked = 1 WHERE is_section = 1')
     await repos.listItems.toggle(milk, true)
     expect(await repos.listItems.clearChecked('L1')).toBe(1)
-    await repos.listItems.reorder('L1', [eggs])
-    expect(await items()).toEqual([['Eggs', null, 0]])
+    await repos.listItems.reorder('L1', [(await repos.listSections.list('L1'))[2].id, eggs])
+    expect(await items()).toEqual([['Eggs', null, 1]])
     expect((await repos.listSections.list('L1')).map((s) => [s.name, s.sort_order])).toEqual([['A', 0], ['B', 1], ['C', 2]])
   })
 
