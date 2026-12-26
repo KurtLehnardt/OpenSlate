@@ -2150,6 +2150,8 @@ export class SyncEngine {
     const deviceId = await this.deviceId()
     // A row that is new since then, and that this Replace saved, can have been changed there too (#436).
     const saved = merge ? [] : await this.db.all<{ table_name: string; row_id: string; change_tag: string }>(`SELECT table_name, row_id, change_tag FROM sync_records WHERE deleted = 0 AND change_tag <> ''`)
+    // The entry that the Replace wrote for a row it could not send is no edit of a person here (#436).
+    const held: Record<string, number> = merge ? {} : await this.replaceHeld(this.db)
     const known = new Map([...saved.map((r) => [recordName(r.table_name, r.row_id), r.change_tag] as const), ...Object.entries(found.had)])
     for (const [name, tag] of merge ? [...zoneRecords.keys()].map((n) => [n, ''] as const) : known) {
       const rec = zoneRecords.get(name)
@@ -2158,7 +2160,7 @@ export class SyncEngine {
       if (!rec || !p || !isSyncTable(p.table) || rec.changeTag === tag || rec.changeTag === (await this.liveTag(name))) continue
       const row = this.zoneRow(rec)
       const own = await this.db.get<BackupRow>(`SELECT * FROM "${p.table}" WHERE id = ?`, [p.rowId])
-      if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high])))) continue
+      if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, Math.max(high, held[name] ?? 0)])))) continue
       if (!isStamp(rec.fields.stamp)) continue
       const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
       if (merge && (differs.length === 0 || (p.table === 'members' && (row.deleted_at ?? null) !== null))) {
@@ -2901,6 +2903,18 @@ export class SyncEngine {
       const pantry = done.flatMap((d) => (d.up.table === 'pantry_items' ? [d.up.id] : []))
       if (pantry.length > 0) await kvWriteJson(t, KV_KEYS.uploadedPantry, [...new Set([...((await kvReadJson<string[]>(t, KV_KEYS.uploadedPantry)) ?? []), ...pantry])])
       await noteOverrideMasters(t, new Map([...this.overrideVersions(seen), ...done.flatMap(({ up }) => (up.table === 'events' ? [[up.name, up.master] as const] : []))]))
+      // Replace: the entry of a row not sent that nobody here edited since it was chosen is no person's (#436).
+      const upload = held.length + waiting.length > 0 ? await readUploadMarker(t) : null
+      const replaceHeld = upload?.mode === 'replace' ? await this.replaceHeld(t) : {}
+      const last = new Map(
+        (upload?.mode === 'replace'
+          ? await t.all<{ table_name: string; row_id: string; seq: number }>('SELECT table_name, row_id, max(seq) AS seq FROM change_log WHERE seq > ? GROUP BY table_name, row_id', [upload.high])
+          : []
+        ).map((r) => [recordName(r.table_name, r.row_id), r.seq])
+      )
+      const noteEntry = async (name: string) => {
+        if ((last.get(name) ?? 0) <= (replaceHeld[name] ?? 0)) replaceHeld[name] = await this.maxSeq(t)
+      }
       if (held.length > 0) {
         // A held-back row keeps a log entry above the upload's high-water mark,
         // so the ordinary push tries it again after its next edit or an app update.
@@ -2909,12 +2923,17 @@ export class SyncEngine {
           await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [h.table, h.id])
           const seq = await this.maxSeq(t)
           hb[h.name] = { seq, code: h.code ?? 'held', build: this.build }
+          await noteEntry(h.name)
         }
         await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
       }
       // A row waiting for a held-back row keeps a log entry the same way, without
       // a sync.heldBack entry: the ordinary push sends it once that row is sent.
-      for (const w of waiting) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [w.table, w.id])
+      for (const w of waiting) {
+        await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [w.table, w.id])
+        await noteEntry(w.name)
+      }
+      if (upload?.mode === 'replace') await kvWriteJson(t, KV_KEYS.syncReplaceHeld, replaceHeld)
       // Replace: a record that stays in the zone is what this device knows of the row
       // in the cloud. The push then sees it there, and overwrites it without a conflict.
       for (const n of [...held, ...waiting]) {
@@ -2934,6 +2953,11 @@ export class SyncEngine {
       if (left) await writeReplaceLeft(t, left)
       if (marker) await kvWriteJson(t, KV_KEYS.syncUpload, marker)
     })
+  }
+
+  /** Per row, the last log entry that this Replace wrote because it could not send it (sync.replaceHeld, #436). */
+  private async replaceHeld(d: Driver): Promise<Record<string, number>> {
+    return (await kvReadJson<Record<string, number>>(d, KV_KEYS.syncReplaceHeld)) ?? {}
   }
 
   /**
@@ -3261,6 +3285,7 @@ export class SyncEngine {
       ])
       await kvDelete(t, KV_KEYS.syncUpload)
       await kvDelete(t, KV_KEYS.syncReplaceZone)
+      await kvDelete(t, KV_KEYS.syncReplaceHeld)
       await kvDelete(t, KV_KEYS.firstUpload)
       await kvDelete(t, KV_KEYS.uploadedPantry)
       if (marker.wholeFetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })

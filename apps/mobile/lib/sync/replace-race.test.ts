@@ -552,6 +552,109 @@ describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
   })
 })
 
+describe('a run that starts over still knows the whole zone (#436)', () => {
+  it("an edited occurrence that CloudKit refuses, after a split here deleted its series: the series stays in iCloud for it, whatever others write", async () => {
+    const weekly = { recurrence_rule: 'FREQ=WEEKLY' }
+    let ran = 0
+    for (let n = 0; ; n++) {
+      const h = await house([event('S', weekly), event('O', { start_time: '2026-12-23T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-23T17:00:00' }), chore('c1')], [event('X')])
+      await h.ipad.insert(...event('N', { ...weekly, start_time: '2026-12-01T17:00:00' }))
+      await h.ipad.update('events', 'O', { recurrence_parent_id: 'N', original_start: '2026-12-22T17:00:00' })
+      await h.ipad.remove('events', 'S')
+      await choose(h)
+      h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:O', op: 'save', user: 'owner', times: 1_000_000 })
+      const hook = afterRequest(h, n, async () => {
+        await h.tablet.insert(...chore('new'))
+        await ok(h.tablet)
+      })
+      expect(await h.ipad.upload(), `after request ${n}`).toEqual({ kind: 'uploaded' })
+      h.ck.onAfter(null)
+      if (!hook.ran()) break
+      ran++
+      expect([inZone(h, 'events:S'), inZone(h, 'events:O'), inZone(h, 'events:X')], `after request ${n}`).toEqual([true, true, false])
+      h.ck.clearInjections()
+      await h.ipad.update('events', 'O', { title: 'Shorter' })
+      await syncUntilQuiet(all(h), 20)
+      await expectOne(h, `after request ${n}`)
+      expect([inZone(h, 'events:S'), inZone(h, 'events:O'), inZone(h, 'tasks:new')], `after request ${n}`).toEqual([false, true, true])
+    }
+    expect(ran).toBeGreaterThan(3)
+  })
+})
+
+describe('a row that CloudKit refuses from the Replace, and that another device changes meanwhile (#436)', () => {
+  const weekly = { recurrence_rule: 'FREQ=WEEKLY' }
+  /**
+   * CloudKit refuses the iPad's save of `refused`, until the Replace is done. The phone makes `change` and edits F after
+   * request number `n`. When F's save then meets that edit, in the request with the refused one, both are decided again.
+   */
+  const refusing = async (n: number, shared: readonly Row[], refused: string, change: (h: House) => Promise<unknown>, here?: (h: House) => Promise<unknown>) => {
+    const h = await house([event('F'), ...shared, chore('c1')], [chore('old1')], 4)
+    await choose(h)
+    await here?.(h)
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: refused, op: 'save', user: 'owner', times: 1_000_000 })
+    const hook = afterRequest(h, n, async () => {
+      await change(h)
+      await h.phone.update('events', 'F', { title: 'phone' })
+      await ok(h.phone)
+    })
+    expect(await h.ipad.upload(), `after request ${n}`).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    h.ck.clearInjections()
+    h.ipad.remake({ build: '2' })
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, `after request ${n}`)
+    return { h, ran: hook.ran() }
+  }
+
+  it('an edit made there stays', async () => {
+    let n = 0
+    for (; ; n++) {
+      const { h, ran } = await refusing(n, [event('E')], 'events:E', (x) => x.phone.update('events', 'E', { title: 'phone' }))
+      if (!ran) break
+      expect(await titles(h, 'events', 'E'), `after request ${n}`).toEqual(['phone', 'phone', 'phone'])
+    }
+    expect(n).toBeGreaterThan(2)
+  })
+
+  it('an edited occurrence that a split there moved to a new series stays, although its old series is deleted', async () => {
+    let n = 0
+    for (; ; n++) {
+      const { h, ran } = await refusing(
+        n,
+        [event('S', weekly), event('O', { start_time: '2026-12-23T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-23T17:00:00' })],
+        'events:O',
+        async (x) => {
+          await x.phone.insert(...event('P', { ...weekly, start_time: '2026-12-01T17:00:00' }))
+          await x.phone.update('events', 'O', { recurrence_parent_id: 'P', original_start: '2026-12-22T17:00:00' })
+          await x.phone.remove('events', 'S')
+        }
+      )
+      if (!ran) break
+      expect((await h.phone.get('events', 'O'))?.recurrence_parent_id, `after request ${n}`).toBe('P')
+    }
+    expect(n).toBeGreaterThan(2)
+  })
+
+  it.each([['before the refusal', 0], ['between two refusals', 1]])('an edit made here %s, since the Replace was chosen, still counts as one', async (_when, at) => {
+    let refusals = 0
+    const { h } = await refusing(
+      0,
+      [event('E')],
+      'events:E',
+      async (x) => {
+        await x.phone.update('events', 'E', { title: 'phone' })
+        x.ck.onBefore(async (call) => {
+          if (call.user === 'owner' && call.saves?.includes('events:E') && refusals++ === 0 && at === 1) await x.ipad.update('events', 'E', { title: 'ipad' })
+        })
+      },
+      async (x) => (at === 0 ? x.ipad.update('events', 'E', { title: 'ipad' }) : undefined)
+    )
+    expect(refusals).toBeGreaterThan(1)
+    expect(await titles(h, 'events', 'E')).toEqual(['ipad', 'ipad', 'ipad'])
+  })
+})
+
 describe('the iPad is suspended while it waits for the answer to its look (#436)', () => {
   it('an event edited meanwhile stays', async () => {
     const h = await house([event('E')], [event('X'), event('Zold')])
