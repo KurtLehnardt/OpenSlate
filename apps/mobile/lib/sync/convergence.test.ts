@@ -807,6 +807,8 @@ class Ledger {
       set.add(d.name)
       this.deletedBy.set(n, set)
       const parents = await cascadeParents(d, n.slice(0, n.indexOf(':')), rowsBefore.get(n)!)
+      // It went with this parent here: that this device had moved it away from that parent before says nothing any more.
+      for (const p of parents) if (before.has(p) && !after.has(p)) this.movedAway.get(n)?.get(p)?.delete(d.name)
       if (parents.some((p) => before.has(p) && !after.has(p))) continue
       this.chosen.set(n, (this.chosen.get(n) ?? new Set<string>()).add(d.name))
       // With it goes a row that lost to it here, whose deletion waits to be sent: a person's too from now on (8.5, #411).
