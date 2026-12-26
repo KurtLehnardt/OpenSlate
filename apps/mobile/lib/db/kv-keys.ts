@@ -245,6 +245,12 @@ export const KV_KEYS = {
    */
   syncReplaceLeft: 'sync.replaceLeft',
   /**
+   * JSON { "<record name>": <change_log seq> }: the last log entry that this device's own Replace wrote for a row it did
+   * not send (refused, or waiting for a refused one), and nobody here had edited since it was chosen. Such an entry is no
+   * person's edit when the Replace decides again what stays (section 11.2, #436).
+   */
+  syncReplaceHeld: 'sync.replaceHeld',
+  /**
    * JSON [record name]: new rows that wait for a held-back row (8.1 step 3), as of the last push. Like a held-back row
    * that is not in iCloud, they give their place to a row that is (8.5, #422). See readKeptBack in lib/sync/state.ts.
    */

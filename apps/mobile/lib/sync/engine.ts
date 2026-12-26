@@ -54,6 +54,7 @@ import {
   compactTombstones,
   currentEpoch,
   deleteLogEntries,
+  dropReplaceDeletions,
   EpochChangedError,
   forgetSends,
   heldBackRecords,
@@ -279,6 +280,11 @@ interface UploadRun {
   broughtBack: Set<string>
   /** Replace: the rows iCloud lacks although this device has them, those of earlier runs included (sync.replaceLeft, #411). */
   left: Set<string>
+  reruns: Reruns
+  /** Replace: whether it decides about each record by what the zone was when it was chosen (sync.replaceZone, #413). */
+  decides: boolean
+  /** Replace: whether nothing was sent since it last looked at the zone (#436). */
+  looked: boolean
 }
 
 /** A series that ends, as this device has it, with what a Replace compares, read when needed. */
@@ -313,10 +319,32 @@ class UploadTakenOver extends Error {}
 /** A Replace went on after a long gap (iOS suspended the app): what it knows of the zone is old, and it starts another run (#413). */
 class UploadSlept extends Error {}
 
-/** A merge met a version that another device saved since it read the zone: it reads the zone again and decides again (#432). */
-class MergeConflict extends Error {}
-/** How often one run of a merge does that. The next run goes on. */
-const MERGE_READS = 3
+/**
+ * Another device changed the zone since a Replace or a merge read it: it reads what changed and starts another run, which
+ * decides again what stays (#432, #436).
+ */
+class ZoneChanged extends Error {}
+/** How often in a row a run does that without having saved or deleted anything in between; the scheduler's next run goes on. */
+const REREADS_IN_A_ROW = 3
+/** After this many in a row, the next deletion goes on what the run's own reading of the zone says, without another look. */
+const REREADS_BEFORE_DELETION = 2
+/** How often it does that at all, so that a run ends however much other devices write. */
+const REREADS = 20
+
+/** The zone as the runs of an upload that follow each other at once know it (#436): every record, up to a change token. */
+interface ZoneView {
+  records: Map<string, RemoteRecord>
+  token: string
+}
+
+/** What such a run knows of the ones before it. */
+interface Reruns {
+  view: ZoneView | null
+  /** How often it started over because the zone had changed. */
+  count: number
+  /** How often since something was last saved or deleted. */
+  inARow: number
+}
 
 const META_NAME = 'meta'
 
@@ -2122,14 +2150,19 @@ export class SyncEngine {
   private async changedElsewhere(zoneRecords: ReadonlyMap<string, RemoteRecord>, found: ReplaceZone, high: number, merge: boolean): Promise<Map<string, BackupRow>> {
     const out = new Map<string, BackupRow>()
     const deviceId = await this.deviceId()
-    for (const [name, tag] of merge ? [...zoneRecords.keys()].map((n) => [n, ''] as const) : Object.entries(found.had)) {
+    // A row that is new since then, and that this Replace saved, can have been changed there too (#436).
+    const saved = merge ? [] : await this.db.all<{ table_name: string; row_id: string; change_tag: string }>(`SELECT table_name, row_id, change_tag FROM sync_records WHERE deleted = 0 AND change_tag <> ''`)
+    // The entry that the Replace wrote for a row it could not send is no edit of a person here (#436).
+    const held = await this.replaceHeld(this.db)
+    const known = new Map([...saved.map((r) => [recordName(r.table_name, r.row_id), r.change_tag] as const), ...Object.entries(found.had)])
+    for (const [name, tag] of merge ? [...zoneRecords.keys()].map((n) => [n, ''] as const) : known) {
       const rec = zoneRecords.get(name)
       const p = parseRecordName(name)
       // The tag of its own save, by an earlier run, is not another device's.
       if (!rec || !p || !isSyncTable(p.table) || rec.changeTag === tag || rec.changeTag === (await this.liveTag(name))) continue
       const row = this.zoneRow(rec)
       const own = await this.db.get<BackupRow>(`SELECT * FROM "${p.table}" WHERE id = ?`, [p.rowId])
-      if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, high])))) continue
+      if (!row || !own || (!merge && (await this.db.get('SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND seq > ?', [p.table, p.rowId, Math.max(high, held[name] ?? 0)])))) continue
       if (!isStamp(rec.fields.stamp)) continue
       const differs = Object.keys(own).filter((c) => c !== 'updated_at' && (row[c] ?? null) !== own[c])
       if (merge && (differs.length === 0 || (p.table === 'members' && (row.deleted_at ?? null) !== null))) {
@@ -2151,7 +2184,8 @@ export class SyncEngine {
       if (p.table === 'events' && own.recurrence_parent_id !== null && own.recurrence_parent_id !== row.recurrence_parent_id && found.had[recordName('events', String(own.recurrence_parent_id))] === undefined) continue
       if (p.table === 'events' && own.recurrence_parent_id === null && own.recurrence_rule !== null && seriesEnds(String(own.recurrence_rule))) {
         // In a merge only a split made here counts, not any edit: others may have made the series longer since.
-        const changed = merge ? await this.splitHere(own) : await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ?`, [p.rowId])
+        // An entry above `high` is the Replace's own here (above).
+        const changed = merge ? await this.splitHere(own, high, held[name] ?? 0) : await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND seq <= ?`, [p.rowId, high])
         if (changed && this.endsSooner({ rule: String(own.recurrence_rule), start: String(own.start_time) }, rec)) continue
       }
       const fks = await this.foreignKeys(p.table)
@@ -2165,11 +2199,12 @@ export class SyncEngine {
 
   /**
    * Whether a series that ends may have been split here: it was edited here, and a series created here starts after
-   * that end. What a restore logged is no person's (keptRecords), so only entries after it count.
+   * that end. What a restore logged is no person's (keptRecords), so only entries after it count,
+   * and not those that this upload wrote for a row it could not send, from `high` up to `held` (sync.replaceHeld, #436).
    */
-  private async splitHere(own: BackupRow): Promise<boolean> {
+  private async splitHere(own: BackupRow, high: number, held: number): Promise<boolean> {
     const since = `seq > coalesce((SELECT max(seq) FROM change_log WHERE table_name = 'households' AND op = 'I'), 0)`
-    if (!(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND op = 'U' AND ${since}`, [own.id as string]))) return false
+    if (!(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND op = 'U' AND ${since} AND (seq <= ? OR seq > ?)`, [own.id as string, high, held]))) return false
     const bound = seriesEndBound(String(own.recurrence_rule), String(own.start_time))
     const later = await this.db.all<{ start_time: string }>(
       `SELECT start_time FROM events WHERE recurrence_rule IS NOT NULL AND start_time > ?
@@ -2296,7 +2331,7 @@ export class SyncEngine {
    * Run (or resume) the first upload or a Replace (8.1 step 6, 11.2). The
    * scheduler calls this instead of a cycle while the marker exists.
    */
-  async runUpload(conflicts = 0): Promise<CycleResult> {
+  async runUpload(reruns: Reruns = { view: null, count: 0, inARow: 0 }): Promise<CycleResult> {
     const epoch = await currentEpoch(this.db)
     if (epoch === null) return { kind: 'off' }
     let marker0 = await readUploadMarker(this.db)
@@ -2346,14 +2381,16 @@ export class SyncEngine {
         }
         throw new SyncTransportError('serviceUnavailable', 'Meta keeps changing')
       }
-      const heartbeat = async () => {
+      /** Whether it saved one. */
+      const heartbeat = async (): Promise<boolean> => {
         const now = this.now().getTime()
-        if (now - lastBeat < HEARTBEAT_MS) return
+        if (now - lastBeat < HEARTBEAT_MS) return false
         await saveMeta({ ...meta, heartbeatAt: this.nowIso() })
         // Suspended meanwhile, for longer than others need to take it for stopped: they may have stopped waiting for it
         // and changed the zone (#413).
         if (marker0?.mode === 'replace' && lastBeat !== -Infinity && Math.abs(now - lastBeat) >= STALE_UPLOAD_MS) throw new UploadSlept()
         lastBeat = now
+        return true
       }
       await heartbeat()
 
@@ -2365,14 +2402,17 @@ export class SyncEngine {
       /** Rows here that an earlier run is done with. */
       const settled = new Set<string>()
       const leftBefore = await readReplaceLeft(this.db)
+      let decides = false
       if (marker0.mode === 'replace') {
-        const fetched = await this.fetchAll(ctx, zone, null)
+        const { view, fetched } = await this.lookAtZone(ctx, reruns)
         // A newer build wrote a record since Replace was chosen: nothing is
         // overwritten or deleted; the upload waits, paused, for an app update.
-        if (fetched.records.some((r) => isNewerShape(r, this.codec))) return this.recordError(ctx, 'newer_shape', undefined, 'newer_shape')
-        zoneRecords = new Map(fetched.records.map((r) => [r.name, r]))
+        if ([...view.records.values()].some((r) => isNewerShape(r, this.codec))) return this.recordError(ctx, 'newer_shape', undefined, 'newer_shape')
+        zoneRecords = new Map(view.records)
         const found = await readReplaceZone(this.db)
+        decides = !!found
         if (found) {
+          await this.forgetReplaceDeletions(ctx, found, marker0.high)
           const stays = await this.keptRecords(zoneRecords, found, marker0)
           kept = stays.kept
           theirs = [...(await this.mergedElsewhere(zoneRecords, new Set([...kept, ...stays.theirs]), found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! })), ...(await this.daysGivenAway(zoneRecords, stays, found, marker0.high))]
@@ -2401,8 +2441,8 @@ export class SyncEngine {
         // other devices changed between its runs in rows an earlier run already saved.
         await this.db.tx(async (t) => {
           await assertEpoch(t, ctx.epoch)
-          if ((await readTokens(t)).zone === null) await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
-          await noteOverrideMasters(t, this.overrideVersions(fetched.records), true)
+          if ((await readTokens(t)).zone === null) await kvWriteJson(t, KV_KEYS.syncTokens, { zone: view.token, db: null })
+          await noteOverrideMasters(t, this.overrideVersions(view.records.values()), true)
           // The File records in the zone (phase 5): the pulls after the Replace start from this token, so they would
           // never see them otherwise. Those no row here names are deleted once the Replace is done (./files.ts).
           await noteFileRecords(t, fetched.files, [])
@@ -2436,6 +2476,10 @@ export class SyncEngine {
         settled,
         broughtBack: new Set(),
         left: leftBefore,
+        reruns,
+        decides,
+        // Other devices that change something before every deletion do not keep it from ever going (#436).
+        looked: reruns.inARow >= REREADS_BEFORE_DELETION,
       }
       const waitTables = () => (run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {})
       for (;;) {
@@ -2480,10 +2524,71 @@ export class SyncEngine {
       await this.finishUpload(ctx, marker)
       return { kind: 'uploaded' }
     } catch (err) {
-      if (err instanceof UploadSlept) return this.runUpload(conflicts)
-      if (err instanceof MergeConflict) return conflicts < MERGE_READS ? this.runUpload(conflicts + 1) : this.recordError(ctx, 'batchFailed')
+      if (err instanceof UploadSlept) return this.runUpload(reruns)
+      if (err instanceof ZoneChanged) {
+        if (++reruns.count > REREADS || ++reruns.inARow > REREADS_IN_A_ROW) return this.recordError(ctx, 'batchFailed')
+        return this.runUpload(reruns)
+      }
       return this.handleError(ctx, err)
     }
+  }
+
+  /** Read the zone into `reruns.view`: the whole zone the first time, then what changed since (`fetched`). */
+  private async lookAtZone(ctx: Ctx, reruns: Reruns): Promise<{ view: ZoneView; fetched: Awaited<ReturnType<SyncEngine['fetchAll']>> }> {
+    let fetched: Awaited<ReturnType<SyncEngine['fetchAll']>>
+    try {
+      fetched = await this.fetchAll(ctx, ctx.zone, reruns.view?.token ?? null)
+    } catch (err) {
+      if (reruns.view && err instanceof SyncTransportError && err.code === 'changeTokenExpired') {
+        reruns.view = null
+        throw new ZoneChanged()
+      }
+      throw err
+    }
+    const view: ZoneView = { records: reruns.view?.records ?? new Map(), token: fetched.token }
+    for (const rec of fetched.records) view.records.set(rec.name, rec)
+    for (const name of fetched.deletions) view.records.delete(name)
+    reruns.view = view
+    return { view, fetched }
+  }
+
+  /**
+   * Replace: before a request that deletes, look whether another device changed anything since the zone was read (#436).
+   * CloudKit deletes a record whatever version it has, unlike a save, so a change made to it meanwhile, or a new row that
+   * names it, would be lost. If so, another run decides again what stays, with the rules of one that had stopped (#413).
+   * An answer that took long, because iOS suspended the app say, is asked for once more.
+   */
+  private async lookBeforeDeletion(ctx: Ctx, run: UploadRun, again = false): Promise<void> {
+    if (!run.decides || run.looked) return
+    const { records, deletions } = (await this.lookAtZone(ctx, run.reruns)).fetched
+    const mine = new Map(
+      (await this.db.all<{ table_name: string; row_id: string; change_tag: string }>('SELECT table_name, row_id, change_tag FROM sync_records WHERE deleted = 0')).map((r) => [recordName(r.table_name, r.row_id), r.change_tag])
+    )
+    if (records.some((r) => mine.get(r.name) !== r.changeTag) || deletions.some((name) => mine.has(name))) throw new ZoneChanged()
+    if (!again && Math.abs(this.now().getTime() - this.fetchedAt) > FRESH_FETCH_MS) return this.lookBeforeDeletion(ctx, run, true)
+    run.looked = true
+  }
+
+  /** The upload saved or deleted something: what it knows of the zone is older than that. */
+  private noteSent(run: UploadRun): void {
+    run.reruns.inARow = 0
+    this.lookAgain(run)
+  }
+
+  /** A request went out since the last look, so the next deletion needs another one; not in a run that goes without. */
+  private lookAgain(run: UploadRun): void {
+    run.looked = run.reruns.inARow >= REREADS_BEFORE_DELETION
+  }
+
+  /**
+   * Replace: the deletions an earlier run left to the ordinary push (11.2 step 4) are no person's, since this device
+   * never had those rows. This run decides about them again, so they do not keep it from leaving one (#436).
+   */
+  private async forgetReplaceDeletions(ctx: Ctx, found: ReplaceZone, high: number): Promise<void> {
+    await this.db.tx(async (t) => {
+      await assertEpoch(t, ctx.epoch)
+      await dropReplaceDeletions(t, found, high)
+    })
   }
 
   /**
@@ -2707,7 +2812,7 @@ export class SyncEngine {
             done.push({ up, changeTag: conflict.server.changeTag, systemFields: conflict.server.systemFields })
             continue
           }
-          if (marker.how === 'merge') {
+          if (run.decides) {
             decideAgain = true
             continue
           }
@@ -2717,6 +2822,9 @@ export class SyncEngine {
           const stamp = makeStamp(maxIso(time, stampTime(up.stamp)), deviceId)
           const row = JSON.parse(up.fields.data) as Record<string, unknown>
           next.push({ ...up, stamp, fields: encodeRow(up.table, row, stamp, this.codec), systemFields: conflict.server.systemFields })
+        } else if (run.decides && (up.table === 'pantry_items' || up.table === 'meals') && res.gone.includes(up.name)) {
+          // Its amount may be in another item now, and its day another dinner's (8.5).
+          decideAgain = true
         } else if (res.gone.includes(up.name)) {
           run.broughtBack.add(up.name)
           next.push({ ...up, systemFields: null })
@@ -2735,7 +2843,7 @@ export class SyncEngine {
       if (decideAgain) {
         // Keep what saved; the marker stays, so the next run goes through the rest of this batch again.
         await this.ackUpload(ctx, null, done, held, [])
-        throw new MergeConflict()
+        throw new ZoneChanged()
       }
       // What depends on a row held back just now waits with it (in batch order, parents first).
       pending = []
@@ -2747,6 +2855,7 @@ export class SyncEngine {
         } else pending.push(up)
       }
     }
+    if (done.length > 0) this.noteSent(run)
     for (const { up } of done) {
       run.live.set(up.name, true)
       if (up.table === 'events') run.handled.add(up.name)
@@ -2864,6 +2973,18 @@ export class SyncEngine {
       const pantry = done.flatMap((d) => (d.up.table === 'pantry_items' ? [d.up.id] : []))
       if (pantry.length > 0) await kvWriteJson(t, KV_KEYS.uploadedPantry, [...new Set([...((await kvReadJson<string[]>(t, KV_KEYS.uploadedPantry)) ?? []), ...pantry])])
       await noteOverrideMasters(t, new Map([...this.overrideVersions(seen), ...done.flatMap(({ up }) => (up.table === 'events' ? [[up.name, up.master] as const] : []))]))
+      // Replace: the entry of a row not sent that nobody here edited since it was chosen is no person's (#436).
+      const upload = held.length + waiting.length > 0 ? await readUploadMarker(t) : null
+      const replaceHeld = upload?.mode === 'replace' ? await this.replaceHeld(t) : {}
+      const last = new Map(
+        (upload?.mode === 'replace'
+          ? await t.all<{ table_name: string; row_id: string; seq: number }>('SELECT table_name, row_id, max(seq) AS seq FROM change_log WHERE seq > ? GROUP BY table_name, row_id', [upload.high])
+          : []
+        ).map((r) => [recordName(r.table_name, r.row_id), r.seq])
+      )
+      const noteEntry = async (name: string) => {
+        if ((last.get(name) ?? 0) <= (replaceHeld[name] ?? 0)) replaceHeld[name] = await this.maxSeq(t)
+      }
       if (held.length > 0) {
         // A held-back row keeps a log entry above the upload's high-water mark,
         // so the ordinary push tries it again after its next edit or an app update.
@@ -2872,12 +2993,17 @@ export class SyncEngine {
           await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [h.table, h.id])
           const seq = await this.maxSeq(t)
           hb[h.name] = { seq, code: h.code ?? 'held', build: this.build }
+          await noteEntry(h.name)
         }
         await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
       }
       // A row waiting for a held-back row keeps a log entry the same way, without
       // a sync.heldBack entry: the ordinary push sends it once that row is sent.
-      for (const w of waiting) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [w.table, w.id])
+      for (const w of waiting) {
+        await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [w.table, w.id])
+        await noteEntry(w.name)
+      }
+      if (upload?.mode === 'replace') await kvWriteJson(t, KV_KEYS.syncReplaceHeld, replaceHeld)
       // Replace: a record that stays in the zone is what this device knows of the row
       // in the cloud. The push then sees it there, and overwrites it without a conflict.
       for (const n of [...held, ...waiting]) {
@@ -2897,6 +3023,11 @@ export class SyncEngine {
       if (left) await writeReplaceLeft(t, left)
       if (marker) await kvWriteJson(t, KV_KEYS.syncUpload, marker)
     })
+  }
+
+  /** Per row, the last log entry that this Replace wrote because it could not send it (sync.replaceHeld, #436). */
+  private async replaceHeld(d: Driver): Promise<Record<string, number>> {
+    return (await kvReadJson<Record<string, number>>(d, KV_KEYS.syncReplaceHeld)) ?? {}
   }
 
   /**
@@ -3051,13 +3182,14 @@ export class SyncEngine {
     ctx: Ctx,
     names: readonly { name: string; table: string; id: string }[],
     zoneRecords: Map<string, RemoteRecord>,
-    heartbeat: () => Promise<void>,
+    heartbeat: () => Promise<boolean>,
     run: UploadRun
   ): Promise<CycleResult | null> {
     let queue = names.filter((n) => !run.deferred.has(n.name))
     while (queue.length > 0) {
       const batch = queue.slice(0, this.batchSize)
-      await heartbeat()
+      if (await heartbeat()) this.lookAgain(run)
+      await this.lookBeforeDeletion(ctx, run)
       await this.guard(ctx)
       const res = await this.transport.modifyAtomic(
         ctx.zone,
@@ -3078,6 +3210,7 @@ export class SyncEngine {
         }
       })
       for (const n of batch) if (deleted.has(n.name)) zoneRecords.delete(n.name)
+      if (deleted.size > 0) this.noteSent(run)
       if (!res.ok) {
         const refused = res.failed.filter((f) => PERMANENT_RECORD_CODES.has(f.code))
         if (refused.length === 0 || refused.length < res.failed.length) {
@@ -3085,6 +3218,7 @@ export class SyncEngine {
           return this.recordError(ctx, f?.code ?? 'batchFailed', f?.retryAfterSeconds)
         }
         await this.deferReplaceDeletions(ctx, refused.map((f) => f.name), names, zoneRecords, run)
+        this.lookAgain(run)
       }
       queue = queue.filter((n) => !deleted.has(n.name) && !run.deferred.has(n.name))
     }
@@ -3152,7 +3286,7 @@ export class SyncEngine {
     ctx: Ctx,
     zoneRecords: Map<string, RemoteRecord>,
     high: number,
-    heartbeat: () => Promise<void>,
+    heartbeat: () => Promise<boolean>,
     run: UploadRun
   ): Promise<CycleResult | null> {
     // Kept records this device lacks (albums and media of a Replace started before phase 5) are in the zone before
@@ -3164,6 +3298,9 @@ export class SyncEngine {
       })
     }
     const names = await this.lackedRecords(zoneRecords, (table, name) => !run.deferred.has(name) && !run.keepTables.has(table) && !run.kept.has(name))
+    // Those that CloudKit refused go to the ordinary push, which does not look: so also with nothing else to delete.
+    if (names.length === 0 && run.deferred.size === 0) return null
+    await this.lookBeforeDeletion(ctx, run)
     if (names.length === 0) return null
     const notSentInCloud = new Set(
       (
@@ -3221,6 +3358,7 @@ export class SyncEngine {
       ])
       await kvDelete(t, KV_KEYS.syncUpload)
       await kvDelete(t, KV_KEYS.syncReplaceZone)
+      await kvDelete(t, KV_KEYS.syncReplaceHeld)
       await kvDelete(t, KV_KEYS.firstUpload)
       await kvDelete(t, KV_KEYS.uploadedPantry)
       if (marker.wholeFetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })

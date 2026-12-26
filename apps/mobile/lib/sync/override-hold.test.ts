@@ -345,6 +345,8 @@ describe('which deletions wait for an edited occurrence that cannot go (#405)', 
       await syncOk(phone, tablet)
       ipad.tick(600_000)
       expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+      // Without an edit here since then, the phone's version would stay, and P with it (#436).
+      await ipad.update('events', 'O', { title: 'Finals (here)' })
       let moved = 0
       ck.onBefore(async (c) => {
         if (moved > 0 || c.user !== 'owner' || !c.saves?.includes('events:O')) return
