@@ -442,3 +442,72 @@ describe('a Replace ends however much others write (#436)', () => {
     expect([inZone(h, 'events:X'), inZone(h, 'event_members:x'), inZone(h, 'events:Old')]).toEqual([true, true, false])
   })
 })
+
+describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
+  /** CloudKit refuses the iPad's dinner, so the recipes it lacks are deleted only once the dinner went (11.2 step 4). */
+  const refusing = async () => {
+    const h = await house([dinner('M', '2026-12-05'), chore('c1')], [recipe('R'), recipe('oldR'), list('old1'), list('old2')])
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:M', op: 'save', user: 'owner', times: 1_000 })
+    return h
+  }
+  const accept = async (h: House) => {
+    h.ck.clearInjections()
+    await h.ipad.update('meals', 'M', { title: 'Shorter' })
+  }
+
+  it.each([[false], [true]])('a recipe edited before that, at any moment of the Replace but its end, stays (stopped before: %s)', async (resumed) => {
+    const stays: boolean[] = []
+    let edited = 0
+    /** How often the Replace had left the deletion to the push already. */
+    let logged = 0
+    for (let n = 0; ; n++) {
+      const h = await refusing()
+      await choose(h)
+      if (resumed) await uploadPart(h, 0)
+      const hook = afterRequest(h, n, async () => {
+        if ((await h.ipad.changeLog()).some((e) => e.op === 'D' && e.row_id === 'R')) logged++
+        edited++
+        await h.phone.update('recipes', 'R', { title: 'phone' })
+        await ok(h.phone)
+      })
+      expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+      h.ck.onAfter(null)
+      if (!hook.ran()) break
+      await accept(h)
+      await syncUntilQuiet(all(h), 20)
+      await expectOne(h, `after request ${n}`)
+      stays.push(inZone(h, 'recipes:R'))
+      expect(inZone(h, 'recipes:oldR')).toBe(false)
+    }
+    expect(edited).toBeGreaterThan(2)
+    expect(logged).toBeGreaterThan(0)
+    // Known limit: nothing looks after the last request, and the push sends the deletion as if it were a person's.
+    expect(stays.pop()).toBe(false)
+    expect(stays).not.toContain(false)
+  })
+})
+
+describe('what is still lost: a change between the look and the deletion itself (#436)', () => {
+  it.each([
+    ['an edit of the row', (h: House) => h.phone.update('events', 'X', { title: 'phone' })],
+    ['a new row that names it', (h: House) => h.phone.insert(...person('x', 'X'))],
+  ])('%s: it goes with the row, and every device ends the same', async (_what, change) => {
+    for (const others of [[], [event('Z1'), event('Z2')]]) {
+      const h = await house([event('E')], [event('X'), ...others])
+      await choose(h)
+      let done = false
+      h.ck.onBefore(async (call) => {
+        if (done || call.user !== h.ipad.user || call.method !== 'modifyAtomic' || !call.names?.includes('events:X') || call.saves?.length) return
+        done = true
+        await change(h)
+        await ok(h.phone)
+      })
+      expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+      h.ck.onBefore(null)
+      expect(done).toBe(true)
+      await syncUntilQuiet(all(h), 20)
+      await expectOne(h, 'at the end')
+      expect([inZone(h, 'events:X'), inZone(h, 'event_members:x')]).toEqual([false, false])
+    }
+  })
+})
