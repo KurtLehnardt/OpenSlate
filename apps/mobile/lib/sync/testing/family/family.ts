@@ -215,7 +215,7 @@ export class Family {
     if (wasOn || !d.syncOn) return said
     const marker = JSON.parse(d.kv('sync.upload') ?? 'null') as UploadMarker | null
     if (marker?.mode === 'replace' && marker.how === undefined) this.record.replaced(d, before)
-    else if (marker?.how === 'merge' && said !== 'joined') this.record.merged(before)
+    else if (marker?.how === 'merge' && said !== 'joined') this.record.merged(d, before)
     else if (marker === null || said === 'joined') {
       const others = this.devices.filter((o) => o !== d && o.syncOn).map((o) => o.rows())
       this.record.joined(d, before, d.rows(), others)

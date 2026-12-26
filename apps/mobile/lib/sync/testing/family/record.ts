@@ -32,7 +32,7 @@ interface Version {
   overwritten: boolean
   /** The replacing device had this version: it counts again, also over versions entered before the Replace. */
   revivedAt: number | null
-  /** The replacing device's clock when its upload had finished: its stamps are not later than this. */
+  /** The latest time that a stamp of that Replace can have. */
   revivedClock: number
 }
 
@@ -177,8 +177,8 @@ export class FamilyRecord {
     const lostEnd = (made: string, row: BackupRow | undefined): boolean => {
       const end = last(root).versions.find((v) => v.at === last(made).versions[0].at)
       if (!end || !row || this.chain(last(root), row).has(end)) return false
-      // Only to a version made without it, not to nothing.
-      return last(root).versions.some((v) => !this.chainOf(v).has(end) && !this.chainOf(end).has(v))
+      // Only to a version made without it, or to a Replace that had not seen it (11.2), not to nothing.
+      return last(root).versions.some((v) => !this.chainOf(v).has(end) && (v.revivedAt !== null || !this.chainOf(end).has(v)))
     }
     const LOST = '(another change of the old series won over its end)'
     if (root !== a && root !== b) {
@@ -207,6 +207,8 @@ export class FamilyRecord {
     for (const e of this.entries.values()) {
       const now = after.get(e.name)
       if (before.has(e.name) && !now && !this.everInCloud.has(e.name)) e.mayGo = 'never sent before its device joined (11.2)'
+      // Entered and deleted here without a word to iCloud: a request that was under way at the turn-off can still land (8.10).
+      if (!this.everInCloud.has(e.name)) for (const d of e.deletions) if (d.by === device.name) d.undone ??= 'not sent before its device joined (11.2)'
       // From this device's last version back to one that iCloud or another device has: those were not sent.
       let v = e.versions.findLast((x) => x.by === device.name) ?? null
       while (v && v.by === device.name && !elsewhere(e.name, v.text) && !(now && text(now) === v.text)) {
@@ -244,7 +246,11 @@ export class FamilyRecord {
     if (!this.replacing) return
     const { device, at } = this.replacing
     this.replacing = null
-    for (const e of this.entries.values()) for (const v of e.versions) if (v.revivedAt === at) v.revivedClock = device.now()
+    for (const e of this.entries.values()) {
+      // The stamp of a Replace is later than the version in iCloud too, also when that one is from a clock ahead (11.2 step 3).
+      const latest = Math.max(device.now(), ...e.versions.filter((v) => v.at < at).map((v) => v.clock + 1))
+      for (const v of e.versions) if (v.revivedAt === at) v.revivedClock = latest
+    }
   }
 
   /** The device whose Replace is under way. */
@@ -253,9 +259,16 @@ export class FamilyRecord {
   }
 
   /** The device merged its household with the one in iCloud (7.2 step 4): a row that it has and others deleted can be back. */
-  merged(rows: Rows): void {
+  merged(device: FamilyDevice, rows: Rows): void {
     this.uploaded()
-    for (const e of this.entries.values()) if (rows.has(e.name)) for (const d of e.deletions) d.undone ??= 'the device that merged had the row (7.2 step 4)'
+    const at = ++this.seq
+    for (const e of this.entries.values()) {
+      const row = rows.get(e.name)
+      if (!row || e.deletions.length === 0) continue
+      for (const d of e.deletions) d.undone ??= 'the device that merged had the row (7.2 step 4)'
+      // It is back as that device has it: a version in iCloud to compare with is gone (#443).
+      for (const v of e.versions) if (v.text === text(row)) [v.revivedAt, v.revivedClock] = [at, device.now()]
+    }
   }
 
   /** Whether two rows were each entered on a device that did not have the other one yet. */
@@ -390,7 +403,12 @@ export class FamilyRecord {
     // 8.3: an edit made on another device before it received the Replace is concurrent with it, and the later stamp wins,
     // by the clocks of the two devices. By its own clock such an edit is not later than the end of the upload.
     const beats = (w: Version, v: Version) => v.revivedAt === null || (w.at > v.revivedAt && w.clock > v.revivedClock)
-    const superseded = (v: Version) => e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v))
+    // 8.4: a device that gets a row naming a deleted one clears the reference, and that is a change of its own. It is
+    // concurrent with an edit made while the named row was still there, and the later stamp wins (8.3).
+    const cleared = (w: Version, v: Version) =>
+      (CLEARED[e.table] ?? []).some(([column, table]) => row[column] === null && v.row[column] !== null && w.saw.has(`${table}:${String(v.row[column])}`))
+    const superseded = (v: Version) =>
+      e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v) && !cleared(w, v))
     return e.versions.some((v) => plain(v.row) === shown && !superseded(v))
   }
 }
