@@ -550,6 +550,27 @@ describe('a pantry amount counts once after a stopped upload and a merge (#432)'
     })
   }
 
+  it.each(['merge', 'Replace'])('an item merged elsewhere into another one that is here too, under its old name, before a %s goes on', async (how) => {
+    const h = await house([pantryItem('b', 'Milk', '4'), pantryItem('c', 'Rice', '2')])
+    // The phone renames one item to the name that the other was given meanwhile.
+    await h.tablet.update('pantry_items', 'c', { name: 'Oats', name_key: pantryNameKey('Oats') })
+    await syncUntilQuiet([h.tablet, h.ipad])
+    if (how === 'merge') await stoppedReplace(h, 0)
+    else {
+      await turnOffSync(h.ipad.db)
+      expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+      await uploadPart(h.ck, h.ipad, 0)
+    }
+    together(h, HOUR)
+    await h.phone.update('pantry_items', 'b', { name: 'Oats', name_key: pantryNameKey('Oats') })
+    await hours(h, 30, [h.phone, h.tablet])
+    expect(await h.phone.all('pantry_items')).toMatchObject([{ id: 'b', name: 'Oats', quantity: '6' }])
+    if (how === 'merge') await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['pantry_items:b'], ['pantry_items:c'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect(await cups(d, 'Oats'), d.name).toBe(6)
+  })
+
   it('an item that was never in iCloud is not taken for one that was: both amounts count', async () => {
     const h = await house()
     await stoppedReplace(h, 0)

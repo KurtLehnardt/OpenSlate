@@ -2079,11 +2079,11 @@ export class SyncEngine {
 
   /**
    * Replace: the pantry items here that were in iCloud and that others deleted there, before it was chosen or since, while
-   * a kept record of the same name has their amount (8.5): saved again, they would be counted twice.
+   * a record of the same name that stays has their amount (8.5): saved again, they would be counted twice.
    */
-  private async mergedElsewhere(zoneRecords: Map<string, RemoteRecord>, kept: ReadonlySet<string>, found: ReplaceZone, left: ReadonlySet<string>): Promise<{ name: string; table: string; rowId: string }[]> {
+  private async mergedElsewhere(zoneRecords: Map<string, RemoteRecord>, staying: ReadonlySet<string>, found: ReplaceZone, left: ReadonlySet<string>): Promise<{ name: string; table: string; rowId: string }[]> {
     const keyOf = (name: unknown) => (typeof name === 'string' ? pantryNameKey(name) : null)
-    const keys = new Set([...kept].filter((n) => parseRecordName(n)?.table === 'pantry_items').map((n) => keyOf(this.zoneRow(zoneRecords.get(n)!)?.name)))
+    const keys = new Set([...staying].filter((n) => parseRecordName(n)?.table === 'pantry_items').map((n) => keyOf(this.zoneRow(zoneRecords.get(n)!)?.name)))
     if (keys.size === 0) return []
     const out: { name: string; table: string; rowId: string }[] = []
     for (const r of await this.db.all<{ id: string; name: string }>('SELECT id, name FROM pantry_items')) {
@@ -2206,7 +2206,7 @@ export class SyncEngine {
         if (found) {
           const stays = await this.keptRecords(zoneRecords, found, marker0)
           kept = stays.kept
-          theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! }))]
+          theirs = [...(await this.mergedElsewhere(zoneRecords, new Set([...kept, ...stays.theirs]), found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! }))]
         }
         // What earlier runs did with a row stands: they saved it, or left it as another device has it. Gone from the zone,
         // it was deleted there since; with another version, it was edited there since. This run does not save it again.
