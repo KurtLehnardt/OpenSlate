@@ -853,6 +853,25 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     expect(stops).toBeGreaterThan(how === 'in one run' ? 0 : 5)
   })
 
+  it('an edited occurrence that a split on another device moved to a new series meanwhile stays there', async () => {
+    const h = await threeDevices([event('S', { recurrence_rule: 'FREQ=WEEKLY' })])
+    await h.phone.insert(...event('O', { start_time: '2026-12-16T17:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' }))
+    await syncUntilQuiet([h.phone, h.tablet, h.ipad])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.insert(...event('S2', { start_time: '2026-12-16T17:00:00', recurrence_rule: 'FREQ=WEEKLY' }))
+    await h.phone.update('events', 'O', { recurrence_parent_id: 'S2' })
+    await h.phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261215T235959Z' })
+    await hours(h, 26, [h.phone, h.tablet])
+    await upload(h)
+    await expectRows(h, ['events:S', 'events:S2', 'events:O'])
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect((await d.get('events', 'O'))?.recurrence_parent_id, d.name).toBe('S2')
+      expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe('FREQ=WEEKLY;UNTIL=20261215T235959Z')
+    }
+  })
+
   it('a version with no valid stamp, written by another device meanwhile, does not count: the row the iPad has is saved', async () => {
     const h = await threeDevices([event('E')])
     await turnOffSync(h.ipad.db)
