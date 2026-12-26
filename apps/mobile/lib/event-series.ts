@@ -44,12 +44,14 @@ export const EVENT_FIELDS = [
   'member_id',
   // Schema v4: the whole member set; the repo derives member_id from it.
   'memberIds',
+  // Schema v13: "Show countdown" (#248).
+  'countdown',
 ] as const
 
 export type EventFields = Partial<Pick<EventWithMembers, (typeof EVENT_FIELDS)[number]>>
 
 /** NOT NULL columns: an undefined value there means "unchanged", never null. */
-const NOT_NULL = new Set<string>(['title', 'start_time', 'all_day'])
+const NOT_NULL = new Set<string>(['title', 'start_time', 'all_day', 'countdown'])
 
 /**
  * The event fields of an EventForm payload (or any values object). A key that
@@ -166,6 +168,19 @@ export async function createEvent(repos: Repos, householdId: string, fields: Eve
 }
 
 /**
+ * "Show countdown" switched on or off for several occurrences covers the days
+ * edited on their own too: they are what the calendar shows for their dates,
+ * and most were edited before the switch was used. An edit that leaves the
+ * switch alone leaves them alone.
+ */
+async function switchCountdown(r: Repos, seriesId: string, before: boolean, fields: EventFields): Promise<void> {
+  if (fields.countdown === undefined || fields.countdown === before) return
+  for (const o of await r.events.listSeriesOverrides(seriesId)) {
+    if (o.countdown !== fields.countdown) await r.events.update(o.id, { countdown: fields.countdown })
+  }
+}
+
+/**
  * Apply `fields` to the whole series. `occStart` is the slot of the entry the
  * user edited and `shown` where that entry was shown; moving it moves every
  * occurrence (and the series' exdates and override slots) by the same amount,
@@ -195,6 +210,7 @@ async function updateSeries(
       if (o.original_start) await r.events.update(o.id, { original_start: shiftWallClock(o.original_start, delta) })
     }
   }
+  await switchCountdown(r, master.id, master.countdown, fields)
   await r.events.update(master.id, { ...fields, start_time, end_time, recurrence_rule: rule, exdates })
   return rule ? shiftWallClock(occStart, delta) : null
 }
@@ -245,6 +261,7 @@ async function updateFollowing(
         original_start: shiftWallClock(o.original_start!, delta),
       })
     }
+    await switchCountdown(r, created.id, master.countdown, fields)
   }
   // Whatever was not moved belongs to occurrences that no longer exist.
   await r.events.removeSeriesOverridesFrom(master.id, cut)

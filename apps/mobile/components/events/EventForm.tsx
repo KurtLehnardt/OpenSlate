@@ -31,6 +31,7 @@ import { getRepos } from '../../lib/db/client'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
+import { ToggleRow } from '../ui/ToggleRow'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
 import { initialFormTime, textToSave } from '../../lib/event-form-values'
@@ -71,6 +72,8 @@ interface EventFormProps {
     color_override?: string | null
     recurrence_rule?: string | null
     reminder_minutes?: number | null
+    /** "Show countdown" (#248); OpenSlate's own events only. */
+    countdown?: boolean
   }
   members: Member[]
   /**
@@ -217,6 +220,8 @@ export default function EventForm({
   const [reminderMinutes, setReminderMinutes] = useState<number | null>(
     initialValues?.reminder_minutes ?? null
   )
+
+  const [countdown, setCountdown] = useState(initialValues?.countdown ?? false)
 
   // A NEW event starts with the reminder lead from Settings (when reminders
   // are on) until the user picks one themselves; "None" stays available.
@@ -372,12 +377,14 @@ export default function EventForm({
           color_override: colorOverride ?? undefined,
           recurrence_rule: rule || undefined,
           reminder_minutes: reminderMinutes || undefined,
+          // A device calendar has no place to keep it.
+          countdown: isDeviceEvent ? undefined : countdown,
           calendar_id: isEditing ? undefined : calendarId,
         },
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, initialValues?.location, initialValues?.description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId, repeatReadOnly]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, initialValues?.location, initialValues?.description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, countdown, isDeviceEvent, onSave, isEditing, calendarId, repeatReadOnly]
   )
 
   const handleDelete = useCallback(
@@ -881,6 +888,22 @@ export default function EventForm({
             </View>
           )}
         </View>
+
+        {/* Countdown (#248): a flag of OpenSlate's own events */}
+        {!isDeviceEvent ? (
+          <View style={styles.field}>
+            <ToggleRow
+              label="Show countdown"
+              hint={
+                recurrenceRule || customRepeat || isRecurring
+                  ? 'The calendar shows the days left to the next one, each time.'
+                  : 'The calendar shows the days left.'
+              }
+              value={countdown}
+              onValueChange={setCountdown}
+            />
+          </View>
+        ) : null}
 
         {/* Description */}
         <View style={styles.field}>

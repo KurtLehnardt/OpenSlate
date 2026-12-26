@@ -5,6 +5,8 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { THEMES, useAppTheme, MIN_TAP_TARGET, type ThemeMode } from '../../theme'
 import { TIME_FORMAT_CHOICES } from '../../lib/dates'
+import { ToggleRow } from '../../components/ui/ToggleRow'
+import { useCountdownsAlways } from '../../hooks/useCountdowns'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { logError } from '../../lib/logger'
 import { rescheduleNotifications } from '../../hooks/useNotificationScheduler'
@@ -51,6 +53,7 @@ export default function AppearanceScreen() {
   const { colors, themeName } = useAppTheme()
   const contentStyle = useContentStyle('form')
   const { preference: timeFormat, setPreference: setTimeFormat, formatTime } = useTimeFormat()
+  const { always: countdownsAlways, setAlways: setCountdownsAlways } = useCountdownsAlways()
   // The current time in the chosen format, so Automatic shows what it resolves to on this device.
   const sampleTime = formatTime(new Date())
 
@@ -95,6 +98,7 @@ export default function AppearanceScreen() {
           paddingHorizontal: 16,
           paddingVertical: 8,
         },
+        toggle: { paddingHorizontal: 16, paddingVertical: 8 },
         choiceRowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
         choiceText: { flex: 1, paddingRight: 8 },
         choiceLabel: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
@@ -179,6 +183,21 @@ export default function AppearanceScreen() {
       </View>
       <Text style={styles.footnote} accessibilityLiveRegion="polite">
         {`It is ${sampleTime} now. Calendar, tasks, meals and the screensaver clock use this format on this device. Automatic follows the device region settings.`}
+      </Text>
+
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Countdowns
+      </Text>
+      <View style={[styles.choices, styles.toggle]}>
+        <ToggleRow
+          label="Always show countdowns"
+          hint="Also on the chore wall display and the screensaver."
+          value={countdownsAlways}
+          onValueChange={(on) => void setCountdownsAlways(on)}
+        />
+      </View>
+      <Text style={styles.footnote}>
+        The top of the calendar shows the next countdowns in any case. Turn on Show countdown in an event to add one.
       </Text>
     </ScrollView>
   )

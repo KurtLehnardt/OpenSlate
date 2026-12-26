@@ -56,6 +56,7 @@ export function invalidatePlan(queryClient: QueryClient, plan: InvalidationPlan)
  *
  * Keys in use (hooks/queries/*, app/task/[id].tsx):
  *   ['events', householdId, start, end]   ['event', id]
+ *   ['events', householdId, 'countdowns', today]   (hooks/useCountdowns.ts)
  *   ['tasks', householdId, tz]            ['task', id]   ['task-completions', id]
  *   ['star-balances', householdId]
  *   ['lists', householdId]                ['list-detail', listId]
@@ -73,6 +74,7 @@ export function invalidatePlan(queryClient: QueryClient, plan: InvalidationPlan)
  *   ['task-time-blocks']                  (kv: hooks/useTimeBlockBounds.ts, the routine block boundaries)
  *   ['weather']                           (kv: hooks/useWeather.ts, the weather settings and the cached forecast)
  *   ['device-mode']                       (kv: hooks/useDeviceMode.ts, the shared display setting, issue #366)
+ *   ['countdowns-always']                 (kv: hooks/useCountdowns.ts, "Always show countdowns", issue #248)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -87,7 +89,7 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   members: ['events', 'event', 'tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
   // kv also feeds HouseholdContext (HOUSEHOLD_CONTEXT_TABLES); this key is the screensaver settings (device-local).
-  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode'],
+  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always'],
   pantry_items: ['pantry'],
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],
