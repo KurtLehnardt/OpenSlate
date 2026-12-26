@@ -600,7 +600,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             ),
           }}
         />
-        {clearBar}
+        {/* On a phone on its side the keyboard leaves room for this bar or for the section being added to. */}
+        {target && keyboardVisible ? null : clearBar}
         {items}
         {addBar}
       </KeyboardAvoidingView>
