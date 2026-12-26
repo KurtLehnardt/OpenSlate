@@ -171,7 +171,7 @@ export class Family {
   async turnOn(p: Person, choice: Choice): Promise<string> {
     const d = p.device
     let asked = ''
-    const said = await this.sharingAction(d, async () => {
+    const said = await this.sharingAction(d, choice === 'merge', async () => {
       const r = await d.rt.turnOn()
       if (r.kind === 'choose' || r.kind === 'stalled') {
         const stopped = r.kind === 'stalled'
@@ -212,7 +212,7 @@ export class Family {
       return `no invitation: ${invited.kind}`
     }
     const d = this.phoneB
-    const said = await this.sharingAction(d, async () => {
+    const said = await this.sharingAction(d, false, async () => {
       ck.tapLink(GUEST, link.url)
       const invitation = await d.rt.checkInvitations()
       if (!invitation) return 'no invitation'
@@ -224,8 +224,12 @@ export class Family {
     return said
   }
 
-  /** Runs a turn-on or a join, and tells the record what it did to what this device had. */
-  private async sharingAction(d: FamilyDevice, fn: () => Promise<string>): Promise<string> {
+  /**
+   * Runs a turn-on or a join, and tells the record what it did to what this device had. `merges`: the person chose to
+   * merge. A join that finishes a stopped upload leaves the marker of a merge too (7.2 step 4), and when the app closes
+   * in the middle nobody says "joined".
+   */
+  private async sharingAction(d: FamilyDevice, merges: boolean, fn: () => Promise<string>): Promise<string> {
     const before = d.rows()
     const wasOn = d.syncOn
     const since = this.record.moment()
@@ -240,10 +244,10 @@ export class Family {
     if (marker?.mode === 'replace' && marker.how === undefined) {
       this.began.replace++
       this.record.replaced(d, before, since)
-    } else if (marker?.how === 'merge' && said !== 'joined') {
+    } else if (marker?.how === 'merge' && merges) {
       this.began.merge++
       this.record.merged(d, before)
-    } else if (marker === null || said === 'joined') {
+    } else if (marker === null || marker.how === 'merge') {
       const others = this.devices.filter((o) => o !== d && o.syncOn).map((o) => o.rows())
       this.record.joined(d, before, d.rows(), others)
     }
