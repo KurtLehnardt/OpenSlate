@@ -136,7 +136,7 @@ export function countLines(status: SyncStatus): string[] {
   const replace = status.replaceWaiting ?? 0
   if (replace > 0) {
     out.push(
-      `${plural(replace, 'change on this device waits', 'changes on this device wait')} until another device has finished replacing the household in iCloud. If it does not finish, ${replace === 1 ? 'it is' : 'they are'} sent after a day or two.`
+      `${plural(replace, 'change on this device waits', 'changes on this device wait')} until another device has finished replacing the household in iCloud. If it does not finish, ${replace === 1 ? 'it is' : 'they are'} sent without waiting any longer after a while.`
     )
   }
   if (status.quarantined > 0) {
@@ -339,7 +339,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
 export const REPLACE_QUESTION: Message = {
   title: "Replace iCloud with this device's data?",
   message:
-    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted, photos and videos included.",
+    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted, photos and videos included. Changes made on other devices after you choose this stay.",
 }
 
 /** The question before Delete the household from iCloud (7.2 step 4, 11.1). */

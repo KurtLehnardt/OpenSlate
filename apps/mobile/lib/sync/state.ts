@@ -396,8 +396,7 @@ export const REPLACE_HOLD_STEP_MS = REPLACE_HOLD_MS / 2
 interface ReplacingState {
   /**
    * The change tag of the Meta record, which the server gives it with every save. The replacing device saves it (its
-   * heartbeat) while it runs and whenever it goes on, so another tag is a sign of life. Null: not known yet, and the
-   * first one seen is no such sign.
+   * heartbeat) while it runs and whenever it goes on, so another tag is a sign of life. Null: not known yet.
    */
   tag: string | null
   /** How long this device has waited since that tag, in ms, on its own clock. */
@@ -422,20 +421,21 @@ export async function waitsForReplace(d: Driver): Promise<boolean> {
 
 /**
  * Note what a fetch of the zone's change feed says about a Replace on another device: `meta`, when the feed had it.
- * Returns true when the wait for it ended with this fetch, because the time was up.
+ * Returns true when the wait for it ended with this fetch, because the time was up. `whole`: the fetch read the whole
+ * zone, which has the Meta record also when nobody saved it since.
  *
  * No clock but this device's own is used, and only the time between two of its fetches, so a wrong clock on either side
  * does not matter. CloudKit gives a record's save time but not the server's time now, so there is no server time to
  * measure this with.
  */
-export async function noteReplacing(d: Driver, meta: { ready: 0 | 1; tag: string | null } | null, now: number): Promise<boolean> {
+export async function noteReplacing(d: Driver, meta: { ready: 0 | 1; tag: string | null } | null, now: number, whole: boolean): Promise<boolean> {
   if (meta?.ready === 1) {
     await kvDelete(d, KV_KEYS.syncReplacing)
     return false
   }
   const cur = await readReplacing(d)
   if (!meta && cur === null) return false
-  if (cur === null || cur === 'started' || (meta && cur.tag !== null && meta.tag !== cur.tag)) {
+  if (cur === null || cur === 'started' || (meta && (cur.tag === null ? !whole : meta.tag !== cur.tag))) {
     await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: meta?.tag ?? null, waited: 0, at: now } satisfies ReplacingState)
     return false
   }

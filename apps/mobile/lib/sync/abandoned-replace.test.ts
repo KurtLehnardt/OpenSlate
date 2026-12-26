@@ -363,6 +363,19 @@ describe('how long a device waits', () => {
     }
   })
 
+  it('after an update from a build before #413, the first Meta in the change feed is a sign of life too', async () => {
+    const h = await deletedElsewhere(1)
+    await claim(h)
+    await ok(h.tablet)
+    await h.tablet.db.run(`UPDATE kv SET value = '1' WHERE key = 'sync.replacing'`)
+    await hours(h, 15, [h.tablet])
+    await uploadPart(h, 1)
+    await hours(h, 15, [h.tablet])
+    expect(await log(h.tablet)).toContain('D task_members:xP')
+    await hours(h, 11, [h.tablet])
+    expect(await log(h.tablet)).toEqual([])
+  })
+
   it('a phone opened once a day sends what waits after a few days, never at the first look', async () => {
     const h = await deletedElsewhere()
     await claim(h)
@@ -614,10 +627,10 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     }
   })
 
-  it('a row others changed and later deleted while the Replace was stopped twice comes back with the Replace, from any request on', async () => {
+  it('a row others changed and later deleted while the Replace was stopped twice stays deleted, with what is under it, from any request on', async () => {
     let stops = 0
     for (let requests = 0; ; requests++) {
-      const h = await threeDevices([chore('P'), assigned('xP', 'P'), event('E'), eventMember('y', 'E'), dinner('M')])
+      const h = await threeDevices([chore('P'), assigned('xP', 'P'), event('E'), eventMember('y', 'E'), dinner('M')], 1)
       await turnOffSync(h.ipad.db)
       await claim(h)
       await hours(h, 1, [])
@@ -626,16 +639,107 @@ describe('a Replace that goes on after the others stopped waiting', () => {
       await hours(h, 26, [h.phone, h.tablet])
       if (!(await uploadPart(h, requests))) break
       stops++
-      await hours(h, 1, [])
-      // Not in the zone when the last run reads it: this Replace never saved them.
-      for (const n of ['task_members:xP', 'tasks:P', 'event_members:y', 'events:E']) h.ck.remove(h.zone, n)
+      await hours(h, 1, [h.phone])
+      await h.phone.remove('tasks', 'P')
+      await h.phone.remove('events', 'E')
+      await ok(h.phone)
       await upload(h)
-      await syncUntilQuiet([h.ipad, h.phone, h.tablet])
-      const have = await Promise.all([h.ipad, h.phone, h.tablet].map(async (d) => [!!(await d.get('tasks', 'P')), !!(await d.get('events', 'E'))]))
-      expect(have, `stopped after ${requests}`).toEqual([[true, true], [true, true], [true, true]])
-      for (const n of ['tasks:P', 'events:E']) expect(h.ck.rowNames(h.zone), `stopped after ${requests}`).toContain(n)
+      if (requests > 0) await expectRows(h, ['meals:M'], ['tasks:P', 'task_members:xP', 'events:E', 'event_members:y'])
+      else await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
     }
-    expect(stops).toBeGreaterThan(0)
+    expect(stops).toBeGreaterThan(3)
+  })
+
+  it.each([
+    ['later than', 5, 0, 'iPad', '9'],
+    ['earlier than', 0, 5, 'phone', '4'],
+    ['later than, on a clock a year ahead,', 5, 365 * DAY, 'iPad', '9'],
+    ['earlier than, on a clock a year ahead,', 0, 365 * DAY, 'iPad', '9'],
+    ['later than, on a clock a year behind,', 5, -365 * DAY, 'phone', '4'],
+  ] as const)('an edit made on the iPad while sync was off, %s one the phone sends only after the Replace was chosen: the later one by its stamp stays', async (what, wait, shift, title, quantity) => {
+    for (const stopped of [false, true]) {
+      const h = await threeDevices([chore('T'), event('E'), pantryItem('p', 'Flour', '5')], 1)
+      await turnOffSync(h.ipad.db)
+      if (what.includes('clock')) h.ipad.clock += shift
+      await hours(h, 1, [])
+      const edits = [
+        async () => {
+          await h.phone.update('events', 'E', { title: 'phone' })
+          await h.phone.update('pantry_items', 'p', { quantity: '4' })
+        },
+        async () => {
+          await h.ipad.update('events', 'E', { title: 'iPad' })
+          await h.ipad.update('pantry_items', 'p', { quantity: '9' })
+        },
+      ]
+      if (wait === 0) edits.reverse()
+      for (const edit of edits) {
+        await edit()
+        await hours(h, 5, [])
+      }
+      await claim(h)
+      if (stopped) await uploadPart(h, 2)
+      await ok(h.phone)
+      await upload(h)
+      await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+      for (const d of [h.ipad, h.phone, h.tablet]) {
+        expect((await d.get('events', 'E'))?.title, d.name).toBe(title)
+        expect(await pantry(d), d.name).toEqual([`p Flour ${quantity}`])
+      }
+    }
+  })
+
+  it('edits of one row at the same moment on the iPad and the phone: every device takes the same one', async () => {
+    const h = await threeDevices([event('E')])
+    await turnOffSync(h.ipad.db)
+    await hours(h, 1, [])
+    h.ipad.clock = h.phone.clock
+    await h.ipad.update('events', 'E', { title: 'iPad' })
+    await h.phone.update('events', 'E', { title: 'phone' })
+    expect((await h.ipad.get('events', 'E'))?.updated_at).toBe((await h.phone.get('events', 'E'))?.updated_at)
+    await claim(h)
+    await ok(h.phone)
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+    // As in 8.3: the larger device id.
+    const title = h.ipad.deviceId > h.phone.deviceId ? 'iPad' : 'phone'
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('events', 'E'))?.title, d.name).toBe(title)
+  })
+
+  it('what an earlier run saved is not saved again when a row it left to others is edited on the iPad: a deletion and an edit elsewhere stand', async () => {
+    const h = await threeDevices([chore('A'), assigned('xA', 'A'), event('E'), dinner('M'), pantryItem('p', 'Flour', '5')], 1)
+    await turnOffSync(h.ipad.db)
+    // New to iCloud: the zone the Replace found does not have them.
+    for (const row of [chore('N'), dinner('D', '2026-12-08'), pantryItem('q', 'Oats', '1')]) await h.ipad.insert(...row)
+    await claim(h)
+    await hours(h, 1, [])
+    await h.phone.update('events', 'E', { title: 'phone' })
+    await ok(h.phone)
+    let stopped = false
+    h.ck.onBefore(async (call) => {
+      if (call.method === 'modifyAtomic' && h.ck.rowNames(h.zone).includes('pantry_items:q') && h.ck.rowNames(h.zone).includes('meals:D')) stopped = true
+      if (stopped) h.ck.network = false
+    })
+    // Nothing after the pantry items is sent.
+    for (const id of ['z1', 'z2', 'z3']) await h.ipad.insert('recipes', { id, household_id: 'h1', title: id })
+    await h.ipad.upload()
+    h.ck.onBefore(null)
+    h.ck.network = true
+    await hours(h, 2, [h.phone, h.tablet])
+    await h.phone.remove('tasks', 'A')
+    await h.phone.update('tasks', 'N', { title: 'phone' })
+    await h.phone.update('meals', 'D', { date: '2026-12-09' })
+    await h.phone.update('pantry_items', 'q', { name: 'Rye', name_key: 'rye' })
+    await hours(h, 2, [h.phone, h.tablet])
+    await h.ipad.update('events', 'E', { title: 'iPad' })
+    await upload(h)
+    await expectRows(h, ['events:E', 'tasks:N', 'meals:D', 'pantry_items:q'], ['tasks:A', 'task_members:xA'])
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect((await d.get('events', 'E'))?.title, d.name).toBe('iPad')
+      expect((await d.get('tasks', 'N'))?.title, d.name).toBe('phone')
+      expect((await d.get('meals', 'D'))?.date, d.name).toBe('2026-12-09')
+      expect((await d.get('pantry_items', 'q'))?.name, d.name).toBe('Rye')
+    }
   })
 
   it.each([[true], [false]])('a series others changed meanwhile, split on the iPad before the Replace: %s', async (split) => {
@@ -926,7 +1030,7 @@ describe('what the screen says about changes that wait for a Replace', () => {
     expect(waiting).toBeGreaterThan(5)
     expect(status).toMatchObject({ heldBack: 0, savesWaiting: 0, deletionsWaiting: 0, replaceWaiting: waiting })
     expect(countLines(status)).toEqual([
-      `${waiting} changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent after a day or two.`,
+      `${waiting} changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent without waiting any longer after a while.`,
     ])
     await upload(h)
     await syncUntilQuiet([h.ipad, h.phone, h.tablet])
@@ -957,7 +1061,7 @@ describe('what the screen says about changes that wait for a Replace', () => {
     expect(countLines(status)).toEqual([
       '1 change on this device cannot be shared. It is tried again after the next edit or an app update.',
       '1 more change waits for it.',
-      `${deletions} changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent after a day or two.`,
+      `${deletions} changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent without waiting any longer after a while.`,
     ])
     expect(turnOffQuestion({ pending: 9, uploading: false, status }).message).toContain(
       `That includes 2 changes that iCloud refuses or that wait for one. ${deletions} changes wait for another device to finish replacing the household in iCloud.`
