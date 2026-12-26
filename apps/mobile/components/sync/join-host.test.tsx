@@ -642,3 +642,31 @@ describe('the join sheet, the re-accept could not check with iCloud (#338)', () 
     m.unmount()
   })
 })
+
+describe('the join sheet and a full iCloud account (#461)', () => {
+  const OWNERS = "The owner's iCloud storage is full. The owner can free up space or get more iCloud storage; then try again."
+  const full = async () => {
+    throw new SharingError('quotaExceeded')
+  }
+
+  it('a pasted link: the storage that is full is the owner\u2019s', async () => {
+    state.runtime = fakeRuntime({ resolveInvitationLink: full })
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.openPaste())
+    await settle()
+    await type(m.host, 'Invitation link', 'https://www.icloud.com/share/x')
+    await press(m.host, 'Continue')
+    expect(text(m.host)).toContain(OWNERS)
+    m.unmount()
+  })
+
+  it('a join: the same', async () => {
+    state.runtime = fakeRuntime({ joinInvitation: full })
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    await press(m.host, 'Join')
+    expect(text(m.host)).toContain(OWNERS)
+    m.unmount()
+  })
+})

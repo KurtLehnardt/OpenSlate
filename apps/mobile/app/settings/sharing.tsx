@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
@@ -14,6 +14,7 @@ import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRun
 import { householdJoin } from '../../components/sync/syncStore'
 import {
   getIncludePhotosAndVideos,
+  photosAndVideosBytes,
   setIncludePhotosAndVideos,
   sharedFileCounts,
   sharingCopy,
@@ -26,6 +27,7 @@ import {
 } from '../../components/sync/syncRuntime'
 import { deleteInviteQrCodes } from '../../lib/backup/cache-files'
 import { dayKeyLabel } from '../../lib/dates'
+import { formatBytes } from '../../lib/backup/archive'
 import { eraseFlow } from '../../lib/backup/flows'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { logError } from '../../lib/logger'
@@ -49,6 +51,7 @@ const {
   backUpRoute,
   countLines,
   errorText,
+  failureCode,
   fileCountLines,
   heldBackLabel,
   joinMessage,
@@ -58,6 +61,7 @@ const {
   ownerMessage,
   participantLine,
   removeQuestion,
+  saysStorageFull,
   sharingErrorText,
   stalledText,
   statusText,
@@ -198,6 +202,16 @@ export default function HouseholdSharingScreen() {
     }
   }, [enabledNow, view])
 
+  /**
+   * The size of the photos and videos here, read only when the words will name it, and once while they do (#461): the
+   * read is synchronous, and a new view comes every second during a run.
+   */
+  const showSize = view !== null && enabledNow && includeFiles === true && !view.upload && view.pending === 0 && saysStorageFull(view.status)
+  const mediaSize = useMemo(() => {
+    const bytes = showSize ? photosAndVideosBytes() : null
+    return bytes ? formatBytes(bytes) : null
+  }, [showSize])
+
   /** Include photos and videos on or off on this device; the next run follows it. */
   const toggleIncludeFiles = () => {
     if (includeFiles === null) return
@@ -218,7 +232,7 @@ export default function HouseholdSharingScreen() {
       setPeople(await runtime.people())
       setPeopleError(null)
     } catch (err) {
-      setPeopleError(sharingErrorText(err instanceof SharingError ? err.code : 'internalError'))
+      setPeopleError(sharingErrorText(failureCode(err) ?? 'internalError'))
       if (!(err instanceof SharingError)) logError('sync', err, { op: 'people' })
     }
   }, [runtime])
@@ -248,11 +262,9 @@ export default function HouseholdSharingScreen() {
     try {
       await fn()
     } catch (err) {
-      if (err instanceof SharingError) await alert({ title: 'Household sharing', message: sharingErrorText(err.code) })
-      else {
-        logError('sync', err, { op: kind })
-        await alert(FAILED)
-      }
+      if (!(err instanceof SharingError)) logError('sync', err, { op: kind })
+      const code = failureCode(err)
+      await alert(code ? { title: 'Household sharing', message: sharingErrorText(code, { invited: view?.zone?.scope === 'shared' }) } : FAILED)
     } finally {
       setBusy(null)
       await refresh()
@@ -545,13 +557,16 @@ export default function HouseholdSharingScreen() {
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Status</Text>
         {view ? (
           <Text style={[styles.body, { color: colors.textPrimary }]} accessibilityLiveRegion="polite">
-            {statusText(view, formatTime)}
+            {statusText(view, formatTime, { mediaSize, photosCanHelp: includeFiles === true })}
           </Text>
         ) : (
           <ActivityIndicator color={accent} />
         )}
-        {enabled && view?.upload && view.status.lastError && !view.status.paused ? (
-          <Text style={[styles.hint, { color: colors.textSecondary }]}>{errorText(view.status.lastError)}</Text>
+        {enabled && view?.upload && view.status.lastError && !view.status.paused && !(view.running && saysStorageFull(view.status)) ? (
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            {/* An upload sends rows only: turning off photos would make no room for it (#461). */}
+            {errorText(view.status.lastError, { invited: view.zone?.scope === 'shared', photosCanHelp: false })}
+          </Text>
         ) : null}
         {enabled && view && view.pending > 0 && !view.upload ? (
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
