@@ -1597,7 +1597,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       seriesChanges.placed.add(w.id)
     }
   }
-  for (const name of [...moved, ...movedOnly.map((m) => recordName(m.table, m.id))]) seriesChanges.placed.add(parseRecordName(name)!.rowId)
   const waits = (id: string) => !writtenNow.has(recordName('events', id)) && waiting(recordName('events', id))
   // A split that is sent in two requests: its new series is here, the end of the old one is still to come. What this
   // device did to the old one meanwhile is merged with the version that the split was made from.

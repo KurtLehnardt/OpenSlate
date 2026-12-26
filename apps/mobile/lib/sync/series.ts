@@ -82,6 +82,8 @@ export interface SeriesRest {
   after: string
   /** The mark after which either version deleted every day, up to `was`, the last day that both knew. */
   deletedFrom: { won: string | null; lost: string | null; was: string | null } | null
+  /** The day from which either version gave its days to a new series: it ended there, with no such mark. */
+  split: { won: string | null; lost: string | null }
   /** The end that one side gave the series while the other split it: the day the series had ended on, and the new one. */
   end: { was: string | null; now: string | null } | null
 }
@@ -112,12 +114,13 @@ export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost
   /** Whether a version made the series end sooner than `base` did. The end of one that only moved to other days did not change. */
   const shortened = (v: SeriesVersion, last: string | null) => !base || (endOf(v.rule) !== endOf(base.rule) && sooner(last, was))
   const [wonShort, lostShort] = [shortened(won, wonLast), shortened(lost, lostLast)]
-  let rule = won.rule
-  if (lostShort && sooner(lostLast, wonLast)) {
-    // A COUNT says how many days are left, not up to when: up to the first one it left out.
-    const next = base && /COUNT=/i.test(lost.rule) ? nextOccurrence(base.rule, lost.start, `${lostLast}${LAST_SECOND}`) : null
-    rule = endedAfter(won.rule, won.start, `${next ? moveDay(dayOf(next), -1) : lostLast}${LAST_SECOND}`)
+  /** The first day that a version that ends sooner left out. A COUNT says how many days are left, not up to when. */
+  const firstLeftOut = (v: SeriesVersion, last: string | null) => {
+    const next = base && /COUNT=/i.test(v.rule) ? nextOccurrence(base.rule, v.start, `${last}${LAST_SECOND}`) : null
+    return next ? dayOf(next) : moveDay(last!, 1)
   }
+  let rule = won.rule
+  if (lostShort && sooner(lostLast, wonLast)) rule = endedAfter(won.rule, won.start, `${moveDay(firstLeftOut(lost, lostLast), -1)}${LAST_SECOND}`)
   else if (base && !lostShort && endOf(lost.rule) !== endOf(base.rule) && sameRule(won.rule, base.rule) && sameRule(withoutEnd(lost.rule), withoutEnd(base.rule))) rule = lost.rule
 
   let rest: SeriesRest | null = null
@@ -127,10 +130,12 @@ export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost
       { days: byWon, last: wonLast, rule: won.rule },
       { days: byLost, last: lostLast, rule: lost.rule },
     ]
-    rest = { after, deletedFrom: null, end: null }
+    rest = { after, deletedFrom: null, split: { won: null, lost: null }, end: null }
     if (base) {
       const [byWonFrom, byLostFrom] = sides.map((s) => s.days.filter(isDeletedFromMark).sort()[0] ?? null)
       if (byWonFrom ?? byLostFrom) rest.deletedFrom = { won: byWonFrom, lost: byLostFrom, was }
+      if (wonShort && !byWonFrom) rest.split.won = firstLeftOut(won, wonLast)
+      if (lostShort && !byLostFrom) rest.split.lost = firstLeftOut(lost, lostLast)
       for (const s of sides) if (s.last !== after && endOf(s.rule) !== endOf(base.rule)) rest.end = { was, now: s.last }
     }
   }
@@ -294,13 +299,14 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   }
   /**
    * The days of `from` after the mark `x` were deleted: delete them in the series that splits on the other side made of
-   * them at the same time. One that iCloud had before is another matter, with all that comes after it. Whether there is one.
+   * them at the same time. One that iCloud had before is another matter, with all that comes after it, unless it is of a
+   * split here (`mySplit`) whose other half, the end of the old series, is still to go. Whether there is one.
    */
-  const deleteOn = (from: Series, x: string, had: (s: Series) => boolean): boolean => {
+  const deleteOn = (from: Series, x: string, had: (s: Series) => boolean, mySplit: string | null = null): boolean => {
     const since = (y: Series) => wallClockDiffMs(y.start, y.cut === null ? `${dayOf(y.start)}T00:00:00` : `${y.cut}T00:00:00`)
     let found = false
     for (const s of laterThan(from).filter(had)) {
-      if (hooks.known(s.id) && !step.arrived.has(s.id)) break
+      if (hooks.known(s.id) && !step.arrived.has(s.id) && s.cut !== mySplit) break
       found = true
       const mark = shiftWallClock(x, since(s) - since(from))
       const end = s.rule === null ? dayOf(s.start) : lastDay({ rule: s.rule, start: s.start })
@@ -332,8 +338,9 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       const lies = (x: Series) => x.cut! > rest.after && !sooner(was, moveDay(x.cut!, movedBy(s)))
       // Only what the other side made of the days: who deletes them after a split of their own means the days between.
       const [here, there] = wonHere ? [won, lost] : [lost, won]
+      const mySplit = wonHere ? rest.split.won : rest.split.lost
       if (here && deleteOn(s, here, (x) => lies(x) && step.arrived.has(x.id) && !beyond(s, here, x, true)) && dayOf(here) > rest.after) dropDay(s, here)
-      if (there && deleteOn(s, there, (x) => lies(x) && !step.received.has(x.id) && !beyond(s, there, x, false)) && dayOf(there) > rest.after) dropDay(s, there)
+      if (there && deleteOn(s, there, (x) => lies(x) && !step.received.has(x.id) && !beyond(s, there, x, false), mySplit && moveDay(mySplit, -movedBy(s))) && dayOf(there) > rest.after) dropDay(s, there)
     }
     handOver(s, false)
     const next = laterThan(s).find((x) => x.cut! > rest.after)
@@ -348,12 +355,22 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     }
   }
 
+  /** Whether a series had days here together with another one that splits made of the same: a person let the two overlap. */
+  const overlapped = (y: Series) => {
+    const was = (s: Series) => step.before.get(s.id) ?? (step.received.has(s.id) ? null : now.get(s.id))
+    const a = was(y)
+    return !!a && [...series.values()].some((s) => {
+      const b = s !== y && s.root === y.root && !deleted.has(s) ? was(s) : null
+      return !!b && !sooner(lastDay(a), dayOf(b.start)) && !sooner(lastDay(b), dayOf(a.start))
+    })
+  }
+
   // Rule 3: a series that is new here next to one that was here, from two splits.
   for (const id of [...step.arrived].sort()) {
     const x = series.get(id)
     const cut = x?.cut ?? null
     if (!x || cut === null || hooks.waiting(x.id)) continue
-    const family = [...series.values()].filter((y) => y !== x && y.root === x.root && !deleted.has(y) && !step.received.has(y.id) && !hooks.waiting(y.id))
+    const family = [...series.values()].filter((y) => y !== x && y.root === x.root && !deleted.has(y) && !step.received.has(y.id) && !hooks.waiting(y.id) && !overlapped(y))
     /** Series that this device made or changed without knowing of this one, and that iCloud has already. */
     const apart = new Set(hooks.late(x.id) ? family.filter((y) => hooks.own(y.id)) : [])
     // What a series still has of its days, because this one waited in quarantine.
@@ -414,13 +431,12 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       await remove(o.id)
       continue
     }
-    const moves = s.id !== o.series || slot !== o.slot
-    if (moves) {
+    if (s.id !== o.series || slot !== o.slot) {
       ;[o.series, o.slot] = [s.id, slot]
       await t.run(`UPDATE events SET recurrence_parent_id = ?, original_start = ?, updated_at = '#' WHERE id = ?`, [s.id, slot, o.id])
       await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [o.updatedAt, o.id])
     }
-    if (placed || moves) slots.add(key(o))
+    if (placed) slots.add(key(o))
   }
 
   // Rule 7: one edited day per series and day. Two that came together were there together for whoever sent them.

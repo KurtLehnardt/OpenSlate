@@ -55,9 +55,9 @@ async function does(d: SimDevice, fn: (r: Repos) => Promise<unknown>): Promise<v
 }
 
 /** What the calendar of a device shows: day (and time, when it is not five), title and people. */
-async function calendar(d: SimDevice): Promise<string[]> {
-  const rows = await createRepos(d.db).events.listRange('h1', FROM, TO)
-  return expandEventRows(rows, FROM, TO).map((e) => {
+async function calendar(d: SimDevice, to = TO): Promise<string[]> {
+  const rows = await createRepos(d.db).events.listRange('h1', FROM, to)
+  return expandEventRows(rows, FROM, to).map((e) => {
     const time = e.start_time.slice(11, 16)
     return `${Number(e.start_time.slice(8, 10))}${time === '17:00' ? '' : ` ${time}`} ${e.title}${e.memberIds.join() === 'm1' ? '' : ` (${[...e.memberIds].sort().join('+')})`}`
   }).sort()
@@ -373,6 +373,23 @@ describe('an end that a person took away on purpose stays away (8.11 rule 1)', (
   })
 })
 
+describe('one splits a series that repeats weekly, the other moves it by two days', () => {
+  it.each([
+    ['it repeats five times', 'FREQ=WEEKLY;COUNT=5'],
+    ['it repeats until a day', 'FREQ=WEEKLY;UNTIL=20261231T235959Z'],
+  ])('%s: the old series keeps every day before the split', async (_what, rule) => {
+    for (const order of ORDERS) {
+      const h = await house(rule)
+      await split(16, 'Violin')(h.ipad)
+      h.phone.tick(60_000)
+      await edit(2, { start_time: at(4), end_time: at(4, '18:00:00') }, 'all')(h.phone)
+      await syncUntilQuiet(order.map((i) => h.all[i]))
+      for (const d of h.all) expect(await calendar(d, '2027-01-31T00:00:00'), `${order.join()}: ${d.name}`).toEqual(['11 Piano', '16 Violin', '23 Violin', '30 Violin', '4 Piano'])
+      await settled(h, order.join())
+    }
+  })
+})
+
 describe('two splits of one series (8.11 rules 2 and 3, #454)', () => {
   const twoSeries = (later: number) => async (h: House) => expect((await h.ipad.all('events')).map((e) => e.id)).toEqual(['S', 'S.20261204', `S.202612${String(later).padStart(2, '0')}`])
 
@@ -492,6 +509,48 @@ describe('both delete "this and following", and one of them has split the series
   story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
 })
 
+describe('a split that is sent in two requests, and the same days are deleted meanwhile (8.11 rule 4)', () => {
+  /** The iPad sends the new series, and `then` happens before it can send the end of the old one. */
+  const sendsNew = (h: House, then: () => Promise<void> | void) => {
+    h.ck.onAfter(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'owner' || !(call.saves ?? []).includes('events:S.20261204')) return
+      h.ck.onAfter(null)
+      await then()
+    })
+  }
+  const ended = async (h: House) => {
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual(days('Piano', 2, 3))
+    await settled(h, 'the end')
+  }
+
+  it('the other device has the new series when it sends the deletion', async () => {
+    const h = await house()
+    h.ipad.remake({ batchSize: 1 })
+    await split(4, 'Violin')(h.ipad)
+    await remove(4, 'thisAndFollowing')(h.phone)
+    sendsNew(h, async () => void expect((await h.phone.sync()).kind).toBe('ok'))
+    await h.ipad.sync()
+    await ended(h)
+  })
+
+  it('the other device sends the deletion before it has the new series', async () => {
+    const h = await house()
+    h.ipad.remake({ batchSize: 1 })
+    await split(4, 'Violin')(h.ipad)
+    await remove(4, 'thisAndFollowing')(h.phone)
+    // The phone has looked at the zone, and has not sent anything yet, when the iPad begins and loses the network half way.
+    h.ck.onBefore(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      h.ck.onBefore(null)
+      sendsNew(h, () => h.ck.inject({ method: 'modifyAtomic', code: 'networkFailure', user: 'owner' }))
+      expect((await h.ipad.sync()).kind).not.toBe('ok')
+    })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await ended(h)
+  })
+})
+
 describe('one sync is enough', () => {
   /** The iPad does `a` and syncs; the phone, which did `b`, shows all as it must be after its first sync. */
   const atOnce = (title: string, a: Act, b: Act, expected: string[], whilePushing = false) =>
@@ -607,6 +666,32 @@ describe('what a person does after it was settled', () => {
     await settled(h, 'the end')
   })
 
+  it('a deleted day that a person let come back in the new series stays, also when the old one is settled again', async () => {
+    const h = await house()
+    await split(4, 'Violin')(h.ipad)
+    await remove(6, 'this')(h.phone)
+    await syncUntilQuiet(h.all)
+    await edit(4, { recurrence_rule: 'FREQ=DAILY;UNTIL=20261209T235959Z' }, 'all')(h.ipad)
+    await syncUntilQuiet(h.all)
+    await rename('Piano with Eva')(h.ipad)
+    await remove(3, 'thisAndFollowing')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect((await calendar(d)).filter((x) => !x.startsWith('2')), d.name).toEqual(days('Violin', 4, 9))
+    await settled(h, 'the end')
+  })
+
+  it('a day that was split off alone and repeats now is no new split: it keeps its days beside one', async () => {
+    const h = await house()
+    await split(6, 'Exam', { recurrence_rule: null })(h.ipad)
+    await rename('Piano', { recurrence_rule: 'FREQ=DAILY' })(h.ipad)
+    await syncUntilQuiet(h.all)
+    await does(h.ipad, (r) => updateEvent(r, { id: 'S.20261206', fields: { recurrence_rule: 'FREQ=DAILY;INTERVAL=3' } }))
+    await split(8, 'Drums')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 7), ...days('Drums', 8, 9), '6 Exam', '9 Exam'].sort())
+    await settled(h, 'the end')
+  })
+
   it('a person can let two new series overlap: no other device takes days away for that', async () => {
     const h = await house()
     await split(6, 'Violin')(h.ipad)
@@ -651,11 +736,27 @@ describe('what the merge has to work with', () => {
   const forget = async (h: House, value: string | null) => {
     for (const d of h.all) await (value === null ? d.db.run(`DELETE FROM kv WHERE key = 'sync.seriesBase'`) : d.db.run(`UPDATE kv SET value = ? WHERE key = 'sync.seriesBase'`, [value]))
   }
+  it('the common version is written only when it changed', async () => {
+    const h = await house()
+    await h.phone.db.exec('CREATE TEMP TABLE written (key TEXT)')
+    for (const op of ['INSERT', 'UPDATE']) {
+      await h.phone.db.exec(`CREATE TEMP TRIGGER on_${op} AFTER ${op} ON main.kv WHEN new.key = 'sync.seriesBase' BEGIN INSERT INTO written VALUES (new.key); END`)
+    }
+    const written = async () => (await h.phone.db.all('SELECT key FROM written')).length
+    await h.ipad.insert('lists', { id: 'l2', household_id: 'h1', name: 'Trip' })
+    await rename('Violin')(h.ipad)
+    await syncUntilQuiet(h.all)
+    expect(await written()).toBe(0)
+    await remove(4, 'this')(h.ipad)
+    await syncUntilQuiet(h.all)
+    expect(await written()).toBe(1)
+  })
+
   // The app was updated while a change waited, or the key is damaged.
   for (const [what, value] of [
     ['no common version', null],
     ['a damaged one', '{"S":{"rule":7,"start":"2026-12-02T17:00:00","exdates":[]},"T":[]}'],
-    ['one without its start', '{"S":{"rule":"FREQ=DAILY","exdates":[]}}'],
+    ['one without its start', '{"S":{"rule":"FREQ=DAILY","exdates":["2026-12-08T17:00:00"]}}'],
     ['no JSON', '{'],
   ] as const) {
     it(`${what}: the deleted days of both and the sooner end stand`, async () => {
@@ -878,6 +979,20 @@ describe('a version that a stricter build cannot take yet', () => {
     await ipad.update('events', 'c', { recurrence_parent_id: 'S.20261204' })
     expect(await settle('a', 'c')).toEqual([[], ['a S', 'b S.20261204', 'c S.20261204']])
     expect(await settle()).toEqual([['b'], ['a S.20261204', 'c S.20261204']])
+  })
+
+  it('a change that is still to go when the app is updated is settled with what waited', async () => {
+    const h = await house()
+    h.phone.remake({ extraValidate: (_table, row) => (row.title === 'Violin' ? 'not yet' : null) })
+    await split(4, 'Violin')(h.ipad)
+    await remove(6, 'this')(h.phone)
+    expect((await h.ipad.sync()).kind).toBe('ok')
+    h.ck.inject({ method: 'modifyAtomic', code: 'networkFailure', user: 'parent2' })
+    expect((await h.phone.sync()).kind).not.toBe('ok')
+    h.phone.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([h.phone, h.ipad, h.tablet])
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Violin', 7, 9)])
+    await settled(h, 'the end')
   })
 
   it.each([

@@ -14,6 +14,7 @@ import { deleteEvent, updateEvent, type EditMode, type EventFields } from '../ev
 import { expandEventRows, shiftWallClock } from '../recurrence'
 import { perfBudget } from '../testing/perf-budget'
 import { FakeCloudKit } from './testing/fake-cloudkit'
+import { turnOffSync } from './state'
 import { makeDevice, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
 
 const [FROM, TO] = ['2026-11-20T00:00:00', '2027-01-20T00:00:00']
@@ -97,9 +98,11 @@ async function same(h: House, when: string): Promise<void> {
 
 // --- stories -------------------------------------------------------------------------------
 
-type Step = 'sync' | { on: 'ipad' | 'phone' | 'tablet'; day: number; title?: string; mode?: EditMode; fields?: EventFields; time?: string }
+type Step = 'sync' | { syncs: 'phone' } | { uploads: 'ipad' } | { on: 'ipad' | 'phone' | 'tablet'; day: number; title?: string; mode?: EditMode; fields?: EventFields; time?: string }
 
-/** One person after the other. 'sync': everybody syncs. At the end everybody does, and all is as on the device alone. */
+/**
+ * One person after the other. 'sync': everybody syncs. `uploads`: a device that had sync off merges its household, which is
+ * the same, with the one in iCloud, and does not look at the zone after it. At the end everybody does, and all is as on the device alone. */
 function story(title: string, rows: readonly Row[], steps: readonly Step[], opts: { before?: (h: House) => Promise<void>; shows?: string[] } = {}): void {
   it(title, async () => {
     const h = await house(rows)
@@ -107,6 +110,16 @@ function story(title: string, rows: readonly Row[], steps: readonly Step[], opts
       if (s === 'sync') {
         await syncUntilQuiet(h.all)
         await same(h, 'on the way')
+        continue
+      }
+      if ('syncs' in s) {
+        expect((await h[s.syncs].sync()).kind).toBe('ok')
+        continue
+      }
+      if ('uploads' in s) {
+        await turnOffSync(h[s.uploads].db)
+        expect((await h[s.uploads].engine.replace(ownerZone('owner'), { merge: true })).kind).toBe('uploading')
+        expect(await h[s.uploads].upload()).toEqual({ kind: 'uploaded' })
         continue
       }
       const device = h[s.on]
@@ -165,6 +178,31 @@ describe('one person at a time: everybody has what the person saw who made the c
       await h.tablet.db.run(`DELETE FROM kv WHERE key IN ('sync.overrideMasters', 'sync.seriesBase')`)
     },
   })
+
+  story('a new series that goes on beside an earlier one, and the device that made the earlier one reads the whole zone', daily, [
+    { on: 'ipad', day: 6, mode: following, fields: { title: 'Violin' } },
+    'sync',
+    { on: 'phone', day: 4, mode: following, fields: { title: 'Drums', recurrence_rule: 'FREQ=DAILY' } },
+  ], { before: async (h) => h.ck.expireTokens(ownerZone('owner')) })
+
+  /** The iPad lets the old series go on beside the new one. */
+  const beside: Step[] = [
+    { on: 'ipad', day: 4, mode: following, fields: { title: 'Violin' } },
+    { on: 'ipad', day: 2, fields: { recurrence_rule: 'FREQ=DAILY' } },
+    'sync',
+  ]
+  story('the old series goes on beside the new one, somebody splits it again, and the device that made both reads the whole zone', daily, [
+    ...beside,
+    { on: 'phone', day: 8, title: 'Piano', mode: following, fields: { title: 'Drums' } },
+  ], { before: async (h) => h.ck.expireTokens(ownerZone('owner')) })
+  for (const [act, what] of [[{ day: 8, title: 'Piano' }, 'the old one'], [{ day: 8, title: 'Violin' }, 'the new one']] as const) {
+    story(`the old series goes on beside the new one on a device that has merged, and before its next sync somebody splits ${what}`, daily, [
+      ...beside,
+      { uploads: 'ipad' },
+      { syncs: 'phone' },
+      { on: 'phone', mode: following, fields: { title: 'Drums' }, ...act },
+    ])
+  }
 
   story('one day is split off, the old series goes on, and later that day repeats too', daily, [
     { on: 'ipad', day: 6, mode: following, fields: { title: 'Exam', recurrence_rule: null } },
@@ -300,10 +338,14 @@ async function live(seed: number): Promise<string | null> {
   const rule = r.pick(RULES)
   const old = r.chance(0.5)
   const h = await house(old ? oldRows(r, rule) : [row('S', 2, rule)])
-  /** Another person on another device each time, once everybody has synced; or the same one, and the others sync now and then. */
-  const everybody = r.chance(0.5)
+  /**
+   * 'turns': another person each time, once everybody has synced. 'one': always the same one, and the others sync now and
+   * then. 'note': the same, but somebody else writes a note on one of the events just before, without knowing of it. That is
+   * a change at the same time, but not one of any day.
+   */
+  const how = r.pick(['turns', 'one', 'note'] as const)
   const wholeZone = r.chance(0.5) ? 0.2 : 0
-  const diary = [`${rule}${old ? ', from an older version' : ''}`]
+  const diary = [`${rule}, ${how}${old ? ', from an older version' : ''}`]
   if (old) {
     for (const d of h.all) if (r.chance(0.7)) await d.db.run(`DELETE FROM kv WHERE key IN ('sync.overrideMasters', 'sync.seriesBase')`)
     diary.push(...(await calendar(h.alone)).filter((x) => !x.includes('Piano')))
@@ -324,7 +366,18 @@ async function live(seed: number): Promise<string | null> {
   for (let i = 1; i <= ACTS; i++) {
     clock += 60_000 * (1 + r.int(600))
     for (const d of h.all) d.clock = clock
-    if (everybody) actor = r.pick(h.all)
+    if (how === 'turns') actor = r.pick(h.all)
+    if (how === 'note' && i % 3 === 1) {
+      await syncUntilQuiet(mixed())
+      const other = r.pick(h.all.filter((d) => d !== actor))
+      const e = r.pick((await entries(other)).filter((x) => x.series_id !== null))
+      if (e) {
+        diary.push(`${other.name}: ${text(e)}: a note`)
+        const mode = e.id.includes('~') ? 'all' : 'this'
+        await does(other, other.tick(), (repos) => updateEvent(repos, { id: e.id, editMode: mode, fields: { description: `Note ${i}` } }))
+      }
+    }
+    for (const d of h.all) d.clock = clock + 10_000
     const list = await entries(actor)
     const shown = list.map(text)
     const e = r.pick(list.filter((x) => x.start_time < at(28) && shown.filter((y) => y === text(x)).length === 1))
@@ -339,11 +392,11 @@ async function live(seed: number): Promise<string | null> {
       h.ck.expireTokens(ownerZone('owner'))
       diary.push('the tokens expire')
     }
-    if (everybody) {
+    if (how === 'turns' || (how === 'note' && i % 3 === 0)) {
       await syncUntilQuiet(mixed())
       const bad = await wrong()
       if (bad) return bad
-    } else {
+    } else if (how === 'one') {
       for (const d of h.all) {
         if (!r.chance(d === actor ? 0.6 : 0.35)) continue
         diary.push(`${d.name} syncs`)
