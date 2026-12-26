@@ -37,10 +37,10 @@ async function household() {
 
 type Household = Awaited<ReturnType<typeof household>>
 
-/** The iPad replaces the household, and `during` happens before its first request that writes. */
-async function duringReplace(h: Household, how: 'in one run' | 'stopped', during: () => Promise<void>): Promise<void> {
+/** The iPad replaces the household, or merges with it, and `during` happens before its first request that writes. */
+async function duringReplace(h: Household, how: 'in one run' | 'stopped', during: () => Promise<void>, merge = false): Promise<void> {
   await turnOffSync(h.ipad.db)
-  expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+  expect((await h.ipad.engine.replace(zone, { merge })).kind).toBe('uploading')
   let once = false
   ck.onBefore(async (c) => {
     if (c.method !== 'modifyAtomic' || once) return
@@ -371,6 +371,115 @@ describe('a dinner on a day that a person gave to it while a Replace was stopped
     expect((await h.ipad.upload()).kind).toBe('uploaded')
     await converge(h)
     for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-05', 'Q 2026-12-10'])
+  })
+})
+
+describe('a merge that stopped and goes on (#432)', () => {
+  /** N is on the 7th, and M, created later, on the 5th with an event. The iPad is off when `before` happens there. */
+  const merged = async (h: Household, during: () => Promise<void>, before: () => Promise<void> = async () => undefined) => {
+    await dinner(h.phone, 'N', '2026-12-07')
+    later(h, 60_000)
+    await dinner(h.phone, 'M', '2026-12-05')
+    await h.phone.insert('events', { id: 'E', household_id: 'h1', title: 'M', start_time: '2026-12-05T18:00:00', meal_id: 'M' })
+    await syncUntilQuiet(h.all)
+    later(h, 60_000)
+    await turnOffSync(h.ipad.db)
+    // Something to send, so that the merge has a request to stop at.
+    await item(h.ipad, 'I', 'Rice', '1')
+    await before()
+    later(h, 60_000)
+    await duringReplace(h, 'stopped', during, true)
+    later(h, 60_000)
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    later(h, 60_000)
+  }
+  /** The phone moves M to the 6th, where the tablet planned W, and M loses. Its deletion waits. */
+  const loses = async (h: Household) => {
+    await h.phone.update('meals', 'M', { date: '2026-12-06' })
+    later(h, 60_000)
+    await dinner(h.tablet, 'W', '2026-12-06')
+    await h.tablet.sync()
+    await h.phone.sync()
+    expect(await meals(h.phone)).toEqual(['N 2026-12-07', 'W 2026-12-06'])
+    later(h, 60_000)
+  }
+
+  it.each([false, true])('does not bring back a deleted dinner whose day a person gave to another one (edited on the merging device before: %s)', async (edited) => {
+    const h = await household()
+    await merged(h, async () => {
+      await h.phone.remove('meals', 'M')
+      await h.phone.update('meals', 'N', { date: '2026-12-05' })
+      await h.phone.sync()
+    }, () => (edited ? h.ipad.update('meals', 'M', { title: 'M with rice' }) : Promise.resolve()))
+    await converge(h)
+    for (const d of h.all) expect([await meals(d), await events(d)]).toEqual([['N 2026-12-05'], []])
+  })
+
+  it.each([false, true])('leaves a dinner where another device moved it, when that gave its day to another one (edited on the merging device before: %s)', async (edited) => {
+    const h = await household()
+    await merged(h, async () => {
+      await h.phone.update('meals', 'M', { date: '2026-12-09' })
+      await h.phone.update('events', 'E', { start_time: '2026-12-09T18:00:00' })
+      await h.phone.update('meals', 'N', { date: '2026-12-05' })
+      await h.phone.sync()
+    }, () => (edited ? h.ipad.update('meals', 'M', { title: 'M with rice' }) : Promise.resolve()))
+    await converge(h)
+    for (const d of h.all) expect([await meals(d), await events(d)]).toEqual([['M 2026-12-09', 'N 2026-12-05'], ['E 2026-12-09']])
+  })
+
+  it('leaves a dinner where a person moved it on this device before, when others gave its old day to another one', async () => {
+    const h = await household()
+    await merged(
+      h,
+      async () => {
+        await h.phone.update('meals', 'N', { date: '2026-12-10' })
+        await dinner(h.phone, 'P', '2026-12-07')
+        await h.phone.sync()
+      },
+      () => h.ipad.update('meals', 'M', { date: '2026-12-09' })
+    )
+    await converge(h)
+    for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-09', 'N 2026-12-10', 'P 2026-12-07'])
+  })
+
+  it.each(['another device', 'the merging device'] as const)('a dinner that %s moved is not taken for the one that lost, and the one that took its day keeps it', async (who) => {
+    const h = await household()
+    await merged(
+      h,
+      async () => {
+        await loses(h)
+        if (who === 'the merging device') return
+        await h.tablet.update('meals', 'M', { date: '2026-12-09' })
+        await h.tablet.sync()
+      },
+      async () => {
+        if (who === 'the merging device') await h.ipad.update('meals', 'M', { date: '2026-12-09' })
+      }
+    )
+    await h.phone.update('meals', 'N', { date: '2026-12-05' })
+    await converge(h)
+    for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-09', 'N 2026-12-05', 'W 2026-12-06'])
+  })
+
+  it('a dinner that another device moved to the day a person here gave to a third one is not deleted for that one', async () => {
+    const h = await household()
+    await merged(h, async () => {
+      await loses(h)
+      await h.tablet.update('meals', 'M', { date: '2026-12-09' })
+      await h.tablet.sync()
+    })
+    await h.phone.update('meals', 'N', { date: '2026-12-09' })
+    await converge(h)
+    // Of two dinners on a day the one created last stays, as always.
+    for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-09', 'W 2026-12-06'])
+  })
+
+  it('the dinner that took the day keeps it when nobody moved the one that lost', async () => {
+    const h = await household()
+    await merged(h, () => loses(h))
+    await h.phone.update('meals', 'N', { date: '2026-12-05' })
+    await converge(h)
+    for (const d of h.all) expect(await meals(d)).toEqual(['N 2026-12-05', 'W 2026-12-06'])
   })
 })
 
