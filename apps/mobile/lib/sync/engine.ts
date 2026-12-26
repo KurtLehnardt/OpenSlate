@@ -1221,6 +1221,15 @@ export class SyncEngine {
     ) {
       for (const i of at) out[i] = { ...out[i], group: 'moves', op: { ...out[i].op, group: 'moves' } }
     }
+    // A dinner that lost its day can come back before its deletion is sent, and brings its event and the people on it
+    // back only while they are in iCloud (#425). So the noted deletions of that family go in one request, with those
+    // between them: the pull before a later request would bring back the dinner alone.
+    const family = new Set(['meals', ...CASCADE_CHILDREN.meals])
+    const noted = out.flatMap((item, i) => (item.op.kind === 'delete' && item.name in followed && family.has(item.table) ? [i] : []))
+    const [first, end] = [noted[0] ?? 0, (noted[noted.length - 1] ?? 0) + 1]
+    if (!ungrouped.has('followed') && noted.length >= 2 && end - first <= this.maxGroup && out.slice(first, end).every((item) => item.op.kind === 'delete' && item.group === undefined)) {
+      for (let i = first; i < end; i++) out[i] = { ...out[i], group: 'followed', op: { ...out[i].op, group: 'followed' } }
+    }
     // Swaps and chains of natural keys (8.1 step 2, #292): the log keeps no row data, so the
     // push cannot tell which save of a row already in the cloud frees the key another takes.
     // A natural-key table's saves of such rows that hold a key go in one atomic group, which
