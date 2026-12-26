@@ -159,6 +159,7 @@ describe('what a merge keeps (#432)', () => {
     await stoppedReplace(h, 1)
     // The iPad is off: it edits one chore, deletes another, adds a dinner and rice.
     await h.ipad.remove('tasks', 'gone')
+    await h.ipad.update('households', 'h1', { name: 'Renamed' })
     await h.ipad.insert(...dinner('ipadDinner', '2026-12-09'))
     await h.ipad.insert(...pantryItem('riceHere', 'Rice', '2'))
     // The phone goes on: someone on the deleted chore, another chore edited, the same dinner slot and the same item.
