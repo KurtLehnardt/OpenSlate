@@ -258,9 +258,9 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     handOver(s)
   }
   /** The deleted days of `from` that it no longer has go to the series that has them now. One without such a series (not here yet) stays. */
-  const handOver = (from: Series, marks = true) => {
+  const handOver = (from: Series, withMarks = true) => {
     const end = lastDay({ rule: from.rule!, start: from.start })
-    for (const x of from.exdates.filter((d) => sooner(end, dayOf(d)) && (marks || !isDeletedFromMark(d)))) {
+    for (const x of from.exdates.filter((d) => sooner(end, dayOf(d)) && (withMarks || !isDeletedFromMark(d)))) {
       if (isDeletedFromMark(x)) {
         if (!deleteOn(from, x, () => true)) continue
       } else {
@@ -302,6 +302,15 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     return found
   }
 
+  /**
+   * Whether `x` starts after a series that the person who left the mark in `from`, here or on the other side, had split off
+   * before: a series that is still there after the mark was made before the deletion, which went only up to it.
+   */
+  const beyond = (from: Series, mark: string, x: Series, here: boolean) =>
+    laterThan(from).some((y) => (here ? !step.arrived.has(y.id) : step.arrived.has(y.id) || hooks.known(y.id)) && y.cut! > moveDay(dayOf(mark), -movedBy(from)) && y.cut! < x.cut!)
+  /** The marks that people left, without those that the rules below add. */
+  const marks = new Map([...series.values()].map((s) => [s, s.exdates.filter(isDeletedFromMark)]))
+
   // Rule 4: what one side did to days that the other side's split took out of the series.
   for (const [id, { rest, wonHere }] of merged) {
     const s = series.get(id)
@@ -311,8 +320,8 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       const lies = (x: Series) => x.cut! > rest.after && !sooner(was, moveDay(x.cut!, movedBy(s)))
       // Only what the other side made of the days: who deletes them after a split of their own means the days between.
       const [here, there] = wonHere ? [won, lost] : [lost, won]
-      if (here && deleteOn(s, here, (x) => lies(x) && step.arrived.has(x.id)) && dayOf(here) > rest.after) dropDay(s, here)
-      if (there && deleteOn(s, there, (x) => lies(x) && !step.changed.has(x.id)) && dayOf(there) > rest.after) dropDay(s, there)
+      if (here && deleteOn(s, here, (x) => lies(x) && step.arrived.has(x.id) && !beyond(s, here, x, true)) && dayOf(here) > rest.after) dropDay(s, here)
+      if (there && deleteOn(s, there, (x) => lies(x) && !step.changed.has(x.id) && !beyond(s, there, x, false)) && dayOf(there) > rest.after) dropDay(s, there)
     }
     handOver(s, false)
     const next = laterThan(s).find((x) => x.cut! > rest.after)
@@ -343,7 +352,7 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     for (const y of series.values()) {
       if (y.root !== x.root || y.cut === null || step.arrived.has(y.id) || hooks.known(y.id) || deleted.has(y)) continue
       const [a, b] = y.cut < x.cut ? [y, x] : [x, y]
-      for (const mark of a.exdates.filter(isDeletedFromMark)) deleteOn(a, mark, (s) => s === b)
+      for (const mark of marks.get(a)!) deleteOn(a, mark, (s) => s === b && !beyond(a, mark, b, a === y))
     }
     for (const y of series.values()) {
       if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue

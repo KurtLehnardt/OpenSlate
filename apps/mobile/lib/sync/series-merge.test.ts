@@ -452,6 +452,28 @@ describe('both delete "this and following", and one of them has split the series
     ...days('Violin', 5, 6),
   ])
 
+  story('who splits the series and then deletes the days before that means no later days', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), split(9, 'Drums'), [
+    ...days('Piano', 2, 4),
+    ...days('Violin', 7, 8),
+    '9 Drums',
+  ])
+
+  story('also when the other splits twice', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), acts(split(4, 'Cello'), split(9, 'Drums')), [
+    ...days('Piano', 2, 3),
+    '4 Cello',
+    ...days('Violin', 7, 8),
+    '9 Drums',
+  ])
+
+  story('also when the series was split before both of them', acts(remove(5, 'thisAndFollowing'), split(4, 'Cello')), split(9, 'Drums'), [
+    ...days('Piano', 2, 3),
+    '4 Cello',
+    ...days('Violin', 7, 8),
+    '9 Drums',
+  ], { before: split(7, 'Violin') })
+
+  story('all that the other split off goes when only the other split', remove(5, 'thisAndFollowing'), acts(split(6, 'Cello'), split(8, 'Drums')), days('Piano', 2, 4))
+
   story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
 })
 
