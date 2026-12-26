@@ -476,6 +476,7 @@ describe('one sync is enough', () => {
   atOnce('a day edited for the first time goes to the new series', split(4, 'Violin'), one(5, 'Recital'), [...days('Piano', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 7)])
   atOnce('also when the old series was renamed there too', split(4, 'Violin'), acts(one(5, 'Recital'), rename('Cello')), [...days('Cello', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 7)])
   atOnce('when the split comes between the pull and the push: a deleted day', split(4, 'Violin'), remove(6, 'this'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), '7 Violin'], true)
+  atOnce('when the split comes between the pull and the push: "this and following" deleted from the same day', split(4, 'Violin'), remove(4, 'thisAndFollowing'), days('Piano', 2, 3), true)
   atOnce('when the split comes between the pull and the push: the end taken away', split(4, 'Violin'), edit(2, { recurrence_rule: 'FREQ=DAILY' }, 'all'), [...days('Piano', 2, 3), ...days('Violin', 4, 9)], true)
 
   it('of two edited days of one day, the one that lost is noted with the one it lost to (8.5)', async () => {

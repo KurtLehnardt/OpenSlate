@@ -1835,7 +1835,7 @@ export class SyncEngine {
     return out
   }
 
-  /** Whether a server version of an override names another master than this device's row does (#288). */
+  /** Whether a server version is one of a series, or of an override and names another master than this device's row does (#288). */
   private async movedElsewhere(records: readonly RemoteRecord[]): Promise<boolean> {
     for (const rec of records) {
       if (parseRecordName(rec.name)?.table !== 'events') continue
@@ -1845,8 +1845,8 @@ export class SyncEngine {
         [parseRecordName(rec.name)!.rowId]
       )
       if (local && (local.recurrence_parent_id ?? null) !== theirs) return true
-      // A series with another end: the new series of the split that ended it is in the zone too, and takes over its later days (8.11 rule 4).
-      if (local && local.recurrence_rule !== null && (this.zoneRow(rec)?.recurrence_rule ?? null) !== local.recurrence_rule) return true
+      // A series: if a split ended it there, also on the day where it ends here, the new series is in the zone too and takes over its later days (8.11 rule 4).
+      if (local && local.recurrence_rule !== null) return true
     }
     return false
   }

@@ -568,7 +568,7 @@ A repeating event is one row for the series (its start, its repeat rule with the
 
 **Rule 4: what a person did to the days of a series follows those days into the new series.** When rule 1 merges a series that a split on the other device had ended:
 
-- a day deleted from the old series is deleted from the new one instead. While no series has that day here, because the new one waits in quarantine, it stays in the list of the old one, and the new one gets it when it arrives;
+- a day deleted from the old series is deleted from the new one instead. While no series has that day here, because the new one waits in quarantine, it stays in the list of the old one, and the new one gets it when it arrives (a mark of "this and following", below, only when it is later than the end of the old series);
 - days deleted with "this and following" are deleted from the new series as well, and one that had only such days goes. The app marks such a deletion in `exdates` with the last second of the last day that stays (`2026-12-04T23:59:59`), which is never the time of an event. An app version that does not know the mark ignores it. The deletion reaches only what the person saw as days of that series: the series that the other device split off it at the same time, not one that had been split off before;
 - an end that the other device moved is the end of the new series, when nobody changed that one's own.
 
