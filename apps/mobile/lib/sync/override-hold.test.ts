@@ -632,6 +632,30 @@ describe('the people on an event whose deletion waits (#405, #425)', () => {
     expect((await ipad.all('event_members')).map((m) => m.id)).toEqual(['emO'])
   })
 
+  it('the series above was deleted here and elsewhere: the person on the waiting series waits too', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await under(ck)
+    await phone.remove('events', 'G')
+    ck.remove(zone, 'events:G')
+    await syncOk(phone)
+    expect(inCloud(ck, 'events:S', 'event_members:emS')).toEqual(['events:S', 'event_members:emS'])
+    expect(await waiting(phone)).toEqual({ heldBack: 1, saves: 1, deletions: 2 })
+    await phone.update('events', 'N', { description: null })
+    await syncUntilQuiet([phone, ipad, tablet])
+    await expectSame([ipad, phone, tablet])
+    expect((await ipad.all('event_members')).map((m) => m.id)).toEqual(['emO'])
+  })
+
+  it('someone here took the person off the series before that: this goes at once', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await under(ck)
+    await phone.remove('event_members', 'emS')
+    ck.remove(zone, 'events:G')
+    await syncOk(phone)
+    expect(inCloud(ck, 'events:S', 'event_members:emS')).toEqual(['events:S'])
+    expect((await waiting(phone)).deletions).toBe(1)
+  })
+
   it('what does not go with a waiting event goes, whatever is logged after it: a dinner that lost its day, and a person put twice on another event', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, tablet } = await under(ck, async (d) => {
@@ -739,6 +763,24 @@ describe('what this device knows of the masters in iCloud (sync.overrideMasters,
     await syncUntilQuiet([ipad, phone, tablet])
     await expectSame([ipad, phone, tablet])
     expect(await readOverrideMasters(ipad.db)).toEqual({ 'events:O': 'events:N' })
+  })
+
+  it('another device moved O to the same series between the pull and the push, and the network is gone after that: it is noted without a pull', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad } = await trio(ck, {}, (d) => d.insert('events', { id: 'P', household_id: 'h1', title: 'Soccer (indoors)', start_time: '2026-12-02T17:00:00', recurrence_rule: WEEKLY }))
+    await ipad.update('events', 'O', { recurrence_parent_id: 'P' })
+    let met = false
+    ck.onBefore((c) => {
+      if (met || c.user !== 'owner' || c.method !== 'modifyAtomic') return
+      met = true
+      putRow(ck, zone, 'events', { ...cloudRows(ck)['events:O'], recurrence_parent_id: 'P', updated_at: ipad.iso() }, `${ipad.iso()}|other`)
+    })
+    ck.onAfter(() => {
+      if (met) ck.network = false
+    })
+    await ipad.sync()
+    expect(met).toBe(true)
+    expect(await readOverrideMasters(ipad.db)).toEqual({ 'events:O': 'events:P' })
   })
 
   it("O's version in iCloud cannot be read: every deletion of an event waits, as before, until it can", async () => {

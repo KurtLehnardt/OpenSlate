@@ -897,7 +897,7 @@ export class SyncEngine {
   }
 
   /**
-   * Per deletion that certainly followed from the one of its parent (sync.followedDeletions), that parent's, when it is
+   * Per noted deletion (sync.followedDeletions) that followed from the one of its parent, that parent's, when it is
    * pending too. They wait together (8.1 step 3): the parent can still come back (8.4), and would come back without the
    * row whose deletion went ahead. A cascade logs a row before the parent it went with, so that is the next such
    * deletion of a table the row goes with. Not for a row that lost its own key, which went with no parent. An override
@@ -906,7 +906,7 @@ export class SyncEngine {
   private async wentWith(items: readonly PushItem[], followed: Readonly<Record<string, string>>, folds: Readonly<Record<string, string>>): Promise<Map<string, PushItem>> {
     const out = new Map<string, PushItem>()
     const next = new Map<string, PushItem>()
-    for (const item of items.filter((i) => i.op.kind === 'delete' && followed[i.name] === '').sort((a, b) => b.seq - a.seq)) {
+    for (const item of items.filter((i) => i.op.kind === 'delete' && followed[i.name] !== undefined).sort((a, b) => b.seq - a.seq)) {
       if (folds[item.name] === undefined) {
         for (const fk of await this.foreignKeys(item.table)) {
           const parent = fk.setNull || fk.table === item.table ? undefined : next.get(fk.table)
