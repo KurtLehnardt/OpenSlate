@@ -628,9 +628,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   /**
    * Whether a person here gave the old day of a dinner that lost its new one to the dinner `id`, which could take that day
    * only after the other had left it. Only while that is unsent: a device that has both on that day decides by their age,
-   * and the two decisions together would delete both.
+   * and the two decisions together would delete both. Not while a Replace is waited for either: the deletion of the first
+   * one waits then, but the save of `id` goes. The Meta of this batch comes first, since what it says is noted after it.
    */
-  const tookItsDay = async (rec: RemoteRecord, id: string): Promise<boolean> => pending.has(recordName('meals', id)) && (await beforeItsMove(rec, true))
+  const tookItsDay = async (rec: RemoteRecord, id: string): Promise<boolean> =>
+    pending.has(recordName('meals', id)) && (input.meta ? input.meta.ready === 1 : !(await waitsForReplace(t))) && (await beforeItsMove(rec, true))
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue

@@ -102,6 +102,64 @@ describe('a dinner on the day that another one left, which then lost its new day
     for (const d of h.all) expect(await meals(d)).toEqual(['N 2026-12-05', 'W 2026-12-06'])
   })
 
+  // Without: the phone had pulled the heartbeat of that run already, before N was moved.
+  it.each(['with', 'without'] as const)('never loses the older one when the Replace saved only the other one again before it stopped, and the phone hears of that %s its Meta', async (meta) => {
+    const h = await household()
+    // One record per request, so that the Replace can stop right after it saved M.
+    h.ipad.remake({ batchSize: 1 })
+    await dinner(h.phone, 'N', '2026-12-07')
+    later(h, 60_000)
+    await dinner(h.phone, 'M', '2026-12-05')
+    await syncUntilQuiet(h.all)
+    later(h, 60_000)
+    await duringReplace(h, 'stopped', async () => {
+      await h.phone.update('meals', 'M', { date: '2026-12-06' })
+      later(h, 60_000)
+      await dinner(h.tablet, 'W', '2026-12-06')
+      await h.tablet.sync()
+      await h.phone.sync()
+      later(h, 60_000)
+      const move = () => h.phone.update('meals', 'N', { date: '2026-12-05' })
+      if (meta === 'with') await move()
+      later(h, 60_000)
+      // The Replace goes on, saves M, and stops again.
+      let savedM = false
+      ck.onBefore(async (c) => {
+        if (c.method !== 'modifyAtomic') return
+        if (savedM) ck.network = false
+        else if (c.saves?.includes('meals:M')) {
+          savedM = true
+          if (meta === 'without') {
+            await h.phone.sync()
+            await move()
+          }
+        }
+      })
+      expect((await h.ipad.upload()).kind).toBe('error')
+      expect(savedM).toBe(true)
+      ck.onBefore(null)
+      ck.network = true
+      later(h, 60_000)
+      await h.phone.sync()
+    })
+    later(h, 60_000)
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-05', 'N 2026-12-07', 'W 2026-12-06'])
+  })
+
+  it('never loses the older one when the Replace finished and another one is chosen before the phone syncs', async () => {
+    const h = await household()
+    await lost(h)
+    await h.phone.update('meals', 'N', { date: '2026-12-05' })
+    await duringReplace(h, 'stopped', () => h.phone.sync().then(() => undefined))
+    later(h, 60_000)
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    // The iPad never had W, so the second Replace deletes it.
+    for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-05', 'N 2026-12-07'])
+  })
+
   it('gives it back when a person edited the other one on the replacing device', async () => {
     const h = await household()
     await lost(h, () => h.ipad.update('meals', 'M', { title: 'M with rice' }))
