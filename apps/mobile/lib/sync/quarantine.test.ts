@@ -216,7 +216,8 @@ describe('the quarantine recheck', () => {
     await ipad.sync()
     await phone.sync()
     const entry = (await phone.db.get<{ change_tag: string }>(`SELECT change_tag FROM sync_quarantine WHERE record_name = 'lists:l1'`))!
-    // This device has decided that version already (as after a local edit that won over it, 8.3).
+    // The same tag: this device has decided that version already, as after a local edit that won over it (8.3).
+    // A live row next to an entry with another tag is not stale, whichever stamp is later: that is the state of #410.
     await phone.db.run(`UPDATE sync_records SET change_tag = ? WHERE table_name = 'lists' AND row_id = 'l1'`, [entry.change_tag])
     phone.remake({ build: '2', extraValidate: undefined })
     await phone.sync()

@@ -311,6 +311,54 @@ describe('a held version that is older than what iCloud has', () => {
     }
   })
 
+  it('a newer version that loses to an unsent edit drops the entry of the one held before it', async () => {
+    const h = await household({ ipad: 0, tablet: 0 }, task)
+    const offline = async () => {
+      h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+      await h.ipad.sync()
+      h.ck.clearInjections()
+    }
+    await h.phone.update('tasks', 't9', { title: 'theirs!' })
+    await h.phone.sync()
+    h.ipad.clock = h.phone.clock + 60_000
+    await h.ipad.update('tasks', 't9', { title: 'mine' })
+    await offline()
+    expect(await h.ipad.quarantine()).toHaveLength(1)
+    await h.phone.update('tasks', 't9', { title: 'plain' })
+    await h.phone.sync()
+    await offline()
+    // Left behind, it would have another tag than the version known now, and look like a later one.
+    expect(await h.ipad.quarantine()).toEqual([])
+    update(h)
+    await expectSame(h)
+    expect((await h.phone.get('tasks', 't9'))?.title).toBe('mine')
+  })
+
+  it('a dinner that lost its day here while its held move had lost to an unsent edit comes back once the winner is deleted', async () => {
+    const dinner = { household_id: 'h1', date: '2026-12-05', meal_type: 'dinner' }
+    const h = await household({ ipad: 0, tablet: 0 }, (d) => d.insert('meals', { id: 'ml-a', ...dinner, title: 'Soup' }))
+    const offline = async () => {
+      h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'owner' })
+      await h.ipad.sync()
+      h.ck.clearInjections()
+    }
+    await h.phone.update('meals', 'ml-a', { date: '2026-12-06', title: 'Soup!' })
+    h.ipad.clock = h.phone.clock + 60_000
+    await h.ipad.update('meals', 'ml-a', { title: 'Stew' })
+    await h.phone.sync()
+    await offline()
+    h.phone.clock = h.ipad.clock + 60_000
+    await h.phone.insert('meals', { id: 'ml-b', ...dinner, title: 'Tacos' })
+    await h.phone.sync()
+    await offline()
+    expect((await h.ipad.all('meals')).map((m) => m.id)).toEqual(['ml-b'])
+    await h.phone.remove('meals', 'ml-b')
+    await h.phone.sync()
+    update(h)
+    await expectSame(h)
+    expect((await h.phone.all('meals')).map((m) => [m.id, m.date, m.title])).toEqual([['ml-a', '2026-12-06', 'Soup!']])
+  })
+
   it('two devices: a chore deleted from iCloud while the phone is off, and brought back by its Replace, is the same on both', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck, { phone: { user: 'owner', scope: 'private' } })

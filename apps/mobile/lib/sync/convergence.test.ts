@@ -1111,6 +1111,8 @@ interface SeedStats extends OpCounts {
   waitingMoveEdits: number
   /** Syncs of b after which it holds a version that is not older than its row, with a stamp that says it is (#410). */
   heldBehind: number
+  /** New rows in a place that a version b holds in quarantine has left (#410). */
+  placesLeft: number
   /** Single events records CloudKit refuses for good (#317). */
   refusedEvents: number
   /** Calls with a group larger than one request of the fake, which it refuses as one (#319: the group is dropped). */
@@ -1245,6 +1247,7 @@ async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<
     rewardOps: 0,
     waitingMoveEdits: 0,
     heldBehind: 0,
+    placesLeft: 0,
     refusedEvents: 0,
     oversizedGroups: 0,
     mealsWithDishesOrMembers: 0,
@@ -1896,26 +1899,53 @@ async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<
     }
   })
 
+  /** Rows deleted for a place that the held version of one of them had left (#410). */
+  const placeTaken: string[] = []
   /**
-   * b holds a new name of a list in quarantine; a device that has it turns sync off, another deletes the list, and the
-   * first replaces iCloud with its data before b syncs again (#410). Random operations hardly ever come to this order.
+   * b holds a version in quarantine: a list's new name, or a dinner or pantry item that left its place. The device that
+   * wrote it turns sync off, another deletes the row, and the first replaces iCloud with its data before b syncs again
+   * (#410). Then a new row takes the place that was left. Random operations hardly ever come to this order.
    */
   const replaceHeld = async (n: number) => {
     const [x, y] = clocks.chance(0.5) ? [a, c] : [c, a]
+    const kind = clocks.pick(['lists', 'meals', 'pantry_items'] as const)
     if (off.size > 0 || ck.meta(zone)?.ready !== 1) return
-    const list = (await x.all('lists'))[0]?.id
-    if (typeof list !== 'string') return
-    await ledger.userOp(x, () => x.update('lists', list, { name: `X held ${n}` }))
+    const id = kind === 'lists' ? (await x.all('lists'))[0]?.id : `held-${n}`
+    if (typeof id !== 'string') return
+    const household = (await y.db.get<{ id: string }>('SELECT id FROM households'))!.id
+    const day = (i: number) => new Date(Date.UTC(2027, 0, 1 + 2 * n + i)).toISOString().slice(0, 10)
+    /** A row in the place that is left: the one that leaves it, then the new one. */
+    const add = (rowId: string) =>
+      ledger.userOp(y, () =>
+        kind === 'meals'
+          ? y.insert('meals', { id: rowId, household_id: household, date: day(0), meal_type: 'dinner', title: 'Here' })
+          : y.insert('pantry_items', { id: rowId, household_id: household, name: `Here ${n}`, name_key: `here ${n}`, quantity: '1' })
+      )
+    if (kind !== 'lists') {
+      await add(id)
+      for (const d of [y, x, b]) await d.sync()
+      if (!(await x.get(kind, id))) return
+    }
+    const held = { lists: { name: `X held ${n}` }, meals: { date: day(1), title: 'Held 3' }, pantry_items: { name: `Held ${n}`, name_key: `held ${n}`, quantity: '2' } }
+    await ledger.userOp(x, () => x.update(kind, id, held[kind]))
     for (const d of [x, y, b]) await d.sync()
-    if (!(await y.get('lists', list))) return
+    if (!(await y.get(kind, id))) return
     await turnOff(x)
-    await ledger.userOp(y, () => y.remove('lists', list))
+    await ledger.userOp(y, () => y.remove(kind, id))
     await y.sync()
     await replace(x)
     if (!off.has(x)) await x.upload()
     await settleReplaces()
     await b.sync()
     stats.heldBehind += await heldBehind(b)
+    const name = `${kind}:${id}`
+    if (kind === 'lists' || !(await b.quarantine()).some((q) => q.record_name === name)) return
+    // A deletion CloudKit refused until now is still a person's: it goes, and takes the row that came back.
+    if ((await y.changeLog()).some((e) => `${e.table_name}:${e.row_id}` === name)) return
+    await add(`${id}-new`)
+    for (const d of [y, b]) await d.sync()
+    stats.placesLeft++
+    for (const row of [name, `${name}-new`]) if (await deletedOn(b, row)) placeTaken.push(row)
   }
 
   for (let n = 0; n < ops; n++) {
@@ -2052,6 +2082,7 @@ async function runSeed(seed: number, ops: number, wrongClocks = false): Promise<
   expect(endWithoutNew, `seed ${seed}: an old series ended in the cloud without its new series (#317)`).toEqual([])
   expect(missedWaits, `seed ${seed}: an old series not remembered as waiting for its new series (#342, #350)`).toEqual([])
   expect(staleMasterPushes, `seed ${seed}: an edit pushed its stale master over a move it held in quarantine (#347)`).toEqual([])
+  expect(placeTaken, `seed ${seed}: a row was deleted for a place that its held version, or the other row's, had left (#410)`).toEqual([])
   const ea = await exported(a)
   expect(await exported(b), `seed ${seed}: b differs from a`).toEqual(ea)
   expect(await exported(c), `seed ${seed}: c differs from a`).toEqual(ea)
@@ -2513,20 +2544,25 @@ describe('three devices converge after random operations, failures and interleav
   })
 })
 
-// Without the change tags of #410, seeds 25, 38, 43 and 56 end with b showing another name of a list.
-const CLOCK_SEEDS = parseSeeds(process.env.SYNC_FUZZ_CLOCK_SEEDS || '1-4,11,25,38,43,56')
+// Without the change tags of #410: with stamps in the recheck, seeds 40 and 87 end with b showing something else than
+// the others; with stamps in the rule for places, seeds 1, 3, 10, 14 and 28 delete a dinner or a pantry item.
+const CLOCK_SEEDS = parseSeeds(process.env.SYNC_FUZZ_CLOCK_SEEDS || '1-4,10,14,28,40,87')
 
 describe('the same with clocks that are wrong by minutes, hours or a year, and an update part way (#410)', () => {
   const held: number[] = []
+  const places: number[] = []
   for (const seed of CLOCK_SEEDS) {
     it(`seed ${seed}`, async () => {
-      held.push((await runSeed(seed, OPS, true)).heldBehind)
+      const stats = await runSeed(seed, OPS, true)
+      held.push(stats.heldBehind)
+      places.push(stats.placesLeft)
     }, 120_000)
   }
 
   it('the seeds held a version whose stamp says it is older than the row here, though it is not', () => {
-    if (process.env.SYNC_FUZZ_CLOCK_SEEDS) console.log(`heldBehind ${JSON.stringify(held)}`)
+    if (process.env.SYNC_FUZZ_CLOCK_SEEDS) console.log(`heldBehind ${JSON.stringify(held)} placesLeft ${JSON.stringify(places)}`)
     expect(held.length).toBe(CLOCK_SEEDS.length)
     expect(held.filter((n) => n > 0).length).toBeGreaterThan(0)
+    expect(places.filter((n) => n > 0).length).toBeGreaterThan(0)
   })
 })

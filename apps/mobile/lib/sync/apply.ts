@@ -497,15 +497,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       continue
     }
     if (e.reason !== 'parent_unknown' && !(e.reason === 'invalid' && env.recheckInvalid)) continue
-    // The check of 8.6. Applying, saving or deleting any version of a record drops its entry, so an
-    // entry with another change tag than sync_records arrived after what is here, next to a tombstone
-    // too. Its stamp does not count: a record deleted and created again (a Replace) has the clock of
-    // the device that did it (#410). With the same tag it lost to a local edit still to be sent (8.3).
-    const k = known.get(e.record_name)
-    if (k && k.changeTag === e.change_tag) {
-      quarantineDrop.add(e.record_name)
-      continue
-    }
+    // No look at its stamp (8.6): applying, saving or deleting any version of a record drops its entry, so
+    // an entry with another change tag than sync_records arrived after what is here, next to a tombstone
+    // too, whatever the clock of the device that wrote it says (#410). One with the same tag lost to a
+    // local edit still to be sent: the conflict rule drops it as this device's own (8.3 rule 1), except for
+    // a row whose deletion here only followed from another change (`derived` below), which may come back.
     candidates.push({
       rec: {
         name: e.record_name,
@@ -525,7 +521,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const waiting = (name: string): boolean => {
     const tag = quarantineOut.get(name)?.changeTag ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
     if (tag === undefined) return false
-    // By change tag, as the recheck above; a tombstone has none.
+    // By change tag, not by stamp (see the recheck above); a tombstone has none.
     return known.get(name)?.changeTag !== tag
   }
   /**
