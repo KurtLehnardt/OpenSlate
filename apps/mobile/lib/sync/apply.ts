@@ -415,7 +415,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const pushLocal: string[] = []
   /** Events versions that lost to a pending local edit (8.3 rule 4): their master can still move the row (#288). */
   const losing: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
-  /** Stamps of the quarantine entries this batch started with. */
+  /** Change tags of the quarantine entries this batch started with. */
   const quarantinedAtStart = new Map<string, string>()
 
   const upsertKnown = async (name: string, changeTag: string, systemFields: string, stamp: string) => {
@@ -491,7 +491,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   const candidates: Candidate[] = input.records.map((rec) => ({ rec, firstSeenAt: null }))
   for (const e of quarantineAtStart) {
-    quarantinedAtStart.set(e.record_name, e.stamp)
+    quarantinedAtStart.set(e.record_name, e.change_tag)
     if (recordNames.has(e.record_name) || deletionNames.has(e.record_name)) continue
     if (input.mode === 'reconcile' && input.zoneNames && !input.zoneNames.has(e.record_name)) {
       // The feed that would have reported the deletion has expired (8.4).
@@ -499,15 +499,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       continue
     }
     if (e.reason !== 'parent_unknown' && !(e.reason === 'invalid' && env.recheckInvalid)) continue
-    // The stamp check of 8.6: a stale entry would revert the row to an older version. Not
-    // against a tombstone: applying or acknowledging a deletion drops the record's entry, so
-    // an entry next to a tombstone arrived after the deletion (the record was created again,
-    // a Replace), whatever its stamp says about another device's clock.
-    const k = known.get(e.record_name)
-    if (k && !k.deleted && !(e.stamp > k.stamp)) {
-      quarantineDrop.add(e.record_name)
-      continue
-    }
+    // No look at its stamp (8.6): applying, saving or deleting any version of a record drops its entry, so
+    // an entry with another change tag than sync_records arrived after what is here, next to a tombstone
+    // too, whatever the clock of the device that wrote it says (#410). One with the same tag lost to a
+    // local edit still to be sent: the conflict rule drops it as this device's own (8.3 rule 1), except for
+    // a row whose deletion here only followed from another change (`derived` below), which may come back.
     candidates.push({
       rec: {
         name: e.record_name,
@@ -525,11 +521,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // another key: it holds no key here, so it is never deleted for a collision on a key
   // it may already have left. A row that wants its key waits instead (step 5).
   const waiting = (name: string): boolean => {
-    const stamp = quarantineOut.get(name)?.stamp ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
-    if (stamp === undefined) return false
-    const k = known.get(name)
-    // Next to a tombstone an entry is a version that came after the deletion (see the recheck).
-    return !k || k.deleted || stamp > k.stamp
+    const tag = quarantineOut.get(name)?.changeTag ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
+    if (tag === undefined) return false
+    // By change tag, not by stamp (see the recheck above); a tombstone has none.
+    return known.get(name)?.changeTag !== tag
   }
   /**
    * Whether a row is known to be deleted: by this batch, a pending local deletion, or a
