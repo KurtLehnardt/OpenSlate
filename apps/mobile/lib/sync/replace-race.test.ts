@@ -580,6 +580,21 @@ describe('a run that starts over still knows the whole zone (#436)', () => {
     }
     expect(ran).toBeGreaterThan(3)
   })
+
+  it('a record of a newer version of the app that the look before a deletion finds: the Replace pauses and deletes nothing', async () => {
+    const h = await house([event('E')], [event('X')])
+    const row = (await h.phone.get('events', 'E'))!
+    await choose(h)
+    let reads = 0
+    h.ck.onBefore(async (call) => {
+      // The second read is the look before X goes.
+      if (call.user === 'owner' && call.method === 'fetchChanges' && ++reads === 2) putRow(h.ck, zone, 'events', { ...row, id: 'newer' }, '2026-12-02T09:00:00.000Z|other', 99)
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    h.ck.onBefore(null)
+    expect(reads).toBeGreaterThan(1)
+    expect([inZone(h, 'events:X'), inZone(h, 'events:newer')]).toEqual([true, true])
+  })
 })
 
 describe('a row that CloudKit refuses from the Replace, and that another device changes meanwhile (#436)', () => {
