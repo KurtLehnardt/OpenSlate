@@ -30,6 +30,7 @@ export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = [
   { name: 'two people split the same series: every later day shows twice', is: /^a series shows twice: .* \(split on two devices, neither had the other split\)$/ },
   { name: 'one splits a series and another changes it: every later day shows twice', is: /^a series shows twice: .* \(another change of the old series won over its end\)$/ },
   { name: 'two people change a series, one of them deletes a day: the day is back', is: /^a day deleted from a series is back: .* \(another change of the series won\)$/ },
+  { name: 'a Replace is cut off after it sent a new row, and somebody edits that row before it goes on: the edit is lost', is: /^\S+ shows a version that somebody had changed \(a Replace that was cut off sent its new row again\)/ },
   { name: 'an item is renamed to another one while somebody changes it: the amount of the other counts twice', is: /^the pantry has .*, more than .* \(an item was renamed to it while another device changed that item\)$/ },
 ]
 
@@ -222,6 +223,7 @@ export class Family {
   private async sharingAction(d: FamilyDevice, fn: () => Promise<string>): Promise<string> {
     const before = d.rows()
     const wasOn = d.syncOn
+    const since = this.record.moment()
     let said: string
     try {
       said = await d.call(fn)
@@ -232,7 +234,7 @@ export class Family {
     const marker = JSON.parse(d.kv('sync.upload') ?? 'null') as UploadMarker | null
     if (marker?.mode === 'replace' && marker.how === undefined) {
       this.began.replace++
-      this.record.replaced(d, before)
+      this.record.replaced(d, before, since)
     } else if (marker?.how === 'merge' && said !== 'joined') {
       this.began.merge++
       this.record.merged(d, before)
@@ -401,7 +403,7 @@ export class Family {
       const other = slots.get(slot)
       if (other) out.push(`an edited day of a series shows twice: "${e.title}" ${start} ${apart(this.record.enteredApart(name, `events:${other.id}`), 'edit')}`)
       slots.set(slot, e)
-      if (this.record.mergedBack(name)) continue
+      if (this.record.broughtBack(name)) continue
       const master = events.find((m) => m.id === e.recurrence_parent_id)
       if (!master?.recurrence_rule) continue
       if (master.exdates.includes(start)) {

@@ -55,12 +55,22 @@ interface Entry {
   deletions: Deletion[]
   /** Why the whole row may be missing, though nobody deleted it. */
   mayGo: string | null
+  /** The Replace that was the first to send this row: whoever has it from another device knows that Replace. */
+  firstSentAt: number | null
+  /** The Replaces that a device lost touch with in the middle and that were the first to send this row: from when until when. */
+  cutOff: { from: number; until: number }[]
+}
+
+interface Moment {
+  at: number
+  sent: ReadonlySet<string>
 }
 
 /** Why a deletion is undone that no other device ever heard of. */
 const NEVER_SENT = 'not sent before its device joined (11.2)'
 const REPLACED = 'the device that replaced the household had the row (11.2)'
 const STOPPED = 'a device that began to replace the household had the row (11.2)'
+const DURING = 'deleted elsewhere while a Replace was uploading it (11.2)'
 const MERGED = 'the device that merged had the row (7.2 step 4)'
 
 /** The parents whose deletion takes the row with it (ON DELETE CASCADE), households apart. */
@@ -122,7 +132,7 @@ export class FamilyRecord {
   private readonly splitFrom = new Map<string, string>()
   private seq = 0
   /** The Replace that is under way: the device, and the rows it is uploading. */
-  private replacing: { device: FamilyDevice; rows: Rows; at: number } | null = null
+  private replacing: { device: FamilyDevice; rows: Rows; at: number; fresh: Entry[]; breaks: number } | null = null
 
   constructor(private readonly timezone: string) {}
 
@@ -159,7 +169,7 @@ export class FamilyRecord {
       if (after.has(name)) continue
       // 11.2, accepted: what another device deletes before the Replace has saved it comes back.
       const saved = this.replacing && this.replacing.device !== device && this.replacing.rows.has(name)
-      this.entry(name).deletions.push({ by: device.name, at, what, undone: saved ? 'deleted elsewhere while a Replace was uploading it (11.2)' : null, until: Infinity })
+      this.entry(name).deletions.push({ by: device.name, at, what, undone: saved ? DURING : null, until: Infinity })
       done.deleted.push(name)
     }
     const isSeries = (name: string, row: BackupRow | undefined) => name.startsWith('events:') && !!row?.recurrence_rule
@@ -234,11 +244,21 @@ export class FamilyRecord {
     }
   }
 
-  /** The device replaced the household in iCloud with its own (11.2): what it has counts again, and the rest may go. */
-  replaced(device: FamilyDevice, rows: Rows): void {
+  /** Now: the latest thing that anybody did, and what has been in iCloud. */
+  moment(): Moment {
+    return { at: this.seq, sent: new Set(this.everInCloud) }
+  }
+
+  /**
+   * The device replaced the household in iCloud with its own (11.2): what it has counts again, and the rest may go.
+   * `since`: the moment when the person turned sharing on.
+   */
+  replaced(device: FamilyDevice, rows: Rows, since: Moment): void {
     this.uploaded()
     const at = ++this.seq
-    this.replacing = { device, rows, at }
+    const fresh = [...this.entries.values()].filter((e) => rows.has(e.name) && !since.sent.has(e.name))
+    for (const e of fresh) e.firstSentAt = at
+    this.replacing = { device, rows, at, fresh, breaks: device.breaks }
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
       if (!row) {
@@ -246,7 +266,7 @@ export class FamilyRecord {
         if (this.everInCloud.has(e.name)) e.mayGo = 'not on the device that replaced the household (11.2)'
         continue
       }
-      for (const d of e.deletions) d.undone ??= REPLACED
+      for (const d of e.deletions) d.undone ??= d.at > since.at ? DURING : REPLACED
       for (const v of e.versions) {
         if (v.text === text(row)) [v.revivedAt, v.revivedClock] = [at, Infinity]
         else v.overwritten = true
@@ -257,8 +277,9 @@ export class FamilyRecord {
   /** The Replace has finished, or was given up: from now on the others receive it. */
   uploaded(finished = true): void {
     if (!this.replacing) return
-    const { device, at } = this.replacing
+    const { device, at, fresh, breaks } = this.replacing
     this.replacing = null
+    if (device.breaks > breaks) for (const e of fresh) e.cutOff.push({ from: at, until: this.seq })
     for (const e of this.entries.values()) {
       // The stamp of a Replace is later than the version in iCloud too, also when that one is from a clock ahead (11.2 step 3).
       const latest = Math.max(device.now(), ...e.versions.filter((v) => v.at < at).map((v) => v.clock + 1))
@@ -296,13 +317,14 @@ export class FamilyRecord {
   }
 
   /**
-   * 7.2 step 4, known limit: whether a merge brought an edited day back that somebody had deleted with its series or a
-   * part of it, or as a day of it. The merging device still had the day, and the later version of the series stayed.
+   * Whether an edited day is back that somebody had deleted with its series or a part of it, or as a day of it, while
+   * the change of the series stayed. 7.2 step 4, known limit: the merging device still had the day, and the later version
+   * of the series won. 11.2, accepted: the same for what somebody deletes while a Replace is under way.
    */
-  mergedBack(override: string): boolean {
+  broughtBack(override: string): boolean {
     const e = this.entries.get(override)
     const series = new Set(e?.versions.map((v) => `events:${String(v.row.recurrence_parent_id)}`))
-    return !!e?.deletions.some((d) => d.undone === MERGED && [...series].some((name) => this.entries.get(name)?.versions.some((v) => v.at === d.at)))
+    return !!e?.deletions.some((d) => (d.undone === MERGED || d.undone === DURING) && [...series].some((name) => this.entries.get(name)?.versions.some((v) => v.at === d.at)))
   }
 
   /**
@@ -394,13 +416,13 @@ export class FamilyRecord {
         if (last && !this.absenceExplained(e, final, byKey)) out.push(`${e.name} "${title(last.row)}" is missing: ${last.by} entered it and nobody deleted it`)
         continue
       }
-      const standing = e.deletions.filter((d) => d.undone === null)
+      const standing = e.deletions.filter((d) => d.undone === null && !this.followed(e, d))
       // The same id entered again later (an undo, or a repeating meal's fixed ids) is not the deleted row coming back.
       const again = (d: Deletion) => e.versions.some((v) => v.at > d.at && v.fresh)
       const back = standing.find((d) => !again(d))
       if (back) out.push(`${e.name} "${title(row)}" is back: ${back.by} deleted it (${back.what})`)
       if (last && !this.valueExplained(e, row, final, byKey)) {
-        out.push(`${e.name} shows a version that somebody had changed: ${text(row)}; entered: ${e.versions.map((v) => `[${v.by}${v.dropped ? ', dropped' : ''}${v.overwritten ? ', overwritten' : ''}] ${v.text}`).join(' ')}`)
+        out.push(`${e.name} shows a version that somebody had changed${this.lostToCutOff(e, row)}: ${text(row)}; entered: ${e.versions.map((v) => `[${v.by}${v.dropped ? ', dropped' : ''}${v.overwritten ? ', overwritten' : ''}] ${v.text}`).join(' ')}`)
       }
       if (e.table === 'members' && row.deleted_at !== null && !e.versions.some((v) => v.row.deleted_at !== null)) {
         out.push(`${e.name} "${title(row)}" is not a member any more, though nobody removed them`)
@@ -415,7 +437,7 @@ export class FamilyRecord {
 
   private entry(name: string): Entry {
     let e = this.entries.get(name)
-    if (!e) this.entries.set(name, (e = { name, table: parseRecordName(name)!.table, versions: [], deletions: [], mayGo: null }))
+    if (!e) this.entries.set(name, (e = { name, table: parseRecordName(name)!.table, versions: [], deletions: [], mayGo: null, firstSentAt: null, cutOff: [] }))
     return e
   }
 
@@ -455,6 +477,22 @@ export class FamilyRecord {
       }
     }
     return false
+  }
+
+  /** 8.4: a deletion that only followed from the one of a row it goes with is undone with that one, by a Replace or a merge. */
+  private followed(e: Entry, d: Deletion): boolean {
+    return e.versions.some((v) =>
+      (PARENTS[e.table] ?? []).some(([column, table]) =>
+        this.entries.get(`${table}:${String(v.row[column])}`)?.deletions.some((p) => p.at === d.at && p.undone !== null && p.undone !== NEVER_SENT)
+      )
+    )
+  }
+
+  /** The fault of KNOWN_FAULTS that explains why an edit of this row is lost, or nothing. */
+  private lostToCutOff(e: Entry, row: BackupRow): string {
+    const shown = e.versions.findLast((v) => v.text === text(row))
+    const lost = (c: { from: number; until: number }) => e.versions.some((w) => w.over === shown && w.at > c.from && w.at <= c.until && w.by !== shown?.by)
+    return shown && e.cutOff.some((c) => shown.at < c.from && lost(c)) ? ' (a Replace that was cut off sent its new row again)' : ''
   }
 
   /** Whether a deletion of `parent` took a row with it that was entered at `entered`: it came later, or still stood then. */
@@ -497,7 +535,7 @@ export class FamilyRecord {
     const shown = plain(row)
     // 8.3: an edit made on another device before it received the Replace is concurrent with it, and the later stamp wins,
     // by the clocks of the two devices. By its own clock such an edit is not later than the end of the upload.
-    const beats = (w: Version, v: Version) => v.revivedAt === null || (w.at > v.revivedAt && w.clock > v.revivedClock)
+    const beats = (w: Version, v: Version) => v.revivedAt === null || (w.at > v.revivedAt && (w.clock > v.revivedClock || e.firstSentAt === v.revivedAt))
     // 8.4: a device that gets a row naming a deleted one clears the reference, and that is a change of its own. It is
     // concurrent with an edit made while the named row was still there, and the later stamp wins (8.3).
     const cleared = (w: Version, v: Version) =>

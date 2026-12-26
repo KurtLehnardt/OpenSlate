@@ -123,6 +123,8 @@ export class FamilyDevice {
   onRequest: RequestHook | null = null
   /** The next request of this method is answered, but the answer never arrives. */
   loseAnswerOf: string | null = null
+  /** How often its app was closed or an answer was lost. */
+  breaks = 0
   /** Errors the runtime reported: a bug, never expected. */
   readonly errors: unknown[] = []
   private readonly raw: DatabaseSync
@@ -221,6 +223,7 @@ export class FamilyDevice {
   }
 
   private onDeath(): void {
+    this.breaks++
     this.active = false
     this.rt?.stop()
     this.appListeners = new Set()
@@ -394,6 +397,7 @@ export class FamilyDevice {
       })
       this.trace(method, args, lost ? 'the answer is lost' : answer)
       if (lost) this.house.met.lostAnswers++
+      if (lost) this.breaks++
       if (method === 'modifyAtomic' && !(answer as ModifyResult).ok) this.house.met.refusedSaves++
       this.house.activity++
       this.house.pass(40)

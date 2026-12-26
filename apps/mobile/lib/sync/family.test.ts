@@ -539,6 +539,29 @@ describe('10. one device replaces the household in iCloud while another has chan
     expect(everywhere(f, `SELECT id FROM tasks WHERE id = '${lost.id}'`)).toEqual([])
   })
 
+  it('KNOWN FAULT, not fixed: the Replace is cut off after it sent a new chore, somebody edits the chore, and the edit is lost when it goes on', async () => {
+    const f = await sharing()
+    await f.turnOff(f.wall)
+    const chore = got(await f.wall.addChore('Vacuum'))
+    // The chore has reached iCloud, and the app on the iPad is closed before it hears of that.
+    f.ipad.onRequest = async (method, phase) => {
+      if (method !== 'modifyAtomic' || phase !== 'after' || !f.record.everInCloud.has(`tasks:${chore.id}`)) return
+      f.ipad.onRequest = null
+      f.ipad.close()
+    }
+    await f.turnOn(f.wall, 'replace')
+    expect(f.ipad.running).toBe(false)
+    await f.phoneB.sync()
+    got(await f.ben.editChore(chore.id, { title: 'Vacuum upstairs' }))
+    await f.phoneB.sync()
+    await f.everybodyBack()
+    const known = KNOWN_FAULTS.find((k) => k.name.startsWith('a Replace is cut off'))!
+    const faults = await f.faults()
+    expect(faults.filter((x) => !known.is.test(x)), `${f.story()}\n`).toEqual([])
+    if (faults.length === 0) throw new Error(`"${known.name}" is fixed: write this story as an ordinary test with "Vacuum upstairs", and take the fault out of KNOWN_FAULTS`)
+    expect(everywhere(f, 'SELECT title FROM tasks')).toEqual([{ title: 'Vacuum' }])
+  })
+
   it('a chore that the replacing device lacks stays when somebody changes it meanwhile, and goes when nobody does (11.2, #436)', async () => {
     const f = await sharing()
     await f.wall.addChore('Dishes')
