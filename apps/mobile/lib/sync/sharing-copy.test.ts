@@ -72,12 +72,12 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
 
   it('counts what waits for a Replace in a sentence of its own, and "them" never stands alone (#413)', () => {
     const line = (n: number) => countLines({ ...EMPTY_STATUS, replaceWaiting: n })
-    expect(line(1)).toEqual(['1 change on this device waits until another device has finished replacing the household in iCloud. If it does not finish, it is sent after a day or two.'])
-    expect(line(5)).toEqual(['5 changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent after a day or two.'])
+    expect(line(1)).toEqual(['1 change on this device waits until another device has finished replacing the household in iCloud. If it does not finish, it is sent without waiting any longer after a while.'])
+    expect(line(5)).toEqual(['5 changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent without waiting any longer after a while.'])
     expect(countLines({ ...EMPTY_STATUS, heldBack: 2, savesWaiting: 1, replaceWaiting: 3 })).toEqual([
       '2 changes on this device cannot be shared. They are tried again after the next edit or an app update.',
       '1 more change waits for them.',
-      '3 changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent after a day or two.',
+      '3 changes on this device wait until another device has finished replacing the household in iCloud. If it does not finish, they are sent without waiting any longer after a while.',
     ])
     // What they waited for was sent since the last count.
     expect(countLines({ ...EMPTY_STATUS, savesWaiting: 4, deletionsWaiting: 1 })).toEqual(['5 changes on this device wait to be sent.'])
