@@ -205,6 +205,19 @@ describe.each([
     expect(n).toBeGreaterThan(3)
   })
 
+  it('a pantry item of the replacing device, deleted on the phone and entered anew: the old amount does not come back', async () => {
+    await everywhere(
+      () => house([chore('c1'), pantryItem('b', 'Flour', '2')], []),
+      resumed,
+      async (h) => {
+        await h.phone.remove('pantry_items', 'b')
+        await h.phone.insert(...pantryItem('a', 'Flour', '3'))
+        await ok(h.phone)
+      },
+      async (h, at) => expect(await pantry(h.phone), at).toEqual(['a Flour 3'])
+    )
+  })
+
   it('an event edited on the phone stays edited, and one the phone had edited before becomes what the replacing device has', async () => {
     const n = await everywhere(
       async () => {
@@ -365,7 +378,7 @@ describe('a Replace ends however much others write (#436)', () => {
   }
   const OLD = Array.from({ length: 12 }, (_, i): Row => (i % 2 ? event(`old${i}`) : recipe(`old${i}`)))
 
-  it('the phone adds an item after every look at iCloud: the Replace finishes in one run, and keeps every item', async () => {
+  it('the phone adds an item after every look at iCloud: the Replace finishes in a few runs, and keeps every item', async () => {
     const h = await house([event('E'), chore('c1')], OLD)
     await choose(h)
     const looks = always(h, async (n) => {
@@ -374,6 +387,7 @@ describe('a Replace ends however much others write (#436)', () => {
     })
     expect(await h.ipad.engine.run()).toEqual({ kind: 'error', code: 'batchFailed' })
     // Each run ends, and gets further.
+    expect(OLD.filter((row) => inZone(h, nameOf(row))).length).toBeLessThan(5)
     let runs = 1
     while ((await h.ipad.engine.run()).kind !== 'uploaded') expect(++runs).toBeLessThan(6)
     h.ck.onAfter(null)

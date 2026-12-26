@@ -2630,7 +2630,6 @@ export class SyncEngine {
       if (decideAgain) {
         // Keep what saved; the marker stays, so the next run goes through the rest of this batch again.
         await this.ackUpload(ctx, null, done, held, [])
-        if (done.length > 0) this.noteSent(run)
         throw new ZoneChanged()
       }
       // What depends on a row held back just now waits with it (in batch order, parents first).
