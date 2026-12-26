@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, makePair, ownerZone, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, makePair, ownerZone, putRow, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync } from './state'
 
 vi.mock('expo-secure-store', () => ({
@@ -509,5 +509,185 @@ describe('what is still lost: a change between the look and the deletion itself 
       await expectOne(h, 'at the end')
       expect([inZone(h, 'events:X'), inZone(h, 'event_members:x')]).toEqual([false, false])
     }
+  })
+})
+
+describe('what the looks cost (#436)', () => {
+  // Nothing when nothing is deleted. Otherwise a request per 200 deletions, and one per 400 rows saved since the last look,
+  // which its own change feed shows it again (some 700 bytes each): 11 more requests and 2.2 MB here.
+  it.each([
+    [3_000, 0, 1],
+    [3_000, 600, 2 + 11],
+  ])('%i rows here, and %i in iCloud that this device lacks: it reads the change feed %i times', async (rows, lacked, fetches) => {
+    const h = await house([], [], 200)
+    await h.ipad.db.tx(async (t) => {
+      for (let i = 0; i < rows; i++) await t.run(`INSERT INTO events (id, household_id, title, start_time) VALUES (?, 'h1', ?, '2026-12-02T17:00:00')`, [`mine${i}`, `Football practice ${i}`])
+    })
+    const full = await h.phone.fullRow('recipes', { id: 'x', household_id: 'h1', title: 'A recipe' })
+    for (let i = 0; i < lacked; i++) putRow(h.ck, zone, i % 2 ? 'recipes' : 'events', i % 2 ? { ...full, id: `old${i}` } : { ...(await h.ipad.get('events', 'mine0')), id: `old${i}` }, `${EARLY}|other`)
+    await choose(h)
+    const from = h.ck.calls.length
+    let bytes = 0
+    const fetch = h.ck.fetchChanges.bind(h.ck)
+    h.ck.fetchChanges = async (...args) => {
+      const r = await fetch(...args)
+      bytes += JSON.stringify(r.records).length + JSON.stringify(r.deleted).length
+      return r
+    }
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(h.ck.calls.slice(from).filter((c) => c.method === 'fetchChanges')).toHaveLength(fetches)
+    expect(bytes).toBeLessThan(lacked === 0 ? 10_000 : (rows + lacked) * 800)
+  })
+})
+
+/** A small repeatable random generator (mulberry32). */
+function random(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** Another range: SYNC_REPLACE_SEEDS=436001-436300. */
+const [FROM, TO] = (process.env.SYNC_REPLACE_SEEDS || '436001-436030').split('-').map(Number)
+
+describe('random writes of other devices between the requests of a Replace (#436)', () => {
+  it.each(Array.from({ length: TO - FROM + 1 }, (_, i) => FROM + i))('seed %d: none is lost, what nobody touched is as on the replacing device, and every device ends the same', async (seed) => {
+    const next = random(seed)
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(next() * xs.length)]
+    const h = await house(
+      [chore('t1b'), chore('t2'), chore('t3'), event('e1'), event('e2'), person('p1', 'e1'), list('L1'), item('i1', 'L1'), item('i2', 'l1'), recipe('r1'), dinner('d1', '2026-12-05'), pantryItem('rice', 'Rice', '1')],
+      [chore('x1'), chore('x2'), event('x3'), event('x4'), person('x5', 'x3'), list('x6'), list('x7'), item('x8', 'x6'), recipe('x9'), recipe('x10'), dinner('x11', '2026-12-06', { recipe_id: 'x9' }), pantryItem('flour', 'Flour', '2')],
+      1 + Math.floor(next() * 4)
+    )
+    // What the iPad did while sync was off.
+    const deletedHere = new Set<string>()
+    for (const name of ['tasks:t2', 'events:e2', 'lists:L1', 'recipes:r1']) {
+      const [table, id] = name.split(':')
+      if (next() < 0.3) {
+        await h.ipad.remove(table, id)
+        deletedHere.add(name)
+      } else if (next() < 0.4) await h.ipad.update(table, id, table === 'lists' ? { name: 'ipad' } : { title: 'ipad' })
+    }
+    if (deletedHere.has('lists:L1')) deletedHere.add('list_items:i1')
+    await h.ipad.insert(...chore('new1'))
+    await h.ipad.insert(...item('new2', 'l1'))
+    await h.ipad.insert(...pantryItem('salt', 'Salt', '2'))
+    // For the day of a dinner in iCloud: one of the two stays (8.5).
+    const sameDay = next() < 0.5
+    if (sameDay) await h.ipad.insert(...dinner('new3', '2026-12-06'))
+    await choose(h)
+    const before = new Set(h.ck.rowNames(zone))
+    const lacked = [...before].filter((n) => /:x\d+$/.test(n))
+
+    /** What others did since, that must be there at the end: the title of a row, or the list of an item. */
+    const expected = new Map<string, Record<string, unknown>>()
+    /** Rows others touched, or that one they touched names. */
+    const touched = new Set<string>()
+    const deleted = new Set<string>()
+    const cups = new Map<string, number>()
+    const sum = async (d: SimDevice, name: string) => (await d.all('pantry_items')).filter((p) => p.name === name).reduce((n, p) => n + Number(p.quantity), 0)
+    const PARENT: Record<string, [string, string]> = { list_items: ['lists', 'list_id'], event_members: ['events', 'event_id'], meals: ['recipes', 'recipe_id'] }
+    const touch = (name: string, row: Record<string, unknown>) => {
+      touched.add(name)
+      const parent = PARENT[name.split(':')[0]]
+      if (parent && row[parent[1]]) touched.add(`${parent[0]}:${String(row[parent[1]])}`)
+    }
+    let n = 0
+    const write = async () => {
+      const d = pick([h.phone, h.tablet])
+      const id = `${d.name}${++n}`
+      const kind = pick(['pantry', 'pantry', 'add', 'child', 'child', 'edit', 'edit', 'edit', 'move', 'move', 'delete'])
+      if (kind === 'pantry') {
+        // Before it hears of an item of that name elsewhere.
+        const name = pick(['Flour', 'Salt', 'Honey'])
+        if ((await d.all('pantry_items')).some((p) => p.name === name)) return
+        await d.insert(...pantryItem(id, name, '3', next() < 0.5 ? { created_at: EARLY } : {}))
+        await ok(d)
+        // The iPad's own salt may not be in iCloud yet, and the one another device added is.
+        cups.set(name, name === 'Salt' ? (cups.get(name) ?? 2) + 3 : await sum(d, name))
+        return
+      }
+      await ok(d)
+      const there = async (table: string) => (await d.all(table)).filter((r) => inZone(h, `${table}:${String(r.id)}`) && !deletedHere.has(`${table}:${String(r.id)}`))
+      const save = async (table: string, row: Record<string, unknown>, want: Record<string, unknown>) => {
+        await ok(d)
+        const name = `${table}:${String(row.id)}`
+        touch(name, (await d.get(table, String(row.id))) ?? row)
+        const now = h.ck.rows(zone)[name] as Record<string, unknown> | undefined
+        // Some changes wait for the Replace (8.1 step 2).
+        if (now && Object.keys(want).every((c) => now[c] === want[c])) expected.set(name, { ...expected.get(name), ...want })
+      }
+      if (kind === 'add') {
+        const row = pick([chore(id), event(id), recipe(id)])
+        await d.insert(...row)
+        await save(row[0], row[1], { title: id })
+      } else if (kind === 'child') {
+        const what = pick(['list_items', 'event_members'])
+        const of = pick(await there(PARENT[what][0]))
+        if (!of) return
+        if (what === 'event_members' && (await d.all(what)).some((r) => r.event_id === of.id && r.member_id === 'm1')) return
+        const row = what === 'list_items' ? item(id, String(of.id)) : person(id, String(of.id), 'm1')
+        await d.insert(...row)
+        await save(what, row[1], { [PARENT[what][1]]: of.id })
+      } else if (kind === 'edit') {
+        const table = pick(['tasks', 'events', 'recipes', 'meals'])
+        const row = pick(await there(table))
+        if (!row) return
+        await d.update(table, String(row.id), { title: id })
+        await save(table, row, { title: id })
+      } else if (kind === 'move') {
+        const table = pick(['list_items', 'meals'])
+        const row = pick(await there(table))
+        const to = pick(await there(PARENT[table][0]))
+        if (!row || !to) return
+        await d.update(table, String(row.id), { [PARENT[table][1]]: to.id })
+        await save(table, row, { [PARENT[table][1]]: to.id })
+      } else {
+        const table = pick(['tasks', 'events', 'lists', 'recipes'])
+        const row = pick(await there(table))
+        if (!row || row.id === 'l1') return
+        await d.remove(table, String(row.id))
+        await ok(d)
+        deleted.add(`${table}:${String(row.id)}`)
+      }
+    }
+    let busy = false
+    const stopAt = next() < 0.4 ? Math.floor(next() * 12) : -1
+    let requests = 0
+    // Before any request of the iPad but one that deletes: what comes between its look and the deletion is a known limit.
+    h.ck.onBefore(async (call) => {
+      if (busy || call.user !== 'owner') return
+      if (call.method === 'modifyAtomic' && requests++ === stopAt) h.ck.network = false
+      if (!h.ck.network || (call.names?.length ?? 0) > (call.saves?.length ?? 0) || n > 14 || next() < 0.6) return
+      busy = true
+      const at = Math.max(...all(h).map((d) => d.clock)) + 1000
+      for (const d of all(h)) d.clock = at
+      await write()
+      busy = false
+    })
+    let runs = 0
+    while ((await h.ipad.engine.run()).kind !== 'uploaded') {
+      h.ck.network = true
+      expect(++runs).toBeLessThan(6)
+    }
+    h.ck.onBefore(null)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+
+    const rows = h.ck.rows(zone) as Record<string, Record<string, unknown>>
+    for (const [name, want] of expected) {
+      const parent = PARENT[name.split(':')[0]]
+      if (deleted.has(name) || (name === 'meals:x11' && sameDay) || (parent && [...deleted].some((x) => x.startsWith(`${parent[0]}:`)))) continue
+      expect(rows[name], name).toMatchObject(want)
+    }
+    for (const [name, total] of cups) expect(await sum(h.phone, name), name).toBe(total)
+    for (const name of deletedHere) expect(rows[name], `${name}, deleted on the iPad`).toBeUndefined()
+    for (const name of lacked) if (!touched.has(name) && !/meals|pantry/.test(name)) expect(rows[name], `${name}, which nobody touched`).toBeUndefined()
+    for (const name of ['tasks:t1b', 'tasks:new1', 'events:e1', 'lists:l1']) if (!deleted.has(name)) expect(rows[name], name).toBeDefined()
   })
 })
