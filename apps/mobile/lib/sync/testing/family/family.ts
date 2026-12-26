@@ -79,8 +79,9 @@ export class Family {
     // The household's own note of what has been in iCloud: a row that never was can only be on the device it was entered on.
     this.house.ck.onAfter((call) => {
       if (call.method !== 'modifyAtomic') return
-      for (const name of call.saves ?? []) {
+      for (const name of call.names ?? []) {
         const saved = this.house.ck.zone(this.zone)?.records.get(name)
+        if (!saved) this.record.gone(name)
         if (saved?.type === RECORD_TYPES.row) this.record.reached(name, JSON.parse(String(saved.fields.data)) as BackupRow)
       }
     })

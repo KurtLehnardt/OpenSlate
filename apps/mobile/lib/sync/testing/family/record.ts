@@ -48,6 +48,8 @@ interface Deletion {
   undone: string | null
   /** When it was undone: rows entered after that are not concerned by it. */
   until: number
+  /** When iCloud got it: until then the other devices could still receive the row. */
+  sentAt: number
 }
 
 interface Entry {
@@ -172,7 +174,7 @@ export class FamilyRecord {
       if (after.has(name)) continue
       // 11.2, accepted: what another device deletes before the Replace has saved it comes back.
       const saved = this.replacing && this.replacing.device !== device && this.replacing.rows.has(name)
-      this.entry(name).deletions.push({ by: device.name, at, what, undone: saved ? DURING : null, until: Infinity })
+      this.entry(name).deletions.push({ by: device.name, at, what, undone: saved ? DURING : null, until: Infinity, sentAt: Infinity })
       done.deleted.push(name)
     }
     const isSeries = (name: string, row: BackupRow | undefined) => name.startsWith('events:') && !!row?.recurrence_rule
@@ -253,6 +255,11 @@ export class FamilyRecord {
     for (const v of this.entries.get(name)?.versions ?? []) {
       if (Object.keys(v.row).every((c) => c === 'updated_at' || v.row[c] === (row[c] ?? null))) v.sent = true
     }
+  }
+
+  /** iCloud has deleted this row now. */
+  gone(name: string): void {
+    for (const d of this.entries.get(name)?.deletions ?? []) d.sentAt = Math.min(d.sentAt, this.seq)
   }
 
   /** Whether a version of this row was ever in iCloud. */
@@ -498,8 +505,8 @@ export class FamilyRecord {
       for (const other of byKey.get(key) ?? []) {
         if (other === e || asked.includes(other)) continue
         if (!this.metOn(key, e, other)) continue
-        // A deletion counts from when this row's device had not heard of it yet (it still had the other row).
-        if (final.has(other.name) || other.mayGo || other.deletions.some((d) => d.at > entered || e.versions[0].saw.has(other.name))) return true
+        // 8.4: a deletion that iCloud did not have yet when this row was entered also takes what was merged into its row.
+        if (final.has(other.name) || other.mayGo || other.deletions.some((d) => d.at > entered || d.sentAt >= entered)) return true
         // The other row moved on, and lost its next place to a third one.
         if (other.deletions.length === 0 && this.absenceExplained(other, final, byKey, [...asked, e])) return true
       }
@@ -563,7 +570,10 @@ export class FamilyRecord {
     const shown = plain(row)
     // 8.3: an edit made on another device before it received the Replace is concurrent with it, and the later stamp wins,
     // by the clocks of the two devices. By its own clock such an edit is not later than the end of the upload.
-    const beats = (w: Version, v: Version) => v.revivedAt === null || (w.at > v.revivedAt && (w.clock > v.revivedClock || e.firstSentAt === v.revivedAt))
+    // Whoever has a row that this Replace was the first to send knows the Replace, unless it was cut off and sent the row
+    // again: an edit made after its end by somebody who had only the first copy is concurrent with the second.
+    const knew = (w: Version, v: Version) => e.firstSentAt === v.revivedAt && !e.cutOff.some((c) => c.from === v.revivedAt && w.at > c.until)
+    const beats = (w: Version, v: Version) => v.revivedAt === null || (w.at > v.revivedAt && (w.clock > v.revivedClock || knew(w, v)))
     // 8.4: a device that gets a row naming a deleted one clears the reference, and that is a change of its own. It is
     // concurrent with an edit made while the named row was still there, and the later stamp wins (8.3).
     const cleared = (w: Version, v: Version) =>
