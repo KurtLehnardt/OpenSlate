@@ -603,15 +603,23 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
    */
   const followed = await readFollowedDeletions(t)
   const followedAtStart = JSON.stringify(followed)
+  /** Whether nobody edited the row of `rec` after the version with this stamp. */
+  const editedBy = (rec: RemoteRecord, stamp: string): boolean => {
+    const decoded = readRowRecord(rec)
+    const at = 'error' in decoded || !isPlainObject(decoded.data) ? null : decoded.data.updated_at
+    return typeof at === 'string' && isStamp(stamp) && at <= stampTime(stamp)
+  }
   /**
    * Whether the version that arrives is not the one that lost: a person here had moved the row to that key (another
    * day, another name) and iCloud never got the move, so a full fetch brings the row as it was before, under its old
-   * key. Nobody changed it since, and the row it lost to is here: it stays deleted.
+   * key. Nobody changed it since, and the row it lost to is here: it stays deleted. A Replace saves a row that nobody
+   * changed too: with a new tag and stamp, and the updated_at of a version that this device had.
    */
   const beforeItsMove = async (rec: RemoteRecord): Promise<boolean> => {
     const winner = parseRecordName(followed.folds[rec.name] ?? '')
     const p = parseRecordName(rec.name)
-    if (!winner || !p || known.get(rec.name)?.changeTag !== rec.changeTag) return false
+    const had = known.get(rec.name)
+    if (!winner || !p || !had || !(had.changeTag === rec.changeTag || editedBy(rec, had.stamp))) return false
     const name = recordName(winner.table, winner.rowId)
     if (await onlyHere(winner.table, winner.rowId)) return false
     if (deletionNames.has(name) || pending.get(name) === 'D' || !isSyncTable(winner.table) || !(await rowExists(winner.table, winner.rowId))) return false
@@ -788,6 +796,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
 
   // --- step 4.2: natural keys, after this batch's deletions --------------------
+  /** The created_at of the meals that lose their day in this batch. */
+  const createdOf = new Map<string, string>()
   const loseIncoming = async (w: Write) => {
     toWrite.delete(w.name)
     lost.add(w.name)
@@ -1132,6 +1142,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       for (const h of holders) {
         if (h === winner) continue
         folds.push({ table: nk.table, loser: h.id, winner: winner.id })
+        if (nk.table === 'meals') createdOf.set(recordName(nk.table, h.id), h.createdAt)
         if (h.w) await loseIncoming(h.w)
         else await loseLocal(nk.table, h.id)
       }
@@ -1620,6 +1631,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
             const key = (await localRow('pantry_items', parseRecordName(winner)!.rowId))?.name_key
             if (typeof key === 'string') followed.keys[name] = key
           }
+          const created = createdOf.get(name)
+          if (created !== undefined) followed.created[name] = created
         }
       } else if (name in followed.rows) {
         waitingTables.add(r.table_name)

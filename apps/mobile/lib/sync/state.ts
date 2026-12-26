@@ -284,6 +284,8 @@ export interface FollowedDeletions {
   folds: Record<string, string>
   /** Per pantry item in `folds`, the name key the two were merged under: the row it lost to may be renamed since (#413). */
   keys: Record<string, string>
+  /** Per meal in `folds`, its created_at, which decides against another dinner on its old day (8.1 step 2). */
+  created: Record<string, string>
 }
 
 /**
@@ -374,12 +376,12 @@ export async function readFollowedDeletions(d: Driver): Promise<FollowedDeletion
     !Object.values(v.rows).every((run) => typeof run === 'string') ||
     !Object.values(v.runs).every((names) => Array.isArray(names) && names.every((n) => typeof n === 'string'))
   ) {
-    return { rows: {}, runs: {}, folds: {}, keys: {} }
+    return { rows: {}, runs: {}, folds: {}, keys: {}, created: {} }
   }
   // Absent in the notes of a build before #411, and when no noted row lost a key.
   const strings = (x: unknown) => (isPlain(x) ? Object.fromEntries(Object.entries(x).filter((e): e is [string, string] => typeof e[1] === 'string')) : {})
-  // `keys` is absent in the notes of a build before #413 too.
-  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]>, folds: strings(v.folds), keys: strings(v.keys) }
+  // `keys` is absent in the notes of a build before #413 too, and `created` in those of one before it was added.
+  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]>, folds: strings(v.folds), keys: strings(v.keys), created: strings(v.created) }
 }
 
 /** Store the notes, without the runs no noted row is in; the key goes with the last row. */
@@ -388,8 +390,9 @@ export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): P
   const runs = Object.fromEntries(Object.entries(f.runs).filter(([run]) => used.has(run)))
   const folds = Object.fromEntries(Object.entries(f.folds).filter(([name]) => name in f.rows))
   const keys = Object.fromEntries(Object.entries(f.keys).filter(([name]) => name in folds))
+  const created = Object.fromEntries(Object.entries(f.created).filter(([name]) => name in folds))
   if (used.size === 0) await kvDelete(d, KV_KEYS.syncFollowedDeletions)
-  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs, ...(Object.keys(folds).length > 0 ? { folds } : {}), ...(Object.keys(keys).length > 0 ? { keys } : {}) })
+  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs, ...(Object.keys(folds).length > 0 ? { folds } : {}), ...(Object.keys(keys).length > 0 ? { keys } : {}), ...(Object.keys(created).length > 0 ? { created } : {}) })
 }
 
 /** What waits for another device's Replace is sent after this long without a sign of life from it (8.1 step 2, #413). */

@@ -45,7 +45,7 @@ import {
   type SyncCodec,
 } from './codec'
 import { FileSync, logUnsentMediaRows, markMediaBaseline, noteFileRecords, startMediaBaseline, type SyncFileStore } from './files'
-import { CASCADE_CHILDREN, NATURAL_KEYS, NATURAL_KEY_TABLES } from './merge'
+import { CASCADE_CHILDREN, keyWinner, NATURAL_KEYS, NATURAL_KEY_TABLES } from './merge'
 import { addMs, compareStamps, EPOCH_ISO, isStamp, makeStamp, maxIso, nextStamp, stampTime } from './stamps'
 import {
   addInflight,
@@ -85,6 +85,7 @@ import {
   writeFollowedDeletions,
   writeReplaceLeft,
   writeStatus,
+  type FollowedDeletions,
   type HeldBackEntry,
   type LogEntry,
   type OffNotice,
@@ -116,6 +117,8 @@ export const BATCH_SIZE = 200
 export const MAX_GROUP = 400
 /** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
+/** The natural-key tables whose rows a person moves to another key: a dinner to another day, a pantry item to another name. */
+const MOVED_KEYS = ['meals', 'pantry_items'] as const
 /** The tables in which only one row can have a place (8.5): those with a natural key, and the chores done. */
 const PLACE_TABLES: ReadonlySet<string> = new Set([...NATURAL_KEY_TABLES, 'task_completions'])
 /** A deletion this device derived is sent on a fetch of the zone at most this old (8.1 step 2, #407, #411). */
@@ -870,6 +873,46 @@ export class SyncEngine {
   }
 
   /**
+   * The pending changes that may take the place (the day of a dinner, the name of a pantry item) which a row that lost
+   * had before it was moved here. That move was never sent, so while the row's deletion waits, iCloud has the row in its
+   * old place. Another device would fold the two there, and then this device's deletion would take the row that won.
+   * The log does not say what the old place was, but only a change made here after the move can take it. A dinner
+   * created later than the one that lost wins the place, so it goes. A change that waits and is in iCloud holds a place
+   * there in the same way, until it goes: there, any later change waits.
+   */
+  private async oldPlaces(
+    entries: readonly { table_name: string; row_id: string; seq: number; op: string }[],
+    wait: ReadonlySet<string>,
+    notes: FollowedDeletions,
+    high: number
+  ): Promise<Set<string>> {
+    const out = new Set<string>()
+    for (const table of MOVED_KEYS) {
+      /** The rows whose place in iCloud another may take, with the created_at that decides, if it does. */
+      const holders: { id: string; created: string | undefined }[] = []
+      for (const name of wait) {
+        const p = parseRecordName(name)
+        if (p?.table === table && notes.folds[name] !== undefined) holders.push({ id: p.rowId, created: notes.created[name] })
+      }
+      for (const h of holders) {
+        const moved = await this.db.get<{ seq: number | null }>(`SELECT min(seq) AS seq FROM change_log WHERE table_name = ? AND row_id = ? AND op <> 'D' AND seq <= ?`, [table, h.id, high])
+        if (!moved || moved.seq === null) continue
+        for (const e of entries) {
+          const name = recordName(e.table_name, e.row_id)
+          if (e.table_name !== table || e.op === 'D' || e.seq < moved.seq || e.row_id === h.id || out.has(name)) continue
+          if (h.created !== undefined) {
+            const row = await this.db.get<{ id: string; created_at: string }>('SELECT id, created_at FROM meals WHERE id = ?', [e.row_id])
+            if (row && keyWinner('created_last', [{ id: h.id, createdAt: h.created }, { id: row.id, createdAt: row.created_at }]).id === row.id) continue
+          }
+          out.add(name)
+          if (await this.isLive(name)) holders.push({ id: e.row_id, created: undefined })
+        }
+      }
+    }
+    return out
+  }
+
+  /**
    * Those of `names` that iCloud certainly never had: the entry of their insert is still in the log (it goes when a save
    * is acknowledged, or when the row arrives), no save of them may have got there without an answer (sync.inflight), and
    * no fetch had them.
@@ -933,6 +976,7 @@ export class SyncEngine {
         mergedWait.add(recordName('pantry_items', r.id))
       }
     }
+    const placeWait = await this.oldPlaces(entries, followedWait, notes, high)
     /** Natural-key tables whose saves that hold a key wait because of a deletion in followedWait. */
     const followedKeys = new Set<string>()
     const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
@@ -1177,11 +1221,18 @@ export class SyncEngine {
         const save = saves.get(item.name)
         if (item.op.kind !== 'save' || !save || waiting.has(item.name)) continue
         const merged = withFollowed && mergedWait.has(item.name)
-        if (!merged && !(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
+        const place = withFollowed && placeWait.has(item.name)
+        if (!merged && !place && !(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
         waiting.add(item.name)
         changed = true
         // The other pantry items go: a Replace can stop for good (see the deletion this one waits for, above).
         if (merged) continue
+        // Likewise the other dinners go: placeWait has those that may take a place which this one still holds in iCloud.
+        if (place) {
+          if (save.live) notSentInCloud.add(item.table)
+          else notSent.add(item.name)
+          continue
+        }
         // A waiting master counts as held back (8.1 step 3: a row that waits counts the same way).
         hold(item.name, item.table, save.live, masterSaves.has(item.name), save.override)
       }
