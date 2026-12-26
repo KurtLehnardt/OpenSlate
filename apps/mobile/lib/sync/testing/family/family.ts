@@ -23,6 +23,8 @@ import { FamilyRecord } from './record'
  * cause, which the message names: two devices, each without the other's change. Take an entry out with its fix.
  */
 export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = [
+  { name: 'a merge or a Replace chooses between two versions of a series: a deleted day is back', is: /^a day deleted from a series is back: .* \(a merge or a Replace chose the version that had it\)$/ },
+  { name: 'a Replace deletes the new series of a split while somebody changes the old one: the later days are gone', is: /^a day of a series is missing: .* \(a Replace deleted the new series that had it\)$/ },
   { name: 'a Replace is cut off after it sent a new row, and somebody edits that row before it goes on: the edit is lost', is: /^\S+ shows a version that somebody had changed \(a Replace that was cut off sent its new row again\)/ },
   { name: 'an item is renamed to another one while somebody changes it: the amount of the other counts twice', is: /^the pantry has .*, more than .* \(an item was renamed to it while another device changed that item\)$/ },
 ]

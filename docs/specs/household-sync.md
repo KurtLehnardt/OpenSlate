@@ -605,7 +605,7 @@ What the family sees, the same on every device and whichever syncs first. The se
 | splits from the 4th on | takes the end of the series away, or moves it | The new series gets that end. |
 | deletes the whole series | any of these | The series is gone, with a day that the other edited for the first time (8.4). A new series that a split made stays, since what the person deleted did not have it. |
 
-A merge after an upload that stopped (7.2 step 4) and a Replace that finds a later change of another device (11.2 step 2) still decide on whole rows, since they have no common version: one of the two versions of a series stays, with its deleted days and its end. A Replace also deletes a new series that its device did not have (11.2), so when a later change of the old series stays, the days from the split on are gone.
+A merge after an upload that stopped (7.2 step 4) and a Replace that finds a later change of another device (11.2 step 2) still decide on whole rows, since they have no common version: one of the two versions of a series stays, with its deleted days and its end. A Replace also deletes a new series that its device did not have (11.2), so when a later change of the old series stays, the days from the split on are gone. Both are in `KNOWN_FAULTS` (16.6).
 
 **An app version without these rules** decides as before when it is the one that resolves a conflict, so a deleted day or an end can still be lost there, and its splits have random ids, which rules 3 to 5 cannot place. Those days show twice, as before. It reads all that the new version writes, and nothing goes back and forth between the two.
 

@@ -262,7 +262,10 @@ export class FamilyRecord {
       const name = title(this.entries.get(`events:${root}`)?.versions.at(-1)?.row)
       for (const [day, gone] of days) {
         if (!has.get(root)?.has(day)) {
-          if (gone.length === 0 && !this.wentAll(root, day)) out.push(`a day of a series is missing: "${name}" ${day} of ${root}, and nobody deleted it`)
+          if (gone.length > 0) continue
+          // 11.2, accepted for the whole of a series, but not for the later days of one that is still there.
+          const went = this.wentAll(root, day)
+          if (!went || has.has(root)) out.push(`a day of a series is missing: "${name}" ${day} of ${root}, and nobody deleted it${went ? ' (a Replace deleted the new series that had it)' : ''}`)
           continue
         }
         // 8.11, accepted: the new series of a split stays when somebody deletes the whole old one without knowing of it.
@@ -270,8 +273,8 @@ export class FamilyRecord {
           const had = g.whole ?? this.thenDeleted(g)
           return !!had && [...final].some(([n, row]) => n.startsWith('events:') && this.rootOf(n) === root && !had.has(n) && seriesDays(row).includes(day))
         }
-        const back = gone.find((g) => !g.undone && !other(g) && !this.wholeRow(root, g.at))
-        if (back) out.push(`a day deleted from a series is back: "${name}" ${day} of ${root}, deleted on ${back.by}`)
+        const back = gone.filter((g) => !g.undone && !other(g)).sort((a, b) => Number(this.wholeRow(root, a.at)) - Number(this.wholeRow(root, b.at)))[0]
+        if (back) out.push(`a day deleted from a series is back: "${name}" ${day} of ${root}, deleted on ${back.by}${this.wholeRow(root, back.at) ? ' (a merge or a Replace chose the version that had it)' : ''}`)
       }
     }
     return out
@@ -292,7 +295,7 @@ export class FamilyRecord {
   }
 
   /**
-   * 8.11, known limit: whether a merge (7.2 step 4) or a Replace (11.2 step 2) chose between the version of a series that
+   * 8.11, known fault: whether a merge (7.2 step 4) or a Replace (11.2 step 2) chose between the version of a series that
    * a person made at `at` and one that somebody else made without knowing of it. They decide on whole rows, so a deleted
    * day or an end can be lost.
    */
@@ -329,15 +332,14 @@ export class FamilyRecord {
       // Only to a version made without it, or to a Replace that had not seen it (11.2), not to nothing.
       return last(root).versions.some((v) => !this.chainOf(v).has(end) && (v.revivedAt !== null || !this.chainOf(end).has(v)))
     }
-    /** The same, or null when a merge or a Replace lost it (8.11, known limit). */
-    const lost = (made: string) => (this.wholeRow(this.rootOf(root), last(made).versions[0].at) ? null : '(another change of the old series won over its end)')
+    const LOST = '(another change of the old series won over its end)'
     if (root !== a && root !== b) {
       const [x, y] = [as[as.indexOf(root) - 1], bs[bs.indexOf(root) - 1]].sort((m, n) => last(m).versions[0].at - last(n).versions[0].at)
       if (this.enteredApart(x, y)) return '(split on two devices, neither had the other split)'
-      return lostEnd(x, last(y).versions[0].saw.get(root)) ? lost(x) : '(split one after the other)'
+      return lostEnd(x, last(y).versions[0].saw.get(root)) ? LOST : '(split one after the other)'
     }
     const first = root === a ? bs[bs.indexOf(a) - 1] : as[as.indexOf(b) - 1]
-    return lostEnd(first, final.get(root)) ? lost(first) : '(the old series has its end, or nothing else changed it)'
+    return lostEnd(first, final.get(root)) ? LOST : '(the old series has its end, or nothing else changed it)'
   }
 
   /** The version of a row that the household shows, and those it was made from. */

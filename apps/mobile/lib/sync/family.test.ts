@@ -316,6 +316,67 @@ describe('7. a repeating event: one changes a day, the other the series', () => 
     expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 Violin', '05T17:00 Recital in town', '06T17:00 Violin', '07T17:00 Violin'])
   })
 
+  /**
+   * A fault that is known and not fixed: the story, and the days the calendar should show, each once. The test passes
+   * while exactly this fault comes up, on every device alike, and fails when something else is wrong, or nothing is.
+   */
+  function knownFault(title: string, fault: string, days: string, story: () => Promise<Family>) {
+    it(`KNOWN FAULT, not fixed: ${title}`, async () => {
+      const f = await story()
+      await f.everybodyBack()
+      const known = KNOWN_FAULTS.find((k) => k.name === fault)!
+      const faults = await f.faults()
+      expect(faults.filter((x) => !known.is.test(x)), `${f.story()}\n`).toEqual([])
+      const shown = (await calendar(f)).map((e) => e.slice(0, 2)).join(' ')
+      if (faults.length === 0 && shown === days) throw new Error(`"${known.name}" is fixed: write this story as an ordinary test, and take the fault out of KNOWN_FAULTS`)
+      expect(faults).not.toEqual([])
+      expect(shown).not.toBe(days)
+    })
+  }
+
+  knownFault('a day is deleted on the iPad that replaces the household, somebody renames the series meanwhile, and the day is back (11.2)', 'a merge or a Replace chooses between two versions of a series: a deleted day is back', '02 03 05 06 07', async () => {
+    const { f, id, day } = await piano()
+    f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.wall.deleteEvent(day(4), 'this')
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    return f
+  })
+
+  knownFault('the iPad replaces the household without having seen a split, somebody renames the old series meanwhile, and the later days are gone (11.2)', 'a Replace deletes the new series of a split while somebody changes the old one: the later days are gone', '02 03 04 05 06 07', async () => {
+    const { f, id, day } = await piano()
+    f.phoneA.online = f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    await f.phoneA.sync()
+    await f.phoneB.sync()
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    return f
+  })
+
+  it('the iPad splits the series and replaces the household, and somebody renames the series meanwhile: every day shows once (8.11, 11.2)', async () => {
+    const { f, id, day } = await piano()
+    f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.wall.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    await allWell(f)
+    // A split on the replacing device stands, with its version of the old series.
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 Violin', '05T17:00 Violin', '06T17:00 Violin', '07T17:00 Violin'])
+  })
+
   it('both edit the same day: the later edit stays, once (8.11, #455)', async () => {
     const { f, day } = await piano()
     await f.ann.editEvent(day(4), { title: 'Recital' }, 'this')
