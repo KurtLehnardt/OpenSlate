@@ -169,6 +169,10 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
       calls.push('replace')
       return { kind: 'uploading', mode: 'replace' }
     },
+    merge: async () => {
+      calls.push('merge')
+      return { kind: 'uploading', mode: 'replace' }
+    },
     deleteFromICloud: async () => {
       calls.push('delete')
       return 'deleted'
@@ -370,7 +374,7 @@ describe('Settings, Household sharing', () => {
     const rt = fakeRuntime({
       turnOn: async () => {
         rt.calls.push('turnOn')
-        return { kind: 'stalled', zone }
+        return { kind: 'stalled', zone, householdId: 'h1', mine: false }
       },
     })
     state.runtime = rt
@@ -388,6 +392,97 @@ describe('Settings, Household sharing', () => {
     state.answers = ['Replace']
     await press(m.host, "Replace iCloud with this device's data")
     expect(rt.calls).toEqual(['turnOn', 'delete', 'turnOn', 'replace'])
+    m.unmount()
+  })
+
+  const buttons = (host: HTMLElement) => Array.from(host.querySelectorAll('[role="button"]')).map((b) => b.getAttribute('aria-label'))
+  const stopped = (over: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    const rt = fakeRuntime({
+      turnOn: async () => {
+        rt.calls.push('turnOn')
+        return { kind: 'stalled', zone: { zoneName: 'household', ownerName: 'owner' }, householdId: 'h1', mine: true, ...over }
+      },
+      ...extra,
+    })
+    return rt
+  }
+
+  it('this device\'s own Replace stopped (#432): Turn on asks, with Merge and Replace, each after its question and the PIN', async () => {
+    const rt = stopped({})
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    expect(rt.calls).toEqual(['turnOn'])
+    expect(text(m.host)).toContain('This device started uploading the household to iCloud and stopped before it finished.')
+    const choices = ['Merge with the household in iCloud', "Replace iCloud with this device's data", 'Cancel']
+    expect(buttons(m.host).slice(-3)).toEqual(choices)
+    expect(buttons(m.host)).not.toContain('Delete the household from iCloud')
+    // Cancel in either question does nothing, and the choices stay.
+    state.answers = ['Cancel']
+    await press(m.host, 'Merge with the household in iCloud')
+    state.answers = ['Cancel']
+    await press(m.host, "Replace iCloud with this device's data")
+    expect(state.alerts.map((a) => a.title)).toEqual(['Merge with the household in iCloud?', "Replace iCloud with this device's data?"])
+    expect(rt.calls).toEqual(['turnOn'])
+    expect(buttons(m.host).slice(-3)).toEqual(choices)
+    state.answers = ['Merge']
+    await press(m.host, 'Merge with the household in iCloud')
+    expect(rt.calls).toEqual(['turnOn', 'merge'])
+    expect(state.admin).toEqual(['Turn on household sharing', 'Merge with the household in iCloud'])
+    expect(buttons(m.host)).not.toContain('Merge with the household in iCloud')
+    m.unmount()
+  })
+
+  it('a stopped upload of another household (#432): Use the household in iCloud, whose question says that some of it can be missing', async () => {
+    const joins: unknown[][] = []
+    const rt = stopped(
+      { householdId: 'h-other', mine: false },
+      {
+        useHouseholdInICloud: async (...args: unknown[]) => {
+          joins.push(args)
+          return { kind: 'joined', quarantined: 0 }
+        },
+      }
+    )
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    expect(buttons(m.host).slice(-4)).toEqual(['Use the household in iCloud', "Replace iCloud with this device's data", 'Delete the household from iCloud', 'Cancel'])
+    state.answers = ['Use the household in iCloud']
+    await press(m.host, 'Use the household in iCloud')
+    expect(state.alerts[0].message).toContain('stopped before it finished, so some of it can be missing')
+    expect(joins).toEqual([[{ zoneName: 'household', ownerName: 'owner' }, 'h-other', { stopped: true }]])
+    m.unmount()
+  })
+
+  it('a merge that iCloud\'s other household refuses (#432): said, and the other choices stay', async () => {
+    const rt = stopped({}, { merge: async () => ({ kind: 'other_household' }) })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    state.answers = ['Merge', 'OK']
+    await press(m.host, 'Merge with the household in iCloud')
+    expect(state.alerts[1].title).toBe('Not the same household')
+    expect(buttons(m.host)).toContain("Replace iCloud with this device's data")
+    m.unmount()
+  })
+
+  it.each([
+    [{ mode: 'first' }, 'goes on with the upload'],
+    [{ mode: 'replace', how: 'first' }, 'goes on with the upload'],
+    [{ mode: 'replace' }, 'asks whether to merge with it or to replace it'],
+    [{ mode: 'replace', how: 'merge' }, 'asks whether to merge with it or to replace it'],
+  ])('Turn off during the upload %j says what turning on again does (#432)', async (marker, says) => {
+    const rt = fakeRuntime()
+    rt.setView({ ...OFF_VIEW, enabled: true, pending: 0, upload: { high: 1, table: null, afterId: null, ...marker } })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn off on this device')
+    expect(state.alerts[0].message).toContain(says)
     m.unmount()
   })
 
@@ -668,7 +763,7 @@ describe('Settings, Household sharing, review follow-ups (#331)', () => {
     const rt = fakeRuntime({
       turnOn: async () => {
         rt.calls.push('turnOn')
-        return { kind: 'stalled', zone }
+        return { kind: 'stalled', zone, householdId: 'h1', mine: false }
       },
       deleteFromICloud: async () => {
         rt.calls.push('delete')

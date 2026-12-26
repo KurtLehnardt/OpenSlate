@@ -10,7 +10,7 @@
 import type { Driver } from '../db/driver'
 import { KV_KEYS, type KvKey } from '../db/kv-keys'
 import { generateId } from '../utils'
-import { SYNC_TABLES } from './codec'
+import { recordName, SYNC_TABLES } from './codec'
 import type { Scope, ZoneRef } from './types'
 
 export async function kvRead(d: Driver, key: KvKey): Promise<string | null> {
@@ -143,6 +143,11 @@ export async function readTokens(d: Driver): Promise<StoredTokens> {
 /** The resumable upload marker (8.1 step 6, 11.2). */
 export interface UploadMarker {
   mode: 'first' | 'replace'
+  /**
+   * What an upload in the mode 'replace' is for the person, when it is not a Replace (7.2 step 4, #432): this device's
+   * first upload, which goes on after it stopped, or a merge, which deletes only what was deleted here.
+   */
+  how?: 'first' | 'merge'
   /** change_log high-water mark when the upload started; entries at or below it are deleted at the end. */
   high: number
   /** The table the upload has reached (null: not started). */
@@ -391,6 +396,8 @@ export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): P
 export const REPLACE_HOLD_MS = 24 * 60 * 60_000
 /** The most one interval between two fetches adds to that: a clock that jumps ahead, or a long time offline, does not end the wait. */
 export const REPLACE_HOLD_STEP_MS = REPLACE_HOLD_MS / 2
+/** And after this long whatever its signs of life: a Replace that fails in every run gives them for ever (#433). */
+export const REPLACE_LIMIT_MS = 7 * REPLACE_HOLD_MS
 
 /** kv sync.replacing: another device's Replace that is not done, as this device's fetches saw it (8.1 step 2, #413). */
 interface ReplacingState {
@@ -403,20 +410,25 @@ interface ReplacingState {
   waited: number
   /** Its clock at the last fetch, ms since the epoch. */
   at: number
+  /** How long it has waited since the first tag, measured in the same way. */
+  total: number
 }
+
+/** Whether nothing waits for the Replace any more. */
+const waitOver = (s: ReplacingState) => s.waited >= REPLACE_HOLD_MS || s.total >= REPLACE_LIMIT_MS
 
 async function readReplacing(d: Driver): Promise<ReplacingState | 'started' | null> {
   if ((await kvRead(d, KV_KEYS.syncReplacing)) === null) return null
   const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplacing)
   // '1' in a build before #413: the wait starts now.
   if (!isPlain(v) || typeof v.waited !== 'number' || typeof v.at !== 'number') return 'started'
-  return { tag: typeof v.tag === 'string' ? v.tag : null, waited: v.waited, at: v.at }
+  return { tag: typeof v.tag === 'string' ? v.tag : null, waited: v.waited, at: v.at, total: typeof v.total === 'number' ? v.total : v.waited }
 }
 
 /** Whether changes still wait here for another device's Replace. */
 export async function waitsForReplace(d: Driver): Promise<boolean> {
   const cur = await readReplacing(d)
-  return cur === 'started' || (cur !== null && cur.waited < REPLACE_HOLD_MS)
+  return cur === 'started' || (cur !== null && !waitOver(cur))
 }
 
 /**
@@ -435,14 +447,23 @@ export async function noteReplacing(d: Driver, meta: { ready: 0 | 1; tag: string
   }
   const cur = await readReplacing(d)
   if (!meta && cur === null) return false
-  if (cur === null || cur === 'started' || (meta && (cur.tag === null ? !whole : meta.tag !== cur.tag))) {
-    await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: meta?.tag ?? null, waited: 0, at: now } satisfies ReplacingState)
+  if (cur === null || cur === 'started') {
+    await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: meta?.tag ?? null, waited: 0, at: now, total: 0 } satisfies ReplacingState)
     return false
   }
-  if (cur.waited >= REPLACE_HOLD_MS && cur.tag !== null) return false
-  const waited = Math.min(cur.waited + Math.min(Math.max(now - cur.at, 0), REPLACE_HOLD_STEP_MS), REPLACE_HOLD_MS)
-  await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: cur.tag ?? meta?.tag ?? null, waited, at: now } satisfies ReplacingState)
-  return cur.waited < REPLACE_HOLD_MS && waited >= REPLACE_HOLD_MS
+  const signOfLife = !!meta && (cur.tag === null ? !whole : meta.tag !== cur.tag)
+  const silent = cur.waited >= REPLACE_HOLD_MS
+  if (silent && !signOfLife && cur.tag !== null) return false
+  const step = Math.min(Math.max(now - cur.at, 0), REPLACE_HOLD_STEP_MS)
+  const next: ReplacingState = {
+    tag: signOfLife ? meta.tag : (cur.tag ?? meta?.tag ?? null),
+    waited: signOfLife ? 0 : Math.min(cur.waited + step, REPLACE_HOLD_MS),
+    at: now,
+    // One that goes on after a day of silence is waited for as if it were new.
+    total: signOfLife && silent ? 0 : Math.min(cur.total + step, REPLACE_LIMIT_MS),
+  }
+  await kvWriteJson(d, KV_KEYS.syncReplacing, next)
+  return !waitOver(cur) && waitOver(next)
 }
 
 /**
@@ -455,6 +476,35 @@ export interface ReplaceZone {
   /** The records it had, with their change tags, and its pantry items that had been in iCloud and were gone (''). */
   had: Record<string, string>
 }
+
+/** Another device's upload counts as stopped after this long without a heartbeat (7.2 step 4). */
+export const STALE_UPLOAD_MS = 10 * 60_000
+
+/**
+ * Whether another device's unfinished upload, whose Meta record has this change tag now, stopped (7.2 step 4, #434): its
+ * tag, which every heartbeat changes, has been the same for 10 minutes. Only this device's own clock is used, between
+ * two looks a person asked for, so the first look never answers yes. A clock that went back starts again.
+ */
+export async function uploadStopped(d: Driver, tag: string, now: number): Promise<boolean> {
+  const seen = await kvReadJson<unknown>(d, KV_KEYS.syncUploadSeen)
+  if (isPlain(seen) && seen.tag === tag && typeof seen.at === 'number' && seen.at <= now) return now - seen.at >= STALE_UPLOAD_MS
+  await kvWriteJson(d, KV_KEYS.syncUploadSeen, { tag, at: now })
+  return false
+}
+
+/**
+ * Whether the upload in iCloud that names this device, with this `Meta.heartbeatAt`, is its first upload (7.2 step 4,
+ * #432). Nobody else has that household, so it can go on without a question. `Meta` does not say what kind of upload it
+ * is, so this device notes each heartbeat of a first upload before it sends it. Any other upload leaves a heartbeat that
+ * is not noted, and so does one of a build before this note, or of an app that was erased since: those are asked about.
+ */
+export async function isFirstUpload(d: Driver, heartbeatAt: string): Promise<boolean> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.firstUpload)
+  return Array.isArray(v) && v.includes(heartbeatAt)
+}
+
+/** Note the heartbeats a first upload may have left in iCloud: the one that is there, and the one about to be sent. */
+export const noteFirstUpload = (d: Driver, heartbeats: readonly string[]) => kvWriteJson(d, KV_KEYS.firstUpload, heartbeats)
 
 /** Null for a Replace that a build before #413 started. */
 export async function readReplaceZone(d: Driver): Promise<ReplaceZone | null> {
@@ -560,10 +610,21 @@ export async function assertEpoch(d: Driver, epoch: string): Promise<void> {
  * happens unless sync is still on under that epoch, checked inside the same
  * transaction: a join or a new turn-on that committed meanwhile is never turned
  * off by a cycle of the session it replaced. Returns whether sync was turned off.
+ *
+ * A Replace that has not finished can have logged deletions of records that
+ * this device never had, for the push to send later (11.2 step 4). They go with
+ * it: a later merge would take them for a person's (7.2 step 4, #432).
  */
 export async function turnOffSync(d: Driver, opts: { notice?: OffNotice; epoch?: string } = {}): Promise<boolean> {
   return d.tx(async (t) => {
     if (opts.epoch !== undefined && (await currentEpoch(t)) !== opts.epoch) return false
+    const marker = await readUploadMarker(t)
+    const lacked = (await readReplaceZone(t))?.lacked ?? {}
+    if (marker && Object.keys(lacked).length > 0) {
+      for (const r of await t.all<{ seq: number; table_name: string; row_id: string }>(`SELECT seq, table_name, row_id FROM change_log WHERE op = 'D' AND seq > ?`, [marker.high])) {
+        if (recordName(r.table_name, r.row_id) in lacked) await t.run('DELETE FROM change_log WHERE seq = ?', [r.seq])
+      }
+    }
     await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     await t.run('DELETE FROM sync_records')
     await t.run('DELETE FROM sync_quarantine')

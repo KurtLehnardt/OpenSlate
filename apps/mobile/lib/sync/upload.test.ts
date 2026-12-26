@@ -144,7 +144,9 @@ describe('an upload that stopped', () => {
     expect(await a.kv('sync.enabled')).toBeNull()
     await a.insert('households', { id: 'h2', name: 'Fresh start', timezone: 'Europe/Paris' })
     await a.insert('members', { id: 'n1', household_id: 'h2', name: 'New', color: '#123456' })
-    expect(await a.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'replace' })
+    // Which upload stopped is not known after an erase, so a person is asked (#432).
+    expect(await a.engine.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: true })
+    expect(await a.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
     expect(await a.upload()).toEqual({ kind: 'uploaded' })
     expect(ck.rowNames(zone)).toEqual(['households:h2', 'members:n1'])
     expect(ck.meta(zone)).toMatchObject({ ready: 1, householdId: 'h2' })
@@ -161,9 +163,9 @@ describe('an upload that stopped', () => {
     b.clock = a.clock + 60_000
     expect(await b.engine.turnOn()).toEqual({ kind: 'busy' })
     expect(await b.kv('sync.enabled')).toBeNull()
-    // Eleven minutes later the heartbeat is stale.
+    // Eleven minutes later there was no other heartbeat.
     b.clock = a.clock + 11 * 60_000
-    expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone })
+    expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: false })
     expect(await b.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
     expect(await b.upload()).toEqual({ kind: 'uploaded' })
     expect(ck.meta(zone)).toMatchObject({ ready: 1, uploader: b.deviceId })
@@ -181,8 +183,9 @@ describe('an upload that stopped', () => {
     const a = await ownerWithRows(ck, 'a', 2)
     const b = await ownerWithRows(ck, 'b', 2)
     await a.engine.turnOn()
+    expect(await b.engine.turnOn()).toEqual({ kind: 'busy' })
     b.clock = a.clock + 11 * 60_000
-    expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone })
+    expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: false })
     await b.engine.deleteHouseholdFromCloud(zone)
     expect(ck.zone(zone)).toBeUndefined()
     expect(await b.kv('sync.enabled')).toBeNull()
@@ -243,6 +246,7 @@ describe('Replace iCloud with this device\'s data', () => {
     expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
     putRow(ck, zone, 'lists', { ...(await phone.get('lists', 'l1'))!, icon: 'cart' }, `2026-12-01T12:00:00.000Z|dev-new`, NEWER_SHAPE)
     expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    expect(await other.engine.turnOn()).toEqual({ kind: 'busy' })
     // The scheduler keeps running it every minute: nothing is fetched or saved.
     const from = ck.calls.length
     for (let i = 0; i < 11; i++) {
@@ -252,7 +256,7 @@ describe('Replace iCloud with this device\'s data', () => {
     expect(ck.calls.length).toBe(from)
     // Without a heartbeat, another of the owner's devices sees the upload as stopped and can replace it (7.2 step 4).
     other.clock = ipad.clock
-    expect(await other.engine.turnOn()).toEqual({ kind: 'stalled', zone })
+    expect(await other.engine.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: false })
     // An app update tries again: still paused on a build that does not know the shape, resumed on one that does.
     ipad.remake({ build: '2' })
     expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })

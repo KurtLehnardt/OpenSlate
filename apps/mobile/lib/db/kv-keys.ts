@@ -20,6 +20,18 @@ export const KV_KEYS = {
    */
   deviceId: 'device_id',
   /**
+   * Set while this device's first upload to iCloud has not finished: a JSON array of the `Meta.heartbeatAt` values that
+   * upload may have left in iCloud (lib/sync/state.ts isFirstUpload, #432). Not a `sync.*` key, because it has to
+   * outlive turning sync off. Device state; not in BACKUP_KV_KEYS.
+   */
+  firstUpload: 'first_upload',
+  /**
+   * JSON array of the ids of the pantry items that an unfinished upload of this device saved in iCloud (docs/specs/household-sync.md
+   * 11.2 step 2, #432). Not a `sync.*` key, because it has to outlive turning sync off: one that is gone from iCloud when
+   * the upload goes on or a merge follows gave its amount to another item. Device state; not in BACKUP_KV_KEYS.
+   */
+  uploadedPantry: 'uploaded_pantry',
+  /**
    * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
    * database. Absent means the database is new (first run, reinstall).
    */
@@ -209,12 +221,17 @@ export const KV_KEYS = {
    */
   syncFollowedDeletions: 'sync.followedDeletions',
   /**
-   * JSON { "tag": "<Meta's change tag>" | null, "waited": <ms>, "at": <ms> } while the household in iCloud is not
+   * JSON { "tag": "<Meta's change tag>" | null, "waited": <ms>, "at": <ms>, "total": <ms> } while the household in iCloud is not
    * ready, as the last pull saw it: another device's Replace runs or stopped, and how long this device has waited for a
    * sign of life from it (section 8.1 step 2, #407, #413). '1' in a build before #413. See noteReplacing in
    * lib/sync/state.ts.
    */
   syncReplacing: 'sync.replacing',
+  /**
+   * JSON { "tag": "<Meta's change tag>", "at": <ms> } while sync is off: another device's unfinished upload as this
+   * device first saw it, and its own clock then (section 7.2 step 4, #434). See uploadStopped in lib/sync/state.ts.
+   */
+  syncUploadSeen: 'sync.uploadSeen',
   /**
    * JSON { "lacked": { "<record name>": "<change tag>" }, "had": { "<record name>": "<change tag>" | "" } } while this
    * device's own Replace runs: the records of the zone it did not have when the person chose it, and those it had, with

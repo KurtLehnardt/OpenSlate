@@ -37,6 +37,7 @@ const {
   INCLUDE_FILES_LABEL,
   INCLUDE_FILES_NOTE,
   LEAVE_QUESTION,
+  MERGE_QUESTION,
   PEOPLE_EXPLANATION,
   PUBLIC_RESET_WARNING,
   QR_CODE_HINT,
@@ -44,7 +45,6 @@ const {
   SHARING_EXPLANATION,
   STALLED_CHANGED,
   STALLED_GONE,
-  STALLED_TEXT,
   STOP_SHARING_QUESTION,
   backUpRoute,
   countLines,
@@ -59,12 +59,14 @@ const {
   participantLine,
   removeQuestion,
   sharingErrorText,
+  stalledText,
   statusText,
   turnOffQuestion,
   turnOnMessage,
+  uploadKind,
 } = sharingCopy
 
-type Busy = null | 'on' | 'join' | 'replace' | 'delete' | 'off' | 'sync' | 'check' | 'invite' | 'qr' | 'remove' | 'stop' | 'leave'
+type Busy = null | 'on' | 'join' | 'replace' | 'merge' | 'delete' | 'off' | 'sync' | 'check' | 'invite' | 'qr' | 'remove' | 'stop' | 'leave'
 
 /** How many held-back changes the status names one by one (#342); the rest are counted. */
 const HELD_BACK_SHOWN = 3
@@ -83,7 +85,7 @@ const heldBackRoute = (item: HeldBackItem): string | null =>
 
 /** The QR code's side in pixels (drawn on the device, shown at half that in points). */
 const QR_SIZE = 600
-type Choice = { kind: 'choose'; zone: ZoneRef; householdId: string } | { kind: 'stalled'; zone: ZoneRef } | null
+type Choice = { kind: 'choose'; zone: ZoneRef; householdId: string } | { kind: 'stalled'; zone: ZoneRef; householdId: string; mine: boolean } | null
 
 const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true
 
@@ -156,7 +158,7 @@ export default function HouseholdSharingScreen() {
   const contentStyle = useContentStyle('form')
   const router = useRouter()
   const { allowed } = useAdminGate('Household sharing')
-  const { currentMember, refresh: refreshHousehold } = useHousehold()
+  const { currentMember, household, refresh: refreshHousehold } = useHousehold()
   const memberRef = useRef(currentMember)
   memberRef.current = currentMember
   const { runtime, view, refresh } = useHouseholdSyncView()
@@ -286,7 +288,7 @@ export default function HouseholdSharingScreen() {
         return
       }
       if (r.kind === 'stalled') {
-        setChoice({ kind: 'stalled', zone: r.zone })
+        setChoice({ kind: 'stalled', zone: r.zone, householdId: r.householdId, mine: r.mine })
         return
       }
       setChoice(null)
@@ -295,10 +297,10 @@ export default function HouseholdSharingScreen() {
     })
 
   /** `householdId`: the household in iCloud, when known; null (a household_mismatch pause) means another household. */
-  const useHouseholdInICloud = (zone: ZoneRef, householdId: string | null) =>
+  const useHouseholdInICloud = (zone: ZoneRef, householdId: string | null, stopped = false) =>
     run('join', async () => {
       // Read now, not from the last view: the count of changes it loses, and whether it removes this device's photos.
-      const q = joinQuestion(await runtime.joinPreview(householdId))
+      const q = joinQuestion({ ...(await runtime.joinPreview(householdId)), stopped })
       const pick = await ask(q.title, q.message, [
         { text: q.backUp, value: 'backup' },
         { text: 'Use the household in iCloud', value: 'join', destructive: true },
@@ -310,7 +312,7 @@ export default function HouseholdSharingScreen() {
       }
       if (pick !== 'join' || !(await mayAct('Use the household in iCloud'))) return
       // The household the question was about: another one in iCloud by now answers 'changed', and nothing is joined (#331 item 3).
-      const r = await runtime.useHouseholdInICloud(zone, householdId)
+      const r = await runtime.useHouseholdInICloud(zone, householdId, { stopped })
       if (r.kind === 'joined') {
         setChoice(null)
         await refreshHousehold()
@@ -327,6 +329,17 @@ export default function HouseholdSharingScreen() {
       if (!(await mayAct("Replace iCloud with this device's data"))) return
       const r = await runtime.replace(zone)
       setChoice(null)
+      const m = turnOnMessage(r)
+      if (m) await alert(m)
+    })
+
+  const merge = (zone: ZoneRef) =>
+    run('merge', async () => {
+      if ((await ask(MERGE_QUESTION.title, MERGE_QUESTION.message, [{ text: 'Merge', value: 'yes' }])) !== 'yes') return
+      if (!(await mayAct('Merge with the household in iCloud'))) return
+      const r = await runtime.merge(zone)
+      // Another household is in iCloud: the other choices stay on the screen.
+      if (r.kind !== 'other_household') setChoice(null)
       const m = turnOnMessage(r)
       if (m) await alert(m)
     })
@@ -349,7 +362,7 @@ export default function HouseholdSharingScreen() {
   const turnOff = () =>
     run('off', async () => {
       const current = await runtime.view()
-      const q = turnOffQuestion({ pending: current.pending, uploading: current.upload !== null, status: current.status })
+      const q = turnOffQuestion({ pending: current.pending, uploading: current.upload ? uploadKind(current.upload) : false, status: current.status })
       if ((await ask(q.title, q.message, [{ text: 'Turn off', value: 'yes', destructive: true }])) !== 'yes') return
       if (!(await mayAct('Turn off household sharing'))) return
       await runtime.turnOff()
@@ -458,6 +471,7 @@ export default function HouseholdSharingScreen() {
   const heldBackShown = (view?.heldBack ?? []).slice(0, HELD_BACK_SHOWN)
   // Only below a named one: a status an older build wrote names none, and the count above says it all (#343 review, N3).
   const heldBackMore = status && heldBackShown.length > 0 ? moreHeldBack(status.heldBack - heldBackShown.length) : null
+  const sameHousehold = choice !== null && choice.householdId === household?.id
   const mismatch = enabled && status?.paused === 'household_mismatch' && view?.zone
 
   const button = (label: string, onPress: () => void, kind: 'primary' | 'outline' | 'danger', which: Exclude<Busy, null>) => {
@@ -687,9 +701,12 @@ export default function HouseholdSharingScreen() {
 
       {!enabled && choice?.kind === 'stalled' ? (
         <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
-          <Text style={[styles.body, { color: colors.textPrimary }]}>{STALLED_TEXT}</Text>
-          {button("Replace iCloud with this device's data", () => replace(choice.zone), 'primary', 'replace')}
-          {button('Delete the household from iCloud', () => deleteFromICloud(choice.zone), 'danger', 'delete')}
+          <Text style={[styles.body, { color: colors.textPrimary }]}>{stalledText({ mine: choice.mine, sameHousehold })}</Text>
+          {sameHousehold
+            ? button('Merge with the household in iCloud', () => merge(choice.zone), 'primary', 'merge')
+            : button('Use the household in iCloud', () => useHouseholdInICloud(choice.zone, choice.householdId, true), 'primary', 'join')}
+          {button("Replace iCloud with this device's data", () => replace(choice.zone), 'outline', 'replace')}
+          {choice.mine ? null : button('Delete the household from iCloud', () => deleteFromICloud(choice.zone), 'danger', 'delete')}
           {button('Cancel', () => setChoice(null), 'outline', 'on')}
         </View>
       ) : null}

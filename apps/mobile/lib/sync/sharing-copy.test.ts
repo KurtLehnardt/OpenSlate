@@ -59,6 +59,8 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(statusText(view({ status: { ...EMPTY_STATUS, lastSuccessAt: 'T' } }), at)).toBe('On. Last synced at T.')
     expect(uploadText({ mode: 'first', high: 1, table: null, afterId: null })).toContain(`(part 1 of ${SYNC_TABLES.length})`)
     expect(uploadText({ mode: 'replace', high: 1, table: SYNC_TABLES[2], afterId: 'x' })).toMatch(/^Replacing the household in iCloud with this device's data \(part 3 of/)
+    // Also after "Use the household in iCloud" on a stopped upload, which sends none of this device's data (#432).
+    expect(uploadText({ mode: 'replace', how: 'merge', high: 1, table: null, afterId: null })).toMatch(/^Finishing the upload of the household to iCloud \(part 1 of/)
   })
 
   it('counts what cannot be shared, what waits for it and what cannot be shown here', () => {
@@ -105,7 +107,7 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
   it('warns before Turn off with the unsent changes, the unfinished upload and what waits (11.1)', () => {
     const plain = turnOffQuestion({ pending: 0, uploading: false, status: { ...EMPTY_STATUS } })
     expect(plain.message).toBe('Sync stops on this device. Everything on it stays, and other devices keep syncing with each other.')
-    const full = turnOffQuestion({ pending: 12, uploading: true, status: { ...EMPTY_STATUS, heldBack: 1, savesWaiting: 2 } })
+    const full = turnOffQuestion({ pending: 12, uploading: 'first', status: { ...EMPTY_STATUS, heldBack: 1, savesWaiting: 2 } })
     expect(full.message).toContain('This device is still uploading the household.')
     expect(full.message).toContain('12 changes on this device have not been sent.')
     expect(full.message).toContain('3 changes that iCloud refuses or that wait')
@@ -149,7 +151,7 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(turnOnMessage({ kind: 'uploading', mode: 'first' })).toBeNull()
     expect(turnOnMessage({ kind: 'choose', zone: { zoneName: 'household', ownerName: 'o' }, householdId: 'h1' })).toBeNull()
     expect(turnOnMessage({ kind: 'no_account', status: 'noAccount' })?.message).toMatch(/not signed in to iCloud/)
-    expect(turnOnMessage({ kind: 'busy' })?.message).toBe('Another device is uploading the household. Try again when it has finished.')
+    expect(turnOnMessage({ kind: 'busy' })?.message).toContain('If it does not finish, try again after ten minutes or more')
     expect(turnOnMessage({ kind: 'marker_failed' })?.message).toMatch(/Unlock the device and try again/)
     expect(joinMessage({ kind: 'joined', quarantined: 0 })).toBeNull()
     expect(joinMessage({ kind: 'household_invalid', detail: 'unknown time zone' })?.message).toContain('Nothing on this device was changed.')
