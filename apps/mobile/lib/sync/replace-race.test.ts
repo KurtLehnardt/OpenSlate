@@ -867,6 +867,31 @@ describe('what is still lost: a change between the look and the deletion itself 
   })
 })
 
+describe('a dinner deleted elsewhere while a merge runs, whose day another dinner took there (#436, #439)', () => {
+  it.each([['later', '2026-12-01T09:30:00.000Z'], ['earlier', EARLY]])('edited here and planned %s than that one, after any request of the merge: that one keeps the day', async (_when, created) => {
+    let n = 0
+    for (; ; n++) {
+      const h = await house([dinner('M', '2026-12-05', { created_at: created }), chore('c1')], [dinner('X', '2026-12-09', { created_at: '2026-12-01T09:15:00.000Z' })])
+      await h.ipad.update('meals', 'M', { title: 'ipad' })
+      await h.ipad.update('tasks', 'c1', { title: 'ipad' })
+      for (const d of all(h)) d.tick(HOUR)
+      expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
+      const hook = afterRequest(h, n, async () => {
+        await h.phone.remove('meals', 'M')
+        await h.phone.update('meals', 'X', { date: '2026-12-05' })
+        await ok(h.phone)
+      })
+      expect(await h.ipad.upload(), `after request ${n}`).toEqual({ kind: 'uploaded' })
+      h.ck.onAfter(null)
+      if (!hook.ran()) break
+      await syncUntilQuiet(all(h), 20)
+      await expectOne(h, `after request ${n}`)
+      for (const d of all(h)) expect((await d.all('meals')).map((m) => `${String(m.id)} ${String(m.date)}`), `${d.name}, after request ${n}`).toEqual(['X 2026-12-05'])
+    }
+    expect(n).toBeGreaterThan(1)
+  })
+})
+
 describe('the app starts again during a Replace or a merge, and compacts the change log (#436)', () => {
   const weekly = { recurrence_rule: 'FREQ=WEEKLY' }
   const refuse = (h: House, record: string, op: 'save' | 'delete') => h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, op, user: 'owner', times: 1_000_000 })
