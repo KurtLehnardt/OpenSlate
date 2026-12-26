@@ -204,6 +204,7 @@ export const reactNativeMock = {
     addEventListener: () => ({ remove: () => {} }),
   },
   Alert: { alert: () => {} },
+  Keyboard: { dismiss: () => {} },
   /** iOS unless a test overrides it (VoiceOver announcements are made on iOS only, where live regions are silent). */
   Platform: {
     OS: 'ios',

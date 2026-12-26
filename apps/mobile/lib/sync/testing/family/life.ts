@@ -21,6 +21,8 @@ const ITEMS = ['Milk', 'Bread', 'Apples', 'Soap', 'Rice']
 const FOOD = ['eggs', 'rice', 'flour', 'milk']
 const DISHES = ['Soup', 'Pasta', 'Tacos', 'Curry']
 const CHORES = ['Dishes', 'Vacuum', 'Trash', 'Laundry']
+/** Pictures of a chore (schema v13), and taking one away. */
+const PICTURES = ['🦷', '🛏️', '👨🏽‍👩🏽‍👧🏽‍👦🏽', undefined]
 const EVENTS = ['Piano', 'Dentist', 'Football', 'Dinner out']
 
 /** What two people can see to at once: a part of the names of the actions in `act`. */
@@ -277,7 +279,7 @@ export class Life {
       'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
 
       'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 2 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),
-      'edit chore': async () => this.on(chore(), (c) => p.editChore(c.id, r.chance(0.5) ? { title: this.word('Chore') } : { star_value: 1 + r.int(5) })),
+      'edit chore': async () => this.on(chore(), (c) => p.editChore(c.id, r.pick([{ title: this.word('Chore') }, { star_value: 1 + r.int(5) }, { icon: r.pick(PICTURES) }]))),
       'assign chore': async () => this.on(chore(), (c) => p.editChore(c.id, { memberIds: [...new Set([active()!.id, active()!.id])] })),
       'delete chore': async () => (r.chance(0.5) ? this.on(chore(), (c) => p.deleteChore(c.id)) : null),
       'complete chore': async () => this.on(chore(), (c) => p.completeChore(c.id, active()!.id)),

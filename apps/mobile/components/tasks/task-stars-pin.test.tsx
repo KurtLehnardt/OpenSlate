@@ -54,7 +54,7 @@ vi.mock('../../lib/db/client', () => ({
   getRepos: async () => ({ tasks: { get: async (id: string) => (state.storedStars === null ? null : { id, star_value: state.storedStars }) } }),
 }))
 vi.mock('../../lib/device-mode-store', () => ({ storedDeviceMode: async () => state.mode }))
-vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }) }))
+vi.mock('../../theme', () => ({ MIN_TAP_TARGET: 44, useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }) }))
 vi.mock('../../hooks/usePresented', () => ({ usePresented: (v: boolean) => v }))
 vi.mock('../../hooks/useHouseholdToday', () => ({ useHouseholdToday: () => '2026-12-23' }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ members: [{ id: 'ann', name: 'Ann', color: '#222' }] }) }))

@@ -7,7 +7,8 @@
  * schema, NUL stripping in free text, and the rules SQL cannot express
  * (timezone, exdates, reminder range, pantry keys and dates, list types, media
  * file names and dates, recipe source links, task scheduling, calendar
- * subscription addresses, meal dishes and members, repeating meals). The
+ * subscription addresses, meal dishes and members, repeating meals, task
+ * pictures, list colours). The
  * whole-backup rules (row limits, one shape per table, the join-row back-fill)
  * stay in validateBackup. Pure: no SecureStore, no React Native, so the sync
  * engine and its node tests can import it.
@@ -44,6 +45,9 @@ export interface ColumnInfo {
   name: string
   type: string
 }
+
+/** The longest tasks.icon, in code points (the v13 CHECK; the longest emoji sequences have about ten). */
+export const MAX_ICON_CODE_POINTS = 32
 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
@@ -327,6 +331,14 @@ export function checkSemantics(table: string, row: BackupRow): void {
     if (has(row, 'due_date') && has(row, 'end_date') && typeof row.due_date === 'string' && typeof row.end_date === 'string' && row.end_date < row.due_date) {
       throw damaged('a task ends before it starts')
     }
+    // Schema v13. Not whether it is one emoji: another device may know newer ones, and its row must still apply
+    // (lib/task-picture.ts decides what the screens draw).
+    if (has(row, 'icon') && row.icon !== null) {
+      const icon = row.icon
+      if (typeof icon !== 'string' || icon === '' || [...icon].length > MAX_ICON_CODE_POINTS || CONTROL_CHARS.test(icon)) {
+        throw damaged('a task has an invalid picture')
+      }
+    }
   }
   if (table === 'task_completions' && has(row, 'status') && row.status !== 'done' && row.status !== 'skipped') {
     throw damaged('a completion has an unknown status')
@@ -361,6 +373,13 @@ export function checkSemantics(table: string, row: BackupRow): void {
   if (table === 'meal_series') checkMealSeries(row)
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')
+  }
+  // Schema v13.
+  if (table === 'lists' && has(row, 'color') && row.color !== null && (typeof row.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(row.color))) {
+    throw damaged('a list has an invalid colour')
+  }
+  if (table === 'events' && has(row, 'countdown') && row.countdown !== 0 && row.countdown !== 1) {
+    throw damaged('an event has an invalid countdown')
   }
   if (table === 'households' && has(row, 'timezone')) {
     try {

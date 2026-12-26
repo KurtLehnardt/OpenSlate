@@ -796,18 +796,19 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
       // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3),
       // no recipe source link (v6), nobody recorded as marking a completion done (v7), a dateless
-      // chore and a 'done' completion (v9), a one-dish meal for the whole family (v11).
+      // chore and a 'done' completion (v9), a one-dish meal for the whole family (v11), no
+      // picture, no countdown and the default list colour (v13).
       const expected =
         t === 'events'
-          ? rows[t].map((r) => ({ ...(r as object), meal_id: null }))
+          ? rows[t].map((r) => ({ ...(r as object), meal_id: null, countdown: 0 }))
           : t === 'lists'
-            ? rows[t].map((r) => ({ ...(r as object), list_type: 'shopping' }))
+            ? rows[t].map((r) => ({ ...(r as object), list_type: 'shopping', color: null }))
             : t === 'recipes'
               ? rows[t].map((r) => ({ ...(r as object), source_url: null }))
               : t === 'task_completions'
                 ? rows[t].map((r) => ({ ...(r as object), completed_by: null, status: 'done' }))
                 : t === 'tasks'
-                  ? rows[t].map((r) => ({ ...(r as object), ...V9_TASK_DEFAULTS }))
+                  ? rows[t].map((r) => ({ ...(r as object), ...V9_TASK_DEFAULTS, icon: null }))
                   : t === 'meals'
                     ? rows[t].map((r) => ({ ...(r as object), ...V11_MEAL_DEFAULTS }))
                     : rows[t]
@@ -1159,16 +1160,18 @@ describe('schema v3 backups (lists.list_type)', () => {
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
       const expected =
         t === 'lists'
-          ? rows[t].map((r) => ({ ...r, list_type: 'shopping' }))
+          ? rows[t].map((r) => ({ ...r, list_type: 'shopping', color: null })) // v3, v13
           : t === 'recipes'
             ? rows[t].map((r) => ({ ...r, source_url: null })) // v6
             : t === 'task_completions'
               ? rows[t].map((r) => ({ ...r, completed_by: null, status: 'done' })) // v7, v9
               : t === 'tasks'
-                ? rows[t].map((r) => ({ ...r, ...V9_TASK_DEFAULTS })) // v9
+                ? rows[t].map((r) => ({ ...r, ...V9_TASK_DEFAULTS, icon: null })) // v9, v13
                 : t === 'meals'
                   ? rows[t].map((r) => ({ ...r, ...V11_MEAL_DEFAULTS })) // v11
-                  : rows[t]
+                  : t === 'events'
+                    ? rows[t].map((r) => ({ ...r, countdown: 0 })) // v13
+                    : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -2191,12 +2194,12 @@ describe('schema v9 backups (task scheduling and skips)', () => {
     }
   }
 
-  it('the backup format is the schema version (12 since household sync files): exports every scheduling column and the completion status', async () => {
+  it('the backup format is the schema version (13 since task pictures): exports every scheduling column and the completion status', async () => {
     await seedRich(db)
     await seedSchedules(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(12)
-    expect(backup.schemaVersion).toBe(12)
+    expect(SCHEMA_VERSION).toBe(13)
+    expect(backup.schemaVersion).toBe(13)
     const t1 = backup.tables.tasks!.find((r) => r.id === 't1')!
     expect(t1).toMatchObject({ time_block: 'morning', due_date: '2026-12-01', end_date: '2027-06-30', repeat_mode: 'schedule' })
     const t2 = backup.tables.tasks!.find((r) => r.id === 't2')!

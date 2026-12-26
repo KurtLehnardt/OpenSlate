@@ -237,6 +237,14 @@ function parseSchema(text: string): Map<string, Map<string, string>> {
 
 describe('cloudkit-schema.ckdb', () => {
   const schema = parseSchema(read('cloudkit-schema.ckdb'))
+
+  // Production cannot create CloudKit's own share type on first use: without it Invite a parent
+  // fails with invalidArguments ("Cannot create new type cloudkit.share in production schema").
+  it('declares the record type of the household share, with its title', () => {
+    const block = /RECORD TYPE "cloudkit\.share" \(([^;]*)\);/.exec(read('cloudkit-schema.ckdb'))?.[1] ?? ''
+    expect(block).toMatch(/"cloudkit\.title"\s+STRING/)
+    expect(block).toMatch(/GRANT CREATE TO "_icloud"/)
+  })
   const row: Record<keyof RowFields, string> = { t: 'STRING', rid: 'STRING', shape: 'INT64', stamp: 'STRING', data: 'ENCRYPTED STRING' }
   const meta: Record<keyof MetaFields, string> = { proto: 'INT64', householdId: 'STRING', ready: 'INT64', uploader: 'STRING', heartbeatAt: 'STRING' }
 

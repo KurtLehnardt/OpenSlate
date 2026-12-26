@@ -474,7 +474,7 @@ Build 3 (version 1.0.0) is already on App Store Connect through EAS (`ascAppId` 
 - [ ] If you do not have it yet, either submit anyway (the feature is Labs, off by default, and the reviewer can skip it), or choose option (a) of the decision rule in step 3 (no Kroger variables in the release build, so Sign in with Kroger is not offered).
 
 **6. Only when household sync ships (not for this submission)**
-- [ ] CloudKit Console, container `iCloud.com.openslate.app`: import `modules/openslate-household-sync/cloudkit-schema.ckdb` into Development (Console, or `xcrun cktool import-schema` after `xcrun cktool save-token`), then **Deploy Schema Changes to Production**. Builds are pinned to Production and cannot create the record types themselves (`docs/specs/household-sync.md` sections 6 and 18).
+- [ ] CloudKit Console, container `iCloud.com.openslate.app`: import `modules/openslate-household-sync/cloudkit-schema.ckdb` into Development (Console, or `xcrun cktool import-schema` after `xcrun cktool save-token`), then **Deploy Schema Changes to Production**. Check that Production then lists `cloudkit.share`; without it Invite a parent fails. Builds are pinned to Production and cannot create the record types themselves (`docs/specs/household-sync.md` sections 6 and 18).
 - [ ] Build with `OPENSLATE_ICLOUD_SYNC=1`, add the sync copy back to both listings (#296), and recheck `app-privacy.md` and the age rating answers.
 
 **Later, not blocking this submission**

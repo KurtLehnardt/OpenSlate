@@ -455,7 +455,7 @@ export interface BalancesRepo {
 
 /** list_type defaults to 'shopping'. */
 type ListCreate = Pick<ListRecord, 'household_id' | 'name'> &
-  Partial<Pick<ListRecord, 'id' | 'is_default' | 'sort_order' | 'list_type'>>
+  Partial<Pick<ListRecord, 'id' | 'is_default' | 'sort_order' | 'list_type' | 'color'>>
 
 export interface ListsRepo extends CrudRepo<ListRecord, ListCreate> {
   /** sort_order asc. */

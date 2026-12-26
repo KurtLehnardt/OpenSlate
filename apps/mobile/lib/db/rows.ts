@@ -62,11 +62,15 @@ type Local<K extends keyof typeof POSTGRES_ONLY, T> = Omit<T, (typeof POSTGRES_O
 
 export type HouseholdRecord = Local<'households', Tables<'households'>>
 export type MemberRecord = Local<'members', Tables<'members'>> & { sort_order: number }
-/** meal_id (v2): the meal this event mirrors on the calendar; deleted with it. */
+/**
+ * meal_id (v2): the meal this event mirrors on the calendar; deleted with it.
+ * countdown (v13): the event is shown as a countdown (#248 builds the screens).
+ */
 export type EventRecord = Local<'events', Tables<'events'>> & {
   exdates: string[]
   original_start: string | null
   meal_id: string | null
+  countdown: boolean
 }
 /** A routine's time-of-day block (v9). */
 export type TimeBlock = 'morning' | 'afternoon' | 'evening'
@@ -95,6 +99,8 @@ export type TaskRecord = Tables<'tasks'> &
      * history (every task before v9, and a new one).
      */
     schedule_from: string | null
+    /** The task's picture (v13): one emoji, or null for none. Draw it through taskPicture (lib/task-picture.ts). */
+    icon: string | null
   }
 /** A completion (v1) or, since v9, a skip for today (0 stars). */
 export type CompletionStatus = 'done' | 'skipped'
@@ -114,7 +120,8 @@ export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> &
 }
 /** list_type (v3): 'shopping' (the default, and every pre-v3 list), 'todo' or 'other'. */
 export type ListType = 'shopping' | 'todo' | 'other'
-export type ListRecord = Tables<'lists'> & { list_type: ListType }
+/** color (v13): '#rrggbb', or null for the default look (#249 builds the screens). */
+export type ListRecord = Tables<'lists'> & { list_type: ListType; color: string | null }
 export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
 /** source_url (v6): the http(s) page the recipe came from, or null (lib/recipe-source-url.ts validates it). */
 export type RecipeRecord = Tables<'recipes'> & { source_url: string | null }
@@ -299,22 +306,23 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     columns: [
       'id', 'household_id', 'member_id', 'title', 'description', 'start_time', 'end_time', 'all_day',
       'location', 'color_override', 'reminder_minutes', 'recurrence_rule', 'recurrence_parent_id',
-      'exdates', 'original_start', ...TS, 'meal_id',
+      'exdates', 'original_start', ...TS, 'meal_id', 'countdown',
     ],
-    bools: ['all_day'],
+    bools: ['all_day', 'countdown'],
     json: { exdates: [] },
   },
   tasks: {
     columns: [
       'id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence',
       'star_value', ...TS, 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
+      'icon',
     ],
   },
   task_completions: {
     columns: ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', ...TS, 'completed_by', 'status'],
   },
   lists: {
-    columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS, 'list_type'],
+    columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS, 'list_type', 'color'],
     bools: ['is_default'],
   },
   list_items: {
