@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { KV_KEYS } from '../db/kv-keys'
+import { expandEventRows } from '../recurrence'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, putRow, syncUntilQuiet, type SimDevice } from './testing/device'
 import { countLines, turnOffQuestion } from './sharing-copy'
@@ -809,6 +810,110 @@ describe('a Replace that goes on after the others stopped waiting', () => {
       expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe(daily(split ? '20261205' : '20261220'))
       expect(!!(await d.get('events', 'N')), d.name).toBe(split)
     }
+  })
+
+  it.each([['in one run'], ['stopped anywhere']])('an edited occurrence that a split on the iPad moved to the new series, and others changed meanwhile, %s: its day is there once', async (how) => {
+    const days = (d: SimDevice) =>
+      d.all('events').then((rows) =>
+        expandEventRows(rows.map((e) => ({ ...e, exdates: [] })) as never, '2026-12-01T00:00:00', '2026-12-31T00:00:00').map((o) => `${o.start_time.slice(8, 10)} ${o.title}`)
+      )
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await threeDevices([event('S', { recurrence_rule: 'FREQ=WEEKLY' })], how === 'in one run' ? undefined : 1)
+      await h.phone.insert(...event('O', { start_time: '2026-12-16T17:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' }))
+      await syncUntilQuiet([h.phone, h.tablet, h.ipad])
+      await turnOffSync(h.ipad.db)
+      h.ipad.tick(60_000)
+      // This and following, from the edited occurrence on.
+      await h.ipad.insert(...event('S2', { start_time: '2026-12-16T17:00:00', recurrence_rule: 'FREQ=WEEKLY' }))
+      await h.ipad.update('events', 'O', { recurrence_parent_id: 'S2' })
+      await h.ipad.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261215T235959Z' })
+      await claim(h)
+      const stopped = how === 'stopped anywhere' && (await uploadPart(h, requests))
+      if (how === 'stopped anywhere' && !stopped) break
+      stops++
+      h.phone.tick(5 * 60_000)
+      await h.phone.update('events', 'O', { title: 'phone' })
+      await ok(h.phone)
+      await upload(h)
+      await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+      for (const d of [h.ipad, h.phone, h.tablet]) {
+        const where = `${d.name}, stopped after ${requests}`
+        expect((await d.get('events', 'O'))?.recurrence_parent_id, where).toBe('S2')
+        // The day of the occurrence is there once, whichever title it has.
+        expect((await days(d)).map((x) => x.replace(/ (O|phone)$/, ' O')), where).toEqual(['02 S', '09 S', '16 O', '23 S2', '30 S2'])
+        expect(await days(d), where).toEqual(await days(h.ipad))
+      }
+      // It does not go with the series it left.
+      h.phone.tick(60_000)
+      await h.phone.remove('events', 'S')
+      await expectRows(h, ['events:S2', 'events:O'], ['events:S'])
+      if (how === 'in one run') break
+    }
+    expect(stops).toBeGreaterThan(how === 'in one run' ? 0 : 5)
+  })
+
+  it('a version with no valid stamp, written by another device meanwhile, does not count: the row the iPad has is saved', async () => {
+    const h = await threeDevices([event('E')])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await hours(h, 1, [])
+    putRow(h.ck, h.zone, 'events', { ...(await h.phone.get('events', 'E'))!, title: 'odd' }, 'yesterday')
+    await upload(h)
+    await expectRows(h, ['events:E'])
+    for (const d of [h.ipad, h.phone, h.tablet]) {
+      expect((await d.get('events', 'E'))?.title, d.name).toBe('E')
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
+  it('a version that no device can apply stays, and a later edit on the iPad reaches the others', async () => {
+    const h = await threeDevices([event('E')])
+    await turnOffSync(h.ipad.db)
+    await claim(h)
+    await hours(h, 1, [])
+    putRow(h.ck, h.zone, 'events', { ...(await h.phone.get('events', 'E'))!, title: 'odd', start_time: 'never' }, `${h.phone.iso()}|other`)
+    await upload(h)
+    await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
+    // The iPad knows that iCloud has the row, but has no system fields of it.
+    expect((await h.ipad.quarantine()).map((q) => q.record_name)).toEqual(['events:E'])
+    await hours(h, 1, [])
+    await h.ipad.update('events', 'E', { title: 'iPad' })
+    await expectRows(h, ['events:E'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('events', 'E'))?.title, d.name).toBe('iPad')
+  })
+
+  it('a dinner an earlier run saved, moved on the iPad since, which plans another for its old day, and the Replace stops again for two days, anywhere: both stay', async () => {
+    const last: Row[] = [assigned('t1a', 't1'), ['rewards', { id: 'W', household_id: 'h1', title: 'W', star_cost: 1 }]]
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await threeDevices([dinner('M'), dinner('D', '2026-12-08', { created_at: EARLY }), event('DE', { meal_id: 'D' }), eventMember('dm', 'DE'), ...last], 1)
+      await turnOffSync(h.ipad.db)
+      await claim(h)
+      // The first run stops right after it saved the dinner.
+      let saved = false
+      h.ck.onBefore(async (call) => {
+        if (call.method !== 'modifyAtomic') return
+        if (saved) h.ck.network = false
+        if ((call.names ?? []).includes('meals:D')) saved = true
+      })
+      expect((await h.ipad.upload()).kind).toBe('error')
+      h.ck.onBefore(null)
+      h.ck.network = true
+      await hours(h, 1, [h.phone])
+      await h.ipad.update('meals', 'D', { date: '2026-12-09' })
+      await h.ipad.insert(...dinner('N', '2026-12-08', { created_at: LATER }))
+      if (!(await uploadPart(h, requests))) break
+      stops++
+      await hours(h, 50, [h.phone, h.tablet])
+      await upload(h)
+      await expectRows(h, ['meals:M', 'meals:D', 'meals:N', 'events:DE', 'event_members:dm'])
+      for (const d of [h.ipad, h.phone, h.tablet]) {
+        expect((await d.get('meals', 'D'))?.date, `${d.name}, stopped after ${requests}`).toBe('2026-12-09')
+        expect((await d.get('meals', 'N'))?.date, `${d.name}, stopped after ${requests}`).toBe('2026-12-08')
+      }
+    }
+    expect(stops).toBeGreaterThan(2)
   })
 
   it('a dinner others changed meanwhile, then moved on the iPad, which plans another for its old day: both stay', async () => {
