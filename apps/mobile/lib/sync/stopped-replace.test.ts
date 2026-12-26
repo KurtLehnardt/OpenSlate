@@ -8,6 +8,7 @@ import { eraseAll, exportJson, importBackup } from '../db/backup'
 import { KV_KEYS } from '../db/kv-keys'
 import { compactChangeLog } from '../db/migrations'
 import { expandEventRows } from '../recurrence'
+import { pantryNameKey } from '../pantry-key'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, seedHousehold, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync, waitsForReplace } from './state'
@@ -27,7 +28,7 @@ const zone = ownerZone('owner')
 const event = (id: string, extra: Record<string, unknown> = {}): Row => ['events', { id, household_id: 'h1', title: id, start_time: '2026-12-02T17:00:00', ...extra }]
 const chore = (id: string): Row => ['tasks', { id, household_id: 'h1', title: id }]
 const dinner = (id: string, date: string): Row => ['meals', { id, household_id: 'h1', date, meal_type: 'dinner', title: id }]
-const pantryItem = (id: string, name: string, quantity: string): Row => ['pantry_items', { id, household_id: 'h1', name, name_key: name.toLowerCase(), quantity, unit: 'cup' }]
+const pantryItem = (id: string, name: string, quantity: string): Row => ['pantry_items', { id, household_id: 'h1', name, name_key: pantryNameKey(name), quantity, unit: 'cup' }]
 
 interface House {
   ck: FakeCloudKit
