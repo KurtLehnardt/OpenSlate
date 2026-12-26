@@ -1632,7 +1632,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   // A noted row came back because someone changed it, while noted deletions of rows that can go with it still wait: the
   // feed has the row alone, since nobody changed those (#425). Not during a Replace: the whole zone is read after it.
-  if (input.mode === 'pull' && !refetch && waitingTables.size > 0 && input.meta?.ready !== 0) {
+  if ((input.mode === 'pull' || input.mode === 'conflict') && !refetch && waitingTables.size > 0 && input.meta?.ready !== 0) {
     const back = new Set([...derived].filter((name) => name in followed.rows && !stillDeleting.has(name)).map((name) => parseRecordName(name)!.table))
     if (back.size > 0 && !(await waitsForReplace(t))) {
       const above = new Set<string>()

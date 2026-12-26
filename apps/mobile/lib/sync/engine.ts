@@ -712,7 +712,7 @@ export class SyncEngine {
           const ended = await noteReplacing(t, meta, this.now().getTime())
           const whole = ended && input.mode !== 'reconcile' && Object.keys((await readFollowedDeletions(t)).rows).length > 0
           await kvWriteJson(t, KV_KEYS.syncTokens, { zone: r.refetch || whole ? null : fetched.zone, db: fetched.db })
-        }
+        } else if (r.refetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
         if (recheck) await kvWrite(t, KV_KEYS.syncQuarantineChecked, this.recheckKey)
         await writeStatus(t, { paused: null, ...(await this.counts(t)) })
         return r

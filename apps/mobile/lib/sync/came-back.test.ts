@@ -300,14 +300,35 @@ describe('when the whole zone is read (#425)', () => {
     expect(await shown(phone)).toMatchObject(ALL)
   })
 
-  it('not for ordinary changes, nor when A loses its day and stays away', async () => {
+  it('not for ordinary changes, nor when A is edited elsewhere and loses its day again', async () => {
     const { ck, ipad, phone, whole } = await lostOnThePhone()
     elsewhere(ck, phone, 'meals', 'B', { title: 'B, edited' })
+    elsewhere(ck, phone, 'meals', 'A', { title: 'A, edited' })
+    noPush(ck)
+    expect((await phone.sync()).kind).toBe('error')
+    expect((await shown(phone)).meals).toEqual([`B ${day(3)}`, `N ${day(5)}`])
     await expectEverywhere(ck, [phone, ipad], { meals: [`B ${day(3)}`, `N ${day(5)}`], events: [], people: [] })
     await ipad.update('meals', 'B', { date: day(9) })
     await phone.remove('meals', 'N')
     await syncUntilQuiet([ipad, phone])
     expect(whole()).toBe(0)
+  })
+
+  it('not while another device replaces iCloud, which brings the event and the person itself', async () => {
+    const { ck, ipad, phone, whole } = await lostOnThePhone()
+    await turnOffSync(ipad.db)
+    expect((await ipad.engine.replace(zone)).kind).toBe('uploading')
+    expect((await phone.sync()).kind).toBe('ok')
+    for (const n of [6, 7, 8]) {
+      elsewhere(ck, phone, 'meals', 'A', { date: day(n) })
+      expect((await phone.sync()).kind).toBe('ok')
+      expect((await shown(phone)).meals).toContain(`A ${day(n)}`)
+    }
+    expect(whole()).toBe(0)
+    expect((await ipad.upload()).kind).toBe('uploaded')
+    for (let i = 0; i < 4; i++) expect((await phone.sync()).kind).toBe('ok')
+    expect(whole()).toBe(0)
+    expect(await shown(phone)).toMatchObject(ALL)
   })
 
   it('not when nothing that still waits can go with the row that came back', async () => {
