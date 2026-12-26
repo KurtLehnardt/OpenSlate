@@ -115,6 +115,17 @@ interface OpCounts {
   rewardOps: number
 }
 
+/**
+ * List sections (#250): now and then a list_items row is or becomes a section, or goes into one (of any list, so also
+ * one that another device deletes). Chosen by the number of the operation and not drawn, so that the pinned seeds keep
+ * the operations they were chosen for.
+ */
+function sectionColumns(n: number, sections: readonly string[]): { is_section?: number; section_id?: string | null } {
+  if (n % 4 === 0) return { is_section: 1, section_id: null }
+  if (n % 4 === 1) return { section_id: sections.length ? sections[n % sections.length] : null }
+  return {}
+}
+
 /** Run one random local operation on `d`. A local constraint failure (the app would not do it) is skipped. */
 async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Promise<void> {
   const id = (p: string) => `${p}-${d.name}-${n}`
@@ -129,13 +140,13 @@ async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Prom
     switch (r.int(34)) {
       case 0: {
         const list = await any('lists')
-        if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}` })
+        if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}`, ...sectionColumns(n, await ids('list_items', 'is_section = 1')) })
         break
       }
       case 1: {
         const item = await any('list_items')
         // Now and then too large to send (held back on every build until edited again).
-        if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2) })
+        if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2), ...sectionColumns(n, await ids('list_items', 'is_section = 1')) })
         break
       }
       case 2: {

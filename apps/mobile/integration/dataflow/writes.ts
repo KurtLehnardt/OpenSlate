@@ -189,8 +189,19 @@ export const WRITES: Partial<Record<Method, WriteCall[]>> = {
   'listItems.update': [{ run: (r) => r.listItems.update(ID.item, { text: 'Oat milk' }), changes: ['list_items'] }],
   'listItems.toggle': [{ run: (r) => r.listItems.toggle(ID.item, true), changes: ['list_items'] }],
   'listItems.clearChecked': [{ run: (r) => r.listItems.clearChecked(ID.list), changes: ['list_items'] }],
+  'listItems.moveToSection': [{ run: (r) => r.listItems.moveToSection(ID.item, ID.section), changes: ['list_items'] }],
   'listItems.reorder': [{ run: (r) => r.listItems.reorder(ID.list, [ID.item2, ID.item]), changes: ['list_items'] }],
   'listItems.remove': [{ run: (r) => r.listItems.remove(ID.item), changes: ['list_items'] }],
+  'listSections.create': [{ run: (r) => r.listSections.create({ list_id: ID.list, name: 'Produce' }), changes: ['list_items'] }],
+  'listSections.rename': [{ run: (r) => r.listSections.rename(ID.section, 'Cold things'), changes: ['list_items'] }],
+  'listSections.reorder': [
+    {
+      prepare: (r) => r.listSections.create({ list_id: ID.list, name: 'Produce' }),
+      run: async (r) => r.listSections.reorder(ID.list, (await r.listSections.list(ID.list)).map((s) => s.id).reverse()),
+      changes: ['list_items'],
+    },
+  ],
+  'listSections.remove': [{ run: (r) => r.listSections.remove(ID.section), changes: ['list_items'] }],
 
   // --- meals and recipes ---
   'recipes.create': [{ run: (r) => r.recipes.create({ household_id: H, title: 'Soup' }), changes: ['recipes'] }],
@@ -393,6 +404,7 @@ export const READS: Partial<Record<Method, Run>> = {
   'lists.listWithItems': (r) => r.lists.listWithItems(H),
   'listItems.get': (r) => r.listItems.get(ID.item),
   'listItems.list': (r) => r.listItems.list(ID.list),
+  'listSections.list': (r) => r.listSections.list(ID.list),
   'recipes.get': (r) => r.recipes.get(ID.recipe),
   'recipes.list': (r) => r.recipes.list(H),
   'recipes.search': (r) => r.recipes.search(H, 'pasta'),

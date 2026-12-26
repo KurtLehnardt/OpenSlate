@@ -270,6 +270,23 @@ export class Person {
     return this.act(`deletes item ${id.slice(0, 8)}`, (repos) => repos.listItems.remove(id))
   }
 
+  /** components/lists/SectionsSheet.tsx and MoveItemSheet.tsx. */
+  addSection(listId: string, name: string) {
+    return this.act(`adds section "${name}" to list ${listId.slice(0, 8)}`, (repos) => repos.listSections.create({ list_id: listId, name }))
+  }
+
+  renameSection(id: string, name: string) {
+    return this.act(`renames section ${id.slice(0, 8)} to "${name}"`, (repos) => repos.listSections.rename(id, name))
+  }
+
+  deleteSection(id: string) {
+    return this.act(`deletes section ${id.slice(0, 8)}`, (repos) => repos.listSections.remove(id))
+  }
+
+  moveItem(id: string, sectionId: string | null) {
+    return this.act(`moves item ${id.slice(0, 8)} to ${sectionId ? `section ${sectionId.slice(0, 8)}` : 'no section'}`, (repos) => repos.listItems.moveToSection(id, sectionId))
+  }
+
   clearChecked(listId: string) {
     return this.act(`clears the checked items of list ${listId.slice(0, 8)}`, (repos) => repos.listItems.clearChecked(listId))
   }

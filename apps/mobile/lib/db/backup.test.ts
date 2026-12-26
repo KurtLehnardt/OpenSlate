@@ -812,7 +812,9 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
                   ? rows[t].map((r) => ({ ...(r as object), ...V9_TASK_DEFAULTS, icon: null }))
                   : t === 'meals'
                     ? rows[t].map((r) => ({ ...(r as object), ...V11_MEAL_DEFAULTS }))
-                    : rows[t]
+                    : t === 'list_items'
+                      ? rows[t].map((r) => ({ ...(r as object), is_section: 0, section_id: null })) // v14
+                      : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1172,7 +1174,9 @@ describe('schema v3 backups (lists.list_type)', () => {
                   ? rows[t].map((r) => ({ ...r, ...V11_MEAL_DEFAULTS })) // v11
                   : t === 'events'
                     ? rows[t].map((r) => ({ ...r, countdown: 0 })) // v13
-                    : rows[t]
+                    : t === 'list_items'
+                      ? rows[t].map((r) => ({ ...r, is_section: 0, section_id: null })) // v14
+                      : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -2195,12 +2199,12 @@ describe('schema v9 backups (task scheduling and skips)', () => {
     }
   }
 
-  it('the backup format is the schema version (13 since task pictures): exports every scheduling column and the completion status', async () => {
+  it('the backup format is the schema version (14 since list sections): exports every scheduling column and the completion status', async () => {
     await seedRich(db)
     await seedSchedules(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(13)
-    expect(backup.schemaVersion).toBe(13)
+    expect(SCHEMA_VERSION).toBe(14)
+    expect(backup.schemaVersion).toBe(14)
     const t1 = backup.tables.tasks!.find((r) => r.id === 't1')!
     expect(t1).toMatchObject({ time_block: 'morning', due_date: '2026-12-01', end_date: '2027-06-30', repeat_mode: 'schedule' })
     const t2 = backup.tables.tasks!.find((r) => r.id === 't2')!

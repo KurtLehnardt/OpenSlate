@@ -83,7 +83,7 @@ export function createListsRepo(d: Driver): ListsRepo {
                 count(i.id) AS item_count,
                 coalesce(sum(i.checked = 0), 0) AS unchecked_count
            FROM lists l
-           LEFT JOIN list_items i ON i.list_id = l.id
+           LEFT JOIN list_items i ON i.list_id = l.id AND i.is_section = 0
           WHERE l.household_id = ?
           GROUP BY l.id
           ORDER BY l.sort_order, l.id`,
@@ -108,7 +108,7 @@ export function createListsRepo(d: Driver): ListsRepo {
         await d.all<Record<string, unknown>>(
           `SELECT i.* FROM list_items i
              JOIN lists l ON l.id = i.list_id
-            WHERE l.household_id = ?
+            WHERE l.household_id = ? AND i.is_section = 0
             ORDER BY i.sort_order, i.id`,
           [householdId]
         )

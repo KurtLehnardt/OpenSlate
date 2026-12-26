@@ -8,7 +8,7 @@
  * (timezone, exdates, reminder range, pantry keys and dates, list types, media
  * file names and dates, recipe source links, task scheduling, calendar
  * subscription addresses, meal dishes and members, repeating meals, task
- * pictures, list colours). The
+ * pictures, list colours, list sections). The
  * whole-backup rules (row limits, one shape per table, the join-row back-fill)
  * stay in validateBackup. Pure: no SecureStore, no React Native, so the sync
  * engine and its node tests can import it.
@@ -380,6 +380,10 @@ export function checkSemantics(table: string, row: BackupRow): void {
   }
   if (table === 'events' && has(row, 'countdown') && row.countdown !== 0 && row.countdown !== 1) {
     throw damaged('an event has an invalid countdown')
+  }
+  // Schema v14. A section_id that names no section is fine: the item is shown without one.
+  if (table === 'list_items' && has(row, 'is_section') && row.is_section !== 0 && row.is_section !== 1) {
+    throw damaged('a list item has an invalid section mark')
   }
   if (table === 'households' && has(row, 'timezone')) {
     try {

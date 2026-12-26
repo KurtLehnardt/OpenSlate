@@ -15,7 +15,8 @@
  * (household sync phase 5, section 9) adds albums and media to the synced set,
  * with their files as `File` records (./files.ts); no column changed, and the
  * v12 step (sync_files) is device-only. Shape 4 is schema v13 (task pictures):
- * tasks gained icon, events countdown and lists color.
+ * tasks gained icon, events countdown and lists color. Shape 5 is schema v14
+ * (list sections): list_items gained is_section and section_id.
  *
  * Row upgrades: a record from an older shape is upgraded with
  * SYNC_ROW_UPGRADES[shape], a function of one row (the migrations.ts house
@@ -23,14 +24,14 @@
  * apply to sync.
  */
 import { isValidRecordName } from '../db/row-validator'
-import { SYNCED_TABLES, v11MealRow, v13Row, type SyncedTable } from '../db/migrations'
+import { SYNCED_TABLES, v11MealRow, v13Row, v14Row, type SyncedTable } from '../db/migrations'
 import type { RemoteRecord, RowFields } from './types'
 
 /** The sync protocol (record layout, stamp format). Meta.proto above it pauses the device. */
 export const SYNC_PROTOCOL_VERSION = 1
 
 /** The sync shape this build writes and understands (8.7). */
-export const SYNC_SHAPE_VERSION = 4
+export const SYNC_SHAPE_VERSION = 5
 
 /** The shape at which albums and media joined the synced set (phase 5, section 9). */
 export const MEDIA_SYNC_SHAPE = 3
@@ -56,6 +57,10 @@ export const SYNC_ROW_UPGRADES: Readonly<Record<number, RowUpgrade>> = {
   // lists row color NULL (v13Row, which the v13 migration's defaults and
   // BACKUP_UPGRADES[13] give too). No other table changed.
   4: v13Row,
+  // Schema v14: a list_items row gets is_section 0 and section_id NULL (v14Row,
+  // which the v14 migration's defaults and BACKUP_UPGRADES[14] give too). No
+  // other table changed.
+  5: v14Row,
 }
 
 /**

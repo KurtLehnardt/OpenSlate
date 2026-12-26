@@ -18,7 +18,8 @@
  * (v8-schema.json) in migrations-v8.test.ts, v9 (v9-schema.json) in
  * migrations-v9.test.ts, v10 (v10-schema.json) in migrations-v10.test.ts, v11
  * (v11-schema.json) in migrations-v11.test.ts, v12 (v12-schema.json) in
- * migrations-v12.test.ts, and v13 (v13-schema.json) in migrations-v13.test.ts.
+ * migrations-v12.test.ts, v13 (v13-schema.json) in migrations-v13.test.ts, and
+ * v14 (v14-schema.json) in migrations-v14.test.ts.
  *
  * House rule for synced rows (from v10 on; docs/specs/household-sync.md 8.7):
  * migrations never write change_log because every device runs the same steps,
@@ -40,7 +41,8 @@
  * Sync shape 3 (albums and media joining the synced set, lib/sync/codec.ts)
  * changed no table, so it needed no step of its own. v13 (task pictures, with
  * the event countdown and list colour columns) changes three synced tables:
- * sync shape 4, with v13Row as its row function.
+ * sync shape 4, with v13Row as its row function. v14 (list sections) changes
+ * list_items: sync shape 5, with v14Row as its row function.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -1252,6 +1254,71 @@ async function installV13Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'lists')
 }
 
+/**
+ * v14: the sections of a list (#250), "Dairy" and "Produce".
+ *
+ *   - list_items.is_section: 1 for a row that is a section heading, 0 for an
+ *     item (every existing row). A section keeps its name in `text` and its
+ *     place among the list's sections in `sort_order`; `checked` and
+ *     `section_id` mean nothing on it.
+ *   - list_items.section_id: the id of the section an item is in, or NULL for
+ *     none (every existing item).
+ *
+ * Why a section is a row of list_items, and not an entry in a JSON list on the
+ * lists row: household sync takes a whole row from one device or the other
+ * (docs/specs/household-sync.md 8.3). With one row per section, two devices
+ * that each add a section to the same list at the same time keep both, a rename
+ * is one row, and a rename meets a change of the list's own name or colour
+ * without either being lost. An empty section is simply a row nobody points at.
+ * A section's name on each item would make a rename touch every item, and could
+ * hold no empty section and no order.
+ *
+ * section_id is a soft reference, not a foreign key, and has no CHECK. Deleting
+ * a section deletes its one row and leaves its items as they are, so it cannot
+ * overwrite an item that another device checks off at that moment. An item whose
+ * section is not there (deleted, not received yet, in another list, a damaged
+ * value) is shown at the top with the items that have none (lib/list-sections.ts):
+ * an item never disappears because of its section, and never waits in
+ * quarantine for it.
+ *
+ * Every reader of items must leave the sections out: the repositories do
+ * (lib/db/repos/list-items.ts, lists.ts), and nothing else reads the table.
+ *
+ * Added in place with ADD COLUMN like v13: no row is rewritten, nothing is
+ * logged, no fkOff. A synced-table step under the house rule in the header: the
+ * new value of a row is v14Row of that row, which SYNC_ROW_UPGRADES[5]
+ * (lib/sync/codec.ts) and BACKUP_UPGRADES[14] (lib/db/backup.ts) apply too.
+ * Sync shape 5. As with v13, a device that shares its household must not go
+ * back to an older build; on one that does not share, an older build shows a
+ * section as an ordinary item.
+ */
+const V14 = `
+ALTER TABLE list_items ADD COLUMN is_section INTEGER NOT NULL DEFAULT 0
+  CONSTRAINT list_items_is_section CHECK (is_section IN (0, 1));
+ALTER TABLE list_items ADD COLUMN section_id TEXT;
+`
+
+/** The columns v14 adds to list_items, with the values of a row that predates it (the column defaults). */
+const V14_DEFAULTS = { is_section: 0, section_id: null } as const
+
+/**
+ * The v14 row function (the house rule in the header): a list_items row from
+ * before v14, as raw SQLite values, with the new columns at their defaults. A
+ * value the row already has is kept, and a row of any other table is returned as
+ * it is. Pure and deterministic; SYNC_ROW_UPGRADES[5] and BACKUP_UPGRADES[14]
+ * apply it, and migrations-v14.test.ts checks that a migrated row equals it.
+ */
+export function v14Row(table: string, row: Record<string, unknown>): Record<string, unknown> {
+  if (table !== 'list_items') return row
+  const missing = Object.entries(V14_DEFAULTS).filter(([column]) => !Object.prototype.hasOwnProperty.call(row, column))
+  return missing.length === 0 ? row : { ...row, ...Object.fromEntries(missing) }
+}
+
+async function installV14Triggers(t: Driver): Promise<void> {
+  // list_items gained columns: regenerate its triggers so the no-op guard covers them.
+  await installSyncTriggers(t, 'list_items')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -1267,6 +1334,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 11, name: 'meal_planner_depth', sql: V11, run: installV11Triggers },
   { v: 12, name: 'sync_files', sql: V12 },
   { v: 13, name: 'task_pictures', sql: V13, run: installV13Triggers },
+  { v: 14, name: 'list_sections', sql: V14, run: installV14Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

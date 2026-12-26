@@ -122,7 +122,12 @@ export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> &
 export type ListType = 'shopping' | 'todo' | 'other'
 /** color (v13): '#rrggbb', or null for the default look (#249 builds the screens). */
 export type ListRecord = Tables<'lists'> & { list_type: ListType; color: string | null }
-export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
+/**
+ * v14 (list sections, lib/list-sections.ts): is_section is true for a section
+ * heading, which the item queries never return; section_id is the section an
+ * item is in, null for none. It can name a section that is no longer there.
+ */
+export type ListItemRecord = Tables<'list_items'> & { updated_at: string; is_section: boolean; section_id: string | null }
 /** source_url (v6): the http(s) page the recipe came from, or null (lib/recipe-source-url.ts validates it). */
 export type RecipeRecord = Tables<'recipes'> & { source_url: string | null }
 /** A dish after a meal's first one (v11): its id is unique within the meal; recipe_id is not a foreign key. */
@@ -326,8 +331,8 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     bools: ['is_default'],
   },
   list_items: {
-    columns: ['id', 'list_id', 'text', 'checked', 'sort_order', ...TS],
-    bools: ['checked'],
+    columns: ['id', 'list_id', 'text', 'checked', 'sort_order', ...TS, 'is_section', 'section_id'],
+    bools: ['checked', 'is_section'],
   },
   recipes: {
     columns: [

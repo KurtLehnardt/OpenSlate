@@ -23,6 +23,7 @@ export const ID = {
   list: 'list-groceries',
   item: 'li-milk',
   item2: 'li-eggs',
+  section: 'sec-dairy',
   recipe: 'rec-pasta',
   meal: 'meal-dinner',
   mealSeries: 'ms-oats',
@@ -92,6 +93,7 @@ export const seedEverything: SeedFn = async ({ repos, driver }) => {
   await repos.lists.create({ id: ID.list, household_id: hid, name: 'Groceries', list_type: 'shopping' })
   await repos.listItems.create({ id: ID.item, list_id: ID.list, text: 'Milk' })
   await repos.listItems.create({ id: ID.item2, list_id: ID.list, text: 'Eggs', checked: true })
+  await repos.listSections.create({ id: ID.section, list_id: ID.list, name: 'Dairy' })
   await repos.recipes.create({ id: ID.recipe, household_id: hid, title: 'Pasta' })
   await repos.meals.create({ id: ID.meal, household_id: hid, date: '2026-12-02', meal_type: 'dinner', title: 'Pasta', recipe_id: ID.recipe, member_ids: [ID.mom] })
   await repos.mealSeries.create({

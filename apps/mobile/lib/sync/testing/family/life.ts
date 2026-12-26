@@ -18,6 +18,9 @@ const HOUR = 60 * MINUTE
 const PAUSES = [0, 0, SECOND, 4 * SECOND, 4 * SECOND, 20 * SECOND, MINUTE, 3 * MINUTE, 12 * MINUTE, 3 * HOUR, 20 * HOUR, 48 * HOUR]
 
 const ITEMS = ['Milk', 'Bread', 'Apples', 'Soap', 'Rice']
+/** The items and the sections of the lists, as rows of the person's own device. */
+const ITEM = 'SELECT id FROM list_items WHERE is_section = 0 ORDER BY id'
+const SECTION = 'SELECT id FROM list_items WHERE is_section = 1 ORDER BY id'
 const FOOD = ['eggs', 'rice', 'flour', 'milk']
 const DISHES = ['Soup', 'Pasta', 'Tacos', 'Curry']
 const CHORES = ['Dishes', 'Vacuum', 'Trash', 'Laundry']
@@ -26,7 +29,7 @@ const PICTURES = ['🦷', '🛏️', '👨🏽‍👩🏽‍👧🏽‍👦🏽'
 const EVENTS = ['Piano', 'Dentist', 'Football', 'Dinner out']
 
 /** What two people can see to at once: a part of the names of the actions in `act`. */
-const TOPICS = ['list', 'item', 'chore', 'reward', 'event', 'day', 'series', 'dinner', 'recipe', 'pantry', 'photo', 'album', 'member', 'member']
+const TOPICS = ['list', 'item', 'section', 'chore', 'reward', 'event', 'day', 'series', 'dinner', 'recipe', 'pantry', 'photo', 'album', 'member', 'member']
 
 export interface LifeStats {
   actions: number
@@ -273,10 +276,17 @@ export class Life {
       'delete list': async () => (r.chance(0.4) ? this.on(list(), (l) => p.deleteList(l.id)) : null),
       'add item': async () => this.on(list(), (l) => p.addItem(l.id, r.pick(ITEMS))),
       'add another item': async () => this.on(list(), (l) => p.addItem(l.id, r.pick(ITEMS))),
-      'check item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.checkItem(i.id, r.chance(0.7))),
-      'rename item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.renameItem(i.id, this.word('Item'))),
-      'delete item': async () => this.on(this.one(p, 'SELECT id FROM list_items ORDER BY id'), (i) => p.deleteItem(i.id)),
-      'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
+      'check item': async () => this.on(this.one(p, ITEM), (i) => p.checkItem(i.id, r.chance(0.7))),
+      'rename item': async () => this.on(this.one(p, ITEM), (i) => p.renameItem(i.id, this.word('Item'))),
+      'delete item': async () => this.on(this.one(p, ITEM), (i) => p.deleteItem(i.id)),
+      'add section': async () => this.on(list(), (l) => p.addSection(l.id, this.word('Section'))),
+      'rename section': async () => this.on(this.one(p, SECTION), (s) => p.renameSection(s.id, this.word('Section'))),
+      'delete section': async () => (r.chance(0.4) ? this.on(this.one(p, SECTION), (s) => p.deleteSection(s.id)) : null),
+      'move item': async () =>
+        this.on(this.one<{ id: string; list_id: string }>(p, 'SELECT id, list_id FROM list_items WHERE is_section = 0 ORDER BY id'), (i) =>
+          p.moveItem(i.id, r.chance(0.2) ? null : (this.one(p, `SELECT id FROM list_items WHERE is_section = 1 AND list_id = '${i.list_id}' ORDER BY id`)?.id ?? null))
+        ),
+      'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 AND is_section = 0 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
 
       'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 2 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),
       'edit chore': async () => this.on(chore(), (c) => p.editChore(c.id, r.pick([{ title: this.word('Chore') }, { star_value: 1 + r.int(5) }, { icon: r.pick(PICTURES) }]))),
