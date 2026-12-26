@@ -170,6 +170,15 @@ export async function readHeldBack(d: Driver): Promise<Record<string, HeldBackEn
   return (await kvReadJson<Record<string, HeldBackEntry>>(d, KV_KEYS.syncHeldBack)) ?? {}
 }
 
+/**
+ * The rows this device cannot send now: those CloudKit refused (sync.heldBack), and new ones that wait for such a row
+ * (sync.waitingRows). One that is not in iCloud does not take the place of a row that is (8.5, #422).
+ */
+export async function readKeptBack(d: Driver): Promise<Set<string>> {
+  const waiting = await kvReadJson<unknown>(d, KV_KEYS.syncWaitingRows)
+  return new Set([...Object.keys(await readHeldBack(d)), ...(Array.isArray(waiting) ? waiting.filter((n): n is string => typeof n === 'string') : [])])
+}
+
 /** How many held-back records sync.status names (the screen shows a few and counts the rest). */
 export const HELD_BACK_NAMED = 10
 
