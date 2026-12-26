@@ -28,8 +28,11 @@ import {
   useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
+import { ListFormModal } from './ListFormModal';
+import { listChanges } from '../../hooks/mutations/listInput';
+import { listColorName, listColorOf } from '../../lib/list-colors';
 import { confirmDelete } from '../../lib/delete-guard';
-import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
+import { readableOnLoose, useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ListItem } from '@skylite/shared';
 import {
   DEFAULT_LIST_TYPE,
@@ -49,6 +52,8 @@ import {
 
 /** How long the "Removed N items" confirmation stays up. */
 const NOTICE_MS = 3000;
+
+type ListDraft = { name: string; color: string | null };
 
 interface ListDetailProps {
   id: string | undefined;
@@ -92,8 +97,9 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const krogerLabsOn = useKrogerLabs();
 
   const [newItemText, setNewItemText] = useState('');
-  const [editingName, setEditingName] = useState(false);
-  const [listName, setListName] = useState('');
+  // The Edit list dialog: what it opened with and what it holds now; null while closed.
+  const [edit, setEdit] = useState<{ opened: ListDraft; draft: ListDraft } | null>(null);
+  const saving = useRef(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   // Window y of the pushed screen's content (where the KeyboardAvoidingView
   // starts), i.e. the real header height. null until measured.
@@ -188,15 +194,28 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     ]);
   };
 
-  const handleEditName = () => {
-    setListName(list?.name ?? '');
-    setEditingName(true);
+  const handleEdit = () => {
+    if (!list) return;
+    const opened = { name: list.name, color: list.color };
+    setEdit({ opened, draft: opened });
   };
 
-  const handleSaveName = async () => {
-    if (!listName.trim() || !id) return;
-    await updateList.mutateAsync({ id, name: listName.trim() });
-    setEditingName(false);
+  const changeDraft = (patch: Partial<ListDraft>) =>
+    setEdit((e) => (e ? { ...e, draft: { ...e.draft, ...patch } } : e));
+
+  const handleSaveEdit = async () => {
+    // The button and the return key can both fire before the dialog is gone.
+    if (!edit || !id || !edit.draft.name.trim() || saving.current) return;
+    const changes = listChanges(edit.opened, edit.draft);
+    saving.current = true;
+    try {
+      if (changes) await updateList.mutateAsync({ id, ...changes });
+      setEdit(null);
+    } catch (err) {
+      Alert.alert('Could not save the list', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      saving.current = false;
+    }
   };
 
   const listType: ListType = (list && listTypeOf(list)) ?? DEFAULT_LIST_TYPE;
@@ -255,27 +274,46 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     [id, list?.items.length, handleMoveItem]
   );
 
-  const title = editingName ? (
-    <TextInput
-      style={[styles.headerInput, { borderBottomColor: accent }, embedded && styles.headerInputEmbedded]}
-      value={listName}
-      onChangeText={setListName}
-      onSubmitEditing={handleSaveName}
-      onBlur={handleSaveName}
-      autoFocus
-      accessibilityLabel="Edit list name"
-    />
-  ) : (
-    <TouchableOpacity
-      onPress={handleEditName}
-      accessibilityRole="button"
-      accessibilityLabel={`List name: ${list?.name}. Tap to edit`}
-      style={embedded ? styles.embeddedTitleButton : undefined}
+  // null: no colour, and the name is plain text.
+  const color = list ? listColorOf(list) : null;
+  const nameText = (
+    <Text
+      style={[styles.headerTitle, embedded && styles.embeddedTitle, color ? { color: readableOnLoose(color) } : null]}
+      numberOfLines={1}
     >
-      <Text style={[styles.headerTitle, embedded && styles.embeddedTitle]} numberOfLines={1}>
-        {list?.name ?? 'List'}
-      </Text>
+      {list?.name ?? 'List'}
+    </Text>
+  );
+  const title = (
+    <TouchableOpacity
+      onPress={handleEdit}
+      accessibilityRole="button"
+      accessibilityLabel={`List name: ${list?.name}${color ? `, ${listColorName(color)}` : ''}. Tap to edit`}
+      style={embedded ? styles.embeddedTitleButton : styles.titleButton}
+    >
+      {color ? (
+        <View testID="list-color-pill" style={[styles.colorPill, embedded && styles.colorPillEmbedded, { backgroundColor: color }]}>
+          {nameText}
+        </View>
+      ) : (
+        nameText
+      )}
     </TouchableOpacity>
+  );
+
+  const editModal = (
+    <ListFormModal
+      visible={!!edit}
+      title="Edit list"
+      name={edit?.draft.name ?? ''}
+      onChangeName={(name) => changeDraft({ name })}
+      color={edit?.draft.color ?? null}
+      onChangeColor={(next) => changeDraft({ color: next })}
+      submitText="Save"
+      submitLabel="Save list"
+      onSubmit={handleSaveEdit}
+      onCancel={() => setEdit(null)}
+    />
   );
 
   const typeButton = (
@@ -406,6 +444,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         {addBar}
         {clearBar}
         {items}
+        {editModal}
       </View>
     );
   }
@@ -433,6 +472,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         {items}
         {addBar}
       </KeyboardAvoidingView>
+      {editModal}
     </View>
   );
 }
@@ -447,19 +487,21 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '600',
     color: colors.textPrimary,
   },
-  headerInput: {
-    fontSize: 17,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    borderBottomWidth: 1,
-    paddingVertical: 2,
-    minWidth: 150,
-    textAlign: 'center',
+  titleButton: {
+    minHeight: MIN_TAP_TARGET,
+    minWidth: MIN_TAP_TARGET,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  headerInputEmbedded: {
-    fontSize: 20,
-    textAlign: 'left',
-    minHeight: 44,
+  colorPill: {
+    maxWidth: '100%',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  colorPillEmbedded: {
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
   },
   embeddedHeader: {
     flexDirection: 'row',
