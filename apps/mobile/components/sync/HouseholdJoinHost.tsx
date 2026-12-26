@@ -15,7 +15,7 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { householdSyncRuntime, sharingCopy, SharingError, type Invitation, type JoinImpact } from './syncRuntime'
 import { householdJoin } from './syncStore'
 
-const { JOIN_NOT_ALLOWED, JOIN_PREVIEW_FAILED, REJOIN_WAIT, invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
+const { JOIN_NOT_ALLOWED, JOIN_PREVIEW_FAILED, REJOIN_WAIT, failureCode, invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
 
 /** Where the sheet is: asking (the paste field, or the question), waiting for the PIN, joining, or asking who you are. */
 type Phase = 'ask' | 'pin' | 'joining' | 'who'
@@ -175,7 +175,7 @@ export function HouseholdJoinHost() {
       // The runtime offers the resolved invitation to this sheet (householdJoin.offer).
       await rt.resolveInvitationLink(link)
     } catch (err) {
-      setError(sharingErrorText(err instanceof SharingError ? err.code : 'internalError'))
+      setError(sharingErrorText(failureCode(err) ?? 'internalError', { invited: true }))
       if (!(err instanceof SharingError)) logError('sync', err, { op: 'resolveInvitationLink' })
     } finally {
       setBusy(false)
@@ -238,7 +238,7 @@ export function HouseholdJoinHost() {
       if (opts.onlyRejoin) failedAutomatically(text ?? sharingErrorText('internalError'))
       else if (text) setError(text)
     } catch (err) {
-      const text = sharingErrorText(err instanceof SharingError ? err.code : 'internalError')
+      const text = sharingErrorText(failureCode(err) ?? 'internalError', { invited: true })
       if (!(err instanceof SharingError)) logError('sync', err, { op: 'joinInvitation' })
       if (opts.onlyRejoin) {
         failedAutomatically(text)
