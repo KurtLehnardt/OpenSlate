@@ -46,6 +46,13 @@ const OVERLAPS = `(e.start_time < ? AND (e.start_time >= ? OR (e.end_time IS NOT
 /** Every event column plus its members (one correlated subquery, so a list stays one query). */
 const SELECT_WITH_MEMBERS = `SELECT p.*, ${assignedMembersSql(A)} AS assigned FROM events p`
 
+/** Every column of the event views (toView, viewsOf): the event, its primary member, its members and its meal's category. */
+const SELECT_VIEW = `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color, ${assignedMembersSql(A, 'e')} AS assigned,
+                ml.meal_type AS ml_meal_type
+           FROM events e
+           LEFT JOIN members m ON m.id = e.member_id
+           LEFT JOIN meals ml ON ml.id = e.meal_id`
+
 function withMembers(raw: Raw): EventWithMembers {
   return { ...decodeRow('events', raw), memberIds: decodeAssigned(raw.assigned, raw.member_id as string | null).map((m) => m.id) }
 }
@@ -56,6 +63,10 @@ function toView(raw: Raw): EventView {
   const members = decodeAssigned(raw.assigned, raw.member_id as string | null, member)
   return { ...decodeRow('events', raw), member, memberIds: members.map((m) => m.id), members }
 }
+
+/** With the linked meal's category (meal planner depth 10.4): the calendar hides a hidden category's meal events. */
+const viewsOf = (raws: Raw[]): EventView[] =>
+  raws.map((raw) => ({ ...toView(raw), mealType: (raw.ml_meal_type as string | null | undefined) ?? null }))
 
 /** The columns of a create/patch, without the member set (which is not a column). */
 function columnsOnly<T extends { memberIds?: unknown }>(input: T): Omit<T, 'memberIds'> {
@@ -220,11 +231,7 @@ export function createEventsRepo(d: Driver): EventsRepo {
         end, start, start, // overrides in range
       ]
       const raws = await d.all<Raw>(
-        `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color, ${assignedMembersSql(A, 'e')} AS assigned,
-                ml.meal_type AS ml_meal_type
-           FROM events e
-           LEFT JOIN members m ON m.id = e.member_id
-           LEFT JOIN meals ml ON ml.id = e.meal_id
+        `${SELECT_VIEW}
           WHERE e.household_id = ?
             AND (
               (e.recurrence_rule IS NULL AND e.recurrence_parent_id IS NULL AND ${OVERLAPS})
@@ -238,8 +245,23 @@ export function createEventsRepo(d: Driver): EventsRepo {
           ORDER BY e.start_time, e.id`,
         params
       )
-      // The linked meal's category (meal planner depth 10.4): the calendar hides a hidden category's meal events.
-      return raws.map((raw) => ({ ...toView(raw), mealType: (raw.ml_meal_type as string | null | undefined) ?? null }))
+      return viewsOf(raws)
+    },
+
+    async listCountdowns(householdId, from) {
+      assertWallClock(from, 'listCountdowns from')
+      const raws = await d.all<Raw>(
+        `${SELECT_VIEW}
+          WHERE e.household_id = ?
+            AND (
+              (e.countdown = 1 AND (e.recurrence_rule IS NOT NULL OR e.start_time >= ? OR e.end_time > ?))
+              OR e.recurrence_parent_id IN (
+                   SELECT id FROM events WHERE household_id = ? AND recurrence_rule IS NOT NULL AND countdown = 1)
+            )
+          ORDER BY e.start_time, e.id`,
+        [householdId, from, from, householdId]
+      )
+      return viewsOf(raws)
     },
 
     async addExdate(masterId, occurrenceStart) {

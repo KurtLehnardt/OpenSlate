@@ -46,6 +46,7 @@ const {
   validateBackup,
 } = await import('./backup')
 const { KV_KEYS, SECURE_KEYS, assertSecureReady, kvGet, kvSet } = await import('./kv')
+const { loadCountdownsAlways, saveCountdownsAlways } = await import('../countdown-store')
 
 let db: ReturnType<typeof openNodeDriver>
 
@@ -2239,6 +2240,18 @@ describe('schema v9 backups (task scheduling and skips)', () => {
     await kvSet(db, KV_KEYS.taskTimeBlocks, '{"afternoon":"13:00","evening":"19:00"}')
     await importBackup(db, JSON.stringify(backup))
     expect(await kvGet(db, KV_KEYS.taskTimeBlocks)).toBe('{"afternoon":"11:30","evening":"18:00"}')
+  })
+
+  it('carries "Always show countdowns" (kv countdowns.always)', async () => {
+    await seedRich(db)
+    expect(await loadCountdownsAlways(db)).toBe(false)
+    await saveCountdownsAlways(db, true)
+    const backup = await exportJson(db)
+    expect(backup.tables.kv).toContainEqual({ key: 'countdowns.always', value: '1' })
+    await saveCountdownsAlways(db, false)
+    expect(await loadCountdownsAlways(db)).toBe(false)
+    await importBackup(db, JSON.stringify(backup))
+    expect(await loadCountdownsAlways(db)).toBe(true)
   })
 
   it('carries the weather settings (kv weather.settings) and not the forecast cache (kv weather.cache)', async () => {

@@ -374,6 +374,7 @@ export const READS: Partial<Record<Method, Run>> = {
   'events.get': (r) => r.events.get(ID.event),
   'events.list': (r) => r.events.list(H),
   'events.listRange': (r) => r.events.listRange(H, `${FROM}T00:00:00`, `${TO}T00:00:00`),
+  'events.listCountdowns': (r) => r.events.listCountdowns(H, `${FROM}T00:00:00`),
   'events.listSeriesOverrides': (r) => r.events.listSeriesOverrides(ID.series),
   'events.listForMeals': (r) => r.events.listForMeals([ID.meal]),
   'tasks.get': (r) => r.tasks.get(ID.task),

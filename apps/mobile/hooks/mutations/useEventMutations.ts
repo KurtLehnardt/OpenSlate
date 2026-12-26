@@ -27,6 +27,8 @@ export function useCreateEvent() {
       color_override?: string
       recurrence_rule?: string
       reminder_minutes?: number
+      /** Show the days left to it (#248). */
+      countdown?: boolean
     }) => {
       if (!household?.id) throw new Error('No household')
       return createEvent(await getRepos(), household.id, eventFieldsFromForm(event))

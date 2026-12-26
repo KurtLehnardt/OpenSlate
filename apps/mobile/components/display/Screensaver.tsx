@@ -47,6 +47,7 @@ import { slideshowResume } from '../../lib/screensaver/resume'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
 import type { ScreensaverSettings } from '../../lib/screensaver/settings'
 import { MUTE_TOGGLE_HINT, muteTogglePlace, muteToggleLabel, showMuteToggle } from '../../lib/screensaver/video-playback'
+import { ScreensaverCountdown } from './ScreensaverCountdown'
 import { SlideshowLayers } from './SlideshowLayers'
 
 interface ScreensaverProps {
@@ -123,6 +124,8 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   const [hasPhoto, setHasPhoto] = useState(false)
   const [caption, setCaption] = useState<string | null>(null)
   const [hasVideo, setHasVideo] = useState(false)
+  // The next countdown's words, for VoiceOver (ScreensaverCountdown draws it).
+  const [countdown, setCountdown] = useState<string | null>(null)
   // Videos start as the setting says (muted unless turned off) every time the overlay appears; the toggle is for this showing only.
   const [muted, setMuted] = useState(settings.videosMuted)
   // What the photo layers can do for a swipe; set by the backdrop while it has something to show.
@@ -294,7 +297,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
         onTouchCancel={onTouchCancel}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={`Screensaver. ${time}, ${date}`}
+        accessibilityLabel={`Screensaver. ${time}, ${date}${countdown ? `. ${countdown}` : ''}`}
         accessibilityHint="Double tap to dismiss"
         accessibilityActions={actions}
         onAccessibilityAction={onAccessibilityAction}
@@ -356,6 +359,11 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
             >
               {date}
             </Text>
+            <ScreensaverCountdown
+              style={StyleSheet.flatten([styles.date, { fontSize: look.dateFontSize, marginTop: look.dateMarginTop, opacity: look.dateOpacity }, haloStyle])}
+              align={big ? 'center' : 'flex-start'}
+              onText={setCountdown}
+            />
           </View>
         </View>
       </Animated.View>

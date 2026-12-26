@@ -135,6 +135,7 @@ beforeAll(async () => {
     await visit(`/recipe/new?edit=${ID.recipe}`)
     await visit(`/recipe/${ID.recipe}`, 'Add missing to list')
     await visit('/settings/calendars')
+    await visit('/settings/appearance')
 
     // What HouseholdContext's refresh() reads.
     const { loadHouseholdSnapshot } = await import('../../lib/household/current-member')

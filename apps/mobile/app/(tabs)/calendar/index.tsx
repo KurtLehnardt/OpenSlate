@@ -24,8 +24,9 @@ import ScheduleView from '../../../components/calendar/ScheduleView'
 import { useWeather } from '../../../hooks/useWeather'
 import { WeatherChip } from '../../../components/weather/WeatherChip'
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
-import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember, withoutHiddenMealEvents } from '../../../lib/calendar-filter'
+import { effectiveSelection, eventMatchesFilter, filterEvents, filterSummary, toggleActiveMember, withoutHiddenMealEvents } from '../../../lib/calendar-filter'
 import { categoriesOf } from '../../../lib/meal-plan/categories'
+import { CountdownBand } from '../../../components/calendar/CountdownBand'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
@@ -177,6 +178,12 @@ export default function CalendarScreen() {
     () => filterEvents(fetchedEvents, filterSelection, activeMemberIds),
     [fetchedEvents, filterSelection, activeMemberIds]
   )
+  // The countdowns follow the same filter, so they never name an event the calendar hides.
+  const countdownVisible = useCallback(
+    (event: { member_id: string | null; memberIds: string[] }) => eventMatchesFilter(event, filterSelection, activeMemberIds),
+    [filterSelection, activeMemberIds]
+  )
+  const openCountdown = useCallback((id: string) => router.push(`/event/${id}`), [router])
   const announceFilter = useCallback(
     (next: readonly string[]) => {
       const names = members.filter((m) => next.includes(m.id)).map((m) => m.name)
@@ -386,6 +393,9 @@ export default function CalendarScreen() {
         onToggle={handleToggleMember}
         onClear={handleClearFilter}
       />
+
+      {/* The next countdowns (#248); nothing is drawn while there are none. */}
+      <CountdownBand visible={countdownVisible} onOpen={openCountdown} />
 
       {/* The months either side of the one shown are read ahead, so moving there shows its events at once. */}
       <AdjacentMonthPrefetch month={currentMonth} enabled={viewType === 'month'} />

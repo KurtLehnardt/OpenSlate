@@ -435,6 +435,7 @@ export default function EventDetailScreen() {
               color_override: event.color_override,
               recurrence_rule: event.recurrence_rule,
               reminder_minutes: event.reminder_minutes,
+              countdown: 'countdown' in event && event.countdown,
             }}
             members={members.map((m) => ({
               id: m.id,

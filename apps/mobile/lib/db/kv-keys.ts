@@ -100,6 +100,11 @@ export const KV_KEYS = {
    */
   taskTimeBlocks: 'tasks.timeBlocks',
   /**
+   * '1' when Settings > Appearance > Always show countdowns is on (lib/countdown-store.ts, issue #248): countdowns
+   * also show on the chore wall display and the screensaver. Absent means off, the default. In BACKUP_KV_KEYS.
+   */
+  countdownsAlways: 'countdowns.always',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once

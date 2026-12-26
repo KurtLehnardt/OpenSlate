@@ -53,6 +53,7 @@ import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 import { isPadDevice, useDeviceMode } from '../../../hooks/useDeviceMode';
 import { useCompletionUndo } from '../../../hooks/useCompletionUndo';
 import { PantryToast } from '../../../components/pantry/PantryToast';
+import { AlwaysCountdownBand } from '../../../components/calendar/CountdownBand';
 import { DeviceModeNotice } from '../../../components/tasks/DeviceModeNotice';
 
 /** Minimum task card width; more columns appear as the screen widens. */
@@ -211,6 +212,7 @@ export default function TasksScreen() {
   );
   const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
   const exitWall = useCallback(() => setWall(false), []);
+  const openCountdown = useCallback((id: string) => router.push(`/event/${id}`), [router]);
 
   const handleCloseForm = useCallback(() => {
     setShowForm(false);
@@ -459,6 +461,8 @@ export default function TasksScreen() {
       </View>
       </View>
 
+      {/* With "Always show countdowns" on (#248), the wall has them at the top too. */}
+      {wall && <AlwaysCountdownBand onOpen={openCountdown} />}
       {wall && (
         <TasksWallView
           tasks={tasks ?? []}
