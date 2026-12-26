@@ -591,6 +591,12 @@ export class FakeCloudKit {
   }
 
   private modifyOnce(user: string, z: FakeZone, ops: readonly BatchOp[]): ModifyResult {
+    // The module cannot build a record from system fields that are none (HouseholdSyncCoding.recordToSave): nothing is sent.
+    const unbuildable = ops.filter((o) => o.kind === 'save' && o.systemFields !== null && tagOf(o.systemFields) === null)
+    if (unbuildable.length > 0) {
+      this.stats.recordFailures += unbuildable.length
+      return { ok: false, saved: [], deleted: [], conflicts: [], gone: [], failed: unbuildable.map((o) => ({ name: o.name, code: 'invalidArguments' })) }
+    }
     const conflicts: { name: string; server: RemoteRecord }[] = []
     const gone: string[] = []
     const failed: { name: string; code: string; retryAfterSeconds?: number }[] = []

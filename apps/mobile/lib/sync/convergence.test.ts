@@ -807,6 +807,8 @@ class Ledger {
       set.add(d.name)
       this.deletedBy.set(n, set)
       const parents = await cascadeParents(d, n.slice(0, n.indexOf(':')), rowsBefore.get(n)!)
+      // It went with this parent here: that this device had moved it away from that parent before says nothing any more.
+      for (const p of parents) if (before.has(p) && !after.has(p)) this.movedAway.get(n)?.get(p)?.delete(d.name)
       if (parents.some((p) => before.has(p) && !after.has(p))) continue
       this.chosen.set(n, (this.chosen.get(n) ?? new Set<string>()).add(d.name))
       // With it goes a row that lost to it here, whose deletion waits to be sent: a person's too from now on (8.5, #411).
@@ -2476,6 +2478,31 @@ describe('the no-loss check itself', () => {
       expect([M, E, X, 'event_members:late'].filter((n) => present.has(n))).toEqual([M, E, X])
       expect(ledger.unaccounted(present)).toEqual([])
     })
+
+    it('the check reports a member the person had removed, once a join has brought it back before that was sent', async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert('events', { id: 'E', household_id: 'h1', title: 'Soup', start_time: '2026-12-02T17:00:00' })
+          await d.insert('event_members', { id: 'x', event_id: 'E', member_id: 'm2' })
+        },
+      })
+      const tablet = await makeDevice(ck, { name: 'tablet', user: 'owner', scope: 'private', start: '2026-12-01T10:00:00.700Z' })
+      expect((await tablet.engine.join(ownerZone('owner'))).kind).toBe('joined')
+      const ledger = await ledgerFor(ck, ipad)
+      await ledger.userOp(tablet, () => tablet.remove('event_members', 'x'))
+      const without = new Set((await syncedRows(tablet)).keys())
+      expect(without.has(X)).toBe(false)
+      expect(ledger.unaccounted(without)).toEqual([])
+      await turnOffSync(tablet.db)
+      await ledger.rejoin(tablet)
+      await syncUntilQuiet([ipad, phone, tablet])
+      const present = new Set((await syncedRows(tablet)).keys())
+      expect(present.has(X)).toBe(true)
+      expect(ledger.unaccounted(present)).toEqual([])
+      present.delete(X)
+      expect(ledger.unaccounted(present)).toEqual([X])
+    })
   })
 })
 
@@ -2487,8 +2514,9 @@ function parseSeeds(spec: string): number[] {
   })
 }
 
-// Seeds 30, 46 and 56 choose between two masters that both hold (#408), which 1 to 20 do twice only.
-const SEEDS = parseSeeds(process.env.SYNC_FUZZ_SEEDS || '1-20,30,46,56')
+// Seeds 30, 46 and 56 choose between two masters that both hold (#408), which 1 to 20 do twice only. Seed 31 counts
+// the amount of a merged pantry item twice when its save goes ahead of the other item's deletion (#411, #413).
+const SEEDS = parseSeeds(process.env.SYNC_FUZZ_SEEDS || '1-20,30,31,46,56')
 const OPS = Number(process.env.SYNC_FUZZ_OPS ?? 400)
 const ran: SeedStats[] = []
 

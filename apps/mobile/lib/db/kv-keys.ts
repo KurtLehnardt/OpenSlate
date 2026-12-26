@@ -195,13 +195,25 @@ export const KV_KEYS = {
    */
   syncSeriesWaits: 'sync.seriesWaits',
   /**
-   * JSON { "rows": { "<record name>": "" | "<run>" }, "runs": { "<run>": ["<record name>", ...] } }: rows whose
-   * waiting deletion only followed from their parent's (section 8.4, #407), so a Replace that brings the parent
-   * back brings them back too. See FollowedDeletions in lib/sync/state.ts.
+   * JSON { "rows": { "<record name>": "" | "<run>" }, "runs": { "<run>": ["<record name>", ...] }, "folds"?:
+   * { "<record name>": "<record name>" }, "keys"?: { "<record name>": "<name key>" } }: rows whose waiting deletion
+   * only followed from their parent's (section 8.4, #407), so a Replace that brings the parent back brings them back
+   * too, or that lost a natural key to another row (section 8.5, #411). See FollowedDeletions in lib/sync/state.ts.
    */
   syncFollowedDeletions: 'sync.followedDeletions',
-  /** '1' while the household in iCloud is not ready, as the last pull saw it: another device's Replace runs or stopped (section 8.4, #407). */
+  /**
+   * JSON { "tag": "<Meta's change tag>" | null, "waited": <ms>, "at": <ms> } while the household in iCloud is not
+   * ready, as the last pull saw it: another device's Replace runs or stopped, and how long this device has waited for a
+   * sign of life from it (section 8.1 step 2, #407, #413). '1' in a build before #413. See noteReplacing in
+   * lib/sync/state.ts.
+   */
   syncReplacing: 'sync.replacing',
+  /**
+   * JSON { "lacked": { "<record name>": "<change tag>" }, "had": { "<record name>": "<change tag>" | "" } } while this
+   * device's own Replace runs: the records of the zone it did not have when the person chose it, and those it had, with
+   * its pantry items that had been in iCloud by then (section 11.2, #413). See ReplaceZone in lib/sync/state.ts.
+   */
+  syncReplaceZone: 'sync.replaceZone',
   /**
    * JSON ["<record name>", ...]: rows this device's own Replace could not put in iCloud. A deletion of one, or of a row
    * that goes with it, that another device sends meanwhile does not remove it here (section 8.4, #411). See

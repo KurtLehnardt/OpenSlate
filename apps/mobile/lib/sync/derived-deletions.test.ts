@@ -395,8 +395,8 @@ describe('a pantry item whose amount another one took', () => {
     expect((await h.tablet.sync()).kind).toBe('ok')
     expect(await pendingSaves(h.tablet)).toEqual(['pantry_items:a'])
     await upload(h)
-    // The Replace has none of the three, and all were in iCloud before its upload: they go, as any other row.
-    await expectPantry(h, [])
+    // The Replace has none of the three. The two that were in iCloud when it was chosen go, the one added since stays (#413).
+    await expectPantry(h, ['c Rye 2'])
   })
 
   it.each([['a full fetch brings both', true], ['the other one is changed later', false]] as const)('both are in iCloud, and another device changes the one that took it, which replaces the merge here; %s: added again, once', async (_name, together) => {
@@ -500,8 +500,8 @@ describe('a dinner that lost its day', () => {
     expect(sentNames(h.ck, 'owner', from).flat().sort()).toEqual(['lists:l1', 'meals:soup'])
     expect(await pendingDeletions(h.tablet)).toEqual([...h.lost].sort())
     await upload(h)
-    // The Replace fetched the zone after the tablet's push, and deletes what the iPad does not have.
-    await expectRows(h, h.lost, ['meals:soup', h.winner])
+    // The Replace deletes what the iPad does not have, except what was added since it was chosen (#413).
+    await expectRows(h, ['meals:soup', ...h.lost], [h.winner])
   })
 
   it('a person changes the winner during a Replace that does not finish: that is sent', async () => {

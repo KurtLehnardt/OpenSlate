@@ -86,6 +86,8 @@ export interface SyncStatus {
   savesWaiting?: number
   /** Deletions that wait for a held-back change (8.1 step 3), as of the last push. */
   deletionsWaiting?: number
+  /** Changes that wait until another device's Replace is done (8.1 step 2, #413), as of the last push: not in the two counts above. */
+  replaceWaiting?: number
   /** When the cycle should not run again before (rate limits, backoff), ISO. */
   retryAt?: string | null
   /** When tombstones were last compacted (at most once a day), ISO. */
@@ -154,6 +156,8 @@ export interface UploadMarker {
    * question did not name photos, so a Replace resumed on a later build never deletes albums or media from the zone.
    */
   shape?: number
+  /** Replace: records stay in the zone that this device lacks, so the pull after it reads the whole zone (11.2, #413). */
+  wholeFetch?: boolean
 }
 
 export const readUploadMarker = (d: Driver) => kvReadJson<UploadMarker>(d, KV_KEYS.syncUpload)
@@ -273,6 +277,8 @@ export interface FollowedDeletions {
   runs: Record<string, string[]>
   /** Per row of `rows` that lost a natural key or a fold, the row it lost to. */
   folds: Record<string, string>
+  /** Per pantry item in `folds`, the name key the two were merged under: the row it lost to may be renamed since (#413). */
+  keys: Record<string, string>
 }
 
 /**
@@ -284,17 +290,71 @@ export function decidedByPerson(f: FollowedDeletions, name: string, deleting: (n
   return winner !== undefined && f.rows[winner] === undefined && deleting(winner)
 }
 
+/** A pending change as change_log has it. */
+export interface LogEntry {
+  table_name: string
+  row_id: string
+  op: string
+}
+
+/** The tables a table references: through ON DELETE CASCADE, or through ON DELETE SET NULL. */
+export type ReferencedTables = (table: string, on: 'cascade' | 'setNull') => Promise<readonly string[]>
+
 /**
- * Drop the notes of rows whose winner a person here deleted, once that deletion is no longer pending (`done`: sent, or
- * received from elsewhere too): the other deletion is theirs as well, and only the pending one said so (#411).
+ * The rows that `name` can have gone with, when a person here deleted one of them and the cascade took `name`. A delete
+ * logs a row before the parent it went with, so they are the deletions right after its own, of a table it can go with,
+ * directly or through another such row. An edit between them of a row that can have a reference to one of them, which the
+ * delete clears before or after that row's own entry, belongs to the same delete.
  */
-export function dropDecidedByPerson(f: FollowedDeletions, done: (winner: string) => boolean): boolean {
-  const theirs = Object.keys(f.folds).filter((name) => decidedByPerson(f, name, done))
-  for (const name of theirs) {
-    delete f.rows[name]
-    delete f.folds[name]
+async function goneWith(log: readonly LogEntry[], name: string, tables: ReferencedTables): Promise<string[]> {
+  let at = log.length - 1
+  while (at >= 0 && !(log[at].op === 'D' && `${log[at].table_name}:${log[at].row_id}` === name)) at--
+  if (at < 0) return []
+  const above = new Set(await tables(log[at].table_name, 'cascade'))
+  const deleted = new Set([log[at].table_name])
+  const out: string[] = []
+  for (const e of log.slice(at + 1)) {
+    if (e.op !== 'D') {
+      if (e.op === 'U' && (await tables(e.table_name, 'setNull')).some((t) => deleted.has(t) || above.has(t))) continue
+      break
+    }
+    deleted.add(e.table_name)
+    if (!above.has(e.table_name)) continue
+    out.push(`${e.table_name}:${e.row_id}`)
+    for (const t of await tables(e.table_name, 'cascade')) above.add(t)
   }
-  return theirs.length > 0
+  return out
+}
+
+/**
+ * Settle the notes of rows whose winner a person here deleted, before that deletion leaves the log (`done`: sent, or
+ * received from elsewhere too), which alone said so. When the person deleted the winner itself, the other deletion is
+ * theirs as well, and its note goes (#411). When the winner may have gone with a parent they deleted, the row that lost
+ * would have gone with that parent too: it is noted like the rest of that run, so it comes back if a Replace brings
+ * back the parent its own version names, and stays deleted otherwise (#413). `log`: change_log in order.
+ */
+export async function settleDecidedByPerson(
+  f: FollowedDeletions,
+  done: (winner: string) => boolean,
+  log: () => Promise<readonly LogEntry[]>,
+  tables: ReferencedTables
+): Promise<boolean> {
+  const theirs = Object.keys(f.folds).filter((name) => decidedByPerson(f, name, done))
+  if (theirs.length === 0) return false
+  const entries = await log()
+  for (const name of theirs) {
+    const parents = await goneWith(entries, f.folds[name], tables)
+    delete f.folds[name]
+    delete f.keys[name]
+    if (parents.length === 0) {
+      delete f.rows[name]
+      continue
+    }
+    const run = parents[parents.length - 1]
+    f.rows[name] = run
+    f.runs[run] = [...new Set([...(f.runs[run] ?? []), ...parents])]
+  }
+  return true
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -309,11 +369,12 @@ export async function readFollowedDeletions(d: Driver): Promise<FollowedDeletion
     !Object.values(v.rows).every((run) => typeof run === 'string') ||
     !Object.values(v.runs).every((names) => Array.isArray(names) && names.every((n) => typeof n === 'string'))
   ) {
-    return { rows: {}, runs: {}, folds: {} }
+    return { rows: {}, runs: {}, folds: {}, keys: {} }
   }
   // Absent in the notes of a build before #411, and when no noted row lost a key.
-  const folds = isPlain(v.folds) ? Object.fromEntries(Object.entries(v.folds).filter((e): e is [string, string] => typeof e[1] === 'string')) : {}
-  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]>, folds }
+  const strings = (x: unknown) => (isPlain(x) ? Object.fromEntries(Object.entries(x).filter((e): e is [string, string] => typeof e[1] === 'string')) : {})
+  // `keys` is absent in the notes of a build before #413 too.
+  return { rows: v.rows as Record<string, string>, runs: v.runs as Record<string, string[]>, folds: strings(v.folds), keys: strings(v.keys) }
 }
 
 /** Store the notes, without the runs no noted row is in; the key goes with the last row. */
@@ -321,8 +382,85 @@ export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): P
   const used = new Set(Object.values(f.rows))
   const runs = Object.fromEntries(Object.entries(f.runs).filter(([run]) => used.has(run)))
   const folds = Object.fromEntries(Object.entries(f.folds).filter(([name]) => name in f.rows))
+  const keys = Object.fromEntries(Object.entries(f.keys).filter(([name]) => name in folds))
   if (used.size === 0) await kvDelete(d, KV_KEYS.syncFollowedDeletions)
-  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs, ...(Object.keys(folds).length > 0 ? { folds } : {}) })
+  else await kvWriteJson(d, KV_KEYS.syncFollowedDeletions, { rows: f.rows, runs, ...(Object.keys(folds).length > 0 ? { folds } : {}), ...(Object.keys(keys).length > 0 ? { keys } : {}) })
+}
+
+/** What waits for another device's Replace is sent after this long without a sign of life from it (8.1 step 2, #413). */
+export const REPLACE_HOLD_MS = 24 * 60 * 60_000
+/** The most one interval between two fetches adds to that: a clock that jumps ahead, or a long time offline, does not end the wait. */
+export const REPLACE_HOLD_STEP_MS = REPLACE_HOLD_MS / 2
+
+/** kv sync.replacing: another device's Replace that is not done, as this device's fetches saw it (8.1 step 2, #413). */
+interface ReplacingState {
+  /**
+   * The change tag of the Meta record, which the server gives it with every save. The replacing device saves it (its
+   * heartbeat) while it runs and whenever it goes on, so another tag is a sign of life. Null: not known yet.
+   */
+  tag: string | null
+  /** How long this device has waited since that tag, in ms, on its own clock. */
+  waited: number
+  /** Its clock at the last fetch, ms since the epoch. */
+  at: number
+}
+
+async function readReplacing(d: Driver): Promise<ReplacingState | 'started' | null> {
+  if ((await kvRead(d, KV_KEYS.syncReplacing)) === null) return null
+  const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplacing)
+  // '1' in a build before #413: the wait starts now.
+  if (!isPlain(v) || typeof v.waited !== 'number' || typeof v.at !== 'number') return 'started'
+  return { tag: typeof v.tag === 'string' ? v.tag : null, waited: v.waited, at: v.at }
+}
+
+/** Whether changes still wait here for another device's Replace. */
+export async function waitsForReplace(d: Driver): Promise<boolean> {
+  const cur = await readReplacing(d)
+  return cur === 'started' || (cur !== null && cur.waited < REPLACE_HOLD_MS)
+}
+
+/**
+ * Note what a fetch of the zone's change feed says about a Replace on another device: `meta`, when the feed had it.
+ * Returns true when the wait for it ended with this fetch, because the time was up. `whole`: the fetch read the whole
+ * zone, which has the Meta record also when nobody saved it since.
+ *
+ * No clock but this device's own is used, and only the time between two of its fetches, so a wrong clock on either side
+ * does not matter. CloudKit gives a record's save time but not the server's time now, so there is no server time to
+ * measure this with.
+ */
+export async function noteReplacing(d: Driver, meta: { ready: 0 | 1; tag: string | null } | null, now: number, whole: boolean): Promise<boolean> {
+  if (meta?.ready === 1) {
+    await kvDelete(d, KV_KEYS.syncReplacing)
+    return false
+  }
+  const cur = await readReplacing(d)
+  if (!meta && cur === null) return false
+  if (cur === null || cur === 'started' || (meta && (cur.tag === null ? !whole : meta.tag !== cur.tag))) {
+    await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: meta?.tag ?? null, waited: 0, at: now } satisfies ReplacingState)
+    return false
+  }
+  if (cur.waited >= REPLACE_HOLD_MS && cur.tag !== null) return false
+  const waited = Math.min(cur.waited + Math.min(Math.max(now - cur.at, 0), REPLACE_HOLD_STEP_MS), REPLACE_HOLD_MS)
+  await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: cur.tag ?? meta?.tag ?? null, waited, at: now } satisfies ReplacingState)
+  return cur.waited < REPLACE_HOLD_MS && waited >= REPLACE_HOLD_MS
+}
+
+/**
+ * kv sync.replaceZone: the zone as this device's Replace found it when it was chosen (11.2, #413). A Replace can stop
+ * and go on days later. What others added or changed in between stays, so it deletes only what was there then.
+ */
+export interface ReplaceZone {
+  /** The records this device did not have, with their change tags. */
+  lacked: Record<string, string>
+  /** The records it had, with their change tags, and its pantry items that had been in iCloud and were gone (''). */
+  had: Record<string, string>
+}
+
+/** Null for a Replace that a build before #413 started. */
+export async function readReplaceZone(d: Driver): Promise<ReplaceZone | null> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplaceZone)
+  if (!isPlain(v) || !isPlain(v.lacked) || !isPlain(v.had)) return null
+  return { lacked: v.lacked as Record<string, string>, had: v.had as Record<string, string> }
 }
 
 /**
