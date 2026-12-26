@@ -290,6 +290,16 @@ export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'rec
   }
 }
 
+/** The first occurrence of a series after a time (exdates and overrides aside), or null when there is none. */
+export function nextOccurrence(rule: string, seriesStart: string, after: string): string | null {
+  try {
+    const next = new RRule({ ...RRule.fromString(rule).origOptions, dtstart: floating(seriesStart) }).after(floating(after))
+    return next ? fromFloating(next) : null
+  } catch {
+    return null
+  }
+}
+
 /** At most this many occurrences are expanded to find where a COUNT series ends. */
 const END_BOUND_LIMIT = 5000
 

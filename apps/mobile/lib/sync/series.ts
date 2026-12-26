@@ -10,6 +10,7 @@ import {
   isDeletedFromMark,
   isDeletedSlot,
   isSeriesOccurrence,
+  nextOccurrence,
   seriesEndBound,
   seriesLineage,
   shiftWallClock,
@@ -112,7 +113,11 @@ export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost
   const shortened = (v: SeriesVersion, last: string | null) => !base || (endOf(v.rule) !== endOf(base.rule) && sooner(last, was))
   const [wonShort, lostShort] = [shortened(won, wonLast), shortened(lost, lostLast)]
   let rule = won.rule
-  if (lostShort && sooner(lostLast, wonLast)) rule = endedAfter(won.rule, won.start, `${lostLast}${LAST_SECOND}`)
+  if (lostShort && sooner(lostLast, wonLast)) {
+    // A COUNT says how many days are left, not up to when: up to the first one it left out.
+    const next = base && /COUNT=/i.test(lost.rule) ? nextOccurrence(base.rule, lost.start, `${lostLast}${LAST_SECOND}`) : null
+    rule = endedAfter(won.rule, won.start, `${next ? moveDay(dayOf(next), -1) : lostLast}${LAST_SECOND}`)
+  }
   else if (base && !lostShort && endOf(lost.rule) !== endOf(base.rule) && sameRule(won.rule, base.rule) && sameRule(withoutEnd(lost.rule), withoutEnd(base.rule))) rule = lost.rule
 
   let rest: SeriesRest | null = null
@@ -134,29 +139,25 @@ export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost
   return { rule, exdates, rest }
 }
 
-/** Whether version `now` of a series ends sooner than version `before` did, and not only because it moved. */
-export const endsSooner = (before: SeriesVersion, now: SeriesVersion): boolean =>
-  endOf(before.rule) !== endOf(now.rule) && sooner(lastDay(now), lastDay(before))
-
 // --- rules 3 to 7: after the batch is written -------------------------------------------------
 
-/** What a batch did to the repeating events, by events id. */
+/** What a batch did to the repeating events, by events id. What this device did itself is none of it. */
 export interface SeriesChanges {
   /** Series whose two versions were merged, with what a split made of their later days takes over, and whether this device's won. */
   merged: Map<string, { rest: SeriesRest; wonHere: boolean }>
   /** Series that one side deleted, with the version of the other side (this device or not) and the one that both were made from. */
   deleted: Map<string, { base: SeriesVersion; version: SeriesVersion; here: boolean }>
-  /** Series that were written and not here before. */
+  /** The new series of splits that were not here before. */
   arrived: Set<string>
-  /** Series that were written or merged. */
-  changed: Set<string>
-  /** Of those, the ones that end sooner than they did here. */
-  ended: Set<string>
+  /** Every events row that the batch brought, as received: null for one that is no series. */
+  received: Map<string, SeriesVersion | null>
+  /** The series among them that were here, as they were here before. */
+  before: Map<string, SeriesVersion>
   /** Edited days that were not here before, or under another series or day. */
   placed: Set<string>
 }
 
-export const noSeriesChanges = (): SeriesChanges => ({ merged: new Map(), deleted: new Map(), arrived: new Set(), changed: new Set(), ended: new Set(), placed: new Set() })
+export const noSeriesChanges = (): SeriesChanges => ({ merged: new Map(), deleted: new Map(), arrived: new Set(), received: new Map(), before: new Map(), placed: new Set() })
 
 export interface SettleHooks {
   /** Whether a newer version of the row waits in quarantine: the row is left alone. */
@@ -165,8 +166,13 @@ export interface SettleHooks {
   contenders: <T extends { id: string }>(rows: readonly T[]) => Promise<readonly T[]>
   /** Whether iCloud had the series before, as far as this device knew: then no split of just now made it. */
   known: (id: string) => boolean
-  /** Whether the row can have been in iCloud for longer: it waited in quarantine, or this is the first look after a Replace. */
+  /**
+   * Whether the received row can be older than what this device sent: it waited in quarantine, or this is the first look
+   * after this device's own upload. This device changed its rows without knowing of it, sent or not.
+   */
   late: (id: string) => boolean
+  /** Whether the row here is as this device left it: a change of it is still to go, or the version in iCloud is its own. */
+  own: (id: string) => boolean
   /** The row was deleted here, for the other one when it lost its place to it. */
   removed: (id: string, winner?: string) => void
 }
@@ -184,6 +190,8 @@ interface Series {
   dirty: boolean
 }
 
+const versionOf = (s: Series): SeriesVersion | null => (s.rule === null ? null : { rule: s.rule, start: s.start, exdates: s.exdates })
+
 interface EditedDay {
   id: string
   series: string
@@ -193,11 +201,13 @@ interface EditedDay {
 }
 
 /**
- * Settle the series and edited days that a batch touched (8.11 rules 3 to 7). Rows keep their updated_at, so a real edit
- * still wins. What changes here is logged by the triggers, and sent.
+ * Settle what a batch brought with what this device did without knowing of it (8.11 rules 3 to 7). A device that did nothing
+ * meanwhile takes what it receives as it is: that is what the person saw who did it, and whoever acted at the same time as
+ * they did settles the two. Rows keep their updated_at, so a real edit still wins. What changes here is logged by the
+ * triggers, and sent.
  */
 export async function settleSeries(t: Driver, step: SeriesChanges, hooks: SettleHooks): Promise<void> {
-  if (step.arrived.size + step.changed.size + step.placed.size + step.deleted.size === 0) return
+  if (step.merged.size + step.arrived.size + step.before.size + step.placed.size + step.deleted.size === 0) return
   const rows = await t.all<Record<string, string | null>>(
     `SELECT id, start_time, recurrence_rule, recurrence_parent_id, original_start, exdates, created_at, updated_at FROM events
       WHERE recurrence_rule IS NOT NULL OR recurrence_parent_id IS NOT NULL OR id GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
@@ -230,11 +240,12 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     deleted.add(s)
     if (rest) merged.set(id, { rest, wonHere: !here })
   }
-  const ended = new Set(step.ended)
+  /** The series as they are here now, before the rules below. */
+  const now = new Map([...series.values()].map((s) => [s.id, versionOf(s)]))
   /** Series that lost all their days below: they go. */
   const emptied = new Set<Series>()
 
-  const generates = (s: Series, slot: string) => s.rule !== null && isSeriesOccurrence({ start_time: s.start, recurrence_rule: s.rule }, slot)
+  const generates = (s: { rule: string | null; start: string }, slot: string) => s.rule !== null && isSeriesOccurrence({ start_time: s.start, recurrence_rule: s.rule }, slot)
   /** The series that splits made of the days after those of `s`, the soonest first. */
   const laterThan = (s: Series) =>
     [...series.values()].filter((x) => x.root === s.root && x.cut !== null && x.cut > (s.cut ?? '')).sort((a, b) => (a.cut! < b.cut! ? -1 : 1))
@@ -255,7 +266,6 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   const endAfter = (s: Series, last: string) => {
     s.rule = endedAfter(s.rule!, s.start, last)
     s.dirty = true
-    ended.add(s.id)
     if (sooner(lastDay({ rule: s.rule, start: s.start }), dayOf(s.start))) emptied.add(s)
     handOver(s)
   }
@@ -266,9 +276,9 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       if (isDeletedFromMark(x)) {
         if (!deleteOn(from, x, () => true)) continue
       } else {
-        const now = follow(from, x)
-        if (!now) continue
-        if (now !== 'gone') deleteDay(now.series, now.slot)
+        const to = follow(from, x)
+        if (!to) continue
+        if (to !== 'gone') deleteDay(to.series, to.slot)
       }
       dropDay(from, x)
     }
@@ -323,7 +333,7 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       // Only what the other side made of the days: who deletes them after a split of their own means the days between.
       const [here, there] = wonHere ? [won, lost] : [lost, won]
       if (here && deleteOn(s, here, (x) => lies(x) && step.arrived.has(x.id) && !beyond(s, here, x, true)) && dayOf(here) > rest.after) dropDay(s, here)
-      if (there && deleteOn(s, there, (x) => lies(x) && !step.changed.has(x.id) && !beyond(s, there, x, false)) && dayOf(there) > rest.after) dropDay(s, there)
+      if (there && deleteOn(s, there, (x) => lies(x) && !step.received.has(x.id) && !beyond(s, there, x, false)) && dayOf(there) > rest.after) dropDay(s, there)
     }
     handOver(s, false)
     const next = laterThan(s).find((x) => x.cut! > rest.after)
@@ -341,24 +351,27 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   // Rule 3: a series that is new here next to one that was here, from two splits.
   for (const id of [...step.arrived].sort()) {
     const x = series.get(id)
-    if (!x || x.cut === null) continue
-    // What a series that was here still has of its days, because this one waited in quarantine.
-    for (const y of series.values()) if (y.root === x.root && (y.cut ?? '') < x.cut && y.rule !== null && !step.arrived.has(y.id) && !hooks.waiting(y.id)) handOver(y)
+    const cut = x?.cut ?? null
+    if (!x || cut === null || hooks.waiting(x.id)) continue
+    const family = [...series.values()].filter((y) => y !== x && y.root === x.root && !deleted.has(y) && !step.received.has(y.id) && !hooks.waiting(y.id))
+    /** Series that this device made or changed without knowing of this one, and that iCloud has already. */
+    const apart = new Set(hooks.late(x.id) ? family.filter((y) => hooks.own(y.id)) : [])
+    // What a series still has of its days, because this one waited in quarantine.
+    for (const y of apart) if ((y.cut ?? '') < cut && y.rule !== null) handOver(y)
     // The first series has its end from the split. Without it, a Replace put back the version from before the split.
-    const root = series.get(x.root)
-    if (root && root.rule !== null && !deleted.has(root) && !step.changed.has(root.id) && !hooks.waiting(x.id) && !hooks.waiting(root.id) && x.cut > dayOf(root.start)) {
-      if (!sooner(lastDay({ rule: root.rule, start: root.start }), x.cut)) endAfter(root, `${moveDay(x.cut, -1)}${LAST_SECOND}`)
+    for (const y of apart) {
+      if (y.cut === null && y.rule !== null && cut > dayOf(y.start) && !sooner(lastDay({ rule: y.rule, start: y.start }), cut)) endAfter(y, `${moveDay(cut, -1)}${LAST_SECOND}`)
     }
     // Rule 4 when the person who deleted "this and following" also split the series before that: the mark is in their new
     // series. A series that iCloud does not have yet was made at the same time as this one.
-    for (const y of series.values()) {
-      if (y.root !== x.root || y.cut === null || step.arrived.has(y.id) || hooks.known(y.id) || deleted.has(y)) continue
-      const [a, b] = y.cut < x.cut ? [y, x] : [x, y]
+    const made = family.filter((y) => y.cut !== null && !hooks.known(y.id))
+    for (const y of made) {
+      const [a, b] = y.cut! < cut ? [y, x] : [x, y]
       for (const mark of marks.get(a)!) deleteOn(a, mark, (s) => s === b && !beyond(a, mark, b, a === y))
     }
-    for (const y of series.values()) {
-      if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || (hooks.known(y.id) && !hooks.late(x.id)) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
-      const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : x.cut < y.cut
+    for (const y of family) {
+      if (y.cut === null || !(made.includes(y) || apart.has(y))) continue
+      const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : cut < y.cut
       let [a, b] = first ? [x, y] : [y, x]
       // The first one goes when they start on the same day, but not for one that only this device has.
       if (dayOf(a.start) === dayOf(b.start) && !(await hooks.contenders([a, b])).includes(b)) [a, b] = [b, a]
@@ -378,38 +391,43 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   }
   for (const o of edited) {
     let s = series.get(o.series)
-    if (!s || s.rule === null || !(step.placed.has(o.id) || step.changed.has(s.id) || ended.has(s.id) || s.dirty)) continue
-    if (hooks.waiting(o.id) || hooks.waiting(s.id)) continue
+    const placed = step.placed.has(o.id)
+    if (!s || s.rule === null || !(placed || step.before.has(s.id) || s.dirty) || hooks.waiting(o.id) || hooks.waiting(s.id)) continue
+    // As the series was for whoever edited the day. A day that was none of its days for them either is so with their
+    // knowledge, or from an older app version: it stays.
+    const knew = placed ? step.received.get(s.id) : (step.before.get(s.id) ?? now.get(s.id))
+    if (knew && !(generates(knew, o.slot) && !knew.exdates.includes(o.slot))) continue
     let slot = o.slot
     if (!generates(s, slot)) {
       const sameDay = `${dayOf(slot)}${s.start.slice(10)}`
       if (generates(s, sameDay)) slot = sameDay
-      else if (!isDeletedSlot(s.exdates, slot) && (step.placed.has(o.id) || ended.has(s.id))) {
-        const now = follow(s, slot)
-        if (now === 'gone') {
+      else {
+        const to = isDeletedSlot(s.exdates, slot) ? 'gone' : follow(s, slot)
+        if (to === 'gone') {
           await remove(o.id)
           continue
         }
-        if (now) [s, slot] = [now.series, now.slot]
+        if (to) [s, slot] = [to.series, to.slot]
       }
     }
-    if (isDeletedSlot(s.exdates, slot)) {
+    if (s.exdates.includes(slot)) {
       await remove(o.id)
       continue
     }
-    if (s.id !== o.series || slot !== o.slot) {
+    const moves = s.id !== o.series || slot !== o.slot
+    if (moves) {
       ;[o.series, o.slot] = [s.id, slot]
       await t.run(`UPDATE events SET recurrence_parent_id = ?, original_start = ?, updated_at = '#' WHERE id = ?`, [s.id, slot, o.id])
       await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [o.updatedAt, o.id])
     }
-    slots.add(key(o))
+    if (placed || moves) slots.add(key(o))
   }
 
-  // Rule 7: one edited day per series and day.
+  // Rule 7: one edited day per series and day. Two that came together were there together for whoever sent them.
   const byDay = new Map<string, EditedDay[]>()
   for (const o of edited) if (!gone.has(o.id) && slots.has(key(o)) && !hooks.waiting(o.id)) byDay.set(key(o), [...(byDay.get(key(o)) ?? []), o])
   for (const group of byDay.values()) {
-    if (group.length < 2) continue
+    if (group.length < 2 || group.every((o) => step.received.has(o.id))) continue
     const winner = keyWinner('created_last', await hooks.contenders(group))
     for (const o of group) if (o !== winner) await remove(o.id, winner.id)
   }

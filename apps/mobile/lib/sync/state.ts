@@ -134,11 +134,13 @@ export const readZone = (d: Driver) => kvReadJson<StoredZone>(d, KV_KEYS.syncZon
 export interface StoredTokens {
   zone: string | null
   db: string | null
+  /** This device's own upload ended, and it has not looked at the zone since (8.11 rule 3). */
+  afterUpload?: boolean
 }
 
 export async function readTokens(d: Driver): Promise<StoredTokens> {
   const t = await kvReadJson<Partial<StoredTokens>>(d, KV_KEYS.syncTokens)
-  return { zone: t?.zone ?? null, db: t?.db ?? null }
+  return { zone: t?.zone ?? null, db: t?.db ?? null, ...(t?.afterUpload === true ? { afterUpload: true } : {}) }
 }
 
 /** The resumable upload marker (8.1 step 6, 11.2). */
@@ -581,6 +583,7 @@ export async function noteSeriesBase(d: Driver, inCloud: ReadonlyMap<string, Ser
   }
   // One deleted here, until iCloud knows: another device can have changed it meanwhile.
   for (const id of Object.keys(base)) if (pending.has(id)) now[id] ??= base[id]
+  if (JSON.stringify(now) === JSON.stringify(base)) return
   if (Object.keys(now).length === 0) await kvDelete(d, KV_KEYS.syncSeriesBase)
   else await kvWriteJson(d, KV_KEYS.syncSeriesBase, now)
 }

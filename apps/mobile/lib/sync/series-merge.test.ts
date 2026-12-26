@@ -861,11 +861,12 @@ describe('a version that a stricter build cannot take yet', () => {
     await day('b', 6)
     const settle = async (...waiting: string[]) => {
       const removed: string[] = []
-      await settleSeries(ipad.db, { ...noSeriesChanges(), changed: new Set(['S', 'S.20261204']), ended: new Set(['S']) }, {
+      await settleSeries(ipad.db, { ...noSeriesChanges(), before: new Map([['S', { rule: 'FREQ=DAILY', start: at(2), exdates: [] }]]), placed: new Set(['c']) }, {
         waiting: (id) => waiting.includes(id),
         contenders: async (rows) => rows,
         known: () => true,
         late: () => false,
+        own: () => false,
         removed: (id) => void removed.push(id),
       })
       return [removed, (await ipad.all('events')).filter((e) => e.recurrence_parent_id !== null).map((e) => `${e.id} ${e.recurrence_parent_id}`)]

@@ -683,17 +683,17 @@ export class SyncEngine {
     // No zone token yet (the first pull after the first upload): a fetch from
     // no token is the whole zone and reports no deletions, so it reconciles.
     // The same once on a device that synced before sync.overrideMasters (#405).
-    if (tokens.zone === null || (await readOverrideMasters(this.db)) === null) return this.reconcile(ctx, dbChanges.token)
+    if (tokens.zone === null || (await readOverrideMasters(this.db)) === null) return this.reconcile(ctx, dbChanges.token, tokens.afterUpload)
     let fetched: Awaited<ReturnType<SyncEngine['fetchAll']>>
     try {
       fetched = await this.fetchAll(ctx, ctx.zone, tokens.zone)
     } catch (err) {
-      if (err instanceof SyncTransportError && err.code === 'changeTokenExpired') return this.reconcile(ctx, dbChanges.token)
+      if (err instanceof SyncTransportError && err.code === 'changeTokenExpired') return this.reconcile(ctx, dbChanges.token, tokens.afterUpload)
       throw err
     }
     const res = await this.applyTx(
       ctx,
-      { mode: 'pull', records: fetched.records, deletions: fetched.deletions, meta: fetched.meta },
+      { mode: 'pull', records: fetched.records, deletions: fetched.deletions, meta: fetched.meta, afterUpload: tokens.afterUpload },
       { zone: fetched.token, db: dbChanges.token, metaTag: fetched.metaTag },
       { records: fetched.files, deletions: fetched.fileDeletions }
     )
@@ -702,7 +702,7 @@ export class SyncEngine {
   }
 
   /** Expired change token (8.4): fetch the whole zone and reconcile. */
-  private async reconcile(ctx: Ctx, dbToken: string): Promise<{ kind: 'ok'; applied: number } | Exclude<CycleResult, { kind: 'ok' }>> {
+  private async reconcile(ctx: Ctx, dbToken: string, afterUpload?: boolean): Promise<{ kind: 'ok'; applied: number } | Exclude<CycleResult, { kind: 'ok' }>> {
     const fetched = await this.fetchAll(ctx, ctx.zone, null)
     const zoneNames = new Set(fetched.records.map((r) => r.name))
     // A local row of a synced table that was in the cloud (a live sync_records
@@ -718,7 +718,7 @@ export class SyncEngine {
       .filter((n) => !fileNames.has(n))
     const res = await this.applyTx(
       ctx,
-      { mode: 'reconcile', records: fetched.records, deletions, meta: fetched.meta, zoneNames },
+      { mode: 'reconcile', records: fetched.records, deletions, meta: fetched.meta, zoneNames, afterUpload },
       { zone: fetched.token, db: dbToken, metaTag: fetched.metaTag },
       { records: fetched.files, deletions: fileDeletions }
     )
@@ -3375,7 +3375,7 @@ export class SyncEngine {
       await kvDelete(t, KV_KEYS.syncReplaceHeld)
       await kvDelete(t, KV_KEYS.firstUpload)
       await kvDelete(t, KV_KEYS.uploadedPantry)
-      if (marker.wholeFetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
+      await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), ...(marker.wholeFetch ? { zone: null } : {}), afterUpload: true })
       await writeStatus(t, { lastSuccessAt: this.nowIso(), lastError: null, paused: null, ...(await this.counts(t)) })
     })
   }

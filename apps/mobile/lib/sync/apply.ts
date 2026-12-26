@@ -34,7 +34,7 @@ import {
   type SyncCodec,
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
-import { endsSooner, mergeSeries, noSeriesChanges, seriesVersion, settleSeries, type SeriesRest, type SeriesVersion } from './series'
+import { mergeSeries, noSeriesChanges, seriesVersion, settleSeries, type SeriesRest, type SeriesVersion } from './series'
 import { addMs, isStamp, makeStamp, maxIso, stampDevice, stampTime } from './stamps'
 import {
   decidedByPerson,
@@ -88,6 +88,8 @@ export interface ApplyInput {
   dropUpTo?: number
   /** join: the households record Meta names; any other households record is quarantined. */
   joinHouseholdId?: string
+  /** The first look at the zone after this device's own upload: what it brings can be older than what this device sent (8.11). */
+  afterUpload?: boolean
   /** reconcile: every record name in the zone. */
   zoneNames?: ReadonlySet<string>
   /** Records quarantined from the start (a retry after a failed foreign_key_check). */
@@ -420,8 +422,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const losing: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
   // Repeating events that changed here and on another device (8.11).
   const seriesBase = await readSeriesBase(t)
-  /** The versions of series that this batch brought, as received. */
-  const seriesInCloud = new Map<string, SeriesVersion | null>()
   const seriesChanges = noSeriesChanges()
   /** Received versions that a merge changed: sent, also when the row here had that content already. */
   const mergedHere = new Set<string>()
@@ -520,6 +520,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (!pending.has(name)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [table, row.id as SqlValue])
     }
   }
+  // The deletion is known here, and a person has made the row again since (a split on the same day, 8.11 rule 2): no news.
+  for (const name of input.deletions) if (known.get(name)?.deleted === true && pending.has(name) && pending.get(name) !== 'D') deletionNames.delete(name)
   const candidates: Candidate[] = input.records.map((rec) => ({ rec, firstSeenAt: null }))
   for (const e of quarantineAtStart) {
     quarantinedAtStart.set(e.record_name, e.change_tag)
@@ -820,16 +822,13 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         await t.run('UPDATE members SET deleted_at = ? WHERE id = ?', [row.deleted_at, rowId])
       }
       if (table === 'events' && local) {
-        seriesInCloud.set(rowId, seriesVersion(row))
+        seriesChanges.received.set(rowId, seriesVersion(row))
         const ownSend = (inflight[rec.name]?.includes(stamp) ?? false) && stampDevice(stamp) === env.deviceId
         const merge = ownSend ? null : mergeOf(rowId, local, row)
         if (merge) {
-          seriesChanges.changed.add(rowId)
+          seriesChanges.before.set(rowId, seriesVersion(local)!)
           if (merge.rest) seriesChanges.merged.set(rowId, { rest: merge.rest, wonHere: true })
-          if (merge.patch) {
-            await patchEvent(rowId, merge.patch, local.updated_at)
-            if (endsSooner(seriesVersion(local)!, seriesVersion({ ...local, ...merge.patch })!)) seriesChanges.ended.add(rowId)
-          }
+          if (merge.patch) await patchEvent(rowId, merge.patch, local.updated_at)
         }
       }
       continue
@@ -1587,30 +1586,42 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   // --- repeating events (8.11 rules 3 to 7), after writing -----------------------
   for (const w of written) {
     if (w.table !== 'events') continue
-    seriesInCloud.set(w.id, seriesVersion(w.received))
+    seriesChanges.received.set(w.id, seriesVersion(w.received))
     if (mergedHere.has(w.id)) pushLocal.push(w.id)
-    const [was, now] = [seriesVersion(w.before), seriesVersion(w.row)]
-    // A split can also make an event that does not repeat.
-    if (!was && (now || (!w.before && seriesLineage(w.id).day !== null))) seriesChanges.arrived.add(w.id)
-    if (now) {
-      seriesChanges.changed.add(w.id)
-      if (was && endsSooner(was, now)) seriesChanges.ended.add(w.id)
+    const was = seriesVersion(w.before)
+    // Also one that does not repeat: a split can make that.
+    if (!w.before && seriesLineage(w.id).day !== null) seriesChanges.arrived.add(w.id)
+    if (seriesVersion(w.row)) {
+      if (was) seriesChanges.before.set(w.id, was)
     } else if (w.row.recurrence_parent_id !== null && (w.before?.recurrence_parent_id !== w.row.recurrence_parent_id || w.before?.original_start !== w.row.original_start)) {
       seriesChanges.placed.add(w.id)
     }
   }
   for (const name of [...moved, ...movedOnly.map((m) => recordName(m.table, m.id))]) seriesChanges.placed.add(parseRecordName(name)!.rowId)
   const waits = (id: string) => !writtenNow.has(recordName('events', id)) && waiting(recordName('events', id))
+  // A split that is sent in two requests: its new series is here, the end of the old one is still to come. What this
+  // device did to the old one meanwhile is merged with the version that the split was made from.
+  const splitHere = new Set([...seriesChanges.arrived].map((id) => seriesLineage(id).root))
+  for (const [name, op] of pending) {
+    const p = parseRecordName(name)
+    if (p?.table !== 'events' || op === 'D' || seriesChanges.received.has(p.rowId) || !splitHere.has(seriesLineage(p.rowId).root)) continue
+    const [mine, base] = [seriesVersion(await localRow('events', p.rowId)), seriesBase[p.rowId]]
+    const rest = mine && base ? mergeSeries(base, mine, base).rest : null
+    if (rest) seriesChanges.merged.set(p.rowId, { rest, wonHere: true })
+  }
   for (const id of [...seriesChanges.merged.keys()]) if (waits(id)) seriesChanges.merged.delete(id)
-  // Series of splits that iCloud had before this batch, whose saves are not in sync_records yet. After a merge that has all that the upload found there.
-  const inCloud = new Set(
-    (await t.all<{ row_id: string }>(`SELECT row_id FROM sync_records WHERE table_name = 'events' AND deleted = 0 AND row_id GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'`)).map((r) => r.row_id)
+  // The events that iCloud had before this batch, with the device that sent them.
+  const sentBy = new Map(
+    seriesChanges.arrived.size + seriesChanges.merged.size + seriesChanges.deleted.size === 0
+      ? []
+      : (await t.all<{ row_id: string; stamp: string }>(`SELECT row_id, stamp FROM sync_records WHERE table_name = 'events' AND deleted = 0`)).map((r) => [r.row_id, stampDevice(r.stamp)] as const)
   )
   await settleSeries(t, seriesChanges, {
     waiting: waits,
     contenders: (rows) => contenders('events', rows),
-    known: (id) => id in seriesBase || inCloud.has(id),
-    late: (id) => input.mode === 'reconcile' || quarantinedAtStart.has(recordName('events', id)),
+    known: (id) => id in seriesBase || sentBy.has(id),
+    late: (id) => input.afterUpload === true || quarantinedAtStart.has(recordName('events', id)),
+    own: (id) => pending.has(recordName('events', id)) || sentBy.get(id) === env.deviceId,
     removed: (id, winner) => {
       lost.add(recordName('events', id))
       if (winner !== undefined) folds.push({ table: 'events', loser: id, winner })
@@ -1783,7 +1794,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     )
   }
 
-  await noteSeriesBase(t, seriesInCloud)
+  await noteSeriesBase(t, seriesChanges.received)
 
   return {
     paused: null,
