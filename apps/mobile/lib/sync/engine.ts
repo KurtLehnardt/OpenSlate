@@ -2780,8 +2780,8 @@ export class SyncEngine {
           const stamp = makeStamp(maxIso(time, stampTime(up.stamp)), deviceId)
           const row = JSON.parse(up.fields.data) as Record<string, unknown>
           next.push({ ...up, stamp, fields: encodeRow(up.table, row, stamp, this.codec), systemFields: conflict.server.systemFields })
-        } else if (run.decides && up.table === 'pantry_items' && res.gone.includes(up.name)) {
-          // Its amount may be in another item now (8.5).
+        } else if (run.decides && (up.table === 'pantry_items' || up.table === 'meals') && res.gone.includes(up.name)) {
+          // Its amount may be in another item now, and its day another dinner's (8.5).
           decideAgain = true
         } else if (res.gone.includes(up.name)) {
           run.broughtBack.add(up.name)
