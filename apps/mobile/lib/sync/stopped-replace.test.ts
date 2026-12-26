@@ -4,7 +4,7 @@
  * upload goes on without a question, since nobody else has the household yet.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { eraseAll } from '../db/backup'
+import { eraseAll, exportJson, importBackup } from '../db/backup'
 import { KV_KEYS } from '../db/kv-keys'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
@@ -179,6 +179,23 @@ describe('what a merge keeps (#432)', () => {
     const rice = await h.phone.all('pantry_items')
     expect(rice.map((r) => Number(r.quantity))).toEqual([5])
     expect(await h.phone.all('task_members')).toEqual([])
+  })
+
+  it('after an older backup was restored here: what the backup does not have was not deleted by a person, and stays', async () => {
+    const h = await house([chore('old')])
+    const backup = await exportJson(h.ipad.db)
+    await h.phone.insert(...event('Dentist'))
+    await h.phone.insert(...chore('byPhone'))
+    await syncUntilQuiet([h.phone, h.ipad, h.tablet])
+    expect(await h.ipad.get('events', 'Dentist')).not.toBeNull()
+    await stoppedReplace(h, 1)
+    await h.ipad.remove('tasks', 'byPhone')
+    await importBackup(h.ipad.db, backup)
+    // Deleted after the restore: that was a person.
+    await h.ipad.remove('tasks', 'old')
+    expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['events:Dentist', 'tasks:byPhone', 'tasks:t1'], ['tasks:old'])
   })
 
   it('a record this device cannot read stays in iCloud', async () => {

@@ -1909,8 +1909,11 @@ export class SyncEngine {
    * the amount of one added there meanwhile, which is gone from iCloud (8.5). Not one that references a record that goes.
    */
   private async keptRecords(zoneRecords: Map<string, RemoteRecord>, found: ReplaceZone, { high, how }: UploadMarker): Promise<{ kept: Set<string>; theirs: Set<string> }> {
+    // A restore logs a deletion of every row it replaces, and then an insert of each it brings, the household first. Those
+    // deletions are no person's, so for a merge only later ones count: what the backup did not have stays (#432).
+    const restored = how === 'merge' ? await this.db.get<{ seq: number | null }>(`SELECT max(seq) AS seq FROM change_log WHERE table_name = 'households' AND op = 'I'`) : null
     const deleted = new Set(
-      (await this.db.all<{ table_name: string; row_id: string }>(`SELECT DISTINCT table_name, row_id FROM change_log WHERE op = 'D'`)).map((r) => recordName(r.table_name, r.row_id))
+      (await this.db.all<{ table_name: string; row_id: string }>(`SELECT DISTINCT table_name, row_id FROM change_log WHERE op = 'D' AND seq > ?`, [restored?.seq ?? 0])).map((r) => recordName(r.table_name, r.row_id))
     )
     const lacked = new Set((await this.lackedRecords(zoneRecords, () => true)).map((n) => n.name))
     const rowOf = (name: string) => {
