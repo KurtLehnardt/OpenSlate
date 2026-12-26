@@ -187,6 +187,13 @@ export const KV_KEYS = {
    */
   syncOtherMasters: 'sync.otherMasters',
   /**
+   * JSON { "<events record name>": "<events record name>" }: the master that each override's version in iCloud names,
+   * as this device last saw or saved it (section 8.1 step 3, #405). A split moves an override here, and the log keeps no
+   * row data, so only this says which series' deletion would still take it off other devices. '' when the version
+   * cannot be read. Absent on a device that synced before this key: its next pull reads the whole zone.
+   */
+  syncOverrideMasters: 'sync.overrideMasters',
+  /**
    * JSON { "<events record name>": ["<events record name>", ...] }: series whose pending save
    * waited for a new series master held back or waiting, because the series ended before that
    * master started (section 8.1 step 3, #317). The series keeps waiting for those masters while
