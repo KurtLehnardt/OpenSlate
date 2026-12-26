@@ -80,10 +80,13 @@ export interface StorageInfo {
   /** An invited device: the storage that is full is the owner's, not its own. */
   invited?: boolean
   /**
-   * False when turning off Include photos and videos cannot help: it is off on this device already, or a first upload or
-   * a Replace is under way, which sends rows only. Then neither it nor the size of the files is said.
+   * False when turning off Include photos and videos cannot help: it is off on this device already, or iCloud refuses
+   * more than files (a first upload or a Replace, which send rows only, or changes still to be sent). Then neither it
+   * nor the size of the files is said.
    */
   photosCanHelp?: boolean
+  /** What waits for room, for a quota pause: the upload, this device's changes, or only its files (the default). */
+  waiting?: 'upload' | 'changes' | 'files'
   /** The size of the photos and videos on this device, as a label ('1.2 GB'), when known. */
   mediaSize?: string | null
 }
@@ -95,7 +98,14 @@ function storageFullText({ invited, photosCanHelp = true, mediaSize }: StorageIn
     : 'iCloud storage is full. Free up space or get more iCloud storage'
   if (!photosCanHelp) return `${room}, then Sync now.`
   const help = `${room}, or ${invited ? 'you can turn off Include photos and videos on this device' : 'turn off Include photos and videos'}, then Sync now.`
-  return mediaSize ? `${help} The photos and videos on this device take ${mediaSize}.` : help
+  return mediaSize ? `${help} The photos and videos on this device take ${mediaSize}; those already shared stay in iCloud.` : help
+}
+
+/** What waits during a quota pause (8.9): the second half of its words. */
+const QUOTA_WAITS: Readonly<Record<NonNullable<StorageInfo['waiting']>, string>> = {
+  upload: 'The upload goes on once there is room.',
+  changes: 'Changes from this device wait until there is room; changes from other devices still arrive.',
+  files: 'Photos, videos and pictures wait until there is room; changes from other devices still arrive.',
 }
 
 /** Why the engine (or the copied-device check) turned sync off without being asked. */
@@ -118,7 +128,7 @@ export function pauseText(reason: PauseReason, record?: string | null, storage: 
     case 'account_changed':
       return 'Sync is paused: this device is not signed in to the iCloud account that holds the household. Sign in again in the Settings app, or turn sync off. Everything on this device stays.'
     case 'quota':
-      return `${storageFullText(storage)} Changes from this device wait until there is room; changes from other devices still arrive.`
+      return `${storageFullText(storage)} ${QUOTA_WAITS[storage.waiting ?? 'files']}`
     case 'household_mismatch':
       return 'This device belongs to a different household than the one in iCloud. Use the household in iCloud, or turn sync off.'
     case 'needs_verification':
@@ -141,7 +151,6 @@ export function errorText(code: string, storage: StorageInfo = {}): string {
     return 'This device is not signed in to iCloud. Sign in with your Apple Account in the Settings app, then Sync now. Changes stay on this device.'
   }
   if (code === 'accountTemporarilyUnavailable') return 'iCloud needs attention in the Settings app. Then Sync now. Changes stay on this device.'
-  if (code === 'permissionFailure') return `${pauseText('permission')} Changes stay on this device.`
   if (code === 'keychainUnavailable') return "Sync waits: this device's Keychain cannot be read yet. Unlock the device, and sync goes on by itself."
   if (code === 'internalError' || code === 'internal' || code === 'brokenReference') {
     return 'Sync could not finish this time and tries again later. Changes stay on this device.'
@@ -235,13 +244,23 @@ export function moreHeldBack(n: number): string | null {
   return n > 0 ? `And ${plural(n, 'other change', 'other changes')} that cannot be shared.` : null
 }
 
+/** Whether the words for this status are those of full iCloud storage: the quota pause, or the code without a pause. */
+export function saysStorageFull(status: Pick<SyncStatus, 'paused' | 'lastError'>): boolean {
+  return status.paused ? status.paused === 'quota' : status.lastError === 'quotaExceeded'
+}
+
 /** The status line: off, uploading, paused, waiting, or when it last synced. */
 export function statusText(view: SyncView, formatTime: (iso: string) => string, info: Pick<StorageInfo, 'mediaSize' | 'photosCanHelp'> = {}): string {
   if (!view.enabled) return 'Off on this device.'
-  const storage = { ...info, invited: view.zone?.scope === 'shared', photosCanHelp: !view.upload && info.photosCanHelp !== false }
-  if (view.status.paused) return pauseText(view.status.paused, view.status.pausedRecord, storage)
+  const waiting = view.upload ? 'upload' : view.pending > 0 ? 'changes' : 'files'
+  const storage: StorageInfo = { ...info, invited: view.zone?.scope === 'shared', waiting, photosCanHelp: waiting === 'files' && info.photosCanHelp !== false }
+  // A run after room was made would still say full: while it goes on, say what it does (#461).
+  const retrying = view.running && saysStorageFull(view.status)
+  // The owner's device has no owner to ask: a permission refused there (a whole upload request) keeps the code.
+  if (view.status.paused === 'permission' && !storage.invited) return errorText('permissionFailure')
+  if (view.status.paused && !retrying) return pauseText(view.status.paused, view.status.pausedRecord, storage)
   if (view.upload) return uploadText(view.upload)
-  if (view.status.lastError) return errorText(view.status.lastError, storage)
+  if (view.status.lastError && !retrying) return errorText(view.status.lastError, storage)
   if (view.running) return 'Syncing...'
   return view.status.lastSuccessAt ? `On. Last synced ${formatTime(view.status.lastSuccessAt)}.` : 'On. Not synced yet.'
 }
@@ -580,16 +599,22 @@ export function failureCode(err: unknown): string | null {
   return err instanceof SyncTransportError && err.code !== 'internalError' ? err.code : null
 }
 
-/** Why a sharing call failed, in plain words (CloudKit's code, or the app's own). */
+/**
+ * Why a sharing call failed, in plain words (CloudKit's code, or the app's own). `invited`: the call was for an
+ * invitation or on an invited device; otherwise it is the owner's, whom a refused permission cannot send to the owner.
+ */
 export function sharingErrorText(code: string, { invited }: Pick<StorageInfo, 'invited'> = {}): string {
   if (isConnection(code)) return 'There is no connection to iCloud. Connect to the internet and try again.'
+  const other = RETRYABLE_CODES.has(code) ? 'iCloud is busy. Try again in a moment.' : `iCloud could not do this (${code}). Try again.`
   switch (code) {
     case 'invalidLink':
       return 'That is not an iCloud invitation link. Copy the whole link from the invitation (it starts with https://www.icloud.com/share/) and paste it here.'
     case 'notHousehold':
       return 'This link is not an invitation to an OpenSlate household.'
-    case 'unknownItem':
     case 'permissionFailure':
+      if (!invited) return other
+    // falls through
+    case 'unknownItem':
       return "This invitation was withdrawn, or it is not for the Apple Account this device is signed in to. Ask the owner to add this device's Apple Account and send the invitation again."
     case 'participantMayNeedVerification':
       return 'iCloud needs to check this device. Open the invitation link from the message again.'
@@ -609,7 +634,7 @@ export function sharingErrorText(code: string, { invited }: Pick<StorageInfo, 'i
     case 'notConfigured':
       return 'This build of OpenSlate has no household sharing.'
     default:
-      return RETRYABLE_CODES.has(code) ? 'iCloud is busy. Try again in a moment.' : `iCloud could not do this (${code}). Try again.`
+      return other
   }
 }
 

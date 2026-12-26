@@ -61,6 +61,7 @@ const {
   ownerMessage,
   participantLine,
   removeQuestion,
+  saysStorageFull,
   sharingErrorText,
   stalledText,
   statusText,
@@ -178,13 +179,6 @@ export default function HouseholdSharingScreen() {
 
   const enabledNow = view?.enabled === true
 
-  /** The size of the photos and videos here, read only while the words say iCloud storage is full (#461). */
-  const mediaSize = useMemo(() => {
-    if (view?.status.paused !== 'quota' && view?.status.lastError !== 'quotaExceeded') return null
-    const bytes = photosAndVideosBytes()
-    return bytes ? formatBytes(bytes) : null
-  }, [view])
-
   // Include photos and videos and the file counts (section 9), read again with every new view (after each run).
   useEffect(() => {
     if (!enabledNow) {
@@ -207,6 +201,16 @@ export default function HouseholdSharingScreen() {
       live = false
     }
   }, [enabledNow, view])
+
+  /**
+   * The size of the photos and videos here, read only when the words will name it, and once while they do (#461): the
+   * read is synchronous, and a new view comes every second during a run.
+   */
+  const showSize = view !== null && enabledNow && includeFiles === true && !view.upload && view.pending === 0 && saysStorageFull(view.status)
+  const mediaSize = useMemo(() => {
+    const bytes = showSize ? photosAndVideosBytes() : null
+    return bytes ? formatBytes(bytes) : null
+  }, [showSize])
 
   /** Include photos and videos on or off on this device; the next run follows it. */
   const toggleIncludeFiles = () => {
@@ -558,7 +562,7 @@ export default function HouseholdSharingScreen() {
         ) : (
           <ActivityIndicator color={accent} />
         )}
-        {enabled && view?.upload && view.status.lastError && !view.status.paused ? (
+        {enabled && view?.upload && view.status.lastError && !view.status.paused && !(view.running && saysStorageFull(view.status)) ? (
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             {/* An upload sends rows only: turning off photos would make no room for it (#461). */}
             {errorText(view.status.lastError, { invited: view.zone?.scope === 'shared', photosCanHelp: false })}

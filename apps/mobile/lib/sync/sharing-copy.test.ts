@@ -50,7 +50,7 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(pauseText('deletion_refused', 'lists:l1')).toContain('(lists:l1)')
     const paused = view({ upload: { mode: 'first', high: 1, table: 'members', afterId: 'm1' }, status: { ...EMPTY_STATUS, paused: 'quota', lastError: 'quotaExceeded' } })
     // An upload sends rows only, so photos are not suggested (#461).
-    expect(statusText(paused, at)).toBe(pauseText('quota', null, { photosCanHelp: false }))
+    expect(statusText(paused, at)).toBe(pauseText('quota', null, { photosCanHelp: false, waiting: 'upload' }))
   })
 
   it('says off, syncing, uploading and when it last synced', () => {

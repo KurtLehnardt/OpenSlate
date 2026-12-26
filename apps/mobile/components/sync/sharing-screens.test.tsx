@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   files: { uploading: 0, downloading: 0, tooLarge: 0 },
   /** The size of the media folder (#461). */
   mediaBytes: 1234 as number | null,
+  sizeReads: 0,
 }))
 
 vi.mock('react-native', async () => {
@@ -112,13 +113,17 @@ vi.mock('./syncRuntime', async () => ({
     state.includeFiles = on
   },
   sharedFileCounts: async () => state.files,
-  photosAndVideosBytes: () => state.mediaBytes,
+  photosAndVideosBytes: () => {
+    state.sizeReads++
+    return state.mediaBytes
+  },
 }))
 const eraseFlow = vi.hoisted(() => vi.fn(async () => null as unknown))
 vi.mock('../../lib/backup/flows', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/backup/flows')>()), eraseFlow }))
 
 const { householdJoin, householdSyncFlags, REOPEN_DELAY_MS } = await import('./syncStore')
 const copy = await import('../../lib/sync/sharing-copy')
+const { SharingError, SyncTransportError } = await import('../../lib/sync/types')
 const { RESTORE_WHILE_SYNC_MESSAGE } = await import('../../lib/db/backup')
 const { default: DataSettingsScreen } = await import('../../app/settings/data')
 const { default: HouseholdSharingScreen } = await import('../../app/settings/sharing')
@@ -920,12 +925,95 @@ describe('Settings, Household sharing: a full iCloud account (#461)', () => {
   }
   beforeEach(() => {
     state.includeFiles = true
+    state.sizeReads = 0
+  })
+  /** The screen, then the same view read again a few times, as the poll of a run does. */
+  const polled = async (view: Record<string, unknown>) => {
+    const rt = fakeRuntime()
+    rt.setView(view)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    for (let i = 0; i < 4; i++) {
+      await act(async () => rt.setView({ ...view }))
+      await settle()
+    }
+    return { rt, m }
+  }
+  const upload = { mode: 'first', high: 1, table: null, afterId: null }
+
+  it('reads the size of the photos never during an upload, and once while it is shown', async () => {
+    for (const status of [paused.status, { ...OFF_VIEW.status, lastError: 'quotaExceeded' }]) {
+      const during = await polled({ ...ON, upload, status })
+      during.m.unmount()
+    }
+    expect(state.sizeReads).toBe(0)
+
+    const { rt, m } = await polled(paused)
+    expect(text(m.host)).toContain('The photos and videos on this device take 1234 B; those already shared stay in iCloud.')
+    expect(state.sizeReads).toBe(1)
+    // A run hides the words; when it ends still full, that is the next time they are shown.
+    await act(async () => rt.setView({ ...paused, running: true }))
+    await settle()
+    expect(state.sizeReads).toBe(1)
+    m.unmount()
+  })
+
+  it('does not say full while a run goes on: Syncing, or the upload\u2019s progress and no line under it', async () => {
+    const syncing = await shown({ ...paused, running: true })
+    expect(syncing).toContain('Syncing...')
+    expect(syncing).not.toContain('iCloud storage is full')
+    for (const status of [paused.status, { ...OFF_VIEW.status, lastError: 'quotaExceeded' }]) {
+      const uploading = await shown({ ...ON, running: true, upload, status })
+      expect(uploading).toContain('Uploading the household to iCloud (part')
+      expect(uploading).not.toContain('iCloud storage is full')
+    }
+  })
+
+  const turnOnFailing = async (code: 'quotaExceeded' | 'permissionFailure') => {
+    state.alerts = []
+    state.runtime = fakeRuntime({
+      turnOn: async () => {
+        throw new SyncTransportError(code)
+      },
+    })
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    m.unmount()
+    return state.alerts.at(-1)
+  }
+
+  it('a Turn on that fails says why: full storage, or a refused permission by its code', async () => {
+    expect(await turnOnFailing('quotaExceeded')).toMatchObject({
+      title: 'Household sharing',
+      message: 'iCloud storage is full. Free up space or get more iCloud storage, then try again.',
+    })
+    expect((await turnOnFailing('permissionFailure'))?.message).toBe('iCloud could not do this (permissionFailure). Try again.')
+  })
+
+  it('the people that cannot be read say why, in the owner\u2019s words', async () => {
+    for (const [code, message] of [
+      ['quotaExceeded', 'iCloud storage is full. Free up space or get more iCloud storage, then try again.'],
+      ['permissionFailure', 'iCloud could not do this (permissionFailure). Try again.'],
+    ]) {
+      state.runtime = fakeRuntime({
+        people: async () => {
+          throw new SharingError(code)
+        },
+      })
+      ;(state.runtime as ReturnType<typeof fakeRuntime>).setView(ON)
+      const m = mount(createElement(HouseholdSharingScreen))
+      await settle()
+      expect(text(m.host)).toContain(message)
+      m.unmount()
+    }
   })
 
   it('offers to turn off photos, with their size, only while that is on', async () => {
     const on = await shown(paused)
     expect(on).toContain('or turn off Include photos and videos, then Sync now.')
-    expect(on).toContain('The photos and videos on this device take 1234 B.')
+    expect(on).toContain('The photos and videos on this device take 1234 B; those already shared stay in iCloud.')
     state.includeFiles = false
     const off = await shown(paused)
     expect(off).toContain('iCloud storage is full. Free up space or get more iCloud storage, then Sync now.')
