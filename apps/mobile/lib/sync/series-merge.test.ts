@@ -741,6 +741,28 @@ describe('Replace and Merge (7.2, 11.2)', () => {
     await settled(h, 'the end')
   })
 
+  it('Merge: a new series that iCloud has already stays, whatever was deleted from the one before it', async () => {
+    const h = await house()
+    await split(7, 'Violin')(h.ipad)
+    await syncUntilQuiet(h.all)
+    await upload(h, 'merge', remove(2, 'this'), acts(remove(5, 'thisAndFollowing'), split(4, 'Drums')))
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual(['3 Piano', '4 Drums', ...days('Violin', 7, 9)])
+    await settled(h, 'the end')
+  })
+
+  it('a new series that iCloud has already stays on a device that was just updated', async () => {
+    const h = await house()
+    await split(7, 'Violin')(h.ipad)
+    await syncUntilQuiet(h.all)
+    await acts(remove(5, 'thisAndFollowing'), split(4, 'Drums'))(h.phone)
+    expect((await h.phone.sync()).kind).toBe('ok')
+    await h.ipad.db.run(`DELETE FROM kv WHERE key = 'sync.seriesBase'`)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), '4 Drums', ...days('Violin', 7, 9)])
+    await settled(h, 'the end')
+  })
+
   it('Replace: a series that it did not know was split ends again before the new series, which somebody changed meanwhile', async () => {
     const h = await house('FREQ=DAILY', { batchSize: 1 })
     await turnOffSync(h.ipad.db)
