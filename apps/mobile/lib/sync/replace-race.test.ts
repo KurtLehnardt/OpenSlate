@@ -4,6 +4,7 @@
  * while everything nobody touched still becomes exactly what the replacing device has.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { exportJson, importBackup } from '../db/backup'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, putRow, syncUntilQuiet, type SimDevice } from './testing/device'
 import { turnOffSync } from './state'
@@ -579,6 +580,41 @@ describe('a run that starts over still knows the whole zone (#436)', () => {
       expect([inZone(h, 'events:S'), inZone(h, 'events:O'), inZone(h, 'tasks:new')], `after request ${n}`).toEqual([false, true, true])
     }
     expect(ran).toBeGreaterThan(3)
+  })
+
+  it.each([
+    ['a Replace', false],
+    ['a merge after a backup was restored here', true],
+  ])('a series that ends, that CloudKit refuses, and that the phone makes longer while %s runs: it stays longer', async (_what, merge) => {
+    const until = (day: string) => ({ recurrence_rule: `FREQ=WEEKLY;UNTIL=${day}T235959Z` })
+    // Z starts after the end of S, as the new series of a split does.
+    const h = await house([event('F'), event('S', until('20261231')), event('Z', { recurrence_rule: 'FREQ=WEEKLY', start_time: '2027-02-02T17:00:00' })], [], 4)
+    if (merge) {
+      // Later here than in iCloud, so that the merge sends them.
+      await h.ipad.update('events', 'F', { title: 'ipad' })
+      await h.ipad.update('events', 'S', { title: 'ipad' })
+      await importBackup(h.ipad.db, await exportJson(h.ipad.db))
+    }
+    expect((await h.ipad.engine.replace(zone, { merge })).kind).toBe('uploading')
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:S', op: 'save', user: 'owner', times: 1_000_000 })
+    let held = false
+    const hook = afterRequest(h, 0, async () => {
+      await h.phone.update('events', 'S', until('20270630'))
+      await h.phone.update('events', 'F', { title: 'phone' })
+      await ok(h.phone)
+      h.ck.onBefore(async (call) => {
+        if (call.user === 'owner' && call.method === 'fetchChanges') held ||= !!(await h.ipad.kv('sync.heldBack'))?.includes('events:S')
+      })
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    h.ck.onBefore(null)
+    expect([hook.ran(), held]).toEqual([true, true])
+    h.ck.clearInjections()
+    h.ipad.remake({ build: '2' })
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect((await h.ipad.get('events', 'S'))?.recurrence_rule).toBe(until('20270630').recurrence_rule)
   })
 
   it('a record of a newer version of the app that the look before a deletion finds: the Replace pauses and deletes nothing', async () => {

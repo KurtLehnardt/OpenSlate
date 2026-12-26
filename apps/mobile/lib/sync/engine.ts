@@ -2153,7 +2153,7 @@ export class SyncEngine {
     // A row that is new since then, and that this Replace saved, can have been changed there too (#436).
     const saved = merge ? [] : await this.db.all<{ table_name: string; row_id: string; change_tag: string }>(`SELECT table_name, row_id, change_tag FROM sync_records WHERE deleted = 0 AND change_tag <> ''`)
     // The entry that the Replace wrote for a row it could not send is no edit of a person here (#436).
-    const held: Record<string, number> = merge ? {} : await this.replaceHeld(this.db)
+    const held = await this.replaceHeld(this.db)
     const known = new Map([...saved.map((r) => [recordName(r.table_name, r.row_id), r.change_tag] as const), ...Object.entries(found.had)])
     for (const [name, tag] of merge ? [...zoneRecords.keys()].map((n) => [n, ''] as const) : known) {
       const rec = zoneRecords.get(name)
@@ -2184,7 +2184,8 @@ export class SyncEngine {
       if (p.table === 'events' && own.recurrence_parent_id !== null && own.recurrence_parent_id !== row.recurrence_parent_id && found.had[recordName('events', String(own.recurrence_parent_id))] === undefined) continue
       if (p.table === 'events' && own.recurrence_parent_id === null && own.recurrence_rule !== null && seriesEnds(String(own.recurrence_rule))) {
         // In a merge only a split made here counts, not any edit: others may have made the series longer since.
-        const changed = merge ? await this.splitHere(own) : await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ?`, [p.rowId])
+        // An entry above `high` is the Replace's own here (above).
+        const changed = merge ? await this.splitHere(own, high, held[name] ?? 0) : await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND seq <= ?`, [p.rowId, high])
         if (changed && this.endsSooner({ rule: String(own.recurrence_rule), start: String(own.start_time) }, rec)) continue
       }
       const fks = await this.foreignKeys(p.table)
@@ -2198,11 +2199,12 @@ export class SyncEngine {
 
   /**
    * Whether a series that ends may have been split here: it was edited here, and a series created here starts after
-   * that end. What a restore logged is no person's (keptRecords), so only entries after it count.
+   * that end. What a restore logged is no person's (keptRecords), so only entries after it count,
+   * and not those that this upload wrote for a row it could not send, from `high` up to `held` (sync.replaceHeld, #436).
    */
-  private async splitHere(own: BackupRow): Promise<boolean> {
+  private async splitHere(own: BackupRow, high: number, held: number): Promise<boolean> {
     const since = `seq > coalesce((SELECT max(seq) FROM change_log WHERE table_name = 'households' AND op = 'I'), 0)`
-    if (!(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND op = 'U' AND ${since}`, [own.id as string]))) return false
+    if (!(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND op = 'U' AND ${since} AND (seq <= ? OR seq > ?)`, [own.id as string, high, held]))) return false
     const bound = seriesEndBound(String(own.recurrence_rule), String(own.start_time))
     const later = await this.db.all<{ start_time: string }>(
       `SELECT start_time FROM events WHERE recurrence_rule IS NOT NULL AND start_time > ?
