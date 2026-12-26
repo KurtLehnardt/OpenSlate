@@ -29,7 +29,7 @@ const PICTURES = ['🦷', '🛏️', '👨🏽‍👩🏽‍👧🏽‍👦🏽'
 const EVENTS = ['Piano', 'Dentist', 'Football', 'Dinner out']
 
 /** What two people can see to at once: a part of the names of the actions in `act`. */
-const TOPICS = ['list', 'item', 'section', 'chore', 'reward', 'event', 'day', 'series', 'dinner', 'recipe', 'pantry', 'photo', 'album', 'member', 'member']
+const TOPICS = ['list', 'item', 'chore', 'reward', 'event', 'day', 'series', 'dinner', 'recipe', 'pantry', 'photo', 'album', 'member', 'member']
 
 export interface LifeStats {
   actions: number

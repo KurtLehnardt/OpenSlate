@@ -1,5 +1,4 @@
-import type { ListItem } from '@skylite/shared';
-import type { ListRecord } from '../../lib/db/rows';
+import type { ListItemRecord as ListItem, ListRecord } from '../../lib/db/rows';
 
 /** list_type (schema v3) comes with every list: 'shopping', 'todo' or 'other'. */
 export interface ListWithItems extends ListRecord {

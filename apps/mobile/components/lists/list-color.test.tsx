@@ -82,6 +82,7 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
   const idle = { isPending: false, mutate: () => undefined, mutateAsync: async () => undefined }
   return {
     useAddItem: () => idle,
+    useChangeSections: () => idle,
     useClearChecked: () => idle,
     useCreateList: () => idle,
     useDeleteList: () => idle,

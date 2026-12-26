@@ -3,6 +3,7 @@ import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { listPatch, newListRecord, type NewListInput } from './listInput';
 import type { ListType } from '../../lib/list-types';
+import { movedItem, movedSection, type Direction } from '../../lib/list-sections';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
@@ -57,10 +58,11 @@ export function useAddItem() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ listId, text }: { listId: string; text: string }) => {
+    /** sectionId: the section the item goes into (#250); none by default. */
+    mutationFn: async ({ listId, text, sectionId }: { listId: string; text: string; sectionId?: string | null }) => {
       const repos = await getRepos();
       // No sort_order: the repo appends the item after the highest existing one.
-      await repos.listItems.create({ list_id: listId, text });
+      await repos.listItems.create({ list_id: listId, text, section_id: sectionId ?? null });
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -146,5 +148,49 @@ export function useReorderItems() {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
       queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
     },
+  });
+}
+
+/** One change of a list's sections (#250). A section or an item that is gone meanwhile is left alone. */
+export type SectionChange =
+  | { type: 'add'; name: string }
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'remove'; id: string }
+  | { type: 'shift'; id: string; direction: Direction }
+  /** One place up or down within the item's own section. */
+  | { type: 'shiftItem'; itemId: string; direction: Direction }
+  /** Puts an item at the end of a section, or of the items without one (null). */
+  | { type: 'moveItem'; itemId: string; sectionId: string | null };
+
+export function useChangeSections() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ listId, change }: { listId: string; change: SectionChange }): Promise<unknown> => {
+      const repos = await getRepos();
+      switch (change.type) {
+        case 'add':
+          return repos.listSections.create({ list_id: listId, name: change.name });
+        case 'rename':
+          return repos.listSections.rename(change.id, change.name);
+        case 'remove':
+          return repos.listSections.remove(change.id);
+        // Worked out from the stored order, not from the screen's, so that quick taps add up.
+        case 'shift':
+          return repos.tx(async (r) => {
+            const ids = movedSection(await r.listSections.list(listId), change.id, change.direction);
+            if (ids) await r.listSections.reorder(listId, ids);
+          });
+        case 'shiftItem':
+          return repos.tx(async (r) => {
+            const ids = movedItem(await r.listSections.list(listId), await r.listItems.list(listId), change.itemId, change.direction);
+            if (ids) await r.listItems.reorder(listId, ids);
+          });
+        case 'moveItem':
+          return repos.listItems.moveToSection(change.itemId, change.sectionId);
+      }
+    },
+    // The list cards show no sections: only the open list changes. Returned, so that a caller that waits sees the new list.
+    onSettled: (_data, _err, variables) => queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] }),
   });
 }

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
 import { usePresented } from '../../hooks/usePresented'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { LIST_TYPES, LIST_TYPE_LABELS, listTypeFromLabel, type ListType } from '../../lib/list-types'
@@ -17,6 +18,10 @@ interface ListFormModalProps {
   onChangeColor: (color: string | null) => void
   /** Given for a new list only: an existing list changes its type from the header. */
   type?: { value: ListType; onChange: (type: ListType) => void }
+  /** Given for an existing list: opens its sections (#250). */
+  sections?: { text: string; onPress: () => void }
+  /** The dialog has gone from the screen (iOS): the next one can be presented. */
+  onDismiss?: () => void
   submitText: string
   submitLabel: string
   onSubmit: () => void
@@ -32,6 +37,8 @@ export function ListFormModal({
   color,
   onChangeColor,
   type,
+  sections,
+  onDismiss,
   submitText,
   submitLabel,
   onSubmit,
@@ -48,6 +55,7 @@ export function ListFormModal({
       transparent
       animationType="fade"
       onRequestClose={onCancel}
+      onDismiss={onDismiss}
       supportedOrientations={['portrait', 'landscape']}
     >
       {/*
@@ -94,6 +102,22 @@ export function ListFormModal({
                 none={{ text: 'No color', label: 'No color' }}
                 wrap
               />
+              {sections ? (
+                <>
+                  <Text style={styles.label}>Sections</Text>
+                  <TouchableOpacity
+                    style={[styles.sections, empty && styles.dim]}
+                    onPress={sections.onPress}
+                    accessibilityRole="button"
+                    accessibilityLabel={sections.text}
+                    accessibilityHint="Saves the name and the color first"
+                    disabled={empty}
+                  >
+                    <Text style={styles.sectionsText}>{sections.text}</Text>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                </>
+              ) : null}
               <View style={styles.buttons}>
                 <TouchableOpacity style={styles.button} onPress={onCancel} accessibilityRole="button" accessibilityLabel="Cancel">
                   <Text style={styles.cancelText}>Cancel</Text>
@@ -143,6 +167,19 @@ const makeStyles = (colors: Palette) =>
       minHeight: MIN_TAP_TARGET,
     },
     label: { fontSize: 14, fontWeight: '600', color: colors.textPrimary, marginTop: 16, marginBottom: 8 },
+    sections: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      minHeight: MIN_TAP_TARGET,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    sectionsText: { flexShrink: 1, fontSize: 16, color: colors.textPrimary },
     buttons: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 20, gap: 12 },
     button: {
       paddingHorizontal: 20,
