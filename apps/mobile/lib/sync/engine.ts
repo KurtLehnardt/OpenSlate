@@ -899,15 +899,35 @@ export class SyncEngine {
   /**
    * Per noted deletion (sync.followedDeletions) that followed from the one of its parent, that parent's, when it is
    * pending too. They wait together (8.1 step 3): the parent can still come back (8.4), and would come back without the
-   * row whose deletion went ahead. A cascade logs a row before the parent it went with, so that is the next such
-   * deletion of a table the row goes with. Not for a row that lost its own key, which went with no parent. An override
-   * and its master are of one table, where the next one can be a sibling: sync.overrideMasters names the master.
+   * row whose deletion went ahead. The version of a row that arrived after its parent was deleted here names the parent:
+   * it is held in quarantine until the deletion is sent, and that deletion is logged after the parent's (the orphan rule,
+   * 8.2 step 4.3). A cascade logs a row before the parent it went with, so there it is the next such deletion of a table
+   * the row goes with. Not for a row that lost its own key, which went with no parent. An override and its master are of
+   * one table, where the next one can be a sibling: sync.overrideMasters names the master.
    */
   private async wentWith(items: readonly PushItem[], followed: Readonly<Record<string, string>>, folds: Readonly<Record<string, string>>): Promise<Map<string, PushItem>> {
     const out = new Map<string, PushItem>()
     const next = new Map<string, PushItem>()
-    for (const item of items.filter((i) => i.op.kind === 'delete' && followed[i.name] !== undefined).sort((a, b) => b.seq - a.seq)) {
-      if (folds[item.name] === undefined) {
+    const noted = items.filter((i) => i.op.kind === 'delete' && followed[i.name] !== undefined)
+    const byName = new Map(noted.map((i) => [i.name, i]))
+    for (const held of noted.length === 0 ? [] : await this.db.all<{ record_name: string; table_name: string; data: string }>('SELECT record_name, table_name, data FROM sync_quarantine')) {
+      const item = byName.get(held.record_name)
+      if (!item || folds[item.name] !== undefined) continue
+      let row: unknown
+      try {
+        row = JSON.parse(held.data)
+      } catch {
+        continue
+      }
+      if (typeof row !== 'object' || row === null) continue
+      for (const fk of await this.foreignKeys(item.table)) {
+        const id = (row as Record<string, unknown>)[fk.from]
+        const parent = fk.setNull || fk.table === item.table || typeof id !== 'string' ? undefined : byName.get(recordName(fk.table, id))
+        if (parent) out.set(item.name, parent)
+      }
+    }
+    for (const item of noted.sort((a, b) => b.seq - a.seq)) {
+      if (folds[item.name] === undefined && !out.has(item.name)) {
         for (const fk of await this.foreignKeys(item.table)) {
           const parent = fk.setNull || fk.table === item.table ? undefined : next.get(fk.table)
           if (parent) out.set(item.name, parent)

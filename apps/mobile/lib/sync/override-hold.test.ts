@@ -656,6 +656,71 @@ describe('the people on an event whose deletion waits (#405, #425)', () => {
     expect((await waiting(phone)).deletions).toBe(1)
   })
 
+  /**
+   * The iPad split S and deleted it, and the new series cannot go, so the other devices still have S. The tablet edits
+   * another day of S meanwhile and puts a person on it. On the iPad both arrive after S was deleted there: neither is
+   * written, and the deletion of the occurrence is logged before the one of the person on it.
+   */
+  const editedMeanwhile = async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck)
+    await split(ipad, 'deletes')
+    await syncOk(ipad)
+    await tablet.insert('events', { id: 'Q', household_id: 'h1', title: 'Semi-finals', start_time: '2026-12-16T19:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' })
+    await tablet.insert('event_members', { id: 'emQ', event_id: 'Q', member_id: 'm2' })
+    await syncOk(tablet)
+    const from = ck.calls.length
+    await syncOk(ipad)
+    expect(sentNames(ck, 'owner', from).flat()).toEqual([])
+    expect((await ipad.changeLog()).filter((e) => e.op === 'D').map((e) => e.row_id)).toEqual(['S', 'Q', 'emQ'])
+    expect((await waiting(ipad)).deletions).toBe(3)
+    await syncOk(tablet, phone)
+    for (const d of [tablet, phone]) expect(await d.get('event_members', 'emQ'), d.name).not.toBeNull()
+    return { ck, ipad, phone, tablet }
+  }
+
+  it('an occurrence edited elsewhere arrives after its series was deleted here: the person on it stays with it while its deletion waits', async () => {
+    const { ck, ipad, phone, tablet } = await editedMeanwhile()
+    await ipad.update('events', 'N', { description: null })
+    await syncUntilQuiet([ipad, phone, tablet])
+    expect(['events:S', 'events:Q', 'event_members:emQ'].filter((n) => n in cloudRows(ck))).toEqual([])
+    await expectSame([ipad, phone, tablet])
+  })
+
+  it('the same, and the other device moves that occurrence to a series of its own: it keeps the person on it', async () => {
+    const { ipad, phone, tablet } = await editedMeanwhile()
+    await tablet.insert('events', { id: 'T', household_id: 'h1', title: 'Soccer (indoors)', start_time: '2026-12-02T18:00:00', recurrence_rule: WEEKLY })
+    await tablet.update('events', 'Q', { recurrence_parent_id: 'T' })
+    await syncOk(tablet, ipad)
+    await ipad.update('events', 'N', { description: null })
+    await syncUntilQuiet([ipad, phone, tablet])
+    expect(await events(ipad)).toContain('Q<T')
+    expect(await ipad.get('event_members', 'emQ')).not.toBeNull()
+    await expectSame([ipad, phone, tablet])
+  })
+
+  it('the same, and after that a dinner loses its day with its event: that goes, and the person on the occurrence still waits', async () => {
+    const { ck, ipad, tablet } = await editedMeanwhile()
+    // Planned on both devices for one day. The tablet's was added later, so the iPad's loses, and its event goes with it.
+    await dinner(ipad, 9, 'Soup', 'lost')
+    await ipad.insert('event_members', { id: 'emLost', event_id: 'ev-lost', member_id: 'm2' })
+    tablet.tick(600_000)
+    let met = false
+    ck.onBefore(async (c) => {
+      if (met || c.method !== 'modifyAtomic') return
+      met = true
+      await dinner(tablet, 9, 'Pasta', 'won')
+      expect((await tablet.sync()).kind).toBe('ok')
+    })
+    await syncOk(ipad)
+    await syncOk(ipad)
+    ck.onBefore(null)
+    expect((await ipad.all('meals')).map((m) => m.id)).toEqual(['ml7', 'won'])
+    expect(['meals:lost', 'events:ev-lost', 'event_members:emLost'].filter((n) => n in cloudRows(ck))).toEqual([])
+    expect('event_members:emQ' in cloudRows(ck)).toBe(true)
+    expect((await waiting(ipad)).deletions).toBe(3)
+  })
+
   it('what does not go with a waiting event goes, whatever is logged after it: a dinner that lost its day, and a person put twice on another event', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, tablet } = await under(ck, async (d) => {
