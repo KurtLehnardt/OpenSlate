@@ -386,6 +386,8 @@ A pull resolves before it writes. Unique keys and references, which SQLite would
 
 ### 8.3 Conflicts: last write wins per row
 
+The deleted days and the end of a repeating event are the exception: they are merged (8.11).
+
 Each version of a row carries a **stamp**: `<time>|<device_id>`, where time is an ISO-8601 UTC instant with milliseconds. When a device pushes a row it sets `time = max(row.updated_at, previous stamp time + 1 ms)`, where the previous stamp is the one stored in `sync_records` for that row (the version this edit replaced). Stamps compare as strings: time first, then `device_id` (kv `device_id`, a random uuid) as the tie-break. The `+ 1 ms` makes the stamp a per-row hybrid logical clock: an edit always outranks the version it was made on, even when this device's clock is behind the device that wrote that version. No full hybrid logical clock is needed, because CloudKit's change tags already tell a sequential edit from a concurrent one; the stamp only decides between truly concurrent edits.
 
 The rule for a pulled record R of row X:
@@ -483,6 +485,7 @@ A key can also change hands on one device: a member removed from an event and ad
 | `pantry_items` | `(household_id, name_key)` | Recompute `name_key` from `name` with `pantryNameKey`, never trust the remote value (a recomputed key is not a change, 8.2 step 6), and fold collisions with `foldDuplicates` (`lib/db/pantry-keys.ts`), as restore does: the oldest row survives with the merged fields and the latest `updated_at` of the group, the others are deleted. The survivor is written exactly so (the touch trigger is kept from replacing an unchanged `updated_at`), so two devices that fold the same rows write the same row. |
 | `meals` | `(household_id, date, meal_type)` | Keep the row created last (`created_at` descending, then the smaller `id`); delete the other, which cascades to its linked event. |
 | `events` | `meal_id`, partial unique index `events_meal` | Two devices add the calendar event for the same synced meal (the events repository upserts it by `meal_id`, `lib/db/repos/events.ts`). Keep the row created last (`created_at` descending, then the smaller `id`); delete the other with its `event_members` rows. |
+| `events`, edited days of a series | none in the schema: `(recurrence_parent_id, original_start)` | Two people edit the same day of a repeating event for the first time. Keep the row created last (`created_at` descending, then the smaller `id`); delete the other with its `event_members` rows. This fold runs after writing (8.11). |
 | `media` (phase 5) | `file_name`, ignoring case (`media_file_name`) | File names come from a fresh id (`mediaFileName` in `lib/media.ts`), so a collision means a damaged or hostile record. Neither row is deleted: the incoming record goes to quarantine as `invalid` and is reported ("A photo could not be added: its file name is already used"). |
 | `households` | singleton | Only installed by joining, which applies only the record named by `Meta.householdId` (12.4). A remote `households` record with another id, or a deletion of this device's row, pauses sync before anything is applied (8.2, step 2: "This device belongs to a different household"). |
 | `task_completions` | none in the schema | Two people marking the same chore done for the same member on the same household day would pay the stars twice. The app records one row per task, member and household day, done or skipped (`onceSinceIso`, `lib/db/repos/task-completions.ts`). No SQLite key is involved, so this fold runs after writing, on rows with the same `task_id` and `member_id` whose `completed_at` fall on the same day in `households.timezone`: keep a `done` row over a skip, then the smaller `id`; delete the others. Rows whose task was deleted (`task_id` NULL) are not folded. |
@@ -548,6 +551,67 @@ No background task and no silent push in v1. The phone syncs when OpenSlate is o
 ### 8.10 Sync epoch
 
 A cycle can take seconds, and Erase all data, Turn off and Join can commit while one of its fetches or saves is in flight. (Restore is refused while sync is on, 12.2, so it cannot race a cycle.) The busy lock (`lib/backup/busy.ts`) only stops a new job from starting. So the engine keeps kv `sync.epoch`, a random value written whenever sync is turned on or a household is joined; erase and turn-off delete it together with `sync.enabled`. A cycle reads the epoch when it starts, and every transaction the cycle runs (apply, acknowledge, conflict resolution, quarantine retry, upload marker) first checks that `sync.enabled` is still `1` and the epoch is unchanged, and rolls back otherwise. The first upload and a Replace set both before their first save (7.2 step 3, 11.2), so their own marker writes pass this check. The results of native calls still in flight are then dropped. A cycle also reads the epoch before each native call and each batch it sends, and stops when it has changed, so it sends nothing more after a turn-off or an erase. A cycle can therefore never write rows, tokens or `sync_records` into a database that was erased, turned off or replaced meanwhile. A join, which runs outside a cycle, is guarded by the busy lock and its own token instead (12.4). When a cycle turns sync off by itself (8.9), the epoch is checked inside the turn-off transaction, so a join or turn-on that committed meanwhile is never turned off.
+
+### 8.11 Repeating events that two people change at the same time
+
+A repeating event is one row for the series (its start, its repeat rule with the end in it, and its deleted days in `exdates`) and one row for each edited day (`recurrence_parent_id` and `original_start`, its day in the series). "This and following" splits a series: the old row gets an end, and a new row takes the days from there on. Last write wins on whole rows (8.3) is not enough here. The version that loses can hold the only record of a deleted day or of the end, and nothing compares two rows that belong to the same day. Then a deleted day comes back (#453), an edited day shows twice (#455), or every later day does (#454). The rules below hold in addition to 8.3 to 8.5. The code is in `lib/sync/series.ts`, and the apply step runs it.
+
+**Rule 1: the deleted days and the end of a series are merged.** This happens where 8.3 rule 4 decides between two versions of a series, on the device whose change is not in iCloud yet, whichever version wins. All other columns, with the start and the kind of repeat, are those of the winner. The device compares both versions with the one they were both made from. `sync.seriesBase` keeps that for each series: the rule, the start and `exdates` of its last version in iCloud that this device knew.
+
+- **Deleted days:** those of the winner, and those that the other version added. When the winner moved the time of the series, the added days move with it. A person can bring deleted days back only by changing how the series repeats, which empties `exdates` (there is no undo for events). That stands, because the merge adds only what the other device deleted at the same time, and the next such change brings that back too.
+- **The end:** when one device made the series end sooner, it ends there. When both did, the sooner end stands. When one device moved the end later or took it away and the other did not touch the rule, that stands too.
+- Without a common version (both devices made the row, or the app was updated while a change was waiting), the deleted days of both and the sooner end stand.
+
+**Rule 2: a split's new series can be recognised.** Its id is the id of the first series, a dot, and the day of the split as that series counts it (`<id>.20261204`; `splitSeriesId` in `lib/recurrence.ts`). So every device knows which series came from one and which day belongs to which, without a new column. Two splits of one series on the same day make the same row, and 8.3 and rule 1 decide between its versions; the people of both stay (8.5). When a row with that id is there already, the new series gets a random id, as before.
+
+**Rule 3: two splits on different days share the days out.** Each of the new series stays. The one that starts sooner ends on the day before the next one starts, as if the later day had been split off second. Its deleted days and edited days from there on go to the next one (rules 4 and 5). When nothing of it is left, it goes, as the old series does in a split at its first day. A device does this when it writes a series that it did not have next to one that it had. A device that gets both at once leaves them as they are, since one of the two that made them has done it, and somebody may have changed an end on purpose since.
+
+**Rule 4: what a person did to the days of a series follows those days into the new series.** When rule 1 merges a series that a split on the other device had ended:
+
+- a day deleted from the old series is deleted from the new one;
+- days deleted with "this and following" are deleted from it as well, and a new series that had only such days goes. The app marks such a deletion in `exdates` with the last second of the last day that stays (`2026-12-04T23:59:59`), which is never the time of an event. An app version that does not know the mark ignores it;
+- an end that the other device moved is the end of the new series, when nobody changed that one's own.
+
+**Rule 5: an edited day belongs to the series that has its day.** When the series of an edited day ended before that day, on a device that did not know of the edit, the edited day moves to the new series that has the day. It keeps its `updated_at`, so a real edit still wins over the move. When the split series has no such day (its repeat was changed), the edited day gives way, as the app does with a changed repeat. When the time of the series was moved, the edited day replaces the one that the series now has on that date.
+
+**Rule 6: a deletion wins over an edit of that day**, as it does for a single event (8.4). An edited day whose day is in the `exdates` of its series, or after a "this and following" mark, is deleted with its people.
+
+**Rule 7: one edited day per series and day.** Two rows with the same `recurrence_parent_id` and `original_start` are folded like the events of one dinner (8.5): the one created last stays, then the smaller `id`, and the other is deleted with its `event_members` rows.
+
+Rules 3 and 5 to 7 run after the batch is written, and only for the series and edited days that it touched. They read only rows, so every device comes to the same result, and a second device that sends the same result changes nothing. The deletions are derived ones (8.4). A row whose newer version waits in quarantine is left alone, and a row that iCloud refused gives way as in 8.5. A conflict on a series makes the push pull first (8.2 step 5), because the new series of the split that ended it is in the zone by then (8.1 step 3).
+
+What the family sees, the same on every device and whichever syncs first. The series is Piano, every day from the 2nd:
+
+| One person | The other | Result |
+| --- | --- | --- |
+| deletes the 4th | deletes the 6th | Both days are gone. |
+| deletes the 4th | renames the series, or moves its time | The 4th is gone, and the change stands. |
+| deletes the 4th | changes how the series repeats | The later change stands. The 4th is gone either way. |
+| deletes the 4th | edits the 4th | The 4th is gone. |
+| deletes from the 4th on | edits the 5th | The edited day is gone. |
+| edits the 4th | edits the 4th | One edited day, the one that was made last, with its people. |
+| splits from the 4th on | renames the series | The old series has the new name and ends on the 3rd. The new series starts on the 4th. |
+| splits from the 4th on | deletes the 5th | The 5th is gone from the new series. |
+| splits from the 4th on | deletes from the 6th on | The new series has the 4th and the 5th. |
+| splits from the 6th on | deletes from the 4th on | Both the days from the 4th on and the new series are gone. |
+| splits from the 4th on | edits the 5th for the first time | The edited day is in the new series and shows once. |
+| splits from the 4th on, with another repeat that has no 5th | edits the 5th for the first time | The edited day gives way. |
+| splits from the 4th on | splits from the 6th on | Both new series stay: one has the 4th and the 5th, the other the rest, with the edited and deleted days of both. |
+| splits from the 4th on | splits from the 4th on | One new series, the version with the later stamp, with the people of both. |
+| splits from the 4th on | takes the end of the series away, or moves it | The new series gets that end. |
+| deletes the whole series | any of these | The series is gone (8.4). A new series that a split made stays, since a split at the first day deletes the old series too, and the two look the same. |
+
+**An app version without these rules** decides as before when it is the one that resolves a conflict, so a deleted day or an end can still be lost there, and its splits have random ids, which rules 3 to 5 cannot place. Those days show twice, as before. It reads all that the new version writes, and nothing goes back and forth between the two.
+
+**Rejected:**
+
+- **`exdates` as a plain union.** A day would stay deleted for ever: after a changed repeat, the other device would bring the old days back.
+- **The sooner end always wins.** An end could never be taken away while another device had any change waiting.
+- **A row per deleted day, or a column that names the split series.** Both need a new sync shape, which pauses every device with the older version (8.7).
+- **Finding the new series by its start and title.** Two series can look alike, and a split can change both. The precedent for an id that is derived is the split of a repeating meal (`splitSeriesId` in `lib/meal-series.ts`); a hash as there would hide the first series.
+- **`recurrence_parent_id` on the new series.** Deleting the old series would delete the new one.
+- **Keeping only one of two splits.** What the other person typed would be gone.
+- **An entry in `NATURAL_KEYS` for the edited days.** They have no unique index in SQLite, their place can change with the rules above, and the push relies on edited days holding no key (8.1 step 3). So they are folded after writing, as `task_completions` are.
 
 ## 9. Photos and other files
 
@@ -781,6 +845,7 @@ All device state: none is added to `BACKUP_KV_KEYS`, and all are cleared when sy
 | `sync.detached` | JSON `{ "<events record name>": "<master id>" }`: overrides this device holds without their master while their version names that master, which is not here; the push sends it, and the row takes it back once it is here (8.2, step 5) | absent |
 | `sync.otherMasters` | JSON `{ "<events record name>": { "master": "<id>", "other": "<id>", "start": "<original start>" } }`: overrides whose two concurrent versions named two masters that both held here: the master the row took, the other one, and the row's original start under the other. A deletion of the first that arrives later puts the row under the other (8.3, #408). An entry that is not of this shape is dropped | absent |
 | `sync.overrideMasters` | JSON `{ "<events record name>": "<events record name>" }`: per override, the master that its version in iCloud names, as this device last pulled or saved it; `""` when that version cannot be read. An event that is not listed names none there. Written whole by a join, a Replace's fetch and every read of the whole zone, and kept in step by every pull, push and upload after it (8.1, step 3, #405). Without it, or with a value that is not of this shape, the next pull reads the whole zone | absent |
+| `sync.seriesBase` | JSON `{ "<events id>": { "rule": "<repeat rule>", "start": "<start time>", "exdates": ["<day>", ...] } }`: per series, what its last version in iCloud that this device pulled or saved had there. A conflict on the series is merged against it (8.11). A series that is not listed has no such version, or this device synced before the key | absent |
 | `sync.seriesWaits` | JSON `{ "<events record name>": ["<events record name>", ...] }`: series whose pending save waited for a new series master held back or waiting because the series ended before it started, remembered so that the series keeps waiting for those masters whatever later edits do to either series' times (8.1, step 3, #342). Written by the push and by a Replace (8.1, step 6, #346). A value that is not of this shape is dropped and written again by the next plan | absent |
 | `sync.followedDeletions` | JSON `{ "rows": { "<record name>": "" or "<run>" }, "runs": { "<run>": ["<record name>", ...] }, "folds": { "<record name>": "<record name>" }, "keys": { "<record name>": "<name key>" } }`: `rows` are the rows whose pending deletion followed, or may have followed, from a parent's rather than from a person's choice (8.4, #407). `""` when this device logged it while applying; otherwise the run it is in, named after the parent whose deletion was received from elsewhere, or after the deleted parent of a row held only in quarantine. `runs` has, per run, the deleted rows that others can go with. A row's note goes with its deletion, a run with its last noted row. `folds` names, for each noted row that lost a natural key or a fold (8.5, #411), the row it lost to, and `keys`, for a pantry item in `folds`, the name key the two were merged under (#413); each is absent when there is none | absent |
 | `sync.replacing` | JSON `{ "tag": "<change tag>" or null, "waited": <ms>, "at": <ms>, "total": <ms> }` while the last `Meta` this device pulled, or fetched when it joined, had `ready` 0: another device replaces the household, or stopped doing so. `tag` is that `Meta`'s change tag, `waited` how long this device has waited since it first saw it, `at` its own clock at the last fetch, and `total` how long it has waited in all, also before that tag (8.1 step 2, #407, #413, #433). `'1'` in a build before #413: the wait starts now | absent |
