@@ -545,7 +545,7 @@ describe('10. one device replaces the household in iCloud while another has chan
     const chore = got(await f.wall.addChore('Vacuum'))
     // The chore has reached iCloud, and the app on the iPad is closed before it hears of that.
     f.ipad.onRequest = async (method, phase) => {
-      if (method !== 'modifyAtomic' || phase !== 'after' || !f.record.everInCloud.has(`tasks:${chore.id}`)) return
+      if (method !== 'modifyAtomic' || phase !== 'after' || !f.record.wasSent(`tasks:${chore.id}`)) return
       f.ipad.onRequest = null
       f.ipad.close()
     }

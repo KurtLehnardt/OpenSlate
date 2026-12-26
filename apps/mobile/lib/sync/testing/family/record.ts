@@ -26,6 +26,8 @@ interface Version {
   fresh: boolean
   /** False when another version reads the same (a dinner moved away and back), so that it can be that one instead. */
   sure: boolean
+  /** It was in iCloud at some time. */
+  sent: boolean
   /** The rows on the person's device just before. */
   saw: Rows
   /** The person's device took the household in iCloud before this was sent (11.2, 12.4). */
@@ -125,14 +127,14 @@ const title = (row: BackupRow | undefined) => String(row?.title ?? row?.name ?? 
 export class FamilyRecord {
   readonly entries = new Map<string, Entry>()
   /** Names that were in iCloud at some time (the test notes every save that landed). */
-  readonly everInCloud = new Set<string>()
+  private readonly everInCloud = new Set<string>()
   /** Every amount a person put into the pantry, by name key: an upper bound for what may be there. */
   readonly pantryAdded = new Map<string, number>()
   /** A series that a split made, and the series it was split from ("this and following" makes both changes at once). */
   private readonly splitFrom = new Map<string, string>()
   private seq = 0
-  /** The Replace that is under way: the device, and the rows it is uploading. */
-  private replacing: { device: FamilyDevice; rows: Rows; at: number; fresh: Entry[]; breaks: number } | null = null
+  /** The Replace or merge that is under way: the device, and the rows it is uploading. */
+  private replacing: { device: FamilyDevice; rows: Rows; at: number; fresh: Entry[]; breaks: number; merge: boolean } | null = null
 
   constructor(private readonly timezone: string) {}
 
@@ -157,6 +159,7 @@ export class FamilyRecord {
         over: own?.text === old ? own! : (same.at(-1) ?? null),
         fresh: old === null,
         sure: same.length <= 1 || own === same.at(-1),
+        sent: false,
         saw: before,
         dropped: false,
         overwritten: false,
@@ -244,6 +247,19 @@ export class FamilyRecord {
     }
   }
 
+  /** iCloud has this version of a row now. */
+  reached(name: string, row: BackupRow): void {
+    this.everInCloud.add(name)
+    for (const v of this.entries.get(name)?.versions ?? []) {
+      if (Object.keys(v.row).every((c) => c === 'updated_at' || v.row[c] === (row[c] ?? null))) v.sent = true
+    }
+  }
+
+  /** Whether a version of this row was ever in iCloud. */
+  wasSent(name: string): boolean {
+    return this.everInCloud.has(name)
+  }
+
   /** Now: the latest thing that anybody did, and what has been in iCloud. */
   moment(): Moment {
     return { at: this.seq, sent: new Set(this.everInCloud) }
@@ -258,7 +274,7 @@ export class FamilyRecord {
     const at = ++this.seq
     const fresh = [...this.entries.values()].filter((e) => rows.has(e.name) && !since.sent.has(e.name))
     for (const e of fresh) e.firstSentAt = at
-    this.replacing = { device, rows, at, fresh, breaks: device.breaks }
+    this.replacing = { device, rows, at, fresh, breaks: device.breaks, merge: false }
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
       if (!row) {
@@ -277,17 +293,18 @@ export class FamilyRecord {
   /** The Replace has finished, or was given up: from now on the others receive it. */
   uploaded(finished = true): void {
     if (!this.replacing) return
-    const { device, at, fresh, breaks } = this.replacing
+    const { device, at, fresh, breaks, merge } = this.replacing
     this.replacing = null
     if (device.breaks > breaks) for (const e of fresh) e.cutOff.push({ from: at, until: this.seq })
     for (const e of this.entries.values()) {
       // The stamp of a Replace is later than the version in iCloud too, also when that one is from a clock ahead (11.2 step 3).
       const latest = Math.max(device.now(), ...e.versions.filter((v) => v.at < at).map((v) => v.clock + 1))
-      for (const v of e.versions) if (v.revivedAt === at) v.revivedClock = latest
+      if (!merge) for (const v of e.versions) if (v.revivedAt === at) v.revivedClock = latest
       for (const d of e.deletions) {
         if (d.undone === null || d.until !== Infinity) continue
-        d.until = this.seq
-        if (d.undone === REPLACED && !finished) d.undone = STOPPED
+        // Nobody has the row back yet when it was given up.
+        if (finished) d.until = this.seq
+        else if (d.undone === REPLACED) d.undone = STOPPED
       }
     }
   }
@@ -301,6 +318,7 @@ export class FamilyRecord {
   merged(device: FamilyDevice, rows: Rows): void {
     this.uploaded()
     const at = ++this.seq
+    this.replacing = { device, rows, at, fresh: [], breaks: device.breaks, merge: true }
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
       if (!row || e.deletions.length === 0) continue
@@ -549,8 +567,15 @@ export class FamilyRecord {
       })
       return back.length > 0 && text({ ...w.row, ...Object.fromEntries(back.map(([column]) => [column, v.row[column]])) }) === v.text
     }
+    // 8.4: an edit that waits is dropped when somebody deleted the row it goes with (its list); a Replace or a merge that
+    // brings that one back brings this one as iCloud has it.
+    const dropped = (w: Version) =>
+      !w.sent &&
+      (PARENTS[e.table] ?? []).some(([column, table]) =>
+        this.entries.get(`${table}:${String(w.row[column])}`)?.deletions.some((d) => d.by !== w.by && d.undone !== null && d.undone !== NEVER_SENT && w.at < d.until)
+      )
     const superseded = (v: Version) =>
-      e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v) && !cleared(w, v) && !undone(w, v))
+      e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v) && !cleared(w, v) && !undone(w, v) && !dropped(w))
     return e.versions.some((v) => plain(v.row, v.at) === shown && !superseded(v))
   }
 }

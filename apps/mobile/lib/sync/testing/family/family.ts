@@ -12,7 +12,7 @@ import type { BackupRow } from '../../../db/row-validator'
 import type { EventRecord } from '../../../db/rows'
 import { parseRecordName } from '../../codec'
 import type { UploadMarker } from '../../state'
-import type { ZoneRef } from '../../types'
+import { RECORD_TYPES, type ZoneRef } from '../../types'
 import { AppClosed, Household, type FamilyDevice, type HouseholdOptions } from './household'
 import { Person } from './people'
 import { FamilyRecord } from './record'
@@ -78,7 +78,11 @@ export class Family {
     this.zone = this.house.zone(OWNER)
     // The household's own note of what has been in iCloud: a row that never was can only be on the device it was entered on.
     this.house.ck.onAfter((call) => {
-      if (call.method === 'modifyAtomic') for (const name of call.saves ?? []) this.record.everInCloud.add(name)
+      if (call.method !== 'modifyAtomic') return
+      for (const name of call.saves ?? []) {
+        const saved = this.house.ck.zone(this.zone)?.records.get(name)
+        if (saved?.type === RECORD_TYPES.row) this.record.reached(name, JSON.parse(String(saved.fields.data)) as BackupRow)
+      }
     })
     // The app forgets the upload marker when the upload has finished, and when sharing is turned off.
     this.house.onTick = () => {
