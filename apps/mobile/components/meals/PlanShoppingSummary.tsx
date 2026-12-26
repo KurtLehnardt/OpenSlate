@@ -118,8 +118,8 @@ const makeStyles = (colors: Palette) =>
     heading: { fontSize: 14, fontWeight: '600', color: colors.textSecondary, marginTop: spacing.sm },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     chip: {
-    flexDirection: 'row',
-    gap: 6,
+      flexDirection: 'row',
+      gap: 6,
       minHeight: MIN_TAP_TARGET,
       minWidth: MIN_TAP_TARGET,
       paddingHorizontal: 14,
