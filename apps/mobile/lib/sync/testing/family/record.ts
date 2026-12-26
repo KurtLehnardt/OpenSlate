@@ -18,14 +18,22 @@ interface Version {
   text: string
   by: string
   at: number
+  /** The device's own clock then, which its stamp is made from (8.3). */
+  clock: number
   /** The version the person changed, when the record knows it. */
   over: Version | null
+  /** False when another version reads the same (a dinner moved away and back), so that it can be that one instead. */
+  sure: boolean
+  /** The rows on the person's device just before. */
+  saw: Rows
   /** The person's device took the household in iCloud before this was sent (11.2, 12.4). */
   dropped: boolean
   /** Another device replaced the household in iCloud after this was entered (11.2). */
   overwritten: boolean
   /** The replacing device had this version: it counts again, also over versions entered before the Replace. */
   revivedAt: number | null
+  /** The replacing device's clock when its upload had finished: its stamps are not later than this. */
+  revivedClock: number
 }
 
 interface Deletion {
@@ -99,7 +107,11 @@ export class FamilyRecord {
   readonly everInCloud = new Set<string>()
   /** Every amount a person put into the pantry, by name key: an upper bound for what may be there. */
   readonly pantryAdded = new Map<string, number>()
+  /** A series that a split made, and the series it was split from ("this and following" makes both changes at once). */
+  private readonly splitFrom = new Map<string, string>()
   private seq = 0
+  /** The Replace that is under way: the device, and the rows it is uploading. */
+  private replacing: { device: FamilyDevice; rows: Rows; at: number } | null = null
 
   constructor(private readonly timezone: string) {}
 
@@ -113,36 +125,91 @@ export class FamilyRecord {
       const old = was ? text(was) : null
       if (old === now) continue
       const e = this.entry(name)
+      const same = e.versions.filter((v) => v.text === old)
+      const own = e.versions.findLast((v) => v.by === device.name)
       e.versions.push({
         row,
         text: now,
         by: device.name,
         at,
-        over: old === null ? null : (e.versions.findLast((v) => v.text === old) ?? null),
+        clock: device.now(),
+        over: own?.text === old ? own! : (same.at(-1) ?? null),
+        sure: same.length <= 1 || own === same.at(-1),
+        saw: before,
         dropped: false,
         overwritten: false,
         revivedAt: null,
+        revivedClock: 0,
       })
       ;(old === null ? done.entered : done.changed).push(name)
     }
     for (const name of before.keys()) {
       if (after.has(name)) continue
-      this.entry(name).deletions.push({ by: device.name, at, what, undone: null })
+      // 11.2, accepted: what another device deletes before the Replace has saved it comes back.
+      const saved = this.replacing && this.replacing.device !== device && this.replacing.rows.has(name)
+      this.entry(name).deletions.push({ by: device.name, at, what, undone: saved ? 'deleted elsewhere while a Replace was uploading it (11.2)' : null })
       done.deleted.push(name)
     }
+    const isSeries = (name: string, row: BackupRow | undefined) => name.startsWith('events:') && !!row?.recurrence_rule
+    const made = done.entered.find((name) => isSeries(name, after.get(name)))
+    const ended = [...done.changed, ...done.deleted].find((name) => isSeries(name, before.get(name)))
+    if (made && ended) this.splitFrom.set(made, ended)
     return done
+  }
+
+  /** The series that a series came from by splits, itself first. */
+  private lineage(name: string): string[] {
+    const out = [name]
+    for (let from = this.splitFrom.get(name); from; from = this.splitFrom.get(from)) out.push(from)
+    return out
+  }
+
+  /**
+   * How two series of the household came from one by splits, or null when they did not. Splits made one after the other
+   * share out the days, so a day that both have shows twice.
+   */
+  splitApart(a: string, b: string, final: Rows): string | null {
+    const [as, bs] = [this.lineage(a), this.lineage(b)]
+    const root = as.find((name) => bs.includes(name))
+    if (!root) return null
+    const last = (name: string) => this.entries.get(name)!
+    /** Whether the version of the split series that `row` is lost the end which the split that made `made` gave it. */
+    const lostEnd = (made: string, row: BackupRow | undefined): boolean => {
+      const end = last(root).versions.find((v) => v.at === last(made).versions[0].at)
+      if (!end || !row || this.chain(last(root), row).has(end)) return false
+      // Only to a version made without it, not to nothing.
+      return last(root).versions.some((v) => !this.chainOf(v).has(end) && !this.chainOf(end).has(v))
+    }
+    const LOST = '(another change of the old series won over its end)'
+    if (root !== a && root !== b) {
+      const [x, y] = [as[as.indexOf(root) - 1], bs[bs.indexOf(root) - 1]].sort((m, n) => last(m).versions[0].at - last(n).versions[0].at)
+      if (this.enteredApart(x, y)) return '(split on two devices, neither had the other split)'
+      return lostEnd(x, last(y).versions[0].saw.get(root)) ? LOST : '(split one after the other)'
+    }
+    const first = root === a ? bs[bs.indexOf(a) - 1] : as[as.indexOf(b) - 1]
+    return lostEnd(first, final.get(root)) ? LOST : '(the old series has its end, or nothing else changed it)'
+  }
+
+  /** The version of a row that the household shows, and those it was made from. */
+  private chain(e: Entry, row: BackupRow): Set<Version> {
+    return this.chainOf(e.versions.findLast((x) => x.text === text(row)) ?? null)
+  }
+
+  private chainOf(version: Version | null): Set<Version> {
+    const from = new Set<Version>()
+    for (let v = version; v && !from.has(v); v = v.over) from.add(v)
+    return from
   }
 
   /** The device took the household in iCloud: what it had not sent is gone, and what it had deleted without sending it is back (11.2, 12.4). */
   joined(device: FamilyDevice, before: Rows, after: Rows, others: readonly Rows[]): void {
     const elsewhere = (name: string, t: string) => others.some((rows) => rows.has(name) && text(rows.get(name)!) === t)
-    for (const [name, row] of before) {
-      const now = after.get(name)
-      if (now && text(now) === text(row)) continue
-      const e = this.entry(name)
-      if (!now && !this.everInCloud.has(name)) e.mayGo = 'never sent before its device joined (11.2)'
-      let v = e.versions.findLast((x) => x.text === text(row)) ?? null
-      while (v && v.by === device.name && !elsewhere(name, v.text) && !(now && text(now) === v.text)) {
+    for (const e of this.entries.values()) {
+      const now = after.get(e.name)
+      if (before.has(e.name) && !now && !this.everInCloud.has(e.name)) e.mayGo = 'never sent before its device joined (11.2)'
+      // From this device's last version back to one that iCloud or another device has: those were not sent.
+      let v = e.versions.findLast((x) => x.by === device.name) ?? null
+      while (v && v.by === device.name && !elsewhere(e.name, v.text) && !(now && text(now) === v.text)) {
         v.dropped = true
         v = v.over
       }
@@ -154,8 +221,10 @@ export class FamilyRecord {
   }
 
   /** The device replaced the household in iCloud with its own (11.2): what it has counts again, and the rest may go. */
-  replaced(rows: Rows): void {
+  replaced(device: FamilyDevice, rows: Rows): void {
+    this.uploaded()
     const at = ++this.seq
+    this.replacing = { device, rows, at }
     for (const e of this.entries.values()) {
       const row = rows.get(e.name)
       if (!row) {
@@ -164,15 +233,77 @@ export class FamilyRecord {
       }
       for (const d of e.deletions) d.undone ??= 'the device that replaced the household had the row (11.2)'
       for (const v of e.versions) {
-        if (v.text === text(row)) v.revivedAt = at
+        if (v.text === text(row)) [v.revivedAt, v.revivedClock] = [at, Infinity]
         else v.overwritten = true
       }
     }
   }
 
+  /** The Replace has finished, or was given up: from now on the others receive it. */
+  uploaded(): void {
+    if (!this.replacing) return
+    const { device, at } = this.replacing
+    this.replacing = null
+    for (const e of this.entries.values()) for (const v of e.versions) if (v.revivedAt === at) v.revivedClock = device.now()
+  }
+
+  /** The device whose Replace is under way. */
+  get uploader(): FamilyDevice | null {
+    return this.replacing?.device ?? null
+  }
+
   /** The device merged its household with the one in iCloud (7.2 step 4): a row that it has and others deleted can be back. */
   merged(rows: Rows): void {
+    this.uploaded()
     for (const e of this.entries.values()) if (rows.has(e.name)) for (const d of e.deletions) d.undone ??= 'the device that merged had the row (7.2 step 4)'
+  }
+
+  /** Whether two rows were each entered on a device that did not have the other one yet. */
+  enteredApart(a: string, b: string): boolean {
+    const [x, y] = [a, b].map((name) => this.entries.get(name)?.versions[0])
+    return !!x && !!y && !x.saw.has(b) && !y.saw.has(a)
+  }
+
+  /**
+   * Whether an edited day came to a change of its series (`is`: the day deleted, or the series ended before it) from a
+   * device that did not have the change, made on a device that did not have the edited day. The series can be one that
+   * the day was under before a later split moved both.
+   */
+  cameApart(override: string, is: (series: BackupRow) => boolean): boolean {
+    const entered = this.entries.get(override)?.versions[0]
+    if (!entered) return false
+    const series = new Set(this.entries.get(override)!.versions.map((v) => `events:${String(v.row.recurrence_parent_id)}`))
+    return [...series].some((name) => {
+      const seen = entered.saw.get(name)
+      return this.entries.get(name)?.versions.some((v) => is(v.row) && v.over !== null && !is(v.over.row) && !v.saw.has(override) && !!seen && !is(seen))
+    })
+  }
+
+  /** Whether a Replace put an edited day back under a series that another device, on which the day was under a later one, ended before it. */
+  putBack(override: string, series: string, is: (series: BackupRow) => boolean): boolean {
+    const id = series.slice('events:'.length)
+    const back = this.entries.get(override)?.versions.find((v) => v.revivedAt !== null && v.row.recurrence_parent_id === id)
+    const ended = this.entries.get(series)?.versions.some((v) => {
+      const there = v.saw.get(override)
+      return is(v.row) && v.at > (back?.revivedAt ?? Infinity) && there !== undefined && there.recurrence_parent_id !== id
+    })
+    return !!ended
+  }
+
+  /**
+   * The days that people deleted from a series and that it has again, though its rule and start are as they were then.
+   * `lost`: the version the household has was made without the deletion, so it won as a whole (8.3).
+   */
+  daysBack(name: string, row: BackupRow): { day: string; by: string; lost: boolean }[] {
+    const e = this.entries.get(name)
+    if (!e) return []
+    const days = (r: BackupRow) => JSON.parse(String(r.exdates)) as string[]
+    const from = this.chain(e, row)
+    return e.versions.flatMap((v) => {
+      if (!v.over || v.dropped || v.overwritten || v.row.recurrence_rule !== row.recurrence_rule || v.row.start_time !== row.start_time) return []
+      const added = days(v.row).filter((day) => !days(v.over!.row).includes(day) && !days(row).includes(day))
+      return added.map((day) => ({ day, by: v.by, lost: !from.has(v) }))
+    })
   }
 
   /** What the household at the end has wrong against this record; empty when all is as entered. */
@@ -256,8 +387,10 @@ export class FamilyRecord {
       return text(o)
     }
     const shown = plain(row)
-    const superseded = (v: Version) =>
-      e.versions.some((w) => w.over === v && w.text !== v.text && !w.dropped && !w.overwritten && (v.revivedAt === null || w.at > v.revivedAt))
+    // 8.3: an edit made on another device before it received the Replace is concurrent with it, and the later stamp wins,
+    // by the clocks of the two devices. By its own clock such an edit is not later than the end of the upload.
+    const beats = (w: Version, v: Version) => v.revivedAt === null || (w.at > v.revivedAt && w.clock > v.revivedClock)
+    const superseded = (v: Version) => e.versions.some((w) => w.over === v && w.sure && w.text !== v.text && !w.dropped && !w.overwritten && beats(w, v))
     return e.versions.some((v) => plain(v.row) === shown && !superseded(v))
   }
 }

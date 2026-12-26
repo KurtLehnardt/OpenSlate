@@ -17,6 +17,21 @@ import { AppClosed, Household, type FamilyDevice, type HouseholdOptions } from '
 import { Person } from './people'
 import { FamilyRecord } from './record'
 
+/**
+ * Faults of the app that this test found and that are not fixed yet. The random test counts them and goes on, so that
+ * it can find others; family.test.ts tells the smallest story of each as a failing test. Each holds only for its own
+ * cause, which the message names: two devices, each without the other's change. Take an entry out with its fix.
+ */
+export const KNOWN_FAULTS: readonly { name: string; is: RegExp }[] = [
+  { name: 'two people edit the same day of a series: it shows twice', is: /^an edited day of a series shows twice: .* \(neither device had the other's edit\)$/ },
+  { name: 'one deletes a day of a series and another edits it: it still shows', is: /^a deleted day of a series still shows: .* \(neither device had the other's change\)$/ },
+  { name: 'a day edited for the first time while another splits the series: it shows twice', is: /^an edited day has left its series: .* \(neither device had the other's change\)$/ },
+  { name: 'a Replace undoes a split while another device splits the same series: an edited day shows twice', is: /^an edited day has left its series: .* \(a Replace had put it back under this series\)$/ },
+  { name: 'two people split the same series: every later day shows twice', is: /^a series shows twice: .* \(split on two devices, neither had the other split\)$/ },
+  { name: 'one splits a series and another changes it: every later day shows twice', is: /^a series shows twice: .* \(another change of the old series won over its end\)$/ },
+  { name: 'two people change a series, one of them deletes a day: the day is back', is: /^a day deleted from a series is back: .* \(another change of the series won\)$/ },
+]
+
 export const OWNER = 'parent-a'
 export const GUEST = 'parent-b'
 export const TIMEZONE = 'America/New_York'
@@ -61,6 +76,11 @@ export class Family {
     this.house.ck.onAfter((call) => {
       if (call.method === 'modifyAtomic') for (const name of call.saves ?? []) this.record.everInCloud.add(name)
     })
+    // The app forgets the upload marker when the upload has finished, and when sharing is turned off.
+    this.house.onTick = () => {
+      const d = this.record.uploader
+      if (d && d.kv('sync.upload') === null) this.record.uploaded()
+    }
     this.house.ck.onShareSheet = (ref) => this.house.ck.invite(ref, GUEST)
   }
 
@@ -128,19 +148,22 @@ export class Family {
   /** Turn on, and the answer to the question that may follow. Returns what came of it, for the diary and the test. */
   async turnOn(p: Person, choice: Choice): Promise<string> {
     const d = p.device
+    let asked = ''
     const said = await this.sharingAction(d, async () => {
       const r = await d.rt.turnOn()
       if (r.kind === 'choose' || r.kind === 'stalled') {
         const stopped = r.kind === 'stalled'
+        asked = choice === 'use' ? ', and uses the household in iCloud' : ', and replaces the household in iCloud'
         if (choice === 'use') return (await d.rt.useHouseholdInICloud(r.zone, r.householdId, { stopped })).kind
         // Merge is only offered for this household, and only after an upload stopped (7.2 step 4).
         const same = d.read<{ id: string }>('SELECT id FROM households')[0]?.id === r.householdId
+        if (choice === 'merge' && stopped && same) asked = ', and merges with the household in iCloud'
         if (choice === 'merge' && stopped && same) return (await d.rt.merge(r.zone)).kind
         return (await d.rt.replace(r.zone)).kind
       }
       return r.kind
     })
-    this.house.note(`${p.name} turns sharing on on ${d.name}, "${choice}": ${said}`)
+    this.house.note(`${p.name} turns sharing on on ${d.name}${asked}: ${said}`)
     await this.house.settle()
     return said
   }
@@ -162,7 +185,10 @@ export class Family {
     const { ck } = this.house
     const invited = await from.call(() => from.rt.invite(null)).catch((err: unknown) => ({ kind: err instanceof Error ? err.message : String(err) }))
     const link = ck.shareOf(this.zone)
-    if (!link) return `no invitation: ${invited.kind}`
+    if (invited.kind !== 'done' || !link) {
+      this.house.note(`Ben gets no invitation from ${from.name}: ${invited.kind}`)
+      return `no invitation: ${invited.kind}`
+    }
     const d = this.phoneB
     const said = await this.sharingAction(d, async () => {
       ck.tapLink(GUEST, link.url)
@@ -188,7 +214,7 @@ export class Family {
     }
     if (wasOn || !d.syncOn) return said
     const marker = JSON.parse(d.kv('sync.upload') ?? 'null') as UploadMarker | null
-    if (marker?.mode === 'replace' && marker.how === undefined) this.record.replaced(before)
+    if (marker?.mode === 'replace' && marker.how === undefined) this.record.replaced(d, before)
     else if (marker?.how === 'merge' && said !== 'joined') this.record.merged(before)
     else if (marker === null || said === 'joined') {
       const others = this.devices.filter((o) => o !== d && o.syncOn).map((o) => o.rows())
@@ -269,14 +295,18 @@ export class Family {
 
     // What stays on a device stayed there (section 10).
     const inCloud = JSON.stringify([ck.rows(this.zone), ck.meta(this.zone), ck.fileNames(this.zone)])
-    for (const secret of [...this.ipad.keychain].filter(([key]) => key !== 'openslate.sync_device_marker').map(([, value]) => value).concat(CANARY_TIME)) {
-      if (secret.length < 5) continue
+    const secrets = [...this.ipad.keychain].filter(([key, value]) => key !== 'openslate.sync_device_marker' && value.length > 5).map(([, value]) => value)
+    for (const secret of [...secrets, `canary-${CANARY_TIME}`, JSON.stringify(CANARY_TIME)]) {
       if (inCloud.includes(secret)) out.push(`a secret of the iPad is in iCloud: ${secret.slice(0, 12)}…`)
       for (const d of this.devices.slice(1)) {
         const local = JSON.stringify([d.read('SELECT * FROM kv'), d.read('SELECT * FROM notification_prefs'), [...d.keychain], [...d.rows().values()]])
         if (local.includes(secret)) out.push(`a secret of the iPad is on ${d.name}: ${secret.slice(0, 12)}…`)
       }
     }
+
+    // Four digits can be a part of an id or a time; the PIN itself would stand alone.
+    const pin = new RegExp(`(?<![0-9a-f.:-])${PIN}(?![0-9a-f])`)
+    if (pin.test(inCloud)) out.push('the PIN of the iPad is in iCloud')
 
     // The databases are sound.
     for (const d of this.devices) {
@@ -324,16 +354,41 @@ export class Family {
   private calendarFaults(final: ReadonlyMap<string, BackupRow>): string[] {
     const out: string[] = []
     const events = [...final].filter(([n]) => n.startsWith('events:')).map(([, r]) => ({ ...r, exdates: JSON.parse(String(r.exdates)) as string[] }) as unknown as EventRecord)
-    const slots = new Set<string>()
+    const slots = new Map<string, EventRecord>()
+    const apart = (yes: boolean, what = 'change') => (yes ? `(neither device had the other's ${what})` : '(one device had seen both)')
+    const deleted = (r: BackupRow, day: string) => (JSON.parse(String(r.exdates)) as string[]).includes(day)
+    const outside = (r: BackupRow, day: string) => !r.recurrence_rule || !isSeriesOccurrence({ ...r, exdates: [] } as unknown as EventRecord, day)
     for (const e of events) {
+      if (e.recurrence_rule) {
+        for (const d of this.record.daysBack(`events:${e.id}`, final.get(`events:${e.id}`)!)) {
+          out.push(`a day deleted from a series is back: "${e.title}" ${d.day}, deleted on ${d.by} ${d.lost ? '(another change of the series won)' : '(nobody changed the series without it)'}`)
+        }
+      }
       if (!e.recurrence_parent_id || !e.original_start) continue
-      const slot = `${e.recurrence_parent_id}|${e.original_start}`
-      if (slots.has(slot)) out.push(`an edited day of a series shows twice: "${e.title}" ${e.original_start}`)
-      slots.add(slot)
+      const start = e.original_start
+      const name = `events:${e.id}`
+      const slot = `${e.recurrence_parent_id}|${start}`
+      const other = slots.get(slot)
+      if (other) out.push(`an edited day of a series shows twice: "${e.title}" ${start} ${apart(this.record.enteredApart(name, `events:${other.id}`), 'edit')}`)
+      slots.set(slot, e)
       const master = events.find((m) => m.id === e.recurrence_parent_id)
-      if (master?.recurrence_rule && master.exdates.includes(e.original_start)) out.push(`a deleted day of a series still shows: "${e.title}" ${e.original_start}`)
-      else if (master && !isSeriesOccurrence(master, e.original_start)) out.push(`an edited day has left its series: "${e.title}" ${e.original_start} of ${master.recurrence_rule} from ${master.start_time}`)
+      if (!master?.recurrence_rule) continue
+      if (master.exdates.includes(start)) {
+        out.push(`a deleted day of a series still shows: "${e.title}" ${start} ${apart(this.record.cameApart(name, (r) => deleted(r, start)))}`)
+      } else if (!isSeriesOccurrence(master, start)) {
+        out.push(`an edited day has left its series: "${e.title}" ${start} of ${master.recurrence_rule} from ${master.start_time} ${this.record.putBack(name, `events:${master.id}`, (r) => outside(r, start)) ? '(a Replace had put it back under this series)' : apart(this.record.cameApart(name, (r) => outside(r, start)))}`)
+      }
     }
+    // Two series that came from one share out its days (lib/event-series.ts).
+    const series = events.filter((e) => e.recurrence_rule)
+    const days = series.map((m) => new Set(expandEventRows([m], '2026-11-25T00:00:00', '2027-01-31T00:00:00').map((e) => e.start_time.slice(0, 10))))
+    series.forEach((a, i) =>
+      series.slice(0, i).forEach((b, j) => {
+        const how = this.record.splitApart(`events:${a.id}`, `events:${b.id}`, final)
+        const both = how === null ? [] : [...days[i]].filter((day) => days[j].has(day))
+        if (both.length > 0) out.push(`a series shows twice: "${a.title}" and "${b.title}" on ${both.length} days from ${both[0]} ${how}`)
+      })
+    )
     // The expansion the calendar runs must not fail on what the household has.
     expandEventRows(events, '2026-11-25T00:00:00', '2027-01-31T00:00:00')
     return out

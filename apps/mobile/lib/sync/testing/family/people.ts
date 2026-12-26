@@ -293,7 +293,7 @@ export class Person {
       if (!item) throw new Error('no such pantry item')
       const plan = planEdit(item, { ...draftFromItem(item), ...change }, items)
       if (!plan.ok) throw new Error(plan.error)
-      this.addedAmount(plan.patch.name ?? item.name, plan.patch.quantity ?? null)
+      this.addedAmount(plan.patch.name ?? item.name, plan.patch.quantity ?? item.quantity)
       return repos.pantry.update(id, plan.patch)
     })
   }

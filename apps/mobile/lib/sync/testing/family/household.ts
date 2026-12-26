@@ -24,7 +24,7 @@ import type { BackupRow } from '../../../db/row-validator'
 import { SYNC_TABLES } from '../../codec'
 import { FILE_FOLDER } from '../../files'
 import { createSyncRuntime, type SyncRuntime } from '../../runtime'
-import { SharingError, SyncTransportError, ZONE_NAME, type FileKind, type ZoneRef } from '../../types'
+import { SharingError, SyncTransportError, ZONE_NAME, type BatchOp, type DatabaseChanges, type FileKind, type ModifyResult, type ZoneChanges, type ZoneRef } from '../../types'
 import { diskStore } from '../device'
 import { FakeCloudKit, FakeDisk } from '../fake-cloudkit'
 import { useKeychain, type Keychain } from './keychain'
@@ -379,7 +379,7 @@ export class FamilyDevice {
 
   /** The device's network: every request takes time, can fail, and the app can be closed at either end of it. */
   private api<T extends object>(launch: Launch, api: T, failure: (code: 'networkUnavailable' | 'responseLost') => Error): T {
-    const request = async (method: string, run: () => Promise<unknown>): Promise<unknown> => {
+    const request = async (method: string, run: () => Promise<unknown>, args: readonly unknown[]): Promise<unknown> => {
       this.house.activity++
       if (launch.step()) return never()
       this.house.pass(40)
@@ -388,13 +388,17 @@ export class FamilyDevice {
       if (!this.online && !LOCAL_REQUESTS.has(method)) throw failure('networkUnavailable')
       const lost = this.loseAnswerOf === method
       if (lost) this.loseAnswerOf = null
-      const answer = await run()
+      const answer = await run().catch((err: unknown) => {
+        this.trace(method, args, err instanceof Error ? err.message : String(err))
+        throw err
+      })
+      this.trace(method, args, lost ? 'the answer is lost' : answer)
       this.house.activity++
       this.house.pass(40)
       await this.onRequest?.(method, 'after')
       if (launch.step()) return never()
       if (lost) throw failure('responseLost')
-      return answer
+      return method === 'fetchDatabaseChanges' && !this.house.oldDeletionsReported ? this.latestOnly(answer as DatabaseChanges) : answer
     }
     return new Proxy(api, {
       get: (target, key) => {
@@ -402,9 +406,41 @@ export class FamilyDevice {
         if (typeof value !== 'function') return value
         const fn = value as (...args: unknown[]) => unknown
         if (key === 'onInvitation') return fn.bind(target)
-        return (...args: unknown[]) => request(String(key), async () => fn.apply(target, args))
+        return (...args: unknown[]) => request(String(key), async () => fn.apply(target, args), args)
       },
     })
+  }
+
+  /** One request in the diary (Household.traced): what it asked for and what came back, by record name. */
+  private trace(method: string, args: readonly unknown[], answer: unknown): void {
+    if (!this.house.traced || LOCAL_REQUESTS.has(method) || method === 'resetPublicPermission') return
+    const short = (name: string) => name.replace(/(:[0-9a-f]{8})[0-9a-f-]+/g, '$1')
+    let what = ''
+    if (method === 'modifyAtomic') what = (args[1] as BatchOp[]).map((op) => `${op.kind} ${short(op.name)}${op.kind === 'save' ? ` (${op.fields.stamp})` : ''}`).join(', ')
+    if (method === 'saveMeta') what = JSON.stringify(args[1])
+    let came = typeof answer === 'string' ? answer : ''
+    if (method === 'fetchChanges' && typeof answer === 'object') {
+      const page = answer as ZoneChanges
+      came = [...page.records.map((r) => `${short(r.name)} (${r.fields.stamp})`), ...page.deleted.map((n) => `gone ${short(n)}`)].join(', ') || 'nothing new'
+    }
+    if (method === 'modifyAtomic' && typeof answer === 'object') {
+      const result = answer as ModifyResult
+      came = result.ok ? 'saved' : `refused: ${[...result.conflicts.map((c) => `${short(c.name)} changed`), ...result.gone.map((n) => `${short(n)} gone`), ...result.failed.map((x) => `${short(x.name)} ${x.code}`)].join(', ')}`
+    }
+    this.house.note(`    · ${this.name} ${method}${what ? ` ${what}` : ''}${came ? ` → ${came}` : ''}`)
+  }
+
+  /**
+   * The fake lists every event of its database feed, so a phone that left and joined again is told, with its first
+   * fetch, that the zone was deleted. A change feed names each zone once, by its latest state, so a zone the user has
+   * now is not reported as deleted. `Household.oldDeletionsReported` gives the fake's answer unchanged.
+   */
+  private latestOnly(answer: DatabaseChanges): DatabaseChanges {
+    const gone = (ref: ZoneRef) => {
+      const zone = this.house.ck.zone(ref)
+      return !zone || (ref.ownerName !== this.user && !zone.participants.has(this.user))
+    }
+    return { ...answer, deleted: answer.deleted.filter(gone), purged: answer.purged.filter(gone) }
   }
 
   /** A person's write was announced on the app's bus while this device acted. */
@@ -439,12 +475,18 @@ export class Household {
   time: number
   /** Counts statements and requests: nothing is under way when it stands still. */
   activity = 0
+  /** Called before each moment that passes. */
+  onTick: (() => void) | null = null
+  /** Whether every request goes into the diary too. */
+  traced = false
+  /** Whether iCloud still reports the deletion of a zone that the user has again (FamilyDevice.latestOnly). */
+  oldDeletionsReported = false
   private readonly setDate: (ms: number | null) => void
   private readonly timers = new Map<number, { device: FamilyDevice; at: number; fn: () => void }>()
   private timerSeq = 0
   private readonly acting: FamilyDevice[] = []
   private readonly unsubscribe: () => void
-  private readonly restoreRandom: () => void
+  private readonly restoreGlobals: () => void
 
   constructor(opts: HouseholdOptions) {
     this.rng = new Rng(opts.seed ?? 1)
@@ -458,7 +500,14 @@ export class Household {
       if (array) new Uint8Array(array.buffer, array.byteOffset, array.byteLength).forEach((_, i, a) => (a[i] = ids.int(256)))
       return array
     }) as typeof real
-    this.restoreRandom = () => (globalThis.crypto.getRandomValues = real)
+    // Node rounds setTimeout(fn, 0) up to a millisecond, and the db bus sets one for every announcement: most of a
+    // run would be spent waiting. setImmediate keeps their order and what matters about them, "not before the next macrotask".
+    const later = globalThis.setTimeout
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: []) => (ms ? later(fn, ms, ...args) : setImmediate(fn, ...args))) as typeof setTimeout
+    this.restoreGlobals = () => {
+      globalThis.crypto.getRandomValues = real
+      globalThis.setTimeout = later
+    }
   }
 
   addDevice(opts: FamilyDeviceOptions): FamilyDevice {
@@ -480,6 +529,7 @@ export class Household {
 
   /** A moment passes (a request, a tap). */
   pass(ms: number): void {
+    this.onTick?.()
     this.time += ms
     const d = this.acting.at(-1)
     if (d) this.setDate(d.now())
@@ -551,7 +601,7 @@ export class Household {
   dispose(): void {
     for (const d of this.devices) d.dispose()
     this.unsubscribe()
-    this.restoreRandom()
+    this.restoreGlobals()
     resetDbForTests(null)
     this.setDate(null)
   }
