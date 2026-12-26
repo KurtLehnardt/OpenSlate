@@ -538,6 +538,27 @@ describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
   })
 })
 
+describe('the iPad is suspended while it waits for the answer to its look (#436)', () => {
+  it('an event edited meanwhile stays', async () => {
+    const h = await house([event('E')], [event('X'), event('Old')])
+    await choose(h)
+    let reads = 0
+    h.ck.onAfter(async (call) => {
+      // The first is the reading of the zone, the second the look.
+      if (call.user !== h.ipad.user || call.method !== 'fetchChanges' || ++reads !== 2) return
+      for (const d of all(h)) d.tick(5 * 60_000)
+      await h.phone.update('events', 'X', { title: 'phone' })
+      await ok(h.phone)
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect(await titles(h, 'events', 'X')).toEqual(['phone', 'phone', 'phone'])
+    expect(inZone(h, 'events:Old')).toBe(false)
+  })
+})
+
 describe('what is still lost: a change between the look and the deletion itself (#436)', () => {
   it.each([
     ['an edit of the row', (h: House) => h.phone.update('events', 'X', { title: 'phone' })],

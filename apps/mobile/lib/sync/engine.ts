@@ -52,9 +52,9 @@ import {
   assertEpoch,
   clearInflight,
   compactTombstones,
-  dropReplaceDeletions,
   currentEpoch,
   deleteLogEntries,
+  dropReplaceDeletions,
   EpochChangedError,
   forgetSends,
   heldBackRecords,
@@ -2356,15 +2356,17 @@ export class SyncEngine {
    * Replace: before a request that deletes, look whether another device changed anything since the zone was read (#436).
    * CloudKit deletes a record whatever version it has, unlike a save, so a change made to it meanwhile, or a new row that
    * names it, would be lost. If so, another run decides again what stays, with the rules of one that had stopped (#413).
+   * An answer that took long, because iOS suspended the app say, is asked for once more.
    */
-  private async lookBeforeDeletion(ctx: Ctx, run: UploadRun): Promise<void> {
+  private async lookBeforeDeletion(ctx: Ctx, run: UploadRun, again = false): Promise<void> {
     if (!run.decides || run.looked) return
     const { records, deletions } = (await this.lookAtZone(ctx, run.reruns)).fetched
-    run.looked = true
     const mine = new Map(
       (await this.db.all<{ table_name: string; row_id: string; change_tag: string }>('SELECT table_name, row_id, change_tag FROM sync_records WHERE deleted = 0')).map((r) => [recordName(r.table_name, r.row_id), r.change_tag])
     )
     if (records.some((r) => mine.get(r.name) !== r.changeTag) || deletions.some((name) => mine.has(name))) throw new ZoneChanged()
+    if (!again && Math.abs(this.now().getTime() - this.fetchedAt) > FRESH_FETCH_MS) return this.lookBeforeDeletion(ctx, run, true)
+    run.looked = true
   }
 
   /** The upload saved or deleted something: what it knows of the zone is older than that. */
