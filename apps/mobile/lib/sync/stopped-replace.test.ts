@@ -8,7 +8,7 @@ import { eraseAll } from '../db/backup'
 import { KV_KEYS } from '../db/kv-keys'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
-import { turnOffSync } from './state'
+import { turnOffSync, waitsForReplace } from './state'
 import { STALE_UPLOAD_MS } from './engine'
 
 vi.mock('expo-secure-store', () => ({
@@ -421,6 +421,72 @@ describe('whether another device\'s upload stopped (#434)', () => {
     expect(await look(b)).toBe('busy')
     b.tick(STALE_UPLOAD_MS)
     expect(await look(b)).toBe('stalled')
+  })
+})
+
+describe('a Replace that fails in every run (#433)', () => {
+  /** The iPad replaces the household and fails each hour, after its sign of life; the phone has a deletion that waits for it. */
+  const failing = async () => {
+    const h = await house([chore('P'), ['task_members', { id: 'xP', task_id: 'P', member_id: 'm2' }]])
+    await turnOffSync(h.ipad.db)
+    await h.phone.remove('tasks', 'P')
+    // The phone's deletion of the chore reaches iCloud, the one that follows does not.
+    h.ck.remove(zone, 'tasks:P')
+    h.ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: h.phone.user })
+    let r = await h.phone.sync()
+    if (r.kind === 'ok') r = await h.phone.sync()
+    expect(r.kind).toBe('error')
+    expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+    expect((await h.phone.sync()).kind).toBe('ok')
+    return h
+  }
+  const waits = async (d: SimDevice) => (await d.changeLog()).length > 0
+  const hour = async (h: House, runs: boolean) => {
+    h.ipad.tick(HOUR)
+    h.phone.tick(HOUR)
+    h.tablet.tick(HOUR)
+    if (runs) {
+      h.ck.inject({ method: 'modifyAtomic', code: 'quotaExceeded', user: 'owner' })
+      expect((await h.ipad.sync()).kind).toBe('paused')
+      h.ck.clearInjections()
+    }
+    expect((await h.phone.sync()).kind).toBe('ok')
+  }
+
+  it('is waited for 7 days, not for ever; when it finishes after all, every device ends the same', async () => {
+    const h = await failing()
+    let n = 0
+    while ((await waits(h.phone)) && n < 24 * 10) {
+      await hour(h, true)
+      n++
+    }
+    expect(n).toBeGreaterThanOrEqual(24 * 7 - 1)
+    expect(n).toBeLessThanOrEqual(24 * 7 + 1)
+    // Later signs of life do not start the wait again.
+    await h.phone.insert(...chore('Later'))
+    for (let i = 0; i < 30; i++) await hour(h, true)
+    expect(await waits(h.phone)).toBe(false)
+    expect(h.ck.rowNames(zone)).toContain('tasks:Later')
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['tasks:Later'])
+    expect(await h.phone.kv(KV_KEYS.syncReplacing)).toBeNull()
+  })
+
+  it('one that goes on after a day of silence is waited for again', async () => {
+    const h = await failing()
+    for (let i = 0; i < 24 * 8; i++) await hour(h, true)
+    const over = async () => (await waitsForReplace(h.phone.db)) === false
+    expect(await over()).toBe(true)
+    for (let i = 0; i < 23; i++) await hour(h, false)
+    await hour(h, true)
+    expect(await over()).toBe(true)
+    for (let i = 0; i < 25; i++) await hour(h, false)
+    await hour(h, true)
+    expect(await over()).toBe(false)
+    for (let i = 0; i < 24 * 6; i++) await hour(h, true)
+    expect(await over()).toBe(false)
+    for (let i = 0; i < 25; i++) await hour(h, true)
+    expect(await over()).toBe(true)
   })
 })
 

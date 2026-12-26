@@ -396,6 +396,8 @@ export async function writeFollowedDeletions(d: Driver, f: FollowedDeletions): P
 export const REPLACE_HOLD_MS = 24 * 60 * 60_000
 /** The most one interval between two fetches adds to that: a clock that jumps ahead, or a long time offline, does not end the wait. */
 export const REPLACE_HOLD_STEP_MS = REPLACE_HOLD_MS / 2
+/** And after this long whatever its signs of life: a Replace that fails in every run gives them for ever (#433). */
+export const REPLACE_LIMIT_MS = 7 * REPLACE_HOLD_MS
 
 /** kv sync.replacing: another device's Replace that is not done, as this device's fetches saw it (8.1 step 2, #413). */
 interface ReplacingState {
@@ -408,20 +410,25 @@ interface ReplacingState {
   waited: number
   /** Its clock at the last fetch, ms since the epoch. */
   at: number
+  /** How long it has waited since the first tag, measured in the same way. */
+  total: number
 }
+
+/** Whether nothing waits for the Replace any more. */
+const waitOver = (s: ReplacingState) => s.waited >= REPLACE_HOLD_MS || s.total >= REPLACE_LIMIT_MS
 
 async function readReplacing(d: Driver): Promise<ReplacingState | 'started' | null> {
   if ((await kvRead(d, KV_KEYS.syncReplacing)) === null) return null
   const v = await kvReadJson<unknown>(d, KV_KEYS.syncReplacing)
   // '1' in a build before #413: the wait starts now.
   if (!isPlain(v) || typeof v.waited !== 'number' || typeof v.at !== 'number') return 'started'
-  return { tag: typeof v.tag === 'string' ? v.tag : null, waited: v.waited, at: v.at }
+  return { tag: typeof v.tag === 'string' ? v.tag : null, waited: v.waited, at: v.at, total: typeof v.total === 'number' ? v.total : v.waited }
 }
 
 /** Whether changes still wait here for another device's Replace. */
 export async function waitsForReplace(d: Driver): Promise<boolean> {
   const cur = await readReplacing(d)
-  return cur === 'started' || (cur !== null && cur.waited < REPLACE_HOLD_MS)
+  return cur === 'started' || (cur !== null && !waitOver(cur))
 }
 
 /**
@@ -440,14 +447,23 @@ export async function noteReplacing(d: Driver, meta: { ready: 0 | 1; tag: string
   }
   const cur = await readReplacing(d)
   if (!meta && cur === null) return false
-  if (cur === null || cur === 'started' || (meta && (cur.tag === null ? !whole : meta.tag !== cur.tag))) {
-    await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: meta?.tag ?? null, waited: 0, at: now } satisfies ReplacingState)
+  if (cur === null || cur === 'started') {
+    await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: meta?.tag ?? null, waited: 0, at: now, total: 0 } satisfies ReplacingState)
     return false
   }
-  if (cur.waited >= REPLACE_HOLD_MS && cur.tag !== null) return false
-  const waited = Math.min(cur.waited + Math.min(Math.max(now - cur.at, 0), REPLACE_HOLD_STEP_MS), REPLACE_HOLD_MS)
-  await kvWriteJson(d, KV_KEYS.syncReplacing, { tag: cur.tag ?? meta?.tag ?? null, waited, at: now } satisfies ReplacingState)
-  return cur.waited < REPLACE_HOLD_MS && waited >= REPLACE_HOLD_MS
+  const signOfLife = !!meta && (cur.tag === null ? !whole : meta.tag !== cur.tag)
+  const silent = cur.waited >= REPLACE_HOLD_MS
+  if (silent && !signOfLife && cur.tag !== null) return false
+  const step = Math.min(Math.max(now - cur.at, 0), REPLACE_HOLD_STEP_MS)
+  const next: ReplacingState = {
+    tag: signOfLife ? meta.tag : (cur.tag ?? meta?.tag ?? null),
+    waited: signOfLife ? 0 : Math.min(cur.waited + step, REPLACE_HOLD_MS),
+    at: now,
+    // One that goes on after a day of silence is waited for as if it were new.
+    total: signOfLife && silent ? 0 : Math.min(cur.total + step, REPLACE_LIMIT_MS),
+  }
+  await kvWriteJson(d, KV_KEYS.syncReplacing, next)
+  return !waitOver(cur) && waitOver(next)
 }
 
 /**

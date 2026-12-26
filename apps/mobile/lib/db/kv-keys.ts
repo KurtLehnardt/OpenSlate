@@ -208,7 +208,7 @@ export const KV_KEYS = {
    */
   syncFollowedDeletions: 'sync.followedDeletions',
   /**
-   * JSON { "tag": "<Meta's change tag>" | null, "waited": <ms>, "at": <ms> } while the household in iCloud is not
+   * JSON { "tag": "<Meta's change tag>" | null, "waited": <ms>, "at": <ms>, "total": <ms> } while the household in iCloud is not
    * ready, as the last pull saw it: another device's Replace runs or stopped, and how long this device has waited for a
    * sign of life from it (section 8.1 step 2, #407, #413). '1' in a build before #413. See noteReplacing in
    * lib/sync/state.ts.
