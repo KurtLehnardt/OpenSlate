@@ -1600,7 +1600,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     waiting: waits,
     contenders: (rows) => contenders('events', rows),
     known: (id) => id in seriesBase,
-    changed: (id) => void pushLocal.push(id),
     removed: (id, winner) => {
       lost.add(recordName('events', id))
       if (winner !== undefined) folds.push({ table: 'events', loser: id, winner })

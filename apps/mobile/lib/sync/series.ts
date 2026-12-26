@@ -163,8 +163,6 @@ export interface SettleHooks {
   contenders: <T extends { id: string }>(rows: readonly T[]) => Promise<readonly T[]>
   /** Whether iCloud had the series before, as far as this device knew: then no split of just now made it. */
   known: (id: string) => boolean
-  /** The row was changed here, and is to be sent. */
-  changed: (id: string) => void
   /** The row was deleted here, for the other one when it lost its place to it. */
   removed: (id: string, winner?: string) => void
 }
@@ -190,7 +188,10 @@ interface EditedDay {
   updatedAt: string
 }
 
-/** Settle the series and edited days that a batch touched (8.11 rules 3 to 7). Rows keep their updated_at, so a real edit still wins. */
+/**
+ * Settle the series and edited days that a batch touched (8.11 rules 3 to 7). Rows keep their updated_at, so a real edit
+ * still wins. What changes here is logged by the triggers, and sent.
+ */
 export async function settleSeries(t: Driver, step: SeriesChanges, hooks: SettleHooks): Promise<void> {
   if (step.arrived.size + step.changed.size + step.placed.size + step.deleted.size === 0) return
   const rows = await t.all<Record<string, string | null>>(
@@ -214,12 +215,15 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   // A deleted series can have been split before: then what the other side did to its days counts for the new series, as if
   // the deletion had only ended it before its first day.
   const merged = new Map(step.merged)
+  const deleted = new Set<Series>()
   for (const [id, { base, version, here }] of step.deleted) {
     if (series.has(id)) continue
     const none = { ...base, rule: endedAfter(base.rule, base.start, `${moveDay(dayOf(base.start), -1)}${LAST_SECOND}`) }
     const { rest, exdates } = mergeSeries(base, none, version)
     const { root, day } = seriesLineage(id)
-    series.set(id, { id, rule: none.rule, start: base.start, exdates: exdates.filter((x) => !base.exdates.includes(x)), updatedAt: '', root, cut: day, dirty: false })
+    const s = { id, rule: none.rule, start: base.start, exdates: exdates.filter((x) => !base.exdates.includes(x)), updatedAt: '', root, cut: day, dirty: false }
+    series.set(id, s)
+    deleted.add(s)
     if (rest) merged.set(id, { rest, wonHere: !here })
   }
   const ended = new Set(step.ended)
@@ -328,7 +332,7 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     // What a series that was here still has of its days, because this one waited in quarantine.
     for (const y of series.values()) if (y.root === x.root && (y.cut ?? '') < x.cut && y.rule !== null && !step.arrived.has(y.id) && !hooks.waiting(y.id)) handOver(y)
     for (const y of series.values()) {
-      if (y === x || y.root !== x.root || y.cut === null || step.arrived.has(y.id) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
+      if (y === x || y.root !== x.root || y.cut === null || deleted.has(y) || step.arrived.has(y.id) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
       const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : x.cut < y.cut
       let [a, b] = first ? [x, y] : [y, x]
       // The first one goes when they start on the same day, but not for one that only this device has.
@@ -372,7 +376,6 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       ;[o.series, o.slot] = [s.id, slot]
       await t.run(`UPDATE events SET recurrence_parent_id = ?, original_start = ?, updated_at = '#' WHERE id = ?`, [s.id, slot, o.id])
       await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [o.updatedAt, o.id])
-      hooks.changed(o.id)
     }
     slots.add(key(o))
   }
@@ -391,6 +394,5 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     if (!s.dirty || emptied.has(s)) continue
     await t.run(`UPDATE events SET recurrence_rule = ?, exdates = ?, updated_at = '#' WHERE id = ?`, [s.rule, JSON.stringify(s.exdates), s.id])
     await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [s.updatedAt, s.id])
-    hooks.changed(s.id)
   }
 }

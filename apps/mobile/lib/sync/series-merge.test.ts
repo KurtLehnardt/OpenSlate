@@ -11,7 +11,10 @@ import type { Repos } from '../db/repos/types'
 import { deleteEvent, updateEvent, type EditMode, type EventFields } from '../event-series'
 import { expandEventRows, occurrenceId, parseOccurrenceId } from '../recurrence'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { noSeriesChanges, settleSeries } from './series'
+import { turnOffSync } from './state'
+import { makeDevice, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { SyncTransportError } from './types'
 
 const [FROM, TO] = ['2026-12-02T00:00:00', '2026-12-10T00:00:00']
 const at = (day: number, time = '17:00:00') => `2026-12-${String(day).padStart(2, '0')}T${time}`
@@ -186,6 +189,14 @@ describe('the deleted days of a series (8.11 rule 1, #453)', () => {
     { before: acts(remove(6, 'this'), remove(8, 'this')) }
   )
 
+  story(
+    'one moves the series to another time, the other changes how it repeats: a day deleted before is back with that',
+    edit(3, { start_time: at(3, '19:00:00') }, 'all'),
+    rename('Piano', { recurrence_rule: 'FREQ=DAILY;INTERVAL=2' }),
+    (later) => (later === 'b' ? ['2 Piano', '4 Piano', '6 Piano', '8 Piano'] : [2, 3, 4, 5, 6, 7, 9].map((d) => `${d} 19:00 Piano`)),
+    { before: remove(8, 'this') }
+  )
+
   story('both delete the same day', remove(4, 'this'), remove(4, 'this'), [...days('Piano', 2, 3), ...days('Piano', 5, 9)])
 
   story('three people each delete another day', remove(4, 'this'), remove(6, 'this'), [...days('Piano', 2, 3), '5 Piano', '7 Piano', '9 Piano'], { third: remove(8, 'this') })
@@ -220,6 +231,23 @@ describe('one edited day per series and day (8.11 rule 7, #455)', () => {
   )
 
   story('different days: both stay', one(4, 'Recital'), one(5, 'No piano'), [...days('Piano', 2, 3), '4 Recital', '5 No piano', ...days('Piano', 6, 9)])
+})
+
+describe('one edits a day, the other moves the series to another time (8.11 rule 5)', () => {
+  const evening = (...ds: number[]) => ds.map((d) => `${d} 19:00 Piano`)
+  const moved = edit(3, { start_time: at(3, '19:00:00') }, 'all')
+
+  story('a first edit: it is the only one on that day', one(4, 'Recital'), moved, [...evening(2, 3), '4 Recital', ...evening(5, 6, 7, 8, 9)])
+
+  // The edited day is one row: the later of the two versions of it stays (8.3), and moving the series moved it too.
+  story('a day edited before', one(4, 'Recital in town'), moved, (later) => [...evening(2, 3), later === 'a' ? '4 Recital in town' : '4 Recital', ...evening(5, 6, 7, 8, 9)], { before: one(4, 'Recital') })
+
+  story('both, and the third edits the same day', one(4, 'Recital'), moved, [...evening(2, 3), '4 Practice', ...evening(5, 6, 7, 8, 9)], {
+    third: async (d) => {
+      d.tick(120_000)
+      await one(4, 'Practice')(d)
+    },
+  })
 })
 
 describe('"this and following" while another changes the series (8.11 rules 1, 4 and 5, #454)', () => {
@@ -292,6 +320,22 @@ describe('"this and following" while another changes the series (8.11 rules 1, 4
     rename('Piano with Eva'),
     remove(4, 'thisAndFollowing'),
     (later) => [...days(later === 'a' ? 'Piano with Eva' : 'Piano', 2, 3), ...days('Drums', 7, 9)],
+    { before: split(7, 'Drums') }
+  )
+
+  story(
+    'nor does it reach what was split off that one since',
+    acts(split(8, 'Flute'), remove(7, 'this'), rename('Piano with Eva')),
+    remove(4, 'thisAndFollowing'),
+    (later) => [...days(later === 'a' ? 'Piano with Eva' : 'Piano', 2, 3), ...days('Flute', 8, 9)],
+    { before: split(7, 'Drums') }
+  )
+
+  story(
+    'also when that one is deleted',
+    acts(split(8, 'Flute'), remove(7, 'all'), rename('Piano with Eva')),
+    remove(4, 'thisAndFollowing'),
+    (later) => [...days(later === 'a' ? 'Piano with Eva' : 'Piano', 2, 3), ...days('Flute', 8, 9)],
     { before: split(7, 'Drums') }
   )
 
@@ -374,6 +418,12 @@ describe('two splits of one series (8.11 rules 2 and 3, #454)', () => {
     [...days('Piano', 2, 3), ...days('Violin', 4, 5), '6 Drums']
   )
 
+  story('the one split off first was moved after the other: each has the days from its start', split(4, 'Violin', { start_time: at(8) }), split(6, 'Drums'), [
+    ...days('Piano', 2, 3),
+    ...days('Drums', 6, 7),
+    ...days('Violin', 8, 9),
+  ])
+
   story('one of them starts on the day of the other', split(4, 'Violin', { start_time: at(6) }), split(6, 'Drums'), [...days('Piano', 2, 3), ...days('Drums', 6, 9)], {
     then: async (h) => expect((await h.ipad.all('events')).map((e) => e.id)).toEqual(['S', 'S.20261206']),
   })
@@ -397,6 +447,66 @@ describe('both delete "this and following", and one of them has split the series
   story('the new series goes, though its own side deleted only the days before it', acts(split(7, 'Violin'), remove(4, 'thisAndFollowing')), remove(4, 'thisAndFollowing'), days('Piano', 2, 3))
 
   story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
+})
+
+describe('what a person does after it was settled', () => {
+  it('a day that was deleted, and that a changed repeat brings back, stays when the series is split again', async () => {
+    const h = await house()
+    await split(4, 'Violin')(h.ipad)
+    await remove(6, 'this')(h.phone)
+    await syncUntilQuiet(h.all)
+    h.phone.tick(60_000)
+    await edit(5, { recurrence_rule: 'FREQ=DAILY;UNTIL=20261209T235959Z' }, 'all')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 4, 9)])
+    await split(8, 'Drums')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 4, 7), ...days('Drums', 8, 9)])
+    await settled(h, 'the end')
+  })
+
+  it('two splits that a person let overlap stay so on a device that gets both at once', async () => {
+    const h = await house()
+    await split(4, 'Violin')(h.ipad)
+    await split(6, 'Drums')(h.phone)
+    await syncUntilQuiet(h.all)
+    h.ipad.tick(60_000)
+    await edit(4, { recurrence_rule: 'FREQ=DAILY' }, 'all')(h.ipad)
+    await syncUntilQuiet([h.ipad, h.phone])
+    await turnOffSync(h.tablet.db)
+    expect((await h.tablet.engine.join(ownerZone('owner'))).kind).toBe('joined')
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Violin', 4, 9), ...days('Drums', 6, 9)].sort())
+    await settled(h, 'the end')
+  })
+
+  it('an edit made meanwhile, later than the split, wins over what another device settled', async () => {
+    const h = await house()
+    await split(4, 'Violin')(h.ipad)
+    await syncUntilQuiet([h.ipad, h.tablet])
+    await split(6, 'Drums')(h.phone)
+    h.tablet.tick(600_000)
+    await edit(5, { title: 'Cello' }, 'all')(h.tablet)
+    await syncUntilQuiet([h.phone, h.ipad])
+    expect(await calendar(h.ipad)).toEqual([...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Drums', 6, 9)])
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Cello', 4, 5), ...days('Drums', 6, 9)])
+    await settled(h, 'the end')
+  })
+
+  it('the own save whose answer was lost is not another person: a repeat changed after it brings the day back', async () => {
+    const h = await house()
+    await remove(4, 'this')(h.phone)
+    h.ck.onAfter((call) => {
+      if (call.method === 'modifyAtomic') throw new SyncTransportError('responseLost')
+    })
+    expect((await h.phone.sync()).kind).not.toBe('ok')
+    h.ck.onAfter(null)
+    await rename('Piano', { recurrence_rule: 'FREQ=DAILY;UNTIL=20261208T235959Z' })(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual(days('Piano', 2, 8))
+    await settled(h, 'the end')
+  })
 })
 
 describe('what the merge has to work with', () => {
@@ -490,6 +600,31 @@ describe('a new series that CloudKit refuses (#317, #342)', () => {
 })
 
 describe('a version that a stricter build cannot take yet', () => {
+  it('rows with a newer version in quarantine are left as they are', async () => {
+    const { ipad } = await house('FREQ=DAILY;UNTIL=20261203T235959Z')
+    const day = (id: string, d: number) => ipad.insert('events', { id, household_id: 'h1', title: id, start_time: at(d), recurrence_parent_id: 'S', original_start: at(d) })
+    await ipad.insert('events', { id: 'S.20261204', household_id: 'h1', title: 'Violin', start_time: at(4), recurrence_rule: 'FREQ=DAILY' })
+    await day('a', 5)
+    await day('b', 6)
+    const settle = async (...waiting: string[]) => {
+      const removed: string[] = []
+      await settleSeries(ipad.db, { ...noSeriesChanges(), changed: new Set(['S', 'S.20261204']), ended: new Set(['S']) }, {
+        waiting: (id) => waiting.includes(id),
+        contenders: async (rows) => rows,
+        known: () => true,
+        removed: (id) => void removed.push(id),
+      })
+      return [removed, (await ipad.all('events')).filter((e) => e.recurrence_parent_id !== null).map((e) => `${e.id} ${e.recurrence_parent_id}`)]
+    }
+    expect(await settle('S')).toEqual([[], ['a S', 'b S']])
+    expect(await settle('S.20261204')).toEqual([[], ['a S', 'b S']])
+    await day('c', 6)
+    expect(await settle('a', 'c')).toEqual([[], ['a S', 'b S.20261204', 'c S']])
+    await ipad.update('events', 'c', { recurrence_parent_id: 'S.20261204' })
+    expect(await settle('a', 'c')).toEqual([[], ['a S', 'b S.20261204', 'c S.20261204']])
+    expect(await settle()).toEqual([['b'], ['a S.20261204', 'c S.20261204']])
+  })
+
   it.each([
     ['the new series', 'Violin', split(4, 'Violin'), remove(6, 'this'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Violin', 7, 9)]],
     ['the edited day', 'Recital', one(5, 'Recital'), split(4, 'Violin'), [...days('Piano', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 9)]],
