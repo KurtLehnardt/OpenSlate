@@ -362,6 +362,25 @@ describe('7. a repeating event: one changes a day, the other the series', () => 
     return f
   })
 
+  knownFault('the iPad replaces the household without having seen a split, somebody changes the new series meanwhile and the old one right after, and every later day shows twice (11.2)', 'a Replace puts the old series of a split back without its end, and somebody changes that at once: every later day shows twice', '02 04 05 06 07', async () => {
+    const { f, id, day } = await piano()
+    f.phoneA.online = f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.ben.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    await f.phoneB.sync()
+    await f.phoneA.sync()
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ann.editEvent(`${id}.20261204`, { title: 'Cello' }, 'all')
+      await f.phoneA.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    // The iPad has not read the household again yet.
+    await f.phoneA.sync()
+    await f.ann.deleteEvent(day(3), 'this')
+    await f.phoneA.sync()
+    return f
+  })
+
   knownFault('both split the series on the same day, one deletes the new series before it is sent, and it is back (8.4)', 'two people split a series on the same day, and one deletes the new series before it is sent: it is back', '02 03', async () => {
     const { f, id, day } = await piano()
     await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')

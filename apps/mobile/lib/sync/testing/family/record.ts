@@ -347,7 +347,10 @@ export class FamilyRecord {
       return lostEnd(x, last(y).versions[0].saw.get(root)) ? LOST : '(split one after the other)'
     }
     const first = root === a ? bs[bs.indexOf(a) - 1] : as[as.indexOf(b) - 1]
-    return lostEnd(first, final.get(root)) ? LOST : '(the old series has its end, or nothing else changed it)'
+    if (!lostEnd(first, final.get(root))) return '(the old series has its end, or nothing else changed it)'
+    // Known fault: a Replace put the old series back without its end (11.2), and somebody changed that version.
+    const row = final.get(root)!
+    return last(root).versions.some((v) => v.revivedAt !== null && v.row.recurrence_rule === row.recurrence_rule && v.text !== text(row)) ? '(a Replace had put the old series back without its end, and somebody changed it then)' : LOST
   }
 
   /** The version of a row that the household shows, and those it was made from. */
