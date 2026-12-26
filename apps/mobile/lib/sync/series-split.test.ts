@@ -2245,13 +2245,18 @@ describe('the end of an old series that no longer waits for the held-back new on
   }
 
   for (const moved of [true, false]) {
-    it(`fuzz seeds 440012, 450078 and 700093: a Replace brings S back whole, and the person splits it again on the same day, N1 ${moved ? 'moved a day earlier meanwhile: the second end goes with its own new series' : 'still starting after that end: S waits for N1 as before'}`, async () => {
+    it(`fuzz seeds 440012, 450078 and 700093: a Replace brings S back whole, the person makes it whole too and splits it again on the same day, N1 ${moved ? 'moved a day earlier meanwhile: the second end goes with its own new series' : 'still starting after that end: S waits for N1 as before'}`, async () => {
       const ck = new FakeCloudKit()
       const { ipad, phone, zone } = await splitHeld(ck)
       if (moved) await toTuesday(phone, 'N1')
       await replace(ipad, zone)
       phone.tick(60_000)
       expect((await phone.sync()).kind).toBe('ok')
+      // The Replace does not take the end off (8.11 rule 1). The person does.
+      expect(await rule(phone)).toBe(ENDED)
+      expect(await seriesWaits(phone)).toEqual({ 'events:S': ['events:N1'] })
+      await phone.update('events', 'S', { recurrence_rule: WEEKLY })
+      for (let i = 0; i < 2; i++) expect((await phone.sync()).kind).toBe('ok')
       // The first end is gone with the phone's save of S, and so is the wait.
       expect(await rule(phone)).toBe(WEEKLY)
       expect(await seriesWaits(phone)).toBeNull()

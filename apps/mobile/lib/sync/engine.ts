@@ -46,6 +46,7 @@ import {
 } from './codec'
 import { FileSync, logUnsentMediaRows, markMediaBaseline, noteFileRecords, startMediaBaseline, type SyncFileStore } from './files'
 import { CASCADE_CHILDREN, NATURAL_KEYS, NATURAL_KEY_TABLES } from './merge'
+import { seriesVersion, type SeriesVersion } from './series'
 import { addMs, compareStamps, EPOCH_ISO, isStamp, makeStamp, maxIso, nextStamp, stampTime } from './stamps'
 import {
   addInflight,
@@ -69,6 +70,7 @@ import {
   noteFirstUpload,
   noteOverrideMasters,
   noteReplacing,
+  noteSeriesBase,
   readFollowedDeletions,
   readHeldBack,
   readInflight,
@@ -681,17 +683,17 @@ export class SyncEngine {
     // No zone token yet (the first pull after the first upload): a fetch from
     // no token is the whole zone and reports no deletions, so it reconciles.
     // The same once on a device that synced before sync.overrideMasters (#405).
-    if (tokens.zone === null || (await readOverrideMasters(this.db)) === null) return this.reconcile(ctx, dbChanges.token)
+    if (tokens.zone === null || (await readOverrideMasters(this.db)) === null) return this.reconcile(ctx, dbChanges.token, tokens.afterUpload)
     let fetched: Awaited<ReturnType<SyncEngine['fetchAll']>>
     try {
       fetched = await this.fetchAll(ctx, ctx.zone, tokens.zone)
     } catch (err) {
-      if (err instanceof SyncTransportError && err.code === 'changeTokenExpired') return this.reconcile(ctx, dbChanges.token)
+      if (err instanceof SyncTransportError && err.code === 'changeTokenExpired') return this.reconcile(ctx, dbChanges.token, tokens.afterUpload)
       throw err
     }
     const res = await this.applyTx(
       ctx,
-      { mode: 'pull', records: fetched.records, deletions: fetched.deletions, meta: fetched.meta },
+      { mode: 'pull', records: fetched.records, deletions: fetched.deletions, meta: fetched.meta, afterUpload: tokens.afterUpload },
       { zone: fetched.token, db: dbChanges.token, metaTag: fetched.metaTag },
       { records: fetched.files, deletions: fetched.fileDeletions }
     )
@@ -700,7 +702,7 @@ export class SyncEngine {
   }
 
   /** Expired change token (8.4): fetch the whole zone and reconcile. */
-  private async reconcile(ctx: Ctx, dbToken: string): Promise<{ kind: 'ok'; applied: number } | Exclude<CycleResult, { kind: 'ok' }>> {
+  private async reconcile(ctx: Ctx, dbToken: string, afterUpload?: boolean): Promise<{ kind: 'ok'; applied: number } | Exclude<CycleResult, { kind: 'ok' }>> {
     const fetched = await this.fetchAll(ctx, ctx.zone, null)
     const zoneNames = new Set(fetched.records.map((r) => r.name))
     // A local row of a synced table that was in the cloud (a live sync_records
@@ -716,7 +718,7 @@ export class SyncEngine {
       .filter((n) => !fileNames.has(n))
     const res = await this.applyTx(
       ctx,
-      { mode: 'reconcile', records: fetched.records, deletions, meta: fetched.meta, zoneNames },
+      { mode: 'reconcile', records: fetched.records, deletions, meta: fetched.meta, zoneNames, afterUpload },
       { zone: fetched.token, db: dbToken, metaTag: fetched.metaTag },
       { records: fetched.files, deletions: fileDeletions }
     )
@@ -1508,6 +1510,7 @@ export class SyncEngine {
       await this.ackDeletes(t, deletedItems, high)
       // Before the next pull too: a person may split the series again while this push runs, and the rest is planned again.
       await noteOverrideMasters(t, new Map(saved.flatMap((s) => (byName.get(s.name)?.table === 'events' ? [[s.name, byName.get(s.name)?.master ?? null] as const] : []))))
+      await noteSeriesBase(t, this.savedSeries(saved.flatMap((s) => byName.get(s.name) ?? []).flatMap((i) => (i.table === 'events' && i.op.kind === 'save' ? [{ id: i.id, fields: i.op.fields }] : []))))
       for (const item of deletedItems) {
         if (hb[item.name]) {
           delete hb[item.name]
@@ -1522,6 +1525,11 @@ export class SyncEngine {
       const refused = await kvReadJson<RefusedDeletion>(t, KV_KEYS.syncRefusedDeletion)
       if (refused && deleted.includes(refused.name)) await kvDelete(t, KV_KEYS.syncRefusedDeletion)
     })
+  }
+
+  /** The series among events rows that were just saved, as they were sent (sync.seriesBase, 8.11 rule 1). */
+  private savedSeries(rows: readonly { id: string; fields: { data?: unknown } }[]): Map<string, SeriesVersion | null> {
+    return new Map(rows.map((r) => [r.id, seriesVersion(JSON.parse(String(r.fields.data)) as Record<string, unknown>)]))
   }
 
   /** Before a batch is sent: the stamps of its saves, so rule 4 of 8.3 knows them if the acknowledgement is lost. */
@@ -1827,15 +1835,18 @@ export class SyncEngine {
     return out
   }
 
-  /** Whether a server version of an override names another master than this device's row does (#288). */
+  /** Whether a server version is one of a series, or of an override and names another master than this device's row does (#288). */
   private async movedElsewhere(records: readonly RemoteRecord[]): Promise<boolean> {
     for (const rec of records) {
       if (parseRecordName(rec.name)?.table !== 'events') continue
       const theirs = this.zoneRow(rec)?.recurrence_parent_id ?? null
-      const local = await this.db.get<{ recurrence_parent_id: string | null }>('SELECT recurrence_parent_id FROM events WHERE id = ?', [
-        parseRecordName(rec.name)!.rowId,
-      ])
+      const local = await this.db.get<{ recurrence_parent_id: string | null; recurrence_rule: string | null }>(
+        'SELECT recurrence_parent_id, recurrence_rule FROM events WHERE id = ?',
+        [parseRecordName(rec.name)!.rowId]
+      )
       if (local && (local.recurrence_parent_id ?? null) !== theirs) return true
+      // A series: if a split ended it there, also on the day where it ends here, the new series is in the zone too and takes over its later days (8.11 rule 4).
+      if (local && local.recurrence_rule !== null) return true
     }
     return false
   }
@@ -2951,7 +2962,7 @@ export class SyncEngine {
   private async ackUpload(
     ctx: Ctx,
     marker: UploadMarker | null,
-    done: readonly { up: { table: string; id: string; name: string; stamp: string; master: string | null }; changeTag: string; systemFields: string }[],
+    done: readonly { up: { table: string; id: string; name: string; stamp: string; master: string | null; fields: RowFields }; changeTag: string; systemFields: string }[],
     held: readonly NotUploaded[],
     waiting: readonly NotUploaded[],
     seriesWaits: Readonly<Record<string, string[]>> = {},
@@ -2973,6 +2984,9 @@ export class SyncEngine {
       const pantry = done.flatMap((d) => (d.up.table === 'pantry_items' ? [d.up.id] : []))
       if (pantry.length > 0) await kvWriteJson(t, KV_KEYS.uploadedPantry, [...new Set([...((await kvReadJson<string[]>(t, KV_KEYS.uploadedPantry)) ?? []), ...pantry])])
       await noteOverrideMasters(t, new Map([...this.overrideVersions(seen), ...done.flatMap(({ up }) => (up.table === 'events' ? [[up.name, up.master] as const] : []))]))
+      // A series that could not be sent is merged against the version that stays in the zone.
+      const stays = [...held, ...waiting].flatMap((n) => (n.table === 'events' && n.zone ? [[n.id, seriesVersion(this.zoneRow(n.zone))] as const] : []))
+      await noteSeriesBase(t, new Map([...this.savedSeries(done.flatMap(({ up }) => (up.table === 'events' ? [{ id: up.id, fields: up.fields }] : []))), ...stays]), true)
       // Replace: the entry of a row not sent that nobody here edited since it was chosen is no person's (#436).
       const upload = held.length + waiting.length > 0 ? await readUploadMarker(t) : null
       const replaceHeld = upload?.mode === 'replace' ? await this.replaceHeld(t) : {}
@@ -3361,7 +3375,7 @@ export class SyncEngine {
       await kvDelete(t, KV_KEYS.syncReplaceHeld)
       await kvDelete(t, KV_KEYS.firstUpload)
       await kvDelete(t, KV_KEYS.uploadedPantry)
-      if (marker.wholeFetch) await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), zone: null })
+      await kvWriteJson(t, KV_KEYS.syncTokens, { ...(await readTokens(t)), ...(marker.wholeFetch ? { zone: null } : {}), afterUpload: true })
       await writeStatus(t, { lastSuccessAt: this.nowIso(), lastError: null, paused: null, ...(await this.counts(t)) })
     })
   }

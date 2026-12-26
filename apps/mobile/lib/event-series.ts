@@ -20,11 +20,13 @@
 import type { EventWithMembers, Repos } from './db/repos/types'
 import { sameRule } from './event-repeat'
 import {
+  deletedFromMark,
   isSeriesOccurrence,
   occurrenceId,
   parseOccurrenceId,
   shiftWallClock,
   splitRule,
+  splitSeriesId,
   wallClockDiffMs,
 } from './recurrence'
 
@@ -219,8 +221,11 @@ async function updateFollowing(
   const changed = ruleChanged(fields, master.recurrence_rule)
   // A rule the user changed starts at the edited slot: a COUNT in it counts from there.
   const newRule = changed ? (fields.recurrence_rule ?? null) : splitRule(rule, master.start_time, occStart).after
+  // Says which series it came from, for a device that changed that one at the same time (docs/specs/household-sync.md 8.11).
+  const id = splitSeriesId(master, occStart)
 
   const created = await r.events.create({
+    ...((await r.events.get(id)) ? {} : { id }),
     ...inherit(master),
     ...fields,
     household_id: master.household_id,
@@ -341,7 +346,8 @@ async function deleteFollowing(r: Repos, master: EventWithMembers, occStart: str
   await r.events.removeSeriesOverridesFrom(master.id, occStart)
   await r.events.update(master.id, {
     recurrence_rule: split.before,
-    exdates: master.exdates.filter((x) => x < occStart),
+    // The mark tells the end of a deletion from that of a split (docs/specs/household-sync.md 8.11).
+    exdates: [...master.exdates.filter((x) => x < occStart), deletedFromMark(occStart)],
   })
 }
 

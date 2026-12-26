@@ -320,63 +320,141 @@ describe('7. a repeating event: one changes a day, the other the series', () => 
    * A fault that is known and not fixed: the story, and the days the calendar should show, each once. The test passes
    * while exactly this fault comes up, on every device alike, and fails when something else is wrong, or nothing is.
    */
-  function knownFault(title: string, fault: string | string[], days: string, story: () => Promise<Family>) {
+  function knownFault(title: string, fault: string, days: string, story: () => Promise<Family>) {
     it(`KNOWN FAULT, not fixed: ${title}`, async () => {
       const f = await story()
       await f.everybodyBack()
-      const known = [fault].flat().map((name) => KNOWN_FAULTS.find((k) => k.name === name)!)
+      const known = KNOWN_FAULTS.find((k) => k.name === fault)!
       const faults = await f.faults()
-      expect(faults.filter((x) => !known.some((k) => k.is.test(x))), `${f.story()}\n`).toEqual([])
+      expect(faults.filter((x) => !known.is.test(x)), `${f.story()}\n`).toEqual([])
       const shown = (await calendar(f)).map((e) => e.slice(0, 2)).join(' ')
-      if (faults.length === 0 && shown === days) throw new Error(`"${known[0].name}" is fixed: write this story as an ordinary test, and take the fault out of KNOWN_FAULTS`)
+      if (faults.length === 0 && shown === days) throw new Error(`"${known.name}" is fixed: write this story as an ordinary test, and take the fault out of KNOWN_FAULTS`)
       expect(faults).not.toEqual([])
       expect(shown).not.toBe(days)
     })
   }
 
-  knownFault('both edit the same day, and it shows twice', 'two people edit the same day of a series: it shows twice', '02 03 04 05 06 07', async () => {
+  knownFault('a day is deleted on the iPad that replaces the household, somebody renames the series meanwhile, and the day is back (11.2)', 'a merge or a Replace chooses between two versions of a series: a deleted day is back', '02 03 05 06 07', async () => {
+    const { f, id, day } = await piano()
+    f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.wall.deleteEvent(day(4), 'this')
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    return f
+  })
+
+  knownFault('the iPad replaces the household without having seen a split, somebody renames the old series meanwhile, and the later days are gone (11.2)', 'a Replace deletes the new series of a split while somebody changes the old one: the later days are gone', '02 03 04 05 06 07', async () => {
+    const { f, id, day } = await piano()
+    f.phoneA.online = f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    await f.phoneA.sync()
+    await f.phoneB.sync()
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    return f
+  })
+
+  knownFault('the iPad replaces the household without having seen a split, somebody changes the new series meanwhile and the old one right after, and every later day shows twice (11.2)', 'a Replace puts the old series of a split back without its end, and somebody changes that at once: every later day shows twice', '02 04 05 06 07', async () => {
+    const { f, id, day } = await piano()
+    f.phoneA.online = f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.ben.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    await f.phoneB.sync()
+    await f.phoneA.sync()
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ann.editEvent(`${id}.20261204`, { title: 'Cello' }, 'all')
+      await f.phoneA.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    // The iPad has not read the household again yet.
+    await f.phoneA.sync()
+    await f.ann.deleteEvent(day(3), 'this')
+    await f.phoneA.sync()
+    return f
+  })
+
+  knownFault('both split the series on the same day, one deletes the new series before it is sent, and it is back (8.4)', 'two people split a series on the same day, and one deletes the new series before it is sent: it is back', '02 03', async () => {
+    const { f, id, day } = await piano()
+    await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    await f.ann.deleteEvent(`${id}.20261204`, 'all')
+    await f.ben.editEvent(day(4), { title: 'Drums' }, 'thisAndFollowing')
+    f.phoneA.online = true
+    await f.phoneA.sync()
+    return f
+  })
+
+  it('the iPad splits the series and replaces the household, and somebody renames the series meanwhile: every day shows once (8.11, 11.2)', async () => {
+    const { f, id, day } = await piano()
+    f.phoneB.online = true
+    await f.turnOff(f.wall)
+    await f.wall.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    during(f.ipad, 'modifyAtomic', 'before', async () => {
+      await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
+      await f.phoneB.sync()
+    })
+    await f.turnOn(f.wall, 'replace')
+    await allWell(f)
+    // A split on the replacing device stands, with its version of the old series.
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 Violin', '05T17:00 Violin', '06T17:00 Violin', '07T17:00 Violin'])
+  })
+
+  it('both edit the same day: the later edit stays, once (8.11, #455)', async () => {
     const { f, day } = await piano()
     await f.ann.editEvent(day(4), { title: 'Recital' }, 'this')
     await f.ben.editEvent(day(4), { title: 'No piano' }, 'this')
-    return f
+    await allWell(f)
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 No piano', '05T17:00 Piano', '06T17:00 Piano', '07T17:00 Piano'])
   })
 
-  knownFault('one deletes a day and the other edits it, and it still shows', 'one deletes a day of a series and another edits it: it still shows', '02 03 05 06 07', async () => {
+  it('one deletes a day and the other edits it: it is gone (8.11, #453)', async () => {
     const { f, day } = await piano()
     await f.ann.deleteEvent(day(4), 'this')
     await f.ben.editEvent(day(4), { title: 'Recital' }, 'this')
-    return f
+    await allWell(f)
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '05T17:00 Piano', '06T17:00 Piano', '07T17:00 Piano'])
   })
 
-  knownFault('each deletes another day, and one of the days is back', 'two people change a series, one of them deletes a day: the day is back', '02 03 05 07', async () => {
+  it('each deletes another day: both are gone (8.11, #453)', async () => {
     const { f, day } = await piano()
     await f.ann.deleteEvent(day(4), 'this')
     await f.ben.deleteEvent(day(6), 'this')
-    return f
+    await allWell(f)
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '05T17:00 Piano', '07T17:00 Piano'])
   })
 
-  knownFault('both split the series, and every later day shows twice', ['two people split the same series: every later day shows twice', 'one splits a series and another changes it: every later day shows twice'], '02 03 04 05 06 07', async () => {
+  it('both split the series: the two new ones share the days out (8.11, #454)', async () => {
     const { f, day } = await piano()
     await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
     await f.ben.editEvent(day(5), { title: 'Drums' }, 'thisAndFollowing')
-    return f
+    await allWell(f)
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 Violin', '05T17:00 Drums', '06T17:00 Drums', '07T17:00 Drums'])
   })
 
-  knownFault('one splits the series and the other renames all of it, and every later day shows twice', 'one splits a series and another changes it: every later day shows twice', '02 03 04 05 06 07', async () => {
+  it('one splits the series and the other renames all of it: the old series keeps its end (8.11, #454)', async () => {
     const { f, id, day } = await piano()
     await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
     await f.ben.editEvent(id, { title: 'Piano with Eva' }, 'all')
-    return f
+    await allWell(f)
+    expect(await calendar(f)).toEqual(['02T17:00 Piano with Eva', '03T17:00 Piano with Eva', '04T17:00 Violin', '05T17:00 Violin', '06T17:00 Violin', '07T17:00 Violin'])
   })
 
-  knownFault('one edits a day for the first time while the other splits the series before it, and the day shows twice', 'a day edited for the first time while another splits the series: it shows twice', '02 03 04 05 06 07', async () => {
+  it('one edits a day for the first time while the other splits the series before it: the day goes to the new series (8.11, #454)', async () => {
     const { f, day } = await piano()
     await f.ann.editEvent(day(5), { title: 'Recital' }, 'this')
     await f.ben.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
-    return f
+    await allWell(f)
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 Violin', '05T17:00 Recital', '06T17:00 Violin', '07T17:00 Violin'])
   })
 
-  knownFault('a Replace undoes a split while another device splits the same series, and an edited day shows twice', 'a Replace undoes a split while another device splits the same series: an edited day shows twice', '02 03 04 05 06 07', async () => {
+  it('a Replace undoes a split while another device splits the same series: every day shows once, the edited one too (8.11, 11.2)', async () => {
     const { f, day } = await piano()
     f.phoneA.online = f.phoneB.online = true
     await f.ann.editEvent(day(6), { title: 'Recital' }, 'this')
@@ -388,7 +466,9 @@ describe('7. a repeating event: one changes a day, the other the series', () => 
     offline(f.phoneA)
     await f.turnOn(f.wall, 'replace')
     await f.ann.editEvent(day(4), { title: 'Drums' }, 'thisAndFollowing')
-    return f
+    await allWell(f)
+    // Ben's split went with the Replace: the tablet had never seen it.
+    expect(await calendar(f)).toEqual(['02T17:00 Piano', '03T17:00 Piano', '04T17:00 Drums', '05T17:00 Drums', '06T17:00 Recital', '07T17:00 Drums'])
   })
 })
 
