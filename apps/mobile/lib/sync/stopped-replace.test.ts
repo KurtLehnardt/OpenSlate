@@ -477,6 +477,65 @@ describe('a merge leaves the later edit of another device (#432)', () => {
     expect(stopped).toBeGreaterThan(5)
   })
 
+  it.each([
+    ['renamed here', false],
+    ['restored here from a backup', false],
+    ['restored here from a backup, and the log compacted', false],
+    ['split here', true],
+  ])('a series %s, which the phone makes longer later: its end here stays only after a split (%s)', async (what, ours) => {
+    const until = (day: string) => `FREQ=WEEKLY;UNTIL=${day}T235959Z`
+    const h = await house([event('S', { recurrence_rule: until('20261231') }), event('Z', { recurrence_rule: 'FREQ=WEEKLY', start_time: '2027-02-02T17:00:00' })])
+    const backup = await exportJson(h.ipad.db)
+    await stoppedReplace(h, 0)
+    together(h, HOUR)
+    if (what.startsWith('restored')) await importBackup(h.ipad.db, backup)
+    else if (ours) {
+      await h.ipad.insert(...event('S2', { start_time: '2026-12-16T17:00:00', recurrence_rule: until('20261231') }))
+      await h.ipad.update('events', 'S', { recurrence_rule: until('20261215') })
+    } else await h.ipad.update('events', 'S', { title: 'Football' })
+    if (what.endsWith('compacted')) await compactChangeLog(h.ipad.db, { threshold: 0 })
+    together(h, 48 * HOUR)
+    await h.phone.update('events', 'S', { recurrence_rule: until('20270630') })
+    expect((await h.phone.sync()).kind).toBe('ok')
+    together(h, HOUR)
+    await merge(h)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await expectSame(h, ['events:S'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe(until(ours ? '20261215' : '20270630'))
+  })
+
+  it('a series split here, the upload stopped at any request, and the old series edited on the phone later: no day is there twice', async () => {
+    let stopped = 0
+    for (let requests = 0; requests < 40; requests++) {
+      const h = await house([event('S', { recurrence_rule: 'FREQ=WEEKLY' })], { batch: 1 })
+      await turnOffSync(h.ipad.db)
+      together(h, HOUR)
+      await h.ipad.insert(...event('S2', { start_time: '2026-12-16T17:00:00', recurrence_rule: 'FREQ=WEEKLY' }))
+      await h.ipad.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261215T235959Z' })
+      expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+      let done = 0
+      h.ck.onBefore(async (call) => {
+        if (call.method === 'modifyAtomic' && done++ === requests) h.ck.network = false
+      })
+      const { kind } = await h.ipad.upload()
+      h.ck.onBefore(null)
+      h.ck.network = true
+      if (kind !== 'error') break
+      stopped++
+      await turnOffSync(h.ipad.db)
+      together(h, HOUR)
+      // The phone has not seen the split yet.
+      await h.phone.update('events', 'S', { title: 'later' })
+      await hours(h, 26, [h.phone, h.tablet])
+      await merge(h)
+      expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+      await expectSame(h, ['events:S', 'events:S2'])
+      const days = expandEventRows((await h.phone.all('events')).map((e) => ({ ...e, exdates: [] })) as never, '2026-12-01T00:00:00', '2026-12-31T00:00:00').map((o) => o.start_time.slice(8, 10))
+      expect(days, `stopped after ${requests}`).toEqual(['02', '09', '16', '23', '30'])
+    }
+    expect(stopped).toBeGreaterThan(3)
+  })
+
   it('which series an edited occurrence is under in iCloud (sync.overrideMasters, #405) is forgotten at turn-off, and read from the whole zone by a merge', async () => {
     const at = { start_time: '2026-12-16T17:00:00', recurrence_parent_id: 'S', original_start: '2026-12-16T17:00:00' }
     const h = await house([event('S', { recurrence_rule: 'FREQ=WEEKLY' }), event('O', at)])
@@ -608,6 +667,19 @@ describe('a pantry amount counts once after a stopped upload and a merge (#432)'
     await uploadAllButTheEnd(h)
     expect(JSON.parse((await h.ipad.kv(KV_KEYS.uploadedPantry))!)).toEqual(['eggsM', 'flourM', 'oatsM', 'riceM'])
     expect((await h.ipad.engine.join(zone, { stopped: true })).kind).toBe('joined')
+    expect(await h.ipad.kv(KV_KEYS.uploadedPantry)).toBeNull()
+  })
+
+  it('a first upload, after the household was deleted from iCloud, forgets what was saved there', async () => {
+    const h = await house()
+    await turnOffSync(h.ipad.db)
+    await h.ipad.insert(...pantryItem('riceM', 'Rice', '2'))
+    expect((await h.ipad.engine.replace(zone)).kind).toBe('uploading')
+    h.ipad.tick(2 * 60_000)
+    await uploadAllButTheEnd(h)
+    expect(JSON.parse((await h.ipad.kv(KV_KEYS.uploadedPantry))!)).toEqual(['riceM'])
+    await h.ipad.engine.deleteHouseholdFromCloud(zone)
+    expect(await h.ipad.engine.turnOn()).toMatchObject({ kind: 'uploading', mode: 'first' })
     expect(await h.ipad.kv(KV_KEYS.uploadedPantry)).toBeNull()
   })
 })

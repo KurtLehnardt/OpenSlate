@@ -123,7 +123,8 @@ export const uploadKind = (marker: UploadMarker): UploadKind => marker.how ?? ma
 const UPLOAD_TEXT: Readonly<Record<UploadKind, string>> = {
   first: 'Uploading the household to iCloud',
   replace: "Replacing the household in iCloud with this device's data",
-  merge: "Merging this device's data with the household in iCloud",
+  // Also what "Use the household in iCloud" does with an upload that stopped, so it names no merge.
+  merge: 'Finishing the upload of the household to iCloud',
 }
 
 /** How far the first upload or a Replace has got (it runs table by table, 8.1 step 6). */
@@ -400,7 +401,7 @@ const TURN_OFF_UPLOAD: Readonly<Record<UploadKind, string>> = {
   replace:
     'This device is still replacing the household in iCloud. Turning off stops that before it is finished, and other devices can go on changing the household. Turning sharing on again on this device asks whether to merge with it or to replace it.',
   merge:
-    'This device is still merging its data with the household in iCloud. Turning off stops that before it is finished, and other devices can go on changing the household. Turning sharing on again on this device asks whether to merge with it or to replace it.',
+    'This device is still finishing the upload of the household to iCloud. Turning off stops that before it is finished, and other devices can go on changing the household. Turning sharing on again on this device asks whether to merge with it or to replace it.',
 }
 
 /** The warning before Turn off (11.1). */
