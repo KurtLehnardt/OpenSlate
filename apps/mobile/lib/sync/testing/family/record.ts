@@ -88,6 +88,7 @@ interface Moment {
 const NEVER_SENT = 'not sent before its device joined (11.2)'
 const REPLACED = 'the device that replaced the household had the row (11.2)'
 const STOPPED = 'a device that began to replace the household had the row (11.2)'
+const BOTH_SPLIT = ' (two people split the series on the same day, and one deleted the new series)'
 const DURING = 'deleted elsewhere while a Replace was uploading it (11.2)'
 const MERGED = 'the device that merged had the row (7.2 step 4)'
 
@@ -274,10 +275,17 @@ export class FamilyRecord {
           return !!had && [...final].some(([n, row]) => n.startsWith('events:') && this.rootOf(n) === root && !had.has(n) && seriesDays(row).includes(day))
         }
         const back = gone.filter((g) => !g.undone && !other(g)).sort((a, b) => Number(this.wholeRow(root, a.at)) - Number(this.wholeRow(root, b.at)))[0]
-        if (back) out.push(`a day deleted from a series is back: "${name}" ${day} of ${root}, deleted on ${back.by}${this.wholeRow(root, back.at) ? ' (a merge or a Replace chose the version that had it)' : ''}`)
+        if (back) out.push(`a day deleted from a series is back: "${name}" ${day} of ${root}, deleted on ${back.by}${this.wholeRow(root, back.at) ? ' (a merge or a Replace chose the version that had it)' : [...this.entries.values()].some((e) => this.rootOf(e.name) === root && this.bothSplit(e, back.by, back.at)) ? BOTH_SPLIT : ''}`)
       }
     }
     return out
+  }
+
+  /** Known fault: `by` deleted at `at` the new series of their split before it was sent, and another person had split the series on the same day. */
+  private bothSplit(e: Entry, by: string, at: number): boolean {
+    if (!e.name.startsWith('events:') || seriesLineage(e.name.slice('events:'.length)).day === null || !e.deletions.some((d) => d.by === by && d.at === at)) return false
+    const made = (mine: boolean) => e.versions.some((v) => v.fresh && (v.by === by) === mine)
+    return made(true) && made(false) && !e.versions.some((v) => v.by === by && v.sent)
   }
 
   /** The rows of a person who took a day out of a series and deleted the whole series before iCloud had heard of the first. */
@@ -577,7 +585,7 @@ export class FamilyRecord {
       // The same id entered again later (an undo, or a repeating meal's fixed ids) is not the deleted row coming back.
       const again = (d: Deletion) => e.versions.some((v) => v.at > d.at && v.fresh)
       const back = standing.find((d) => !again(d))
-      if (back) out.push(`${e.name} "${title(row)}" is back: ${back.by} deleted it (${back.what})`)
+      if (back) out.push(`${e.name} "${title(row)}" is back: ${back.by} deleted it (${back.what})${this.bothSplit(e, back.by, back.at) ? BOTH_SPLIT : ''}`)
       if (last && !this.valueExplained(e, row, final, byKey)) {
         out.push(`${e.name} shows a version that somebody had changed${this.lostToCutOff(e, row)}: ${text(row)}; entered: ${e.versions.map((v) => `[${v.by}${v.dropped ? ', dropped' : ''}${v.overwritten ? ', overwritten' : ''}] ${v.text}`).join(' ')}`)
       }

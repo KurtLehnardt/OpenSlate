@@ -362,6 +362,16 @@ describe('7. a repeating event: one changes a day, the other the series', () => 
     return f
   })
 
+  knownFault('both split the series on the same day, one deletes the new series before it is sent, and it is back (8.4)', 'two people split a series on the same day, and one deletes the new series before it is sent: it is back', '02 03', async () => {
+    const { f, id, day } = await piano()
+    await f.ann.editEvent(day(4), { title: 'Violin' }, 'thisAndFollowing')
+    await f.ann.deleteEvent(`${id}.20261204`, 'all')
+    await f.ben.editEvent(day(4), { title: 'Drums' }, 'thisAndFollowing')
+    f.phoneA.online = true
+    await f.phoneA.sync()
+    return f
+  })
+
   it('the iPad splits the series and replaces the household, and somebody renames the series meanwhile: every day shows once (8.11, 11.2)', async () => {
     const { f, id, day } = await piano()
     f.phoneB.online = true
