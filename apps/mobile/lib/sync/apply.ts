@@ -19,7 +19,7 @@
  */
 import type { Driver, SqlValue } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
-import { foldDuplicates, type PantryFields } from '../db/pantry-keys'
+import { byAge, foldDuplicates, type PantryFields } from '../db/pantry-keys'
 import { BackupError, columnsOf, validateRow, type BackupRow, type ColumnInfo } from '../db/row-validator'
 import { isSeriesOccurrence } from '../recurrence'
 import { toWallClock } from '../wallclock'
@@ -44,6 +44,7 @@ import {
   kvWriteJson,
   readFollowedDeletions,
   readInflight,
+  readKeptBack,
   readReplaceLeft,
   writeFollowedDeletions,
   writeReplaceLeft,
@@ -333,6 +334,24 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         parseRecordName(e[0])?.table === 'events' && isPlainObject(e[1]) && [e[1].master, e[1].other, e[1].start].every((x) => typeof x === 'string')
     )
   )
+  // Rows CloudKit refused, or that wait for such a row (8.1 step 3).
+  const keptBack = await readKeptBack(t)
+  /**
+   * Whether a row here is kept back and iCloud has no version of it: no other device has it. It gives its place to a
+   * row that iCloud has (8.5, #422), or that one would be deleted everywhere for a row nobody else gets. A row that
+   * could go now, after an edit or an app update, counts too: it is still not in iCloud.
+   */
+  const onlyHere = async (table: string, id: unknown): Promise<boolean> => {
+    const name = recordName(table, String(id))
+    // A version of it in this batch, or waiting in quarantine, is one iCloud has.
+    return keptBack.has(name) && !toWrite.has(name) && !waiting(name) && (await knownOf(name))?.deleted !== false
+  }
+  /** The rows that can win a place: not one that is only here, unless there is no other. */
+  const contenders = async <T extends { id: string }>(table: string, rows: readonly T[]): Promise<readonly T[]> => {
+    const out: T[] = []
+    for (const r of rows) if (!(await onlyHere(table, r.id))) out.push(r)
+    return out.length > 0 ? out : rows
+  }
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
   // subquery: change_log has no (table_name, row_id) index.
   const pending = new Map<string, 'I' | 'U' | 'D'>()
@@ -596,13 +615,17 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const p = parseRecordName(rec.name)
     if (!winner || !p || known.get(rec.name)?.changeTag !== rec.changeTag) return false
     const name = recordName(winner.table, winner.rowId)
+    if (await onlyHere(winner.table, winner.rowId)) return false
     if (deletionNames.has(name) || pending.get(name) === 'D' || !isSyncTable(winner.table) || !(await rowExists(winner.table, winner.rowId))) return false
     return !!(await t.get(`SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND op <> 'D' LIMIT 1`, [p.table, p.rowId]))
   }
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue
-    if (decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D') || (await beforeItsMove(rec))) continue
+    // A person who deleted a winner that is only here (#422) emptied no place: iCloud had given it to this row.
+    const winner = parseRecordName(followed.folds[rec.name] ?? '')
+    const theirs = decidedByPerson(followed, rec.name, (n) => pending.get(n) === 'D') && !(winner && (await onlyHere(winner.table, winner.rowId)))
+    if (theirs || (await beforeItsMove(rec))) continue
     if (run !== '') {
       // It may be a person's own deletion of the row: it followed only if this version goes with a row deleted in the same run.
       const { t: table, data, shape } = rec.fields
@@ -990,13 +1013,43 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       // The row it lost to took its amount and iCloud does not have that yet (it goes with or after this deletion, 8.1
       // step 2): it loses again, whatever its key, without a second merge (#411). A version of that row in this batch
       // does not have the amount: then the two are merged as any others.
+      /** By winner that is only here: the rows it merged, which are back. */
+      const back = new Map<string, Write[]>()
       for (const w of tableWrites) {
         const winner = derived.has(w.name) ? parseRecordName(followed.folds[w.name] ?? '') : null
         if (!winner) continue
         const name = recordName(winner.table, winner.rowId)
+        if (await onlyHere(winner.table, winner.rowId)) {
+          back.set(winner.rowId, [...(back.get(winner.rowId) ?? []), w])
+          continue
+        }
         if (toWrite.has(name) || !pending.has(name) || !(await rowExists(winner.table, winner.rowId))) continue
         folds.push({ table: nk.table, loser: w.id, winner: winner.rowId })
         await loseIncoming(w)
+      }
+      // CloudKit refused the row that won (#422): the oldest of those it merged takes its place, and its amount, which has
+      // theirs in it already. Not when that one was edited since: then its own amount is the latest that a person gave.
+      for (const [id, merged] of back) {
+        const refused = await localRow(nk.table, id)
+        if (!refused) continue
+        const stays = [...merged].sort((a, b) => byAge(a.row, b.row))[0]
+        for (const w of merged) {
+          if (w === stays) continue
+          folds.push({ table: nk.table, loser: w.id, winner: stays.id })
+          await loseIncoming(w)
+        }
+        folds.push({ table: nk.table, loser: id, winner: stays.id })
+        await loseLocal(nk.table, id)
+        const { fields } = foldDuplicates([stays.row, refused], pantryFields)
+        const latest = String(stays.row.updated_at) > String(refused.updated_at) ? stays.row : refused
+        Object.assign(stays.row, {
+          quantity: latest.quantity,
+          unit: latest.unit,
+          category: fields.category,
+          expires_on: fields.expires_on,
+          is_staple: fields.is_staple ? 1 : 0,
+          updated_at: latest.updated_at,
+        })
       }
     }
     // A local row with an incoming version is represented by that version (which may move it to another key).
@@ -1044,15 +1097,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
           ...incoming.map((x) => ({ id: x.id, created_at: x.row.created_at, updated_at: x.row.updated_at, row: x.row, w: x })),
           ...locals.map((r) => ({ id: String(r.id), created_at: r.created_at, updated_at: r.updated_at, row: r, w: null })),
         ]
-        const fieldsOf = (h: Holder): PantryFields => ({
-          quantity: (h.row.quantity ?? null) as string | null,
-          unit: (h.row.unit ?? null) as string | null,
-          category: (h.row.category ?? null) as string | null,
-          expires_on: (h.row.expires_on ?? null) as string | null,
-          is_staple: h.row.is_staple === 1,
-        })
-        const { survivor, fields, losers } = foldDuplicates(holders, fieldsOf)
-        for (const l of losers) {
+        const fieldsOf = (h: Holder): PantryFields => pantryFields(h.row)
+        const { fields } = foldDuplicates(holders, fieldsOf)
+        const { survivor } = foldDuplicates(await contenders(nk.table, holders), fieldsOf)
+        for (const l of holders) {
+          if (l === survivor) continue
           folds.push({ table: nk.table, loser: l.id, winner: survivor.id })
           if (l.w) await loseIncoming(l.w)
           else await loseLocal(nk.table, l.id)
@@ -1076,7 +1125,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         ...incoming.map((x) => ({ id: x.id, createdAt: String(x.row.created_at ?? ''), w: x as Write | null })),
         ...locals.map((r) => ({ id: String(r.id), createdAt: String(r.created_at ?? ''), w: null as Write | null })),
       ]
-      const winner = keyWinner(nk.rule, holders)
+      const winner = keyWinner(nk.rule, await contenders(nk.table, holders))
       for (const h of holders) {
         if (h === winner) continue
         folds.push({ table: nk.table, loser: h.id, winner: winner.id })
@@ -1371,8 +1420,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       }
       for (const group of byDay.values()) {
         if (group.length < 2 || !group.some((r) => writtenIds.has(r.id))) continue
-        const [keep, ...rest] = group.sort((a, b) => rank(a.status) - rank(b.status) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-        for (const r of rest) {
+        group.sort((a, b) => rank(a.status) - rank(b.status) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        const [keep] = await contenders('task_completions', group)
+        for (const r of group) {
+          if (r === keep) continue
           lost.add(recordName('task_completions', r.id))
           folds.push({ table: 'task_completions', loser: r.id, winner: keep.id })
           await t.run('DELETE FROM task_completions WHERE id = ?', [r.id])
@@ -1596,6 +1647,15 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     refetch,
   }
 }
+
+/** The fields of a pantry row that a fold merges (8.5). */
+const pantryFields = (row: BackupRow): PantryFields => ({
+  quantity: (row.quantity ?? null) as string | null,
+  unit: (row.unit ?? null) as string | null,
+  category: (row.category ?? null) as string | null,
+  expires_on: (row.expires_on ?? null) as string | null,
+  is_staple: row.is_staple === 1,
+})
 
 /** Thrown inside a table's savepoint to undo its writes: these parked rows could not be written. */
 class UndoTable extends Error {
