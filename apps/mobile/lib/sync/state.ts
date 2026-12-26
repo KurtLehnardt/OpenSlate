@@ -11,6 +11,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS, type KvKey } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { recordName, SYNC_TABLES } from './codec'
+import { seriesVersion, type SeriesVersion } from './series'
 import type { Scope, ZoneRef } from './types'
 
 export async function kvRead(d: Driver, key: KvKey): Promise<string | null> {
@@ -550,6 +551,36 @@ export async function noteOverrideMasters(d: Driver, versions: OverrideVersions,
     else masters[name] = master
   }
   await kvWriteJson(d, KV_KEYS.syncOverrideMasters, masters)
+}
+
+/** Per series, what its last version in iCloud that this device knew had (sync.seriesBase, 8.11 rule 1). An entry not of its shape is left out. */
+export async function readSeriesBase(d: Driver): Promise<Record<string, SeriesVersion>> {
+  const v = await kvReadJson<unknown>(d, KV_KEYS.syncSeriesBase)
+  return Object.fromEntries(
+    Object.entries(isPlain(v) ? v : {}).filter(
+      (e): e is [string, SeriesVersion] =>
+        isPlain(e[1]) && typeof e[1].rule === 'string' && typeof e[1].start === 'string' && Array.isArray(e[1].exdates) && e[1].exdates.every((x) => typeof x === 'string')
+    )
+  )
+}
+
+/**
+ * Keep sync.seriesBase in step: `inCloud` are versions of events rows that this device just applied, resolved a conflict
+ * with or saved, by id. A series without a pending entry is here as iCloud has it, which also fills in what a device
+ * that synced before the key lacks.
+ */
+export async function noteSeriesBase(d: Driver, inCloud: ReadonlyMap<string, SeriesVersion | null>): Promise<void> {
+  const base = await readSeriesBase(d)
+  const pending = new Set((await d.all<{ row_id: string }>(`SELECT DISTINCT row_id FROM change_log WHERE table_name = 'events'`)).map((r) => r.row_id))
+  const now: Record<string, SeriesVersion> = {}
+  for (const row of await d.all<{ id: string; recurrence_rule: string; start_time: string; exdates: string }>(
+    'SELECT id, recurrence_rule, start_time, exdates FROM events WHERE recurrence_rule IS NOT NULL ORDER BY id'
+  )) {
+    const version = !pending.has(row.id) ? seriesVersion(row) : inCloud.has(row.id) ? inCloud.get(row.id) : base[row.id]
+    if (version) now[row.id] = version
+  }
+  if (Object.keys(now).length === 0) await kvDelete(d, KV_KEYS.syncSeriesBase)
+  else await kvWriteJson(d, KV_KEYS.syncSeriesBase, now)
 }
 
 export async function isSyncEnabled(d: Driver): Promise<boolean> {

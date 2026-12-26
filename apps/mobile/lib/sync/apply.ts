@@ -34,17 +34,20 @@ import {
   type SyncCodec,
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
-import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
+import { endsSooner, mergeSeries, noSeriesChanges, seriesVersion, settleSeries, type SeriesRest, type SeriesVersion } from './series'
+import { addMs, isStamp, makeStamp, maxIso, stampDevice, stampTime } from './stamps'
 import {
   decidedByPerson,
   deleteLogEntries,
   kvDelete,
   kvReadJson,
   kvWriteJson,
+  noteSeriesBase,
   readFollowedDeletions,
   readInflight,
   readKeptBack,
   readReplaceLeft,
+  readSeriesBase,
   settleDecidedByPerson,
   waitsForReplace,
   writeFollowedDeletions,
@@ -415,6 +418,28 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const pushLocal: string[] = []
   /** Events versions that lost to a pending local edit (8.3 rule 4): their master can still move the row (#288). */
   const losing: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
+  // Repeating events that changed here and on another device (8.11).
+  const seriesBase = await readSeriesBase(t)
+  /** The versions of series that this batch brought, as received. */
+  const seriesInCloud = new Map<string, SeriesVersion | null>()
+  const seriesChanges = noSeriesChanges()
+  /**
+   * Merge the deleted days and the end of a series that changed on two devices (8.11 rule 1): the columns of the winner that
+   * change with it, or null. A version this device sent itself and edited since is no other person's.
+   */
+  const mergeOf = (id: string, won: BackupRow, lost: BackupRow): { patch: { recurrence_rule: string; exdates: string } | null; rest: SeriesRest | null } | null => {
+    const [w, l] = [seriesVersion(won), seriesVersion(lost)]
+    if (!w || !l) return null
+    const { rule, exdates, rest } = mergeSeries(seriesBase[id] ?? null, w, l)
+    const same = rule === w.rule && exdates.length === w.exdates.length && exdates.every((x) => w.exdates.includes(x))
+    return { patch: same ? null : { recurrence_rule: rule, exdates: JSON.stringify(exdates) }, rest }
+  }
+  /** Change columns of an events row and keep its updated_at (the touch trigger would replace an unchanged one). */
+  const patchEvent = async (id: string, patch: { recurrence_rule: string; exdates: string }, updatedAt: unknown) => {
+    await t.run(`UPDATE events SET recurrence_rule = ?, exdates = ?, updated_at = '#' WHERE id = ?`, [patch.recurrence_rule, patch.exdates, id])
+    await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [updatedAt as SqlValue, id])
+  }
+
   /** Change tags of the quarantine entries this batch started with. */
   const quarantinedAtStart = new Map<string, string>()
 
@@ -787,6 +812,19 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // Sticky removal (8.4): the local version wins and R was removed.
         await t.run('UPDATE members SET deleted_at = ? WHERE id = ?', [row.deleted_at, rowId])
       }
+      if (table === 'events' && local) {
+        seriesInCloud.set(rowId, seriesVersion(row))
+        const ownSend = (inflight[rec.name]?.includes(stamp) ?? false) && stampDevice(stamp) === env.deviceId
+        const merge = ownSend ? null : mergeOf(rowId, local, row)
+        if (merge) {
+          seriesChanges.changed.add(rowId)
+          if (merge.rest) seriesChanges.merged.set(rowId, merge.rest)
+          if (merge.patch) {
+            await patchEvent(rowId, merge.patch, local.updated_at)
+            if (endsSooner(seriesVersion(local)!, seriesVersion({ ...local, ...merge.patch })!)) seriesChanges.ended.add(rowId)
+          }
+        }
+      }
       continue
     }
 
@@ -798,6 +836,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // merged row gets a new stamp and is pushed.
         row.deleted_at = local.deleted_at
         row.updated_at = maxIso(nowIso, addMs(stampTime(stamp), 1))
+      }
+      if (table === 'events' && local) {
+        const merge = mergeOf(rowId, row, local)
+        if (merge?.patch) Object.assign(row, merge.patch)
+        if (merge?.rest) seriesChanges.merged.set(rowId, merge.rest)
       }
     }
     toWrite.set(rec.name, { name: rec.name, table, id: rowId, row, received, before: local, rec, stamp, decision, firstSeenAt: c.firstSeenAt })
@@ -1530,6 +1573,31 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     else await kvWriteJson(t, KV_KEYS.syncOtherMasters, otherMasters)
   }
 
+  // --- repeating events (8.11 rules 3 to 7), after writing -----------------------
+  for (const w of written) {
+    if (w.table !== 'events') continue
+    seriesInCloud.set(w.id, seriesVersion(w.received))
+    const [was, now] = [seriesVersion(w.before), seriesVersion(w.row)]
+    if (now) {
+      seriesChanges.changed.add(w.id)
+      if (!was) seriesChanges.arrived.add(w.id)
+      else if (endsSooner(was, now)) seriesChanges.ended.add(w.id)
+    } else if (w.row.recurrence_parent_id !== null && (w.before?.recurrence_parent_id !== w.row.recurrence_parent_id || w.before?.original_start !== w.row.original_start)) {
+      seriesChanges.placed.add(w.id)
+    }
+  }
+  for (const name of [...moved, ...movedOnly.map((m) => recordName(m.table, m.id))]) seriesChanges.placed.add(parseRecordName(name)!.rowId)
+  for (const id of [...seriesChanges.merged.keys()]) if (!(await rowExists('events', id)) || waiting(recordName('events', id))) seriesChanges.merged.delete(id)
+  await settleSeries(t, seriesChanges, {
+    waiting: (id) => waiting(recordName('events', id)),
+    contenders: (rows) => contenders('events', rows),
+    changed: (id) => void pushLocal.push(id),
+    removed: (id, winner) => {
+      lost.add(recordName('events', id))
+      if (winner !== undefined) folds.push({ table: 'events', loser: id, winner })
+    },
+  })
+
   // --- foreign_key_check must be empty -----------------------------------------
   const broken = await t.all<{ table: string; rowid: number | null }>('PRAGMA foreign_key_check')
   if (broken.length > 0) {
@@ -1695,6 +1763,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       [e.name, e.table, e.rowId, e.reason, e.detail, e.shape, e.stamp, e.changeTag, e.systemFields, e.data, e.firstSeenAt ?? nowIso]
     )
   }
+
+  await noteSeriesBase(t, seriesInCloud)
 
   return {
     paused: null,

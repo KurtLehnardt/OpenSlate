@@ -206,6 +206,12 @@ export const KV_KEYS = {
    */
   syncOverrideMasters: 'sync.overrideMasters',
   /**
+   * JSON { "<events id>": { "rule", "start", "exdates" } }: per series, its repeat rule, start and deleted days in its last
+   * version in iCloud that this device pulled or saved. Two versions of a series are merged against it (section 8.11). A
+   * series that is not listed has no such version, or the device synced before this key.
+   */
+  syncSeriesBase: 'sync.seriesBase',
+  /**
    * JSON { "<events record name>": ["<events record name>", ...] }: series whose pending save
    * waited for a new series master held back or waiting, because the series ended before that
    * master started (section 8.1 step 3, #317). The series keeps waiting for those masters while

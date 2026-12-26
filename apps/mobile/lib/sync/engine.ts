@@ -46,6 +46,7 @@ import {
 } from './codec'
 import { FileSync, logUnsentMediaRows, markMediaBaseline, noteFileRecords, startMediaBaseline, type SyncFileStore } from './files'
 import { CASCADE_CHILDREN, NATURAL_KEYS, NATURAL_KEY_TABLES } from './merge'
+import { seriesVersion, type SeriesVersion } from './series'
 import { addMs, compareStamps, EPOCH_ISO, isStamp, makeStamp, maxIso, nextStamp, stampTime } from './stamps'
 import {
   addInflight,
@@ -69,6 +70,7 @@ import {
   noteFirstUpload,
   noteOverrideMasters,
   noteReplacing,
+  noteSeriesBase,
   readFollowedDeletions,
   readHeldBack,
   readInflight,
@@ -1508,6 +1510,7 @@ export class SyncEngine {
       await this.ackDeletes(t, deletedItems, high)
       // Before the next pull too: a person may split the series again while this push runs, and the rest is planned again.
       await noteOverrideMasters(t, new Map(saved.flatMap((s) => (byName.get(s.name)?.table === 'events' ? [[s.name, byName.get(s.name)?.master ?? null] as const] : []))))
+      await noteSeriesBase(t, this.savedSeries(saved.flatMap((s) => byName.get(s.name) ?? []).flatMap((i) => (i.table === 'events' && i.op.kind === 'save' ? [{ id: i.id, fields: i.op.fields }] : []))))
       for (const item of deletedItems) {
         if (hb[item.name]) {
           delete hb[item.name]
@@ -1522,6 +1525,11 @@ export class SyncEngine {
       const refused = await kvReadJson<RefusedDeletion>(t, KV_KEYS.syncRefusedDeletion)
       if (refused && deleted.includes(refused.name)) await kvDelete(t, KV_KEYS.syncRefusedDeletion)
     })
+  }
+
+  /** The series among events rows that were just saved, as they were sent (sync.seriesBase, 8.11 rule 1). */
+  private savedSeries(rows: readonly { id: string; fields: { data?: unknown } }[]): Map<string, SeriesVersion | null> {
+    return new Map(rows.map((r) => [r.id, seriesVersion(JSON.parse(String(r.fields.data)) as Record<string, unknown>)]))
   }
 
   /** Before a batch is sent: the stamps of its saves, so rule 4 of 8.3 knows them if the acknowledgement is lost. */
@@ -1832,10 +1840,13 @@ export class SyncEngine {
     for (const rec of records) {
       if (parseRecordName(rec.name)?.table !== 'events') continue
       const theirs = this.zoneRow(rec)?.recurrence_parent_id ?? null
-      const local = await this.db.get<{ recurrence_parent_id: string | null }>('SELECT recurrence_parent_id FROM events WHERE id = ?', [
-        parseRecordName(rec.name)!.rowId,
-      ])
+      const local = await this.db.get<{ recurrence_parent_id: string | null; recurrence_rule: string | null }>(
+        'SELECT recurrence_parent_id, recurrence_rule FROM events WHERE id = ?',
+        [parseRecordName(rec.name)!.rowId]
+      )
       if (local && (local.recurrence_parent_id ?? null) !== theirs) return true
+      // A series with another end: the new series of the split that ended it is in the zone too, and takes over its later days (8.11 rule 4).
+      if (local && local.recurrence_rule !== null && (this.zoneRow(rec)?.recurrence_rule ?? null) !== local.recurrence_rule) return true
     }
     return false
   }
@@ -2223,6 +2234,8 @@ export class SyncEngine {
       const tz = (await this.db.get<{ timezone: string }>('SELECT timezone FROM households'))?.timezone ?? 'UTC'
       values = [row.task_id, row.member_id, householdDay(row.completed_at, tz)]
     } else return null
+    // An edited day of a series has its own place (8.11 rule 7).
+    if (table === 'events' && row.recurrence_parent_id && row.original_start) values = [row.recurrence_parent_id, row.original_start]
     return values.some((v) => v === null || v === undefined) ? null : JSON.stringify([table, ...values])
   }
 
@@ -2951,7 +2964,7 @@ export class SyncEngine {
   private async ackUpload(
     ctx: Ctx,
     marker: UploadMarker | null,
-    done: readonly { up: { table: string; id: string; name: string; stamp: string; master: string | null }; changeTag: string; systemFields: string }[],
+    done: readonly { up: { table: string; id: string; name: string; stamp: string; master: string | null; fields: RowFields }; changeTag: string; systemFields: string }[],
     held: readonly NotUploaded[],
     waiting: readonly NotUploaded[],
     seriesWaits: Readonly<Record<string, string[]>> = {},
@@ -2973,6 +2986,7 @@ export class SyncEngine {
       const pantry = done.flatMap((d) => (d.up.table === 'pantry_items' ? [d.up.id] : []))
       if (pantry.length > 0) await kvWriteJson(t, KV_KEYS.uploadedPantry, [...new Set([...((await kvReadJson<string[]>(t, KV_KEYS.uploadedPantry)) ?? []), ...pantry])])
       await noteOverrideMasters(t, new Map([...this.overrideVersions(seen), ...done.flatMap(({ up }) => (up.table === 'events' ? [[up.name, up.master] as const] : []))]))
+      await noteSeriesBase(t, this.savedSeries(done.flatMap(({ up }) => (up.table === 'events' ? [{ id: up.id, fields: up.fields }] : []))))
       // Replace: the entry of a row not sent that nobody here edited since it was chosen is no person's (#436).
       const upload = held.length + waiting.length > 0 ? await readUploadMarker(t) : null
       const replaceHeld = upload?.mode === 'replace' ? await this.replaceHeld(t) : {}

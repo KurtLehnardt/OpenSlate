@@ -1,0 +1,386 @@
+/**
+ * Repeating events that two people change at the same time (docs/specs/household-sync.md 8.11, #453, #454, #455): the
+ * merge of the deleted days and the end of a series, and what follows from it for the series that splits made and for the
+ * edited days. The merge is a pure function. `settleSeries` runs after a batch is written and reads only the rows, so
+ * every device comes to the same result.
+ */
+import type { Driver } from '../db/driver'
+import { sameRule } from '../event-repeat'
+import {
+  isDeletedFromMark,
+  isDeletedSlot,
+  isSeriesOccurrence,
+  seriesEndBound,
+  seriesLineage,
+  shiftWallClock,
+  splitRule,
+  wallClockDiffMs,
+} from '../recurrence'
+import { keyWinner } from './merge'
+
+/** What is merged of a series: its repeat rule with the end in it, its deleted days, and the start they are counted from. */
+export interface SeriesVersion {
+  rule: string
+  start: string
+  exdates: string[]
+}
+
+/** The series in an events row (one read from the database, or one a record holds), or null when it is not one. */
+export function seriesVersion(row: Readonly<Record<string, unknown>> | null | undefined): SeriesVersion | null {
+  if (!row || typeof row.recurrence_rule !== 'string' || typeof row.start_time !== 'string') return null
+  return { rule: row.recurrence_rule, start: row.start_time, exdates: exdatesOf(row.exdates) }
+}
+
+function exdatesOf(text: unknown): string[] {
+  try {
+    const list: unknown = JSON.parse(String(text))
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+// --- days and ends ------------------------------------------------------------------------
+
+const dayOf = (wallClock: string) => wallClock.slice(0, 10)
+const LAST_SECOND = 'T23:59:59'
+const moveDay = (day: string, days: number) => dayOf(shiftWallClock(`${day}T00:00:00`, days * 86_400_000))
+const daysBetween = (from: string, to: string) => wallClockDiffMs(`${to}T00:00:00`, `${from}T00:00:00`) / 86_400_000
+const uniqueSorted = (xs: readonly string[]) => [...new Set(xs)].sort()
+
+const isEnd = (part: string) => /^\s*(COUNT|UNTIL)=/i.test(part)
+const endOf = (rule: string) => rule.replace(/^RRULE:/i, '').split(';').filter(isEnd).join(';').trim().toUpperCase()
+function withoutEnd(rule: string): string {
+  const prefix = /^RRULE:/i.exec(rule)?.[0] ?? ''
+  return prefix + rule.slice(prefix.length).split(';').filter((p) => !isEnd(p)).join(';')
+}
+
+/** The last day a series can have; null when it does not end. */
+function lastDay({ rule, start }: { rule: string; start: string }): string | null {
+  const bound = seriesEndBound(rule, start)
+  if (bound === null) return null
+  // An UNTIL at the start of a day leaves out that day.
+  return `${dayOf(bound)}${start.slice(10)}` > bound ? moveDay(dayOf(bound), -1) : dayOf(bound)
+}
+
+/** Whether a series that ends on day `a` ends sooner than one that ends on day `b` (null: never). */
+const sooner = (a: string | null, b: string | null) => a !== null && (b === null || a < b)
+
+/** The rule of a series that has no day after the time `last` any more. One with no day before that keeps the rule and never shows. */
+function endedAfter(rule: string, start: string, last: string): string {
+  const day = dayOf(last)
+  const next = `${day}${start.slice(10)}` > last ? day : moveDay(day, 1)
+  return splitRule(rule, start, `${next}T00:00:00`).before ?? `${withoutEnd(rule)};UNTIL=${moveDay(next, -1).replace(/-/g, '')}T235959Z`
+}
+
+// --- rule 1: two versions of a series -------------------------------------------------------
+
+/** What the two sides did to days that the merged series no longer has: the series that a split made of them take it over (rule 4). */
+export interface SeriesRest {
+  /** The last day of the merged series. */
+  after: string
+  /** Days that one side deleted, later than that. */
+  deleted: string[]
+  /** One side deleted every day after this mark, and the split of the other side, if any, left the series with this last day. */
+  deletedFrom: { mark: string; other: string | null } | null
+  /** The end that one side gave the series while the other split it: the day the series had ended on, and the new one. */
+  end: { was: string | null; now: string | null } | null
+}
+
+export interface SeriesMerge {
+  rule: string
+  exdates: string[]
+  /** Null when neither side made the series end sooner. */
+  rest: SeriesRest | null
+}
+
+/**
+ * The repeat rule and the deleted days of a series that changed on two devices at the same time (8.11 rule 1). `won` is
+ * the version that wins on its stamp (8.3), which every other column comes from, and `base` the last version that both
+ * were made from, when this device knows it.
+ */
+export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost: SeriesVersion): SeriesMerge {
+  /** The days a version deleted since `base`, as that version counts them. */
+  const added = (v: SeriesVersion) => {
+    const had = new Set(base ? base.exdates.map((x) => shiftWallClock(x, wallClockDiffMs(v.start, base.start))) : [])
+    return v.exdates.filter((x) => !had.has(x))
+  }
+  const moved = wallClockDiffMs(won.start, lost.start)
+  const [byWon, byLost] = [added(won), added(lost).map((x) => shiftWallClock(x, moved))]
+
+  const was = base ? lastDay(base) : null
+  const [wonLast, lostLast] = [lastDay(won), lastDay(lost)]
+  /** Whether a version made the series end sooner than `base` did. The end of one that only moved to other days did not change. */
+  const shortened = (v: SeriesVersion, last: string | null) => !base || (endOf(v.rule) !== endOf(base.rule) && sooner(last, was))
+  const [wonShort, lostShort] = [shortened(won, wonLast), shortened(lost, lostLast)]
+  let rule = won.rule
+  if (lostShort && sooner(lostLast, wonLast)) rule = endedAfter(won.rule, won.start, `${lostLast}${LAST_SECOND}`)
+  else if (base && !lostShort && endOf(lost.rule) !== endOf(base.rule) && sameRule(won.rule, base.rule) && sameRule(withoutEnd(lost.rule), withoutEnd(base.rule))) rule = lost.rule
+
+  let rest: SeriesRest | null = null
+  const after = lastDay({ rule, start: won.start })
+  if (after !== null && (wonShort || lostShort)) {
+    const sides = [
+      { days: byWon, last: wonLast, rule: won.rule },
+      { days: byLost, last: lostLast, rule: lost.rule },
+    ]
+    rest = {
+      after,
+      deleted: uniqueSorted(sides.flatMap((s) => s.days).filter((x) => !isDeletedFromMark(x) && dayOf(x) > after)),
+      deletedFrom: null,
+      end: null,
+    }
+    if (base) {
+      sides.forEach((s, i) => {
+        const mark = s.days.filter(isDeletedFromMark).sort()[0]
+        if (mark !== undefined) rest!.deletedFrom = { mark, other: sides[1 - i].last }
+        if (s.last !== after && endOf(s.rule) !== endOf(base.rule)) rest!.end = { was, now: s.last }
+      })
+    }
+  }
+  return { rule, exdates: uniqueSorted([...won.exdates, ...byLost]), rest }
+}
+
+/** Whether version `now` of a series ends sooner than version `before` did, and not only because it moved. */
+export const endsSooner = (before: SeriesVersion, now: SeriesVersion): boolean =>
+  endOf(before.rule) !== endOf(now.rule) && sooner(lastDay(now), lastDay(before))
+
+// --- rules 3 to 7: after the batch is written -------------------------------------------------
+
+/** What a batch did to the repeating events, by events id. */
+export interface SeriesChanges {
+  /** Series whose two versions were merged, with what a split made of their later days takes over. */
+  merged: Map<string, SeriesRest>
+  /** Series that were written and not here before. */
+  arrived: Set<string>
+  /** Series that were written or merged. */
+  changed: Set<string>
+  /** Of those, the ones that end sooner than they did here. */
+  ended: Set<string>
+  /** Edited days that were not here before, or under another series or day. */
+  placed: Set<string>
+}
+
+export const noSeriesChanges = (): SeriesChanges => ({ merged: new Map(), arrived: new Set(), changed: new Set(), ended: new Set(), placed: new Set() })
+
+export interface SettleHooks {
+  /** Whether a newer version of the row waits in quarantine: the row is left alone. */
+  waiting: (id: string) => boolean
+  /** The rows that can win a place (8.5, #422). */
+  contenders: <T extends { id: string }>(rows: readonly T[]) => Promise<readonly T[]>
+  /** The row was changed here, and is to be sent. */
+  changed: (id: string) => void
+  /** The row was deleted here, for the other one when it lost its place to it. */
+  removed: (id: string, winner?: string) => void
+}
+
+interface Series {
+  id: string
+  /** Null for a new "series" that a split made and that does not repeat. */
+  rule: string | null
+  start: string
+  exdates: string[]
+  updatedAt: string
+  /** The first series, and the day of the split that made this one, null for the first. */
+  root: string
+  cut: string | null
+  dirty: boolean
+}
+
+interface EditedDay {
+  id: string
+  series: string
+  slot: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Settle the series and edited days that a batch touched (8.11 rules 3 to 7). Rows keep their updated_at, so a real edit still wins. */
+export async function settleSeries(t: Driver, step: SeriesChanges, hooks: SettleHooks): Promise<void> {
+  if (step.arrived.size + step.changed.size + step.placed.size === 0) return
+  const rows = await t.all<Record<string, string | null>>(
+    `SELECT id, start_time, recurrence_rule, recurrence_parent_id, original_start, exdates, created_at, updated_at FROM events
+      WHERE recurrence_rule IS NOT NULL OR recurrence_parent_id IS NOT NULL OR id GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+      ORDER BY id`
+  )
+  const series = new Map<string, Series>()
+  const edited: EditedDay[] = []
+  for (const r of rows) {
+    const id = r.id!
+    if (r.recurrence_parent_id !== null) {
+      if (r.original_start !== null && r.recurrence_rule === null) {
+        edited.push({ id, series: r.recurrence_parent_id, slot: r.original_start, createdAt: r.created_at ?? '', updatedAt: r.updated_at! })
+      }
+      continue
+    }
+    const { root, day } = seriesLineage(id)
+    series.set(id, { id, rule: r.recurrence_rule, start: r.start_time!, exdates: exdatesOf(r.exdates), updatedAt: r.updated_at!, root, cut: day, dirty: false })
+  }
+  const ended = new Set(step.ended)
+  /** Series that were ended below: one with no day left goes. */
+  const cutHere = new Set<Series>()
+
+  const generates = (s: Series, slot: string) => s.rule !== null && isSeriesOccurrence({ start_time: s.start, recurrence_rule: s.rule }, slot)
+  /** The series that splits made of the days after those of `s`, the soonest first. */
+  const laterThan = (s: Series) =>
+    [...series.values()].filter((x) => x.root === s.root && x.cut !== null && x.cut > (s.cut ?? '')).sort((a, b) => (a.cut! < b.cut! ? -1 : 1))
+  /** The first day that a split took out of the series before: the day of the split, or an earlier one its series was moved to. */
+  const begins = (s: Series) => (s.cut! < dayOf(s.start) ? s.cut! : dayOf(s.start))
+  /** How many days a series was moved since the split that made it. */
+  const movedBy = (s: Series) => (s.cut === null ? 0 : daysBetween(s.cut, dayOf(s.start)))
+
+  /** Where the slot of `s` is now that a split took it: null when no split did, 'gone' when the new series has no such day. */
+  const follow = (s: Series, slot: string): { series: Series; slot: string } | 'gone' | null => {
+    const day = moveDay(dayOf(slot), -movedBy(s))
+    const later = laterThan(s)
+    const next = later.filter((x) => x.cut! <= day).at(-1)
+    if (!next) return later.some((x) => dayOf(x.start) <= day) ? 'gone' : null
+    if (hooks.waiting(next.id)) return null
+    const there = `${moveDay(day, movedBy(next))}${next.start.slice(10)}`
+    return generates(next, there) ? { series: next, slot: there } : 'gone'
+  }
+
+  const endAfter = (s: Series, last: string) => {
+    s.rule = endedAfter(s.rule!, s.start, last)
+    s.dirty = true
+    ended.add(s.id)
+    cutHere.add(s)
+    const end = lastDay({ rule: s.rule, start: s.start })
+    for (const x of s.exdates) if (end !== null && dayOf(x) > end) takeOver(s, x)
+  }
+  /** A deleted day of `from` that it no longer has: deleted in the series that has the day now. */
+  const takeOver = (from: Series, x: string) => {
+    if (!isDeletedFromMark(x)) {
+      const now = follow(from, x)
+      if (now && now !== 'gone') deleteDay(now.series, now.slot)
+      return
+    }
+    const next = laterThan(from).filter((s) => s.cut! <= moveDay(dayOf(x), -movedBy(from))).at(-1)
+    if (next) deleteFrom(next, from, x)
+  }
+  const deleteDay = (s: Series, x: string) => {
+    if (s.exdates.includes(x)) return
+    s.exdates = uniqueSorted([...s.exdates, x])
+    s.dirty = true
+  }
+  /** Delete the days of `s` after the mark `x` of `from`, another series of the same line. */
+  const deleteFrom = (s: Series, from: Series, x: string) => {
+    if (s.rule === null || hooks.waiting(s.id)) return
+    const since = (y: Series) => wallClockDiffMs(y.start, y.cut === null ? `${dayOf(y.start)}T00:00:00` : `${y.cut}T00:00:00`)
+    const mark = shiftWallClock(x, since(s) - since(from))
+    deleteDay(s, mark)
+    const last = lastDay({ rule: s.rule, start: s.start })
+    if (last === null || `${last}${LAST_SECOND}` > mark) endAfter(s, mark)
+  }
+
+  // Rule 4: what one side did to days that the other side's split took out of the series.
+  for (const [id, rest] of step.merged) {
+    const s = series.get(id)
+    if (!s) continue
+    for (const x of rest.deleted) takeOver(s, x)
+    if (rest.deletedFrom) {
+      // The series that the other side's split made, and those split off it in turn: each begins where the one before ends.
+      let before: { rule: string; start: string; last: string | null } | null = s.rule === null ? null : { rule: s.rule, start: s.start, last: rest.deletedFrom.other }
+      for (const x of laterThan(s).filter((y) => y.cut! > rest.after)) {
+        if (!before || before.last === null || begins(x) > nextDay(before, before.last)) break
+        before = x.rule === null ? null : { rule: x.rule, start: x.start, last: lastDay({ rule: x.rule, start: x.start }) }
+        deleteFrom(x, s, rest.deletedFrom.mark)
+      }
+    }
+    const next = laterThan(s).find((x) => x.cut! > rest.after)
+    if (rest.end && next && next.rule !== null && !hooks.waiting(next.id) && lastDay({ rule: next.rule, start: next.start }) === rest.end.was) {
+      const { was, now } = rest.end
+      if (sooner(now, was)) {
+        if (now! >= dayOf(next.start)) endAfter(next, `${now}${LAST_SECOND}`)
+      } else {
+        next.rule = now === null ? withoutEnd(next.rule) : endedAfter(withoutEnd(next.rule), next.start, `${now}${LAST_SECOND}`)
+        next.dirty = true
+      }
+    }
+  }
+
+  // Rule 3: a series that is new here next to one that was here, from two splits.
+  for (const id of [...step.arrived].sort()) {
+    const x = series.get(id)
+    if (!x || x.cut === null) continue
+    for (const y of series.values()) {
+      if (y === x || y.root !== x.root || y.cut === null || step.arrived.has(y.id) || hooks.waiting(x.id) || hooks.waiting(y.id)) continue
+      const first = dayOf(x.start) !== dayOf(y.start) ? dayOf(x.start) < dayOf(y.start) : x.cut < y.cut
+      let [a, b] = first ? [x, y] : [y, x]
+      // The first one goes when they start on the same day, but not for one that only this device has.
+      if (dayOf(a.start) === dayOf(b.start) && !(await hooks.contenders([a, b])).includes(b)) [a, b] = [b, a]
+      if (a.rule === null || sooner(lastDay({ rule: a.rule, start: a.start }), dayOf(b.start))) continue
+      endAfter(a, `${moveDay(dayOf(b.start), -1)}${LAST_SECOND}`)
+    }
+  }
+
+  // Rules 5 and 6: the edited days of the series touched.
+  const slots = new Set<string>()
+  const key = (o: EditedDay) => `${o.series}|${o.slot}`
+  const gone = new Set<string>()
+  const remove = async (id: string, winner?: string) => {
+    gone.add(id)
+    await t.run('DELETE FROM events WHERE id = ?', [id])
+    hooks.removed(id, winner)
+  }
+  for (const o of edited) {
+    let s = series.get(o.series)
+    if (!s || s.rule === null || !(step.placed.has(o.id) || step.changed.has(s.id) || ended.has(s.id) || s.dirty)) continue
+    if (hooks.waiting(o.id) || hooks.waiting(s.id)) continue
+    let slot = o.slot
+    if (!generates(s, slot)) {
+      const sameDay = `${dayOf(slot)}${s.start.slice(10)}`
+      if (generates(s, sameDay)) slot = sameDay
+      else if (!isDeletedSlot(s.exdates, slot) && (step.placed.has(o.id) || ended.has(s.id))) {
+        const now = follow(s, slot)
+        if (now === 'gone') {
+          await remove(o.id)
+          continue
+        }
+        if (now) [s, slot] = [now.series, now.slot]
+      }
+    }
+    if (isDeletedSlot(s.exdates, slot)) {
+      await remove(o.id)
+      continue
+    }
+    if (s.id !== o.series || slot !== o.slot) {
+      ;[o.series, o.slot] = [s.id, slot]
+      await t.run(`UPDATE events SET recurrence_parent_id = ?, original_start = ?, updated_at = '#' WHERE id = ?`, [s.id, slot, o.id])
+      await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [o.updatedAt, o.id])
+      hooks.changed(o.id)
+    }
+    slots.add(key(o))
+  }
+
+  // Rule 7: one edited day per series and day.
+  const byDay = new Map<string, EditedDay[]>()
+  for (const o of edited) if (!gone.has(o.id) && slots.has(key(o)) && !hooks.waiting(o.id)) byDay.set(key(o), [...(byDay.get(key(o)) ?? []), o])
+  for (const group of byDay.values()) {
+    if (group.length < 2) continue
+    const winner = keyWinner('created_last', await hooks.contenders(group))
+    for (const o of group) if (o !== winner) await remove(o.id, winner.id)
+  }
+
+  for (const s of series.values()) {
+    if (!s.dirty) continue
+    if (cutHere.has(s) && sooner(lastDay({ rule: s.rule!, start: s.start }), dayOf(s.start))) {
+      await remove(s.id)
+      continue
+    }
+    await t.run(`UPDATE events SET recurrence_rule = ?, exdates = ?, updated_at = '#' WHERE id = ?`, [s.rule, JSON.stringify(s.exdates), s.id])
+    await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [s.updatedAt, s.id])
+    hooks.changed(s.id)
+  }
+}
+
+/** The day on which a series would go on after its last day: the first that its rule has without the end. */
+function nextDay({ rule, start }: { rule: string; start: string }, last: string): string {
+  for (let i = 1; i <= NEXT_DAY_LIMIT; i++) {
+    const day = moveDay(last, i)
+    if (isSeriesOccurrence({ start_time: start, recurrence_rule: withoutEnd(rule) }, `${day}${start.slice(10)}`)) return day
+  }
+  return moveDay(last, 1)
+}
+/** How many days to look for it: two years and a bit, so a yearly repeat is found. */
+const NEXT_DAY_LIMIT = 800
