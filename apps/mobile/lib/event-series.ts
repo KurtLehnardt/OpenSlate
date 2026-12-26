@@ -44,12 +44,14 @@ export const EVENT_FIELDS = [
   'member_id',
   // Schema v4: the whole member set; the repo derives member_id from it.
   'memberIds',
+  // Schema v13: "Show countdown" (#248).
+  'countdown',
 ] as const
 
 export type EventFields = Partial<Pick<EventWithMembers, (typeof EVENT_FIELDS)[number]>>
 
 /** NOT NULL columns: an undefined value there means "unchanged", never null. */
-const NOT_NULL = new Set<string>(['title', 'start_time', 'all_day'])
+const NOT_NULL = new Set<string>(['title', 'start_time', 'all_day', 'countdown'])
 
 /**
  * The event fields of an EventForm payload (or any values object). A key that
@@ -83,10 +85,11 @@ const INHERITED = [
 
 const MIN_WALL_CLOCK = '0001-01-01T00:00:00'
 
-/** The entry the user edited: where it was shown (its own start/end). */
+/** The entry the user edited: where it was shown (its own start/end), and its "Show countdown". */
 interface Shown {
   start: string
   end: string | null
+  countdown: boolean
 }
 
 type Target =
@@ -166,6 +169,31 @@ export async function createEvent(repos: Repos, householdId: string, fields: Eve
 }
 
 /**
+ * `fields` for a whole series: without `countdown` when the form still has the
+ * value it showed. That is the edited day's own, so renaming the series from a
+ * day whose switch is off must not switch off the series.
+ */
+function ifSwitched(fields: EventFields, shown: Shown): EventFields {
+  if (fields.countdown !== shown.countdown) return fields
+  const rest = { ...fields }
+  delete rest.countdown
+  return rest
+}
+
+/**
+ * "Show countdown" switched on or off for several occurrences covers the days
+ * edited on their own too: they are what the calendar shows for their dates,
+ * and most were edited before the switch was used. An edit that leaves the
+ * switch alone (ifSwitched) leaves them alone.
+ */
+async function switchCountdown(r: Repos, seriesId: string, fields: EventFields): Promise<void> {
+  if (fields.countdown === undefined) return
+  for (const o of await r.events.listSeriesOverrides(seriesId)) {
+    if (o.countdown !== fields.countdown) await r.events.update(o.id, { countdown: fields.countdown })
+  }
+}
+
+/**
  * Apply `fields` to the whole series. `occStart` is the slot of the entry the
  * user edited and `shown` where that entry was shown; moving it moves every
  * occurrence (and the series' exdates and override slots) by the same amount,
@@ -178,8 +206,9 @@ async function updateSeries(
   master: EventWithMembers,
   occStart: string,
   shown: Shown,
-  fields: EventFields
+  edit: EventFields
 ): Promise<string | null> {
+  const fields = ifSwitched(edit, shown)
   const delta = fields.start_time ? wallClockDiffMs(fields.start_time, shown.start) : 0
   const start_time = shiftWallClock(master.start_time, delta)
   const end_time = movedEnd(fields, shown, master.end_time, start_time, delta)
@@ -195,6 +224,7 @@ async function updateSeries(
       if (o.original_start) await r.events.update(o.id, { original_start: shiftWallClock(o.original_start, delta) })
     }
   }
+  await switchCountdown(r, master.id, fields)
   await r.events.update(master.id, { ...fields, start_time, end_time, recurrence_rule: rule, exdates })
   return rule ? shiftWallClock(occStart, delta) : null
 }
@@ -210,8 +240,9 @@ async function updateFollowing(
   master: EventWithMembers,
   occStart: string,
   shown: Shown,
-  fields: EventFields
+  edit: EventFields
 ): Promise<{ seriesId: string; start: string; recurring: boolean }> {
+  const fields = ifSwitched(edit, shown)
   const delta = fields.start_time ? wallClockDiffMs(fields.start_time, shown.start) : 0
   const newStart = shiftWallClock(occStart, delta)
   const newEnd = movedEnd(fields, shown, occurrenceEnd(master, occStart), newStart, delta)
@@ -245,6 +276,7 @@ async function updateFollowing(
         original_start: shiftWallClock(o.original_start!, delta),
       })
     }
+    await switchCountdown(r, created.id, fields)
   }
   // Whatever was not moved belongs to occurrences that no longer exist.
   await r.events.removeSeriesOverridesFrom(master.id, cut)
@@ -280,7 +312,7 @@ export async function updateEvent(
       // rule at all) from its form means "unchanged", never "stop repeating".
       const seriesFields = fields.recurrence_rule ? fields : withoutRule(fields)
       if (args.editMode === 'all' || args.editMode === 'thisAndFollowing') {
-        const shown = { start: row.start_time, end: row.end_time }
+        const shown = { start: row.start_time, end: row.end_time, countdown: row.countdown }
         let slot: string | null
         let seriesId = master.id
         if (args.editMode === 'all') {
@@ -303,7 +335,7 @@ export async function updateEvent(
     }
 
     const { master, occurrenceStart: occStart } = target
-    const shown = { start: occStart, end: occurrenceEnd(master, occStart) }
+    const shown = { start: occStart, end: occurrenceEnd(master, occStart), countdown: master.countdown }
     if (args.editMode === 'this') {
       const existing = (await r.events.listSeriesOverrides(master.id)).find((o) => o.original_start === occStart)
       if (existing) {

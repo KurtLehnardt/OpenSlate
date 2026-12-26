@@ -57,6 +57,9 @@ vi.mock('./SlideshowLayers', () => ({
   },
 }))
 
+// Its own test is components/display/screensaver-countdown.test.tsx.
+vi.mock('./ScreensaverCountdown', () => ({ ScreensaverCountdown: () => null }))
+
 const { Screensaver } = await import('./Screensaver')
 const { SafeAreaInsetsContext } = await import('react-native-safe-area-context')
 

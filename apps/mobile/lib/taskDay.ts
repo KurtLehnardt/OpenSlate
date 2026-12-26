@@ -22,7 +22,7 @@ export interface DayWindow {
 const warnedZones = new Set<string>()
 
 /** `tz` when it is a usable IANA zone, else the device zone (never throws). */
-function usableZone(now: Date, tz: string): string {
+export function usableZone(now: Date, tz: string): string {
   try {
     toWallClock(now, tz)
     return tz

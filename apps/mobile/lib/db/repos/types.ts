@@ -235,6 +235,13 @@ export interface EventsRepo extends CrudRepo<EventWithMembers, EventCreate> {
    */
   listRange(householdId: string, start: string, end: string): Promise<EventView[]>
   /**
+   * What the countdowns are computed from (lib/countdowns.ts): every event
+   * marked `countdown` that is not over at `from` (wall clock), every marked
+   * recurring master, and all overrides of those masters, marked or not (each
+   * replaces a day). Members joined, start_time asc. The caller expands them.
+   */
+  listCountdowns(householdId: string, from: string): Promise<EventView[]>
+  /**
    * Append an exdate to a recurring master (delete one occurrence).
    * `occurrenceStart` is a wall-clock string, validated with assertWallClock.
    */
