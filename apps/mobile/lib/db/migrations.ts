@@ -1205,7 +1205,12 @@ export const SYNC_DEVICE_TABLES = ['sync_records', 'sync_quarantine', 'sync_file
  * (lib/sync/codec.ts) and BACKUP_UPGRADES[13] (lib/db/backup.ts). Sync shape 4.
  *
  * An app build from before v13 still opens a v13 database: it reads the
- * columns it knows, and its inserts leave the new ones at their defaults.
+ * columns it knows, and its inserts leave the new ones at their defaults. Do
+ * not go back to such a build on a device that shares its household, though.
+ * It sends tasks, events and lists with a column that the other devices of its
+ * build do not know, and it receives theirs without one that its own tables
+ * have. Each side holds the other's rows in quarantine and does not show the
+ * changes until it is updated (again) to v13 or later.
  */
 const V13 = `
 ALTER TABLE tasks ADD COLUMN icon TEXT
