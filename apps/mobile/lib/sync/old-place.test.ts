@@ -96,6 +96,21 @@ describe('a dinner on the day that another one left, which then lost its new day
     for (const d of h.all) expect(await meals(d)).toEqual(['N 2026-12-05', 'W 2026-12-06'])
   })
 
+  it('gives the day back when the replacing device edited the one that left: the one added later keeps it', async () => {
+    const h = await household()
+    await start(h)
+    await turnOffSync(h.ipad.db)
+    h.ipad.tick(120_000)
+    await h.ipad.update('meals', 'M', { title: 'M with rice' })
+    await duringReplace(h, 'stopped', () => {
+      h.phone.tick(600_000)
+      return swap(h)
+    })
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-05', 'W 2026-12-06'])
+  })
+
   it('is sent without the Replace once that has given no sign of life for a day', async () => {
     const h = await household()
     await start(h)
@@ -153,6 +168,80 @@ describe('a dinner on the day that another one left, which then lost its new day
     expect((await h.ipad.upload()).kind).toBe('uploaded')
     await converge(h)
     for (const d of h.all) expect(await meals(d)).toEqual(['N 2026-12-05', 'P 2026-12-07', 'W 2026-12-06'])
+  })
+})
+
+describe('a dinner on a day that a person gave to it while a Replace was stopped', () => {
+  /** M is on the 5th in iCloud and on the iPad, with an event, when the iPad chooses Replace. */
+  const start = async (h: Household) => {
+    await dinner(h.phone, 'N', '2026-12-07')
+    h.phone.tick(60_000)
+    await dinner(h.phone, 'M', '2026-12-05')
+    await h.phone.insert('events', { id: 'E', household_id: 'h1', title: 'M', start_time: '2026-12-05T18:00:00', meal_id: 'M' })
+    await syncUntilQuiet(h.all)
+  }
+  const events = async (d: SimDevice) => (await d.all('events')).map((e) => String(e.id)).filter((id) => id === 'E')
+
+  it('stays there when the person deleted the dinner that was on it, which the Replace has', async () => {
+    const h = await household()
+    await start(h)
+    await duringReplace(h, 'stopped', async () => {
+      h.phone.tick(600_000)
+      await h.phone.remove('meals', 'M')
+      await h.phone.update('meals', 'N', { date: '2026-12-05' })
+      await h.phone.sync()
+    })
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    for (const d of h.all) expect([await meals(d), await events(d)]).toEqual([['N 2026-12-05'], []])
+  })
+
+  it('stays there when the dinner that was on it lost its new day, and the others stopped waiting', async () => {
+    const h = await household()
+    await start(h)
+    await duringReplace(h, 'stopped', async () => {
+      h.phone.tick(600_000)
+      await h.phone.update('meals', 'M', { date: '2026-12-06' })
+      await h.phone.update('meals', 'N', { date: '2026-12-05' })
+      h.tablet.tick(900_000)
+      await dinner(h.tablet, 'W', '2026-12-06')
+      await h.tablet.sync()
+      for (let i = 0; i < 4; i++) {
+        await h.phone.sync()
+        await h.tablet.sync()
+        for (const d of h.all) d.tick(REPLACE_HOLD_STEP_MS)
+      }
+      expect(inCloud(ck, 'meals', 'date')).toEqual(['N 2026-12-05', 'W 2026-12-06'])
+    })
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    for (const d of h.all) expect([await meals(d), await events(d)]).toEqual([['N 2026-12-05', 'W 2026-12-06'], []])
+  })
+
+  it('the Replace brings back a deleted dinner whose day nobody took, and one that was edited on its device since', async () => {
+    const h = await household()
+    await start(h)
+    await duringReplace(h, 'stopped', async () => {
+      h.phone.tick(600_000)
+      await h.phone.remove('meals', 'M')
+      await h.phone.sync()
+    })
+    expect((await h.ipad.upload()).kind).toBe('uploaded')
+    await converge(h)
+    for (const d of h.all) expect([await meals(d), await events(d)]).toEqual([['M 2026-12-05', 'N 2026-12-07'], ['E']])
+
+    const g = await household()
+    await start(g)
+    await duringReplace(g, 'stopped', async () => {
+      g.phone.tick(600_000)
+      await g.phone.remove('meals', 'M')
+      await g.phone.update('meals', 'N', { date: '2026-12-05' })
+      await g.phone.sync()
+      await g.ipad.update('meals', 'M', { title: 'M with rice' })
+    })
+    expect((await g.ipad.upload()).kind).toBe('uploaded')
+    await converge(g)
+    for (const d of g.all) expect(await meals(d)).toContain('M 2026-12-05')
   })
 })
 

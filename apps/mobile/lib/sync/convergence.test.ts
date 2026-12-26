@@ -2523,7 +2523,9 @@ function parseSeeds(spec: string): number[] {
 
 // Seeds 30, 46 and 56 choose between two masters that both hold (#408), which 1 to 20 do twice only. Seed 31 counts
 // the amount of a merged pantry item twice when its save goes ahead of the other item's deletion (#411, #413).
-const SEEDS = parseSeeds(process.env.SYNC_FUZZ_SEEDS || '1-20,30,31,46,56')
+// 432078 sends a dinner to the day that another one left, whose deletion waits (#439). 432271 joins while a dinner moves
+// (#425).
+const SEEDS = parseSeeds(process.env.SYNC_FUZZ_SEEDS || '1-20,30,31,46,56,432078,432271')
 const OPS = Number(process.env.SYNC_FUZZ_OPS ?? 400)
 const ran: SeedStats[] = []
 

@@ -604,7 +604,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const followed = await readFollowedDeletions(t)
   const followedAtStart = JSON.stringify(followed)
   /** Whether nobody edited the row of `rec` after the version with this stamp. */
-  const editedBy = (rec: RemoteRecord, stamp: string): boolean => {
+  const notEditedSince = (rec: RemoteRecord, stamp: string): boolean => {
     const decoded = readRowRecord(rec)
     const at = 'error' in decoded || !isPlainObject(decoded.data) ? null : decoded.data.updated_at
     return typeof at === 'string' && isStamp(stamp) && at <= stampTime(stamp)
@@ -612,19 +612,26 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   /**
    * Whether the version that arrives is not the one that lost: a person here had moved the row to that key (another
    * day, another name) and iCloud never got the move, so a full fetch brings the row as it was before, under its old
-   * key. Nobody changed it since, and the row it lost to is here: it stays deleted. A Replace saves a row that nobody
-   * changed too: with a new tag and stamp, and the updated_at of a version that this device had.
+   * key. Nobody changed it since, and the row it lost to is here: it stays deleted. `savedAgain`: also when a Replace
+   * saved that version again, with a new tag and stamp, and the updated_at of the version this device had.
    */
-  const beforeItsMove = async (rec: RemoteRecord): Promise<boolean> => {
+  const beforeItsMove = async (rec: RemoteRecord, savedAgain = false): Promise<boolean> => {
     const winner = parseRecordName(followed.folds[rec.name] ?? '')
     const p = parseRecordName(rec.name)
     const had = known.get(rec.name)
-    if (!winner || !p || !had || !(had.changeTag === rec.changeTag || editedBy(rec, had.stamp))) return false
+    if (!winner || !p || !had || !(had.changeTag === rec.changeTag || (savedAgain && notEditedSince(rec, had.stamp)))) return false
     const name = recordName(winner.table, winner.rowId)
     if (await onlyHere(winner.table, winner.rowId)) return false
     if (deletionNames.has(name) || pending.get(name) === 'D' || !isSyncTable(winner.table) || !(await rowExists(winner.table, winner.rowId))) return false
     return !!(await t.get(`SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND op <> 'D' LIMIT 1`, [p.table, p.rowId]))
   }
+  /**
+   * Whether a person here gave the old day of a dinner that lost its new one to the dinner `id`: it has an unsent change,
+   * and could take that day only after the other had left it. The save waits for the deletion of the other (8.1 step 2),
+   * so iCloud never had both on that day.
+   */
+  const tookItsDay = async (rec: RemoteRecord, id: string): Promise<boolean> =>
+    derived.has(rec.name) && (pending.get(recordName('meals', id)) ?? 'D') !== 'D' && (await beforeItsMove(rec, true))
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue
@@ -1138,7 +1145,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         ...incoming.map((x) => ({ id: x.id, createdAt: String(x.row.created_at ?? ''), w: x as Write | null })),
         ...locals.map((r) => ({ id: String(r.id), createdAt: String(r.created_at ?? ''), w: null as Write | null })),
       ]
-      const winner = keyWinner(nk.rule, await contenders(nk.table, holders))
+      const taker = nk.table === 'meals' && locals.length === 1 && incoming.length === 1 && (await tookItsDay(incoming[0].rec, String(locals[0].id)))
+      const winner = taker ? holders[1] : keyWinner(nk.rule, await contenders(nk.table, holders))
       for (const h of holders) {
         if (h === winner) continue
         folds.push({ table: nk.table, loser: h.id, winner: winner.id })

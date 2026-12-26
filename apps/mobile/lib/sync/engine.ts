@@ -2111,6 +2111,40 @@ export class SyncEngine {
     return out
   }
 
+  /**
+   * Replace: the dinners here that were in iCloud when it was chosen and are gone since, while another device gave their
+   * day to a dinner that stays, and what goes with them. Saved again, such a dinner could win the day back, and the other
+   * one would be gone. Not one that a person here changed since.
+   */
+  private async daysGivenAway(
+    zoneRecords: ReadonlyMap<string, RemoteRecord>,
+    stays: { kept: ReadonlySet<string>; theirs: ReadonlySet<string> },
+    found: ReplaceZone,
+    high: number
+  ): Promise<{ name: string; table: string; rowId: string }[]> {
+    const days = new Set<string | null>()
+    for (const name of [...stays.kept, ...stays.theirs]) {
+      const row = parseRecordName(name)?.table === 'meals' ? this.zoneRow(zoneRecords.get(name)!) : null
+      if (row) days.add(await this.collisionKey('meals', row))
+    }
+    days.delete(null)
+    if (days.size === 0) return []
+    const out = new Map<string, { name: string; table: string; rowId: string }>()
+    for (const table of ['meals', ...CASCADE_CHILDREN.meals]) {
+      for (const row of await this.db.all<BackupRow>(`SELECT * FROM "${table}"`)) {
+        const rowId = String(row.id)
+        const name = recordName(table, rowId)
+        if (zoneRecords.has(name) || !(name in found.had)) continue
+        const gone =
+          table === 'meals'
+            ? days.has(await this.collisionKey(table, row)) && !(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'meals' AND row_id = ? AND seq > ?`, [rowId, high]))
+            : (await this.cascadeParents(table, row)).some((p) => out.has(p))
+        if (gone) out.set(name, { name, table, rowId })
+      }
+    }
+    return [...out.values()]
+  }
+
   /** Delete the household from iCloud (7.2 step 4, 11.1): the zone and its share go; local data stays, sync off. */
   async deleteHouseholdFromCloud(zone: ZoneRef): Promise<void> {
     await this.transport.deleteZone(zone)
@@ -2224,7 +2258,7 @@ export class SyncEngine {
         if (found) {
           const stays = await this.keptRecords(zoneRecords, found, marker0)
           kept = stays.kept
-          theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! }))]
+          theirs = [...(await this.mergedElsewhere(zoneRecords, kept, found, leftBefore)), ...[...stays.theirs].map((name) => ({ name, ...parseRecordName(name)! })), ...(await this.daysGivenAway(zoneRecords, stays, found, marker0.high))]
         }
         // What earlier runs did with a row stands: they saved it, or left it as another device has it. Gone from the zone,
         // it was deleted there since; with another version, it was edited there since. This run does not save it again.
