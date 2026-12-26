@@ -81,6 +81,27 @@ describe('the words of a full iCloud account (#461)', () => {
   })
 })
 
+describe('advice that would not help is left out (#461)', () => {
+  const only = 'iCloud storage is full. Free up space or get more iCloud storage, then Sync now.'
+  const owners = "The owner's iCloud storage is full. The owner can free up space or get more iCloud storage, then Sync now."
+  const info = { mediaSize: '1.2 GB' }
+
+  it('during a first upload and a Replace, which send rows only', () => {
+    for (const mode of ['first', 'replace'] as const) {
+      const upload = { mode, high: 1, table: null, afterId: null }
+      expect(statusText(view({ upload, status: full }), String, info)).toBe(`${only} Changes from this device wait until there is room; changes from other devices still arrive.`)
+    }
+    expect(errorText('quotaExceeded', { ...info, photosCanHelp: false })).toBe(`${only} Changes stay on this device.`)
+  })
+
+  it('when Include photos and videos is off on this device already', () => {
+    const off = { ...info, photosCanHelp: false }
+    expect(statusText(view({ status: full }), String, off).startsWith(`${only} Changes`)).toBe(true)
+    expect(statusText(view({ status: { ...EMPTY_STATUS, lastError: 'quotaExceeded' } }), String, off)).toBe(`${only} Changes stay on this device.`)
+    expect(statusText({ ...invited, status: full }, String, off).startsWith(`${owners} Changes`)).toBe(true)
+  })
+})
+
 describe('the other codes a person can act on (#461)', () => {
   it('have words of their own, also under CloudKit\u2019s names, which a failed record carries', () => {
     for (const code of ['networkFailure', 'serverResponseLost']) {

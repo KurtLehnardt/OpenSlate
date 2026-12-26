@@ -79,15 +79,22 @@ const isConnection = (code: string): boolean => CONNECTION_CODES.has(code) || co
 export interface StorageInfo {
   /** An invited device: the storage that is full is the owner's, not its own. */
   invited?: boolean
+  /**
+   * False when turning off Include photos and videos cannot help: it is off on this device already, or a first upload or
+   * a Replace is under way, which sends rows only. Then neither it nor the size of the files is said.
+   */
+  photosCanHelp?: boolean
   /** The size of the photos and videos on this device, as a label ('1.2 GB'), when known. */
   mediaSize?: string | null
 }
 
 /** iCloud storage is full, and what helps while sharing is on (#461). */
-function storageFullText({ invited, mediaSize }: StorageInfo): string {
-  const help = invited
-    ? "The owner's iCloud storage is full. The owner can free up space or get more iCloud storage, or you can turn off Include photos and videos on this device, then Sync now."
-    : 'iCloud storage is full. Free up space or get more iCloud storage, or turn off Include photos and videos, then Sync now.'
+function storageFullText({ invited, photosCanHelp = true, mediaSize }: StorageInfo): string {
+  const room = invited
+    ? "The owner's iCloud storage is full. The owner can free up space or get more iCloud storage"
+    : 'iCloud storage is full. Free up space or get more iCloud storage'
+  if (!photosCanHelp) return `${room}, then Sync now.`
+  const help = `${room}, or ${invited ? 'you can turn off Include photos and videos on this device' : 'turn off Include photos and videos'}, then Sync now.`
   return mediaSize ? `${help} The photos and videos on this device take ${mediaSize}.` : help
 }
 
@@ -229,9 +236,9 @@ export function moreHeldBack(n: number): string | null {
 }
 
 /** The status line: off, uploading, paused, waiting, or when it last synced. */
-export function statusText(view: SyncView, formatTime: (iso: string) => string, info: Pick<StorageInfo, 'mediaSize'> = {}): string {
+export function statusText(view: SyncView, formatTime: (iso: string) => string, info: Pick<StorageInfo, 'mediaSize' | 'photosCanHelp'> = {}): string {
   if (!view.enabled) return 'Off on this device.'
-  const storage = { ...info, invited: view.zone?.scope === 'shared' }
+  const storage = { ...info, invited: view.zone?.scope === 'shared', photosCanHelp: !view.upload && info.photosCanHelp !== false }
   if (view.status.paused) return pauseText(view.status.paused, view.status.pausedRecord, storage)
   if (view.upload) return uploadText(view.upload)
   if (view.status.lastError) return errorText(view.status.lastError, storage)

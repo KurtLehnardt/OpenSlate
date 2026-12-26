@@ -28,6 +28,8 @@ const state = vi.hoisted(() => ({
   params: {} as Record<string, string>,
   backupPhotos: false,
   files: { uploading: 0, downloading: 0, tooLarge: 0 },
+  /** The size of the media folder (#461). */
+  mediaBytes: 1234 as number | null,
 }))
 
 vi.mock('react-native', async () => {
@@ -82,7 +84,7 @@ vi.mock('../backup/restoreFlow', () => ({
   appUi: { alert: async () => undefined, confirm: async () => false },
   runRestoreFlow: async () => null,
 }))
-vi.mock('../../lib/backup/archive', () => ({ estimatePhotoBackup: async () => ({ bytes: 0, count: 0 }), formatBytes: () => '0 B' }))
+vi.mock('../../lib/backup/archive', () => ({ estimatePhotoBackup: async () => ({ bytes: 0, count: 0 }), formatBytes: (n: number) => `${n} B` }))
 const deleteInviteQrCodes = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }), deleteInviteQrCodes }))
 vi.mock('../../lib/backup/include-photos', () => ({
@@ -110,6 +112,7 @@ vi.mock('./syncRuntime', async () => ({
     state.includeFiles = on
   },
   sharedFileCounts: async () => state.files,
+  photosAndVideosBytes: () => state.mediaBytes,
 }))
 const eraseFlow = vi.hoisted(() => vi.fn(async () => null as unknown))
 vi.mock('../../lib/backup/flows', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/backup/flows')>()), eraseFlow }))
@@ -899,5 +902,43 @@ describe('Settings, Household sharing: photos and videos (phase 5, #281)', () =>
     expect(toggle(m.host)).toBeNull()
     expect(text(m.host)).not.toContain(copy.INCLUDE_FILES_NOTE)
     m.unmount()
+  })
+})
+
+describe('Settings, Household sharing: a full iCloud account (#461)', () => {
+  const ON = { ...OFF_VIEW, enabled: true, pending: 0, zone: { scope: 'private', zoneName: 'household', ownerName: 'owner' } }
+  const paused = { ...ON, status: { ...OFF_VIEW.status, paused: 'quota', lastError: 'quotaExceeded' } }
+  const shown = async (view: Record<string, unknown>) => {
+    const rt = fakeRuntime()
+    rt.setView(view)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    const out = text(m.host)
+    m.unmount()
+    return out
+  }
+  beforeEach(() => {
+    state.includeFiles = true
+  })
+
+  it('offers to turn off photos, with their size, only while that is on', async () => {
+    const on = await shown(paused)
+    expect(on).toContain('or turn off Include photos and videos, then Sync now.')
+    expect(on).toContain('The photos and videos on this device take 1234 B.')
+    state.includeFiles = false
+    const off = await shown(paused)
+    expect(off).toContain('iCloud storage is full. Free up space or get more iCloud storage, then Sync now.')
+    expect(off).not.toContain('turn off Include photos')
+    expect(off).not.toContain('take 1234 B')
+  })
+
+  it('during an upload says only to make room, under the upload line, never the code', async () => {
+    const upload = await shown({ ...ON, upload: { mode: 'first', high: 1, table: null, afterId: null }, status: { ...OFF_VIEW.status, lastError: 'quotaExceeded' } })
+    expect(upload).toContain('Uploading the household to iCloud (part')
+    expect(upload).toContain('iCloud storage is full. Free up space or get more iCloud storage, then Sync now. Changes stay on this device.')
+    expect(upload).not.toContain('turn off Include photos')
+    expect(upload).not.toContain('take 1234 B')
+    expect(upload).not.toContain('quotaExceeded')
   })
 })

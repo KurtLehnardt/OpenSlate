@@ -553,14 +553,15 @@ export default function HouseholdSharingScreen() {
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Status</Text>
         {view ? (
           <Text style={[styles.body, { color: colors.textPrimary }]} accessibilityLiveRegion="polite">
-            {statusText(view, formatTime, { mediaSize })}
+            {statusText(view, formatTime, { mediaSize, photosCanHelp: includeFiles === true })}
           </Text>
         ) : (
           <ActivityIndicator color={accent} />
         )}
         {enabled && view?.upload && view.status.lastError && !view.status.paused ? (
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
-            {errorText(view.status.lastError, { invited: view.zone?.scope === 'shared', mediaSize })}
+            {/* An upload sends rows only: turning off photos would make no room for it (#461). */}
+            {errorText(view.status.lastError, { invited: view.zone?.scope === 'shared', photosCanHelp: false })}
           </Text>
         ) : null}
         {enabled && view && view.pending > 0 && !view.upload ? (
