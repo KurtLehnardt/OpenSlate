@@ -47,7 +47,7 @@ import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { isSyncTable, parseRecordName } from './codec'
 import type { SyncFileStore } from './files'
-import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
+import { readMeta, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
   compactTombstones,
@@ -61,6 +61,7 @@ import {
   readUploadMarker,
   readZone,
   turnOffSync,
+  uploadStopped,
   writeStatus,
   type StoredZone,
   type SyncStatus,
@@ -551,8 +552,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     const meta = readMeta(rec)
     if (meta.ready === 1) return 'ready'
     if (meta.uploader === (await kvRead(db, KV_KEYS.deviceId))) return 'mine'
-    const beat = Date.parse(meta.heartbeatAt)
-    return !Number.isNaN(beat) && now().getTime() - beat < STALE_UPLOAD_MS ? 'busy' : 'stalled'
+    return (await uploadStopped(db, rec.changeTag, now().getTime())) ? 'stalled' : 'busy'
   }
 
   /**

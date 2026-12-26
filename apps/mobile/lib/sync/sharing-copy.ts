@@ -249,7 +249,7 @@ export function turnOnMessage(r: TurnOnResult | MarkerFailed | AppBusy): Message
     case 'not_owner':
       return { title: 'Not available', message: 'Only the owner of the household can turn on sharing this way.' }
     case 'busy':
-      return { title: 'Another device is uploading', message: 'Another device is uploading the household. Try again when it has finished.' }
+      return { title: 'Another device is uploading', message: 'Another device is uploading the household, or it stopped before it finished. Try again when it has finished. If it does not finish, try again after ten minutes or more: this device then shows what you can do, if nothing has changed in iCloud since.' }
     case 'update_required':
       return { title: 'Update OpenSlate first', message: 'The household in iCloud was written by a newer version of OpenSlate. Update OpenSlate on this device, then try again.' }
     case 'other_household':

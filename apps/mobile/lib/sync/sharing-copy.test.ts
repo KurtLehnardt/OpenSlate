@@ -149,7 +149,7 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(turnOnMessage({ kind: 'uploading', mode: 'first' })).toBeNull()
     expect(turnOnMessage({ kind: 'choose', zone: { zoneName: 'household', ownerName: 'o' }, householdId: 'h1' })).toBeNull()
     expect(turnOnMessage({ kind: 'no_account', status: 'noAccount' })?.message).toMatch(/not signed in to iCloud/)
-    expect(turnOnMessage({ kind: 'busy' })?.message).toBe('Another device is uploading the household. Try again when it has finished.')
+    expect(turnOnMessage({ kind: 'busy' })?.message).toContain('If it does not finish, try again after ten minutes or more')
     expect(turnOnMessage({ kind: 'marker_failed' })?.message).toMatch(/Unlock the device and try again/)
     expect(joinMessage({ kind: 'joined', quarantined: 0 })).toBeNull()
     expect(joinMessage({ kind: 'household_invalid', detail: 'unknown time zone' })?.message).toContain('Nothing on this device was changed.')

@@ -78,7 +78,9 @@ import {
   readUploadMarker,
   readZone,
   settleDecidedByPerson,
+  STALE_UPLOAD_MS,
   turnOffSync,
+  uploadStopped,
   waitsForReplace,
   writeFollowedDeletions,
   writeReplaceLeft,
@@ -124,8 +126,7 @@ export const REFRESH_PULLS = 2
 export const PAGE_SIZE = 400
 /** The upload heartbeat is refreshed at most this often (8.1 step 6). */
 export const HEARTBEAT_MS = 60_000
-/** An upload whose heartbeat is older than this has stopped (7.2 step 4). */
-export const STALE_UPLOAD_MS = 10 * 60_000
+export { STALE_UPLOAD_MS }
 
 export interface SyncEngineOptions {
   db: Driver
@@ -177,7 +178,7 @@ export type TurnOnResult =
   | { kind: 'uploading'; mode: 'first' | 'replace' }
   /** The zone has a ready household: Use the household in iCloud (join) or Replace (11.2). */
   | { kind: 'choose'; zone: ZoneRef; householdId: string }
-  /** Another device is uploading (fresh heartbeat): try again later; nothing changed. */
+  /** Another device is uploading, or it is not known yet that it stopped (#434): try again later; nothing changed. */
   | { kind: 'busy' }
   /**
    * An upload stopped before it finished, and other devices may use the household (7.2 step 4): offer to merge, or to
@@ -1823,8 +1824,7 @@ export class SyncEngine {
     const mine = meta.uploader === (await this.deviceId())
     if (mine && (await isFirstUpload(this.db, meta.heartbeatAt))) return this.replace(zone)
     if (mine) return { kind: 'stalled', zone, householdId: meta.householdId, mine }
-    const beat = Date.parse(meta.heartbeatAt)
-    if (!Number.isNaN(beat) && this.now().getTime() - beat < STALE_UPLOAD_MS) return { kind: 'busy' }
+    if (!(await uploadStopped(this.db, metaRec.changeTag, this.now().getTime()))) return { kind: 'busy' }
     return { kind: 'stalled', zone, householdId: meta.householdId, mine }
   }
 

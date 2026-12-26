@@ -215,6 +215,11 @@ export const KV_KEYS = {
    */
   syncReplacing: 'sync.replacing',
   /**
+   * JSON { "tag": "<Meta's change tag>", "at": <ms> } while sync is off: another device's unfinished upload as this
+   * device first saw it, and its own clock then (section 7.2 step 4, #434). See uploadStopped in lib/sync/state.ts.
+   */
+  syncUploadSeen: 'sync.uploadSeen',
+  /**
    * JSON { "lacked": { "<record name>": "<change tag>" }, "had": { "<record name>": "<change tag>" | "" } } while this
    * device's own Replace runs: the records of the zone it did not have when the person chose it, and those it had, with
    * its pantry items that had been in iCloud by then (section 11.2, #413). See ReplaceZone in lib/sync/state.ts.

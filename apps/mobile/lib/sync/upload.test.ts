@@ -163,7 +163,7 @@ describe('an upload that stopped', () => {
     b.clock = a.clock + 60_000
     expect(await b.engine.turnOn()).toEqual({ kind: 'busy' })
     expect(await b.kv('sync.enabled')).toBeNull()
-    // Eleven minutes later the heartbeat is stale.
+    // Eleven minutes later there was no other heartbeat.
     b.clock = a.clock + 11 * 60_000
     expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: false })
     expect(await b.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
@@ -183,6 +183,7 @@ describe('an upload that stopped', () => {
     const a = await ownerWithRows(ck, 'a', 2)
     const b = await ownerWithRows(ck, 'b', 2)
     await a.engine.turnOn()
+    expect(await b.engine.turnOn()).toEqual({ kind: 'busy' })
     b.clock = a.clock + 11 * 60_000
     expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: false })
     await b.engine.deleteHouseholdFromCloud(zone)
@@ -245,6 +246,7 @@ describe('Replace iCloud with this device\'s data', () => {
     expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
     putRow(ck, zone, 'lists', { ...(await phone.get('lists', 'l1'))!, icon: 'cart' }, `2026-12-01T12:00:00.000Z|dev-new`, NEWER_SHAPE)
     expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    expect(await other.engine.turnOn()).toEqual({ kind: 'busy' })
     // The scheduler keeps running it every minute: nothing is fetched or saved.
     const from = ck.calls.length
     for (let i = 0; i < 11; i++) {

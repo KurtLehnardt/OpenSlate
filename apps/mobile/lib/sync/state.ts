@@ -461,6 +461,21 @@ export interface ReplaceZone {
   had: Record<string, string>
 }
 
+/** Another device's upload counts as stopped after this long without a heartbeat (7.2 step 4). */
+export const STALE_UPLOAD_MS = 10 * 60_000
+
+/**
+ * Whether another device's unfinished upload, whose Meta record has this change tag now, stopped (7.2 step 4, #434): its
+ * tag, which every heartbeat changes, has been the same for 10 minutes. Only this device's own clock is used, between
+ * two looks a person asked for, so the first look never answers yes. A clock that went back starts again.
+ */
+export async function uploadStopped(d: Driver, tag: string, now: number): Promise<boolean> {
+  const seen = await kvReadJson<unknown>(d, KV_KEYS.syncUploadSeen)
+  if (isPlain(seen) && seen.tag === tag && typeof seen.at === 'number' && seen.at <= now) return now - seen.at >= STALE_UPLOAD_MS
+  await kvWriteJson(d, KV_KEYS.syncUploadSeen, { tag, at: now })
+  return false
+}
+
 /**
  * Whether the upload in iCloud that names this device, with this `Meta.heartbeatAt`, is its first upload (7.2 step 4,
  * #432). Nobody else has that household, so it can go on without a question. `Meta` does not say what kind of upload it

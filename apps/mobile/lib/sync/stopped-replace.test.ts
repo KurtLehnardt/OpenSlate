@@ -301,9 +301,10 @@ describe('a first upload that was turned off (#432)', () => {
 })
 
 describe('other devices and a stopped upload (#432)', () => {
-  /** A device that sees the upload of another one as stopped. */
-  const seesStopped = async (h: House, d: SimDevice) => {
-    d.clock = Math.max(d.clock, h.ipad.clock) + STALE_UPLOAD_MS + 60_000
+  /** A device that sees the upload of another one as stopped, at the second look. */
+  const seesStopped = async (d: SimDevice) => {
+    expect(await d.engine.turnOn()).toEqual({ kind: 'busy' })
+    d.tick(STALE_UPLOAD_MS)
     const r = await d.engine.turnOn()
     if (r.kind !== 'stalled') throw new Error(JSON.stringify(r))
     return r
@@ -318,7 +319,7 @@ describe('other devices and a stopped upload (#432)', () => {
     await turnOffSync(h.tablet.db)
     await h.tablet.insert(...event('Swimming'))
     await hours(h, 48, [h.phone])
-    expect(await seesStopped(h, h.tablet)).toEqual({ ...mine, mine: false })
+    expect(await seesStopped(h.tablet)).toEqual({ ...mine, mine: false })
     expect((await h.tablet.engine.replace(zone, { merge: true })).kind).toBe('uploading')
     expect(await h.tablet.upload()).toEqual({ kind: 'uploaded' })
     expect(await h.ipad.sync()).toEqual({ kind: 'turned_off', notice: 'upload_taken_over' })
@@ -334,7 +335,7 @@ describe('other devices and a stopped upload (#432)', () => {
     await hours(h, 48, [h.phone, h.tablet])
     const fresh = await makeDevice(h.ck, { name: 'fresh', user: 'owner', scope: 'private' })
     await fresh.insert('households', { id: 'h9', name: 'New', timezone: 'America/New_York' })
-    expect(await seesStopped(h, fresh)).toEqual({ ...mine, mine: false })
+    expect(await seesStopped(fresh)).toEqual({ ...mine, mine: false })
     // Without the person's answer about the stopped upload it is refused, as before.
     expect(await fresh.engine.join(zone, { householdId: 'h1' })).toEqual({ kind: 'not_ready' })
     const names = h.ck.rowNames(zone)
@@ -384,6 +385,42 @@ describe('other devices and a stopped upload (#432)', () => {
     await turnOffSync(h.ipad.db)
     account('owner')
     expect(await h.ipad.engine.turnOn()).toEqual(mine)
+  })
+})
+
+describe('whether another device\'s upload stopped (#434)', () => {
+  const start = async (ahead: number) => {
+    const ck = new FakeCloudKit()
+    const a = await firstUpload(ck)
+    const b = await makeDevice(ck, { name: 'b', user: 'owner', scope: 'private', start: new Date(a.clock + ahead).toISOString() })
+    await seedHousehold(b)
+    return { ck, a, b }
+  }
+  const look = async (d: SimDevice) => (await d.engine.turnOn()).kind
+
+  it.each([['an hour ahead of', HOUR], ['equal to', 0], ['an hour behind', -HOUR]])('this device\'s clock is %s the other one\'s: a running upload is not taken for stopped, and a stopped one is after ten minutes', async (_what, ahead) => {
+    const { ck, a, b } = await start(ahead)
+    // It runs: a heartbeat every five minutes.
+    for (let i = 0; i < 6; i++) {
+      expect(await look(b)).toBe('busy')
+      a.tick(5 * 60_000)
+      b.tick(5 * 60_000)
+      await uploadPart(ck, a, 0)
+    }
+    expect(await look(b)).toBe('busy')
+    b.tick(STALE_UPLOAD_MS - 1)
+    expect(await look(b)).toBe('busy')
+    b.tick(1)
+    expect(await look(b)).toBe('stalled')
+  })
+
+  it('a clock that went back starts again', async () => {
+    const { b } = await start(0)
+    expect(await look(b)).toBe('busy')
+    b.tick(-HOUR)
+    expect(await look(b)).toBe('busy')
+    b.tick(STALE_UPLOAD_MS)
+    expect(await look(b)).toBe('stalled')
   })
 })
 

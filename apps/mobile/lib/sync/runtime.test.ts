@@ -326,7 +326,7 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     await hb.rt.start()
     expect(await hb.rt.turnOn()).toEqual({ kind: 'busy' })
     expect((await hb.rt.view()).enabled).toBe(false)
-    b.clock = a.clock + STALE_UPLOAD_MS + 60_000
+    b.tick(STALE_UPLOAD_MS)
     const stalled = await hb.rt.turnOn()
     expect(stalled).toEqual({ kind: 'stalled', zone: ownerZone('owner'), householdId: 'h1', mine: false })
     if (stalled.kind !== 'stalled') return
@@ -350,6 +350,8 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     const b = await owner(ck, 'phone', new Date(a.clock + STALE_UPLOAD_MS + 60_000).toISOString())
     const hb = harness(ck, b)
     await hb.rt.start()
+    expect(await hb.rt.turnOn()).toEqual({ kind: 'busy' })
+    b.tick(STALE_UPLOAD_MS)
     const stalled = await hb.rt.turnOn()
     if (stalled.kind !== 'stalled') throw new Error(JSON.stringify(stalled))
     // The first device shows a fresh heartbeat again (its upload goes on).
@@ -392,6 +394,8 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     const b = await owner(ck, 'phone', new Date(a.clock + STALE_UPLOAD_MS + 60_000).toISOString())
     const hb = harness(ck, b)
     await hb.rt.start()
+    expect(await hb.rt.turnOn()).toEqual({ kind: 'busy' })
+    b.tick(STALE_UPLOAD_MS)
     const stalled = await hb.rt.turnOn()
     if (stalled.kind !== 'stalled') throw new Error(JSON.stringify(stalled))
     ck.remove(ownerZone('owner'), 'meta')
@@ -406,6 +410,8 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     const b = await owner(ck, 'phone', new Date(a.clock + STALE_UPLOAD_MS + 60_000).toISOString())
     const hb = harness(ck, b)
     await hb.rt.start()
+    expect(await hb.rt.turnOn()).toEqual({ kind: 'busy' })
+    b.tick(STALE_UPLOAD_MS)
     const stalled = await hb.rt.turnOn()
     if (stalled.kind !== 'stalled') throw new Error(JSON.stringify(stalled))
     expect(await hb.rt.deleteFromICloud(stalled.zone)).toBe('deleted')
