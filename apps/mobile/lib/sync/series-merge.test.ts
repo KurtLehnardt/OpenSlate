@@ -544,6 +544,32 @@ describe('what a person does after it was settled', () => {
     await settled(h, 'the end')
   })
 
+  it('an old series that a person let go on after the split does so on a device that was away', async () => {
+    const h = await house()
+    await split(4, 'Violin')(h.ipad)
+    await syncUntilQuiet([h.ipad, h.phone])
+    await rename('Piano', { recurrence_rule: 'FREQ=DAILY' })(h.phone)
+    await syncUntilQuiet([h.phone, h.ipad])
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 9), ...days('Violin', 4, 9)].sort())
+    await settled(h, 'the end')
+  })
+
+  it('days that a person let come back after "this and following" can be edited, also when the later change was another one', async () => {
+    const h = await house()
+    await remove(6, 'thisAndFollowing')(h.ipad)
+    await syncUntilQuiet(h.all)
+    await rename('Piano', { recurrence_rule: 'FREQ=DAILY' })(h.ipad)
+    h.phone.tick(60_000)
+    await rename('Piano with Eva')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual(days('Piano with Eva', 2, 9))
+    await one(8, 'Recital')(h.phone)
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano with Eva', 2, 7), '8 Recital', '9 Piano with Eva'])
+    await settled(h, 'the end')
+  })
+
   it('an edit made meanwhile, later than the split, wins over what another device settled', async () => {
     const h = await house()
     await split(4, 'Violin')(h.ipad)

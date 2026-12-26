@@ -129,7 +129,9 @@ export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost
       for (const s of sides) if (s.last !== after && endOf(s.rule) !== endOf(base.rule)) rest.end = { was, now: s.last }
     }
   }
-  return { rule, exdates: uniqueSorted([...won.exdates, ...byLost]), rest }
+  // A mark of "this and following" says nothing any more once the series goes on after it.
+  const exdates = uniqueSorted([...won.exdates, ...byLost]).filter((x) => !isDeletedFromMark(x) || !sooner(dayOf(x), after))
+  return { rule, exdates, rest }
 }
 
 /** Whether version `now` of a series ends sooner than version `before` did, and not only because it moved. */
