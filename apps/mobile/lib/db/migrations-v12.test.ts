@@ -273,13 +273,14 @@ describe('backups and v12', () => {
     expect(await db.all('SELECT kind, name, state FROM sync_files')).toEqual([{ kind: 'photo', name: fileName(1), state: 'done' }])
   })
 
-  it('a v11 backup with photos restores on v12 unchanged', async () => {
+  it('a v11 backup with photos restores on v12 and later unchanged', async () => {
     const db = await v11Database()
     await db.exec(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     const v11Backup = await exportJson(db)
     expect(v11Backup.schemaVersion).toBe(SCHEMA_VERSION)
     const target = track(openNodeDriver())
-    await runMigrations(target, UP_TO_V12)
+    // The current schema: importBackup upgrades to the current format, which a v12 table could not hold.
+    await runMigrations(target)
     await importBackup(target, { ...v11Backup, schemaVersion: 11 })
     expect(await target.all('SELECT * FROM media ORDER BY id')).toEqual(await db.all('SELECT * FROM media ORDER BY id'))
     expect(await target.all('SELECT * FROM albums ORDER BY id')).toEqual(await db.all('SELECT * FROM albums ORDER BY id'))

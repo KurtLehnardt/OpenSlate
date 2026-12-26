@@ -344,7 +344,8 @@ describe('lists.list_type after the upgrade', () => {
 
   it('decodes list_type and the repos read and write it on an upgraded database', async () => {
     const db = await v2Database()
-    await runMigrations(db, UP_TO_V3)
+    // Every step: the repositories write the current schema's columns.
+    await runMigrations(db)
     const repos = createRepos(db)
     const lists = await repos.lists.list('h1')
     expect(lists.map((l) => [l.id, l.list_type])).toEqual([

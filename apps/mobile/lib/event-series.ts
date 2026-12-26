@@ -77,6 +77,8 @@ const INHERITED = [
   'reminder_minutes',
   'member_id',
   'memberIds',
+  // Schema v13: a series split in two, and a day edited on its own, stay a countdown.
+  'countdown',
 ] as const
 
 const MIN_WALL_CLOCK = '0001-01-01T00:00:00'

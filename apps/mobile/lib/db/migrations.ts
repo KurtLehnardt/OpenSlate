@@ -17,8 +17,8 @@
  * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, v8
  * (v8-schema.json) in migrations-v8.test.ts, v9 (v9-schema.json) in
  * migrations-v9.test.ts, v10 (v10-schema.json) in migrations-v10.test.ts, v11
- * (v11-schema.json) in migrations-v11.test.ts, and v12 (v12-schema.json) in
- * migrations-v12.test.ts.
+ * (v11-schema.json) in migrations-v11.test.ts, v12 (v12-schema.json) in
+ * migrations-v12.test.ts, and v13 (v13-schema.json) in migrations-v13.test.ts.
  *
  * House rule for synced rows (from v10 on; docs/specs/household-sync.md 8.7):
  * migrations never write change_log because every device runs the same steps,
@@ -38,7 +38,9 @@
  * this rule that changes synced tables: sync shape 2, with v11MealRow as its
  * row function. v12 (sync_files) is device-only again: SCHEMA_VERSION only.
  * Sync shape 3 (albums and media joining the synced set, lib/sync/codec.ts)
- * changed no table, so it needed no step of its own.
+ * changed no table, so it needed no step of its own. v13 (task pictures, with
+ * the event countdown and list colour columns) changes three synced tables:
+ * sync shape 4, with v13Row as its row function.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -1168,6 +1170,83 @@ CREATE TABLE sync_files (
  */
 export const SYNC_DEVICE_TABLES = ['sync_records', 'sync_quarantine', 'sync_files'] as const
 
+/**
+ * v13: a picture for each task (#247), with two columns for the features that
+ * follow it, countdowns (#248) and list colours (#249).
+ *
+ * One step adds all three because each change to a synced table raises the
+ * sync shape, and after a raise a household syncs again only once every device
+ * has the new build. One raise is better than three. In this build only
+ * tasks.icon has a user interface; the other two columns are carried through
+ * the repositories, backups and sync.
+ *
+ *   - tasks.icon: one emoji, or NULL for no picture (every existing task).
+ *   - events.countdown: 1 when the event is shown as a countdown; 0 for every
+ *     existing event.
+ *   - lists.color: '#rrggbb', or NULL for the default look (every existing
+ *     list).
+ *
+ * All three are added in place with ADD COLUMN, not a table rebuild: each is
+ * nullable or has a constant default, so SQLite only appends to the stored
+ * CREATE TABLE text. SQLite tests each new column's CHECK against every
+ * existing row while adding it, and NULL and 0 pass. No row is copied, deleted
+ * or rewritten, no cascade fires, no updated_at is touched, nothing is logged
+ * and the step does not need fkOff.
+ *
+ * The CHECKs on icon and color are length limits only (SQLite's length()
+ * counts code points; the longest emoji sequences have about ten). What counts
+ * as one emoji depends on the Unicode version, so that rule lives in the form
+ * (lib/task-picture.ts), and the '#rrggbb' rule in the row validator
+ * (lib/db/row-validator.ts): a later build can relax either without a rebuild.
+ *
+ * A synced-table step under the house rule in the header: row-local and
+ * deterministic. The new value of a row is v13Row of that row, produced here
+ * by the column defaults and by the same function in SYNC_ROW_UPGRADES[4]
+ * (lib/sync/codec.ts) and BACKUP_UPGRADES[13] (lib/db/backup.ts). Sync shape 4.
+ *
+ * An app build from before v13 still opens a v13 database: it reads the
+ * columns it knows, and its inserts leave the new ones at their defaults.
+ */
+const V13 = `
+ALTER TABLE tasks ADD COLUMN icon TEXT
+  CONSTRAINT tasks_icon CHECK (icon IS NULL OR length(icon) BETWEEN 1 AND 32);
+ALTER TABLE events ADD COLUMN countdown INTEGER NOT NULL DEFAULT 0
+  CONSTRAINT events_countdown CHECK (countdown IN (0, 1));
+ALTER TABLE lists ADD COLUMN color TEXT
+  CONSTRAINT lists_color CHECK (color IS NULL OR length(color) BETWEEN 1 AND 32);
+`
+
+/** The column v13 adds to each table, with the value it gives a row that predates it (the column default). */
+const V13_DEFAULTS: Readonly<Record<string, readonly [column: string, value: string | number | null]>> = {
+  tasks: ['icon', null],
+  events: ['countdown', 0],
+  lists: ['color', null],
+}
+
+/** The tables v13 changed. */
+export const V13_TABLES: readonly string[] = Object.keys(V13_DEFAULTS)
+
+/**
+ * The v13 row function (the house rule in the header): a tasks, events or
+ * lists row from before v13, as raw SQLite values, with the column v13 added
+ * at its default. A value the row already has is kept, and a row of any other
+ * table is returned as it is. Pure and deterministic; SYNC_ROW_UPGRADES[4] and
+ * BACKUP_UPGRADES[13] apply it, and migrations-v13.test.ts checks that a
+ * migrated row equals its output.
+ */
+export function v13Row(table: string, row: Record<string, unknown>): Record<string, unknown> {
+  if (!Object.prototype.hasOwnProperty.call(V13_DEFAULTS, table)) return row
+  const [column, value] = V13_DEFAULTS[table]
+  return Object.prototype.hasOwnProperty.call(row, column) ? row : { ...row, [column]: value }
+}
+
+async function installV13Triggers(t: Driver): Promise<void> {
+  // Each table gained a column: regenerate its triggers so the no-op guard covers it.
+  await installSyncTriggers(t, 'tasks')
+  await installSyncTriggers(t, 'events')
+  await installSyncTriggers(t, 'lists')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -1182,6 +1261,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 10, name: 'household_sync', sql: V10 },
   { v: 11, name: 'meal_planner_depth', sql: V11, run: installV11Triggers },
   { v: 12, name: 'sync_files', sql: V12 },
+  { v: 13, name: 'task_pictures', sql: V13, run: installV13Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

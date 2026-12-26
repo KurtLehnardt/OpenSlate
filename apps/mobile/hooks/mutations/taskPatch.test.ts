@@ -16,6 +16,12 @@ describe('buildTaskPatch', () => {
     })
     expect(buildTaskPatch({ star_value: 0 })).toEqual({ star_value: 0 })
   })
+
+  it('saves a picture, clears it when it is present but undefined, and leaves it alone when absent', () => {
+    expect(buildTaskPatch({ icon: '🦷' })).toEqual({ icon: '🦷' })
+    expect(buildTaskPatch({ icon: undefined })).toEqual({ icon: null })
+    expect(buildTaskPatch({ title: 'Teeth' })).toEqual({ title: 'Teeth' })
+  })
 })
 
 describe('schedule fields (schema v9)', () => {
