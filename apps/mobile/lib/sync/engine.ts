@@ -1923,6 +1923,8 @@ export class SyncEngine {
       await t.run('DELETE FROM sync_records')
       await t.run('DELETE FROM sync_quarantine')
       await t.run('DELETE FROM sync_files')
+      // Nothing of this device is in iCloud yet: what an upload saved there went with that household.
+      if (mode === 'first') await kvDelete(t, KV_KEYS.uploadedPantry)
       await kvWrite(t, KV_KEYS.syncEnabled, '1')
       await kvWrite(t, KV_KEYS.syncEpoch, newEpoch())
       // The upload sends every albums and media row too (phase 5).
@@ -2181,7 +2183,8 @@ export class SyncEngine {
       // An occurrence that a split made here moved to a new series: under the series it left, its day would show twice.
       if (p.table === 'events' && own.recurrence_parent_id !== null && own.recurrence_parent_id !== row.recurrence_parent_id && found.had[recordName('events', String(own.recurrence_parent_id))] === undefined) continue
       if (p.table === 'events' && own.recurrence_parent_id === null && own.recurrence_rule !== null && seriesEnds(String(own.recurrence_rule))) {
-        const changed = await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ?`, [p.rowId])
+        // In a merge only a split made here counts, not any edit: others may have made the series longer since.
+        const changed = merge ? await this.splitHere(own) : await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ?`, [p.rowId])
         if (changed && this.endsSooner({ rule: String(own.recurrence_rule), start: String(own.start_time) }, rec)) continue
       }
       const fks = await this.foreignKeys(p.table)
@@ -2191,6 +2194,22 @@ export class SyncEngine {
       out.set(name, row as BackupRow)
     }
     return out
+  }
+
+  /**
+   * Whether a series that ends may have been split here: it was edited here, and a series created here starts after
+   * that end. What a restore logged is no person's (keptRecords), so only entries after it count.
+   */
+  private async splitHere(own: BackupRow): Promise<boolean> {
+    const since = `seq > coalesce((SELECT max(seq) FROM change_log WHERE table_name = 'households' AND op = 'I'), 0)`
+    if (!(await this.db.get(`SELECT 1 AS x FROM change_log WHERE table_name = 'events' AND row_id = ? AND op = 'U' AND ${since}`, [own.id as string]))) return false
+    const bound = seriesEndBound(String(own.recurrence_rule), String(own.start_time))
+    const later = await this.db.all<{ start_time: string }>(
+      `SELECT start_time FROM events WHERE recurrence_rule IS NOT NULL AND start_time > ?
+          AND id IN (SELECT row_id FROM change_log WHERE table_name = 'events' AND op = 'I' AND ${since})`,
+      [own.start_time as string]
+    )
+    return later.some((e) => bound === null || e.start_time > bound)
   }
 
   /** What two rows of a table collide on (8.5), or null: a natural key, or the task, member and household day of a completion. */
