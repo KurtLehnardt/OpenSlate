@@ -761,6 +761,86 @@ describe('the iPad is suspended while it waits for the answer to its look (#436)
   })
 })
 
+describe('the heartbeat between the look and the deletion (#436)', () => {
+  it('the look took two minutes, so a heartbeat goes first: a chore edited while that one is sent stays', async () => {
+    const h = await house([event('E')], [chore('X'), chore('Zold')])
+    await choose(h)
+    let reads = 0
+    let edited = false
+    h.ck.onAfter(async (call) => {
+      if (call.user !== h.ipad.user) return
+      // The first is the reading of the zone, the second the look before X goes, and the third repeats that slow look.
+      if (call.method === 'fetchChanges' && ++reads === 2) for (const d of all(h)) d.tick(2 * 60_000)
+      if (call.method !== 'saveMeta' || reads < 3 || edited) return
+      edited = true
+      expect(inZone(h, 'tasks:X')).toBe(true)
+      for (const d of all(h)) d.tick(1000)
+      await h.phone.update('tasks', 'X', { title: 'phone' })
+      await ok(h.phone)
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    expect(edited).toBe(true)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect(await titles(h, 'tasks', 'X')).toEqual(['phone', 'phone', 'phone'])
+    expect(inZone(h, 'tasks:Zold')).toBe(false)
+  })
+})
+
+describe('a deletion that CloudKit refuses, with nothing else left to delete (#436)', () => {
+  it.each([
+    ['is edited on the phone', (h: House) => h.phone.update('events', 'X', { title: 'phone' }), 'events:X'],
+    ['gets an edited occurrence on the phone', (h: House) => h.phone.insert(...event('O', { recurrence_parent_id: 'X', original_start: '2026-12-09T17:00:00' })), 'events:O'],
+  ])('a series that %s after any request of the Replace but its last: that stays', async (_what, change, name) => {
+    const stays: boolean[] = []
+    for (let n = 0; ; n++) {
+      const h = await house([event('E'), chore('c1')], [event('X', { recurrence_rule: 'FREQ=WEEKLY' })])
+      h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:X', op: 'delete', user: 'owner', times: 1_000 })
+      await choose(h)
+      const hook = afterRequest(h, n, async () => {
+        await change(h)
+        await ok(h.phone)
+      })
+      expect(await h.ipad.upload(), `after request ${n}`).toEqual({ kind: 'uploaded' })
+      h.ck.onAfter(null)
+      if (!hook.ran()) break
+      h.ck.clearInjections()
+      h.ipad.remake({ build: '2' })
+      await syncUntilQuiet(all(h), 20)
+      await expectOne(h, `after request ${n}`)
+      stays.push(inZone(h, 'events:X') && inZone(h, name))
+    }
+    expect(stays.length).toBeGreaterThan(2)
+    expect(stays).not.toContain(false)
+  })
+
+  it('and nothing left to save after it: a series edited on the phone right after the refusal stays', async () => {
+    const h = await house([event('E')], [event('X', { recurrence_rule: 'FREQ=WEEKLY' })])
+    h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:X', op: 'delete', user: 'owner', times: 1_000 })
+    await choose(h)
+    // So the Replace leaves E as the phone has it.
+    await h.phone.update('events', 'E', { title: 'phone' })
+    await ok(h.phone)
+    let edited = false
+    h.ck.onAfter(async (call) => {
+      if (edited || call.user !== h.ipad.user || call.method !== 'modifyAtomic' || !call.names?.includes('events:X')) return
+      edited = true
+      for (const d of all(h)) d.tick(1000)
+      await h.phone.update('events', 'X', { title: 'phone' })
+      await ok(h.phone)
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    expect(edited).toBe(true)
+    h.ck.clearInjections()
+    h.ipad.remake({ build: '2' })
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect(await titles(h, 'events', 'X')).toEqual(['phone', 'phone', 'phone'])
+  })
+})
+
 describe('what is still lost: a change between the look and the deletion itself (#436)', () => {
   it.each([
     ['an edit of the row', (h: House) => h.phone.update('events', 'X', { title: 'phone' })],

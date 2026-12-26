@@ -2339,14 +2339,16 @@ export class SyncEngine {
         }
         throw new SyncTransportError('serviceUnavailable', 'Meta keeps changing')
       }
-      const heartbeat = async () => {
+      /** Whether it saved one. */
+      const heartbeat = async (): Promise<boolean> => {
         const now = this.now().getTime()
-        if (now - lastBeat < HEARTBEAT_MS) return
+        if (now - lastBeat < HEARTBEAT_MS) return false
         await saveMeta({ ...meta, heartbeatAt: this.nowIso() })
         // Suspended meanwhile, for longer than others need to take it for stopped: they may have stopped waiting for it
         // and changed the zone (#413).
         if (marker0?.mode === 'replace' && lastBeat !== -Infinity && Math.abs(now - lastBeat) >= STALE_UPLOAD_MS) throw new UploadSlept()
         lastBeat = now
+        return true
       }
       await heartbeat()
 
@@ -2528,7 +2530,12 @@ export class SyncEngine {
   /** The upload saved or deleted something: what it knows of the zone is older than that. */
   private noteSent(run: UploadRun): void {
     run.reruns.inARow = 0
-    run.looked = false
+    this.lookAgain(run)
+  }
+
+  /** A request went out since the last look, so the next deletion needs another one; not in a run that goes without. */
+  private lookAgain(run: UploadRun): void {
+    run.looked = run.reruns.inARow >= REREADS_BEFORE_DELETION
   }
 
   /**
@@ -3133,13 +3140,13 @@ export class SyncEngine {
     ctx: Ctx,
     names: readonly { name: string; table: string; id: string }[],
     zoneRecords: Map<string, RemoteRecord>,
-    heartbeat: () => Promise<void>,
+    heartbeat: () => Promise<boolean>,
     run: UploadRun
   ): Promise<CycleResult | null> {
     let queue = names.filter((n) => !run.deferred.has(n.name))
     while (queue.length > 0) {
       const batch = queue.slice(0, this.batchSize)
-      await heartbeat()
+      if (await heartbeat()) this.lookAgain(run)
       await this.lookBeforeDeletion(ctx, run)
       await this.guard(ctx)
       const res = await this.transport.modifyAtomic(
@@ -3169,6 +3176,7 @@ export class SyncEngine {
           return this.recordError(ctx, f?.code ?? 'batchFailed', f?.retryAfterSeconds)
         }
         await this.deferReplaceDeletions(ctx, refused.map((f) => f.name), names, zoneRecords, run)
+        this.lookAgain(run)
       }
       queue = queue.filter((n) => !deleted.has(n.name) && !run.deferred.has(n.name))
     }
@@ -3236,7 +3244,7 @@ export class SyncEngine {
     ctx: Ctx,
     zoneRecords: Map<string, RemoteRecord>,
     high: number,
-    heartbeat: () => Promise<void>,
+    heartbeat: () => Promise<boolean>,
     run: UploadRun
   ): Promise<CycleResult | null> {
     // Kept records this device lacks (albums and media of a Replace started before phase 5) are in the zone before
@@ -3248,8 +3256,10 @@ export class SyncEngine {
       })
     }
     const names = await this.lackedRecords(zoneRecords, (table, name) => !run.deferred.has(name) && !run.keepTables.has(table) && !run.kept.has(name))
-    if (names.length === 0) return null
+    // Those that CloudKit refused go to the ordinary push, which does not look: so also with nothing else to delete.
+    if (names.length === 0 && run.deferred.size === 0) return null
     await this.lookBeforeDeletion(ctx, run)
+    if (names.length === 0) return null
     const notSentInCloud = new Set(
       (
         await this.db.all<{ table_name: string }>(
