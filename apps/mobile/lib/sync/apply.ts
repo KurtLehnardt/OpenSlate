@@ -46,6 +46,7 @@ import {
   readKeptBack,
   readReplaceLeft,
   settleDecidedByPerson,
+  waitsForReplace,
   writeFollowedDeletions,
   writeReplaceLeft,
   type LogEntry,
@@ -103,9 +104,9 @@ export interface ApplyResult {
   /** Overrides whose pending edit won over a version under another master this device could not compare with (8.3, #347). */
   masterChoices: MasterChoice[]
   /**
-   * A Replace is done, and derived deletions that it may have taken the reason from still wait here (8.4, #407,
-   * #411): the next pull reads the whole zone, which has the rows the Replace left as they were (held back) and may
-   * keep.
+   * Derived deletions still wait here, and the reason for them may be gone: a Replace is done (8.4, #407, #411), or a
+   * row they went with came back (#425). The next pull reads the whole zone, which has the rows that the change feed
+   * does not show again.
    */
   refetch?: boolean
 }
@@ -1572,7 +1573,13 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         }
       }
     }
-    for (const name of dropped) dropEntries.add(name)
+    for (const name of dropped) {
+      dropEntries.add(name)
+      const p = parseRecordName(name)!
+      // Its version waits in quarantine and the row is gone here. With the change tag this device knew, the recheck would
+      // take the version for one it has decided, and drop it (8.6, #425).
+      if (!writtenNow.has(name) && !(await rowExists(p.table, p.rowId))) await t.run('DELETE FROM sync_records WHERE table_name = ? AND row_id = ? AND deleted = 0', [p.table, p.rowId])
+    }
   }
   const named = (names: Iterable<string>) =>
     [...names].map((n) => parseRecordName(n)!).map((p) => ({ table: p.table, id: p.rowId }))
@@ -1593,6 +1600,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const replaceDone = input.mode === 'pull' && input.meta?.ready === 1
   let refetch = false
   const stillDeleting = new Set<string>()
+  /** The tables of the deletions noted before this batch that still wait. */
+  const waitingTables = new Set<string>()
   if (touched.length > 0 || Object.keys(followed.rows).length > 0) {
     for (const r of await t.all<{ table_name: string; row_id: string; seq: number }>(
       `SELECT c.table_name, c.row_id, c.seq FROM change_log c
@@ -1615,7 +1624,26 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
             if (typeof key === 'string') followed.keys[name] = key
           }
         }
-      } else if (replaceDone && name in followed.rows) refetch = true
+      } else if (name in followed.rows) {
+        waitingTables.add(r.table_name)
+        if (replaceDone) refetch = true
+      }
+    }
+  }
+  // A noted row came back because someone changed it, while noted deletions of rows that can go with it still wait: the
+  // feed has the row alone, since nobody changed those (#425). Not during a Replace: the whole zone is read after it.
+  if (input.mode === 'pull' && !refetch && waitingTables.size > 0 && input.meta?.ready !== 0) {
+    const back = new Set([...derived].filter((name) => name in followed.rows && !stillDeleting.has(name)).map((name) => parseRecordName(name)!.table))
+    if (back.size > 0 && !(await waitsForReplace(t))) {
+      const above = new Set<string>()
+      for (const queue = [...waitingTables]; queue.length > 0; ) {
+        for (const fk of await foreignKeys(queue.pop()!)) {
+          if (fk.on_delete.toUpperCase() !== 'CASCADE' || above.has(fk.table)) continue
+          above.add(fk.table)
+          queue.push(fk.table)
+        }
+      }
+      refetch = [...back].some((table) => above.has(table))
     }
   }
   for (const name of Object.keys(followed.rows)) {
