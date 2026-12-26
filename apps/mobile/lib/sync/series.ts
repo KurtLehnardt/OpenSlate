@@ -81,8 +81,8 @@ export interface SeriesRest {
   after: string
   /** Days that one side deleted, later than that. */
   deleted: string[]
-  /** One side deleted every day after this mark up to `was`, the end it knew, and on the other side the series ended on `other`. */
-  deletedFrom: { mark: string; other: string | null; was: string | null } | null
+  /** The mark after which either version deleted every day, up to `was`, the last day that both knew. */
+  deletedFrom: { won: string | null; lost: string | null; was: string | null } | null
   /** The end that one side gave the series while the other split it: the day the series had ended on, and the new one. */
   end: { was: string | null; now: string | null } | null
 }
@@ -131,11 +131,9 @@ export function mergeSeries(base: SeriesVersion | null, won: SeriesVersion, lost
       end: null,
     }
     if (base) {
-      sides.forEach((s, i) => {
-        const mark = s.days.filter(isDeletedFromMark).sort()[0]
-        if (mark !== undefined) rest!.deletedFrom = { mark, other: sides[1 - i].last, was }
-        if (s.last !== after && endOf(s.rule) !== endOf(base.rule)) rest!.end = { was, now: s.last }
-      })
+      const [byWonFrom, byLostFrom] = sides.map((s) => s.days.filter(isDeletedFromMark).sort()[0] ?? null)
+      if (byWonFrom ?? byLostFrom) rest.deletedFrom = { won: byWonFrom, lost: byLostFrom, was }
+      for (const s of sides) if (s.last !== after && endOf(s.rule) !== endOf(base.rule)) rest.end = { was, now: s.last }
     }
   }
   return { rule, exdates: uniqueSorted([...won.exdates, ...byLost]), rest }
@@ -149,8 +147,10 @@ export const endsSooner = (before: SeriesVersion, now: SeriesVersion): boolean =
 
 /** What a batch did to the repeating events, by events id. */
 export interface SeriesChanges {
-  /** Series whose two versions were merged, with what a split made of their later days takes over. */
-  merged: Map<string, SeriesRest>
+  /** Series whose two versions were merged, with what a split made of their later days takes over, and whether this device's won. */
+  merged: Map<string, { rest: SeriesRest; wonHere: boolean }>
+  /** Series that one side deleted, with the version of the other side (this device or not) and the one that both were made from. */
+  deleted: Map<string, { base: SeriesVersion; version: SeriesVersion; here: boolean }>
   /** Series that were written and not here before. */
   arrived: Set<string>
   /** Series that were written or merged. */
@@ -161,7 +161,7 @@ export interface SeriesChanges {
   placed: Set<string>
 }
 
-export const noSeriesChanges = (): SeriesChanges => ({ merged: new Map(), arrived: new Set(), changed: new Set(), ended: new Set(), placed: new Set() })
+export const noSeriesChanges = (): SeriesChanges => ({ merged: new Map(), deleted: new Map(), arrived: new Set(), changed: new Set(), ended: new Set(), placed: new Set() })
 
 export interface SettleHooks {
   /** Whether a newer version of the row waits in quarantine: the row is left alone. */
@@ -199,7 +199,7 @@ interface EditedDay {
 
 /** Settle the series and edited days that a batch touched (8.11 rules 3 to 7). Rows keep their updated_at, so a real edit still wins. */
 export async function settleSeries(t: Driver, step: SeriesChanges, hooks: SettleHooks): Promise<void> {
-  if (step.arrived.size + step.changed.size + step.placed.size === 0) return
+  if (step.arrived.size + step.changed.size + step.placed.size + step.deleted.size === 0) return
   const rows = await t.all<Record<string, string | null>>(
     `SELECT id, start_time, recurrence_rule, recurrence_parent_id, original_start, exdates, created_at, updated_at FROM events
       WHERE recurrence_rule IS NOT NULL OR recurrence_parent_id IS NOT NULL OR id GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
@@ -218,6 +218,17 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     const { root, day } = seriesLineage(id)
     series.set(id, { id, rule: r.recurrence_rule, start: r.start_time!, exdates: exdatesOf(r.exdates), updatedAt: r.updated_at!, root, cut: day, dirty: false })
   }
+  // A deleted series can have been split before: then what the other side did to its days counts for the new series, as if
+  // the deletion had only ended it before its first day.
+  const merged = new Map(step.merged)
+  for (const [id, { base, version, here }] of step.deleted) {
+    if (series.has(id)) continue
+    const none = { ...base, rule: endedAfter(base.rule, base.start, `${moveDay(dayOf(base.start), -1)}${LAST_SECOND}`) }
+    const { rest } = mergeSeries(base, none, version)
+    const { root, day } = seriesLineage(id)
+    series.set(id, { id, rule: none.rule, start: base.start, exdates: [], updatedAt: '', root, cut: day, dirty: false })
+    if (rest) merged.set(id, { rest, wonHere: !here })
+  }
   const ended = new Set(step.ended)
   /** Series that lost all their days below: they go. */
   const emptied = new Set<Series>()
@@ -226,8 +237,6 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   /** The series that splits made of the days after those of `s`, the soonest first. */
   const laterThan = (s: Series) =>
     [...series.values()].filter((x) => x.root === s.root && x.cut !== null && x.cut > (s.cut ?? '')).sort((a, b) => (a.cut! < b.cut! ? -1 : 1))
-  /** The first day that a split took out of the series before: the day of the split, or an earlier one its series was moved to. */
-  const begins = (s: Series) => (s.cut! < dayOf(s.start) ? s.cut! : dayOf(s.start))
   /** How many days a series was moved since the split that made it. */
   const movedBy = (s: Series) => (s.cut === null ? 0 : daysBetween(s.cut, dayOf(s.start)))
 
@@ -257,7 +266,7 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
       if (now && now !== 'gone') deleteDay(now.series, now.slot)
       return
     }
-    deleteOn(from, x, lastDay({ rule: from.rule!, start: from.start }), (s) => step.arrived.has(s.id) || !hooks.known(s.id))
+    deleteOn(from, x, () => true)
   }
   const deleteDay = (s: Series, x: string) => {
     if (s.exdates.includes(x)) return
@@ -265,17 +274,15 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     s.dirty = true
   }
   /**
-   * `from` lost its days after the mark `x`, and on the other side it ended on `last`: delete them in the series that a
-   * split made there, and in those split off that in turn. Each goes on where the one before ends.
+   * The days of `from` after the mark `x` were deleted: delete them in the series that splits on the other side made of
+   * them at the same time. One that iCloud had before is another matter, with all that comes after it.
    */
-  const deleteOn = (from: Series, x: string, last: string | null, madeThere: (s: Series) => boolean) => {
+  const deleteOn = (from: Series, x: string, had: (s: Series) => boolean) => {
     const since = (y: Series) => wallClockDiffMs(y.start, y.cut === null ? `${dayOf(y.start)}T00:00:00` : `${y.cut}T00:00:00`)
-    let before: { rule: string; start: string; last: string | null } | null = { rule: from.rule!, start: from.start, last }
-    for (const s of laterThan(from).filter(madeThere)) {
-      if (!before || before.last === null || begins(s) > nextDay(before, before.last)) break
+    for (const s of laterThan(from).filter(had)) {
+      if (hooks.known(s.id) && !step.arrived.has(s.id)) break
       const mark = shiftWallClock(x, since(s) - since(from))
-      const end: string | null = s.rule === null ? dayOf(s.start) : lastDay({ rule: s.rule, start: s.start })
-      before = s.rule === null ? null : { rule: s.rule, start: s.start, last: end }
+      const end = s.rule === null ? dayOf(s.start) : lastDay({ rule: s.rule, start: s.start })
       if (hooks.waiting(s.id) || !sooner(dayOf(mark), end)) continue
       if (s.rule === null) emptied.add(s)
       else {
@@ -286,13 +293,17 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
   }
 
   // Rule 4: what one side did to days that the other side's split took out of the series.
-  for (const [id, rest] of step.merged) {
+  for (const [id, { rest, wonHere }] of merged) {
     const s = series.get(id)
     if (!s || s.rule === null) continue
     for (const x of rest.deleted) takeOver(s, x)
     if (rest.deletedFrom) {
-      const { mark, other, was } = rest.deletedFrom
-      deleteOn(s, mark, other, (x) => x.cut! > rest.after && !sooner(was, begins(x)))
+      const { won, lost, was } = rest.deletedFrom
+      const lies = (x: Series) => x.cut! > rest.after && !sooner(was, moveDay(x.cut!, movedBy(s)))
+      // Only what the other side made of the days: who deletes them after a split of their own means the days between.
+      const [here, there] = wonHere ? [won, lost] : [lost, won]
+      if (here) deleteOn(s, here, (x) => lies(x) && step.arrived.has(x.id))
+      if (there) deleteOn(s, there, (x) => lies(x) && !step.changed.has(x.id))
     }
     const next = laterThan(s).find((x) => x.cut! > rest.after)
     if (rest.end && next && next.rule !== null && !hooks.waiting(next.id) && lastDay({ rule: next.rule, start: next.start }) === rest.end.was) {
@@ -377,14 +388,3 @@ export async function settleSeries(t: Driver, step: SeriesChanges, hooks: Settle
     hooks.changed(s.id)
   }
 }
-
-/** The day on which a series would go on after its last day: the first that its rule has without the end. */
-function nextDay({ rule, start }: { rule: string; start: string }, last: string): string {
-  for (let i = 1; i <= NEXT_DAY_LIMIT; i++) {
-    const day = moveDay(last, i)
-    if (isSeriesOccurrence({ start_time: start, recurrence_rule: withoutEnd(rule) }, `${day}${start.slice(10)}`)) return day
-  }
-  return moveDay(last, 1)
-}
-/** How many days to look for it: two years and a bit, so a yearly repeat is found. */
-const NEXT_DAY_LIMIT = 800

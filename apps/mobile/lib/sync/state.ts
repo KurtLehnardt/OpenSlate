@@ -579,6 +579,8 @@ export async function noteSeriesBase(d: Driver, inCloud: ReadonlyMap<string, Ser
     const version = !uploading && !pending.has(row.id) ? seriesVersion(row) : inCloud.has(row.id) ? inCloud.get(row.id) : base[row.id]
     if (version) now[row.id] = version
   }
+  // One deleted here, until iCloud knows: another device can have changed it meanwhile.
+  for (const id of Object.keys(base)) if (pending.has(id)) now[id] ??= base[id]
   if (Object.keys(now).length === 0) await kvDelete(d, KV_KEYS.syncSeriesBase)
   else await kvWriteJson(d, KV_KEYS.syncSeriesBase, now)
 }

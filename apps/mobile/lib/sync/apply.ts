@@ -21,7 +21,7 @@ import type { Driver, SqlValue } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { byAge, foldDuplicates, type PantryFields } from '../db/pantry-keys'
 import { BackupError, columnsOf, validateRow, type BackupRow, type ColumnInfo } from '../db/row-validator'
-import { isSeriesOccurrence } from '../recurrence'
+import { isSeriesOccurrence, seriesLineage } from '../recurrence'
 import { toWallClock } from '../wallclock'
 import {
   isSyncTable,
@@ -434,6 +434,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const same = rule === w.rule && exdates.length === w.exdates.length && exdates.every((x) => w.exdates.includes(x))
     return { patch: same ? null : { recurrence_rule: rule, exdates: JSON.stringify(exdates) }, rest }
   }
+  /** A series that is deleted on one side, and was changed on the other. */
+  const deletedSeries = (id: string, version: SeriesVersion | null, here: boolean) => {
+    if (version && seriesBase[id]) seriesChanges.deleted.set(id, { base: seriesBase[id], version, here })
+  }
   /** Change columns of an events row and keep its updated_at (the touch trigger would replace an unchanged one). */
   const patchEvent = async (id: string, patch: { recurrence_rule: string; exdates: string }, updatedAt: unknown) => {
     await t.run(`UPDATE events SET recurrence_rule = ?, exdates = ?, updated_at = '#' WHERE id = ?`, [patch.recurrence_rule, patch.exdates, id])
@@ -728,6 +732,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       ownSend: inflight[rec.name]?.includes(stamp) ?? false,
     })
     if (decision === 'own' || decision === 'local_delete') {
+      if (decision === 'local_delete' && table === 'events' && isPlainObject(decoded.data)) deletedSeries(rowId, seriesVersion(decoded.data), false)
       release(rec.name)
       continue
     }
@@ -818,7 +823,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         const merge = ownSend ? null : mergeOf(rowId, local, row)
         if (merge) {
           seriesChanges.changed.add(rowId)
-          if (merge.rest) seriesChanges.merged.set(rowId, merge.rest)
+          if (merge.rest) seriesChanges.merged.set(rowId, { rest: merge.rest, wonHere: true })
           if (merge.patch) {
             await patchEvent(rowId, merge.patch, local.updated_at)
             if (endsSooner(seriesVersion(local)!, seriesVersion({ ...local, ...merge.patch })!)) seriesChanges.ended.add(rowId)
@@ -840,7 +845,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (table === 'events' && local) {
         const merge = mergeOf(rowId, row, local)
         if (merge?.patch) Object.assign(row, merge.patch)
-        if (merge?.rest) seriesChanges.merged.set(rowId, merge.rest)
+        if (merge?.rest) seriesChanges.merged.set(rowId, { rest: merge.rest, wonHere: false })
       }
     }
     toWrite.set(rec.name, { name: rec.name, table, id: rowId, row, received, before: local, rec, stamp, decision, firstSeenAt: c.firstSeenAt })
@@ -992,6 +997,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
 
   for (const { name, p } of deletions) {
+    if (p.table === 'events' && pending.has(name)) deletedSeries(p.rowId, seriesVersion(await localRow('events', p.rowId)), true)
     await t.run(`DELETE FROM ${q(p.table)} WHERE id = ?`, [p.rowId])
     await t.run(
       `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
@@ -1578,10 +1584,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     if (w.table !== 'events') continue
     seriesInCloud.set(w.id, seriesVersion(w.received))
     const [was, now] = [seriesVersion(w.before), seriesVersion(w.row)]
+    // A split can also make an event that does not repeat.
+    if (!was && (now || (!w.before && seriesLineage(w.id).day !== null))) seriesChanges.arrived.add(w.id)
     if (now) {
       seriesChanges.changed.add(w.id)
-      if (!was) seriesChanges.arrived.add(w.id)
-      else if (endsSooner(was, now)) seriesChanges.ended.add(w.id)
+      if (was && endsSooner(was, now)) seriesChanges.ended.add(w.id)
     } else if (w.row.recurrence_parent_id !== null && (w.before?.recurrence_parent_id !== w.row.recurrence_parent_id || w.before?.original_start !== w.row.original_start)) {
       seriesChanges.placed.add(w.id)
     }

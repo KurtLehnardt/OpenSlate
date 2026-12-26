@@ -378,3 +378,21 @@ describe('two splits of one series (8.11 rules 2 and 3, #454)', () => {
     then: async (h) => expect((await h.ipad.all('events')).map((e) => e.id)).toEqual(['S', 'S.20261206']),
   })
 })
+
+describe('the old series is deleted after a split (8.11 rule 4)', () => {
+  const headGone = acts(split(4, 'Violin'), remove(2, 'all'))
+
+  story('a day deleted elsewhere is deleted from the new series', headGone, remove(6, 'this'), [...days('Violin', 4, 5), ...days('Violin', 7, 9)])
+
+  story('days deleted elsewhere with "this and following" too', headGone, remove(6, 'thisAndFollowing'), days('Violin', 4, 5))
+
+  story('and an end set elsewhere is the end of the new series', headGone, rename('Piano', { recurrence_rule: 'FREQ=DAILY;UNTIL=20261207T235959Z' }), days('Violin', 4, 7))
+
+  story('without a split it is just gone', remove(2, 'all'), remove(6, 'this'), [])
+})
+
+describe('both delete "this and following", and one of them has split the series (8.11 rule 4)', () => {
+  story('the new series goes, though its own side deleted only the days before it', acts(split(7, 'Violin'), remove(4, 'thisAndFollowing')), remove(4, 'thisAndFollowing'), days('Piano', 2, 3))
+
+  story('of two such deletions the sooner one counts', acts(split(7, 'Violin'), remove(5, 'thisAndFollowing')), remove(8, 'thisAndFollowing'), [...days('Piano', 2, 4), '7 Violin'])
+})
