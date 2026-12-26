@@ -707,6 +707,26 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('events', 'E'))?.title, d.name).toBe(title)
   })
 
+  it('an item others moved to a list that a person then deletes on the iPad stays on the list it has there, stopped anywhere', async () => {
+    let stops = 0
+    for (let requests = 0; ; requests++) {
+      const h = await threeDevices([...['P', 'Q'].map((id): Row => ['lists', { id, household_id: 'h1', name: id }]), ['list_items', { id: 'x', list_id: 'Q', text: 'x' }], dinner('M'), event('E')], 1)
+      await turnOffSync(h.ipad.db)
+      await claim(h)
+      await hours(h, 1, [])
+      await h.phone.update('list_items', 'x', { list_id: 'P' })
+      await ok(h.phone)
+      if (!(await uploadPart(h, requests))) break
+      stops++
+      await hours(h, 1, [h.phone])
+      await h.ipad.remove('lists', 'P')
+      await upload(h)
+      await expectRows(h, ['lists:Q', 'list_items:x'], ['lists:P'])
+      for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('list_items', 'x'))?.list_id, `${d.name}, stopped after ${requests}`).toBe('Q')
+    }
+    expect(stops).toBeGreaterThan(5)
+  })
+
   it('a dinner an earlier run saved, moved on the iPad since, which plans another for its old day: both stay, with a sync after every request', async () => {
     const h = await threeDevices([dinner('M')], 1)
     await turnOffSync(h.ipad.db)
