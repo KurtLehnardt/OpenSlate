@@ -443,10 +443,31 @@ describe('a Replace ends however much others write (#436)', () => {
   })
 })
 
+describe('a chore done twice on one day, once here and once in iCloud (8.5, #436)', () => {
+  it('the one this device saved loses to that one on a device that does not wait for the Replace any more: that one stays', async () => {
+    const done = (id: string, hour: string): Row => ['task_completions', { id, task_id: 't1', member_id: 'm2', completed_at: `2026-12-01T${hour}:00:00.000Z`, status: 'done' }]
+    const h = await house([], [done('a', '17')])
+    await h.ipad.insert(...done('b', '18'))
+    await choose(h)
+    let folded = false
+    h.ck.onAfter((call) => {
+      if (folded || call.user !== h.ipad.user || !call.saves?.includes('task_completions:b')) return
+      folded = true
+      h.ck.remove(zone, 'task_completions:b')
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    expect(folded).toBe(true)
+    await syncUntilQuiet(all(h), 20)
+    for (const d of all(h)) expect((await d.all('task_completions')).map((r) => r.id), d.name).toEqual(['a'])
+    expect(h.ck.rowNames(zone).filter((n) => n.startsWith('task_completions:'))).toEqual(['task_completions:a'])
+  })
+})
+
 describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
   /** CloudKit refuses the iPad's dinner, so the recipes it lacks are deleted only once the dinner went (11.2 step 4). */
-  const refusing = async () => {
-    const h = await house([dinner('M', '2026-12-05'), chore('c1')], [recipe('R'), recipe('oldR'), list('old1'), list('old2')])
+  const refusing = async (others: readonly Row[] = [list('old1'), list('old2')]) => {
+    const h = await house([dinner('M', '2026-12-05'), chore('c1')], [recipe('R'), recipe('oldR'), ...others])
     h.ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:M', op: 'save', user: 'owner', times: 1_000 })
     return h
   }
@@ -454,6 +475,22 @@ describe('deletions that a Replace leaves to the ordinary push (#436)', () => {
     h.ck.clearInjections()
     await h.ipad.update('meals', 'M', { title: 'Shorter' })
   }
+
+  it('when it deletes nothing itself, a recipe edited while it ran stays too', async () => {
+    const h = await refusing([])
+    await choose(h)
+    const hook = afterRequest(h, 0, async () => {
+      await h.phone.update('recipes', 'R', { title: 'phone' })
+      await ok(h.phone)
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    h.ck.onAfter(null)
+    expect(hook.ran()).toBe(true)
+    await accept(h)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect([inZone(h, 'recipes:R'), inZone(h, 'recipes:oldR')]).toEqual([true, false])
+  })
 
   it.each([[false], [true]])('a recipe edited before that, at any moment of the Replace but its end, stays (stopped before: %s)', async (resumed) => {
     const stays: boolean[] = []

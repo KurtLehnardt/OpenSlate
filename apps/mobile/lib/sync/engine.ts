@@ -2357,14 +2357,14 @@ export class SyncEngine {
    * CloudKit deletes a record whatever version it has, unlike a save, so a change made to it meanwhile, or a new row that
    * names it, would be lost. If so, another run decides again what stays, with the rules of one that had stopped (#413).
    */
-  private async lookBeforeDeletion(ctx: Ctx, zoneRecords: ReadonlyMap<string, RemoteRecord>, run: UploadRun): Promise<void> {
+  private async lookBeforeDeletion(ctx: Ctx, run: UploadRun): Promise<void> {
     if (!run.decides || run.looked) return
     const { records, deletions } = (await this.lookAtZone(ctx, run.reruns)).fetched
     run.looked = true
     const mine = new Map(
       (await this.db.all<{ table_name: string; row_id: string; change_tag: string }>('SELECT table_name, row_id, change_tag FROM sync_records WHERE deleted = 0')).map((r) => [recordName(r.table_name, r.row_id), r.change_tag])
     )
-    if (records.some((r) => mine.get(r.name) !== r.changeTag) || deletions.some((name) => zoneRecords.has(name) || mine.has(name))) throw new ZoneChanged()
+    if (records.some((r) => mine.get(r.name) !== r.changeTag) || deletions.some((name) => mine.has(name))) throw new ZoneChanged()
   }
 
   /** The upload saved or deleted something: what it knows of the zone is older than that. */
@@ -2945,7 +2945,7 @@ export class SyncEngine {
     while (queue.length > 0) {
       const batch = queue.slice(0, this.batchSize)
       await heartbeat()
-      await this.lookBeforeDeletion(ctx, zoneRecords, run)
+      await this.lookBeforeDeletion(ctx, run)
       await this.guard(ctx)
       const res = await this.transport.modifyAtomic(
         ctx.zone,
@@ -3054,7 +3054,7 @@ export class SyncEngine {
     }
     const names = await this.lackedRecords(zoneRecords, (table, name) => !run.deferred.has(name) && !run.keepTables.has(table) && !run.kept.has(name))
     if (names.length === 0) return null
-    await this.lookBeforeDeletion(ctx, zoneRecords, run)
+    await this.lookBeforeDeletion(ctx, run)
     const notSentInCloud = new Set(
       (
         await this.db.all<{ table_name: string }>(
