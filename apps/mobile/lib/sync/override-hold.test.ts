@@ -540,6 +540,122 @@ describe('an edited occurrence that is deleted while the change of its series wa
   })
 })
 
+// Review of #431: a deletion that only followed from the one of its parent (sync.followedDeletions) is dropped when the
+// parent comes back. Sent ahead of a parent's deletion that waits, it would take the person off for good (8.4, #425).
+describe('the people on an event whose deletion waits (#405, #425)', () => {
+  const inCloud = (ck: FakeCloudKit, ...names: string[]) => names.filter((n) => ck.rowNames(zone).includes(n))
+  const elsewhere = (ck: FakeCloudKit, at: SimDevice, table: string, id: string, patch: Row) => {
+    at.tick(60_000)
+    putRow(ck, zone, table, { ...cloudRows(ck)[`${table}:${id}`], ...patch, updated_at: at.iso() }, `${at.iso()}|elsewhere`)
+  }
+  /** On the phone, dinner ml7 (its event, and m2 on it) loses its day to a dinner added there later. */
+  const loseDinner = async (ck: FakeCloudKit, phone: SimDevice) => {
+    phone.tick(3_600_000)
+    await dinner(phone, 20, 'Pizza')
+    elsewhere(ck, phone, 'meals', 'ml7', { date: '2026-12-20' })
+  }
+  const personOnDinner = (d: SimDevice) => d.insert('event_members', { id: 'emD', event_id: 'ev-ml7', member_id: 'm2' })
+  const DINNER = ['meals:ml7', 'events:ev-ml7', 'event_members:emD']
+
+  it('a dinner lost its day while every deletion of an event waits: the person on its event waits too, and all of it comes back', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await trio(ck, {}, personOnDinner)
+    await syncOk(phone)
+    // The version of O in iCloud names a master this device does not know.
+    await phone.db.run(`UPDATE kv SET value = '{"events:O":""}' WHERE key = 'sync.overrideMasters'`)
+    await phone.update('events', 'O', { description: HUGE })
+    await loseDinner(ck, phone)
+    await syncOk(phone)
+    expect(await phone.get('meals', 'ml7')).toBeNull()
+    expect(inCloud(ck, ...DINNER)).toEqual(DINNER)
+    // The new dinner and its event wait for the deletion of the event.
+    expect(await waiting(phone)).toEqual({ heldBack: 1, saves: 2, deletions: 3 })
+    elsewhere(ck, phone, 'meals', 'ml7', { date: '2026-12-21' })
+    await syncUntilQuiet([phone, ipad, tablet])
+    for (const d of [phone, ipad, tablet]) {
+      expect(await d.get('meals', 'ml7'), d.name).toMatchObject({ date: '2026-12-21' })
+      expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['emD', 'emO'])
+    }
+    await phone.update('events', 'O', { description: null })
+    await syncUntilQuiet([phone, ipad, tablet])
+    await expectSame([ipad, phone, tablet])
+  })
+
+  /** S, with m2 on it, is under G, and O (moved here to a new series that cannot go) is under S. Then G is deleted elsewhere. */
+  const under = async (ck: FakeCloudKit, more: (d: SimDevice) => Promise<void> = async () => undefined) => {
+    const devices = await trio(ck, {}, async (d) => {
+      await d.insert('events', { id: 'G', household_id: 'h1', title: 'Club', start_time: '2026-12-02T17:00:00', recurrence_rule: WEEKLY })
+      await d.update('events', 'S', { recurrence_parent_id: 'G', original_start: '2026-12-02T17:00:00' })
+      await d.insert('event_members', { id: 'emS', event_id: 'S', member_id: 'm2' })
+      await more(d)
+    })
+    await syncUntilQuiet([devices.ipad, devices.phone, devices.tablet])
+    const { phone } = devices
+    phone.tick(60_000)
+    await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer (new coach)', description: HUGE, start_time: '2026-12-16T17:00:00', recurrence_rule: WEEKLY })
+    await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+    await syncOk(phone)
+    return devices
+  }
+
+  it('a series went with the one above it, and waits for an edited occurrence that cannot go: the person on it waits too, and comes back with it', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await under(ck)
+    ck.remove(zone, 'events:G')
+    await syncOk(phone)
+    expect(await phone.get('events', 'S')).toBeNull()
+    expect(inCloud(ck, 'events:S', 'event_members:emS')).toEqual(['events:S', 'event_members:emS'])
+    expect(await waiting(phone)).toEqual({ heldBack: 1, saves: 1, deletions: 2 })
+    // Someone makes it a series of its own before a device takes it away.
+    elsewhere(ck, phone, 'events', 'S', { recurrence_parent_id: null, original_start: null })
+    await syncUntilQuiet([phone, ipad, tablet])
+    for (const d of [phone, ipad, tablet]) expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['emO', 'emS'])
+    await phone.update('events', 'N', { description: null })
+    await syncUntilQuiet([phone, ipad, tablet])
+    await expectSame([ipad, phone, tablet])
+  })
+
+  it('the same, and nobody touches the series: it goes with the person on it once the occurrence has gone', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await under(ck)
+    ck.remove(zone, 'events:G')
+    await syncOk(phone)
+    await phone.update('events', 'N', { description: null })
+    const from = ck.calls.length
+    await syncOk(phone)
+    const sent = sentNames(ck, 'parent2', from).flat()
+    expect(sent.indexOf('event_members:emS')).toBeGreaterThan(-1)
+    expect(sent.indexOf('event_members:emS')).toBeLessThan(sent.indexOf('events:S'))
+    await syncUntilQuiet([phone, ipad, tablet])
+    await expectSame([ipad, phone, tablet])
+    expect(await events(ipad)).toEqual(['N<-', 'O<N', 'dentist<-', 'ev-ml7<-'])
+    expect((await ipad.all('event_members')).map((m) => m.id)).toEqual(['emO'])
+  })
+
+  it('what does not go with a waiting event goes, whatever is logged after it: a dinner that lost its day, and a person put twice on another event', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, tablet } = await under(ck, async (d) => {
+      await personOnDinner(d)
+      await d.insert('event_members', { id: 'zz', event_id: 'dentist', member_id: 'm2' })
+    })
+    // The deletions of both are logged, and cannot be sent, before those of S and the person on it.
+    putRow(ck, zone, 'event_members', { ...cloudRows(ck)['event_members:zz'], id: 'aa' }, `${phone.iso()}|elsewhere`)
+    await loseDinner(ck, phone)
+    ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'parent2', times: 1 })
+    expect((await phone.sync()).kind).toBe('error')
+    expect((await phone.changeLog()).filter((e) => e.op === 'D').map((e) => e.row_id)).toEqual(expect.arrayContaining(['zz', 'emD', 'ev-ml7', 'ml7']))
+    ck.remove(zone, 'events:G')
+    phone.tick(3_600_000)
+    await syncOk(phone)
+    expect(inCloud(ck, ...DINNER, 'event_members:zz', 'events:S', 'event_members:emS')).toEqual(['events:S', 'event_members:emS'])
+    expect((await waiting(phone)).deletions).toBe(2)
+    await phone.update('events', 'N', { description: null })
+    await syncUntilQuiet([phone, ipad, tablet])
+    await expectSame([ipad, phone, tablet])
+    expect((await ipad.all('event_members')).map((m) => m.id)).toEqual(['aa', 'emO'])
+  })
+})
+
 describe('what this device knows of the masters in iCloud (sync.overrideMasters, #405)', () => {
   it('it follows what is saved, pulled, deleted, joined and replaced', async () => {
     const ck = new FakeCloudKit()

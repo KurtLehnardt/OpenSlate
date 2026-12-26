@@ -897,6 +897,28 @@ export class SyncEngine {
   }
 
   /**
+   * Per deletion that certainly followed from the one of its parent (sync.followedDeletions), that parent's, when it is
+   * pending too. They wait together (8.1 step 3): the parent can still come back (8.4), and would come back without the
+   * row whose deletion went ahead. A cascade logs a row before the parent it went with, so that is the next such
+   * deletion of a table the row goes with. Not for a row that lost its own key, which went with no parent. An override
+   * and its master are of one table, where the next one can be a sibling: sync.overrideMasters names the master.
+   */
+  private async wentWith(items: readonly PushItem[], followed: Readonly<Record<string, string>>, folds: Readonly<Record<string, string>>): Promise<Map<string, PushItem>> {
+    const out = new Map<string, PushItem>()
+    const next = new Map<string, PushItem>()
+    for (const item of items.filter((i) => i.op.kind === 'delete' && followed[i.name] === '').sort((a, b) => b.seq - a.seq)) {
+      if (folds[item.name] === undefined) {
+        for (const fk of await this.foreignKeys(item.table)) {
+          const parent = fk.setNull || fk.table === item.table ? undefined : next.get(fk.table)
+          if (parent) out.set(item.name, parent)
+        }
+      }
+      next.set(item.table, item)
+    }
+    return out
+  }
+
+  /**
    * Those of `names` that iCloud certainly never had: the entry of their insert is still in the log (it goes when a save
    * is acknowledged, or when the row arrives), no save of them may have got there without an answer (sync.inflight), and
    * no fetch had them.
@@ -1108,8 +1130,10 @@ export class SyncEngine {
     //    and so do the deletions of the tables those rows reference.
     //  - The deletion of the master that the version in the cloud of an override whose
     //    save is not sent names (a split deleted it here, #405), and those of the
-    //    master's other overrides while its own change waits (below the loop). No
+    //    master's other overrides while its own change waits (deletionWaits). No
     //    other events deletion, and no save, waits for that override.
+    //  - The deletion of a row that only followed from its parent's, while that one
+    //    waits for any of these reasons (wentWith).
     //  - While a series master in the cloud is held back or waits, the saves of the
     //    overrides whose master is not in the cloud or has a pending save here: the
     //    held-back change may be the end of the series (UNTIL or COUNT) that a split
@@ -1198,9 +1222,12 @@ export class SyncEngine {
     const waiting = new Set<string>()
     let keep = new Set<string>()
     let keptMasters = new Set<string>()
+    const wentWith = await this.wentWith(ordered, followed, notes.folds)
     const deletionWaits = (item: PushItem): boolean => {
       if (item.op.kind !== 'delete') return false
       if (keep.has(item.table) || keptMasters.has(item.name)) return true
+      const parent = wentWith.get(item.name)
+      if (parent && deletionWaits(parent)) return true
       // An edited occurrence that was deleted, or that a split dropped: while the series' own change (that day's
       // exception, or its end) or its deletion waits, other devices would show the day unedited.
       const seen = new Set<string>()
