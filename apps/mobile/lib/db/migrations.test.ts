@@ -580,6 +580,18 @@ describe('compactChangeLog', () => {
     expect(await ops()).toEqual(kept)
   })
 
+  it('keeps the first change after a deletion, not the deletion', async () => {
+    await db.run('DELETE FROM change_log')
+    await db.batch(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, ?)`, [
+      ['meals', 'm', 'D'],
+      ['meals', 'm', 'I'],
+      ['meals', 'm', 'U'],
+      ['meals', 'm', 'D'],
+    ])
+    await compactChangeLog(db, { threshold: 0 })
+    expect(await ops()).toEqual(['meals:m:I', 'meals:m:D'])
+  })
+
   it('keeps where a restore began, the insert of the household, although it was edited since (#432)', async () => {
     await db.batch(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, ?)`, [
       ['households', 'h1', 'U'],

@@ -630,7 +630,7 @@ describe('which deletions a merge takes for a person\'s (#432)', () => {
   })
 
   it('not those that a Replace left to be sent later; a person\'s own stay', async () => {
-    const h = await house([dinner('d1', '2026-12-05'), ['recipes', { id: 'mine', household_id: 'h1', title: 'mine' }]])
+    const h = await house([chore('gone'), dinner('d1', '2026-12-05'), ['recipes', { id: 'mine', household_id: 'h1', title: 'mine' }]])
     await turnOffSync(h.ipad.db)
     await h.ipad.remove('recipes', 'mine')
     await h.phone.insert('recipes', { id: 'theirs', household_id: 'h1', title: 'theirs' })
@@ -642,6 +642,8 @@ describe('which deletions a merge takes for a person\'s (#432)', () => {
       if (edited || c.method !== 'modifyAtomic' || !c.names?.includes('meals:d1')) return
       edited = true
       await h.ipad.update('meals', 'd1', { title: 'Pizza' })
+      // A person deletes this one while the Replace runs.
+      await h.ipad.remove('tasks', 'gone')
     })
     const logged = async () => (await h.ipad.changeLog()).filter((e) => e.op === 'D').map((e) => e.row_id)
     h.ck.onBefore(async (c) => {
@@ -654,10 +656,10 @@ describe('which deletions a merge takes for a person\'s (#432)', () => {
     h.ck.network = true
     expect(await logged()).toContain('theirs')
     await turnOffSync(h.ipad.db)
-    expect(await logged()).toEqual(['mine'])
+    expect(await logged()).toEqual(['mine', 'gone'])
     await merge(h)
     expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
-    await expectSame(h, ['meals:d1'])
+    await expectSame(h, ['meals:d1'], ['tasks:gone'])
     for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.all('recipes')).map((r) => r.id)).toEqual(['theirs'])
   })
 })
