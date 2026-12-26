@@ -689,9 +689,12 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     }
   })
 
-  it('edits of one row at the same moment on the iPad and the phone: every device takes the same one', async () => {
+  it.each([['a-ipad', 'phone'], ['z-ipad', 'iPad']])('edits of one row at the same moment on the iPad and the phone: the larger device id wins, as in 8.3 (%s)', async (id, title) => {
     const h = await threeDevices([event('E')])
     await turnOffSync(h.ipad.db)
+    await h.ipad.db.run(`UPDATE kv SET value = ? WHERE key = 'device_id'`, [id])
+    // The engine keeps the id it has read.
+    h.ipad.remake({})
     await hours(h, 1, [])
     h.ipad.clock = h.phone.clock
     await h.ipad.update('events', 'E', { title: 'iPad' })
@@ -701,9 +704,34 @@ describe('a Replace that goes on after the others stopped waiting', () => {
     await ok(h.phone)
     await upload(h)
     await syncUntilQuiet([h.ipad, h.phone, h.tablet], 20)
-    // As in 8.3: the larger device id.
-    const title = h.ipad.deviceId > h.phone.deviceId ? 'iPad' : 'phone'
     for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('events', 'E'))?.title, d.name).toBe(title)
+  })
+
+  it('a dinner an earlier run saved, moved on the iPad since, which plans another for its old day: both stay, with a sync after every request', async () => {
+    const h = await threeDevices([dinner('M')], 1)
+    await turnOffSync(h.ipad.db)
+    await h.ipad.insert(...dinner('D', '2026-12-08', { created_at: EARLY }))
+    await claim(h)
+    h.ck.onAfter(async (call) => {
+      if (call.method === 'modifyAtomic' && h.ck.rowNames(h.zone).includes('meals:D')) h.ck.network = false
+    })
+    expect((await h.ipad.upload()).kind).toBe('error')
+    h.ck.onAfter(null)
+    h.ck.network = true
+    await hours(h, 1, [h.phone])
+    await h.ipad.update('meals', 'D', { date: '2026-12-09' })
+    await h.ipad.insert(...dinner('N', '2026-12-08', { created_at: LATER }))
+    let nested = false
+    h.ck.onAfter(async (call) => {
+      if (nested || call.method !== 'modifyAtomic') return
+      nested = true
+      await h.phone.sync()
+      nested = false
+    })
+    await upload(h)
+    h.ck.onAfter(null)
+    await expectRows(h, ['meals:M', 'meals:D', 'meals:N'])
+    for (const d of [h.ipad, h.phone, h.tablet]) expect((await d.get('meals', 'D'))?.date, d.name).toBe('2026-12-09')
   })
 
   it('what an earlier run saved is not saved again when a row it left to others is edited on the iPad: a deletion and an edit elsewhere stand', async () => {
