@@ -390,6 +390,13 @@ describe('two splits of one series (8.11 rules 2 and 3, #454)', () => {
     [...days('Piano', 2, 3), ...days('Violin', 4, 5), '6 Drums', '7 Recital', '9 Drums']
   )
 
+  story(
+    'also when the first new series repeats in another way',
+    acts(split(4, 'Violin', { recurrence_rule: 'FREQ=DAILY;UNTIL=20261209T235959Z' }), remove(8, 'this')),
+    split(6, 'Drums'),
+    [...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Drums', 6, 7), '9 Drums']
+  )
+
   story('one deletes the end of its new series, the other splits twice', acts(split(4, 'Violin'), remove(7, 'thisAndFollowing')), acts(split(5, 'Flute'), split(8, 'Drums')), [
     ...days('Piano', 2, 3),
     '4 Violin',
@@ -440,6 +447,14 @@ describe('the old series is deleted after a split (8.11 rule 4)', () => {
   story('and an end set elsewhere is the end of the new series', headGone, rename('Piano', { recurrence_rule: 'FREQ=DAILY;UNTIL=20261207T235959Z' }), days('Violin', 4, 7))
 
   story('a day edited elsewhere for the first time goes with the old series (8.4)', headGone, one(6, 'Recital'), days('Violin', 4, 9))
+
+  story(
+    'a new series that is deleted takes no days from another one',
+    remove(6, 'all'),
+    acts(remove(8, 'this'), split(4, 'Drums', { recurrence_rule: 'FREQ=DAILY' })),
+    [...days('Piano', 2, 3), ...days('Drums', 4, 9)],
+    { before: split(6, 'Violin') }
+  )
 
   story('without a split it is just gone', remove(2, 'all'), remove(6, 'this'), [])
 })
@@ -589,6 +604,17 @@ describe('what a person does after it was settled', () => {
     await one(8, 'Recital')(h.phone)
     await syncUntilQuiet(h.all)
     for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano with Eva', 2, 7), '8 Recital', '9 Piano with Eva'])
+    await settled(h, 'the end')
+  })
+
+  it('a person can let two new series overlap: no other device takes days away for that', async () => {
+    const h = await house()
+    await split(6, 'Violin')(h.ipad)
+    await syncUntilQuiet(h.all)
+    await split(4, 'Drums', { recurrence_rule: 'FREQ=DAILY' })(h.phone)
+    for (const d of [h.phone, h.tablet, h.ipad]) expect((await d.sync()).kind).toBe('ok')
+    await syncUntilQuiet(h.all)
+    for (const d of h.all) expect(await calendar(d), d.name).toEqual([...days('Piano', 2, 3), ...days('Drums', 4, 9), ...days('Violin', 6, 9)].sort())
     await settled(h, 'the end')
   })
 
@@ -822,6 +848,7 @@ describe('a version that a stricter build cannot take yet', () => {
         waiting: (id) => waiting.includes(id),
         contenders: async (rows) => rows,
         known: () => true,
+        waited: () => false,
         removed: (id) => void removed.push(id),
       })
       return [removed, (await ipad.all('events')).filter((e) => e.recurrence_parent_id !== null).map((e) => `${e.id} ${e.recurrence_parent_id}`)]
@@ -837,6 +864,7 @@ describe('a version that a stricter build cannot take yet', () => {
 
   it.each([
     ['the new series', 'Violin', split(4, 'Violin'), remove(6, 'this'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Violin', 7, 9)]],
+    ['one of two new series', 'Violin', split(4, 'Violin'), split(6, 'Drums'), [...days('Piano', 2, 3), ...days('Violin', 4, 5), ...days('Drums', 6, 9)]],
     ['the edited day', 'Recital', one(5, 'Recital'), split(4, 'Violin'), [...days('Piano', 2, 3), '4 Violin', '5 Recital', ...days('Violin', 6, 9)]],
     ['one of two edited days', 'Recital', one(5, 'Recital'), one(5, 'No piano'), [...days('Piano', 2, 4), '5 No piano', ...days('Piano', 6, 9)]],
   ])('%s: all is right once the app is updated', async (_what, title, a, b, expected) => {
