@@ -626,11 +626,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     return !!(await t.get(`SELECT 1 AS x FROM change_log WHERE table_name = ? AND row_id = ? AND op <> 'D' LIMIT 1`, [p.table, p.rowId]))
   }
   /**
-   * Whether a person here gave the old day of a dinner that lost its new one to the dinner `id`: it has an unsent change,
-   * and could take that day only after the other had left it.
+   * Whether a person here gave the old day of a dinner that lost its new one to the dinner `id`, which could take that day
+   * only after the other had left it. Only while that is unsent: a device that has both on that day decides by their age,
+   * and the two decisions together would delete both.
    */
-  const tookItsDay = async (rec: RemoteRecord, id: string): Promise<boolean> =>
-    derived.has(rec.name) && (pending.get(recordName('meals', id)) ?? 'D') !== 'D' && (await beforeItsMove(rec, true))
+  const tookItsDay = async (rec: RemoteRecord, id: string): Promise<boolean> => pending.has(recordName('meals', id)) && (await beforeItsMove(rec, true))
   for (const { rec } of candidates) {
     const run = followed.rows[rec.name]
     if (run === undefined || pending.get(rec.name) !== 'D') continue

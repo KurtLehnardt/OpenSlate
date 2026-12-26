@@ -110,12 +110,22 @@ describe('a dinner on the day that another one left, which then lost its new day
     for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-05', 'W 2026-12-06'])
   })
 
-  it('never loses both when the move was sent during the Replace: the one created last has the day everywhere', async () => {
+  it.each(['before', 'between the pull and the push of'] as const)('never loses both when the move was sent during the Replace, and the tablet syncs %s the phone', async (when) => {
     const h = await household()
     await lost(h, async () => {
       await h.phone.update('meals', 'N', { date: '2026-12-05' })
       await h.phone.sync()
     })
+    if (when === 'before') await h.tablet.sync()
+    let once = false
+    ck.onBefore(async (c) => {
+      if (c.method !== 'modifyAtomic' || once) return
+      once = true
+      await h.tablet.sync()
+    })
+    await h.phone.sync()
+    ck.onBefore(null)
+    // The one created last has the day everywhere.
     await converge(h)
     for (const d of h.all) expect(await meals(d)).toEqual(['M 2026-12-05', 'W 2026-12-06'])
   })
