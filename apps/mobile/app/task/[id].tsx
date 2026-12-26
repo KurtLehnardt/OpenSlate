@@ -25,6 +25,7 @@ import { isSkippedFor } from '../../lib/task-progress'
 import { MarkDoneForSheet, type MarkDoneForTask } from '../../components/tasks/MarkDoneForSheet'
 import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget, undoSkipLabel, undoSkipTargets } from '../../lib/mark-done-for'
 import { TaskForm } from '../../components/tasks/TaskForm'
+import { TaskPicture } from '../../components/tasks/TaskPicture'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
@@ -282,6 +283,10 @@ export default function TaskDetailScreen() {
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
           {/* Banner */}
           <View style={[styles.banner, { backgroundColor: taskColor }]}>
+            {/* The picture stands above the title (nothing is drawn without one). */}
+            <View style={styles.bannerPicture}>
+              <TaskPicture icon={task.icon} size={64} />
+            </View>
             <Text
               style={[styles.bannerTitle, { color: readableOnLoose(taskColor) }]}
               accessibilityRole="header"
@@ -581,6 +586,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingVertical: 24,
+  },
+  bannerPicture: {
+    alignSelf: 'flex-start',
   },
   bannerTitle: {
     fontSize: 24,
