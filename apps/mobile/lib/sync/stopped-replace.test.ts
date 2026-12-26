@@ -171,6 +171,7 @@ describe('what a merge keeps (#432)', () => {
     expect(await h.ipad.engine.turnOn()).toEqual(mine)
     expect((await h.ipad.engine.replace(zone, { merge: true })).kind).toBe('uploading')
     expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(h.ck.rowNames(zone).filter((n) => n.startsWith('task_members:') || n === 'tasks:gone')).toEqual([])
     await expectSame(h, ['tasks:here', 'tasks:there', 'meals:old'], ['tasks:gone'])
     expect((await h.phone.get('tasks', 'here'))?.title).toBe('edited here')
     expect((await h.ipad.get('tasks', 'there'))?.title).toBe('edited there')
@@ -242,6 +243,34 @@ describe('a first upload that was turned off (#432)', () => {
     expect(await a.upload()).toEqual({ kind: 'uploaded' })
     expect(ck.meta(zone)?.ready).toBe(1)
     expect(await a.kv(KV_KEYS.firstUpload)).toBeNull()
+  })
+
+  it('a heartbeat that never reached iCloud: goes on', async () => {
+    const ck = new FakeCloudKit()
+    const a = await firstUpload(ck)
+    a.tick(HOUR)
+    ck.inject({ method: 'saveMeta', code: 'networkUnavailable' })
+    expect((await a.engine.run()).kind).toBe('error')
+    await turnOffSync(a.db)
+    expect(await a.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'replace' })
+  })
+
+  it('finished, but turned off before this device noted it: a Replace that stops later is not taken for it', async () => {
+    const ck = new FakeCloudKit()
+    const a = await firstUpload(ck)
+    ck.onAfter((c) => {
+      if (c.method === 'saveMeta' && ck.meta(zone)?.ready === 1) throw new Error('killed')
+    })
+    a.tick(HOUR)
+    await expect(a.upload()).rejects.toThrow('killed')
+    ck.onAfter(null)
+    await turnOffSync(a.db)
+    a.tick(HOUR)
+    expect(await a.engine.turnOn()).toMatchObject({ kind: 'choose' })
+    expect((await a.engine.replace(zone)).kind).toBe('uploading')
+    await uploadPart(ck, a, 1)
+    await turnOffSync(a.db)
+    expect(await a.engine.turnOn()).toMatchObject({ kind: 'stalled', mine: true })
   })
 
   it('stopped before its first run: goes on', async () => {
@@ -350,6 +379,18 @@ describe('other devices and a stopped upload (#432)', () => {
     expect(h.ck.rowNames(zone)).toEqual(names)
     expect(await fresh.kv('sync.replacing')).toBeNull()
     await expectSame({ ...h, ipad: fresh }, ['events:Dentist', 'tasks:a2'])
+  })
+
+  it('using such a household deletes nothing from iCloud, also not what this device cannot read', async () => {
+    const h = await house([chore('a1')])
+    await stoppedReplace(h, 1)
+    h.ck.put(zone, 'tasks:odd', 'Row', { t: 'tasks', rid: 'odd', shape: 1, stamp: '2026-12-01T12:00:00.000Z|other', data: 'not json' })
+    const names = h.ck.rowNames(zone)
+    const fresh = await makeDevice(h.ck, { name: 'fresh', user: 'owner', scope: 'private' })
+    await fresh.insert('households', { id: 'h9', name: 'New', timezone: 'America/New_York' })
+    expect((await fresh.engine.join(zone, { stopped: true })).kind).toBe('joined')
+    expect(await fresh.upload()).toEqual({ kind: 'uploaded' })
+    expect(h.ck.rowNames(zone)).toEqual(names)
   })
 
   it('the other device went on with its upload just before: nothing is joined and nothing here changes', async () => {
@@ -470,6 +511,14 @@ describe('a Replace that fails in every run (#433)', () => {
     expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
     await expectSame(h, ['tasks:Later'])
     expect(await h.phone.kv(KV_KEYS.syncReplacing)).toBeNull()
+  })
+
+  it('a wait that a build before this limit began ends too', async () => {
+    const h = await failing()
+    const { total: _total, ...old } = JSON.parse((await h.phone.kv(KV_KEYS.syncReplacing))!) as Record<string, unknown>
+    await h.phone.db.run('UPDATE kv SET value = ? WHERE key = ?', [JSON.stringify(old), KV_KEYS.syncReplacing])
+    for (let i = 0; i < 24 * 8; i++) await hour(h, true)
+    expect(await waits(h.phone)).toBe(false)
   })
 
   it('one that goes on after a day of silence is waited for again', async () => {

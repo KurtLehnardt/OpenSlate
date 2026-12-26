@@ -1867,9 +1867,9 @@ export class SyncEngine {
     }
     // Read before the claim: what another device sends from here on stays (#413).
     const found = opts.merge ? allElsewhere(await this.replaceZone(records)) : await this.replaceZone(records)
-    const was = readMeta(metaRec).heartbeatAt
-    const first = await isFirstUpload(this.db, was)
-    if (first) await noteFirstUpload(this.db, [was, claim.heartbeatAt])
+    const was = readMeta(metaRec)
+    const first = was.ready === 0 && (await isFirstUpload(this.db, was.heartbeatAt))
+    if (first) await noteFirstUpload(this.db, [was.heartbeatAt, claim.heartbeatAt])
     const saved = await this.transport.saveMeta(z, claim, metaRec.systemFields)
     if (!saved.ok) return { kind: 'conflict' }
     await this.startUpload(z, 'replace', found, opts.merge ? 'merge' : first ? 'first' : undefined)

@@ -373,6 +373,63 @@ describe('the stopped-upload choices (7.2 step 4)', () => {
     expect(ck.zone(zone)?.deleted ?? false).toBe(false)
   })
 
+  /** The iPad's Replace of a finished household stopped and was turned off; the phone, in the same household, added an item. */
+  async function stoppedReplace(ck: FakeCloudKit) {
+    const zone = ownerZone('owner')
+    const a = await owner(ck, 'ipad')
+    const ha = harness(ck, a, { engine: { batchSize: 1 } })
+    await ha.rt.start()
+    await turnOnAndUpload(ha)
+    const b = await owner(ck, 'phone')
+    expect((await b.engine.join(zone)).kind).toBe('joined')
+    await ha.rt.turnOff()
+    ck.onBefore((c) => {
+      if (c.method === 'modifyAtomic') ck.network = false
+    })
+    expect((await ha.rt.replace(zone)).kind).toBe('uploading')
+    await ha.rt.syncNow()
+    ck.onBefore(null)
+    ck.network = true
+    await ha.rt.turnOff()
+    expect(ck.meta(zone)?.ready).toBe(0)
+    await b.insert('list_items', { id: 'added', list_id: 'l1', text: 'Added there' })
+    expect((await b.sync()).kind).toBe('ok')
+    return { a, ha, b, zone }
+  }
+
+  it('this device\'s own stopped Replace: Turn on asks, and Merge keeps what the others added (#432)', async () => {
+    const ck = new FakeCloudKit()
+    const { a, ha, zone } = await stoppedReplace(ck)
+    expect(await ha.rt.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: true })
+    expect((await ha.rt.view()).enabled).toBe(false)
+    expect(await ha.rt.merge(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    await ha.rt.syncNow()
+    await ha.rt.syncNow()
+    expect(ck.meta(zone)?.ready).toBe(1)
+    expect(ck.rowNames(zone)).toContain('list_items:added')
+    expect(await a.get('list_items', 'added')).not.toBeNull()
+  })
+
+  it('Use the household in iCloud after an upload that stopped: not while that upload goes on again, and then it is joined (#432)', async () => {
+    const ck = new FakeCloudKit()
+    const { zone } = await stoppedReplace(ck)
+    const c = await makeDevice(ck, { name: 'fresh', user: 'owner', scope: 'private' })
+    await c.insert('households', { id: 'h9', name: 'New', timezone: 'America/New_York' })
+    const hc = harness(ck, c)
+    await hc.rt.start()
+    expect(await hc.rt.turnOn()).toEqual({ kind: 'busy' })
+    c.tick(STALE_UPLOAD_MS)
+    expect(await hc.rt.turnOn()).toEqual({ kind: 'stalled', zone, householdId: 'h1', mine: false })
+    ck.put(zone, 'meta', 'Meta', { ...ck.meta(zone)!, heartbeatAt: c.iso() })
+    expect(await hc.rt.useHouseholdInICloud(zone, 'h1', { stopped: true })).toEqual({ kind: 'not_ready' })
+    expect(await c.get('households', 'h9')).not.toBeNull()
+    c.tick(STALE_UPLOAD_MS)
+    expect((await hc.rt.useHouseholdInICloud(zone, 'h1', { stopped: true })).kind).toBe('joined')
+    await hc.rt.syncNow()
+    expect(ck.meta(zone)?.ready).toBe(1)
+    expect(await c.get('list_items', 'added')).not.toBeNull()
+  })
+
   it('a backup, restore, erase or photo import holding its lock: Turn on, Replace and Delete start nothing', async () => {
     const ck = new FakeCloudKit()
     const d = await owner(ck)
