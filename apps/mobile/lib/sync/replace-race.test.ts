@@ -82,6 +82,9 @@ function afterRequest(h: House, n: number, then: () => Promise<unknown>): { ran:
     else if (call.method !== 'fetchChanges' || n > 0) return
     if (requests !== n) return
     ran = busy = true
+    // Every clock is right: what a person does now is later than what the Replace has sent.
+    const at = Math.max(...all(h).map((d) => d.clock)) + 1000
+    for (const d of all(h)) d.clock = at
     await then()
     busy = false
   })
@@ -323,10 +326,11 @@ describe.each([
   it('an event the Replace had saved and a person deletes on the phone stays deleted', async () => {
     let gone = 0
     await everywhere(
-      () => house([event('A'), event('E'), person('e', 'E'), chore('c1')], [event('Old')]),
+      () => house([event('A'), event('E'), person('e', 'E'), chore('c1')], [event('Old'), recipe('oldR')]),
       resumed,
       async (h) => {
-        const saved = await h.ipad.db.get(`SELECT 1 AS x FROM sync_records WHERE table_name = 'event_members' AND row_id = 'e' AND deleted = 0`)
+        // The person on it may not have been saved yet.
+        const saved = await h.ipad.db.get(`SELECT 1 AS x FROM sync_records WHERE table_name = 'events' AND row_id = 'E' AND deleted = 0`)
         if (!saved) return
         gone++
         await ok(h.phone)
@@ -339,5 +343,102 @@ describe.each([
       }
     )
     expect(gone).toBeGreaterThan(0)
+  })
+})
+
+describe('a Replace ends however much others write (#436)', () => {
+  /** The phone does `write` before (or after) every request of the iPad that changes rows. */
+  function always(h: House, write: (n: number) => Promise<unknown>, when: 'before' | 'after' = 'after') {
+    let n = 0
+    let busy = false
+    const hook = async (call: { method: string; user: string }) => {
+      if (busy || call.user !== h.ipad.user || call.method !== (when === 'before' ? 'modifyAtomic' : 'fetchChanges')) return
+      busy = true
+      const at = Math.max(...all(h).map((d) => d.clock)) + 1000
+      for (const d of all(h)) d.clock = at
+      await write(++n)
+      busy = false
+    }
+    if (when === 'before') h.ck.onBefore(hook)
+    else h.ck.onAfter(hook)
+    return () => n
+  }
+  const OLD = Array.from({ length: 12 }, (_, i): Row => (i % 2 ? event(`old${i}`) : recipe(`old${i}`)))
+
+  it('the phone adds an item after every look at iCloud: the Replace finishes in one run, and keeps every item', async () => {
+    const h = await house([event('E'), chore('c1')], OLD)
+    await choose(h)
+    const looks = always(h, async (n) => {
+      await h.phone.insert(...item(`new${n}`, 'l1'))
+      await ok(h.phone)
+    })
+    expect(await h.ipad.engine.run()).toEqual({ kind: 'error', code: 'batchFailed' })
+    // Each run ends, and gets further.
+    let runs = 1
+    while ((await h.ipad.engine.run()).kind !== 'uploaded') expect(++runs).toBeLessThan(6)
+    h.ck.onAfter(null)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    const n = looks()
+    expect(n).toBeLessThan(100)
+    for (let i = 1; i <= n; i++) expect(inZone(h, `list_items:new${i}`), `new${i}`).toBe(true)
+    for (const row of OLD) expect(inZone(h, nameOf(row)), nameOf(row)).toBe(false)
+  })
+
+  it('the phone edits a chore before every request, and nobody edited it here: its last edit stays', async () => {
+    const h = await house([chore('a1'), chore('a2'), event('E')], OLD)
+    await choose(h)
+    let last = 0
+    always(
+      h,
+      async (n) => {
+        await h.phone.update('tasks', 'a1', { title: `phone ${(last = n)}` })
+        await ok(h.phone)
+      },
+      'before'
+    )
+    let runs = 0
+    while ((await h.ipad.engine.run()).kind !== 'uploaded') expect(++runs).toBeLessThan(6)
+    h.ck.onBefore(null)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect(await titles(h, 'tasks', 'a1')).toEqual(Array(3).fill(`phone ${last}`))
+  })
+
+  it('the phone edits, before every request, a chore that was edited here since: one run ends, and the edit here is saved once the phone rests', async () => {
+    const h = await house([chore('a1')], [])
+    await choose(h)
+    await h.ipad.update('tasks', 'a1', { title: 'ipad' })
+    const writes = always(
+      h,
+      async (n) => {
+        await h.phone.update('tasks', 'a1', { title: `phone ${n}` })
+        await ok(h.phone)
+      },
+      'before'
+    )
+    expect(await h.ipad.engine.run()).toEqual({ kind: 'error', code: 'batchFailed' })
+    expect(writes()).toBeLessThan(12)
+    h.ck.onBefore(null)
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect(await titles(h, 'tasks', 'a1')).toEqual(['ipad', 'ipad', 'ipad'])
+  })
+
+  it("iCloud forgets the change token between the run's reading and its look: it reads the whole zone again", async () => {
+    const h = await house([event('E')], [event('X'), event('Old')])
+    await choose(h)
+    const hook = afterRequest(h, 1, async () => {
+      await h.phone.insert(...person('x', 'X'))
+      await ok(h.phone)
+      h.ck.expireTokens(zone)
+    })
+    expect(await h.ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(hook.ran()).toBe(true)
+    h.ck.onAfter(null)
+    await syncUntilQuiet(all(h), 20)
+    await expectOne(h, 'at the end')
+    expect([inZone(h, 'events:X'), inZone(h, 'event_members:x'), inZone(h, 'events:Old')]).toEqual([true, true, false])
   })
 })

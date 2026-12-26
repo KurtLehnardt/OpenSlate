@@ -532,6 +532,14 @@ export async function isSyncEnabled(d: Driver): Promise<boolean> {
   return (await kvRead(d, KV_KEYS.syncEnabled)) === '1'
 }
 
+/** Drop the deletions a Replace that has not finished logged for the push, of records this device never had (11.2 step 4). */
+export async function dropReplaceDeletions(t: Driver, { lacked }: ReplaceZone, high: number): Promise<void> {
+  if (Object.keys(lacked).length === 0) return
+  for (const r of await t.all<{ seq: number; table_name: string; row_id: string }>(`SELECT seq, table_name, row_id FROM change_log WHERE op = 'D' AND seq > ?`, [high])) {
+    if (recordName(r.table_name, r.row_id) in lacked) await t.run('DELETE FROM change_log WHERE seq = ?', [r.seq])
+  }
+}
+
 /** The kv keys that only exist while this device syncs, uploads or joins (a notice in sync.status is not one). */
 const SESSION_KEYS = [KV_KEYS.syncEnabled, KV_KEYS.syncEpoch, KV_KEYS.syncZone, KV_KEYS.syncTokens, KV_KEYS.syncUpload, KV_KEYS.syncJoin]
 
@@ -595,12 +603,8 @@ export async function turnOffSync(d: Driver, opts: { notice?: OffNotice; epoch?:
   return d.tx(async (t) => {
     if (opts.epoch !== undefined && (await currentEpoch(t)) !== opts.epoch) return false
     const marker = await readUploadMarker(t)
-    const lacked = (await readReplaceZone(t))?.lacked ?? {}
-    if (marker && Object.keys(lacked).length > 0) {
-      for (const r of await t.all<{ seq: number; table_name: string; row_id: string }>(`SELECT seq, table_name, row_id FROM change_log WHERE op = 'D' AND seq > ?`, [marker.high])) {
-        if (recordName(r.table_name, r.row_id) in lacked) await t.run('DELETE FROM change_log WHERE seq = ?', [r.seq])
-      }
-    }
+    const found = await readReplaceZone(t)
+    if (marker && found) await dropReplaceDeletions(t, found, marker.high)
     await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     await t.run('DELETE FROM sync_records')
     await t.run('DELETE FROM sync_quarantine')
