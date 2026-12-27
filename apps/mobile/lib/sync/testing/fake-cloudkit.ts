@@ -337,7 +337,7 @@ export class FakeCloudKit {
     z.shareState!.publicPermission = permission
   }
 
-  /** `user` taps an invitation link on their device: the AppDelegate hook fills the slot, and a running app is woken. */
+  /** `user` taps an invitation link on their device: the scene delegate hook fills the slot, and a running app is woken. */
   tapLink(user: string, url: string): void {
     this.tapped.set(user, url)
     for (const fn of [...(this.invitationListeners.get(user) ?? [])]) fn()

@@ -108,7 +108,7 @@ describe('openslate-household-sync native files', () => {
     expect(podspec).not.toMatch(/vendored_|s\.libraries|\.xcframework/)
   })
 
-  it('the AppDelegate hook reaches the slot under the Swift names the module defines', () => {
+  it('the scene delegate hook reaches the slot under the Swift names the module defines', () => {
     expect(read('ios/HouseholdSyncInvitations.swift')).toContain('public static func hold(_ metadata: CKShare.Metadata)')
     expect(read('app.plugin.js')).toContain('HouseholdSyncInvitations.hold(cloudKitShareMetadata)')
     expect(read('app.plugin.js')).toContain("['CloudKit', 'OpenSlateHouseholdSync']")

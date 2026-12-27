@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
  * The household sync config plugin (docs/specs/household-sync.md, sections 5,
  * 6 and 16.4). The final entitlements and Info.plist after every plugin are
  * checked in lib/no-cloud-code.test.ts (rule 6); this file covers the plugin's
- * own steps, the AppDelegate hook against a fixture, and the two Expo behaviours
+ * own steps, the scene delegate hook against a fixture, and the two Expo behaviours
  * the plugin depends on.
  */
 const require = createRequire(import.meta.url)

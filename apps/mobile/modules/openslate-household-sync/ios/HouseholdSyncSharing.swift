@@ -253,7 +253,7 @@ extension HouseholdSyncCloud {
     }
   }
 
-  /// The invitation the AppDelegate hook put in the slot (section 5), now held under an id; NSNull when
+  /// The invitation the scene delegate hook put in the slot (section 5), now held under an id; NSNull when
   /// none. Memory only: it makes no CKContainer and calls no CloudKit API, so a device whose sync is off
   /// can read it at start and on every return to the foreground.
   static func takePendingInvitation() throws -> Any {
