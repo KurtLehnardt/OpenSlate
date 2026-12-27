@@ -1063,25 +1063,32 @@ describe('the week starts on (Settings > Appearance > Calendar, #254)', () => {
   })
 
   it('a week paged to keeps its days when the chosen day changes, and this week stays this week', () => {
+    // A Sunday: the one day of the week that a Sunday and a Monday start put in different weeks.
+    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'))
+    state.weekStart = 0
     const m = mount(createElement(MealsScreen))
     const shown = () => headers(m.host)
     const choose = (weekStart: 0 | 1 | 6) => {
       state.weekStart = weekStart
       m.rerender(createElement(MealsScreen))
     }
-    choose(0)
-    expect(shown()).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 0, 0)))
-    for (let i = 0; i < 2; i++) m.act(() => byLabel(m.host, 'Next week').click())
-    // Sunday 27 December to Saturday 2 January: its middle day is Wednesday 30.
-    expect(shown()).toContain('Dec 27 - Jan 2')
+    const press = (label: string, times: number) => {
+      for (let i = 0; i < times; i++) m.act(() => byLabel(m.host, label).click())
+    }
+    expect(shown()).toContain('Dec 20 - Dec 26')
     choose(1)
-    expect(shown()).toContain('Dec 28 - Jan 3')
-    choose(6)
-    expect(shown()).toContain('Dec 26 - Jan 1')
-    // Backwards too: the Saturday week of 28 November to 4 December has its middle on Tuesday 1 December.
-    for (let i = 0; i < 4; i++) m.act(() => byLabel(m.host, 'Previous week').click())
+    expect(shown()).toContain('Dec 14 - Dec 20')
     choose(0)
-    expect(shown()).toContain('Nov 29 - Dec 5')
+    press('Next week', 2)
+    expect(shown()).toContain('Jan 3 - Jan 9')
+    choose(1)
+    expect(shown()).toContain('Jan 4 - Jan 10')
+    choose(6)
+    expect(shown()).toContain('Jan 2 - Jan 8')
+    press('Previous week', 4)
+    expect(shown()).toContain('Dec 5 - Dec 11')
+    choose(0)
+    expect(shown()).toContain('Dec 6 - Dec 12')
   })
 
   it('a ?week= link waits until the week start is read', () => {
