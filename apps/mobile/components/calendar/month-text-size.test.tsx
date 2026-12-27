@@ -48,13 +48,13 @@ const EVENTS = [
 ]
 
 /** The grid, laid out `height` points tall. */
-function month(textScale: number, height = 700) {
+function month(textScale: number, height = 700, events: typeof EVENTS = EVENTS) {
   const m = mount(
     h(
       TextSizeContext.Provider,
       { value: at(textScale) },
       h(MonthView, {
-        events: EVENTS,
+        events,
         selectedDate: new Date(2026, 11, 1),
         onSelectDate: () => {},
         onQuickCreate: () => {},
@@ -98,6 +98,16 @@ describe('the month grid and the text size', () => {
     expect(shown.length).toBeLessThan(3)
     expect(shown.map((c) => style(c).height)).toEqual(shown.map(() => 24))
     expect(grid.more(17)).toBe(`+${4 - shown.length}`)
+  })
+
+  it('keeps no room for bars in a week that has none', () => {
+    const noBars = EVENTS.filter((e) => e.id !== 'trip')
+    for (const height of [500, 560, 620]) {
+      const withBarElsewhere = month(1.5, height)
+      const alone = month(1.5, height, noBars)
+      expect(withBarElsewhere.chips(17).length).toBe(alone.chips(17).length)
+      expect(withBarElsewhere.more(17)).toBe(alone.more(17))
+    }
   })
 
   it('counts the events under a bar by themselves', () => {

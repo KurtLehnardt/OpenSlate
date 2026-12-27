@@ -519,12 +519,17 @@ function MonthView({
         {...swipe.panHandlers}
         style={{ transform: [{ translateX: slide.value }] }}
       >
-        {rows.map((row, rowIndex) => (
+        {rows.map((row, rowIndex) => {
+          // With larger text a week keeps room for its own bars only, so a week without any shows more events.
+          const rowBarArea = larger
+            ? Math.min(fit.lanes, barsByRow[rowIndex].reduce((n, bar) => Math.max(n, bar.lane + 1), 0)) * barLaneHeight
+            : barAreaHeight
+          return (
           <View key={rowIndex} style={styles.weekRow}>
             {/* Multi-day bars, one lane per overlapping event */}
-            {barAreaHeight > 0 && (
+            {rowBarArea > 0 && (
               <View
-                style={[styles.multiDayBarContainer, { top: barTop, height: barAreaHeight }]}
+                style={[styles.multiDayBarContainer, { top: barTop, height: rowBarArea }]}
                 pointerEvents="box-none"
               >
                 {barsByRow[rowIndex].filter((bar) => bar.lane < fit.lanes).map((bar) => (
@@ -587,7 +592,7 @@ function MonthView({
                   (bar) => bar.lane < fit.lanes && colIndex >= bar.startCol && colIndex < bar.startCol + bar.span
                 ).length
                 const cellEvents = monthCellEvents(
-                  rowHeight - parts.header - barAreaHeight,
+                  rowHeight - parts.header - rowBarArea,
                   parts,
                   cellMode === 'chips',
                   singleDayEvents.length,
@@ -629,7 +634,7 @@ function MonthView({
                   </Text>
                   {/* Push dots / chips clear of the bar lanes above them */}
                   {cellMode === 'chips' ? (
-                    <View style={[styles.chipContainer, { marginTop: 2 + barAreaHeight }]}>
+                    <View style={[styles.chipContainer, { marginTop: 2 + rowBarArea }]}>
                       {shownEvents.map((event) => {
                         const { fill, text } = eventColors(event)
                         return (
@@ -642,7 +647,7 @@ function MonthView({
                       })}
                     </View>
                   ) : (
-                    <View style={[styles.dotContainer, { marginTop: 2 + barAreaHeight }]}>
+                    <View style={[styles.dotContainer, { marginTop: 2 + rowBarArea }]}>
                       {shownEvents.map((event) => (
                         <View
                           key={event.id}
@@ -667,7 +672,8 @@ function MonthView({
               )
             })}
           </View>
-        ))}
+          )
+        })}
       </Animated.View>
       </GridScroll>
       </View>
