@@ -74,9 +74,10 @@ vi.mock('../../hooks/useKrogerLabs', () => ({ useKrogerLabs: () => state.kroger 
 vi.mock('../../hooks/queries/useListsQuery', () => ({ useListDetailQuery: () => ({ data: state.list, isLoading: false, refetch: () => undefined }) }))
 vi.mock('../../hooks/mutations/useListMutations', () => {
   const idle = () => ({ isPending: false, mutate: () => undefined, mutateAsync: async () => undefined })
-  return Object.fromEntries(
-    ['useAddItem', 'useChangeSections', 'useClearChecked', 'useDeleteList', 'useOrganizeList', 'useOrganizePreview', 'useUpdateList'].map((k) => [k, idle])
-  )
+  return {
+    ...Object.fromEntries(['useAddItem', 'useChangeSections', 'useDeleteList', 'useOrganizeList', 'useOrganizePreview', 'useUpdateList'].map((k) => [k, idle])),
+    useClearChecked: () => ({ isPending: false, mutate: (_vars: unknown, on: { onSuccess: (removed: number) => void }) => on.onSuccess(1) }),
+  }
 })
 vi.mock('./ListItemRow', () => ({ ListItemRow: () => null }))
 vi.mock('./ListFormModal', () => ({ ListFormModal: () => null }))
@@ -152,11 +153,25 @@ describe('the bar of a pushed list on a phone', () => {
     // With the largest text a button is as wide as the row at most, and its words wrap.
     expect(style(all(host, 'Send to Kroger')[0])).toMatchObject({ maxWidth: '100%', minHeight: 44 })
     expect(style(all(host, 'Send to Kroger')[0].querySelector('span')!)).toMatchObject({ flexShrink: 1 })
+    for (const button of all(host, 'Clear checked. Removes 1 item that is checked')) {
+      expect(style(button)).toMatchObject({ maxWidth: '100%' })
+      expect(style(button.querySelector('span')!)).toMatchObject({ flexShrink: 1 })
+    }
     await press(host, 'Send to Kroger')
     expect(state.log).toEqual(['push:/grocery/kroger-send'])
     // Still there while typing: "Organize" gives way to the keyboard, sending does not.
     await act(async () => state.keyboard.keyboardWillShow!())
     expect(all(host, 'Send to Kroger')).toHaveLength(1)
+  })
+
+  it('puts what "Clear checked" removed on a line of its own, so that it moves no button (also while typing)', async () => {
+    const host = open()
+    await act(async () => state.keyboard.keyboardWillShow!())
+    await press(host, 'Clear checked. Removes 1 item that is checked')
+    await act(async () => state.alerts[0].buttons.find((b) => b.text === 'Remove')!.onPress!())
+    const row = all(host, 'Send to Kroger')[0].parentElement!
+    expect(style(row.lastElementChild!)).toMatchObject({ width: '100%' })
+    expect(row.lastElementChild!.textContent).toBe('Removed 1 item')
   })
 
   it('has that row for "Send to Kroger" alone, on an empty list', () => {
