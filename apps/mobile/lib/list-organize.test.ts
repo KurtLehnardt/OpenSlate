@@ -101,7 +101,9 @@ describe('duplicates', () => {
     ['"a few"', ['2 packs gum', 'a few packs gum']],
     ['a number at the end', ['paper towels 2', 'paper towels 2']],
     ['a number in brackets', ['limes (4)', 'limes (4)']],
-    ['a sum the list cannot write exactly', ['1/8 cup oil', '1.01 cup oil']],
+    ['a sum the list cannot write exactly', ['1/8 cup oil', '1.01 cups oil']],
+    ['a range in words', ['2 to 3 limes', '2 to 3 limes']],
+    ['a second number', ['2 towels 6', '2 towels 6']],
   ])('keeps both for %s', (_why, lines) => {
     const list = items(...lines)
     const plan = planOrganize([], list)
@@ -122,7 +124,7 @@ describe('duplicates', () => {
     }
   })
 
-  it('writes the line that already says the result, or else one line, and never a line it only keeps', () => {
+  it('writes at most one line of those it merges, and never a line it only keeps', () => {
     expect(planOrganize([], items('milk', 'Milk')).updates).toEqual([])
     expect(planOrganize([], items('apple', 'apples'))).toMatchObject({ updates: [], removals: ['i0'] })
     expect(planOrganize([], items('milk', '2 milk'))).toMatchObject({ updates: [{ id: 'i0', text: '3 milk' }], removals: ['i1'] })

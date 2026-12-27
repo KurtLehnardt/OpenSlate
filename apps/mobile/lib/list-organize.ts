@@ -167,8 +167,7 @@ function mergeInto<I extends Item>(entries: readonly Entry<I>[], home: string | 
   const name = (plural(entries) ?? entries[0]).line.name
   const sum = sumText(entries, name)
   if (!sum) return null
-  // The line that says it already is not written.
-  return { keeper: stay.find((e) => e.item.text === sum.text) ?? stay[0], ...sum }
+  return { keeper: stay[0], ...sum }
 }
 
 /** Splits one name's lines into those that may merge: one section with the lines of none, or else each place alone. */

@@ -109,9 +109,10 @@ describe('where "Organize" shows', () => {
     expect(!!find(host, 'Organize')).toBe(shown)
   })
 
-  it('cannot be pressed while it is being done', () => {
+  it('cannot be pressed while it is being done', async () => {
     state.pending = true
-    expect((find(open(), 'Organize') as HTMLButtonElement).getAttribute('aria-disabled') ?? String((find(open(), 'Organize') as HTMLButtonElement).disabled)).toBe('true')
+    await press(open(), 'Organize')
+    expect(state.previews).toBe(0)
   })
 })
 
