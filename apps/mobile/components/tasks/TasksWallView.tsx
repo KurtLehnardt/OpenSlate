@@ -186,7 +186,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   const colHeight = Math.max(boardHeight - GAP, 0) || undefined;
 
   // The column that was asked for is brought into view, also when the board is laid out anew (its measured width, a
-  // rotation, a member), until a finger moves the board.
+  // rotation, a member), until a finger touches the board.
   const boardRef = useRef<ScrollView>(null);
   const wanted = useRef<string | null>(null);
   const asked = useRef<TasksWallViewProps['focus']>(undefined);
@@ -251,7 +251,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
           ref={boardRef}
           testID="wall-board"
           onContentSizeChange={showWanted}
-          onScrollBeginDrag={() => (wanted.current = null)}
+          onTouchStart={() => (wanted.current = null)}
           horizontal
           // Re-key so a rotation re-lays the columns from the left.
           key={`${columns.length}:${colWidth}`}

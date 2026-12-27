@@ -102,6 +102,19 @@ describe('inPairs', () => {
   })
 })
 
+describe('the sizes of section 3.3', () => {
+  const of = (width: number, height: number) => {
+    const m = todayMetrics({ width, height, factor: 1, spacing: 'compact', isPad: true, times: ['10:30 AM'] })
+    const { tileLabel, choreName, choreCount, chorePair, chorePairCount } = m.size
+    return { tileLabel, one: [choreName, choreCount, m.chore.bar, m.chore.row], two: [chorePair, chorePairCount, m.chore.pairRow] }
+  }
+
+  it('on the wall and on a narrow screen', () => {
+    expect(of(928, 768)).toEqual({ tileLabel: 20, one: [24, 24, 12, 48], two: [18, 22, 52] })
+    expect(of(375, 700)).toEqual({ tileLabel: 15, one: [18, 18, 10, 44], two: [15, 18, 44] })
+  })
+})
+
 describe('choreWallHref', () => {
   it('opens the wall, with the column in view, and says that Today asked', () => {
     expect(choreWallHref('m 1&x')).toBe('/(tabs)/tasks?wall=1&member=m%201%26x&from=today')

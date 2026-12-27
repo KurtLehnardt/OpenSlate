@@ -254,6 +254,35 @@ describe('states', () => {
     await app.advance(10_000)
   })
 
+  it('midnight with nothing ticked: the chore of the new weekday joins', async () => {
+    const app = await today(
+      family(['Mia'], async (home) => {
+        await chore(home, 'Feed the cat', ['Mia'])
+        await chore(home, 'Bins', ['Mia'], { recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=WE', due_date: '2026-11-04' })
+      }),
+      { now: '2026-12-01T23:58:30' }
+    )
+    expect(rows(app)).toEqual(['Mia: 0 of 1 chore done'])
+    await app.advance(2 * MINUTE)
+    expect(rows(app)).toEqual(['Mia: 0 of 2 chores done'])
+    await app.advance(10_000)
+  })
+
+  it('while the chores are read again for another zone, the rows stay', async () => {
+    const app = await today(family(NAMES, (home) => chore(home, 'Bins', ['Mia'])))
+    const repos = await app.repos()
+    const real = repos.tasks.listWithCompletions
+    let open = () => {}
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    repos.tasks.listWithCompletions = (...args) => gate.then(() => real(...args))
+    await act(async () => void (await repos.households.update({ timezone: 'America/Los_Angeles' }), await vi.advanceTimersByTimeAsync(1_000)))
+    expect([headings(app).includes('Chores'), rows(app)]).toEqual([true, ['Mia: 0 of 1 chore done']])
+    repos.tasks.listWithCompletions = real
+    open()
+    await app.waitForIdle()
+    await app.advance(30_000)
+  })
+
   it('the household moves to another time zone: what was done yesterday there no longer counts', async () => {
     const app = await today(
       family(['Mia'], async (home) => {
@@ -317,6 +346,23 @@ describe('the link to the wall', () => {
     await app.press('Today tab')
     await app.press('Tasks tab')
     expect(wall(app)).toBeNull()
+    await app.advance(30_000)
+  })
+
+  it('the column stays in view while the board is laid out, until a finger touches the board', async () => {
+    const app = await today(family(['Ann', 'Ben', 'Mia', 'Zoe', 'Tom', 'Kim'], (home) => chore(home, 'Bins', ['Mia'])))
+    await app.press(/^Mia: /)
+    const board = () => app.screen.getByTestId('wall-board') as HTMLElement & { __onContentSizeChange?: () => void }
+    const x = 2 * (240 + 16)
+    const before = boardScrolls(app).length
+    await act(async () => board().__onContentSizeChange!())
+    expect(boardScrolls(app).slice(before)).toEqual([x])
+    await act(async () => void board().dispatchEvent(new Event('touchstart', { bubbles: true })))
+    await act(async () => board().__onContentSizeChange!())
+    // A chore for anyone adds a column, and the board is laid out anew: it stays where the finger left it.
+    await arrives(app, ({ repos, hid }) => repos.tasks.create({ household_id: hid, title: 'Sweep', recurrence: 'DAILY' }))
+    await act(async () => board().__onContentSizeChange!())
+    expect(boardScrolls(app)).toHaveLength(before + 1)
     await app.advance(30_000)
   })
 
