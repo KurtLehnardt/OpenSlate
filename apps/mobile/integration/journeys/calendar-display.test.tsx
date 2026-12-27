@@ -181,6 +181,11 @@ it.each(['ipad', 'iphone'] as const)('%s: "over" is judged by the household cloc
 
   const views = async () => {
     const seen: boolean[] = []
+    await app.press('Month view')
+    const [swim, choir] = dots(app, 'December 1')
+    seen.push(swim !== choir)
+    // The wide screen lists the day beside the month.
+    if (device === 'ipad') seen.push(listed(app, 'Early swim') !== listed(app, 'Choir'))
     await app.press('Week view')
     seen.push(block(app, 'Early swim') !== block(app, 'Choir'))
     await app.press('Day view')
@@ -189,9 +194,10 @@ it.each(['ipad', 'iphone'] as const)('%s: "over" is judged by the household cloc
     seen.push(listed(app, 'Early swim') !== listed(app, 'Choir'))
     return seen
   }
-  expect(await views()).toEqual([false, false, false])
+  const count = device === 'ipad' ? 5 : 4
+  expect(await views()).toEqual(Array(count).fill(false))
   await app.advance(3 * HOUR)
-  expect(await views()).toEqual([true, true, true])
+  expect(await views()).toEqual(Array(count).fill(true))
 })
 
 it('on an iPhone the schedule shades its weekend days', async () => {
