@@ -171,6 +171,40 @@ describe('dinner', () => {
     expect(inAgenda(app, 'Lasagna')).toHaveLength(1)
   })
 
+  it.each([
+    ['a place', { location: '12 Oak Street' }, '12 Oak Street'],
+    ['a note', { description: 'Bring the folding chairs' }, 'Lasagna'],
+    ['another title', { title: "Dinner at Grandma's" }, "Dinner at Grandma's"],
+    ['another start', { start_time: `${TODAY}T16:30:00` }, '4:30'],
+    ['another end', { end_time: `${TODAY}T20:00:00` }, '8:00'],
+  ])("tonight's dinner event with %s is listed: the tile does not say that", async (_, change, words) => {
+    const app = await today((home) => meal(home, TODAY, 'dinner', ['Lasagna'], true))
+    expect(inAgenda(app, 'Lasagna')).toEqual([])
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM events')!
+    await arrives(app, ({ repos }) => repos.events.update(id, change))
+    expect(tiles(app)[1]).toMatch(/: Lasagna\./)
+    expect(inAgenda(app, words)).toHaveLength(1)
+    expect(app.screen.has('Nothing planned today')).toBe(false)
+  })
+
+  it('a dinner event that was only saved, or whose dishes or time of day changed with the meal, stays left out', async () => {
+    const app = await today(async (home) => {
+      await home.repos.households.patchSettings({ meal_plan: { meal_times: { dinner: '19:15' }, categories: { dinner: { name: 'Supper' } } } })
+      await meal(home, TODAY, 'dinner', ['Vegetable lasagna', 'green salad'], true)
+    })
+    expect(inAgenda(app, 'lasagna')).toEqual([])
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM events')!
+    await app.navigate(`/event/${id}`)
+    await app.press('Edit event')
+    await app.press('Save event')
+    await app.navigate('/today')
+    expect(inAgenda(app, 'lasagna')).toEqual([])
+    const { id: mealId } = app.db.get<{ id: string }>('SELECT id FROM meals')!
+    await arrives(app, ({ repos }) => repos.meals.addDish(mealId, { title: 'garlic bread' }))
+    expect(app.db.get<{ title: string }>('SELECT title FROM events')!.title).toContain('garlic bread')
+    expect(inAgenda(app, 'lasagna')).toEqual([])
+  })
+
   it('switched off, the dinner events are in the agenda again, and there is no tile', async () => {
     const app = await today(WEEK)
     await app.navigate('/settings/today')
