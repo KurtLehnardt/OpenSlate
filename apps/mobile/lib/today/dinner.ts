@@ -21,12 +21,12 @@ export function dinnerEvents(categoryName: string): (event: CalendarEventData) =
 
 /**
  * The line below the first dish, from the dishes of each meal of the day: "with green salad", "with fruit, 2 more". What
- * belongs to another meal is not eaten "with" it: "also Nuggets". Null for one dish.
+ * belongs to another meal is not eaten "with" it, nor counted there: "also Nuggets", "with fruit, also Nuggets". Null
+ * for one dish.
  */
 export function sidesLine(meals: readonly (readonly string[])[]): string | null {
-  const [first = [], next] = meals
-  const second = first[1] ?? next?.[0]
-  if (second === undefined) return null
-  const more = meals.reduce((sum, dishes) => sum + dishes.length, 0) - 2
-  return `${first.length > 1 ? 'with' : 'also'} ${second}${more > 0 ? `, ${more} more` : ''}`
+  const [first = [], ...others] = meals
+  const part = (word: string, dishes: readonly string[]) =>
+    dishes.length === 0 ? null : `${word} ${dishes[0]}${dishes.length > 1 ? `, ${dishes.length - 1} more` : ''}`
+  return [part('with', first.slice(1)), part('also', others.flat())].filter(Boolean).join(', ') || null
 }

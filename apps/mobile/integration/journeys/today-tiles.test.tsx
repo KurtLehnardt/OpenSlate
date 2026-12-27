@@ -250,6 +250,17 @@ describe('dinner', () => {
     expect(app.screen.getByText(/^also (Bread|Fruit), 1 more$/)).toBeTruthy()
   })
 
+  it("another meal is not counted among the first one's side dishes, and has a line's room", async () => {
+    const app = await today(async (home) => {
+      await meal(home, TODAY, 'dinner', ['Soup', 'fruit'])
+      await series(home, 'dinner', 'Nuggets')
+    })
+    expect(app.screen.getByText('with fruit, also Nuggets').getAttribute('data-lines')).toBe('2')
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM meal_series')!
+    await arrives(app, ({ repos }) => repos.mealSeries.skipDay(id, TODAY))
+    expect(app.screen.getByText('with fruit').getAttribute('data-lines')).toBe('1')
+  })
+
   it('shows and says who a dinner is for; one for everybody names nobody', async () => {
     const app = await today(async ({ repos, driver, hid }) => {
       const id = async (name: string) => (await driver.get<{ id: string }>('SELECT id FROM members WHERE name = ?', [name]))!.id

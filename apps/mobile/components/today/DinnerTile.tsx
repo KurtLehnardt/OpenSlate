@@ -74,8 +74,9 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
           <TodayText style={[tileText(metrics.size.dish), styles.dish]} numberOfLines={lines(2)}>
             {dishes[0]!.title}
           </TodayText>
+          {/* Another meal has a line's room of its own, so that its name is not cut away. */}
           {sides ? (
-            <TodayText style={tileText(metrics.size.sides)} numberOfLines={lines(1)}>
+            <TodayText style={tileText(metrics.size.sides)} numberOfLines={lines(slot.rows.length > 1 ? 2 : 1)}>
               {sides}
             </TodayText>
           ) : null}
