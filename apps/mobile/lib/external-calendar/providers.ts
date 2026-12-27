@@ -218,6 +218,23 @@ export function externalEventsQueries(
   )
 }
 
+const refreshing = new WeakMap<QueryClient, Promise<unknown>>()
+
+/**
+ * Reads every external query on screen again. Each screen that is mounted listens for the app coming to the
+ * front, and a second refetch would cancel the first and read the calendars again, so what is asked in one turn
+ * of the event loop is one read.
+ */
+function refetchExternalEvents(queryClient: QueryClient): Promise<unknown> {
+  let pending = refreshing.get(queryClient)
+  if (!pending) {
+    pending = queryClient.refetchQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'active' })
+    refreshing.set(queryClient, pending)
+    queueMicrotask(() => refreshing.delete(queryClient))
+  }
+  return pending
+}
+
 /**
  * The external events of the visible range, merged and sorted, read live. They
  * read again when the range or the settings change, and, when `poll` is true,
@@ -248,7 +265,7 @@ export function useExternalEvents(
   const [combine] = useState(() => createExternalCombine(() => hasRange.current))
   const results = useQueries({ queries: externalEventsQueries(range, options.staleTime), combine })
   const refresh = useCallback(
-    () => (range ? queryClient.refetchQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'active' }) : Promise.resolve()),
+    () => (range ? refetchExternalEvents(queryClient) : Promise.resolve()),
     [queryClient, range]
   )
   useExternalRefresh(refresh, range !== null && poll)

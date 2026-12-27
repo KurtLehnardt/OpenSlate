@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { AppState } from 'react-native'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { loadDeviceCalendars, type DeviceCalendar } from '../lib/external-calendar/device/calendars'
 import { getCalendarAccess, requestCalendarAccess, type CalendarAccess } from '../lib/external-calendar/device/permission'
@@ -13,11 +13,26 @@ import {
   type DeviceSettingsPatch,
 } from '../lib/external-calendar/device/settings'
 import { calendarTargets, defaultTargetId, type CalendarTarget } from '../lib/external-calendar/device/targets'
-import { isForegroundTransition } from '../lib/external-calendar/refresh'
+import { EXTERNAL_EVENTS_KEY, isForegroundTransition } from '../lib/external-calendar/refresh'
 import { useHousehold } from '../contexts/HouseholdContext'
 
 /** Query keys; the db bus invalidates the prefix when kv changes (hooks/useLocalInvalidation.ts). */
 export const DEVICE_CALENDARS_KEY = 'device-calendars'
+
+/**
+ * The calendars are read again after the app was away, when the permission may
+ * have changed in iPad Settings. The events on screen are read by
+ * useExternalRefresh, so they are asked for here only when the permission did
+ * change, which also decides whether there is anything to read at all.
+ */
+async function rereadAfterForeground(queryClient: QueryClient): Promise<void> {
+  const access = () => queryClient.getQueryData([DEVICE_CALENDARS_KEY, 'access'])
+  const before = access()
+  // A range no screen is on is only marked: what changed in Apple Calendar is read when it is shown again.
+  void queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'inactive', refetchType: 'none' })
+  await queryClient.invalidateQueries({ queryKey: [DEVICE_CALENDARS_KEY] })
+  if (access() !== before) await queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY] })
+}
 
 /**
  * The calendar permission (R1). Read again when the app returns to the
@@ -30,8 +45,7 @@ export function useCalendarAccess(): { access: CalendarAccess | null; request: (
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
       if (isForegroundTransition(previous.current, next)) {
-        void queryClient.invalidateQueries({ queryKey: [DEVICE_CALENDARS_KEY] })
-        void queryClient.invalidateQueries({ queryKey: ['external-events'] })
+        void rereadAfterForeground(queryClient)
       }
       previous.current = next
     })
@@ -41,7 +55,7 @@ export function useCalendarAccess(): { access: CalendarAccess | null; request: (
     const next = await requestCalendarAccess()
     queryClient.setQueryData([DEVICE_CALENDARS_KEY, 'access'], next)
     void queryClient.invalidateQueries({ queryKey: [DEVICE_CALENDARS_KEY, 'list'] })
-    void queryClient.invalidateQueries({ queryKey: ['external-events'] })
+    void queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY] })
     return next
   }, [queryClient])
   return { access: data ?? null, request }

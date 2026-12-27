@@ -219,6 +219,16 @@ function build(chain: ChildNode[], params: Params): Entry {
   return { key: newKey(head.name), node: head, params: {}, child: { entries: [build(rest, params)], index: 0 } }
 }
 
+/** `params` over `current`; an undefined value takes the parameter away (expo-router's hooks hide it). */
+function merged(current: Params, params: Record<string, unknown>): Params {
+  const next: Params = { ...current }
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined) delete next[k]
+    else next[k] = asParam(v)
+  }
+  return next
+}
+
 const sameParams = (a: Params, b: Params) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Apply a navigation to `state` for `chain`, immutably (the same state when nothing changes). */
@@ -362,6 +372,17 @@ export class RouterStore {
     this.set(next)
   }
 
+  /**
+   * A deep link that reaches the running app. React Navigation pops back to a navigator that is already in the
+   * stack (getActionFromState sets `pop`), so the tabs never mount twice.
+   */
+  openLink(href: Href) {
+    const name = resolveHref(this.table, href).chain[0].name
+    const i = this.state.entries.findIndex((e) => e.node.name === name)
+    if (i >= 0 && i < this.state.entries.length - 1) this.back(true, this.state.entries.length - 1 - i)
+    this.navigate(href, 'navigate')
+  }
+
   /** Pop `count` screens off the deepest stacks of the focused chain. */
   back(force = false, count = 1) {
     let state = this.state
@@ -390,13 +411,22 @@ export class RouterStore {
     this.set({ ...this.state, entries: this.state.entries.slice(0, 1), index: 0 })
   }
 
+  /** A screen's own navigation.setParams: its entry, whether or not it is focused. */
+  setEntryParams(key: string, params: Record<string, unknown>) {
+    const apply = (s: NavState): NavState => ({
+      ...s,
+      entries: s.entries.map((e) =>
+        e.key === key ? { ...e, params: merged(e.params, params) } : e.child ? { ...e, child: apply(e.child) } : e
+      ),
+    })
+    this.set(apply(this.state))
+  }
+
   setParams(params: Record<string, unknown>) {
     const apply = (s: NavState): NavState => {
       const e = s.entries[s.index]
       const entries = s.entries.slice()
-      const clean: Params = {}
-      for (const [k, v] of Object.entries(params)) if (v !== undefined) clean[k] = asParam(v)
-      entries[s.index] = e.child ? { ...e, child: apply(e.child) } : { ...e, params: { ...e.params, ...clean } }
+      entries[s.index] = e.child ? { ...e, child: apply(e.child) } : { ...e, params: merged(e.params, params) }
       return { ...s, entries }
     }
     this.set(apply(this.state))
@@ -733,6 +763,7 @@ export function useNavigation() {
   return useMemo(
     () => ({
       setOptions: (options: Record<string, unknown>) => route && store.setOptions(route.entry.key, options),
+      setParams: (params: Record<string, unknown>) => route && store.setEntryParams(route.entry.key, params),
       addListener: (type: string, fn: BeforeRemove) => {
         if (type !== 'beforeRemove' || !route) return () => {}
         const set = store.beforeRemove.get(route.entry.key) ?? new Set()

@@ -98,7 +98,8 @@ Rules of thumb:
 | `screen` | `text()`, `has()`, `getByText`, `getByLabel`, `getByTestId`, their `query*` and `getAll*` forms, `fields()`, `buttons()`, `dialogs()` |
 | `press(target)` | Tap by label or text (or an element): `touchstart` and `touchend` (bubbling, so the screensaver's idle reset and sleep wake see them), then `click`. Fails when nothing matches, several things match, it is disabled, or an Alert is open |
 | `type(field, text)` / `submit(field)` | Replace a field's text, cut to its `maxLength` as the keyboard would / press return |
-| `navigate(href)` | Push a route from outside the UI (a deep link, a notification tap) |
+| `navigate(href)` | Push a route from outside the UI (a notification tap, `router.push`) |
+| `openLink(href)` | A deep link to the running app: pops back to the target's navigator, then navigates |
 | `route()` | `{ file, segments, pathname, params, stack }` of the focused screen |
 | `waitForIdle()` / `advance(ms)` | Settle now / move the clock and fire what falls due |
 | `answerAlert(button)` | Press a button of the newest open `Alert.alert` (`natives.alerts` keeps them all) |

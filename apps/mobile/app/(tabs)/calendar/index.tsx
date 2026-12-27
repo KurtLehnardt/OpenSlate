@@ -15,7 +15,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
-import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
+import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
+import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
@@ -25,19 +26,17 @@ import ScheduleView from '../../../components/calendar/ScheduleView'
 import { useWeather } from '../../../hooks/useWeather'
 import { CHIP_MAX_FONT_SCALE, WeatherChip } from '../../../components/weather/WeatherChip'
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
-import { effectiveSelection, eventMatchesFilter, filterEvents, filterSummary, toggleActiveMember, withoutHiddenMealEvents } from '../../../lib/calendar-filter'
-import { categoriesOf } from '../../../lib/meal-plan/categories'
+import { effectiveSelection, eventMatchesFilter, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import { CountdownBand } from '../../../components/calendar/CountdownBand'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
-import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-calendar/providers'
+import { routeForExternalEvent } from '../../../lib/external-calendar/providers'
 import { POLL_INTERVAL_MS } from '../../../lib/external-calendar/refresh'
-import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
+import { isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
 import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
 import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
 import AdjacentMonthPrefetch from '../../../components/calendar/AdjacentMonthPrefetch'
-import { calTimed } from '../../../lib/calendar-trace'
 import { installCalendarTraceFile } from '../../../lib/calendar-trace-file'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
@@ -46,7 +45,6 @@ import {
   monthMasterWidth,
   monthQueryRange,
   selectedDayQueryRange,
-  wallClockRange,
   weekQueryRange,
 } from '../../../lib/calendar-layout'
 import { afterMidnight, calendarWeekStart, midWeek, startOfWeek } from '../../../lib/calendar-display'
@@ -72,18 +70,6 @@ const VIEW_TABS: { key: CalendarViewType; label: string }[] = [
   { key: 'schedule', label: 'Schedule' },
 ]
 
-function adaptExternal(
-  events: ReturnType<typeof useExternalEvents>['events'],
-  tz: string | undefined,
-  members: { id: string; name: string; color: string }[]
-) {
-  if (!tz) return []
-  return events.map((e) => externalToCalendarEvent(e, { tz, members }))
-}
-
-/** The empty events list, one array, so a screen with no events keeps the same value between renders. */
-const NO_EVENTS: never[] = []
-
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members, currentMember, timezone } = useHousehold()
@@ -97,8 +83,10 @@ export default function CalendarScreen() {
   const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH + Math.round((chipFactor - 1) * 200)
 
   const weather = useWeather()
-  const [viewType, setViewType] = useState<CalendarViewType>('month')
-  const [selectedDate, setSelectedDate] = useState(new Date())
+  // A link to a day (?day=): that day in the day view, from the first render at a cold start.
+  const linkedDay = useCalendarDayLink()
+  const [viewType, setViewType] = useState<CalendarViewType>(linkedDay ? 'day' : 'month')
+  const [selectedDate, setSelectedDate] = useState(() => linkedDay ?? new Date())
   const [currentMonth, setCurrentMonth] = useState(new Date())
   // Settings > Appearance > Calendar. The week shown is the one holding `weekDay`, so a change of the week start
   // lays the same days out again at once.
@@ -109,13 +97,17 @@ export default function CalendarScreen() {
   // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
   const todayKey = useTodayKey()
   const seenToday = useRef(todayKey)
+  // A past day a link asked for. A link can reach the app before it is active again after a night, while it still
+  // takes that day for today: the day was chosen, so this midnight must not move it on.
+  const keptDay = useRef<Date | null>(null)
   useEffect(() => {
     if (seenToday.current === todayKey) return
     const next = afterMidnight(
       { selected: selectedDate, month: currentMonth, week: weekDay },
       seenToday.current,
       new Date(),
-      weekStart
+      weekStart,
+      keptDay.current
     )
     seenToday.current = todayKey
     setSelectedDate(next.selected)
@@ -147,25 +139,9 @@ export default function CalendarScreen() {
     return { start: localDayStart(start), end: localDayStart(end) }
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
-  const { data: localEventsAll = NO_EVENTS } = useEventsQuery(dateRange.start, dateRange.end)
-  // Meal events of a hidden meal category are left out, as the meal planner leaves those meals out (spec 10.4).
-  // Keyed on the hidden keys, not the settings object, so an unrelated settings change keeps the same arrays.
-  const hiddenMealKey = useMemo(
-    () => categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join(','),
-    [household?.settings]
-  )
-  const hiddenMealTypes = useMemo(() => new Set(hiddenMealKey ? hiddenMealKey.split(',') : []), [hiddenMealKey])
-  const localEvents = useMemo(() => withoutHiddenMealEvents(localEventsAll, hiddenMealTypes), [localEventsAll, hiddenMealTypes])
-
-  // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
-  // visible range and merged with OpenSlate's own. Nothing is copied into the database.
-  const externalRange = useMemo(
-    () => (timezone ? wallClockRange(dateRange, timezone) : null),
-    [dateRange, timezone]
-  )
-  // The hook polls only while a provider is active (no calendar access, nothing runs). Its refresh covers the
-  // day range below too, so the second instance does not poll or listen on its own.
-  const { events: externalRaw, refresh: refreshExternal } = useExternalEvents(externalRange)
+  // Everything the calendar shows in that range (hooks/useCalendarEvents.ts, shared with other screens).
+  // Its refresh covers the day range below too.
+  const { events: fetchedEvents, refresh: refreshExternal } = useCalendarEvents(dateRange)
   // The pull-to-refresh spinner shows only for a pull the person made, never for a background refresh.
   const [pulling, setPulling] = useState(false)
   const handlePullRefresh = useCallback(async () => {
@@ -176,15 +152,6 @@ export default function CalendarScreen() {
       setPulling(false)
     }
   }, [refreshExternal])
-  const fetchedEvents = useMemo(
-    () =>
-      calTimed(
-        'screen.merge',
-        () => [...localEvents, ...adaptExternal(externalRaw, timezone, members)],
-        () => ({ local: localEvents.length, external: externalRaw.length })
-      ),
-    [localEvents, externalRaw, timezone, members]
-  )
 
   // Member filter chips: the stored selection reduced to active members, so a
   // removed member can never hide the whole calendar.
@@ -234,34 +201,21 @@ export default function CalendarScreen() {
     [splitMonth, selectedDate, dateRange]
   )
   const dayQuery = dayQueryRange ?? dateRange
-  const { data: dayQueryLocalAll } = useEventsQuery(dayQuery.start, dayQuery.end)
-  const dayQueryLocal = useMemo(
-    () => (dayQueryLocalAll ? withoutHiddenMealEvents(dayQueryLocalAll, hiddenMealTypes) : undefined),
-    [dayQueryLocalAll, hiddenMealTypes]
-  )
-  // The same for the iPad's calendars: in the split view, while the month covers the selected day, the pane's
-  // external reads observe the month's own entries (deduped). So when the next month no longer covers the day,
-  // the hook keeps those events (createExternalCombine) until the day's own reads answer, as the local read
-  // keeps its placeholder. Before, the pane's external reads started from nothing, and the selected day's
-  // EventKit and ICS events dropped out of the pane for as long as those reads took. staleTime: the pane joins
-  // the month's entries right after the month's own observer read them, so it does not read them again.
-  const dayExternalRange = useMemo(
-    () => (splitMonth && timezone ? wallClockRange(dayQuery, timezone) : null),
-    [splitMonth, dayQuery, timezone]
-  )
-  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false, staleTime: POLL_INTERVAL_MS })
-  // Only built while the pane has its own range; otherwise the pane shows the month's events (scheduleEvents below).
-  const dayQueryEvents = useMemo(
-    () =>
-      dayQueryRange && dayQueryLocal
-        ? calTimed(
-            'day.merge',
-            () => [...dayQueryLocal, ...adaptExternal(dayExternalRaw, timezone, members)],
-            () => ({ local: dayQueryLocal.length, external: dayExternalRaw.length })
-          )
-        : undefined,
-    [dayQueryRange, dayQueryLocal, dayExternalRaw, timezone, members]
-  )
+  // Only merged while the pane has its own range; otherwise the pane shows the month's events (scheduleEvents below).
+  // In the split view, while the month covers the selected day, the pane's external reads observe the month's own
+  // entries (deduped). So when the next month no longer covers the day, the hook keeps those events
+  // (createExternalCombine) until the day's own reads answer, as the local read keeps its placeholder. Before, the
+  // pane's external reads started from nothing, and the selected day's EventKit and ICS events dropped out of the
+  // pane for as long as those reads took. staleTime: the pane joins the month's entries right after the month's own
+  // observer read them, so it does not read them again. poll: the month's instance polls for both.
+  const { events: dayQueryEvents } = useCalendarEvents(dayQuery, {
+    external: splitMonth,
+    merge: dayQueryRange !== null,
+    awaitLocal: true,
+    poll: false,
+    staleTime: POLL_INTERVAL_MS,
+    trace: 'day.merge',
+  })
   // ScheduleView (singleDay) filters these down to the selected day.
   const scheduleEvents = useMemo(
     () =>
@@ -297,7 +251,7 @@ export default function CalendarScreen() {
   }, [])
 
   // A day opened from the month (#480) has a button back to it, until a view tab is used.
-  const [fromMonth, setFromMonth] = useState(false)
+  const [fromMonth, setFromMonth] = useState(linkedDay !== null)
   const openedAt = useRef(-Infinity)
   const handleOpenDay = useCallback((date: Date) => {
     openedAt.current = performance.now()
@@ -305,6 +259,13 @@ export default function CalendarScreen() {
     setViewType('day')
     setFromMonth(true)
   }, [])
+  // A link opens its day as a double tap on it would, whatever view was open.
+  useEffect(() => {
+    if (!linkedDay) return
+    keptDay.current = linkedDay < new Date(new Date().setHours(0, 0, 0, 0)) ? linkedDay : null
+    handleOpenDay(linkedDay)
+    setCurrentMonth(new Date(linkedDay.getFullYear(), linkedDay.getMonth(), 1))
+  }, [linkedDay, handleOpenDay])
   const handleBackToMonth = useCallback(() => {
     setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
     setViewType('month')

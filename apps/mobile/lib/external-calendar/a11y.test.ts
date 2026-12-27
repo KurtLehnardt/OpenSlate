@@ -60,9 +60,13 @@ describe('device calendar accessibility and design (R10)', () => {
 
   it('the Calendar screen reads events through the shared hook, opens them through their provider and never touches kv (R4.8)', () => {
     const s = src('app/(tabs)/calendar/index.tsx')
-    expect(s).toMatch(/useExternalEvents/)
+    const hook = src('hooks/useCalendarEvents.ts')
+    expect(s).toMatch(/useCalendarEvents\(/)
+    expect(hook).toMatch(/useExternalEvents\(/)
     expect(s).toMatch(/routeForExternalEvent/)
-    expect(s).not.toMatch(/encodeEventRef/)
-    expect(s).not.toMatch(/lib\/db\/kv|KV_KEYS/)
+    for (const code of [s, hook]) {
+      expect(code).not.toMatch(/encodeEventRef/)
+      expect(code).not.toMatch(/lib\/db\/kv|KV_KEYS/)
+    }
   })
 })

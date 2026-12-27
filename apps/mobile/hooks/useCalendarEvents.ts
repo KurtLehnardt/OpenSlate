@@ -1,0 +1,81 @@
+import { useMemo } from 'react'
+import { useHousehold } from '../contexts/HouseholdContext'
+import { useEventsQuery, type CalendarEventData } from './queries/useEventsQuery'
+import { withoutHiddenMealEvents } from '../lib/calendar-filter'
+import type { DateRange } from '../lib/calendar-layout'
+import { wallClockRange } from '../lib/calendar-layout'
+import { calTimed } from '../lib/calendar-trace'
+import { useExternalEvents } from '../lib/external-calendar/providers'
+import { externalToCalendarEvent } from '../lib/external-calendar/to-calendar-event'
+import { categoriesOf } from '../lib/meal-plan/categories'
+
+export interface CalendarEventsOptions {
+  /** False reads no device, subscribed or repeating-meal events. */
+  external?: boolean
+  /** As for useExternalEvents: false leaves polling to another instance on the same screen. */
+  poll?: boolean
+  /** As for useExternalEvents: how old an external read may be before this instance reads it again. */
+  staleTime?: number
+  /** False merges nothing: `events` is undefined, and the reads above still run. */
+  merge?: boolean
+  /** True leaves `events` undefined until OpenSlate's own events have been read. */
+  awaitLocal?: boolean
+  /** The name of the merge in the calendar timing trace. */
+  trace?: 'screen.merge' | 'day.merge'
+}
+
+export interface CalendarEvents {
+  /** Undefined only when the options ask for it (`merge`, `awaitLocal`). */
+  events: CalendarEventData[] | undefined
+  /** Reads every external calendar on screen again (pull to refresh). */
+  refresh: () => Promise<unknown>
+}
+
+/** The empty events list, one array, so a screen with no events keeps the same value between renders. */
+const NO_EVENTS: never[] = []
+
+/**
+ * Everything the calendar shows in `range` (wall-clock strings in the household's zone): OpenSlate's own events,
+ * without those of hidden meal categories, then the device calendars, the subscriptions and the repeating meals,
+ * read live. No member filter: that belongs to the screen. Screens mounted at the same time share the query cache;
+ * one that only joins another's range passes a `staleTime`, so it does not read the external calendars again.
+ */
+export function useCalendarEvents(range: DateRange): CalendarEvents & { events: CalendarEventData[] }
+export function useCalendarEvents(range: DateRange, options: CalendarEventsOptions): CalendarEvents
+export function useCalendarEvents(range: DateRange, options: CalendarEventsOptions = {}): CalendarEvents {
+  const { external = true, poll, staleTime, merge = true, awaitLocal = false, trace = 'screen.merge' } = options
+  const { household, members, timezone } = useHousehold()
+  const { data: localAll } = useEventsQuery(range.start, range.end)
+  // Meal events of a hidden meal category are left out, as the meal planner leaves those meals out (spec 10.4).
+  // Keyed on the hidden keys, not the settings object, so an unrelated settings change keeps the same arrays.
+  const hiddenMealKey = useMemo(
+    () => categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join(','),
+    [household?.settings]
+  )
+  const hiddenMealTypes = useMemo(() => new Set(hiddenMealKey ? hiddenMealKey.split(',') : []), [hiddenMealKey])
+  const local = useMemo(
+    () => (localAll ? withoutHiddenMealEvents(localAll, hiddenMealTypes) : undefined),
+    [localAll, hiddenMealTypes]
+  )
+
+  // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
+  // visible range and merged with OpenSlate's own. Nothing is copied into the database.
+  const externalRange = useMemo(
+    () => (external && timezone ? wallClockRange(range, timezone) : null),
+    [external, range, timezone]
+  )
+  const { events: externalRaw, refresh } = useExternalEvents(externalRange, { poll, staleTime })
+
+  const skip = !merge || (awaitLocal && !local)
+  const events = useMemo(() => {
+    if (skip) return undefined
+    const own = local ?? NO_EVENTS
+    return calTimed(
+      trace,
+      () => [...own, ...(timezone ? externalRaw.map((e) => externalToCalendarEvent(e, { tz: timezone, members })) : [])],
+      () => ({ local: own.length, external: externalRaw.length })
+    )
+  }, [skip, local, externalRaw, timezone, members, trace])
+
+  return { events, refresh }
+}
