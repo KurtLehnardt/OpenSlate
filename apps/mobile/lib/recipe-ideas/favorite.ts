@@ -28,7 +28,7 @@ export function withFavorite(tags: readonly string[], favorite: boolean): string
 export function setFavorite(repos: Repos, recipeId: string, favorite: boolean): Promise<RecipeRecord | null> {
   return repos.tx(async (r) => {
     const recipe = await r.recipes.get(recipeId)
-    if (!recipe || isFavorite(recipe.tags) === favorite) return recipe
+    if (!recipe) return null
     return r.recipes.update(recipeId, { tags: withFavorite(recipe.tags, favorite) })
   })
 }

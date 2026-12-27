@@ -85,6 +85,7 @@ describe('a favorite in Plan my week', () => {
   })
 
   it('still waits for the no-repeat window', () => {
-    expect(chosen(data(recipes(30, [3]), new Map([used('r3', '2026-12-06')])))[0]).not.toBe('r3')
+    // Five days before the first planned day: inside the window, and not next to it.
+    expect(chosen(data(recipes(30, [3]), new Map([used('r3', '2026-12-02')])))[0]).not.toBe('r3')
   })
 })

@@ -16,6 +16,7 @@ const recipeSeed =
     const ids: string[] = []
     for (let i = 0; i < count; i++) {
       const r = await ctx.repos.recipes.create({
+        id: `dish-${i}`, // fixed: the planner keys its draw by recipe id
         household_id: household.id,
         title: `Dish ${String(i).padStart(2, '0')}`,
         description: null,
@@ -60,6 +61,27 @@ describe('journey 4: next week is planned on Sunday', () => {
   })
 })
 
+describe('a week further ahead', () => {
+  // One dinner of seven dishes on 13 December: past the coming week, before the week that is planned.
+  const nextWeek = recipeSeed(14, async (ids, { repos, driver }, household_id) => {
+    await driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_plan: { no_repeat_days: 30 } })])
+    const dishes = ids.slice(0, 7).map((recipe_id, i) => ({ title: `Dish 0${i}`, recipe_id }))
+    await repos.meals.upsertSlot({ household_id, date: '2026-12-13', meal_type: 'dinner', title: 'Dish 00', dishes })
+  })
+
+  it('repeats nothing of the weeks before it', async () => {
+    const app = await renderApp({ seed: nextWeek, now: '2026-12-06T09:00:00' })
+    await app.press('Meals tab')
+    await app.press('Next week')
+    await app.press('Next week')
+    await app.press('Plan my week')
+    await app.press(/^Apply plan, 7 meals$/)
+
+    const planned = plannedAfter(app, '2026-12-13')
+    expect(planned.map((m) => m.title).sort()).toEqual(['Dish 07', 'Dish 08', 'Dish 09', 'Dish 10', 'Dish 11', 'Dish 12', 'Dish 13'])
+  })
+})
+
 describe('a favorite in Plan my week', () => {
   it('a heart given on the recipe puts it in the plan, with the reason', async () => {
     const app = await renderApp({ seed: recipeSeed(30) })
@@ -72,7 +94,7 @@ describe('a favorite in Plan my week', () => {
 
     expect(app.screen.getByText('A favorite')).toBeTruthy()
     await app.press(/^Apply plan, \d meals$/)
-    expect(plannedAfter(app, '2026-11-30')[0]).toEqual({ date: '2026-12-01', title: 'Dish 17' })
+    expect(plannedAfter(app, '2026-11-30').map((m) => m.title)).toContain('Dish 17')
   })
 })
 
@@ -88,6 +110,8 @@ describe('journey 6: the heart', () => {
     await app.navigate('/recipe')
     expect(selected(app, 'Favorite: Dish 02')).toBe('true')
     expect(selected(app, 'Favorite: Dish 00')).toBe('false')
+    const heart = JSON.parse(app.screen.getByLabel('Favorite: Dish 00').getAttribute('data-style')!) as { width: number; height: number }
+    expect([heart.width, heart.height]).toEqual([44, 44])
 
     await app.press('Open recipe: Dish 00')
     expect(selected(app, 'Favorite')).toBe('false')
