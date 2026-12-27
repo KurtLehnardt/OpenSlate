@@ -249,6 +249,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/screensaver-albums" options={{ title: 'Albums from Photos' }} />
           <Stack.Screen name="settings/sleep" options={{ title: 'Sleep mode' }} />
           <Stack.Screen name="settings/shared-display" options={{ title: 'Shared display' }} />
+          <Stack.Screen name="settings/guided-access" options={{ title: 'Guided Access' }} />
           <Stack.Screen name="settings/routines" options={{ title: 'Routines' }} />
           <Stack.Screen name="settings/calendars" options={{ title: 'Calendars' }} />
           <Stack.Screen name="settings/calendar-subscriptions" options={{ title: 'Calendar subscriptions' }} />

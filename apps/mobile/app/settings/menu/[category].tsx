@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { ScreenContainer } from '../../../components/layout/ScreenContainer'
 import { SettingsMenuSection } from '../../../components/settings/SettingsMenuSection'
+import { WallDisplaySection } from '../../../components/settings/WallDisplaySection'
 import { useSettingsItems } from '../../../hooks/useSettingsItems'
 import { findSettingsCategory } from '../../../lib/settings/menu'
 
@@ -38,6 +39,7 @@ export default function SettingsCategoryScreen() {
             onPress: () => router.push(item.route as never),
           }))}
         />
+        {category.id === 'display' ? <WallDisplaySection /> : null}
       </ScrollView>
     </ScreenContainer>
   )

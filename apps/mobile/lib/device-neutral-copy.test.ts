@@ -19,6 +19,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   'app/settings/report-issue.tsx': ['iPad'], // bug-report label, shown only when Platform.isPad
   'lib/report-issue.ts': ['iOS/iPadOS'], // diagnostics OS label
   'lib/picture-elsewhere.ts': ['iPad'], // the photo delete question names the device it is shown on (Platform.isPad)
+  'lib/wall-display/guide.ts': ['iPad', 'iPadOS'], // the Guided Access steps name the device they are shown on (Platform.isPad)
 }
 
 function sourceFiles(dir: string): string[] {

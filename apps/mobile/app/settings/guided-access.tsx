@@ -1,0 +1,69 @@
+import React, { useMemo } from 'react'
+import { View, StyleSheet, ScrollView } from 'react-native'
+import { Text } from '../../components/ui/Text'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useGuidedAccess } from '../../hooks/useGuidedAccess'
+import { isPadDevice } from '../../hooks/useDeviceMode'
+import { guidedAccessGuide, guidedAccessStatusLabel, stepLabel } from '../../lib/wall-display/guide'
+import { useAppTheme, type Palette } from '../../theme'
+
+/**
+ * "Lock this iPad to OpenSlate" (issue #180): the steps for Guided Access, which only a person can turn on. The
+ * words are in lib/wall-display/guide.ts. Instructions only, so no PIN.
+ */
+export default function GuidedAccessScreen() {
+  const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const contentStyle = useContentStyle('form')
+  const guide = guidedAccessGuide(isPadDevice())
+  const status = guidedAccessStatusLabel(useGuidedAccess())
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
+      <Text style={styles.title} accessibilityRole="header">
+        {guide.title}
+      </Text>
+      {status ? (
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {status}
+        </Text>
+      ) : null}
+      <Text style={styles.body}>{guide.intro}</Text>
+
+      <View style={styles.card}>
+        {guide.steps.map((step, i) => (
+          // One stop for VoiceOver per step: "Step 1 of 5. ...".
+          <View key={step} style={styles.step} accessible accessibilityLabel={stepLabel(i, guide.steps.length, step)}>
+            <Text style={styles.number}>{`${i + 1}.`}</Text>
+            <Text style={styles.stepText}>{step}</Text>
+          </View>
+        ))}
+      </View>
+
+      {guide.notes.map((note) => (
+        <View key={note.id} style={styles.note}>
+          <Text style={styles.noteTitle} accessibilityRole="header">
+            {note.title}
+          </Text>
+          <Text style={styles.body}>{note.text}</Text>
+        </View>
+      ))}
+    </ScrollView>
+  )
+}
+
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { paddingVertical: 20, paddingBottom: 40 },
+    title: { fontSize: 20, fontWeight: '700', color: colors.textPrimary, marginBottom: 8 },
+    status: { fontSize: 16, fontWeight: '600', color: colors.textPrimary, marginBottom: 8 },
+    body: { fontSize: 15, color: colors.textSecondary },
+    card: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, gap: 16, marginTop: 16 },
+    step: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    // A minimum, not a width: larger text widens it.
+    number: { minWidth: 24, fontSize: 16, fontWeight: '700', color: colors.textPrimary },
+    stepText: { flex: 1, fontSize: 16, color: colors.textPrimary },
+    note: { marginTop: 24 },
+    noteTitle: { fontSize: 16, fontWeight: '700', color: colors.textPrimary, marginBottom: 6 },
+  })

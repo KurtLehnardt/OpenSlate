@@ -115,6 +115,12 @@ export const KV_KEYS = {
    */
   textDisplay: 'display.textSize',
   /**
+   * '1' when Settings > Display > Keep the screen on is on (issue #180, lib/wall-display/store.ts): the device does
+   * not auto-lock while the app is in front. Absent means off, the default. Device preference, this device only (a
+   * wall iPad keeps it, a phone in the same household does not): never synced and not in BACKUP_KV_KEYS.
+   */
+  keepScreenOn: 'display.keepScreenOn',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once

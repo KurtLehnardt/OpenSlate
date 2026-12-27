@@ -9,7 +9,7 @@ import { presentation } from '../lib/screensaver/presented'
 import { keepAwakeDecision } from '../lib/screensaver/sleep-state'
 import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/settings'
 
-/** The expo-keep-awake tag: ours only, so other users of the module are not switched off by us. */
+/** The expo-keep-awake tag: ours only, so other users of the module are not switched off by us. Only this hook uses it. */
 const KEEP_AWAKE_TAG = 'openslate-screensaver'
 
 export interface UseIdle extends IdleSnapshot {
@@ -32,9 +32,10 @@ export interface UseIdle extends IdleSnapshot {
  * restart and without losing the countdown.
  *
  * `sleeping` is display sleep mode (#174): while its dark overlay is up the
- * screen is NOT held on, so iOS Auto-Lock can turn it off.
+ * screen is NOT held on, so iOS Auto-Lock can turn it off. `keepScreenOn` is
+ * the device's "Keep the screen on" switch (#180).
  */
-export function useIdle(settings: ScreensaverSettings, tz: string, sleeping = false): UseIdle {
+export function useIdle(settings: ScreensaverSettings, tz: string, sleeping = false, keepScreenOn = false): UseIdle {
   const configRef = useRef({ settings, tz })
   configRef.current = { settings, tz }
 
@@ -63,11 +64,14 @@ export function useIdle(settings: ScreensaverSettings, tz: string, sleeping = fa
     return () => store.stop()
   }, [store, running, timeoutMs, settings.hoursMode, settings.fromHour, settings.toHour, tz])
 
+  const [inBackground, setInBackground] = useState(() => AppState.currentState === 'background')
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') store.dispatch('foreground')
       else if (state === 'background') store.dispatch('background')
       // 'inactive' (Control Center, app switcher, an incoming call) is neither.
+      else return
+      setInBackground(state === 'background')
     })
     return () => sub.remove()
   }, [store])
@@ -91,9 +95,10 @@ export function useIdle(settings: ScreensaverSettings, tz: string, sleeping = fa
     }
   }, [store])
 
-  // Hold the screen on only while the store says so: screensaver enabled, app in the foreground and nothing
-  // presented (a presented sheet means normal Auto-Lock). The allowed hours do not matter, only the overlay's.
-  const keepAwake = keepAwakeDecision({ idleKeepAwake: snapshot.keepAwake, asleep: sleeping })
+  // The screensaver holds the screen while the store says so: enabled, app in the foreground and nothing presented
+  // (a presented sheet means normal Auto-Lock; the allowed hours decide only the overlay). "Keep the screen on"
+  // holds it under a sheet too. One decision and one effect for both (lib/screensaver/sleep-state.ts).
+  const keepAwake = keepAwakeDecision({ idleKeepAwake: snapshot.keepAwake, keepScreenOn, inBackground, asleep: sleeping })
   useEffect(() => {
     if (!keepAwake) return
     activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch((err) => logError('screensaver', err, { op: 'keep-awake-on' }))
