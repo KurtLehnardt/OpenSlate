@@ -135,6 +135,29 @@ describe('dinner', () => {
     expect(app.route().pathname).toBe('/today')
   })
 
+  /** Moves the calendar event of the dinner of `date` to the day `to`, as the event form does: the meal stays where it is. */
+  async function movedOnCalendar(app: App, date: string, to: string) {
+    const { id } = app.db.get<{ id: string }>('SELECT e.id FROM events e JOIN meals m ON m.id = e.meal_id WHERE m.date = ?', date)!
+    await arrives(app, ({ repos }) => repos.events.update(id, { start_time: `${to}T17:00:00`, end_time: `${to}T18:30:00` }))
+  }
+
+  it("tomorrow's dinner event moved to today is listed: the tile does not show that meal", async () => {
+    const app = await today((home) => meal(home, TOMORROW, 'dinner', ['Pizza'], true))
+    expect(inAgenda(app, 'Pizza')).toEqual([])
+    await movedOnCalendar(app, TOMORROW, TODAY)
+    expect(tiles(app)[1]).toBe('Dinner: Not planned')
+    expect(inAgenda(app, 'Pizza')).toHaveLength(1)
+    expect(app.screen.has('Nothing planned today')).toBe(false)
+  })
+
+  it("today's dinner event moved to tomorrow is listed there, and the tile still names the meal", async () => {
+    const app = await today((home) => meal(home, TODAY, 'dinner', ['Lasagna'], true))
+    expect(inAgenda(app, 'Lasagna')).toEqual([])
+    await movedOnCalendar(app, TODAY, TOMORROW)
+    expect(tiles(app)[1]).toMatch(/: Lasagna\./)
+    expect(inAgenda(app, 'Lasagna')).toHaveLength(1)
+  })
+
   it('switched off, the dinner events are in the agenda again, and there is no tile', async () => {
     const app = await today(WEEK)
     await app.navigate('/settings/today')

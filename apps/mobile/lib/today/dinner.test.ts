@@ -9,13 +9,21 @@ const fromProvider = (sourceKind: string, sourceName: string) => event({ externa
 describe('dinnerEvents', () => {
   const isDinner = dinnerEvents('Dinner')
 
+  /** The calendar event of the dinner of the day it starts on. */
+  const planned = event({ meal_type: 'dinner', meal_date: '2027-05-13' })
+
   it('the calendar event of a dinner, and a repeating dinner the calendar shows', () => {
-    expect(isDinner(event({ meal_type: 'dinner' }))).toBe(true)
+    expect(isDinner(planned)).toBe(true)
     expect(isDinner(fromProvider('meal_series', 'Dinner, repeating meal'))).toBe(true)
   })
 
+  it("not the event of a dinner that stands on another day than the meal's", () => {
+    expect(isDinner({ ...planned, meal_date: '2027-05-14' })).toBe(false)
+    expect(isDinner({ ...planned, meal_date: '2027-05-12' })).toBe(false)
+  })
+
   it('no other meal and no other event, whatever its name', () => {
-    expect(isDinner(event({ meal_type: 'lunch' }))).toBe(false)
+    expect(isDinner({ ...planned, meal_type: 'lunch' })).toBe(false)
     expect(isDinner(event({ title: 'Dinner' }))).toBe(false)
     expect(isDinner(fromProvider('meal_series', 'Breakfast, repeating meal'))).toBe(false)
     expect(isDinner(fromProvider('ics', 'Dinner, repeating meal'))).toBe(false)
@@ -24,7 +32,7 @@ describe('dinnerEvents', () => {
 
   it('a renamed dinner category is followed by its name', () => {
     const isSupper = dinnerEvents('Supper')
-    expect(isSupper(event({ meal_type: 'dinner' }))).toBe(true)
+    expect(isSupper(planned)).toBe(true)
     expect(isSupper(fromProvider('meal_series', 'Supper, repeating meal'))).toBe(true)
     expect(isSupper(fromProvider('meal_series', 'Dinner, repeating meal'))).toBe(false)
   })

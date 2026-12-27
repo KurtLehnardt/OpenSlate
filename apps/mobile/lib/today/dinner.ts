@@ -6,13 +6,14 @@ import { MEAL_SERIES_KIND, mealSeriesSourceName } from '../external-calendar/mea
 import { isExternalCalendarEvent } from '../external-calendar/to-calendar-event'
 
 /**
- * Whether an event is the calendar's picture of a dinner: the event of a planned one, or a repeating one, which the
- * calendar shows without storing it. The latter is known by the category's name, which no two categories share.
+ * Whether an event is the calendar's picture of a dinner: the event of a planned one while it stands on that dinner's
+ * day, or a repeating one, which the calendar shows without storing it and which is known by the category's name, which
+ * no two categories share. An event that was moved to another day says something the tile does not.
  */
 export function dinnerEvents(categoryName: string): (event: CalendarEventData) => boolean {
   const source = mealSeriesSourceName(categoryName)
   return (event) => {
-    if (event.meal_type === 'dinner') return true
+    if (event.meal_type === 'dinner') return event.start_time.slice(0, 10) === event.meal_date
     const other = event as CalendarEventData & { external?: unknown }
     return isExternalCalendarEvent(other) && other.external.sourceKind === MEAL_SERIES_KIND && other.sourceName === source
   }

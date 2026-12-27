@@ -92,7 +92,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 - **Over means gone.** An ended event leaves the list and is counted in the footer. The rule for "ended" is the one of the calendar (`lib/past-events.ts`: an event without an end lasts one hour).
 - **Only whole rows.** Rows are measured (`onLayout`), and a row that does not fit completely is not shown and is hidden from VoiceOver. The pure function `fitRows(bottoms, available)` counts them, and the footer says how many are missing. Nothing is cut without a word. Where the whole page scrolls, there is nothing to measure: at most 3 later events are shown, so that dinner stays near the top, and the footer counts the rest.
 - **Several days.** An event that covers the whole household day, all-day or timed, becomes a chip. Its title takes one line, and "day 2 of 4" stands on a line of its own below, so a long title never hides it. A timed event that starts or ends today is a normal row.
-- **Dinner once.** A meal event of the dinner category is left out of the agenda while the dinner tile is on. Other meal events stay, under the calendar's rule for hidden categories (`withoutHiddenMealEvents`).
+- **Dinner once.** A meal event of the dinner category is left out of the agenda while the dinner tile is on and the event stands on its meal's own day. One that was moved to another day is listed like any other event, because the tile shows the meal of its own day. Other meal events stay, under the calendar's rule for hidden categories (`withoutHiddenMealEvents`).
 
 ### 3.5 States
 
