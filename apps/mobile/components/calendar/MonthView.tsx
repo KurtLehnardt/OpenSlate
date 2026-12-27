@@ -4,6 +4,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   Animated,
+  ScrollView,
   useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native'
@@ -15,12 +16,19 @@ import { useReduceMotion } from '../../hooks/useReduceMotion'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { usePaneWidth } from '../layout/PaneWidthContext'
+import { useTextSize } from '../ui/Text'
 import {
   calendarFontSize,
+  CHIP_CELL_FOOTER_HEIGHT,
+  CHIP_CELL_HEADER_HEIGHT,
+  CHIP_HEIGHT,
+  DAY_NUMBER_LINE,
   dayColumnWidth,
   FLOATING_BUTTON_CLEARANCE,
   MAX_CELL_EVENTS,
+  monthCellEvents,
   monthCellMode,
+  monthFitRows,
   monthRowHeight,
   monthRowMinHeight,
   toHouseholdDate as toHouseholdDateIn,
@@ -45,6 +53,9 @@ const BAR_HEIGHT_LARGE = 16
 const BAR_GAP = 2
 const BAR_TOP_OFFSET = 22
 const MAX_BAR_LANES = 2
+const DOT_SIZE = 5
+/** Room to scroll the last row clear of the floating Today and + buttons. */
+const GRID_SCROLL_CONTENT = { paddingBottom: FLOATING_BUTTON_CLEARANCE }
 
 interface CalendarEvent {
   id: string
@@ -423,22 +434,39 @@ function MonthView({
     })
   })
 
-  const barHeight = isLarge ? BAR_HEIGHT_LARGE : BAR_HEIGHT
+  // A larger text size (#255): cells keep their share of the screen, so fewer events fit in each.
+  const { box, boxScale } = useTextSize()
+  const larger = boxScale > 1
+  const barHeight = box(isLarge ? BAR_HEIGHT_LARGE : BAR_HEIGHT)
   const barLaneHeight = barHeight + BAR_GAP
-  const barAreaHeight = laneCount * barLaneHeight
   const cellWidth = dayColumnWidth(containerWidth, GRID_PADDING)
   const cellMode = monthCellMode(cellWidth)
   // At medium and expanded the rows share the available height, less the
   // bottom inset kept clear for the floating Today and + buttons; phones keep
   // the compact fixed height.
   const gridBottomInset = isLarge ? FLOATING_BUTTON_CLEARANCE : 0
-  const rowHeight = monthRowHeight(
-    gridHeight - gridBottomInset,
-    rows.length,
-    monthRowMinHeight(cellMode, barAreaHeight),
-    isLarge
-  )
+  const parts = {
+    header: box(CHIP_CELL_HEADER_HEIGHT),
+    lane: barLaneHeight,
+    item: cellMode === 'chips' ? box(CHIP_HEIGHT) + BAR_GAP : box(DOT_SIZE) + BAR_GAP,
+    footer: box(CHIP_CELL_FOOTER_HEIGHT),
+  }
+  const fit = larger
+    ? monthFitRows(gridHeight - gridBottomInset, rows.length, parts, laneCount, cellMode === 'chips', isLarge)
+    : {
+        rowHeight: monthRowHeight(
+          gridHeight - gridBottomInset,
+          rows.length,
+          monthRowMinHeight(cellMode, laneCount * barLaneHeight),
+          isLarge
+        ),
+        lanes: laneCount,
+      }
+  const { rowHeight } = fit
+  const barAreaHeight = fit.lanes * barLaneHeight
   const smallFont = calendarFontSize(9, bp)
+  // The bars start under the day number, which is taller with larger text.
+  const barTop = larger ? box(DAY_NUMBER_LINE) + 5 : BAR_TOP_OFFSET
 
   return (
     <View style={styles.container} onLayout={onContainerLayout}>
@@ -453,7 +481,7 @@ function MonthView({
           <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
         <Text
-          style={styles.monthTitle}
+          style={[styles.monthTitle, larger && styles.shrink]}
           accessible
           accessibilityRole="header"
           accessibilityActions={PERIOD_ACTIONS.map((a) => ({ ...a }))}
@@ -482,9 +510,10 @@ function MonthView({
 
       {/* Calendar grid */}
       <View
-        style={[styles.gridArea, gridBottomInset > 0 && { paddingBottom: gridBottomInset }]}
+        style={[styles.gridArea, !larger && gridBottomInset > 0 && { paddingBottom: gridBottomInset }]}
         onLayout={onGridLayout}
       >
+      <GridScroll scroll={larger}>
       <Animated.View
         key={slide.gen}
         {...swipe.panHandlers}
@@ -495,10 +524,10 @@ function MonthView({
             {/* Multi-day bars, one lane per overlapping event */}
             {barAreaHeight > 0 && (
               <View
-                style={[styles.multiDayBarContainer, { height: barAreaHeight }]}
+                style={[styles.multiDayBarContainer, { top: barTop, height: barAreaHeight }]}
                 pointerEvents="box-none"
               >
-                {barsByRow[rowIndex].map((bar) => (
+                {barsByRow[rowIndex].filter((bar) => bar.lane < fit.lanes).map((bar) => (
                   <TouchableOpacity
                     key={`bar-${bar.event.id}-${rowIndex}-${bar.startCol}`}
                     style={[
@@ -551,6 +580,22 @@ function MonthView({
               const isToday = isSameDay(cell.date, today)
               const isSelected = isSameDay(cell.date, selectedDate)
               const eventCount = dayEvents.length
+              let shownEvents = singleDayEvents.slice(0, MAX_CELL_EVENTS)
+              let moreCount = Math.max(0, eventCount - MAX_CELL_EVENTS)
+              if (larger) {
+                const bars = barsByRow[rowIndex].filter(
+                  (bar) => bar.lane < fit.lanes && colIndex >= bar.startCol && colIndex < bar.startCol + bar.span
+                ).length
+                const cellEvents = monthCellEvents(
+                  rowHeight - parts.header - barAreaHeight,
+                  parts,
+                  cellMode === 'chips',
+                  singleDayEvents.length,
+                  eventCount - singleDayEvents.length - bars
+                )
+                shownEvents = singleDayEvents.slice(0, cellEvents.shown)
+                moreCount = cellEvents.more
+              }
 
               return (
                 <TouchableOpacity
@@ -575,6 +620,7 @@ function MonthView({
                   <Text
                     style={[
                       styles.dayNumber,
+                      larger && { lineHeight: DAY_NUMBER_LINE },
                       isToday && { color: accent, fontWeight: '700' },
                       isSelected && { color: accent, fontWeight: '700' },
                     ]}
@@ -584,10 +630,10 @@ function MonthView({
                   {/* Push dots / chips clear of the bar lanes above them */}
                   {cellMode === 'chips' ? (
                     <View style={[styles.chipContainer, { marginTop: 2 + barAreaHeight }]}>
-                      {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => {
+                      {shownEvents.map((event) => {
                         const { fill, text } = eventColors(event)
                         return (
-                          <View key={event.id} style={[styles.titleChip, { backgroundColor: fill }]}>
+                          <View key={event.id} style={[styles.titleChip, { height: box(CHIP_HEIGHT), backgroundColor: fill }]}>
                             <Text style={[styles.titleChipText, { color: text }]} numberOfLines={1}>
                               {event.title}
                             </Text>
@@ -597,12 +643,13 @@ function MonthView({
                     </View>
                   ) : (
                     <View style={[styles.dotContainer, { marginTop: 2 + barAreaHeight }]}>
-                      {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => (
+                      {shownEvents.map((event) => (
                         <View
                           key={event.id}
                           // A past event's dot is a ring: faded, so small a mark would vanish on a filled cell.
                           style={[
                             styles.eventDot,
+                            larger && { width: box(DOT_SIZE), height: box(DOT_SIZE), borderRadius: box(DOT_SIZE) / 2 },
                             isPast(event)
                               ? [styles.pastDot, { borderColor: getEventColor(event, accent, colors) }]
                               : { backgroundColor: getEventColor(event, accent, colors) },
@@ -611,9 +658,9 @@ function MonthView({
                       ))}
                     </View>
                   )}
-                  {eventCount > MAX_CELL_EVENTS && (
+                  {moreCount > 0 && (
                     <Text style={[styles.moreText, { fontSize: smallFont }, shaded && styles.moreTextShaded]}>
-                      +{eventCount - MAX_CELL_EVENTS}
+                      +{moreCount}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -622,8 +669,23 @@ function MonthView({
           </View>
         ))}
       </Animated.View>
+      </GridScroll>
       </View>
     </View>
+  )
+}
+
+/**
+ * With larger text a month may be taller than the screen (a phone, six rows with
+ * bars): it then scrolls, clear of the floating buttons, instead of being cut.
+ * At the normal size the grid stands as it did, with no ScrollView around it.
+ */
+function GridScroll({ scroll, children }: { scroll: boolean; children: React.ReactNode }) {
+  if (!scroll) return <>{children}</>
+  return (
+    <ScrollView contentContainerStyle={GRID_SCROLL_CONTENT} alwaysBounceVertical={false}>
+      {children}
+    </ScrollView>
   )
 }
 
@@ -636,6 +698,11 @@ function MonthView({
 export default memo(MonthView)
 
 const makeStyles = (colors: Palette) => StyleSheet.create({
+  // A long title wraps rather than pushing the next arrow off the screen.
+  shrink: {
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   container: {
     flex: 1,
     backgroundColor: colors.surface,
@@ -682,7 +749,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   multiDayBarContainer: {
     position: 'absolute',
-    top: BAR_TOP_OFFSET,
     left: 8,
     right: 8,
     zIndex: 1,
@@ -755,7 +821,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     gap: 2,
   },
   titleChip: {
-    height: 16,
     borderRadius: 3,
     paddingHorizontal: 4,
     justifyContent: 'center',
@@ -766,8 +831,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '600',
   },
   eventDot: {
-    width: 5,
-    height: 5,
+    width: DOT_SIZE,
+    height: DOT_SIZE,
     borderRadius: 2.5,
   },
   moreText: {

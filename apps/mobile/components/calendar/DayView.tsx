@@ -8,6 +8,7 @@ import {
 import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
+import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
@@ -22,7 +23,6 @@ import { shadedLine } from '../../theme/weekend'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
-const TOTAL_HEIGHT = HOUR_HEIGHT * 24
 const MINUTES_PER_DAY = 24 * 60
 const MIN_BLOCK_HEIGHT = 24
 const CHIP_HIT_SLOP = { top: 10, bottom: 10, left: 6, right: 6 }
@@ -139,7 +139,13 @@ export default function DayView({
   const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
   const timeFmt = useTimeFormat()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  // A larger text size (#255) makes the hours taller and the gutter wider, so a block still holds its lines.
+  const { box, boxScale, roomy } = useTextSize()
+  const hourHeight = box(HOUR_HEIGHT)
+  const gutterWidth = box(TIME_GUTTER_WIDTH)
+  const totalHeight = hourHeight * 24
+  const minBlockHeight = box(MIN_BLOCK_HEIGHT)
+  const styles = useMemo(() => roomy(makeStyles(colors, box), ['allDayChip', 'allDaySection']), [colors, box, roomy])
   const isPast = usePastEvents(events, householdTimezone, dimPast)
   const shaded = shadeWeekends && isWeekend(selectedDate.getDay())
 
@@ -151,8 +157,8 @@ export default function DayView({
       : { fill: color, text: readableOnLoose(color), past: false }
   }
   const eventAreaWidth = useMemo(
-    () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH + 16, 1),
-    [containerWidth]
+    () => dayColumnWidth(containerWidth, gutterWidth + 16, 1),
+    [containerWidth, gutterWidth]
   )
   const memberFont = calendarFontSize(10, bp)
   const scrollRef = useRef<ScrollView>(null)
@@ -160,14 +166,14 @@ export default function DayView({
 
   useEffect(() => {
     const now = new Date()
-    const scrollY = Math.max(0, now.getHours() * HOUR_HEIGHT - 100)
+    const scrollY = Math.max(0, now.getHours() * hourHeight - 100)
     const timer = setTimeout(() => {
       // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
       const view = scrollRef.current
       if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
     }, 100)
     return () => clearTimeout(timer)
-  }, [])
+  }, [hourHeight])
 
   useEffect(() => {
     const interval = setInterval(() => setCurrentTime(new Date()), 60000)
@@ -250,20 +256,20 @@ export default function DayView({
 
       segments.push({
         event,
-        top: (startMinutes / 60) * HOUR_HEIGHT,
-        height: Math.max(((endMinutes - startMinutes) / 60) * HOUR_HEIGHT, MIN_BLOCK_HEIGHT),
+        top: (startMinutes / 60) * hourHeight,
+        height: Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight),
         continuesBefore: start < dayStart,
         continuesAfter: end > dayEnd,
       })
     }
 
     return { allDayEvents: allDay, layoutEvents: computeOverlapLayout(segments) }
-  }, [events, selectedDate])
+  }, [events, selectedDate, hourHeight, minBlockHeight])
 
   const isToday = isSameDay(selectedDate, new Date())
   const currentTimeTop = useMemo(() => {
-    return currentTime.getHours() * HOUR_HEIGHT + (currentTime.getMinutes() / 60) * HOUR_HEIGHT
-  }, [currentTime])
+    return currentTime.getHours() * hourHeight + (currentTime.getMinutes() / 60) * hourHeight
+  }, [currentTime, hourHeight])
 
   return (
     <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>
@@ -278,7 +284,7 @@ export default function DayView({
           <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
         <Text
-          style={[styles.headerText, isToday && { color: accent }]}
+          style={[styles.headerText, boxScale > 1 && styles.shrink, isToday && { color: accent }]}
           accessible
           accessibilityRole="header"
           accessibilityActions={PERIOD_ACTIONS.map((a) => ({ ...a }))}
@@ -322,12 +328,12 @@ export default function DayView({
 
       {/* Time grid */}
       <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
-        <View style={[styles.gridContainer, { height: TOTAL_HEIGHT }]}>
+        <View style={[styles.gridContainer, { height: totalHeight }]}>
           {/* Hour lines */}
           {Array.from({ length: 24 }, (_, hour) => (
             <TouchableOpacity
               key={hour}
-              style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}
+              style={[styles.hourRow, { top: hour * hourHeight }]}
               onPress={() => onCreateAtTime(selectedDate, hour, 0)}
               accessibilityLabel={`Create event at ${timeFmt.formatHour(hour)}`}
               accessibilityRole="button"
@@ -343,7 +349,7 @@ export default function DayView({
           {shaded && (
             <View testID="weekend-shade" style={[styles.weekendGrid, styles.weekend]} pointerEvents="none">
               {Array.from({ length: 24 }, (_, hour) => (
-                <View key={hour} style={[styles.weekendLine, { top: hour * HOUR_HEIGHT, borderTopColor: shadedLine(colors) }]} />
+                <View key={hour} style={[styles.weekendLine, { top: hour * hourHeight, borderTopColor: shadedLine(colors) }]} />
               ))}
             </View>
           )}
@@ -351,7 +357,7 @@ export default function DayView({
           {/* Event blocks */}
           {layoutEvents.map(({ event, top, height, col, totalCols, continuesBefore, continuesAfter }) => {
             const colWidth = eventAreaWidth / totalCols
-            const left = TIME_GUTTER_WIDTH + col * colWidth
+            const left = gutterWidth + col * colWidth
             const start = new Date(event.start_time)
             const end = event.end_time ? new Date(event.end_time) : null
             const memberName = event.members?.name || ''
@@ -387,12 +393,12 @@ export default function DayView({
                 <Text style={[styles.eventTitle, { color: onBlock }]} numberOfLines={1}>
                   {continuesBefore ? `… ${event.title}` : event.title}
                 </Text>
-                {height > 36 && (
+                {height > box(36) && (
                   <Text style={[styles.eventTime, { color: soft(0.85) }]} numberOfLines={1}>
                     {timeFmt.formatTimeRange(start, end)}
                   </Text>
                 )}
-                {height > 52 && event.members?.name && (
+                {height > box(52) && event.members?.name && (
                   <Text
                     style={[styles.eventMember, { fontSize: memberFont, color: soft(0.75) }]}
                     numberOfLines={1}
@@ -420,7 +426,12 @@ export default function DayView({
   )
 }
 
-const makeStyles = (colors: Palette) => StyleSheet.create({
+const makeStyles = (colors: Palette, box: (points: number) => number) => StyleSheet.create({
+  // A long title wraps rather than pushing the next arrow off the screen.
+  shrink: {
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   container: {
     flex: 1,
     backgroundColor: colors.surface,
@@ -447,7 +458,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     position: 'absolute',
     top: 0,
     bottom: 0,
-    left: TIME_GUTTER_WIDTH,
+    left: box(TIME_GUTTER_WIDTH),
     right: 0,
   },
   weekendLine: {
@@ -502,18 +513,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    height: HOUR_HEIGHT,
+    height: box(HOUR_HEIGHT),
     flexDirection: 'row',
   },
   timeGutter: {
-    width: TIME_GUTTER_WIDTH,
+    width: box(TIME_GUTTER_WIDTH),
     alignItems: 'flex-end',
     paddingRight: 8,
   },
   hourLabel: {
     fontSize: 11,
     color: colors.textTertiary,
-    marginTop: -7,
+    marginTop: -box(7),
   },
   hourLine: {
     flex: 1,
@@ -553,7 +564,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   currentTimeLine: {
     position: 'absolute',
-    left: TIME_GUTTER_WIDTH - 4,
+    left: box(TIME_GUTTER_WIDTH) - 4,
     right: 0,
     flexDirection: 'row',
     alignItems: 'center',

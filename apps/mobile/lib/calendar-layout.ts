@@ -215,3 +215,69 @@ export function eventsOnDay<T extends { start_time: string; end_time?: string }>
     return start <= dayEnd && end >= dayStart
   })
 }
+
+/*
+ * With a larger text size (#255) a month cell cannot just grow: the grid does
+ * not scroll. The rows keep sharing the screen, fewer events fit in each, and
+ * "+N" counts what is left out. These are used only then; at the normal size
+ * the grid is laid out as above.
+ */
+
+/** Line box of the 14pt day number, and the parts of a cell around the events, at the normal size. */
+export const DAY_NUMBER_LINE = 17
+export const CHIP_HEIGHT = 16
+export const CHIP_CELL_HEADER_HEIGHT = CHIP_CELL_HEADER
+export const CHIP_CELL_FOOTER_HEIGHT = CHIP_CELL_FOOTER
+
+export interface CellParts {
+  /** Day number and the cell's padding. */
+  header: number
+  /** One multi-day bar lane. */
+  lane: number
+  /** One title chip, or the row of dots, with its gap. */
+  item: number
+  /** The "+N" line. */
+  footer: number
+}
+
+/**
+ * Row height and bar lanes of a month at a larger text size. Rows take their
+ * share of `availableHeight` (with `fill`), or what they would need but no more
+ * than their share (phones). Never less than the day number, one bar or event
+ * and "+N": below that the grid is cut at the bottom rather than a line in half.
+ */
+export function monthFitRows(
+  availableHeight: number,
+  rowCount: number,
+  parts: CellParts,
+  laneCount: number,
+  chips: boolean,
+  fill: boolean,
+): { rowHeight: number; lanes: number } {
+  const { header, lane, item, footer } = parts
+  const least = header + Math.max(item, laneCount > 0 ? lane : 0) + footer
+  const wanted = header + laneCount * lane + (chips ? MAX_CELL_EVENTS : 1) * item + footer
+  const share = rowCount > 0 && availableHeight > 0 ? Math.floor(availableHeight / rowCount) : null
+  const rowHeight = Math.max(least, share === null ? wanted : fill ? share : Math.min(share, wanted))
+  const lanes = Math.min(laneCount, Math.max(0, Math.floor((rowHeight - header - footer) / lane)))
+  return { rowHeight, lanes }
+}
+
+/**
+ * How many of a day's single events a cell shows in `room` points (under the
+ * day number and the bar lanes), and the number behind "+N". `hiddenBars`:
+ * multi-day events of the day that have no bar.
+ */
+export function monthCellEvents(
+  room: number,
+  parts: Pick<CellParts, 'item' | 'footer'>,
+  chips: boolean,
+  singles: number,
+  hiddenBars: number,
+): { shown: number; more: number } {
+  const capacity = (height: number) =>
+    height < parts.item ? 0 : chips ? Math.min(MAX_CELL_EVENTS, Math.floor(height / parts.item)) : MAX_CELL_EVENTS
+  if (hiddenBars === 0 && capacity(room) >= singles) return { shown: singles, more: 0 }
+  const shown = Math.min(singles, capacity(room - parts.footer))
+  return { shown, more: singles - shown + hiddenBars }
+}

@@ -6,6 +6,7 @@ import { countdownSlots, countdownWords } from '../../lib/countdowns'
 import type { EventView } from '../../lib/db/repos/types'
 import { resolveEventColor } from '../../lib/event-colors'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
+import { useTextSize } from '../ui/Text'
 
 interface Props {
   /** Opens the event: its id as the calendar has it (an occurrence id for a series). */
@@ -21,9 +22,11 @@ interface Props {
  */
 export function CountdownBand({ onOpen, visible }: Props) {
   const { accent, colors } = useAppTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { factor, roomy } = useTextSize()
+  const styles = useMemo(() => roomy(makeStyles(colors), ['band', 'item', 'text']), [colors, roomy])
   const { width, fontScale } = useWindowDimensions()
-  const slots = countdownSlots(width, fontScale)
+  // Larger text, fewer side by side: the setting counts like Dynamic Type.
+  const slots = countdownSlots(width, fontScale * factor)
   const countdowns = useCountdowns({ visible, limit: slots })
   if (countdowns.length === 0) return null
   return (
