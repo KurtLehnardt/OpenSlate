@@ -238,17 +238,26 @@ describe('the bar of a pushed list on a phone', () => {
 describe('where there is room', () => {
   it('a wide iPad window keeps the three buttons in the bar and none below it', () => {
     state.isPad = true
-    state.window = { width: 834, height: 1194, fontScale: 1 }
+    state.window = { width: 1032, height: 1376, fontScale: 1 }
     const host = open()
     expect(labels(bar(host, 'bar-right'))).toEqual([type, 'Send to Kroger', 'Delete list'])
     expect(all(host, 'Send to Kroger')).toHaveLength(1)
     expect(all(host, 'More')).toHaveLength(0)
-    // The name ends before them.
-    expect(style(all(host, name)[0])).toMatchObject({ maxWidth: 834 - 72 - 340 - 32 })
+    // iOS centres the name: it leaves the buttons' room free on both sides.
+    expect(style(all(host, name)[0])).toMatchObject({ maxWidth: 1032 - 2 * (330 + 56) })
+  })
+
+  it('has less to hold without "Send to Kroger", so a smaller iPad keeps its two buttons', () => {
+    state.window = { width: 744, height: 1133, fontScale: 1 }
+    state.kroger = false
+    expect(labels(bar(open(), 'bar-right'))).toEqual([type, 'Delete list'])
+    document.body.innerHTML = ''
+    state.kroger = true
+    expect(labels(bar(open(), 'bar-right'))).toEqual(['More'])
   })
 
   it('but not with text too large for it', () => {
-    state.window = { width: 834, height: 1194, fontScale: 2 }
+    state.window = { width: 1032, height: 1376, fontScale: 2 }
     const host = open()
     expect(labels(bar(host, 'bar-right'))).toEqual(['More'])
     expect(all(host, 'Send to Kroger')).toHaveLength(1)

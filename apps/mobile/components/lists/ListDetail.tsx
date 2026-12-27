@@ -391,8 +391,10 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     [id, sectioned, handleMoveItem, handleAddToSection]
   );
 
+  // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
+  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
   // The pushed screen's bar (issue #481): without room, it holds the name and "More" only. The pane has its own header.
-  const { actionsInHeader, titleMaxWidth } = listHeaderLayout({ width, height, fontScale }, insets);
+  const { actionsInHeader, titleMaxWidth } = listHeaderLayout({ width, height, fontScale }, insets, showKroger);
   const moreRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
   const handleMore = () => {
     if (!list) return;
@@ -496,8 +498,6 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     </TouchableOpacity>
   );
 
-  // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
-  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
   const krogerButton = showKroger ? (
     <TouchableOpacity
       onPress={() => router.push({ pathname: '/grocery/kroger-send', params: { listId: id } } as never)}
