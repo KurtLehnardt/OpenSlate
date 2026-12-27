@@ -16,6 +16,7 @@ import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
+import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
@@ -82,8 +83,10 @@ export default function CalendarScreen() {
   const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH + Math.round((chipFactor - 1) * 200)
 
   const weather = useWeather()
-  const [viewType, setViewType] = useState<CalendarViewType>('month')
-  const [selectedDate, setSelectedDate] = useState(new Date())
+  // A link to a day (?day=): that day in the day view, from the first render at a cold start.
+  const linkedDay = useCalendarDayLink()
+  const [viewType, setViewType] = useState<CalendarViewType>(linkedDay ? 'day' : 'month')
+  const [selectedDate, setSelectedDate] = useState(() => linkedDay ?? new Date())
   const [currentMonth, setCurrentMonth] = useState(new Date())
   // Settings > Appearance > Calendar. The week shown is the one holding `weekDay`, so a change of the week start
   // lays the same days out again at once.
@@ -244,7 +247,7 @@ export default function CalendarScreen() {
   }, [])
 
   // A day opened from the month (#480) has a button back to it, until a view tab is used.
-  const [fromMonth, setFromMonth] = useState(false)
+  const [fromMonth, setFromMonth] = useState(linkedDay !== null)
   const openedAt = useRef(-Infinity)
   const handleOpenDay = useCallback((date: Date) => {
     openedAt.current = performance.now()
@@ -252,6 +255,12 @@ export default function CalendarScreen() {
     setViewType('day')
     setFromMonth(true)
   }, [])
+  // A link opens its day as a double tap on it would, whatever view was open.
+  useEffect(() => {
+    if (!linkedDay) return
+    handleOpenDay(linkedDay)
+    setCurrentMonth(new Date(linkedDay.getFullYear(), linkedDay.getMonth(), 1))
+  }, [linkedDay, handleOpenDay])
   const handleBackToMonth = useCallback(() => {
     setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
     setViewType('month')

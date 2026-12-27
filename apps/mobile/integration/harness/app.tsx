@@ -54,8 +54,10 @@ export interface App {
   type(field: Matcher, text: string): Promise<void>
   /** Press return in a text field (onSubmitEditing). */
   submit(field: Matcher): Promise<void>
-  /** Navigate from outside the UI (a deep link or a notification tap would). */
+  /** Navigate from outside the UI (a notification tap or the app's own router.push would). */
   navigate(href: Href): Promise<void>
+  /** A deep link reaching the running app: pushed screens above the target's navigator are popped. */
+  openLink(href: Href): Promise<void>
   route(): RouteInfo
   /** Run due timers, queries and mutations until nothing is left to do now. */
   waitForIdle(): Promise<void>
@@ -321,6 +323,11 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     async navigate(href) {
       const { store } = current()
       await act(async () => store.router.push(href))
+      await waitForIdle()
+    },
+    async openLink(href) {
+      const { store } = current()
+      await act(async () => store.openLink(href))
       await waitForIdle()
     },
     route: () => current().store.route(),
