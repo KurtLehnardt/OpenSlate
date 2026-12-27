@@ -106,7 +106,7 @@ export class Person {
     return this.act(`adds member ${name}`, async (repos) => repos.members.create({ household_id: (await this.household(repos)).id, name, color, role }))
   }
 
-  editMember(id: string, change: { name?: string; color?: string; role?: MemberRole }) {
+  editMember(id: string, change: { name?: string; color?: string; role?: MemberRole; avatar?: string | null }) {
     return this.act(`edits a member: ${JSON.stringify(change)}`, async (repos) => {
       const m = await repos.members.get(id)
       if (!m) throw new Error('no such member')

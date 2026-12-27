@@ -56,6 +56,7 @@ import { useCompletionUndo } from '../../../hooks/useCompletionUndo';
 import { PantryToast } from '../../../components/pantry/PantryToast';
 import { AlwaysCountdownBand } from '../../../components/calendar/CountdownBand';
 import { DeviceModeNotice } from '../../../components/tasks/DeviceModeNotice';
+import { MemberMark } from '../../../components/household/MemberAvatar';
 
 /** Minimum task card width; more columns appear as the screen widens. */
 const MIN_CARD_WIDTH = 340;
@@ -319,7 +320,7 @@ export default function TasksScreen() {
               const selected = segment === 'tasks' && memberFilter === chip.memberId;
               const body = (
                 <>
-                  <View style={[styles.chipDot, { backgroundColor: chip.color }]} />
+                  <MemberMark avatar={chip.avatar_url} color={chip.color} size={24} dotStyle={styles.chipDot} />
                   <Text style={styles.chipName} numberOfLines={1}>{chip.name}</Text>
                   <Ionicons name="star" size={14} color={colors.gold} />
                   <Text style={styles.chipStars}>{chip.stars}</Text>

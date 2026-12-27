@@ -15,8 +15,12 @@
  * the PIN). The household has no separate redemption PIN rule, so none is
  * added here.
  */
+import { avatarOf } from './member-assign'
+
 
 export interface RedeemerMember {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color?: string | null
@@ -35,6 +39,8 @@ function redeemers(members: readonly RedeemerMember[]): RedeemerMember[] {
 export type Balances = Readonly<Record<string, { balance: number } | undefined>>
 
 export interface RedeemerOption {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color: string | null
@@ -69,6 +75,7 @@ export function redeemerOptions(members: readonly RedeemerMember[], balances: Ba
         id: m.id,
         name,
         color: m.color ?? null,
+        ...avatarOf(m),
         balance,
         canAfford,
         short,

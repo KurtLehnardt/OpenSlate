@@ -441,6 +441,7 @@ export default function EventDetailScreen() {
               id: m.id,
               name: m.name,
               color: m.color,
+              avatar_url: m.avatar_url,
             }))}
             isRecurring={isRecurring}
             fixedCalendar={device ? { name: device.calendarName, sourceName: device.sourceName } : undefined}

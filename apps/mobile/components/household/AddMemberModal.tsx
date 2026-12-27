@@ -10,6 +10,7 @@ import {
   Alert,
   AccessibilityInfo,
   ActivityIndicator,
+  Keyboard,
 } from 'react-native'
 import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
@@ -27,6 +28,9 @@ import {
   validateMemberName,
 } from '../../lib/household/edit-member'
 import { createSubmitGuard } from '../../lib/submit-guard'
+import { avatarEmoji, avatarName, avatarValue, memberInitial } from '../../lib/member-avatar'
+import { AvatarPickerPanel } from './AvatarPicker'
+import { MemberAvatar } from './MemberAvatar'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 type Role = Member['role']
@@ -64,7 +68,7 @@ interface AddMemberModalProps {
 
 /**
  * Adds a profile to the household on this device, or edits one (`member`): a
- * name, a colour and a role. No account, invite or email is involved.
+ * name, a colour, a picture (#257) and a role. No account, invite or email is involved.
  */
 export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, canChangeRole = true }: AddMemberModalProps) {
   const modalVisible = usePresented(visible)
@@ -76,6 +80,9 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   const [name, setName] = useState('')
   const [color, setColor] = useState<string>(MEMBER_COLORS[0])
   const [role, setRole] = useState<Role>(NEW_MEMBER_ROLE)
+  // The picture chosen here: an emoji, null for none, undefined while the stored one stands (#257).
+  const [picked, setPicked] = useState<string | null | undefined>(undefined)
+  const [picking, setPicking] = useState(false)
   const [saving, setSaving] = useState(false)
   // One save at a time, taken before the first await (lib/submit-guard.ts).
   const [submit] = useState(createSubmitGuard)
@@ -89,12 +96,15 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
       setName(editing?.name ?? '')
       setRole(editing?.role ?? NEW_MEMBER_ROLE)
       setColor(editing?.color ?? nextMemberColor(members.map((m) => m.color)))
+      setPicked(undefined)
+      setPicking(false)
     }
   }
 
   // Only an admin sets roles (as on the web); a new member always may pick one.
   const roleLocked = !!editing && !canChangeRole
   const trimmed = name.trim()
+  const emoji = picked === undefined ? avatarEmoji(editing?.avatar_url) : picked
   // The last admin cannot be demoted: say so before Save, not after.
   const roleProblem = editing ? lastAdminViolation(members, editing.id, role, currentMember?.id) : null
   const nameCheck = validateMemberName(name, { skipLength: !!editing && trimmed === editing.name })
@@ -124,7 +134,7 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
           // The gate, validation and last-admin rule run again inside editMember.
           const saved = await editMember(
             repos,
-            { id: editing.id, name: nameCheck.name, color, role },
+            { id: editing.id, name: nameCheck.name, color, role, avatar: picked },
             // Only the stored profile counts as the actor, not the first-member fallback.
             { actorId: currentMemberStored ? currentMember?.id : null }
           )
@@ -155,7 +165,8 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
       setSaving(true)
       try {
         const repos = await getRepos()
-        const created = await repos.members.create({ household_id: household.id, name: nameCheck.name, color, role })
+        const avatar_url = picked ? avatarValue(picked) : null
+        const created = await repos.members.create({ household_id: household.id, name: nameCheck.name, color, role, ...(avatar_url ? { avatar_url } : {}) })
         onAdded?.(created)
         onClose()
       } catch (err) {
@@ -171,7 +182,13 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   }
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      // A swipe down over the pictures leaves them, not the form and what was typed in it.
+      onRequestClose={picking ? () => setPicking(false) : handleClose}
+    >
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity
@@ -206,9 +223,27 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
           automaticallyAdjustKeyboardInsets
         >
           <View style={styles.preview}>
-            <View style={[styles.avatar, { backgroundColor: color }]}>
-              <Text style={[styles.avatarInitial, { color: readableOnLoose(color) }]}>{(trimmed[0] ?? '?').toUpperCase()}</Text>
-            </View>
+            <MemberAvatar
+              avatar={emoji ? avatarValue(emoji) : null}
+              initial={memberInitial(name)}
+              size={72}
+              fill={color}
+              textColor={readableOnLoose(color)}
+              textStyle={styles.avatarInitial}
+            />
+            <TouchableOpacity
+              style={styles.pictureButton}
+              onPress={() => {
+                // The keyboard of the name would cover the pictures.
+                Keyboard.dismiss()
+                setPicking(true)
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Change avatar"
+              accessibilityValue={{ text: emoji ? avatarName(emoji) : 'No picture' }}
+            >
+              <Text style={[styles.pictureText, { color: accent }]}>Change Avatar</Text>
+            </TouchableOpacity>
           </View>
 
           <Text style={styles.label}>Name</Text>
@@ -278,6 +313,9 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
             </Text>
           )}
         </ScrollView>
+        {picking ? (
+          <AvatarPickerPanel style={StyleSheet.absoluteFill} value={emoji} onPick={setPicked} onClose={() => setPicking(false)} closeLabel="Back" />
+        ) : null}
       </View>
     </Modal>
   )
@@ -337,16 +375,19 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     marginTop: 8,
   },
-  avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   avatarInitial: {
     fontSize: 30,
     fontWeight: '700',
+  },
+  pictureButton: {
+    marginTop: 8,
+    paddingHorizontal: 12,
+    minHeight: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
+  pictureText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   label: {
     fontSize: 14,

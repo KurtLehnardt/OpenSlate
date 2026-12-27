@@ -10,6 +10,8 @@ import {
 import { Text, TextInput } from '../../components/ui/Text'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
 import { AddMemberModal } from '../../components/household/AddMemberModal'
+import { MemberAvatar } from '../../components/household/MemberAvatar'
+import { memberInitial } from '../../lib/member-avatar'
 import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import { useAdminGate, usePinSet } from '../../hooks/useAdminGate'
 import { PinNoticeBanner } from '../../components/PinNoticeBanner'
@@ -237,9 +239,15 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
     const canEdit = isAdmin || item.id === currentMember?.id
     const main = (
       <>
-        <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
-          <Text style={[styles.memberInitial, { color: readableOnLoose(item.color ?? colors.textTertiary) }]}>{(item.name.trim()[0] ?? '?').toUpperCase()}</Text>
-        </View>
+        <MemberAvatar
+          avatar={item.avatar_url}
+          initial={memberInitial(item.name)}
+          size={40}
+          fill={item.color ?? colors.textTertiary}
+          textColor={readableOnLoose(item.color ?? colors.textTertiary)}
+          textStyle={styles.memberInitial}
+          style={styles.memberAvatar}
+        />
         <View style={styles.memberInfo}>
           <Text style={styles.memberName}>
             {item.name}
@@ -261,7 +269,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
             onPress={() => void onEdit(item)}
             accessibilityRole="button"
             accessibilityLabel={`Edit ${label}`}
-            accessibilityHint="Opens the form to change the name, colour and role"
+            accessibilityHint="Opens the form to change the name, colour, picture and role"
           >
             {main}
           </TouchableOpacity>
@@ -563,11 +571,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
   },
   memberAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
     marginRight: 12,
   },
   memberInitial: {

@@ -12,6 +12,7 @@
  * count only what is shown.
  */
 import type { TimeBlock } from './db/rows'
+import { avatarOf } from './member-assign'
 import { completionState } from './tasks-segment'
 import { householdDayWindow, type DayWindow } from './taskDay'
 import { activeAssignees, activeMembers, displayName, isSkippedFor, progressLabel, todayState, type DayCompletion, type MemberProgress, type ProgressMember, type TodayState } from './task-progress'
@@ -156,6 +157,7 @@ export function boardProgress(
       memberId: m.id,
       name,
       color: m.color ?? null,
+      ...avatarOf(m),
       done,
       total,
       percent: total > 0 ? Math.round((done / total) * 100) : 0,

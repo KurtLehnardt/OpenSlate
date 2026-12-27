@@ -41,6 +41,7 @@ function host(tag: string, role?: string, scrolls = false) {
     // React 19 passes ref as a prop: the DOM element stands in for the native view (focus targets in tests).
     if (props.ref !== undefined) dom.ref = props.ref
     // onLayout: keep the handler on the element, so a test can report a size with `layout(el, w, h)` (nothing is laid out here).
+    if (props.accessibilityViewIsModal) dom['data-view-modal'] = 'true'
     if (props.accessible !== undefined) dom['data-accessible'] = String(props.accessible)
     if (props.pointerEvents !== undefined) dom['data-pointer-events'] = String(props.pointerEvents)
     if (props.importantForAccessibility !== undefined) dom['data-important'] = String(props.importantForAccessibility)
@@ -110,6 +111,11 @@ export function accessibilityTap(el: HTMLElement) {
 /** VoiceOver's two-finger Z on a view that handles it (onAccessibilityEscape). Call inside act. */
 export function accessibilityEscape(el: HTMLElement) {
   ;(el as HTMLElement & { __onAccessibilityEscape?: () => void }).__onAccessibilityEscape?.()
+}
+
+/** A swipe down on a sheet, or the back gesture: iOS asks, the component decides (onRequestClose). Call inside act. */
+export function requestClose(el: HTMLElement) {
+  ;(el as HTMLElement & { __onRequestClose?: () => void }).__onRequestClose?.()
 }
 
 class AnimatedValue {

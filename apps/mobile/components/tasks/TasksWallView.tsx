@@ -35,6 +35,7 @@ import { taskPicture } from '../../lib/task-picture';
 import { ProgressBar } from './MemberProgress';
 import { TaskPicture } from './TaskPicture';
 import { useTextSize } from '../ui/Text';
+import { MemberMark } from '../household/MemberAvatar';
 
 /** Space between columns, and around the board. */
 const GAP = 16;
@@ -276,7 +277,7 @@ function WallColumnViewComponent({ column, width, height, routeFor, onTap, devic
       <View style={styles.columnHeader}>
         {/* The bar below says all of this to VoiceOver ("Ann: 3 of 5 chores done"). */}
         <View style={styles.nameRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <View style={[styles.dot, { backgroundColor: accent }]} />
+          <MemberMark avatar={column.avatar_url} color={accent} size={36} dotStyle={styles.dot} />
           <Text style={styles.name} numberOfLines={1}>{column.name}</Text>
           <Text style={styles.count}>{column.done}/{column.total}</Text>
         </View>

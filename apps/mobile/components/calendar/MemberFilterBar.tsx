@@ -3,11 +3,14 @@ import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { Text } from '../ui/Text'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { memberChipHint, memberChipLabel } from '../../lib/calendar-filter'
+import { MemberMark } from '../household/MemberAvatar'
 
 export interface FilterMember {
   id: string
   name: string
   color: string
+  /** members.avatar_url as stored (#257). */
+  avatar_url?: string | null
 }
 
 interface Props {
@@ -77,7 +80,7 @@ export default function MemberFilterBar({
               accessibilityHint={memberHint(on)}
               accessibilityState={{ selected: on }}
             >
-              <View style={[styles.dot, { backgroundColor: m.color }]} />
+              <MemberMark avatar={m.avatar_url} color={m.color} size={26} dotStyle={styles.dot} />
               <Text style={[styles.chipName, on && styles.chipNameOn]} numberOfLines={1}>
                 {m.name}
               </Text>

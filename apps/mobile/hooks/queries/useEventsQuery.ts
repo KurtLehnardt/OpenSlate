@@ -44,7 +44,7 @@ export interface CalendarEventData {
   /** Every member of the event (schema v4), primary first. */
   memberIds?: string[]
   /** The same members with name and color, for avatar stacks. */
-  assignees?: { id: string; name: string; color: string }[]
+  assignees?: { id: string; name: string; color: string; avatar_url?: string | null }[]
   series_id?: string
   occurrence_start?: string
   /** The linked meal's category key, for a meal's calendar event (hidden categories are left out of the calendar). */

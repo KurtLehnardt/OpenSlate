@@ -13,7 +13,7 @@
  * Skipping for someone else stays an admin action on every device.
  */
 import { completionAccess, needsAdmin, type DeviceMode } from './device-mode'
-import { assignedIds } from './member-assign'
+import { assignedIds, avatarOf } from './member-assign'
 import { dueLabel, lastDoneFor, taskDay, type LastDoneBy, type ScheduleTask } from './task-schedule'
 import { completionState } from './tasks-segment'
 
@@ -69,6 +69,8 @@ export function targetDay(
 }
 
 export interface MarkDoneMember {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color?: string | null
@@ -83,6 +85,8 @@ export interface TodayCompletions {
 }
 
 export interface MarkDoneTarget {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color: string | null
@@ -124,6 +128,7 @@ export function markDoneTargets(
       id,
       name: m.name.trim() || 'Someone',
       color: m.color ?? null,
+      ...avatarOf(m),
       isSelf: id === viewerId,
       done: completionState(task, id, activeIds).done,
       skipped: completionState(task, id, activeIds).done && (task.skippedTodayBy ?? []).includes(id),

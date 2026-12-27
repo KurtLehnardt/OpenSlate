@@ -97,6 +97,8 @@ export interface EventMember {
   id: string
   name: string
   color: string
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string
 }
 
 /**
