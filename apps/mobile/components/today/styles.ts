@@ -69,7 +69,6 @@ export function makeStyles(colors: Palette, m: TodayMetrics) {
     unreadLine: { flexDirection: m.stacked ? 'column' : 'row', alignItems: m.stacked ? 'flex-start' : 'center', columnGap: ROW_GAP },
     unreadWords: m.stacked ? {} : { flex: 1 },
     unreadText: type(m.size.second),
-    over: { position: 'absolute', top: 0, left: 0, right: 0 },
     waiting: { backgroundColor: colors.surfaceSecondary, borderRadius: 20 },
 
     hidden: { opacity: 0 },

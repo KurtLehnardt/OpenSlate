@@ -450,6 +450,34 @@ describe('reading', () => {
     await app.advance(30_000)
   })
 
+  it('Try again keeps its place while it reads, and says again that it could not', async () => {
+    const app = await renderApp({ seed: family(), now: AFTERNOON })
+    app.allowConsoleError(/disk/)
+    const meals = await reads(app, 'meals', 'listRange')
+    meals.fail()
+    await tap(app, 'Today tab')
+    await pass(5_000)
+    const button = () => app.screen.getByLabel('Try loading dinner again')
+
+    await tap(app, 'Try loading dinner again')
+    await pass(5_000)
+    expect([app.screen.has('Loading dinner'), app.screen.has('Could not load dinner'), button().getAttribute('aria-disabled')]).toEqual([false, true, null])
+
+    meals.release()
+    const slow = await reads(app, 'meals', 'listRange')
+    slow.hold()
+    await tap(app, 'Try loading dinner again')
+    await pass(1_000)
+    expect([app.screen.has('Loading dinner'), button().getAttribute('aria-disabled')]).toEqual([true, 'true'])
+    // The first words keep their room, unseen and unread, so that the button stays where it is.
+    expect(measuredOnly(app.screen.getByText('Could not load dinner'))).toBe(true)
+    expect(JSON.parse(app.screen.getByText('Loading dinner').getAttribute('data-style')!)).toMatchObject({ position: 'absolute', top: 0 })
+    slow.release()
+    await app.waitForIdle()
+    expect([app.screen.has('Could not load dinner'), app.screen.has('Not planned')]).toEqual([false, true])
+    await app.advance(30_000)
+  })
+
   it('a change that cannot be read does not turn into "Nothing to buy"', async () => {
     const app = await today((home) => list(home, 'Groceries', []))
     app.allowConsoleError(/disk/)
