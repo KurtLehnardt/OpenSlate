@@ -4,6 +4,7 @@
  */
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { layout } from '../../components/testing/rn-dom-mock'
 import { exportJson, importBackup } from '../../lib/db/backup'
 import { runMigrations } from '../../lib/db/migrations'
 import { createRepos } from '../../lib/db/repos'
@@ -13,6 +14,7 @@ import { saveTodaySettings, saveTodayTile } from '../../lib/today/store'
 import { openNodeDriver } from '../../lib/db/testing/node-driver'
 import { renderApp, type App, type RenderAppOptions } from '../harness/app'
 import type { SeedContext, SeedFn } from '../harness/seed'
+import { DEVICES } from '../harness/world'
 
 const drawn = vi.hoisted(() => ({ texts: [] as string[] }))
 vi.mock('../../components/today/TodayText', async (original) => {
@@ -421,6 +423,26 @@ describe('a list that cannot be made', () => {
     repos.lists.create = real
     await app.press('Add to Groceries')
     expect([app.route().pathname.startsWith('/list/'), app.db.all('SELECT * FROM lists').length]).toEqual([true, 1])
+  })
+})
+
+describe('below the agenda', () => {
+  it('the agenda takes only the rows that fit above the tiles, as high as they are measured', async () => {
+    const app = await today(
+      async ({ repos, hid }) => {
+        for (let i = 0; i < 14; i++) {
+          const at = `${TODAY}T${16 + Math.floor(i / 3)}:${String((i % 3) * 20).padStart(2, '0')}:00`
+          await repos.events.create({ household_id: hid, title: `Practice ${i + 1}`, start_time: at, memberIds: [] })
+        }
+      },
+      { device: { ...DEVICES.ipad, width: 810, height: 1080 } }
+    )
+    const later = () => Number(app.screen.getByLabel(/more later/).getAttribute('aria-label')!.match(/^(\d+) more later/)![1])
+    const before = later()
+    const column = app.screen.queryByTestId('today-tiles')!.parentElement!
+    await act(async () => layout(column, 762, 400))
+    await app.waitForIdle()
+    expect(later()).toBeGreaterThanOrEqual(before + 4)
   })
 })
 
