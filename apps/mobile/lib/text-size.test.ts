@@ -108,6 +108,16 @@ describe('roomySheet', () => {
     expect(roomySheet(sheet, 'compact', ['row', 'card'])).toBe(sheet)
   })
 
+  it('a row that does not wrap keeps the gap between its items, so their words are not squeezed', () => {
+    const rows = {
+      line: { flexDirection: 'row', gap: 14, paddingVertical: 10 },
+      wrapped: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    }
+    const roomy = roomySheet(rows, 'roomy', ['line', 'wrapped'])
+    expect(roomy.line).toEqual({ flexDirection: 'row', gap: 14, paddingVertical: 15 })
+    expect(roomy.wrapped.gap).toBe(12)
+  })
+
   it('roomy gives the named rows and cards more air, and nothing else', () => {
     const roomy = roomySheet(sheet, 'roomy', ['row', 'card'])
     expect(roomy.row).toEqual({ paddingVertical: 12, paddingHorizontal: 16, minHeight: 58, fontSize: 14 })

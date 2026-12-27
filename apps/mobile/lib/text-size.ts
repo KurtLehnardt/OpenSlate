@@ -107,7 +107,9 @@ const GAP_KEYS = ['padding', 'paddingVertical', 'paddingTop', 'paddingBottom', '
 
 /**
  * A stylesheet with more air in the named styles (rows, cards and the lists
- * that hold them). 'compact' gives back the same object.
+ * that hold them). The 'gap' of a row that does not wrap stays: it is room
+ * between things side by side, and widening it would cut their words.
+ * 'compact' gives back the same object.
  */
 export function roomySheet<T extends object>(sheet: T, spacing: Spacing, keys: readonly (keyof T)[]): T {
   if (spacing === 'compact') return sheet
@@ -116,6 +118,7 @@ export function roomySheet<T extends object>(sheet: T, spacing: Spacing, keys: r
     const style: Record<string, unknown> = { ...(sheet[key] as Record<string, unknown>) }
     for (const [prop, value] of Object.entries(style)) {
       if (typeof value !== 'number' || value <= 0) continue
+      if (prop === 'gap' && style.flexDirection === 'row' && !style.flexWrap) continue
       if (GAP_KEYS.includes(prop)) style[prop] = Math.round(value * ROOMY_GAP)
       else if (prop === 'minHeight') style[prop] = Math.round(value * ROOMY_HEIGHT)
     }
