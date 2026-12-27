@@ -1,4 +1,5 @@
 import { useMemo, useRef } from 'react'
+import { downloadMissingFeeds } from '../components/external-calendar/icsRuntime'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { useEventsQuery, type CalendarEventData } from './queries/useEventsQuery'
 import { withoutHiddenMealEvents } from '../lib/calendar-filter'
@@ -37,7 +38,12 @@ export interface CalendarEventsStatus {
   partial: boolean
   /** OpenSlate's own events could not be read, and there are none for this range. True until they are. */
   failed: boolean
-  /** Reads everything again, OpenSlate's own events too (`refresh` reads only the external calendars). Never rejects. */
+  /** True once an external calendar's polls have failed for so long that its last answer is out of date. Changes with the time alone. */
+  expired: () => boolean
+  /**
+   * Reads everything again, OpenSlate's own events too (`refresh` reads only the external calendars), and downloads the
+   * subscriptions that have no saved copy yet. Never rejects.
+   */
   retry: () => Promise<unknown>
 }
 
@@ -52,6 +58,7 @@ export interface CalendarEvents {
 
 /** The empty events list, one array, so a screen with no events keeps the same value between renders. */
 const NO_EVENTS: never[] = []
+const NEVER = () => false
 
 /**
  * Everything the calendar shows in `range` (wall-clock strings in the household's zone): OpenSlate's own events,
@@ -85,7 +92,7 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     () => (external && timezone ? wallClockRange(range, timezone) : null),
     [external, range, timezone]
   )
-  const { events: externalRaw, refresh, status: externalStatus } = useExternalEvents(externalRange, { poll, staleTime, status: wantStatus })
+  const { events: externalRaw, refresh, status: externalStatus, expired = NEVER } = useExternalEvents(externalRange, { poll, staleTime, status: wantStatus })
 
   const skip = !merge || (awaitLocal && !local)
   const events = useMemo(() => {
@@ -116,9 +123,10 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
         complete,
         partial,
         failed,
-        retry: () => Promise.all([refetchLocal(), refresh()]),
+        expired,
+        retry: () => Promise.all([refetchLocal(), refresh(), downloadMissingFeeds().then((arrived) => arrived && refresh())]),
       },
-    [refetchLocal, complete, partial, failed, refresh]
+    [refetchLocal, complete, partial, failed, expired, refresh]
   )
 
   return status ? { events, refresh, status } : { events, refresh }

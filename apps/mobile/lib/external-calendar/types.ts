@@ -55,6 +55,11 @@ export interface ExternalEventProvider {
    */
   isActive?(): boolean | Promise<boolean>
   /**
+   * Which calendars `list` reads now, as text that changes when one is turned on or off. An answer from before such a
+   * change says nothing about the calendars that are read after it. A provider without it has nothing to choose.
+   */
+  selection?(): string | Promise<string>
+  /**
    * The route of the screen that shows `event` (for example `/event/...`). The
    * calendar views open it when the event is tapped, so a view never needs to
    * know how a source names its events. A provider without one has events the

@@ -102,6 +102,13 @@ describe('unitHeights: the design, before anything is measured', () => {
     expect(h.unreadCard()).toBe(134)
     expect(h.unreadLine()).toBe(44)
   })
+  it('stacked, the button that tries again stands below the words, so the line is as high as both', () => {
+    const m = metrics({ width: 438, factor: 2 })
+    expect(m.stacked).toBe(true)
+    // So wide that the words take one line either way: only where the button stands differs.
+    const height = (stacked: boolean) => unitHeights({ ...m, stacked }, 2000).unreadLine()
+    expect(height(true) - height(false)).toBeGreaterThan(20)
+  })
   it('a long title takes two lines, never three', () => {
     expect(h.row({ title: 'Parent-teacher conference', avatars: 2 })).toBe(80)
     expect(h.row({ title: 'Pick up the cousins at the airport and drive them home', avatars: 1 })).toBe(80)

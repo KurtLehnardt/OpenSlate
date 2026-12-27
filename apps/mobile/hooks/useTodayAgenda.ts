@@ -14,6 +14,7 @@ import { useCalendarEvents } from './useCalendarEvents'
 
 /** How long the screen stays empty while it reads, before it says so. */
 const PATIENCE_MS = 300
+const NEVER = () => false
 
 /** The clock runs while Today is in front: not on another tab, under the screensaver or sleep mode, or in the background. */
 function useClockRuns(clock: TodayClock): void {
@@ -91,7 +92,11 @@ export function useTodayAgenda(): { clock: TodayClock; today: string; content: T
   const changesAt = agenda?.changesAt ?? day.endsAt
   useEffect(() => clock.setChangesAt(changesAt), [clock, changesAt, changes])
 
-  const { complete = false, partial = false, failed = false, retry } = status ?? {}
+  const { failed = false, retry } = status ?? {}
+  // Asked each minute, but only an answer that changed draws anything again.
+  const expired = useSyncExternalStore(clock.subscribeMinute, status?.expired ?? NEVER)
+  const partial = expired || status?.partial === true
+  const complete = !expired && status?.complete === true
   const [retrying, setRetrying] = useState(false)
   const unread = useMemo((): Unread | null => {
     if (!retry || !(failed || partial)) return null
@@ -110,7 +115,7 @@ export function useTodayAgenda(): { clock: TodayClock; today: string; content: T
   // That nothing is planned is said only when everything has answered for today, and not long ago. What is planned may
   // be shown before that: from the last range, or once reading takes longer than a moment.
   const planned = agenda !== null && 'event' in agenda.card
-  const impatient = useImpatient(!complete && !unread)
+  const impatient = useImpatient(!complete)
   const content = useMemo((): TodayAgenda => {
     if (failed && unread) return { state: 'failed', ...unread }
     if (agenda && (complete || unread || (planned && (covered || impatient)))) return { state: 'ready', agenda, unread }

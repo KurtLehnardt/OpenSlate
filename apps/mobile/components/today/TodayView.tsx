@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -214,9 +214,9 @@ const AgendaRegion = memo(function AgendaRegion({ agenda, view, unread, clock, p
       </View>
       {unread && view.unread === 'line' ? (
         <View style={styles.unreadLine} onLayout={measure(UNREAD_LINE_KEY)}>
-          <TodayText tone="textSecondary" style={styles.unreadWords}>
-            {unread.retrying ? UNREAD_WORDS.again : UNREAD_WORDS.some}
-          </TodayText>
+          <View style={styles.unreadWords}>
+            <UnreadText tone="textSecondary" style={styles.unreadText} words={UNREAD_WORDS.some} retrying={unread.retrying} styles={styles} />
+          </View>
           <TryAgain styles={styles} style={styles.plainButton} unread={unread} />
         </View>
       ) : null}
@@ -248,6 +248,28 @@ function AgendaFooter({ part, counts, width, onPress }: { part: AgendaPart; coun
   )
 }
 
+interface UnreadTextProps extends Pick<ComponentProps<typeof TodayText>, 'tone' | 'style'> {
+  words: string
+  retrying: boolean
+  styles: TodayStyles
+}
+
+/** `words`, which keep their room while others say that it is being read again: the button must not move under the finger. */
+function UnreadText({ words, retrying, tone, style, styles }: UnreadTextProps) {
+  return (
+    <>
+      <TodayText tone={tone} style={[style, retrying && styles.hidden]} accessibilityElementsHidden={retrying} importantForAccessibility={retrying ? 'no-hide-descendants' : 'auto'}>
+        {words}
+      </TodayText>
+      {retrying ? (
+        <TodayText tone={tone} style={[style, styles.over]}>
+          {UNREAD_WORDS.again}
+        </TodayText>
+      ) : null}
+    </>
+  )
+}
+
 /** Stays where it is while it reads, so that nothing moves. */
 function TryAgain({ styles, style = styles.button, unread: { retry, retrying } }: { styles: TodayStyles; style?: object; unread: Unread }) {
   return (
@@ -270,9 +292,9 @@ function TryAgain({ styles, style = styles.button, unread: { retry, retrying } }
 function Failed({ part: { styles }, unread }: { part: AgendaPart; unread: Unread }) {
   return (
     <View style={styles.message}>
-      <TodayText style={styles.messageText}>
-        {unread.retrying ? UNREAD_WORDS.again : UNREAD_WORDS.all}
-      </TodayText>
+      <View>
+        <UnreadText style={styles.messageText} words={UNREAD_WORDS.all} retrying={unread.retrying} styles={styles} />
+      </View>
       <TryAgain styles={styles} unread={unread} />
     </View>
   )

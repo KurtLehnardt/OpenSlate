@@ -25,6 +25,7 @@ export function createDeviceProvider(deps: DeviceProviderDeps): ExternalEventPro
   return {
     kind: 'device',
     isActive: async () => (await deps.access()) === 'granted',
+    selection: async () => JSON.stringify([await deps.access(), ...(await deps.settings()).selected]),
     async list(range): Promise<ExternalEvent[]> {
       const began = Date.now()
       // Without access nothing is read, so the app behaves as it did before this feature (R1.5).
