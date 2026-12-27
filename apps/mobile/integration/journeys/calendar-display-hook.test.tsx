@@ -38,23 +38,30 @@ function Writer() {
   return null
 }
 const app = (...parts: (() => null)[]) => mount(createElement(QueryClientProvider, { client }, ...parts.map((p, i) => createElement(p, { key: i }))))
-const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+/** Until the query client has told the reader that the read is done (it batches on a timer, so one tick can be early). */
+const read = () => vi.waitFor(async () => {
+  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+  expect(seen.loaded).toBe(true)
+})
 
 it('reads what is stored, and says when it has', async () => {
   h.stored = { weekStart: 1, dimPast: true, shadeWeekends: false }
   app(Reader)
   expect(seen).toEqual({ weekStart: null, dimPast: false, shadeWeekends: false, loaded: false })
-  await settle()
+  await read()
   expect(seen).toEqual({ weekStart: 1, dimPast: true, shadeWeekends: false, loaded: true })
 })
 
 it('two changes in a row both stay, on screen and in the database', async () => {
   app(Reader, Writer)
-  await settle()
+  await read()
   await act(async () => {
     await Promise.all([set({ dimPast: true }), set({ shadeWeekends: true })])
   })
-  await settle()
+  await vi.waitFor(async () => {
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+    expect(seen).toMatchObject({ dimPast: true, shadeWeekends: true })
+  })
   expect(seen).toMatchObject({ dimPast: true, shadeWeekends: true })
   expect(h.stored).toEqual({ weekStart: null, dimPast: true, shadeWeekends: true })
 })
