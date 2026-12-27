@@ -3,12 +3,12 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   Modal,
   AccessibilityInfo,
 } from 'react-native'
+import { Text, useTextSize } from '../../../components/ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -17,12 +17,13 @@ import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
-import MonthView from '../../../components/calendar/MonthView'
+import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
+import { BackToMonthButton } from '../../../components/calendar/BackToMonthButton'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import { useWeather } from '../../../hooks/useWeather'
-import { WeatherChip } from '../../../components/weather/WeatherChip'
+import { CHIP_MAX_FONT_SCALE, WeatherChip } from '../../../components/weather/WeatherChip'
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, eventMatchesFilter, filterEvents, filterSummary, toggleActiveMember, withoutHiddenMealEvents } from '../../../lib/calendar-filter'
 import { categoriesOf } from '../../../lib/meal-plan/categories'
@@ -87,10 +88,13 @@ export default function CalendarScreen() {
   const router = useRouter()
   const { household, members, currentMember, timezone } = useHousehold()
   const { accent, colors } = useAppTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { factor, factorFor, roomy } = useTextSize()
+  const styles = useMemo(() => roomy(makeStyles(colors), ['viewSwitcher', 'viewTab', 'modalHeader']), [colors, roomy])
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
-  const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH
+  // The chip is wider with larger text (its words are about 100pt of it), and takes that much from each side.
+  const chipFactor = factorFor({ maxFontSizeMultiplier: CHIP_MAX_FONT_SCALE })
+  const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH + Math.round((chipFactor - 1) * 200)
 
   const weather = useWeather()
   const [viewType, setViewType] = useState<CalendarViewType>('month')
@@ -270,9 +274,42 @@ export default function CalendarScreen() {
   const queryClient = useQueryClient()
   const { targets, defaultId } = useCalendarTargets()
 
+  /**
+   * The day the "+" menu's new event starts on (#482): the selected day while it is on screen, else today if that
+   * is, else the first day shown. The split view shows the selected day beside whatever month it browses.
+   */
+  const newEventDay = (): Date => {
+    const days = [selectedDate, new Date()]
+    if (viewType === 'week') {
+      const shown = (day: Date) => startOfWeek(day, weekStart).getTime() === currentWeekStart.getTime()
+      return days.find(shown) ?? currentWeekStart
+    }
+    if (viewType === 'month' && !splitMonth) {
+      const first = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1)
+      const shown = (day: Date) => day.getFullYear() === first.getFullYear() && day.getMonth() === first.getMonth()
+      return days.find(shown) ?? first
+    }
+    return selectedDate
+  }
+
   const handleSelectDate = useCallback((date: Date) => {
     setSelectedDate(date)
   }, [])
+
+  // A day opened from the month (#480) has a button back to it, until a view tab is used.
+  const [fromMonth, setFromMonth] = useState(false)
+  const openedAt = useRef(-Infinity)
+  const handleOpenDay = useCallback((date: Date) => {
+    openedAt.current = performance.now()
+    setSelectedDate(date)
+    setViewType('day')
+    setFromMonth(true)
+  }, [])
+  const handleBackToMonth = useCallback(() => {
+    setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
+    setViewType('month')
+    setFromMonth(false)
+  }, [selectedDate])
 
   const handleQuickCreate = useCallback((date: Date) => {
     setNewEventDefaults({
@@ -307,6 +344,15 @@ export default function CalendarScreen() {
     },
     [router]
   )
+
+  // A third quick tap lands on the day view just opened: it must not open the form, or an event.
+  const justOpened = () => performance.now() - openedAt.current <= DOUBLE_TAP_MS
+  const handleDayCreateAtTime = (date: Date, hour: number, minute: number) => {
+    if (!justOpened()) handleCreateAtTime(date, hour, minute)
+  }
+  const handleDaySelectEvent = (event: Parameters<typeof handleSelectEvent>[0]) => {
+    if (!justOpened()) handleSelectEvent(event)
+  }
 
   // One save at a time: the form does not wait for onSave, so a double tap would create the event twice.
   const submittingRef = useRef(false)
@@ -377,18 +423,36 @@ export default function CalendarScreen() {
           there is room for it on both sides of the switcher, and on a row of its own below when
           there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}
       <View style={styles.viewSwitcherBar}>
-        <View style={styles.viewSwitcherRow}>
+        {/* Top left: beside the switcher where the weather chip fits on the other side, else on a row above it. */}
+        {fromMonth && (
+          <BackToMonthButton
+            date={selectedDate}
+            onPress={handleBackToMonth}
+            style={weatherInline ? styles.backSlot : styles.backRow}
+            maxFontSizeMultiplier={weatherInline ? CHIP_MAX_FONT_SCALE : undefined}
+          />
+        )}
+        {/* box-none: the row covers the back button's slot and must not take its touches. */}
+        <View style={styles.viewSwitcherRow} pointerEvents="box-none">
           <View style={styles.viewSwitcher}>
             {VIEW_TABS.map((tab) => (
               <TouchableOpacity
                 key={tab.key}
                 style={[styles.viewTab, viewType === tab.key && { backgroundColor: accent }]}
-                onPress={() => setViewType(tab.key)}
+                onPress={() => {
+                  setViewType(tab.key)
+                  setFromMonth(false)
+                }}
                 accessibilityLabel={`${tab.label} view`}
                 accessibilityRole="button"
                 accessibilityState={{ selected: viewType === tab.key }}
               >
-                <Text style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}>
+                <Text
+                  style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}
+                  // Four tabs share a phone's width: a long word gets a little smaller rather than broken.
+                  numberOfLines={factor > 1 ? 1 : undefined}
+                  adjustsFontSizeToFit={factor > 1 || undefined}
+                >
                   {tab.label}
                 </Text>
               </TouchableOpacity>
@@ -427,6 +491,7 @@ export default function CalendarScreen() {
                 events={events}
                 selectedDate={selectedDate}
                 onSelectDate={handleSelectDate}
+                onOpenDay={handleOpenDay}
                 onQuickCreate={handleQuickCreate}
                 onSelectEvent={handleSelectEvent}
                 householdTimezone={household?.timezone}
@@ -455,6 +520,7 @@ export default function CalendarScreen() {
             events={events}
             selectedDate={selectedDate}
             onSelectDate={handleSelectDate}
+            onOpenDay={handleOpenDay}
             onQuickCreate={handleQuickCreate}
             onSelectEvent={handleSelectEvent}
             householdTimezone={household?.timezone}
@@ -482,8 +548,8 @@ export default function CalendarScreen() {
           <DayView
             events={events}
             selectedDate={selectedDate}
-            onSelectEvent={handleSelectEvent}
-            onCreateAtTime={handleCreateAtTime}
+            onSelectEvent={handleDaySelectEvent}
+            onCreateAtTime={handleDayCreateAtTime}
             onDayChange={handleDayChange}
             dimPast={display.dimPast}
             shadeWeekends={display.shadeWeekends}
@@ -522,7 +588,8 @@ export default function CalendarScreen() {
         accessibilityHint="Opens a menu to create an event or import events from a photo, PDF or text"
         accessibilityRole="button"
       >
-        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
+        {/* A glyph in a fixed circle, not words: it stays the size it is. */}
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]} maxTextScale={1}>+</Text>
       </TouchableOpacity>
 
       {/* Event Form Modal */}
@@ -538,6 +605,8 @@ export default function CalendarScreen() {
           </View>
           <EventForm
             initialValues={newEventDefaults || undefined}
+            // The "+" menu names no time: the form keeps its own, on the day shown here (#482).
+            defaultDate={formatDateForInput(newEventDay())}
             members={members.map((m) => ({
               id: m.id,
               name: m.name,
@@ -579,6 +648,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     bottom: 0,
     right: 12,
     justifyContent: 'center',
+  },
+  backSlot: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 12,
+  },
+  backRow: {
+    alignSelf: 'flex-start',
+    marginLeft: 12,
+    marginTop: 4,
   },
   weatherRow: {
     alignItems: 'flex-end',

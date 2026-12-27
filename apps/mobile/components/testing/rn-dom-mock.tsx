@@ -42,6 +42,7 @@ function host(tag: string, role?: string, scrolls = false) {
     if (props.ref !== undefined) dom.ref = props.ref
     // onLayout: keep the handler on the element, so a test can report a size with `layout(el, w, h)` (nothing is laid out here).
     if (props.accessible !== undefined) dom['data-accessible'] = String(props.accessible)
+    if (props.pointerEvents !== undefined) dom['data-pointer-events'] = String(props.pointerEvents)
     if (props.importantForAccessibility !== undefined) dom['data-important'] = String(props.importantForAccessibility)
     const value = props.accessibilityValue as { text?: string } | undefined
     if (value?.text !== undefined) dom['data-value'] = value.text
@@ -74,6 +75,7 @@ function host(tag: string, role?: string, scrolls = false) {
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
       }
     }
+    if (props.numberOfLines !== undefined) dom['data-lines'] = String(props.numberOfLines)
     if (props.disabled === true) dom['aria-disabled'] = 'true'
     else if (typeof props.accessibilityState === 'object' && props.accessibilityState && (props.accessibilityState as { disabled?: boolean }).disabled)
       dom['aria-disabled'] = 'true'

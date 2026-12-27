@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from '../ui/Text';
 import { Ionicons } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { dishActionLabels, dishWarningSentence, type DishView } from '../../lib/meal-sheet';

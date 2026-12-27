@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, TouchableOpacity, View } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { useQueryClient } from '@tanstack/react-query'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { openLink } from '../../components/weather/openLink'

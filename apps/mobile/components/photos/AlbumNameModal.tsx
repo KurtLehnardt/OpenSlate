@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { KeyboardAvoidingView, Modal, Platform, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { usePresented } from '../../hooks/usePresented'
 import { MAX_ALBUM_TITLE_CHARS, validateAlbumTitle } from '../../lib/photo-albums'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'

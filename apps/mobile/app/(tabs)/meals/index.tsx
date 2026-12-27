@@ -2,13 +2,11 @@ import { usePresented } from '../../../hooks/usePresented';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
-  Text,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
   RefreshControl,
   Modal,
-  TextInput,
   FlatList,
   ActivityIndicator,
   Alert,
@@ -16,7 +14,10 @@ import {
   ActionSheetIOS,
   Platform,
   findNodeHandle,
+  type ViewStyle,
 } from 'react-native';
+import { Text, TextInput, useTextSize } from '../../../components/ui/Text';
+import { TEXT_SCALE } from '../../../lib/text-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -127,9 +128,13 @@ export default function MealsScreen() {
   const router = useRouter();
   const { household, members, currentMember, isLoading: householdLoading, timezone } = useHousehold();
   const { accent, colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { factor, box, roomy: airy } = useTextSize();
+  const styles = useMemo(() => airy(makeStyles(colors), ['weekNav', 'headerRow', 'dayRow']), [colors, airy]);
   const { breakpoint: bp } = useBreakpoint();
   const roomy = bp !== 'compact';
+  // With larger text (#255) four buttons under each other would leave the week no room: two by two where they fit.
+  const larger = factor > 1;
+  const actionStyle = larger && [styles.actionLarger, roomy && styles.actionHalf];
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
   const pickerCols = getColumns(pickerWidth, 240, 2);
   // A ?week=YYYY-MM-DD param (a repeating meal tapped on the calendar, P7) shows the week holding that day. It is
@@ -738,7 +743,7 @@ export default function MealsScreen() {
             <View key={c.key} style={styles.mealTypeHeader} accessible accessibilityRole="header" accessibilityLabel={c.name}>
               <View style={styles.mealTypeLine}>
                 <View style={[styles.mealTypeDot, { backgroundColor: categoryColor(colors, c) }]} />
-                <Text style={styles.mealTypeText} numberOfLines={1}>{c.name}</Text>
+                <Text style={styles.mealTypeText} numberOfLines={1} adjustsFontSizeToFit={larger || undefined}>{c.name}</Text>
               </View>
               <View style={[styles.mealTypeUnderline, { backgroundColor: categoryColor(colors, c) }]} />
             </View>
@@ -779,45 +784,47 @@ export default function MealsScreen() {
         })}
       </ScrollView>
 
-      {/* Plan my week: proposals, review, then one apply (no PIN: planning is not an admin action) */}
-      <TouchableOpacity
-        style={[styles.generateButton, styles.planButton, !roomy && styles.generateButtonCompact, { backgroundColor: accent }]}
-        onPress={() => setShowPlanWeek(true)}
-        accessibilityRole="button"
-        accessibilityLabel="Plan my week"
-      >
-        <Text style={styles.generateButtonText}>Plan my week</Text>
-      </TouchableOpacity>
+      <ActionGrid grid={larger && roomy} style={styles.actionGrid}>
+        {/* Plan my week: proposals, review, then one apply (no PIN: planning is not an admin action) */}
+        <TouchableOpacity
+          style={[styles.generateButton, styles.planButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: accent }]}
+          onPress={() => setShowPlanWeek(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Plan my week"
+        >
+          <Text maxTextScale={TEXT_SCALE.large} style={styles.generateButtonText}>Plan my week</Text>
+        </TouchableOpacity>
 
-      {/* Add the week's ingredients to a shopping list: preview first, nothing written until confirmed */}
-      <TouchableOpacity
-        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.success }]}
-        onPress={() => setShowWeekToList(true)}
-        accessibilityRole="button"
-        accessibilityLabel="Add week to shopping list"
-      >
-        <Text style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Add week to shopping list</Text>
-      </TouchableOpacity>
+        {/* Add the week's ingredients to a shopping list: preview first, nothing written until confirmed */}
+        <TouchableOpacity
+          style={[styles.generateButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: colors.success }]}
+          onPress={() => setShowWeekToList(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Add week to shopping list"
+        >
+          <Text maxTextScale={TEXT_SCALE.large} style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Add week to shopping list</Text>
+        </TouchableOpacity>
 
-      {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
-      <TouchableOpacity
-        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
-        onPress={() => router.push('/recipe')}
-        accessibilityRole="button"
-        accessibilityLabel="All recipes"
-      >
-        <Text style={styles.generateButtonText}>All recipes</Text>
-      </TouchableOpacity>
+        {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
+        <TouchableOpacity
+          style={[styles.generateButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: colors.purple }]}
+          onPress={() => router.push('/recipe')}
+          accessibilityRole="button"
+          accessibilityLabel="All recipes"
+        >
+          <Text maxTextScale={TEXT_SCALE.large} style={styles.generateButtonText}>All recipes</Text>
+        </TouchableOpacity>
 
-      {/* Pantry: what is on hand, what expires soon (no PIN: not an admin action) */}
-      <TouchableOpacity
-        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.success }]}
-        onPress={() => router.push('/pantry')}
-        accessibilityRole="button"
-        accessibilityLabel="Pantry"
-      >
-        <Text style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Pantry</Text>
-      </TouchableOpacity>
+        {/* Pantry: what is on hand, what expires soon (no PIN: not an admin action) */}
+        <TouchableOpacity
+          style={[styles.generateButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: colors.success }]}
+          onPress={() => router.push('/pantry')}
+          accessibilityRole="button"
+          accessibilityLabel="Pantry"
+        >
+          <Text maxTextScale={TEXT_SCALE.large} style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Pantry</Text>
+        </TouchableOpacity>
+      </ActionGrid>
 
       {/* Mounted only while open, so nothing from a cancelled visit survives. */}
       {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
@@ -945,7 +952,7 @@ export default function MealsScreen() {
           <View style={styles.pickerHeader}>
             <TouchableOpacity
               onPress={closePicker}
-              style={styles.pickerCloseButton}
+              style={[styles.pickerCloseButton, larger && { width: box(60) }]}
               accessibilityRole="button"
               accessibilityLabel={adding ? 'Back to the meal' : 'Close'}
             >
@@ -954,7 +961,7 @@ export default function MealsScreen() {
             <Text style={styles.pickerTitle} accessibilityRole="header" numberOfLines={1}>
               {adding ? `Add a dish: ${mealSheetTitle(panelName, panelDay)}` : mealSheetTitle(panelName, panelDay)}
             </Text>
-            <View style={styles.pickerCloseButton} />
+            <View style={[styles.pickerCloseButton, larger && { width: box(60) }]} />
           </View>
 
           {/* Custom title input */}
@@ -1007,7 +1014,26 @@ export default function MealsScreen() {
   );
 }
 
+/** The four actions under the week: in a wrapping row, or just themselves. */
+function ActionGrid({ grid, style, children }: { grid: boolean; style: ViewStyle; children: React.ReactNode }) {
+  return grid ? <View style={style}>{children}</View> : <>{children}</>;
+}
+
 const makeStyles = (colors: Palette) => StyleSheet.create({
+  actionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    columnGap: 12,
+    paddingVertical: 6,
+  },
+  actionLarger: {
+    marginVertical: 4,
+  },
+  actionHalf: {
+    width: '48%',
+    alignSelf: 'auto',
+  },
   noSidePadding: {
     paddingHorizontal: 0,
   },

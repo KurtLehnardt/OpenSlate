@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { View, Text, Switch, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native'
+import { View, Switch, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate } from '../../hooks/useAdminGate'

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
-  Text,
   FlatList,
   TouchableOpacity,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { Text } from '../../../components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
@@ -145,7 +145,8 @@ function ListsMaster({
         accessibilityRole="button"
         accessibilityLabel="Create new list"
       >
-        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
+        {/* A glyph in a fixed circle, not words: it stays the size it is. */}
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]} maxTextScale={1}>+</Text>
       </TouchableOpacity>
     </View>
   );

@@ -1,14 +1,13 @@
 import React, { useMemo, useState } from 'react'
 import {
   View,
-  Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
   Alert,
   ActivityIndicator,
 } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS } from '../../lib/member-colors'

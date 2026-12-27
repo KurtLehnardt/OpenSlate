@@ -1,6 +1,7 @@
 import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useState } from 'react'
-import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, ActivityIndicator } from 'react-native'
+import { View, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, ActivityIndicator } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { memberPickerItems } from '../../lib/household/member-picker'

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react'
-import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import { Text } from '../ui/Text'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { sendingMessage, type CartBarAction, type CartBarView } from '../../lib/grocery/kroger/send-state'

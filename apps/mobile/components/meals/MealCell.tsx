@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
-import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import { TouchableOpacity, View, StyleSheet } from 'react-native';
+import { Text, useTextSize } from '../ui/Text';
+import { TEXT_SCALE } from '../../lib/text-size';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
@@ -55,7 +57,10 @@ function MealCellComponent({
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
   const { colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy: airy } = useTextSize();
+  // A phone's four columns have no room for larger words or more padding: its cells stay as they are.
+  const styles = useMemo(() => (roomy ? airy(makeStyles(colors), ['cell', 'cellRoomy']) : makeStyles(colors)), [colors, airy, roomy]);
+  const cap = roomy ? undefined : TEXT_SCALE.normal;
 
   // Planned, but not for the members the grid is filtered by (10.1). Tapping opens the meal, never the picker,
   // because planning the slot again would replace that meal.
@@ -68,7 +73,7 @@ function MealCellComponent({
         accessibilityLabel={filteredOutCellLabel(categoryName, dayLabel)}
         accessibilityHint="Opens the meal"
       >
-        <Text style={[styles.otherText, roomy && styles.textRoomy]} numberOfLines={2}>
+        <Text maxTextScale={cap} style={[styles.otherText, roomy && styles.textRoomy]} numberOfLines={2}>
           For others
         </Text>
       </TouchableOpacity>
@@ -83,7 +88,7 @@ function MealCellComponent({
         accessibilityRole="button"
         accessibilityLabel={emptyCellLabel(categoryName, dayLabel)}
       >
-        <Text style={[styles.addText, roomy && styles.textRoomy]}>+ Add</Text>
+        <Text maxTextScale={cap} style={[styles.addText, roomy && styles.textRoomy]}>+ Add</Text>
       </TouchableOpacity>
     );
   }
@@ -105,14 +110,14 @@ function MealCellComponent({
             // A dish from a repeating meal: the glyph, never colour alone (10.5); the sentence says it in words.
             <Ionicons name="repeat" size={roomy ? 13 : 11} color={colors.successText} testID="meal-cell-repeat" />
           ) : null}
-          <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
+          <Text maxTextScale={cap} style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={roomy && lines.length > 1 ? 1 : 2}>
             {title}
           </Text>
         </View>
       ))}
       {moreText ? (
         <View style={roomy ? undefined : styles.countBadge}>
-          <Text style={roomy ? styles.moreText : styles.countText} numberOfLines={1}>
+          <Text maxTextScale={cap} style={roomy ? styles.moreText : styles.countText} numberOfLines={1}>
             {moreText}
           </Text>
         </View>
@@ -126,7 +131,7 @@ function MealCellComponent({
       {flagged ? (
         <View style={styles.badge} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
           <Ionicons name="warning" size={12} color={colors.textPrimary} />
-          <Text style={styles.badgeText} numberOfLines={1}>
+          <Text maxTextScale={cap} style={styles.badgeText} numberOfLines={1}>
             Check diet
           </Text>
         </View>

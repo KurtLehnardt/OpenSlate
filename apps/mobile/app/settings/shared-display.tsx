@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from 'react'
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native'
+import { View, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useAdminGate } from '../../hooks/useAdminGate'

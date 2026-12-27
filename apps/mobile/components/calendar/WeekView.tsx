@@ -2,13 +2,14 @@ import React, { useMemo, useCallback, useRef, useEffect, useState } from 'react'
 import { formatDateForInput } from '@skylite/shared'
 import {
   View,
-  Text,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
 } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
+import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
@@ -26,9 +27,10 @@ import type { ForecastDay } from '../../lib/weather/parse'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
-const TOTAL_HEIGHT = HOUR_HEIGHT * 24
 const MINUTES_PER_DAY = 24 * 60
 const MIN_BLOCK_HEIGHT = 20
+/** The widest hour gutter of a phone, at any text size. */
+const PHONE_GUTTER_MAX = 62
 const CHIP_HIT_SLOP = { top: 12, bottom: 12, left: 6, right: 6 }
 
 interface CalendarEvent {
@@ -166,11 +168,18 @@ export default function WeekView({
   const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
   const timeFmt = useTimeFormat()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  // A larger text size (#255) makes the hours taller and the gutter wider, so a block still holds its lines.
+  const { box, boxScale, roomy } = useTextSize()
+  const hourHeight = box(HOUR_HEIGHT)
+  const stackDays = bp === 'compact' && boxScale > 1
+  const gutterWidth = bp === 'compact' ? Math.min(box(TIME_GUTTER_WIDTH), PHONE_GUTTER_MAX) : box(TIME_GUTTER_WIDTH)
+  const totalHeight = hourHeight * 24
+  const minBlockHeight = box(MIN_BLOCK_HEIGHT)
+  const styles = useMemo(() => roomy(makeStyles(colors, box, gutterWidth), ['allDayChip', 'allDayRow']), [colors, box, gutterWidth, roomy])
   const isPast = usePastEvents(events, householdTimezone, dimPast)
   const dayColWidth = useMemo(
-    () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH),
-    [containerWidth]
+    () => dayColumnWidth(containerWidth, gutterWidth),
+    [containerWidth, gutterWidth]
   )
   const smallFont = calendarFontSize(9, bp)
   const labelFont = calendarFontSize(10, bp)
@@ -182,14 +191,14 @@ export default function WeekView({
   // Auto-scroll to current hour on mount
   useEffect(() => {
     const now = new Date()
-    const scrollY = Math.max(0, now.getHours() * HOUR_HEIGHT - 100)
+    const scrollY = Math.max(0, now.getHours() * hourHeight - 100)
     const timer = setTimeout(() => {
       // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
       const view = scrollRef.current
       if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
     }, 100)
     return () => clearTimeout(timer)
-  }, [])
+  }, [hourHeight])
 
   // Update current time every minute
   useEffect(() => {
@@ -281,23 +290,23 @@ export default function WeekView({
 
         timed[i].push({
           event,
-          top: (startMinutes / 60) * HOUR_HEIGHT,
-          height: Math.max(((endMinutes - startMinutes) / 60) * HOUR_HEIGHT, MIN_BLOCK_HEIGHT),
+          top: (startMinutes / 60) * hourHeight,
+          height: Math.max(((endMinutes - startMinutes) / 60) * hourHeight, minBlockHeight),
           continuesBefore: start < dayStart,
           continuesAfter: end > dayEnd,
         })
       }
     }
     return { allDayByDay: allDay, timedByDay: timed }
-  }, [events, weekDays])
+  }, [events, weekDays, hourHeight, minBlockHeight])
 
   // Current time line position
   const currentTimeTop = useMemo(() => {
     return (
-      currentTime.getHours() * HOUR_HEIGHT +
-      (currentTime.getMinutes() / 60) * HOUR_HEIGHT
+      currentTime.getHours() * hourHeight +
+      (currentTime.getMinutes() / 60) * hourHeight
     )
-  }, [currentTime])
+  }, [currentTime, hourHeight])
 
   const todayIndex = useMemo(
     () => weekDays.findIndex((d) => isSameDay(d, currentTime)),
@@ -325,7 +334,7 @@ export default function WeekView({
           <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
         <Text
-          style={styles.weekNavText}
+          style={[styles.weekNavText, boxScale > 1 && styles.shrink]}
           accessible
           accessibilityRole="header"
           accessibilityActions={PERIOD_ACTIONS.map((a) => ({ ...a }))}
@@ -361,8 +370,14 @@ export default function WeekView({
               accessible={weather ? true : undefined}
               accessibilityLabel={weather ? `${formatShortDay(day)}, ${spokenDay(weather)}` : undefined}
             >
-              <Text style={[styles.dayHeaderText, today && { color: accent, fontWeight: '700' }]}>
-                {formatShortDay(day)}
+              <Text
+                style={[styles.dayHeaderText, boxScale > 1 && styles.dayHeaderFit, today && { color: accent, fontWeight: '700' }]}
+                // A narrow column at a larger size: "Wed 9" stays on one line (two on a phone: the number below), a little
+                // smaller if it must.
+                numberOfLines={boxScale > 1 ? (stackDays ? 2 : 1) : undefined}
+                adjustsFontSizeToFit={boxScale > 1 || undefined}
+              >
+                {stackDays ? formatShortDay(day).replace(' ', '\n') : formatShortDay(day)}
               </Text>
               {weather && <WeatherIcon code={weather.code} size={14} color={accent} />}
             </View>
@@ -403,10 +418,10 @@ export default function WeekView({
 
       {/* Time grid */}
       <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
-        <View style={[styles.gridContainer, { height: TOTAL_HEIGHT }]}>
+        <View style={[styles.gridContainer, { height: totalHeight }]}>
           {/* Hour lines and labels */}
           {Array.from({ length: 24 }, (_, hour) => (
-            <View key={hour} style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}>
+            <View key={hour} style={[styles.hourRow, { top: hour * hourHeight }]}>
               <View style={styles.timeGutter}>
                 <Text style={[styles.hourLabel, { fontSize: labelFont }]}>{timeFmt.formatHour(hour)}</Text>
               </View>
@@ -421,11 +436,11 @@ export default function WeekView({
                 <View
                   key={`shade-${i}`}
                   testID={`weekend-shade-${i}`}
-                  style={[styles.weekendColumn, styles.weekend, { left: TIME_GUTTER_WIDTH + i * dayColWidth, width: dayColWidth }]}
+                  style={[styles.weekendColumn, styles.weekend, { left: gutterWidth + i * dayColWidth, width: dayColWidth }]}
                   pointerEvents="none"
                 >
                   {Array.from({ length: 24 }, (_, hour) => (
-                    <View key={hour} style={[styles.weekendLine, { top: hour * HOUR_HEIGHT, borderTopColor: shadedLine(colors) }]} />
+                    <View key={hour} style={[styles.weekendLine, { top: hour * hourHeight, borderTopColor: shadedLine(colors) }]} />
                   ))}
                 </View>
               ) : null
@@ -438,7 +453,7 @@ export default function WeekView({
                 {Array.from({ length: 24 }, (__, hour) => (
                   <TouchableOpacity
                     key={hour}
-                    style={[styles.hourSlot, { top: hour * HOUR_HEIGHT }]}
+                    style={[styles.hourSlot, { top: hour * hourHeight }]}
                     onPress={() => handleTimeSlotPress(dayIndex, hour)}
                     accessibilityLabel={`Create event on ${formatShortDay(weekDays[dayIndex])} at ${timeFmt.formatHour(hour)}`}
                     accessibilityRole="button"
@@ -454,7 +469,7 @@ export default function WeekView({
 
             return layout.map(({ event, top, height, col, totalCols, continuesBefore, continuesAfter }) => {
               const colWidth = dayColWidth / totalCols
-              const left = TIME_GUTTER_WIDTH + dayIndex * dayColWidth + col * colWidth
+              const left = gutterWidth + dayIndex * dayColWidth + col * colWidth
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
@@ -493,7 +508,7 @@ export default function WeekView({
                   <Text style={[styles.eventBlockTitle, { color: onEvent }]} numberOfLines={1}>
                     {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
-                  {height > minHeightForTime && (
+                  {height > box(minHeightForTime) && (
                     <Text
                       style={[
                         styles.eventBlockTime,
@@ -517,7 +532,7 @@ export default function WeekView({
                 styles.currentTimeLine,
                 {
                   top: currentTimeTop,
-                  left: TIME_GUTTER_WIDTH + todayIndex * dayColWidth,
+                  left: gutterWidth + todayIndex * dayColWidth,
                   width: dayColWidth,
                 },
               ]}
@@ -533,7 +548,12 @@ export default function WeekView({
   )
 }
 
-const makeStyles = (colors: Palette) => StyleSheet.create({
+const makeStyles = (colors: Palette, box: (points: number) => number, gutterWidth: number) => StyleSheet.create({
+  // A long title wraps rather than pushing the next arrow off the screen.
+  shrink: {
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   container: {
     flex: 1,
     backgroundColor: colors.surface,
@@ -563,7 +583,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     borderBottomColor: colors.border,
   },
   timeGutterHeader: {
-    width: TIME_GUTTER_WIDTH,
+    width: gutterWidth,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
@@ -593,6 +613,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     left: 0,
     right: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  dayHeaderFit: {
+    alignSelf: 'stretch',
+    textAlign: 'center',
   },
   dayHeaderText: {
     fontSize: 12,
@@ -636,18 +660,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    height: HOUR_HEIGHT,
+    height: box(HOUR_HEIGHT),
     flexDirection: 'row',
   },
   timeGutter: {
-    width: TIME_GUTTER_WIDTH,
+    width: gutterWidth,
     alignItems: 'flex-end',
     paddingRight: 6,
   },
   hourLabel: {
     fontSize: 10,
     color: colors.textTertiary,
-    marginTop: -6,
+    marginTop: -box(6),
   },
   hourLine: {
     flex: 1,
@@ -657,7 +681,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   dayColumnsContainer: {
     position: 'absolute',
     top: 0,
-    left: TIME_GUTTER_WIDTH,
+    left: gutterWidth,
     right: 0,
     bottom: 0,
   },
@@ -672,7 +696,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    height: HOUR_HEIGHT,
+    height: box(HOUR_HEIGHT),
   },
   eventBlock: {
     position: 'absolute',

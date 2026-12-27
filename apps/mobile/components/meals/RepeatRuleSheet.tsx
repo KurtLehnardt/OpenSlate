@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from '../ui/Text';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import type { CustomRepeat } from '../../lib/event-repeat';
 import { MealRepeatEditor } from './MealRepeatEditor';

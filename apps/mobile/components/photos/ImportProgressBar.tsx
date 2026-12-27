@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import type { ImportProgress } from '../../hooks/usePhotoImport'
 import { importProgressLabel } from '../../lib/photo-import'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'

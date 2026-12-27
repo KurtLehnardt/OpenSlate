@@ -3,7 +3,6 @@ import {
   AccessibilityInfo,
   AppState,
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -14,6 +13,7 @@ import {
   Linking,
   Platform,
 } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { KrogerCartBar } from '../../components/grocery/KrogerCartBar'

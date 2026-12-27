@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react'
-import { AccessibilityInfo, View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, findNodeHandle } from 'react-native'
+import { AccessibilityInfo, View, TouchableOpacity, StyleSheet, ActivityIndicator, findNodeHandle } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { MAX_SEARCH_CHARS, formatDollars, shownPrice, type KrogerProduct } from '../../lib/grocery/kroger/match'
 import {

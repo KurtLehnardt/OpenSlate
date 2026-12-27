@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, Alert, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Alert, ActivityIndicator, StyleSheet } from 'react-native';
+import { Text } from '../../components/ui/Text';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useAppTheme, spacing } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';

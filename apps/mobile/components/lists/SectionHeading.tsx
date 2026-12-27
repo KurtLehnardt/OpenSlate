@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text, useTextSize } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import type { ListSection } from '../../lib/db/repos/types'
@@ -13,7 +14,8 @@ interface SectionHeadingProps {
 /** The heading of a section in a list (#250): large enough to find from across a room, with one button. */
 export const SectionHeading = React.memo(function SectionHeading({ section, onAdd }: SectionHeadingProps) {
   const { accent, colors } = useAppTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { roomy } = useTextSize()
+  const styles = useMemo(() => roomy(makeStyles(colors), ['name']), [colors, roomy])
   return (
     <View style={styles.row}>
       <Text style={styles.name} accessibilityRole="header" numberOfLines={2}>

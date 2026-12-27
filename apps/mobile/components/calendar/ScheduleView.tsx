@@ -1,15 +1,16 @@
 import React, { useMemo, useCallback } from 'react'
 import {
   View,
-  Text,
   TouchableOpacity,
   SectionList,
   StyleSheet,
   ActivityIndicator,
 } from 'react-native'
+import { Text } from '../ui/Text'
 import { useAppTheme, type Palette } from '../../theme'
 import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
 import { calTimed } from '../../lib/calendar-trace'
@@ -119,7 +120,8 @@ export default function ScheduleView({
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
   const { formatTimeRange, preference: timeFormat } = useTimeFormat()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { roomy } = useTextSize()
+  const styles = useMemo(() => roomy(makeStyles(colors), ['sectionHeader', 'eventItem', 'emptyItem']), [colors, roomy])
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
   const isPast = usePastEvents(events, householdTimezone, dimPast)

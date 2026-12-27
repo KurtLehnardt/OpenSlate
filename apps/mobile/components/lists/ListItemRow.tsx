@@ -1,5 +1,6 @@
 import React, { useRef, useCallback, useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { Text, useTextSize } from '../ui/Text';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { useToggleItem, useDeleteItem } from '../../hooks/mutations/useListMutations';
@@ -25,7 +26,8 @@ function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast, on
   const toggleItem = useToggleItem();
   const deleteItem = useDeleteItem();
   const { accent, colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), ['row']), [colors, roomy]);
   const swipeableRef = useRef<Swipeable>(null);
 
   const handleToggle = useCallback(() => {

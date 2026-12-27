@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { AppState, Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
+import { AppState, Platform, StyleSheet, Switch, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { useAlbumsQuery } from '../../hooks/queries/usePhotosQuery'
 import { photoCountLabel } from '../../lib/photo-albums'
 import { SELECTED_PHOTOS_ID, albumKindLabel, albumTitle, withoutAlbum } from '../../lib/photos-library/albums'

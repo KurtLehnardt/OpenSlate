@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, Switch, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native'
+import { View, Switch, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { PLAN_SLOTS, normalizeTag } from '@skylite/shared'
 import { useRouter } from 'expo-router'

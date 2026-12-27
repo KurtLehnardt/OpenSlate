@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { PHOTOS_BACKUP_NOTE, photosStayNote } from '../../lib/photo-albums'
 import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 import { useAppTheme, type Palette } from '../../theme'

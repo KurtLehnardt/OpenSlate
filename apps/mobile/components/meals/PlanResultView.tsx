@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { Text } from '../ui/Text';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ResultLines } from '../../lib/meal-plan/review';
 

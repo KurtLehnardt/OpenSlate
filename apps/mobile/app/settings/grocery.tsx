@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking, Platform } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking, Platform } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getKrogerClient, krogerBroker, krogerFetch, krogerProjectApp, krogerStorage, openKrogerAuth, resetKrogerClient } from '../../components/grocery/krogerRuntime'

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { ScrollView, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { Text } from './Text';
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme';
 import { dateChipKeys, formatChipDate } from '../../lib/date-chips';
 

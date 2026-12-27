@@ -1,9 +1,7 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
-  Text,
   FlatList,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   Alert,
@@ -16,6 +14,8 @@ import {
   ActionSheetIOS,
   findNodeHandle,
 } from 'react-native';
+import { Text, TextInput, useTextSize } from '../ui/Text';
+import { TEXT_SCALE } from '../../lib/text-size';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -105,7 +105,8 @@ const organizeFailed = (err: unknown) => Alert.alert('Could not organize the lis
 
 export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
   const { accent, colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), ['addBar', 'clearBar', 'embeddedHeader']), [colors, roomy]);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { data: list, isLoading, refetch } = useListDetailQuery(id);
@@ -420,8 +421,12 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
 
   // null: no colour, and the name is plain text.
   const color = list ? listColorOf(list) : null;
+  // In the native header bar (the phone's list screen) the name and the actions share a fixed height and width with
+  // the back button, so they take no more than Large of the text size setting.
+  const headerTextCap = embedded ? undefined : TEXT_SCALE.large;
   const nameText = (
     <Text
+      maxTextScale={headerTextCap}
       style={[styles.headerTitle, embedded && styles.embeddedTitle, color ? { color: readableOnLoose(color) } : null]}
       numberOfLines={1}
       maxFontSizeMultiplier={embedded ? undefined : HEADER_MAX_FONT_SCALE}
@@ -494,7 +499,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       disabled={!list}
     >
       <MaterialCommunityIcons name={LIST_TYPE_ICONS[listType]} size={18} color={accent} />
-      <Text style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
+      <Text maxTextScale={headerTextCap} style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
     </TouchableOpacity>
   );
 
@@ -509,7 +514,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityHint="Search Kroger for the unchecked items and add the ones you pick to your Kroger cart"
     >
       <MaterialCommunityIcons name="cart-arrow-right" size={18} color={accent} />
-      <Text style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
+      <Text maxTextScale={headerTextCap} style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
     </TouchableOpacity>
   ) : null;
 
@@ -520,7 +525,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityRole="button"
       accessibilityLabel="Delete list"
     >
-      <Text style={styles.deleteButtonText}>Delete</Text>
+      <Text maxTextScale={headerTextCap} style={styles.deleteButtonText}>Delete</Text>
     </TouchableOpacity>
   );
 

@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react'
 import {
   View,
-  Text,
   FlatList,
   TouchableOpacity,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   RefreshControl,
   Alert,
 } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'

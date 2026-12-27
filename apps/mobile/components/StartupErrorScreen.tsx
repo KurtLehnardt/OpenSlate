@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useColorScheme, View } from 'react-native'
+import { Platform, ScrollView, StyleSheet, TouchableOpacity, useColorScheme, View } from 'react-native'
+import { Text } from './ui/Text'
 import { startupDetails } from '../lib/startup/details'
 import { resolveThemeName, THEMES } from '../theme/themes'
 
