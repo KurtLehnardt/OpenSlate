@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, type LayoutChangeEvent, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, Animated, type LayoutChangeEvent, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Text } from '../ui/Text';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useHousehold } from '../../contexts/HouseholdContext';
@@ -47,6 +48,17 @@ const PICTURE_SIZE = 72;
  * text) has no room for a title beside its checkbox: the title goes below.
  */
 const STACK_BELOW = 300;
+/**
+ * How far Dynamic Type may enlarge the header (#487). Without a limit the title
+ * and the buttons fill a phone and leave no room for the chores.
+ */
+const TITLE_MAX_FONT = 1.5;
+const BUTTON_MAX_FONT = 2;
+/**
+ * In a window lower than this (a phone held sideways) the app's own text size
+ * does not enlarge the title: a second header line would take the chores' room.
+ */
+const SHORT_WINDOW = 500;
 /** The star-pop animation on a completed chore. */
 const POP_MS = 200;
 
@@ -94,8 +106,11 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
   const { mode: deviceMode } = useDeviceMode();
   const { colors } = useAppTheme();
-  const { boxScale, roomy } = useTextSize();
-  const larger = boxScale > 1;
+  const { roomy } = useTextSize();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  // Sideways, the sensor housing and the rounded corners are at the sides. Both are 0 on an iPad.
+  const sidePadding = { paddingLeft: GAP + insets.left, paddingRight: GAP + insets.right };
   const styles = useMemo(() => roomy(makeStyles(colors), WALL_ROOMY), [colors, roomy]);
   // mutateAsync is stable; the mutation object is not.
   const { mutateAsync: completeAsync } = useCompleteTaskFor();
@@ -157,7 +172,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
     [routeFor, onMarkDoneFor, inFlight, completeAsync, members, onCompleted]
   );
 
-  const colWidth = wallColumnWidth(width, columns.length, GAP, GAP);
+  const colWidth = wallColumnWidth(width - insets.left - insets.right, columns.length, GAP, GAP);
   // Columns are as tall as the board, so each scrolls its own chores. Measured:
   // a horizontal ScrollView does not give its children a bounded height.
   const [boardHeight, setBoardHeight] = useState(0);
@@ -169,29 +184,42 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
 
   return (
     <View style={styles.container} onLayout={onLayout}>
-      {/* Larger text: the buttons move under the title rather than off the screen. */}
-      <View style={[styles.header, larger && styles.headerWrap]}>
-        <Text style={[styles.title, larger && styles.titleShrink]} accessibilityRole="header" accessibilityLabel={scopeA11yLabel(scope, block)}>
+      {/*
+        Exit is never pushed off the screen (#487). The header and its buttons are reversed rows that wrap,
+        with Exit first: when everything fits, the title is on the left and Exit at the right end; when it
+        does not, the buttons stay on the first line, Exit at its right, and what is left goes below.
+        On a phone held sideways the side insets keep the title, Exit and the columns clear of the sensor housing.
+      */}
+      <View style={[styles.header, sidePadding]}>
+        <View style={styles.headerButtons}>
+          <TouchableOpacity
+            style={styles.exit}
+            onPress={onExit}
+            accessibilityRole="button"
+            accessibilityLabel="Exit wall display"
+          >
+            <Ionicons name="close" size={24} color={colors.textPrimary} />
+            <Text style={styles.exitText} maxFontSizeMultiplier={BUTTON_MAX_FONT}>Exit</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.exit}
+            onPress={() => onScopeChange(scope === 'now' ? 'all' : 'now')}
+            accessibilityRole="button"
+            accessibilityLabel={scope === 'now' ? 'Show all chores' : `Show ${TIME_BLOCK_LABELS[block].toLowerCase()} chores only`}
+          >
+            <Ionicons name={scope === 'now' ? 'list-outline' : 'time-outline'} size={24} color={colors.textPrimary} />
+            <Text style={styles.exitText} maxFontSizeMultiplier={BUTTON_MAX_FONT}>{scope === 'now' ? 'Show all' : 'Show now'}</Text>
+          </TouchableOpacity>
+        </View>
+        <Text
+          style={styles.title}
+          maxFontSizeMultiplier={TITLE_MAX_FONT}
+          maxTextScale={windowHeight < SHORT_WINDOW ? 1 : undefined}
+          accessibilityRole="header"
+          accessibilityLabel={scopeA11yLabel(scope, block)}
+        >
           {scope === 'now' ? `${TIME_BLOCK_LABELS[block]} chores` : 'All chores'}
         </Text>
-        <TouchableOpacity
-          style={[styles.exit, styles.scopeButton]}
-          onPress={() => onScopeChange(scope === 'now' ? 'all' : 'now')}
-          accessibilityRole="button"
-          accessibilityLabel={scope === 'now' ? 'Show all chores' : `Show ${TIME_BLOCK_LABELS[block].toLowerCase()} chores only`}
-        >
-          <Ionicons name={scope === 'now' ? 'list-outline' : 'time-outline'} size={24} color={colors.textPrimary} />
-          <Text style={styles.exitText}>{scope === 'now' ? 'Show all' : 'Show now'}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.exit}
-          onPress={onExit}
-          accessibilityRole="button"
-          accessibilityLabel="Exit wall display"
-        >
-          <Ionicons name="close" size={24} color={colors.textPrimary} />
-          <Text style={styles.exitText}>Exit</Text>
-        </TouchableOpacity>
       </View>
       {columns.length === 0 ? (
         <View style={styles.empty}>
@@ -204,7 +232,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
           key={`${columns.length}:${colWidth}`}
           style={styles.boardScroll}
           onLayout={onBoardLayout}
-          contentContainerStyle={styles.board}
+          contentContainerStyle={[styles.board, sidePadding]}
           showsHorizontalScrollIndicator
         >
           {columns.map((column) => (
@@ -403,25 +431,30 @@ const WallChore = React.memo(WallChoreComponent);
 const WALL_ROOMY = ['header', 'columnHeader', 'chores', 'chore'] as const;
 
 const makeStyles = (colors: Palette) => StyleSheet.create({
-  headerWrap: {
-    flexWrap: 'wrap',
-    rowGap: 8,
-  },
-  titleShrink: {
-    flexShrink: 1,
-  },
   container: {
     flex: 1,
     backgroundColor: colors.background,
   },
+  // The side padding is set with the safe area insets.
   header: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: GAP,
+    columnGap: 12,
+    rowGap: 8,
     paddingVertical: 12,
   },
+  headerButtons: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    gap: 12,
+    maxWidth: '100%',
+  },
   title: {
+    // Takes the rest of its line, so it starts at the left. No flexShrink with
+    // it: Yoga then gives the title a basis of 0, and it never wraps (#487).
+    flexGrow: 1,
+    maxWidth: '100%',
     fontSize: 32,
     fontWeight: '700',
     color: colors.textPrimary,
@@ -435,10 +468,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     paddingHorizontal: 18,
     borderRadius: 28,
     backgroundColor: colors.surfaceSecondary,
-  },
-  scopeButton: {
-    marginLeft: 'auto',
-    marginRight: 12,
   },
   exitText: {
     fontSize: 20,
