@@ -371,7 +371,7 @@ export interface SharingApi {
   removeParticipant(zone: ZoneRef, participantId: string): Promise<void>
   /** Deletes the share; the zone and its records stay (11.1). */
   stopSharing(zone: ZoneRef): Promise<void>
-  /** The invitation the AppDelegate hook stored, taken out of the slot (section 5). */
+  /** The invitation the scene delegate hook stored, taken out of the slot (section 5). */
   takePendingInvitation(): Promise<Invitation | null>
   /** The paste-link fallback (section 5): the invitation a share link names, held like a tapped one. */
   fetchInvitation(url: string): Promise<Invitation>

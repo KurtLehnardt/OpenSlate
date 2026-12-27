@@ -203,7 +203,7 @@ export interface HouseholdSharingModule {
   removeParticipant(zone: NativeZone, participantId: string): Promise<NativeResult<null>>
   /** Deletes the share; the zone stays. */
   stopSharing(zone: NativeZone): Promise<NativeResult<null>>
-  /** The invitation the AppDelegate hook put in the slot, taken out of it and held under an id; null when none. */
+  /** The invitation the scene delegate hook put in the slot, taken out of it and held under an id; null when none. */
   takePendingInvitation(): Promise<NativeResult<NativeInvitation | null>>
   /** CKFetchShareMetadataOperation for a pasted link; held like a tapped invitation. */
   fetchInvitation(url: string): Promise<NativeResult<NativeInvitation>>

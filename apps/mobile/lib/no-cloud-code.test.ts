@@ -1296,10 +1296,17 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
     expect(fork.entitlements['com.apple.developer.icloud-container-environment']).toBe('Production')
   })
 
-  it('either way: ios.usesIcloudStorage is unset and Info.plist has no scene manifest (the invitation hook is an app delegate method)', () => {
+  it('either way: ios.usesIcloudStorage is unset and Info.plist has the scene manifest iOS 27 requires (#470)', () => {
     for (const ios of [off, on, fork]) {
       expect(ios.usesIcloudStorage).toBeUndefined()
-      expect(ios.infoPlist.UIApplicationSceneManifest).toBeUndefined()
+      expect(ios.infoPlist.UIApplicationSceneManifest).toEqual({
+        UIApplicationSupportsMultipleScenes: false,
+        UISceneConfigurations: {
+          UIWindowSceneSessionRoleApplication: [
+            { UISceneConfigurationName: 'Default Configuration', UISceneDelegateClassName: '$(PRODUCT_MODULE_NAME).SceneDelegate' },
+          ],
+        },
+      })
     }
   })
 
