@@ -1,6 +1,6 @@
-import { createAnalyzer, exclusionTerm, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type ExclusionTerm } from './analyze'
-import { breaksVegDiet, dietaryRules, dietBreaker } from './dietary'
+import { createAnalyzer, normalizeTag, type AnalyzedRecipe } from './analyze'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
+import { fitsSlots, foodRules, recipesById, resolveNoRepeatDays, whyLeftOut } from './eligibility'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
 import {
@@ -12,7 +12,6 @@ import {
   type PlannedSlot,
   type PlanSlot,
   type PlanWarning,
-  type PlannerRecipe,
   type ScoreBreakdown,
   type ScoreWeights,
 } from './types'
@@ -60,7 +59,7 @@ export const DEFAULT_WEIGHTS: Readonly<ScoreWeights> = Object.freeze({
   recencyHorizonDays: 14,
 })
 
-export const DEFAULT_NO_REPEAT_DAYS = 7
+export { DEFAULT_NO_REPEAT_DAYS } from './eligibility'
 
 /** Tags that say nothing about variety: meal slots, diets and effort. */
 export const NON_VARIETY_TAGS: ReadonlySet<string> = new Set([
@@ -127,38 +126,8 @@ function resolveWeights(given: Partial<ScoreWeights> | undefined, warn: (w: Plan
   return out
 }
 
-/** The ingredient lines of a recipe that are text. */
-function recipeLines(recipe: PlannerRecipe): string[] {
-  return Array.isArray(recipe.ingredients) ? recipe.ingredients.filter((l): l is string => typeof l === 'string') : []
-}
-
-function compare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
-}
-
 function emptyPlan(input: PlanInput, warnings: PlanWarning[]): MealPlan {
   return { slots: [], shoppingList: [], warnings, excluded: [], seed: input?.seed, plannerVersion: PLANNER_VERSION }
-}
-
-/**
- * Slots a recipe fits. A recipe with meal-slot tags fits exactly those slots.
- * Without one, a recipe tagged only dessert, side or drink fits none (it is not
- * a meal), and any other recipe fits lunch and dinner.
- */
-function fitsSlots(tags: ReadonlySet<string>): Record<PlanSlot, boolean> {
-  let any = false
-  for (const s of PLAN_SLOTS) if (tags.has(s)) any = true
-  if (!any) {
-    for (const t of tags) {
-      if (NON_MEAL_TAGS.has(t)) return { breakfast: false, lunch: false, dinner: false, snack: false }
-    }
-  }
-  return {
-    breakfast: tags.has('breakfast'),
-    lunch: any ? tags.has('lunch') : true,
-    dinner: any ? tags.has('dinner') : true,
-    snack: tags.has('snack'),
-  }
 }
 
 function plural(n: number, word: string): string {
@@ -238,59 +207,21 @@ function plan(input: PlanInput): MealPlan {
   } else {
     warn({ code: 'invalid_input', message: 'householdSize is not a positive number; quantities are used as written.' })
   }
-  const noRepeat =
-    constraints.noRepeatDays === undefined
-      ? DEFAULT_NO_REPEAT_DAYS
-      : typeof constraints.noRepeatDays === 'number' && Number.isFinite(constraints.noRepeatDays)
-        ? Math.max(0, Math.floor(constraints.noRepeatDays))
-        : DEFAULT_NO_REPEAT_DAYS
+  const noRepeat = resolveNoRepeatDays(constraints.noRepeatDays)
 
-  // --- recipes. Duplicate ids are rejected with a warning: the one with the smallest JSON text is kept, so the choice never depends on input order.
+  // --- recipes. Duplicate ids are rejected with a warning, and one copy is kept.
   const analyzer = createAnalyzer(Array.isArray(input.pantry) ? input.pantry : [], input.options?.parseCache)
-  const byId = new Map<string, PlannerRecipe>()
-  const signatures = new Map<string, string>()
-  const signature = (r: PlannerRecipe): string => {
-    try {
-      return JSON.stringify(r)
-    } catch {
-      return ''
-    }
-  }
-  const dupes = new Set<string>()
-  for (const r of Array.isArray(input.recipes) ? input.recipes : []) {
-    if (!r || typeof r.id !== 'string' || r.id === '') continue
-    const known = byId.get(r.id)
-    if (!known) {
-      byId.set(r.id, r)
-      continue
-    }
-    dupes.add(r.id)
-    let kept = signatures.get(r.id)
-    if (kept === undefined) kept = signature(known)
-    const mine = signature(r)
-    if (mine < kept) {
-      byId.set(r.id, r)
-      kept = mine
-    }
-    signatures.set(r.id, kept)
-  }
-  for (const id of [...dupes].sort(compare)) {
+  const { byId, duplicates } = recipesById(input.recipes)
+  for (const id of duplicates) {
     warn({ code: 'duplicate_recipe_id', message: `Recipe id "${id}" appears more than once; one copy is used.`, recipeId: id })
   }
-  const sortedIds = [...byId.keys()].sort(compare)
+  const sortedIds = [...byId.keys()].sort()
 
-  // Dietary restrictions are hard filters merged into the tag and ingredient constraints; vegetarian and vegan scan the text.
-  const diet = dietaryRules(constraints.dietaryRestrictions)
+  const rules = foodRules(constraints)
+  const { diet, includeTags } = rules
   if (diet.notAList) warn({ code: 'invalid_input', message: 'constraints.dietaryRestrictions is not a list.' + (typeof constraints.dietaryRestrictions === 'string' ? ' It was read as one restriction.' : ' It was ignored.') })
   for (const name of diet.unknown) warn({ code: 'invalid_input', message: `Unknown dietary restriction "${name}" ignored.` })
-  const includeTags = [...new Set([...(constraints.includeTags ?? []).map(normalizeTag).filter(Boolean), ...diet.includeTags])]
   const preferredCuisines = [...new Set((Array.isArray(input.preferredCuisines) ? input.preferredCuisines : []).map(normalizeTag).filter(Boolean))].sort()
-  const excludeTags = new Set((constraints.excludeTags ?? []).map(normalizeTag).filter(Boolean))
-  const excludeIds = new Set(constraints.excludeRecipeIds ?? [])
-  const excludeTerms = [...(constraints.excludeIngredients ?? []), ...diet.excludeTerms]
-    .filter((t): t is string => typeof t === 'string')
-    .map((term) => exclusionTerm(term))
-    .filter((t): t is ExclusionTerm => t !== null)
   const maxPrep =
     typeof constraints.maxWeekdayPrepMinutes === 'number' && Number.isFinite(constraints.maxWeekdayPrepMinutes)
       ? constraints.maxWeekdayPrepMinutes
@@ -304,48 +235,13 @@ function plan(input: PlanInput): MealPlan {
   for (const id of sortedIds) {
     const recipe = byId.get(id)!
     const a = analyzer.analyzeRecipe(recipe)
-    let staticFail: Fail | null = null
-    let reason = ''
-    let found: string | null = null
-    let foundKind = ''
-    if (excludeIds.has(id)) {
-      staticFail = 'excluded_id'
-      reason = 'Excluded by you'
-    } else {
-      const badTag = a.tags.size > 0 ? [...a.tags].find((t) => excludeTags.has(t)) : undefined
-      const missingTag = includeTags.find((t) => !a.tags.has(t))
-      if (badTag !== undefined) {
-        staticFail = 'tag_excluded'
-        reason = `Has the excluded tag "${badTag}"`
-      } else if (missingTag !== undefined) {
-        staticFail = 'include_tags'
-        reason = `Missing the required tag "${missingTag}"`
-      } else if (diet.scan !== null && breaksVegDiet(diet.scan, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))) {
-        staticFail = 'dietary_restriction'
-        reason = `Not ${diet.scan}`
-      } else if (
-        diet.wordScans.some((kind) => {
-          found = dietBreaker(kind, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))
-          if (found !== null) foundKind = kind
-          return found !== null
-        })
-      ) {
-        staticFail = 'dietary_restriction'
-        reason = `Not ${foundKind} (has ${found})`
-      } else {
-        const hit = analyzer.findExcluded(a, excludeTerms)
-        if (hit) {
-          staticFail = 'ingredient_excluded'
-          reason = `Possibly contains ${hit.term} ("${hit.text}")`
-        }
-      }
-    }
-    if (staticFail !== null) excluded.push({ recipeId: id, code: staticFail as ExcludedRecipe['code'], reason })
+    const leftOut = whyLeftOut(id, recipe, a, rules, analyzer)
+    if (leftOut !== null) excluded.push(leftOut)
     const rating = typeof recipe.rating === 'number' && Number.isFinite(recipe.rating) ? Math.min(5, Math.max(1, recipe.rating)) : 3
     const c: Candidate = {
       a,
       id,
-      staticFail,
+      staticFail: leftOut === null ? null : leftOut.code,
       fits: enforceSlotFit ? fitsSlots(a.tags) : { breakfast: true, lunch: true, dinner: true, snack: true },
       varietyTags: [...a.tags].filter((t) => !neutralTags.has(t)),
       cuisine: preferredCuisines.find((cu) => a.tags.has(cu)) ?? null,

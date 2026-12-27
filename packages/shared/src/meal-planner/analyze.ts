@@ -10,6 +10,7 @@ import {
 } from '../ingredients'
 import { nameWords } from '../ingredients/normalize'
 import { dayNumber } from './dates'
+import { finish, type Steps } from './steps'
 import type {
   CoverageLine,
   CoveredLine,
@@ -259,6 +260,11 @@ export function allergenGroup(term: string): string | undefined {
 
 /** The word sequences that stand for an excluded term: the term, its synonyms and aliases, and the keys the ingredient module gives them. */
 export function exclusionVariants(term: string): string[][] {
+  return finish(exclusionVariantSteps(term))
+}
+
+/** `exclusionVariants`, with a stop after every few names: "gluten" has about 200, which is too much work for one frame on an old iPad. */
+function* exclusionVariantSteps(term: string): Steps<string[][]> {
   const out = new Map<string, string[]>()
   const add = (text: string) => {
     for (const w of [wordsOf(text), ingredientStorageKey(text).split(' ').filter(Boolean), normalizeIngredientName(text).split(' ').filter(Boolean)]) {
@@ -270,7 +276,11 @@ export function exclusionVariants(term: string): string[][] {
   add(term)
   for (const group of [ALLERGEN_ALIASES, EXCLUSION_SYNONYMS]) {
     const extra = own(group, base)
-    if (extra) for (const e of extra) add(e)
+    if (!extra) continue
+    for (let i = 0; i < extra.length; i++) {
+      add(extra[i])
+      if (i % 8 === 7) yield
+    }
   }
   return [...out.values()]
 }
@@ -411,7 +421,15 @@ export interface ExclusionTerm {
 
 /** Build the scan form of an excluded term. Null when the term has no words. */
 export function exclusionTerm(term: string): ExclusionTerm | null {
-  const variants = exclusionVariants(term)
+  return withVariants(term, exclusionVariants(term))
+}
+
+/** `exclusionTerm` in small pieces. */
+export function* exclusionTermSteps(term: string): Steps<ExclusionTerm | null> {
+  return withVariants(term, yield* exclusionVariantSteps(term))
+}
+
+function withVariants(term: string, variants: string[][]): ExclusionTerm | null {
   if (variants.length === 0) return null
   const group = allergenGroup(term)
   return group === undefined ? { term, variants } : { term, variants, group }
