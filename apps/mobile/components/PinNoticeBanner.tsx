@@ -4,7 +4,7 @@ import { Text } from './ui/Text'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { acknowledgePinReset, getPinResetNotice, hasPinOrUnknown } from '../lib/pin'
-import { isAdminMember, pinBanners } from '../lib/pin-guard'
+import { isAdminMember, pinBanners, requireAdminAccess } from '../lib/pin-guard'
 import { logError } from '../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 import { useTimeFormat } from '../hooks/useTimeFormat'
@@ -59,6 +59,9 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
   const acknowledge = async () => {
     // Re-checked here, not only by hiding the banner.
     if (!isAdminMember(currentMember)) return
+    // An admin action like any other: the profile shown may be nobody's choice (issue #498), so the PIN decides.
+    // Whoever knows the PIN can answer; the reset date stays on the Security screen and the PIN pad either way.
+    if (!(await requireAdminAccess('PIN reset notice'))) return
     try {
       await acknowledgePinReset()
       setResetAtMs(null)

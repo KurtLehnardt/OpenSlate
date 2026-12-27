@@ -59,6 +59,17 @@ describe('agendaView, a page that does not scroll', () => {
     const measured = new Map([[UNREAD_LINE_KEY, 120]])
     expect(view({ unread: true, measured }).shown).toBe(4)
   })
+  it('the line never decides whether the page scrolls: the room for the whole agenda is the same', () => {
+    const medium = metrics(744)
+    expect(medium.form).toBe('medium')
+    const small = agenda({ card: { kind: 'next', event: event('n'), start: 0 } as AgendaCard<E>, later: [], days: [] })
+    const least = (unread: boolean) => {
+      let available = 0
+      while (view({ agenda: small, metrics: medium, width: 696, available, unread }).scroll) available += 1
+      return available
+    }
+    expect(least(true)).toBe(least(false))
+  })
   it('in place of a card that would say that the day is free, and there is no line then', () => {
     for (const kind of ['empty', 'over'] as const) {
       const free = agenda({ card: { kind } })

@@ -1,6 +1,7 @@
 /** What useCalendarEvents' `status` says about the external calendars (docs/specs/today-screen.md 3.5). */
 import { describe, expect, it, vi } from 'vitest'
-import type { ExternalEvent } from './types'
+import type { Asked } from './providers'
+import type { ExternalEvent, ExternalEventProvider } from './types'
 
 vi.mock('expo-calendar', () => ({}))
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }))
@@ -10,7 +11,7 @@ vi.mock('../db/client', () => ({ getDb: async () => ({}), getRepos: async () => 
 vi.mock('../db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async () => {} }))
 vi.mock('../logger', () => ({ logError: () => {} }))
 
-const { createExternalCombine, createExternalStatusCombine } = await import('./providers')
+const { createExternalCombine, createExternalStatusCombine, readSelections } = await import('./providers')
 const { markIncomplete } = await import('./merge')
 const { MAX_ANSWER_AGE_MS: MAX, POLL_INTERVAL_MS: POLL } = await import('./refresh')
 type Results = Parameters<ReturnType<typeof createExternalStatusCombine>>[0]
@@ -30,7 +31,8 @@ describe('createExternalStatusCombine', () => {
   let now = T0
   const create = () => {
     now = T0
-    return createExternalStatusCombine(createExternalCombine(() => true), () => now)
+    const combine = createExternalStatusCombine(createExternalCombine(() => true), () => now)
+    return (list: Results, asked: Partial<Asked> = {}) => combine(list, { polled: true, since: [], ...asked })
   }
   const complete = { pending: false, partial: false }
 
@@ -98,5 +100,45 @@ describe('createExternalStatusCombine', () => {
     expect(combine(results(list, answered()))).toEqual({ events: list.data, ...complete })
     expect(combine(results(reading(list), answered()))).toEqual({ events: list.data, ...complete, pending: true })
     expect(combine(results({ ...list, dataUpdatedAt: now }, answered()))).toEqual({ events: list.data, ...complete })
+  })
+
+  it('while nothing polls an answer does not age, but a failed read counts at once: no poll will follow', () => {
+    const combine = create()
+    const list = answered()
+    now = T0 + 38 * 60 * 60_000
+    const asked = { polled: false }
+    expect(combine(results(reading(list), answered()), asked)).toEqual({ events: [], ...complete })
+    expect(combine(results(failedAgain(list), answered()), asked).partial).toBe(true)
+    expect(combine(results(reading(failedAgain(list)), answered()), asked).partial).toBe(true)
+    expect(combine(results(list, answered()), asked)).toEqual({ events: [], ...complete })
+  })
+
+  it.each([true, false])('an answer from before a calendar was turned on is out of date (polled: %s)', (polled) => {
+    const combine = create()
+    const asked = { polled, since: [T0 + 1, 0] }
+    now = T0 + 1000
+    expect(combine(results(reading(answered()), reading(answered())), asked)).toMatchObject({ pending: true, partial: false })
+    expect(combine(results(failedAgain(answered()), answered()), asked)).toMatchObject({ pending: false, partial: true })
+    expect(combine(results({ ...answered(), dataUpdatedAt: T0 + 1 }, answered()), asked)).toEqual({ events: [], ...complete })
+    // Only that provider's.
+    expect(combine(results({ ...answered(), dataUpdatedAt: T0 + 1 }, reading(answered())), asked)).toEqual({ events: [], ...complete })
+  })
+})
+
+describe('readSelections', () => {
+  const provider = (selection: () => Promise<string>) => ({ kind: 'ics', list: async () => [], selection }) as ExternalEventProvider
+  it('says since when a selection is the one it is; one that cannot be read has not changed', async () => {
+    let chosen = 'a'
+    const providers = [provider(async () => { if (chosen === '?') throw new Error('disk'); return chosen }), { kind: 'meal_series', list: async () => [] } as ExternalEventProvider]
+    const first = await readSelections(undefined, providers)
+    expect(first).toEqual([{ chosen: 'a', since: 0 }, { chosen: '', since: 0 }])
+    expect(await readSelections(first, providers)).toEqual(first)
+    chosen = 'a,b'
+    const before = Date.now()
+    const second = await readSelections(first, providers)
+    expect(second).toEqual([{ chosen: 'a,b', since: expect.any(Number) }, first[1]])
+    expect(second[0].since).toBeGreaterThanOrEqual(before)
+    chosen = '?'
+    expect(await readSelections(second, providers)).toEqual(second)
   })
 })

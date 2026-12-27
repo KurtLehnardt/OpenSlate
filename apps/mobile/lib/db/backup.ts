@@ -60,7 +60,8 @@
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up), backgrounded_at
- *     (THIS device's session state) and every sync.* key (THIS device's
+ *     (THIS device's session state), tapped_member_id (who was tapped on THIS
+ *     device, issue #498) and every sync.* key (THIS device's
  *     household sync state) are excluded on export and ignored on
  *     import. onboarding_complete is not carried either: a restore always
  *     sets it, because a backup must contain a household. Any kv key a later
@@ -881,8 +882,9 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
 
     for (const table of [...BACKUP_TABLES].reverse()) await t.run(`DELETE FROM ${quoteIdent(table)}`)
     // Portable keys are replaced wholesale; backgrounded_at belonged to the
-    // old session.
-    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt]
+    // old session, and nobody has tapped a profile of the restored household
+    // on this device (issue #498).
+    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt, KV_KEYS.tappedMemberId]
     await t.run(`DELETE FROM kv WHERE key IN (${reset.map(() => '?').join(', ')})`, reset)
 
     for (const table of BACKUP_TABLES) await insertRows(t, table, backup.tables[table] ?? [])

@@ -36,6 +36,24 @@ export function getIcsRefresher(): Refresher {
   return refresher
 }
 
+/**
+ * Downloads the followed calendars that have no saved copy on this device, one after the other, because somebody asked
+ * (Today's Try again). As "Refresh now" does, it joins a download that is running and does not wait for the pause after
+ * a failure. True when one arrived. Never rejects.
+ */
+export async function downloadMissingFeeds(): Promise<boolean> {
+  let arrived = false
+  try {
+    const repos = await getRepos()
+    const id = await householdId(repos)
+    const missing = id ? (await repos.icsSubscriptions.list(id)).filter((s) => s.enabled && s.fetched_at === null) : []
+    for (const sub of missing) if ((await getIcsRefresher().refresh(sub.id)).ok) arrived = true
+  } catch {
+    // The list could not be read: the calendars on screen say so.
+  }
+  return arrived
+}
+
 /** Downloads and saves a new subscription. A failure saves nothing. */
 export async function subscribeToCalendar(input: SubscribeInput, signal?: AbortSignal): Promise<SubscribeResult> {
   const repos = await getRepos()
