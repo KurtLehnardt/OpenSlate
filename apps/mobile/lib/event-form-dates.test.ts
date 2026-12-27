@@ -12,11 +12,11 @@ import {
   type EventWhen,
 } from './event-form-dates'
 
-/** A form opened on an event written as 'YYYY-MM-DD HH:MM'. */
+/** A form opened on an event written as 'YYYY-MM-DD HH:MM', whose stored times are those. */
 function open(start: string, end: string, allDay = false): EventWhen {
   const [startDate, startTime] = start.split(' ')
   const [endDate, endTime] = end.split(' ')
-  return initialWhen({ startDate, startTime, endDate, endTime, allDay })
+  return initialWhen({ startDate, startTime, endDate, endTime, allDay }, { startTime, endTime })
 }
 const span = (w: EventWhen) => [`${w.startDate} ${w.startTime}`, `${w.endDate} ${w.endTime}`]
 
@@ -75,6 +75,17 @@ describe('an end time after the start brings an end back from the next day when 
 
   it('an overnight event', () => {
     expect(span(pickEndTime(overnight(), '23:00'))).toEqual(['2026-12-10 22:00', '2026-12-10 23:00'])
+  })
+
+  it('an end time equal to the start time leaves an overnight event on the next day', () => {
+    const w = pickEndTime(open('2026-12-10 22:00', '2026-12-11 06:00'), '22:00')
+    expect(span(w)).toEqual(['2026-12-10 22:00', '2026-12-11 22:00'])
+  })
+
+  it('an end time equal to the start time rolls a same-day event over, and a later one brings it back', () => {
+    const w = pickEndTime(open('2026-12-10 09:00', '2026-12-10 10:00'), '09:00')
+    expect(span(w)).toEqual(['2026-12-10 09:00', '2026-12-11 09:00'])
+    expect(pickEndTime(w, '10:00').endDate).toBe('2026-12-10')
   })
 
   it('an event of exactly 24 hours, whose end time is the start time', () => {

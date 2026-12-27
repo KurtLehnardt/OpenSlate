@@ -188,26 +188,31 @@ export default function EventForm({
   const now = new Date()
   const defaultStartDate = defaultDate ?? formatDateForInput(now)
   const defaultStartTime = roundTo5Min(formatTimeForInput(now))
-  const defaultEndResult = addMinutesToTime(defaultStartTime, 60)
-  // An hour that runs past midnight ends on the day after.
-  const defaultEndDate = defaultEndResult.crossesMidnight ? addDays(defaultStartDate, 1) : defaultStartDate
 
   // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
   const keepExactTimes = isEditing && !!fixedCalendar
   const [title, setTitle] = useState(initialValues?.title || '')
   // Start and end, moved only by the pickers' steps in lib/event-form-dates.
-  const [when, setWhen] = useState(() =>
-    initialWhen(
+  const [when, setWhen] = useState(() => {
+    const startDate = initialValues?.start_time
+      ? formatDateForInput(parseDate(initialValues.start_time))
+      : defaultStartDate
+    const startTime = initialValues?.start_time
+      ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
+      : defaultStartTime
+    // With no end of its own, an event ends an hour after its start: on the day after, when that runs past midnight.
+    const hourOn = addMinutesToTime(startTime, 60)
+    return initialWhen(
       {
         allDay: initialValues?.all_day || false,
-        startDate: initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate,
-        startTime: initialValues?.start_time
-          ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
-          : defaultStartTime,
-        endDate: initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultEndDate,
+        startDate,
+        startTime,
+        endDate: initialValues?.end_time
+          ? formatDateForInput(parseDate(initialValues.end_time))
+          : hourOn.crossesMidnight ? addDays(startDate, 1) : startDate,
         endTime: initialValues?.end_time
           ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
-          : defaultEndResult.time,
+          : hourOn.time,
       },
       initialValues?.start_time && initialValues.end_time
         ? {
@@ -216,7 +221,7 @@ export default function EventForm({
           }
         : undefined
     )
-  )
+  })
   const { allDay, startDate, startTime, endDate, endTime } = when
   const [location, setLocation] = useState(initialValues?.location || '')
   const [description, setDescription] = useState(initialValues?.description || '')

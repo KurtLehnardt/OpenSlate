@@ -407,6 +407,34 @@ it('a stored event over 24 hours keeps its end date through a morning end time a
   expect(stored(app, 'Retreat')).toEqual({ start_time: '2026-12-10T09:00:00', end_time: '2026-12-11T11:00:00' })
 })
 
+it('two stored events edited one after the other: each is judged by its own stored times', async () => {
+  const app = await renderApp({ seed: 'household' })
+  // 24 hours and 2 minutes, which the form shows as 10:00 AM to 10:00 AM.
+  await edit(app, 'Long', '2026-12-10T10:00:00', '2026-12-11T10:02:00')
+  await pick(app, 'End', '11:00 AM')
+  await app.press('Save event')
+  expect(stored(app, 'Long')).toEqual({ start_time: '2026-12-10T10:00:00', end_time: '2026-12-11T11:00:00' })
+  await edit(app, 'Night', '2026-12-10T22:00:00', '2026-12-11T06:00:00')
+  await pick(app, 'End', '11:00 PM')
+  await app.press('Save event')
+  expect(stored(app, 'Night')).toEqual({ start_time: '2026-12-10T22:00:00', end_time: '2026-12-10T23:00:00' })
+})
+
+it.each([
+  ['9:00 AM', '2026-11-28T09:00:00', 'Sat, Nov 28, 2026', '10:00 AM', '2026-11-28T10:00:00'],
+  ['11:30 PM', '2026-11-28T23:30:00', 'Sun, Nov 29, 2026', '12:30 AM', '2026-11-29T00:30:00'],
+])('an event stored without an end, at %s, is given an hour from its own start', async (_at, start_time, endDate, endTime, end_time) => {
+  const app = await renderApp({ seed: 'household' })
+  const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')
+  const event = await (await app.repos()).events.create({ household_id, title: 'Old', start_time, memberIds: [] })
+  await app.waitForIdle()
+  await app.navigate(`/event/${event.id}`)
+  await app.press('Edit event')
+  expect(end(app)).toEqual([endDate, endTime])
+  await app.press('Save event')
+  expect(stored(app, 'Old')).toEqual({ start_time, end_time })
+})
+
 /** A weekly event on Thursdays from 3 December, 9 PM to 10 PM, opened on one of its days. */
 async function weekly(app: App, rule: string, day: string) {
   const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')
