@@ -5,6 +5,7 @@ import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { memberPickerItems } from '../../lib/household/member-picker'
+import { MemberAvatar } from './MemberAvatar'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
@@ -93,9 +94,14 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
               accessibilityLabel={`${item.name}, ${item.roleLabel}`}
               accessibilityState={{ selected: item.isCurrent, checked: item.isCurrent, busy: switchingTo === item.id }}
             >
-              <View style={[styles.avatar, { backgroundColor: item.color }]}>
-                <Text style={[styles.avatarText, { color: readableOnLoose(item.color) }]}>{item.initial}</Text>
-              </View>
+              <MemberAvatar
+                avatar={item.avatar_url}
+                initial={item.initial}
+                size={40}
+                fill={item.color}
+                textColor={readableOnLoose(item.color)}
+                textStyle={styles.avatarText}
+              />
               <View style={styles.rowText}>
                 <Text style={styles.name}>{item.name}</Text>
                 <Text style={styles.role}>{item.roleLabel}</Text>
@@ -144,7 +150,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     marginBottom: 8,
     minHeight: MIN_TAP_TARGET + 12,
   },
-  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontWeight: '700' },
   rowText: { flex: 1 },
   name: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },

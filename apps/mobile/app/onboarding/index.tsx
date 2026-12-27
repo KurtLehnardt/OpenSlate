@@ -51,6 +51,8 @@ import {
 import { deviceTimeZone } from '../../lib/wallclock'
 import { DEVICE_MODES, DEVICE_MODE_CHOICES, DEVICE_MODE_QUESTION, defaultDeviceMode, type DeviceMode } from '../../lib/device-mode'
 import { isPadDevice } from '../../hooks/useDeviceMode'
+import { MemberAvatar } from '../../components/household/MemberAvatar'
+import { memberInitial } from '../../lib/member-avatar'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 const ROLE_HINTS: Record<MemberRole, string> = {
@@ -541,11 +543,16 @@ export default function OnboardingScreen() {
     </>
   )
 
-  const memberRow = (key: string, m: { name: string; color: string; role: MemberRole }, onRemove?: () => void) => (
+  const memberRow = (key: string, m: { name: string; color: string; role: MemberRole; avatar_url?: string | null }, onRemove?: () => void) => (
     <View key={key} style={styles.memberRow}>
-      <View style={[styles.avatar, { backgroundColor: m.color }]}>
-        <Text style={[styles.avatarText, { color: readableOnLoose(m.color) }]}>{(m.name[0] ?? '?').toUpperCase()}</Text>
-      </View>
+      <MemberAvatar
+        avatar={m.avatar_url}
+        initial={memberInitial(m.name)}
+        size={40}
+        fill={m.color}
+        textColor={readableOnLoose(m.color)}
+        textStyle={styles.avatarText}
+      />
       <View style={styles.memberText}>
         <Text style={styles.memberName}>{m.name}</Text>
         <Text style={styles.hint}>{ROLE_LABELS[m.role]}{onRemove ? '' : ' (saved)'}</Text>
@@ -924,7 +931,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     padding: 12,
     marginTop: 8,
   },
-  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontWeight: '700' },
   memberText: { flex: 1 },
   memberName: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },

@@ -30,6 +30,7 @@ import { bestBalance } from '../../lib/reward-redeemers'
 import { buildStarChips, chipBalanceLabel } from '../../lib/tasks-segment'
 import { startCelebration, type Celebration } from '../../lib/reward-celebration'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
+import { MemberMark } from '../household/MemberAvatar'
 
 const GRID_GAP = 12
 
@@ -227,7 +228,7 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
         <View style={styles.sharedBalances} accessibilityRole="summary" accessibilityLabel="Star balances">
           {buildStarChips(members, Object.entries(starBalances).map(([memberId, b]) => ({ memberId, balance: b.balance })), null).map((chip) => (
             <View key={chip.memberId} style={styles.balanceChip} accessible accessibilityLabel={chipBalanceLabel(chip)}>
-              <View style={[styles.balanceChipDot, { backgroundColor: chip.color }]} />
+              <MemberMark avatar={chip.avatar_url} color={chip.color} size={24} dotStyle={styles.balanceChipDot} />
               <Text style={styles.balanceChipName} numberOfLines={1}>{chip.name}</Text>
               <Ionicons name="star" size={16} color={colors.gold} />
               <Text style={styles.balanceChipStars}>{chip.stars}</Text>

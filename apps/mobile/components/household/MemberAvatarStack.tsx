@@ -4,6 +4,8 @@ import { Text } from '../ui/Text'
 import { assigneesLabel, visibleAvatars, type AssignableMember } from '../../lib/member-assign'
 import { readableOnLoose, useAppTheme } from '../../theme'
 import { dimmedColors } from '../../theme/dim'
+import { memberInitial } from '../../lib/member-avatar'
+import { MemberAvatar } from './MemberAvatar'
 
 interface MemberAvatarStackProps {
   /** The members to show, primary first. */
@@ -20,13 +22,14 @@ interface MemberAvatarStackProps {
  * Overlapping initials avatars for an event or task with several members
  * (schema v4). Read-only: one accessibility element labelled with every
  * member's name, so VoiceOver reads "Assigned to Ann and Bo" once instead of
- * each initial.
+ * each initial. A member with a picture (#257) shows it in place of the initial.
  */
 export function MemberAvatarStack({ members, size = 24, max = 3, dim = false }: MemberAvatarStackProps) {
   const { colors } = useAppTheme()
   if (members.length === 0) return null
   const { shown, extra } = visibleAvatars(members, max)
   const circle = { width: size, height: size, borderRadius: size / 2, borderColor: colors.surface }
+  const ring = { borderWidth: 2, borderColor: colors.surface }
   const font = { fontSize: Math.round(size * 0.45) }
   return (
     <View
@@ -40,13 +43,21 @@ export function MemberAvatarStack({ members, size = 24, max = 3, dim = false }: 
           ? dimmedColors(m.color || colors.textTertiary, colors)
           : { fill: m.color || colors.textTertiary, text: readableOnLoose(m.color, colors.textOnAccent) }
         return (
-          <View key={m.id} style={[styles.avatar, circle, { backgroundColor: fill }, i > 0 && { marginLeft: -size / 3 }]}>
-            <Text style={[styles.initial, font, { color: text }]}>{m.name.charAt(0).toUpperCase()}</Text>
-          </View>
+          <MemberAvatar
+            key={m.id}
+            avatar={m.avatar_url}
+            initial={memberInitial(m.name)}
+            size={size}
+            fill={fill}
+            textColor={text}
+            textStyle={[styles.initial, font]}
+            style={[ring, i > 0 && { marginLeft: -size / 3 }]}
+            faded={dim}
+          />
         )
       })}
       {extra > 0 ? (
-        <View style={[styles.avatar, circle, { backgroundColor: colors.surfaceSecondary, marginLeft: -size / 3 }]}>
+        <View style={[styles.more, circle, { backgroundColor: colors.surfaceSecondary, marginLeft: -size / 3 }]}>
           <Text style={[styles.initial, font, { color: colors.textSecondary }]}>+{extra}</Text>
         </View>
       ) : null}
@@ -56,6 +67,6 @@ export function MemberAvatarStack({ members, size = 24, max = 3, dim = false }: 
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
-  avatar: { alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
+  more: { alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
   initial: { fontWeight: '700' },
 })

@@ -1,4 +1,6 @@
 import type { MemberRecord } from '../db/rows'
+import { memberInitial } from '../member-avatar'
+import { avatarOf } from '../member-assign'
 
 export const ROLE_LABELS: Record<MemberRecord['role'], string> = {
   admin: 'Admin',
@@ -7,6 +9,8 @@ export const ROLE_LABELS: Record<MemberRecord['role'], string> = {
 }
 
 export interface MemberPickerItem {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color: string
@@ -22,7 +26,7 @@ export interface MemberPickerItem {
  * color gets `fallbackColor` (callers pass a theme token such as textTertiary).
  */
 export function memberPickerItems(
-  members: readonly Pick<MemberRecord, 'id' | 'name' | 'color' | 'role' | 'deleted_at'>[],
+  members: readonly (Pick<MemberRecord, 'id' | 'name' | 'color' | 'role' | 'deleted_at'> & { avatar_url?: string | null })[],
   currentMemberId: string | null | undefined,
   fallbackColor: string
 ): MemberPickerItem[] {
@@ -34,7 +38,8 @@ export function memberPickerItems(
         id: m.id,
         name,
         color: m.color || fallbackColor,
-        initial: (name[0] ?? '?').toUpperCase(),
+        ...avatarOf(m),
+        initial: memberInitial(name),
         role: m.role,
         roleLabel: ROLE_LABELS[m.role] ?? m.role,
         isCurrent: m.id === currentMemberId,

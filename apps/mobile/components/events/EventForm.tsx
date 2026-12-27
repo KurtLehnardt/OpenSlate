@@ -30,6 +30,8 @@ import { getRepos } from '../../lib/db/client'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
+import { memberInitial } from '../../lib/member-avatar'
+import { AvatarFace } from '../household/MemberAvatar'
 import { ToggleRow } from '../ui/ToggleRow'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
@@ -59,6 +61,8 @@ interface Member {
   id: string
   name: string
   color: string | null
+  /** members.avatar_url as stored (#257). */
+  avatar_url?: string | null
 }
 
 interface EventFormProps {
@@ -737,9 +741,14 @@ export default function EventForm({
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: on }}
                   >
-                    <Text style={[styles.memberInitialText, { color: readableOnLoose(member.color || accent) }]}>
-                      {member.name.charAt(0).toUpperCase()}
-                    </Text>
+                    <AvatarFace
+                      avatar={member.avatar_url}
+                      initial={memberInitial(member.name)}
+                      size={44}
+                      border={on ? 3 : 2}
+                      textColor={readableOnLoose(member.color || accent)}
+                      textStyle={styles.memberInitialText}
+                    />
                     {on ? (
                       <View style={[styles.memberCheck, { backgroundColor: accent, borderColor: colors.surface }]}>
                         <Ionicons name="checkmark" size={10} color={readableOnLoose(accent)} />

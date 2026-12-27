@@ -20,7 +20,7 @@
  *   from the completion timestamps so a bar is right the moment the day rolls
  *   over, before the next refetch.
  */
-import { assignedIds } from './member-assign'
+import { assignedIds, avatarOf } from './member-assign'
 import { householdDayWindow, type DayWindow } from './taskDay'
 import { completionState } from './tasks-segment'
 
@@ -42,6 +42,8 @@ export interface ProgressTask {
 }
 
 export interface ProgressMember {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color?: string | null
@@ -50,6 +52,8 @@ export interface ProgressMember {
 }
 
 export interface MemberProgress {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   memberId: string
   name: string
   color: string | null
@@ -190,6 +194,7 @@ export function memberProgress(
       memberId: m.id,
       name,
       color: m.color ?? null,
+      ...avatarOf(m),
       done,
       total,
       percent: total > 0 ? Math.round((done / total) * 100) : 0,

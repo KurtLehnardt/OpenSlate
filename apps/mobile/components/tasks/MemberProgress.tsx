@@ -4,6 +4,7 @@ import { Text } from '../ui/Text';
 import { useAppTheme, type Palette } from '../../theme';
 import { useReduceMotion } from '../../hooks/useReduceMotion';
 import type { MemberProgress as MemberProgressData } from '../../lib/task-progress';
+import { MemberMark } from '../household/MemberAvatar';
 
 /** How long a bar takes to grow or shrink to its new value. */
 const BAR_MS = 500;
@@ -70,7 +71,7 @@ export function MemberProgress({ progress, paddingHorizontal = 16 }: MemberProgr
         {progress.map((p) => (
           <View key={p.memberId} style={styles.card}>
             <View style={styles.cardHeader} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <View style={[styles.dot, { backgroundColor: p.color ?? colors.textTertiary }]} />
+              <MemberMark avatar={p.avatar_url} color={p.color ?? colors.textTertiary} size={20} dotStyle={styles.dot} />
               <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
               <Text style={styles.count}>{p.done}/{p.total}</Text>
             </View>

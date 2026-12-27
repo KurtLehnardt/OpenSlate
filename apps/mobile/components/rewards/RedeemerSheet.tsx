@@ -3,6 +3,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { View, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform } from 'react-native'
 import { Text } from '../ui/Text'
 import { createAfterDismiss } from '../../lib/after-dismiss'
+import { MemberAvatar } from '../household/MemberAvatar'
+import { memberInitial } from '../../lib/member-avatar'
 import { redeemerOptions, type Balances, type RedeemerMember, type RedeemerOption } from '../../lib/reward-redeemers'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
@@ -114,11 +116,14 @@ export function RedeemerSheet({ reward, members, balances, onPick, onClose }: Re
                 accessibilityLabel={option.a11yLabel}
                 accessibilityState={{ disabled: !option.canAfford }}
               >
-                <View style={[styles.avatar, { backgroundColor: option.color ?? colors.textTertiary }]}>
-                  <Text style={[styles.avatarText, { color: readableOnLoose(option.color ?? colors.textTertiary) }]}>
-                    {(option.name[0] ?? '?').toUpperCase()}
-                  </Text>
-                </View>
+                <MemberAvatar
+                  avatar={option.avatar_url}
+                  initial={memberInitial(option.name)}
+                  size={AVATAR}
+                  fill={option.color ?? colors.textTertiary}
+                  textColor={readableOnLoose(option.color ?? colors.textTertiary)}
+                  textStyle={styles.avatarText}
+                />
                 <Text style={styles.name} numberOfLines={1}>
                   {option.name}
                 </Text>
@@ -167,7 +172,6 @@ const makeStyles = (colors: Palette) =>
       backgroundColor: colors.surface,
     },
     personDisabled: { opacity: 0.55 },
-    avatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, alignItems: 'center', justifyContent: 'center' },
     avatarText: { fontSize: 24, fontWeight: '700' },
     name: { fontSize: 17, fontWeight: '600', color: colors.textPrimary, maxWidth: '100%' },
     status: { fontSize: 14, color: colors.textSecondary, textAlign: 'center' },

@@ -4,14 +4,14 @@
  */
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import { isEventColor } from '../event-colors'
-import { joinNames } from '../member-assign'
+import { avatarOf, joinNames } from '../member-assign'
 import { deviceTimeZone, toWallClock } from '../wallclock'
 import type { ExternalEvent } from './types'
 
 export interface ExternalAdapterContext {
   /** The household time zone (the wall-clock strings are in it). */
   tz: string
-  members: readonly { id: string; name: string; color: string }[]
+  members: readonly { id: string; name: string; color: string; avatar_url?: string | null }[]
 }
 
 /** What a view reads from an external entry, besides the usual fields. */
@@ -43,7 +43,7 @@ export function externalToCalendarEvent(event: ExternalEvent, ctx: ExternalAdapt
   const byId = new Map(ctx.members.map((m) => [m.id, m]))
   const assignees = event.memberIds.flatMap((id) => {
     const m = byId.get(id)
-    return m ? [{ id: m.id, name: m.name, color: m.color }] : []
+    return m ? [{ id: m.id, name: m.name, color: m.color, ...avatarOf(m) }] : []
   })
   const { start_time, end_time } = wallClockFields(event, ctx.tz)
   // A subscribed calendar is one thing with one colour and name, whoever it is for; a device event takes its members'.

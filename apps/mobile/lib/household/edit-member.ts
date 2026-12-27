@@ -1,5 +1,5 @@
 /**
- * Editing a member's name, colour and role (issue #168), as the web member
+ * Editing a member's name, colour, picture (#257) and role (issue #168), as the web member
  * page does (updateMember in apps/web .../household/members/actions.ts).
  *
  * This is the mutation layer: the admin gate, the validation and the
@@ -10,7 +10,7 @@
  * - Editing another member needs admin access: the PIN or the open unlock
  *   window (lib/pin-guard.ts). With no PIN set it needs an admin profile (the
  *   stored current member), as Remove does.
- * - Editing yourself (name, colour) needs no admin access; changing a role
+ * - Editing yourself (name, colour, picture) needs no admin access; changing a role
  *   always does. The web lets a member edit themselves but only admins set roles.
  * - A duplicate name is allowed: the web does not check it either.
  *
@@ -27,6 +27,7 @@
  */
 import type { MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
+import { avatarValue } from '../member-avatar'
 import { MEMBER_COLORS } from '../member-colors'
 import { hasAdminAccessNow } from '../pin-guard'
 
@@ -181,6 +182,11 @@ export interface MemberEdit {
   name: string
   color: string
   role: MemberRole
+  /**
+   * The picture (#257): one emoji, or null for none. Left out, what is stored
+   * stays, also a value this build does not know.
+   */
+  avatar?: string | null
 }
 
 export interface EditMemberDeps {
@@ -234,6 +240,8 @@ export async function editMember(repos: Repos, input: MemberEdit, deps: EditMemb
   const color = resolveMemberColor(input.color, target.color)
   if (!color) throw new MemberEditError('invalid', 'Pick one of the colours shown.')
   if (!MEMBER_ROLES.includes(input.role)) throw new MemberEditError('invalid', 'Pick a role.')
+  const avatarUrl = typeof input.avatar === 'string' ? avatarValue(input.avatar) : input.avatar
+  if (typeof input.avatar === 'string' && avatarUrl === null) throw new MemberEditError('invalid', 'Pick one of the pictures shown.')
 
   return repos.tx(async (r) => {
     const fresh = await r.members.get(input.id)
@@ -241,10 +249,11 @@ export async function editMember(repos: Repos, input: MemberEdit, deps: EditMemb
     const active = await r.members.list(fresh.household_id)
     const refusal = lastAdminViolation(active, fresh.id, input.role, deps.actorId)
     if (refusal) throw new MemberEditError('last_admin', refusal)
-    const patch: Partial<Pick<MemberRecord, 'name' | 'color' | 'role'>> = {}
+    const patch: Partial<Pick<MemberRecord, 'name' | 'color' | 'role' | 'avatar_url'>> = {}
     if (name.name !== fresh.name) patch.name = name.name
     if (color !== fresh.color) patch.color = color
     if (input.role !== fresh.role) patch.role = input.role
+    if (avatarUrl !== undefined && avatarUrl !== fresh.avatar_url) patch.avatar_url = avatarUrl
     if (Object.keys(patch).length === 0) return fresh
     const updated = await r.members.update(fresh.id, patch)
     if (!updated) throw new MemberEditError('not_found', GONE)

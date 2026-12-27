@@ -7,6 +7,16 @@ export interface AssignableMember {
   id: string
   name: string
   color: string
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
+}
+
+/**
+ * The picture of a member for a view model (#257), to be spread beside name and
+ * colour: nothing at all for a member without one, so their objects are as they were.
+ */
+export function avatarOf(member: { avatar_url?: string | null }): { avatar_url?: string } {
+  return member.avatar_url ? { avatar_url: member.avatar_url } : {}
 }
 
 /**
