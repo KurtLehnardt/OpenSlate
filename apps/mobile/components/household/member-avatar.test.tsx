@@ -156,3 +156,19 @@ describe('MemberAvatarStack', () => {
     m.unmount()
   })
 })
+
+describe('fixed, for circles that grow with the text themselves', () => {
+  const people = ['Ann', 'Bo', 'Cy', 'Di'].map((name) => ({ id: name, name, color: 'red' }))
+  const limits = (fixed?: boolean) => {
+    const m = mount(createElement(MemberAvatarStack, { members: people as never, size: 54, fixed }))
+    const seen = texts.map((t) => [t.allowFontScaling, t.maxTextScale])
+    m.unmount()
+    return seen
+  }
+  it('the initials and the "+2" keep to their circles', () => {
+    expect(limits(true)).toEqual([[false, 1], [false, 1], [false, 1]])
+  })
+  it('everywhere else they scale as before', () => {
+    expect(limits()).toEqual([[undefined, undefined], [undefined, undefined], [undefined, undefined]])
+  })
+})

@@ -5,6 +5,7 @@
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { layout } from '../../components/testing/rn-dom-mock'
+import { providerEventsKey } from '../../lib/external-calendar/refresh'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { saveTodaySettings } from '../../lib/today/store'
@@ -46,8 +47,29 @@ vi.mock('../../components/household/MemberAvatarStack', async (original) => {
     },
   }
 })
+// Holds back the calendars of the device while a gate is set.
+const slow = vi.hoisted(() => ({ gate: null as Promise<void> | null }))
+vi.mock('../../lib/external-calendar/device/calendars', async (original) => {
+  const m = await original<typeof import('../../lib/external-calendar/device/calendars')>()
+  return { ...m, loadDeviceCalendars: async (...args: Parameters<typeof m.loadDeviceCalendars>) => (await slow.gate, m.loadDeviceCalendars(...args)) }
+})
+// The order of the tab routes, hidden ones too: Back from another tab leads to the first.
+const rail = vi.hoisted(() => ({ routes: [] as string[] }))
+vi.mock('../../components/layout/RailTabBar', async (original) => {
+  const m = await original<typeof import('../../components/layout/RailTabBar')>()
+  return {
+    ...m,
+    RailTabBar: (props: Parameters<typeof m.RailTabBar>[0]) => {
+      rail.routes = props.state.routeNames
+      return m.RailTabBar(props)
+    },
+  }
+})
 const forget = () => void Object.assign(drawn, { texts: [], agendas: 0, avatars: 0 })
-beforeEach(forget)
+beforeEach(() => {
+  forget()
+  slow.gate = null
+})
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -151,6 +173,7 @@ describe('the switch', () => {
   it('off: the five tabs, the start on the calendar, and a link to Today opens the calendar', async () => {
     const app = await renderApp({ seed: family(PLANNED, false), now: AFTERNOON })
     expect([app.route().pathname, tabs()]).toEqual(['/calendar', FIVE])
+    expect([rail.routes[0], rail.routes.at(-1)]).toEqual(['calendar/index', 'today/index'])
     await app.press('Tasks tab')
     await app.openLink('/today')
     expect(app.route().pathname).toBe('/calendar')
@@ -174,6 +197,7 @@ describe('the switch', () => {
 
     await app.relaunch()
     expect([app.route().pathname, tabs()]).toEqual(['/calendar', ['Today tab', ...FIVE]])
+    expect(rail.routes.slice(0, 2)).toEqual(['today/index', 'calendar/index'])
     await app.press('Today tab')
     expect(app.screen.has('Soccer practice')).toBe(true)
 
@@ -365,6 +389,47 @@ describe('reading', () => {
     expect(app.screen.queryByLabel('Loading the calendar')).toBeNull()
     expect(app.screen.has('Soccer practice')).toBe(true)
     expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+    await app.advance(30_000)
+  })
+
+  /** Friday, 4 December, with an event only in a calendar of the device. */
+  const deviceOnly = (show = true): RenderAppOptions => ({
+    seed: async (ctx) => {
+      await family([], show)(ctx)
+      const { patchDeviceSettings } = await import('../../lib/external-calendar/device/settings')
+      await patchDeviceSettings(ctx.driver, { selected: ['ek-work'] })
+    },
+    natives: withDeviceCalendar,
+    now: '2026-12-04T09:00:00',
+  })
+
+  it('a slow external calendar: the day is not called free before it has answered', async () => {
+    const app = await renderApp(deviceOnly())
+    await app.advance(10_000)
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => (answer = resolve))
+    slow.gate = gate
+    await tap(app, 'Today tab')
+    await pass(1000)
+    expect(spoken(app)).toEqual(['Friday, December 4, 9:00 AM', 'Loading the calendar'])
+    answer()
+    slow.gate = null
+    await app.waitForIdle()
+    expect(app.screen.getByLabel(new RegExp(`^Next, in 4 hours: ${DEVICE_EVENT.title}`))).toBeTruthy()
+    expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+    await app.advance(30_000)
+  })
+
+  it('another screen read these days a moment ago: Today joins it and does not read the external calendars again', async () => {
+    const app = await renderApp(deviceOnly())
+    await app.advance(10_000)
+    const range = { start: new Date('2026-12-04T00:00:00-05:00'), end: new Date('2026-12-12T00:00:00-05:00') }
+    for (const kind of ['device', 'ics', 'meal_series']) app.natives.queryClients.at(-1)!.setQueryData(providerEventsKey(range, kind), [])
+    const reads = readsFrom(app)
+    await app.press('Today tab')
+    expect(app.screen.has('Nothing planned today')).toBe(true)
+    expect(reads.filter((key) => key.includes('external-events'))).toEqual([])
+    expect(reads.filter((key) => key.startsWith('["events"'))).toHaveLength(1)
     await app.advance(30_000)
   })
 
