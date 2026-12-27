@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import { ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native'
 import { Text } from '../ui/Text'
 import { useCountdowns, useCountdownsAlways } from '../../hooks/useCountdowns'
 import { countdownSlots, countdownWords } from '../../lib/countdowns'
@@ -57,10 +57,23 @@ export function CountdownBand({ onOpen, visible }: Props) {
   )
 }
 
-/** The band of a screen that shows countdowns only with "Always show countdowns" on (the chore wall display). */
+/** The most of the window's height the band takes on the chore wall; past it, it scrolls. */
+const WALL_MAX_HEIGHT = 0.35
+
+/**
+ * The band of a screen that shows countdowns only with "Always show countdowns" on (the chore wall display).
+ * Its height is limited: with very large text on a phone held sideways it would push the wall, and the
+ * wall's Exit button, off the screen (#487).
+ */
 export function AlwaysCountdownBand(props: Props) {
   const { always } = useCountdownsAlways()
-  return always ? <CountdownBand {...props} /> : null
+  const { height } = useWindowDimensions()
+  if (!always) return null
+  return (
+    <ScrollView style={{ flexGrow: 0, maxHeight: height * WALL_MAX_HEIGHT }} alwaysBounceVertical={false}>
+      <CountdownBand {...props} />
+    </ScrollView>
+  )
 }
 
 const makeStyles = (colors: Palette) =>
