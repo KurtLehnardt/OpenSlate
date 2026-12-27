@@ -41,6 +41,7 @@ vi.mock('../../theme', () => ({
   MIN_TAP_TARGET: 44,
 }))
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1000, breakpoint: 'regular' }) }))
+vi.mock('../../hooks/useCalendarDisplay', () => ({ useCalendarDisplay: () => ({ weekStart: null, dimPast: false, shadeWeekends: false, loaded: true }) }))
 
 const { MealCell } = await import('./MealCell')
 const { MealSheet } = await import('./MealSheet')

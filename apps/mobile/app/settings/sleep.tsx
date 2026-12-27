@@ -3,6 +3,8 @@ import { View, Text, Switch, TouchableOpacity, StyleSheet, ScrollView, Alert } f
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate } from '../../hooks/useAdminGate'
+import { useCalendarDisplay } from '../../hooks/useCalendarDisplay'
+import { calendarWeekStart, orderedWeekdays } from '../../lib/calendar-display'
 import { useSleepSettings } from '../../hooks/useSleepSettings'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
@@ -11,8 +13,6 @@ import { SLEEP_HINT_TEXT, WEEKDAY_LABELS, describeSleepWindow, toggleWeekday } f
 import type { SleepPatch } from '../../lib/screensaver/sleep-persist'
 import { TimeSelect } from '../../components/ui/TimeSelect'
 import { useAppTheme, type Palette } from '../../theme'
-
-const WEEKDAY_ORDER = [0, 1, 2, 3, 4, 5, 6]
 
 /**
  * Display sleep mode settings (device-level, kv; #174). An admin area like the
@@ -28,6 +28,7 @@ export default function SleepSettingsScreen() {
   const { household } = useHousehold()
   const { settings, loading, update } = useSleepSettings()
   const { formatHHmm } = useTimeFormat()
+  const weekStart = calendarWeekStart(useCalendarDisplay().weekStart)
   const [saving, setSaving] = useState(false)
   const [openPicker, setOpenPicker] = useState<'bedtime' | 'wakeTime' | null>(null)
 
@@ -103,7 +104,7 @@ export default function SleepSettingsScreen() {
 
         <Text style={[styles.sectionTitle, styles.spaced]}>Nights</Text>
         <View style={styles.chipRow}>
-          {WEEKDAY_ORDER.map((d) =>
+          {orderedWeekdays(weekStart).map((d) =>
             chip(
               WEEKDAY_LABELS[d],
               settings.days.includes(d),

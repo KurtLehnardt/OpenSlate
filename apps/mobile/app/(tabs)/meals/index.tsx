@@ -51,6 +51,9 @@ import { PantryToast } from '../../../components/pantry/PantryToast';
 import { useAddedToast } from '../../../hooks/useAddedToast';
 import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekOffsetOf, weekRangeLabel } from '../../../lib/meal-week';
+import { mealWeekStart } from '../../../lib/calendar-display';
+import { weekdayName } from '../../../lib/weather/labels';
+import { useCalendarDisplay } from '../../../hooks/useCalendarDisplay';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
 import { mealSheetTitle, type DishView } from '../../../lib/meal-sheet';
 import { dishDietProblems, dishTitleProblem, linkedRecipe, normaliseDishTitle } from '../../../lib/meal-dishes';
@@ -93,7 +96,6 @@ import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-
 import { categoriesOf, categoryColor, categoryName, categoryTint, shownCategories } from '../../../lib/meal-plan/categories';
 import type { MealType, Recipe } from '@skylite/shared';
 
-const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const slotId = (date: string, mealType: string) => `${date}|${mealType}`;
 
@@ -134,20 +136,26 @@ export default function MealsScreen() {
   // read in the initializer, so a first open draws that week at once, and by the effect for a later link while the
   // tab is mounted; then it is cleared so the same link works again later (as the Tasks tab's ?segment= does).
   const { week: weekParam } = useLocalSearchParams<{ week?: string }>();
-  const [weekOffset, setWeekOffset] = useState(() => (weekParam ? weekOffsetOf(weekParam, new Date(), timezone) ?? 0 : 0));
+  // Settings > Appearance > Calendar > Week starts on: Monday until a person chooses another day.
+  const display = useCalendarDisplay();
+  const weekStartsOn = mealWeekStart(display.weekStart);
+  const [weekOffset, setWeekOffset] = useState(() =>
+    weekParam && display.loaded ? weekOffsetOf(weekParam, new Date(), timezone, weekStartsOn) ?? 0 : 0
+  );
   useEffect(() => {
-    if (weekParam === undefined) return;
-    const offset = weekOffsetOf(weekParam, new Date(), timezone);
+    // Not before the week start is known: the day could fall in the week before or after.
+    if (weekParam === undefined || !display.loaded) return;
+    const offset = weekOffsetOf(weekParam, new Date(), timezone, weekStartsOn);
     if (offset !== null) setWeekOffset(offset);
     router.setParams({ week: undefined });
-  }, [weekParam, timezone, router]);
+  }, [weekParam, timezone, router, display.loaded, weekStartsOn]);
   // Household calendar day; also re-keys the memo so the grid rolls over at
   // household midnight instead of showing a stale week.
   const todayKey = householdTodayKey(timezone);
   const { dates, label: weekLabel } = useMemo(() => {
-    const keys = weekDateKeys(new Date(), timezone, weekOffset);
+    const keys = weekDateKeys(new Date(), timezone, weekOffset, weekStartsOn);
     return { dates: keys, label: weekRangeLabel(keys) };
-  }, [timezone, weekOffset, todayKey]);
+  }, [timezone, weekOffset, todayKey, weekStartsOn]);
 
   const startDate = dates[0];
   const endDate = dates[6];
@@ -728,12 +736,12 @@ export default function MealsScreen() {
         </View>
 
         {/* Day rows */}
-        {dates.map((date, idx) => {
+        {dates.map((date) => {
           const isToday = date === todayKey;
           return (
             <View key={date} style={styles.dayRow}>
               <View style={[styles.dayLabel, roomy && styles.dayLabelRoomy, isToday && [styles.dayLabelToday, { backgroundColor: accent }]]}>
-                <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
+                <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{weekdayName(date).slice(0, 3)}</Text>
                 <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
               </View>
               {columns.map((c) => {

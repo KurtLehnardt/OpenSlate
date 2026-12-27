@@ -6,6 +6,8 @@ import { DateChipStrip } from '../ui/DateChipStrip';
 import { TimeSelect } from '../ui/TimeSelect';
 import { formatChipDate } from '../../lib/date-chips';
 import { WEEKDAY_CODES, WEEKDAY_NAMES } from '../../lib/event-repeat';
+import { calendarWeekStart, orderedWeekdays } from '../../lib/calendar-display';
+import { useCalendarDisplay } from '../../hooks/useCalendarDisplay';
 import { TIME_BLOCKS, TIME_BLOCK_LABELS } from '../../lib/time-blocks';
 import {
   MAX_EVERY_DAYS,
@@ -44,6 +46,8 @@ export function TaskScheduleFields({ form, onChange, today }: Props) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [timeOpen, setTimeOpen] = useState(false);
+  // The day chips stand in the order of the week; what is saved stays in the order of the rule.
+  const weekStart = calendarWeekStart(useCalendarDisplay().weekStart);
   const set = (patch: Partial<ScheduleForm>) => onChange({ ...form, ...patch });
   const routine = form.type === 'routine';
   const repeating = form.repeat !== 'none';
@@ -152,7 +156,7 @@ export function TaskScheduleFields({ form, onChange, today }: Props) {
 
       {form.repeat === 'weekdays' && (
         <View style={[styles.row, styles.spaced]} accessibilityLabel="Days">
-          {WEEKDAY_CODES.map((code) =>
+          {orderedWeekdays(weekStart).map((weekday) => WEEKDAY_CODES[weekday]).map((code) =>
             chip(
               `day-${code}`,
               WEEKDAY_NAMES[code].short,

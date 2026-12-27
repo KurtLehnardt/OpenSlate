@@ -34,6 +34,8 @@ const state = vi.hoisted(() => ({
   lineagePlaceholder: false,
   params: {} as { week?: string },
   setParams: [] as unknown[],
+  weekStart: null as 0 | 1 | 6 | null,
+  displayLoaded: true,
 }))
 
 vi.mock('react-native', async () => {
@@ -140,6 +142,9 @@ vi.mock('./RecipeCard', () => ({
     createElement('div', { role: 'button', 'aria-label': `Recipe ${recipe.title}`, onClick: () => onSelect(recipe) }),
 }))
 vi.mock('./PlanWeekSheet', () => ({ PlanWeekSheet: () => null }))
+vi.mock('../../hooks/useCalendarDisplay', () => ({
+  useCalendarDisplay: () => ({ weekStart: state.weekStart, dimPast: false, shadeWeekends: false, loaded: state.displayLoaded }),
+}))
 vi.mock('./AddWeekToListSheet', () => ({ AddWeekToListSheet: () => null }))
 vi.mock('../pantry/PantryToast', () => ({ PantryToast: () => null }))
 
@@ -197,6 +202,8 @@ beforeEach(() => {
   state.lineagePlaceholder = false
   state.params = {}
   state.setParams = []
+  state.weekStart = null
+  state.displayLoaded = true
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -999,6 +1006,50 @@ describe('opening the Meals tab at a week (a repeating meal tapped on the calend
     state.params = { week: 'soon' }
     state.setParams = []
     expect(headers(mount(createElement(MealsScreen)).host)).toContain(weekRangeLabel(WEEK))
+    expect(state.setParams).toEqual([{ week: undefined }])
+  })
+})
+
+describe('the week starts on (Settings > Appearance > Calendar, #254)', () => {
+  /** The day column of the grid, top to bottom: 'Mon', 'Tue', ... */
+  const dayNames = (host: HTMLElement) =>
+    Array.from(host.querySelectorAll('span'))
+      .map((s) => s.textContent)
+      .filter((t) => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/.test(t ?? ''))
+
+  it('is Monday until a day is chosen', () => {
+    expect(dayNames(mount(createElement(MealsScreen)).host)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+  })
+
+  it.each([
+    [0, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']],
+    [6, ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']],
+  ] as const)('starting on %i, this week, its days and its title follow', (weekStart, names) => {
+    state.weekStart = weekStart
+    const { host } = mount(createElement(MealsScreen))
+    expect(dayNames(host)).toEqual(names)
+    expect(headers(host)).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 0, weekStart)))
+  })
+
+  it('a ?week= day is found in the chosen week, also one that the usual Monday week would not hold', () => {
+    state.weekStart = 0
+    // The Sunday that begins the week after this one.
+    const sunday = weekDateKeys(new Date(), 'UTC', 1, 0)[0]
+    state.params = { week: sunday }
+    const { host } = mount(createElement(MealsScreen))
+    expect(headers(host)).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 1, 0)))
+  })
+
+  it('a ?week= link waits until the week start is read', () => {
+    state.displayLoaded = false
+    const later = weekDateKeys(new Date(), 'UTC', 3, 0)
+    state.params = { week: later[0] }
+    const m = mount(createElement(MealsScreen))
+    expect(state.setParams).toEqual([])
+    state.displayLoaded = true
+    state.weekStart = 0
+    m.rerender(createElement(MealsScreen))
+    expect(headers(m.host)).toContain(weekRangeLabel(later))
     expect(state.setParams).toEqual([{ week: undefined }])
   })
 })

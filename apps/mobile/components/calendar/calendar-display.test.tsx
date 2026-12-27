@@ -1,0 +1,367 @@
+// @vitest-environment jsdom
+/**
+ * The calendar display settings (#254) on the views, rendered with the real
+ * theme palettes: the week start in the month grid, dimmed past events and
+ * shaded weekends in the month, week, day and schedule views, and that all of
+ * it is off unless asked for. The clock stands at 12:00 on Saturday,
+ * 26 December 2026.
+ */
+import { act, createElement, type ReactNode } from 'react'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '../testing/mount'
+import { MEMBER_COLORS } from '../../lib/member-colors'
+import { THEMES, type ThemeName } from '../../theme/themes'
+import { dimmedColors } from '../../theme/dim'
+
+const h = vi.hoisted(() => ({
+  theme: 'light' as string,
+  appState: new Set<(s: string) => void>(),
+  commits: 0,
+}))
+
+vi.mock('react-native', async () => {
+  const base = (await import('../testing/rn-dom-mock')).reactNativeMock
+  const { createElement: el, useMemo } = await import('react')
+  type Section = { dateKey: string; data: { id: string }[] }
+  // Like the native list, rows are drawn again only when the sections or extraData change.
+  function SectionList(p: {
+    sections: Section[]
+    extraData?: unknown
+    renderItem: (i: { item: unknown }) => ReactNode
+    renderSectionHeader: (s: { section: Section }) => ReactNode
+  }) {
+    const rows = useMemo(
+      () =>
+        p.sections.map((section) =>
+          el(
+            'section',
+            { key: section.dateKey, 'data-day': section.dateKey },
+            p.renderSectionHeader({ section }),
+            section.data.map((item) => el('div', { key: item.id }, p.renderItem({ item })))
+          )
+        ),
+      [p.sections, p.extraData]
+    )
+    return el('div', null, rows)
+  }
+  return {
+    ...base,
+    SectionList,
+    ActivityIndicator: () => null,
+    useWindowDimensions: () => ({ width: 1024, height: 768, scale: 2, fontScale: 1 }),
+    PanResponder: { create: () => ({ panHandlers: {} }) },
+    AppState: {
+      currentState: 'active',
+      addEventListener: (_: string, f: (s: string) => void) => {
+        h.appState.add(f)
+        return { remove: () => h.appState.delete(f) }
+      },
+    },
+  }
+})
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
+vi.mock('../../theme', async () => ({
+  ...(await import('../../theme/color-math')),
+  ...(await import('../../theme/spacing')),
+  useAppTheme: () => {
+    const colors = THEMES[h.theme as ThemeName].palette
+    return { accent: colors.primary, colors }
+  },
+}))
+vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1024, breakpoint: 'medium' }) }))
+vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [750, () => {}] }))
+vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
+vi.mock('../../hooks/usePeriodSwipe', () => ({ usePeriodSwipe: () => ({ panHandlers: {}, accessibilityAction: () => {} }) }))
+vi.mock('../../hooks/useTimeFormat', () => ({
+  useTimeFormat: () => ({ preference: '24h', formatTimeRange: () => 'times', formatHour: (n: number) => `${n}h` }),
+}))
+
+const { default: MonthView } = await import('./MonthView')
+const { default: WeekView } = await import('./WeekView')
+const { default: DayView } = await import('./DayView')
+const { default: ScheduleView } = await import('./ScheduleView')
+
+const TZ = 'America/New_York'
+let processTz: string | undefined
+beforeAll(() => {
+  processTz = process.env.TZ
+  process.env.TZ = TZ
+})
+afterAll(() => {
+  process.env.TZ = processTz
+})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 26, 12, 0))
+  h.theme = 'light'
+  h.appState.clear()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const palette = () => THEMES[h.theme as ThemeName].palette
+const RED = MEMBER_COLORS[3]
+const event = (id: string, title: string, start_time: string, end_time: string, over: object = {}) => ({
+  id, title, start_time, end_time, color_override: RED, ...over,
+})
+const DONE = event('done', 'Swim lesson', '2026-12-26T09:00:00', '2026-12-26T10:00:00')
+const NEXT = event('next', 'Pizza night', '2026-12-26T18:00:00', '2026-12-26T19:00:00')
+const TODAY_ALL_DAY = event('day', 'Grandma visits', '2026-12-26T00:00:00', '2026-12-26T23:59:59', { all_day: true })
+const GONE_ALL_DAY = event('gone', 'School fair', '2026-12-25T00:00:00', '2026-12-25T23:59:59', { all_day: true })
+const EVENTS = [DONE, NEXT, TODAY_ALL_DAY, GONE_ALL_DAY]
+
+const noop = () => {}
+const style = (el: Element | null | undefined): Record<string, unknown> => JSON.parse(el?.getAttribute('data-style') ?? '{}')
+const labelled = (host: HTMLElement, start: string) =>
+  Array.from(host.querySelectorAll<HTMLElement>('[aria-label]')).find((e) => e.getAttribute('aria-label')!.startsWith(start))!
+const textEl = (root: Element, text: string) => Array.from(root.querySelectorAll('span')).find((e) => e.textContent === text)!
+
+const monthProps = {
+  events: EVENTS,
+  selectedDate: new Date(2026, 11, 22),
+  onSelectDate: noop,
+  onQuickCreate: noop,
+  onSelectEvent: noop,
+  currentMonth: new Date(2026, 11, 1),
+  onMonthChange: noop,
+  householdTimezone: TZ,
+}
+const month = (over: object = {}) => mount(createElement(MonthView, { ...monthProps, ...over }))
+const week = (over: object = {}) =>
+  mount(createElement(WeekView, { events: EVENTS, currentWeekStart: new Date(2026, 11, 20), onSelectEvent: noop, onCreateAtTime: noop, onWeekChange: noop, householdTimezone: TZ, ...over }))
+const day = (over: object = {}) =>
+  mount(createElement(DayView, { events: EVENTS, selectedDate: new Date(2026, 11, 26), onSelectEvent: noop, onCreateAtTime: noop, onDayChange: noop, householdTimezone: TZ, ...over }))
+const schedule = (over: object = {}) =>
+  mount(createElement(ScheduleView, { events: EVENTS, selectedDate: new Date(2026, 11, 26), onSelectEvent: noop, householdTimezone: TZ, ...over }))
+
+/** The month cell of a day of December. */
+const cell = (host: HTMLElement, d: number) => labelled(host, `December ${d},`)
+const headerRow = (host: HTMLElement) => Array.from(host.querySelectorAll('span')).find((e) => e.textContent === 'Sun')!.parentElement!.parentElement!
+const headers = (host: HTMLElement) => Array.from(headerRow(host).children).map((e) => e.textContent)
+/** The seven cells of the month row that holds a day. */
+const rowOf = (host: HTMLElement, d: number) => Array.from(cell(host, d).parentElement!.children) as HTMLElement[]
+const rowDays = (host: HTMLElement, d: number) =>
+  rowOf(host, d).map((c) => c.getAttribute('aria-label')?.match(/^December (\d+),/)?.[1] ?? '')
+
+describe('month grid: the week start', () => {
+  it('starts on Sunday unless told otherwise', () => {
+    const { host } = month()
+    expect(headers(host)).toEqual(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+    expect(rowDays(host, 1)).toEqual(['', '', '1', '2', '3', '4', '5'])
+  })
+
+  it.each([
+    [1, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], ['', '1', '2', '3', '4', '5', '6'], ['28', '29', '30', '31', '', '', '']],
+    [6, ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], ['', '', '', '1', '2', '3', '4'], ['26', '27', '28', '29', '30', '31', '']],
+  ] as const)('starting on %i: headers and every row follow', (weekStart, names, first, last) => {
+    const { host } = month({ weekStart })
+    expect(headers(host)).toEqual(names)
+    expect(rowDays(host, 1)).toEqual(first)
+    expect(rowDays(host, 31)).toEqual(last)
+  })
+
+  it('lays a multi-day event over the columns of the chosen week', () => {
+    const trip = [event('trip', 'Ski trip', '2026-12-12T00:00:00', '2026-12-13T23:59:59', { all_day: true })]
+    const bars = (over: object) =>
+      Array.from(month({ events: trip, ...over }).host.querySelectorAll<HTMLElement>('[aria-label^="Ski trip"]')).map((e) => [style(e).left, style(e).width])
+    const w = (1024 - 16) / 7 // the window, before the grid is measured
+    // Saturday and Sunday: two rows from Sunday, one from Monday and from Saturday.
+    expect(bars({ weekStart: 0 })).toEqual([[6 * w + 2, w - 4], [2, w - 4]])
+    expect(bars({ weekStart: 1 })).toEqual([[5 * w + 2, 2 * w - 4]])
+    expect(bars({ weekStart: 6 })).toEqual([[2, 2 * w - 4]])
+  })
+})
+
+describe.each(Object.keys(THEMES))('shade weekends, %s', (theme) => {
+  beforeEach(() => {
+    h.theme = theme
+  })
+
+  it('month: the weekend columns, their headers and empty cells, and no other', () => {
+    const { host } = month({ shadeWeekends: true, weekStart: 1, selectedDate: new Date(2026, 11, 22) })
+    const shade = palette().surfaceSecondary
+    expect(Array.from(headerRow(host).children).map((e) => style(e).backgroundColor === shade)).toEqual([false, false, false, false, false, true, true])
+    for (const d of [5, 6, 19, 20, 27]) expect(style(cell(host, d)).backgroundColor, `Dec ${d}`).toBe(shade)
+    for (const d of [4, 7, 18, 21]) expect(style(cell(host, d)).backgroundColor, `Dec ${d}`).toBeUndefined()
+    // The last row ends Thu 31, then an empty Friday, Saturday and Sunday.
+    expect(rowOf(host, 31).slice(4).map((c) => style(c).backgroundColor)).toEqual([undefined, shade, shade])
+  })
+
+  it('month: today on a weekend keeps its own fill and gets a ring; the selected day keeps its fill', () => {
+    const { host } = month({ shadeWeekends: true, selectedDate: new Date(2026, 11, 20) })
+    expect(style(cell(host, 26))).toMatchObject({ backgroundColor: palette().primaryLight, borderWidth: 2, borderColor: palette().primary })
+    expect(style(cell(host, 20)).backgroundColor).toBe(palette().primarySelected)
+    expect(palette().primarySelected).not.toBe(palette().surfaceSecondary)
+    expect(style(cell(host, 19)).borderWidth).toBeUndefined()
+  })
+
+  it('week: the header, the all-day cell and the hours of Saturday and Sunday', () => {
+    const { host } = week({ shadeWeekends: true })
+    const shade = palette().surfaceSecondary
+    const headersOf = ['Sun 20', 'Mon 21', 'Fri 25', 'Sat 26'].map((t) => style(textEl(host, t).parentElement))
+    expect(headersOf.map((s) => s.backgroundColor)).toEqual([shade, undefined, undefined, palette().primaryLight])
+    // Today keeps its own fill and gets a ring.
+    expect(headersOf[3]).toMatchObject({ borderWidth: 2, borderColor: palette().primary })
+    const columns = Array.from(host.querySelectorAll('[data-testid^="weekend-shade-"]'))
+    const w = (750 - 50) / 7
+    expect(columns.map((c) => [style(c).left, style(c).width, style(c).backgroundColor])).toEqual([[50, w, shade], [50 + 6 * w, w, shade]])
+    // Under the hour lines, so that they stay visible.
+    expect(columns[0].parentElement!.firstElementChild).toBe(columns[0])
+    expect(Array.from(host.querySelectorAll('[data-testid^="all-day-"]')).map((c) => style(c).backgroundColor)).toEqual([shade, undefined, undefined, undefined, undefined, undefined, shade])
+  })
+
+  it('day: the header and the hours of a weekend day, not of a weekday', () => {
+    const shade = palette().surfaceSecondary
+    const saturday = day({ shadeWeekends: true })
+    expect(style(textEl(saturday.host, 'Saturday, December 26').parentElement).backgroundColor).toBe(shade)
+    expect(style(saturday.host.querySelector('[data-testid="weekend-shade"]')).backgroundColor).toBe(shade)
+    const friday = day({ shadeWeekends: true, selectedDate: new Date(2026, 11, 25) })
+    expect(style(textEl(friday.host, 'Friday, December 25').parentElement).backgroundColor).toBeUndefined()
+    expect(friday.host.querySelector('[data-testid="weekend-shade"]')).toBeNull()
+  })
+
+  it('schedule: the weekend day headings, today keeping its own fill', () => {
+    const { host } = schedule({ shadeWeekends: true })
+    const heading = (d: string) => style(host.querySelector(`[data-day="${d}"]`)!.firstElementChild).backgroundColor
+    expect(heading('2026-12-27')).toBe(palette().surfaceSecondary)
+    expect(heading('2026-12-25')).toBe(palette().background)
+    expect(heading('2026-12-26')).toBe(palette().primaryLight)
+  })
+
+  it('is off unless asked for', () => {
+    const shade = palette().surfaceSecondary
+    const m = month()
+    expect(style(cell(m.host, 19)).backgroundColor).toBeUndefined()
+    expect(style(cell(m.host, 26)).borderWidth).toBeUndefined()
+    const w = week()
+    expect(w.host.querySelector('[data-testid^="weekend-shade"]')).toBeNull()
+    expect(style(textEl(w.host, 'Sun 20').parentElement).backgroundColor).not.toBe(shade)
+    expect(style(textEl(w.host, 'Sat 26').parentElement).borderWidth).toBeUndefined()
+    expect(day().host.querySelector('[data-testid="weekend-shade"]')).toBeNull()
+    expect(style(schedule().host.querySelector('[data-day="2026-12-27"]')!.firstElementChild).backgroundColor).toBe(palette().background)
+  })
+})
+
+describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme) => {
+  beforeEach(() => {
+    h.theme = theme
+  })
+  const dim = () => dimmedColors(RED, palette())
+
+  /** [fill, text colour] of the chip, block or bar labelled `start`, whose title is `title`. */
+  const drawn = (host: HTMLElement, start: string, title: string) => {
+    const el = labelled(host, start)
+    return [style(el).backgroundColor, style(textEl(el, title)).color]
+  }
+  const faded = () => [dim().fill, dim().text]
+
+  it.each([
+    ['week', week],
+    ['day', day],
+  ])('%s: what has ended is faded, what is on or ahead is not', (_name, view) => {
+    const { host } = view({ dimPast: true })
+    expect(drawn(host, 'Swim lesson', 'Swim lesson')).toEqual(faded())
+    expect(drawn(host, 'Pizza night', 'Pizza night')[0]).toBe(RED)
+    expect(drawn(host, 'Grandma visits', 'Grandma visits')[0]).toBe(RED)
+    // The all-day event of yesterday is on the week view only.
+    if (view === week) expect(drawn(host, 'School fair', 'School fair')).toEqual(faded())
+  })
+
+  it('month: title chips and dots', () => {
+    const { host } = month({ dimPast: true })
+    expect(style(textEl(cell(host, 26), 'Swim lesson').parentElement).backgroundColor).toBe(dim().fill)
+    expect(style(textEl(cell(host, 26), 'Swim lesson')).color).toBe(dim().text)
+    expect(style(textEl(cell(host, 26), 'Pizza night').parentElement).backgroundColor).toBe(RED)
+  })
+
+  it('month: a multi-day bar once all of it is over', () => {
+    const span = (id: string, title: string, a: string, b: string) => event(id, title, `${a}T00:00:00`, `${b}T23:59:59`, { all_day: true })
+    const { host } = month({ dimPast: true, events: [span('a', 'Fair', '2026-12-21', '2026-12-22'), span('b', 'Camp', '2026-12-24', '2026-12-26')] })
+    expect(drawn(host, 'Fair', 'Fair')).toEqual(faded())
+    expect(drawn(host, 'Camp', 'Camp')[0]).toBe(RED)
+  })
+
+  it('schedule: title, place and dot are quieter', () => {
+    const at = { location: 'Town pool' }
+    const { host } = schedule({ dimPast: true, events: [{ ...DONE, ...at }, { ...NEXT, ...at }] })
+    const done = labelled(host, 'Swim lesson')
+    expect(style(textEl(done, 'Swim lesson'))).toMatchObject({ color: palette().textSecondary, fontWeight: '400' })
+    expect(style(textEl(done, 'Town pool')).color).toBe(palette().textSecondary)
+    expect(style(done.firstElementChild).backgroundColor).toBe(dim().fill)
+    const next = labelled(host, 'Pizza night')
+    expect(style(textEl(next, 'Pizza night')).color).toBe(palette().textPrimary)
+    expect(style(next.firstElementChild).backgroundColor).toBe(RED)
+  })
+
+  it('is off unless asked for, and sets no timer', () => {
+    const m = month()
+    expect(style(textEl(cell(m.host, 26), 'Swim lesson').parentElement).backgroundColor).toBe(RED)
+    m.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    for (const view of [week, day]) expect(drawn(view().host, 'Swim lesson', 'Swim lesson')[0]).toBe(RED)
+  })
+
+  it('VoiceOver hears the same', () => {
+    const labels = (over: object) =>
+      [month, week, day, schedule].map((view) => Array.from(view(over).host.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label')))
+    expect(labels({ dimPast: true })).toEqual(labels({}))
+  })
+})
+
+describe('dim past events while the calendar stays open', () => {
+  const fillOf = (host: HTMLElement, title: string) => style(labelled(host, title)).backgroundColor
+  const faded = () => dimmedColors(RED, palette()).fill
+  const elapse = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
+  it.each([
+    ['month', month],
+    ['week', week],
+    ['day', day],
+    ['schedule', schedule],
+  ])('%s: an event fades when it ends', async (name, view) => {
+    const events = [event('next', 'Pizza night', '2026-12-26T18:00:00', '2026-12-26T19:00:00')]
+    const { host } = view({ dimPast: true, events })
+    const fill = () =>
+      name === 'month' ? style(textEl(cell(host, 26), 'Pizza night').parentElement).backgroundColor
+      : name === 'schedule' ? style(labelled(host, 'Pizza night').firstElementChild).backgroundColor
+      : fillOf(host, 'Pizza night')
+    expect(fill()).toBe(RED)
+    await elapse(6.9 * 3_600_000) // 18:54
+    expect(fill()).toBe(RED)
+    await elapse(0.11 * 3_600_000) // past 19:00
+    expect(fill()).toBe(faded())
+  })
+
+  it('one timer for the next end, not one per event, and none when all is past', async () => {
+    const events = Array.from({ length: 20 }, (_, i) => event(`e${i}`, `E${i}`, `2026-12-26T13:00:00`, `2026-12-26T${13 + (i % 2)}:30:00`))
+    const m = schedule({ dimPast: true, events })
+    expect(vi.getTimerCount()).toBe(1)
+    await elapse(3 * 3_600_000)
+    expect(vi.getTimerCount()).toBe(0)
+    m.unmount()
+  })
+
+  it('an all-day event fades at the household midnight', async () => {
+    const { host } = day({ dimPast: true, events: [TODAY_ALL_DAY] })
+    await elapse(11.9 * 3_600_000)
+    expect(fillOf(host, 'Grandma visits')).toBe(RED)
+    await elapse(0.2 * 3_600_000)
+    expect(fillOf(host, 'Grandma visits')).toBe(faded())
+  })
+
+  it('reads the clock again on returning to the app, where timers did not run', () => {
+    const { host } = day({ dimPast: true, events: [NEXT] })
+    vi.setSystemTime(new Date(2026, 11, 29, 8, 0))
+    expect(fillOf(host, 'Pizza night')).toBe(RED)
+    act(() => h.appState.forEach((f) => f('active')))
+    expect(fillOf(host, 'Pizza night')).toBe(faded())
+  })
+
+  it('leaves nothing behind when it goes', () => {
+    const m = schedule({ dimPast: true })
+    m.unmount()
+    expect([vi.getTimerCount(), h.appState.size]).toEqual([0, 0])
+  })
+})

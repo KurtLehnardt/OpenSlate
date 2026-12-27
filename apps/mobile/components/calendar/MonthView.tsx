@@ -26,6 +26,9 @@ import {
   toHouseholdDate as toHouseholdDateIn,
 } from '../../lib/calendar-layout'
 import { resolveEventColor } from '../../lib/event-colors'
+import { CALENDAR_WEEK_START, isWeekend, orderedWeekdays, weekColumn, type WeekStartDay } from '../../lib/calendar-display'
+import { usePastEvents } from '../../hooks/usePastEvents'
+import { dimmedColors } from '../../theme/dim'
 import { calTrace, monthToken, watchJsStalls } from '../../lib/calendar-trace'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -66,6 +69,11 @@ interface MonthViewProps {
   householdTimezone?: string
   currentMonth: Date
   onMonthChange: (date: Date) => void
+  /** The first column of the grid. */
+  weekStart?: WeekStartDay
+  /** Draw events that have ended fainter. */
+  dimPast?: boolean
+  shadeWeekends?: boolean
 }
 
 interface Cell {
@@ -85,10 +93,6 @@ interface RowBar {
 
 function getDaysInMonth(year: number, month: number): number {
   return new Date(year, month + 1, 0).getDate()
-}
-
-function getFirstDayOfWeek(year: number, month: number): number {
-  return new Date(year, month, 1).getDay()
 }
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -130,6 +134,9 @@ function MonthView({
   householdTimezone,
   currentMonth,
   onMonthChange,
+  weekStart = CALENDAR_WEEK_START,
+  dimPast = false,
+  shadeWeekends = false,
 }: MonthViewProps) {
   // Measured container width, so the grid stays correct inside a pane. Until
   // the first layout, seed from the pane width (or the window outside a pane).
@@ -150,6 +157,14 @@ function MonthView({
   }, [])
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  const isPast = usePastEvents(events, householdTimezone, dimPast)
+  const weekdays = orderedWeekdays(weekStart)
+
+  /** An event's fill and the text on it, fainter once it is past. */
+  const eventColors = (event: CalendarEvent) => {
+    const color = getEventColor(event, accent, colors)
+    return isPast(event) ? dimmedColors(color, colors) : { fill: color, text: readableOnLoose(color) }
+  }
 
   const year = currentMonth.getFullYear()
   const month = currentMonth.getMonth()
@@ -281,7 +296,7 @@ function MonthView({
   // Build grid rows
   const rows = useMemo(() => {
     const daysInMonth = getDaysInMonth(year, month)
-    const firstDay = getFirstDayOfWeek(year, month)
+    const firstDay = weekColumn(new Date(year, month, 1).getDay(), weekStart)
     const cells: Cell[] = []
 
     // Leading blanks
@@ -301,7 +316,7 @@ function MonthView({
       result.push(cells.slice(i, i + 7))
     }
     return result
-  }, [year, month])
+  }, [year, month, weekStart])
 
   /**
    * Lay out multi-day bars per week row.
@@ -455,9 +470,9 @@ function MonthView({
 
       {/* Day headers */}
       <View style={styles.dayHeaders}>
-        {DAY_NAMES.map((name) => (
-          <View key={name} style={styles.dayHeaderCell}>
-            <Text style={styles.dayHeaderText}>{name}</Text>
+        {weekdays.map((weekday) => (
+          <View key={weekday} style={[styles.dayHeaderCell, shadeWeekends && isWeekend(weekday) && styles.weekend]}>
+            <Text style={styles.dayHeaderText}>{DAY_NAMES[weekday]}</Text>
           </View>
         ))}
       </View>
@@ -490,7 +505,7 @@ function MonthView({
                         height: barHeight,
                         left: bar.startCol * cellWidth + 2,
                         width: Math.max(0, bar.span * cellWidth - 4),
-                        backgroundColor: getEventColor(bar.event, accent, colors),
+                        backgroundColor: eventColors(bar.event).fill,
                       },
                       bar.continuesBefore && styles.barContinuesBefore,
                       bar.continuesAfter && styles.barContinuesAfter,
@@ -505,7 +520,7 @@ function MonthView({
                     <Text
                       style={[
                         styles.multiDayBarText,
-                        { fontSize: smallFont, color: readableOnLoose(getEventColor(bar.event, accent, colors)) },
+                        { fontSize: smallFont, color: eventColors(bar.event).text },
                       ]}
                       numberOfLines={1}
                     >
@@ -517,11 +532,12 @@ function MonthView({
             )}
 
             {row.map((cell, colIndex) => {
+              const shaded = shadeWeekends && isWeekend(weekdays[colIndex])
               if (!cell.date || cell.day === null) {
                 return (
                   <View
                     key={colIndex}
-                    style={[styles.dayCell, { minHeight: rowHeight }]}
+                    style={[styles.dayCell, { minHeight: rowHeight }, shaded && styles.weekend]}
                   />
                 )
               }
@@ -539,8 +555,11 @@ function MonthView({
                   style={[
                     styles.dayCell,
                     { minHeight: rowHeight },
+                    shaded && styles.weekend,
                     isToday && [styles.roundedCell, { backgroundColor: colors.primaryLight }],
                     isSelected && [styles.roundedCell, { backgroundColor: colors.primarySelected }],
+                    // The weekend shade is today's own fill in some themes, so with it today also has a ring.
+                    isToday && shadeWeekends && styles.todayRing,
                   ]}
                   onPress={() => onSelectDate(cell.date!)}
                   onLongPress={() => onQuickCreate(cell.date!)}
@@ -560,25 +579,16 @@ function MonthView({
                   {/* Push dots / chips clear of the bar lanes above them */}
                   {cellMode === 'chips' ? (
                     <View style={[styles.chipContainer, { marginTop: 2 + barAreaHeight }]}>
-                      {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => (
-                        <View
-                          key={event.id}
-                          style={[
-                            styles.titleChip,
-                            { backgroundColor: getEventColor(event, accent, colors) },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.titleChipText,
-                              { color: readableOnLoose(getEventColor(event, accent, colors)) },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {event.title}
-                          </Text>
-                        </View>
-                      ))}
+                      {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => {
+                        const { fill, text } = eventColors(event)
+                        return (
+                          <View key={event.id} style={[styles.titleChip, { backgroundColor: fill }]}>
+                            <Text style={[styles.titleChipText, { color: text }]} numberOfLines={1}>
+                              {event.title}
+                            </Text>
+                          </View>
+                        )
+                      })}
                     </View>
                   ) : (
                     <View style={[styles.dotContainer, { marginTop: 2 + barAreaHeight }]}>
@@ -587,14 +597,14 @@ function MonthView({
                           key={event.id}
                           style={[
                             styles.eventDot,
-                            { backgroundColor: getEventColor(event, accent, colors) },
+                            { backgroundColor: eventColors(event).fill },
                           ]}
                         />
                       ))}
                     </View>
                   )}
                   {eventCount > MAX_CELL_EVENTS && (
-                    <Text style={[styles.moreText, { fontSize: smallFont }]}>
+                    <Text style={[styles.moreText, { fontSize: smallFont }, shaded && styles.moreTextShaded]}>
                       +{eventCount - MAX_CELL_EVENTS}
                     </Text>
                   )}
@@ -696,6 +706,21 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   roundedCell: {
     borderRadius: 8,
+  },
+  weekend: {
+    backgroundColor: colors.surfaceSecondary,
+  },
+  // The border takes the cell's own padding, so the day number does not move.
+  todayRing: {
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    paddingTop: 2,
+    paddingBottom: 0,
+  },
+  // Tertiary text is under 4.5:1 on the muted surface.
+  moreTextShaded: {
+    color: colors.textSecondary,
   },
   dayNumber: {
     fontSize: 14,

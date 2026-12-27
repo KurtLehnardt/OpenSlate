@@ -16,6 +16,9 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
+import { isWeekend } from '../../lib/calendar-display'
+import { usePastEvents } from '../../hooks/usePastEvents'
+import { dimmedColors } from '../../theme/dim'
 import { WeatherIcon } from '../weather/WeatherIcon'
 import { spokenDay } from '../../lib/weather/labels'
 import type { ForecastDay } from '../../lib/weather/parse'
@@ -51,6 +54,10 @@ interface WeekViewProps {
   onWeekChange: (date: Date) => void
   /** The saved forecast, when weather is on: each day it covers shows its icon in the day header. */
   forecast?: ForecastDay[]
+  /** Draw events that have ended fainter. */
+  dimPast?: boolean
+  shadeWeekends?: boolean
+  householdTimezone?: string
 }
 
 /**
@@ -148,6 +155,9 @@ export default function WeekView({
   currentWeekStart,
   onWeekChange,
   forecast,
+  dimPast = false,
+  shadeWeekends = false,
+  householdTimezone,
 }: WeekViewProps) {
   const forecastByDate = useMemo(() => new Map((forecast ?? []).map((f) => [f.date, f])), [forecast])
   // Measured container width, so columns stay correct inside a pane.
@@ -156,6 +166,7 @@ export default function WeekView({
   const { accent, colors } = useAppTheme()
   const timeFmt = useTimeFormat()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  const isPast = usePastEvents(events, householdTimezone, dimPast)
   const dayColWidth = useMemo(
     () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH),
     [containerWidth]
@@ -340,7 +351,12 @@ export default function WeekView({
           return (
             <View
               key={i}
-              style={[styles.dayHeader, today && { backgroundColor: colors.primaryLight }]}
+              style={[
+                styles.dayHeader,
+                shadeWeekends && isWeekend(day.getDay()) && styles.weekend,
+                today && { backgroundColor: colors.primaryLight },
+                today && shadeWeekends && styles.todayRing,
+              ]}
               accessible={weather ? true : undefined}
               accessibilityLabel={weather ? `${formatShortDay(day)}, ${spokenDay(weather)}` : undefined}
             >
@@ -359,31 +375,26 @@ export default function WeekView({
           <View style={styles.timeGutterHeader}>
             <Text style={[styles.allDayLabel, { fontSize: labelFont }]}>All day</Text>
           </View>
-          {weekDays.map((_, i) => (
-            <View key={i} style={styles.allDayCol}>
-              {(allDayByDay[i] || []).map((event) => (
-                <TouchableOpacity
-                  key={event.id}
-                  onPress={() => onSelectEvent(event)}
-                  hitSlop={CHIP_HIT_SLOP}
-                  style={[
-                    styles.allDayChip,
-                    { backgroundColor: getEventColor(event, accent, colors) },
-                  ]}
-                  accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
-                  accessibilityRole="button"
-                >
-                  <Text
-                    style={[
-                      styles.allDayChipText,
-                      { fontSize: labelFont, color: readableOnLoose(getEventColor(event, accent, colors)) },
-                    ]}
-                    numberOfLines={1}
+          {weekDays.map((day, i) => (
+            <View key={i} testID={`all-day-${i}`} style={[styles.allDayCol, shadeWeekends && isWeekend(day.getDay()) && styles.weekend]}>
+              {(allDayByDay[i] || []).map((event) => {
+                const color = getEventColor(event, accent, colors)
+                const { fill, text } = isPast(event) ? dimmedColors(color, colors) : { fill: color, text: readableOnLoose(color) }
+                return (
+                  <TouchableOpacity
+                    key={event.id}
+                    onPress={() => onSelectEvent(event)}
+                    hitSlop={CHIP_HIT_SLOP}
+                    style={[styles.allDayChip, { backgroundColor: fill }]}
+                    accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
+                    accessibilityRole="button"
                   >
-                    {event.title}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text style={[styles.allDayChipText, { fontSize: labelFont, color: text }]} numberOfLines={1}>
+                      {event.title}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
             </View>
           ))}
         </View>
@@ -392,6 +403,19 @@ export default function WeekView({
       {/* Time grid */}
       <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
         <View style={[styles.gridContainer, { height: TOTAL_HEIGHT }]}>
+          {/* Weekend shade, drawn first so that the hour lines stay on top of it */}
+          {shadeWeekends &&
+            weekDays.map((day, i) =>
+              isWeekend(day.getDay()) ? (
+                <View
+                  key={`shade-${i}`}
+                  testID={`weekend-shade-${i}`}
+                  style={[styles.weekendColumn, styles.weekend, { left: TIME_GUTTER_WIDTH + i * dayColWidth, width: dayColWidth }]}
+                  pointerEvents="none"
+                />
+              ) : null
+            )}
+
           {/* Hour lines and labels */}
           {Array.from({ length: 24 }, (_, hour) => (
             <View key={hour} style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}>
@@ -429,8 +453,11 @@ export default function WeekView({
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
-              const eventColor = getEventColor(event, accent, colors)
-              const onEvent = readableOnLoose(eventColor)
+              const color = getEventColor(event, accent, colors)
+              const past = isPast(event)
+              const dim = past ? dimmedColors(color, colors) : null
+              const eventColor = dim?.fill ?? color
+              const onEvent = dim?.text ?? readableOnLoose(color)
               const continuation = continuesBefore
                 ? ', continued from previous day'
                 : continuesAfter
@@ -465,7 +492,8 @@ export default function WeekView({
                     <Text
                       style={[
                         styles.eventBlockTime,
-                        { fontSize: smallFont, color: withAlpha(onEvent, 0.85) },
+                        // A past event's text is already soft: any alpha would take it under 4.5:1.
+                        { fontSize: smallFont, color: past ? onEvent : withAlpha(onEvent, 0.85) },
                       ]}
                       numberOfLines={1}
                     >
@@ -539,6 +567,21 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     paddingVertical: 8,
+  },
+  weekend: {
+    backgroundColor: colors.surfaceSecondary,
+  },
+  // The weekend shade is today's own fill in some themes, so with it today also has a ring.
+  todayRing: {
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    paddingVertical: 6,
+  },
+  weekendColumn: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
   },
   dayHeaderText: {
     fontSize: 12,

@@ -7,6 +7,8 @@ import { THEMES, useAppTheme, MIN_TAP_TARGET, type ThemeMode } from '../../theme
 import { TIME_FORMAT_CHOICES } from '../../lib/dates'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useCountdownsAlways } from '../../hooks/useCountdowns'
+import { useCalendarDisplay, useSetCalendarDisplay } from '../../hooks/useCalendarDisplay'
+import { WEEK_START_CHOICES } from '../../lib/calendar-display'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { logError } from '../../lib/logger'
 import { rescheduleNotifications } from '../../hooks/useNotificationScheduler'
@@ -54,6 +56,8 @@ export default function AppearanceScreen() {
   const contentStyle = useContentStyle('form')
   const { preference: timeFormat, setPreference: setTimeFormat, formatTime } = useTimeFormat()
   const { always: countdownsAlways, setAlways: setCountdownsAlways } = useCountdownsAlways()
+  const calendar = useCalendarDisplay()
+  const setCalendar = useSetCalendarDisplay()
   // The current time in the chosen format, so Automatic shows what it resolves to on this device.
   const sampleTime = formatTime(new Date())
 
@@ -99,6 +103,8 @@ export default function AppearanceScreen() {
           paddingVertical: 8,
         },
         toggle: { paddingHorizontal: 16, paddingVertical: 8 },
+        subTitle: { fontSize: 16, fontWeight: '600', color: colors.textPrimary, paddingBottom: 8 },
+        toggles: { marginTop: 12 },
         choiceRowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
         choiceText: { flex: 1, paddingRight: 8 },
         choiceLabel: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
@@ -184,6 +190,52 @@ export default function AppearanceScreen() {
       <Text style={styles.footnote} accessibilityLiveRegion="polite">
         {`It is ${sampleTime} now. Calendar, tasks, meals and the screensaver clock use this format on this device. Automatic follows the device region settings.`}
       </Text>
+
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Calendar
+      </Text>
+      <Text style={styles.subTitle}>Week starts on</Text>
+      <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Week starts on">
+        {WEEK_START_CHOICES.map((c, i) => {
+          const selected = calendar.weekStart === c.value
+          return (
+            <TouchableOpacity
+              key={c.label}
+              style={[styles.choiceRow, i > 0 && styles.choiceRowBorder]}
+              onPress={() => void setCalendar({ weekStart: c.value })}
+              accessibilityRole="radio"
+              accessibilityLabel={`Week starts on: ${c.label}${c.detail ? `. ${c.detail}` : ''}`}
+              accessibilityState={{ selected }}
+              testID={`week-start-${c.value ?? 'usual'}`}
+            >
+              <View style={styles.choiceText}>
+                <Text style={styles.choiceLabel}>{c.label}</Text>
+                {c.detail ? <Text style={styles.choiceExample}>{c.detail}</Text> : null}
+              </View>
+              {selected && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+            </TouchableOpacity>
+          )
+        })}
+      </View>
+      <View style={[styles.choices, styles.toggles]}>
+        <View style={styles.toggle}>
+          <ToggleRow
+            label="Dim past events"
+            hint="Events that have ended are fainter."
+            value={calendar.dimPast}
+            onValueChange={(dimPast) => void setCalendar({ dimPast })}
+          />
+        </View>
+        <View style={[styles.toggle, styles.choiceRowBorder]}>
+          <ToggleRow
+            label="Shade weekends"
+            hint="Saturdays and Sundays have a light background on the calendar."
+            value={calendar.shadeWeekends}
+            onValueChange={(shadeWeekends) => void setCalendar({ shadeWeekends })}
+          />
+        </View>
+      </View>
+      <Text style={styles.footnote}>For this device. Repeating events and chores keep their days.</Text>
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Countdowns
