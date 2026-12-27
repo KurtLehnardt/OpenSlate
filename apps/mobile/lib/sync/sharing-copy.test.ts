@@ -178,6 +178,19 @@ describe('sharing across Apple IDs (phase 4)', async () => {
     expect(withData.backUp).toBe('Back up first')
   })
 
+  it('without a Back up first button (the wizard), no question sends the person to it; what is lost is still said (#479)', () => {
+    const base = { pending: 2, sameHousehold: false, albums: 1, photos: 2, hasHousehold: true }
+    const impacts = [base, { ...base, albums: 0, photos: 0 }, { ...base, sameHousehold: true }, { ...base, sameHousehold: true, unsentPhotos: 2 }, { ...base, stopped: true }]
+    for (const impact of impacts) {
+      for (const q of [joinQuestion, (i: typeof base, o?: { canBackUp?: boolean }) => copy.invitationQuestion(inv, i, o)]) {
+        const { message } = q(impact, { canBackUp: false })
+        expect(message).not.toMatch(/back up first/i)
+        expect(message).toContain('2 changes on this device have not reached iCloud and will be lost.')
+      }
+      expect(joinQuestion(impact).message).toMatch(/back up first/i)
+    }
+  })
+
   it('people lines, removal and errors read plainly', () => {
     expect(copy.participantLine({ id: 'a', name: '', owner: false, status: 'invited', me: false })).toEqual({ name: 'Someone you invited', status: 'Invited, not joined yet' })
     expect(copy.participantLine({ id: 'b', name: 'Alex', owner: true, status: 'joined', me: true }).status).toBe('Owner (this Apple Account)')
