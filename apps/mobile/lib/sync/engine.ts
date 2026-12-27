@@ -3466,6 +3466,7 @@ export class SyncEngine {
           const me = await kvRead(t, KV_KEYS.currentMemberId)
           if (me !== null && !(await t.get('SELECT 1 AS x FROM members WHERE id = ? AND household_id = ?', [me, meta.householdId]))) {
             await kvDelete(t, KV_KEYS.currentMemberId)
+            await kvDelete(t, KV_KEYS.tappedMemberId)
           }
           await writeStatus(t, { lastSuccessAt: this.nowIso(), ...(await this.counts(t)) })
           return r

@@ -7,7 +7,7 @@ import { useHouseholdJoinPrompt } from '../../hooks/useHouseholdSyncFlags'
 import { usePresented } from '../../hooks/usePresented'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { getDb, getRepos } from '../../lib/db/client'
-import { readCurrentMemberId } from '../../lib/household/current-member'
+import { readCurrentMemberId, setCurrentMemberId } from '../../lib/household/current-member'
 import { validateMemberName } from '../../lib/household/edit-member'
 import { logError } from '../../lib/logger'
 import { nextMemberColor } from '../../lib/member-colors'
@@ -485,8 +485,10 @@ export function HouseholdJoinHost() {
         color: nextMemberColor(members.map((m) => m.color)),
         role: 'admin',
       })
+      // Stored directly: setCurrentMember does not know the new member until a render after the refresh, and
+      // would store nobody (issue #498).
+      await setCurrentMemberId(await getDb(), created.id)
       await refresh()
-      await setCurrentMember(created.id)
       finish()
     } catch (err) {
       logError('sync', err, { op: 'addMe' })

@@ -34,12 +34,9 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
   const [afterDismiss] = useState(() => createAfterDismiss())
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
 
+  // A tap on the member already shown as current is a choice too, and is stored (issue #498).
   const choose = (id: string) => {
     if (switchingTo) return
-    if (id === currentMember?.id) {
-      onClose()
-      return
-    }
     setSwitchingTo(id)
     afterDismiss.arm(() => {
       void (async () => {

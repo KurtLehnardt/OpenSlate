@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getDb, getRepos } from '../../lib/db/client';
 import { storedDeviceMode } from '../../lib/device-mode-store';
+import { readSelfMemberId } from '../../lib/household/current-member';
+import { isPadDevice } from '../useDeviceMode';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
 import { householdTodayKey } from '../../lib/dates';
@@ -131,10 +133,14 @@ function useCompleteRunner() {
     });
   };
 
+  // Skipping and undoing a skip are free for yourself only. On a shared display where nobody tapped the current
+  // member, nobody is "yourself", so that member's chores take the PIN too (issue #498). Read when the action runs.
+  const selfId = async () => readSelfMemberId(await getDb(), currentMember?.id, { isPad: isPadDevice() });
+
   const skip = async (task: CompletableTask, memberId: string) => {
     const repos = await getRepos();
     return skipTaskFor(task, memberId, {
-      actorId: currentMember?.id,
+      actorId: await selfId(),
       actorIsStored: currentMemberStored,
       activeMemberIds: members.map((m) => m.id),
       dayStartIso: householdDayWindow(timezone).startIso,
@@ -167,7 +173,7 @@ function useCompleteRunner() {
    */
   const undoCompletion = async (completionId: string) => (await getRepos()).tasks.undoCompletion(completionId);
 
-  return { run, skip, unskip, undoCompletion, refresh, currentMember };
+  return { run, skip, unskip, undoCompletion, refresh, currentMember, selfId };
 }
 
 /**
@@ -244,12 +250,12 @@ export function useSkipTask() {
  * unassigned chore.
  */
 export function useUndoSkip() {
-  const { unskip, refresh, currentMember } = useCompleteRunner();
+  const { unskip, refresh, selfId } = useCompleteRunner();
 
   return useMutation({
-    mutationFn: ({ task, memberId, name }: { task: { id: string }; memberId: string; name?: string }) =>
+    mutationFn: async ({ task, memberId, name }: { task: { id: string }; memberId: string; name?: string }) =>
       undoSkipFor(task.id, memberId, {
-        actorId: currentMember?.id,
+        actorId: await selfId(),
         requireAdmin: (reason) => requireAdminAccess(reason),
         unskip: (taskId, id) => unskip({ id: taskId }, id),
         targetName: name,

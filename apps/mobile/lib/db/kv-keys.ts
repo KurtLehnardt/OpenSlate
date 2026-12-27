@@ -5,6 +5,14 @@
 export const KV_KEYS = {
   /** The member using this device (the "who am I" picker). */
   currentMemberId: 'current_member_id',
+  /**
+   * The member a person tapped on this device (Switch profile, the start-up picker, "Who are you?" after joining;
+   * issue #498). current_member_id is also written by the onboarding wizard and restored from a backup, so a shared
+   * display counts a member as "yourself" only when this names the current member (lib/household/current-member.ts).
+   * Device state: never synced (kv is never in change_log), not in BACKUP_KV_KEYS, cleared by restore, by erase and
+   * when the device becomes a shared display.
+   */
+  tappedMemberId: 'tapped_member_id',
   /** '1' once onboarding has finished. */
   onboardingComplete: 'onboarding_complete',
   /**
