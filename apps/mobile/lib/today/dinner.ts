@@ -1,0 +1,23 @@
+/**
+ * The dinner tile's side of the calendar and its words (docs/specs/today-screen.md 3.3, 3.4). Pure.
+ */
+import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
+import { MEAL_SERIES_KIND, mealSeriesSourceName } from '../external-calendar/meals/provider'
+import { isExternalCalendarEvent } from '../external-calendar/to-calendar-event'
+
+/**
+ * Whether an event is the calendar's picture of a dinner: the event of a planned one, or a repeating one, which the
+ * calendar shows without storing it. The latter is known by the category's name, which no two categories share.
+ */
+export function dinnerEvents(categoryName: string): (event: CalendarEventData) => boolean {
+  const source = mealSeriesSourceName(categoryName)
+  return (event) =>
+    event.meal_type === 'dinner' || (isExternalCalendarEvent(event) && event.external.sourceKind === MEAL_SERIES_KIND && event.sourceName === source)
+}
+
+/** The line below the dish: "with green salad", "with fruit, 2 more"; null for a meal of one dish. */
+export function sidesLine(titles: readonly string[]): string | null {
+  if (titles.length < 2) return null
+  const more = titles.length - 2
+  return `with ${titles[1]}${more > 0 ? `, ${more} more` : ''}`
+}
