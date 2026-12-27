@@ -94,30 +94,41 @@ interface RowPartsProps {
   styles: TodayStyles
 }
 
-/** Time, colour bar, title, avatars. Only the words in the middle stretch (docs/specs/today-screen.md 3.3). */
+/**
+ * Time, colour bar, title, avatars. Only the words in the middle stretch (docs/specs/today-screen.md 3.3). Stacked, the
+ * title stands below the time and the avatars and has the whole width, so that no word of it is broken.
+ */
 function RowParts({ event, lead, leadTone, leadStyle, leadWidth, second, metrics, styles }: RowPartsProps) {
   const color = useEventColor()(event)
+  const { stacked } = metrics
   const time = (
-    <TodayText tone={leadTone} style={[leadStyle, !metrics.stacked && leadWidth]} numberOfLines={linesOf(metrics, 1)}>
+    <TodayText tone={leadTone} style={[leadStyle, stacked ? styles.words : leadWidth]} numberOfLines={linesOf(metrics, 1)}>
       {lead}
     </TodayText>
   )
+  const avatars = event.assignees?.length ? <MemberAvatarStack members={event.assignees} size={metrics.avatar} max={MAX_AVATARS} fixed /> : null
   return (
     <>
-      {metrics.stacked ? null : time}
+      {stacked ? null : time}
       <View style={[styles.bar, { backgroundColor: color }]} />
       <View style={styles.words}>
-        {metrics.stacked ? time : null}
+        {stacked ? (
+          <View style={styles.stackedHead}>
+            {time}
+            {avatars}
+          </View>
+        ) : null}
         <TodayText style={styles.title} numberOfLines={linesOf(metrics, 2)}>
           {event.title}
         </TodayText>
+        {/* Until when: never cut. */}
         {second ? (
-          <TodayText tone="textSecondary" style={styles.second} numberOfLines={linesOf(metrics, 1)}>
+          <TodayText tone="textSecondary" style={styles.second}>
             {second}
           </TodayText>
         ) : null}
       </View>
-      {event.assignees?.length ? <MemberAvatarStack members={event.assignees} size={metrics.size.avatar} max={MAX_AVATARS} /> : null}
+      {stacked ? null : avatars}
     </>
   )
 }

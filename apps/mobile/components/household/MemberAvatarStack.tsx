@@ -4,7 +4,7 @@ import { Text } from '../ui/Text'
 import { assigneesLabel, visibleAvatars, type AssignableMember } from '../../lib/member-assign'
 import { readableOnLoose, useAppTheme } from '../../theme'
 import { dimmedColors } from '../../theme/dim'
-import { MemberAvatar } from './MemberAvatar'
+import { FIXED, MemberAvatar } from './MemberAvatar'
 
 interface MemberAvatarStackProps {
   /** The members to show, primary first. */
@@ -15,6 +15,8 @@ interface MemberAvatarStackProps {
   max?: number
   /** Fainter, for a past event. */
   dim?: boolean
+  /** The letters keep to their circles, for a caller whose `size` grows with the text. */
+  fixed?: boolean
 }
 
 /**
@@ -23,7 +25,7 @@ interface MemberAvatarStackProps {
  * member's name, so VoiceOver reads "Assigned to Ann and Bo" once instead of
  * each initial. A member with a picture (#257) shows it in place of the initial.
  */
-export function MemberAvatarStack({ members, size = 24, max = 3, dim = false }: MemberAvatarStackProps) {
+export function MemberAvatarStack({ members, size = 24, max = 3, dim = false, fixed = false }: MemberAvatarStackProps) {
   const { colors } = useAppTheme()
   if (members.length === 0) return null
   const { shown, extra } = visibleAvatars(members, max)
@@ -52,12 +54,15 @@ export function MemberAvatarStack({ members, size = 24, max = 3, dim = false }: 
             textStyle={[styles.initial, font]}
             style={[ring, i > 0 && { marginLeft: -size / 3 }]}
             faded={dim}
+            fixed={fixed}
           />
         )
       })}
       {extra > 0 ? (
         <View style={[styles.more, circle, { backgroundColor: colors.surfaceSecondary, marginLeft: -size / 3 }]}>
-          <Text style={[styles.initial, font, { color: colors.textSecondary }]}>+{extra}</Text>
+          <Text style={[styles.initial, font, { color: colors.textSecondary }]} {...(fixed ? FIXED : null)}>
+            +{extra}
+          </Text>
         </View>
       ) : null}
     </View>

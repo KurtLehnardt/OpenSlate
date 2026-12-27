@@ -43,10 +43,11 @@ it('the total text factor never passes 2', () => {
 
 describe('todayMetrics', () => {
   it('sizes for the wall, and for reading from close by', () => {
-    expect(metrics().size).toMatchObject({ date: 40, clock: 56, chip: 22, chipDetail: 20, label: 24, cardTitle: 40, cardAvatar: 48, time: 24, title: 28, second: 22, avatar: 36, heading: 22, footer: 22 })
+    expect(metrics().size).toMatchObject({ date: 40, clock: 56, chip: 22, chipDetail: 20, label: 24, cardTitle: 40, time: 24, title: 28, second: 22, heading: 22, footer: 22 })
     const narrow = metrics({ width: 393 })
-    expect(narrow.size).toMatchObject({ date: 28, chip: 17, chipDetail: 15, label: 17, cardTitle: 28, cardAvatar: 36, time: 17, title: 20, second: 17, avatar: 28, heading: 17, footer: 17 })
+    expect(narrow.size).toMatchObject({ date: 28, chip: 17, chipDetail: 15, label: 17, cardTitle: 28, time: 17, title: 20, second: 17, heading: 17, footer: 17 })
     expect(narrow.clockSize).toBe(0)
+    expect([metrics().avatar, metrics().cardAvatar, narrow.avatar, narrow.cardAvatar]).toEqual([36, 48, 28, 36])
     // A phone in landscape has the medium form in the small sizes, and no clock.
     const phone = metrics({ width: 852, height: 340, isPad: false })
     expect([phone.form, phone.size, phone.clockSize]).toEqual(['medium', narrow.size, 0])
@@ -56,15 +57,16 @@ describe('todayMetrics', () => {
     expect([at(1).row.minHeight, at(1.25).row.minHeight, at(1.5).row.minHeight]).toEqual([60, 75, 90])
     expect([at(1).footerHeight, at(1.25).footerHeight]).toEqual([46, 58])
     expect([at(1).clockSize, at(1.25).clockSize, at(1.5).clockSize]).toEqual([56, 70, 70])
+    expect([at(1.25).avatar, at(1.5).avatar, at(2).avatar]).toEqual([45, 54, 42])
     expect([at(1.25).dateSize, at(1.5).dateSize, at(2).dateSize]).toEqual([50, 60, 42])
   })
   it('"roomy" gives rows and gaps more air', () => {
     const roomy = metrics({ spacing: 'roomy' })
     expect([roomy.gap, roomy.row.minHeight, roomy.row.paddingVertical, roomy.chip.minHeight]).toEqual([12, 72, 9, 53])
   })
-  it('every target is at least 44 high', () => {
-    for (const width of [320, 393, 507, 678, 768, 928, 1270]) for (const isPad of [true, false]) {
-      const m = metrics({ width, isPad })
+  it('every target is at least 44 high, with the smallest Dynamic Type too', () => {
+    for (const width of [320, 393, 507, 678, 768, 928, 1270]) for (const isPad of [true, false]) for (const factor of [0.82, 1, 2]) {
+      const m = metrics({ width, isPad, factor })
       expect(Math.min(m.row.minHeight, m.now.minHeight, m.chip.minHeight, m.footerHeight)).toBeGreaterThanOrEqual(44)
     }
   })

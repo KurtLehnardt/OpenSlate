@@ -24,6 +24,7 @@ export function totalTextFactor(appFactor: number, osScale: number): number {
 /** From here on the clock and the date stop growing: they are large as they are. */
 const MAX_CLOCK_FACTOR = 1.25
 const MAX_DATE_FACTOR = 1.5
+const MAX_AVATAR_FACTOR = 1.5
 /** Narrower than this, in points of unscaled text, the time stands above the title instead of beside it. */
 const STACK_BELOW = 300
 /** The medium form scrolls when the agenda would get less than this. */
@@ -50,8 +51,11 @@ export const lineHeight = (fontSize: number): number => Math.round(fontSize * 1.
 
 export interface TodayMetrics {
   form: TodayForm
-  /** Font sizes and avatar diameters before text scaling. */
-  size: typeof WALL
+  /** Font sizes before text scaling. */
+  size: Omit<typeof WALL, 'avatar' | 'cardAvatar'>
+  /** Diameters. They grow with the text, up to MAX_AVATAR_FACTOR, and leave the rest of the row to the title. */
+  avatar: number
+  cardAvatar: number
   /** What text is multiplied by in the end. */
   factor: number
   /** Font sizes of the header, with their limits already applied. */
@@ -106,7 +110,8 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
   const narrow = form === 'narrow'
   const near = narrow || !isPad
   const size = near ? NEAR : WALL
-  const grow = (points: number) => Math.round(points * factor)
+  // Smaller text (Dynamic Type) makes nothing smaller that is tapped.
+  const grow = (points: number) => Math.round(points * Math.max(1, factor))
   const stacked = narrow && width / factor < STACK_BELOW
   const air = roomySheet(
     {
@@ -126,6 +131,8 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
   return {
     form,
     size,
+    avatar: Math.round(size.avatar * Math.min(factor, MAX_AVATAR_FACTOR)),
+    cardAvatar: Math.round(size.cardAvatar * Math.min(factor, MAX_AVATAR_FACTOR)),
     factor,
     dateSize,
     clockSize,
@@ -162,9 +169,10 @@ const avatarsWidth = (n: number, size: number) => (n === 0 ? 0 : ROW_GAP + size 
 export function unitHeights(m: TodayMetrics, width: number) {
   const line = (fontSize: number) => lineHeight(fontSize) * m.factor
   const titleWidth = (text: EventText, inset: number) =>
-    width - inset - m.timeColumn - ROW_GAP - BAR_WIDTH - ROW_GAP - avatarsWidth(text.avatars, m.size.avatar)
+    width - inset - m.timeColumn - ROW_GAP - BAR_WIDTH - ROW_GAP - avatarsWidth(text.avatars, m.avatar)
   const titleLines = (text: EventText, inset: number) => textLines(text.title, m.size.title * m.factor, titleWidth(text, inset), 2)
-  const row = (text: EventText) => Math.max(m.row.minHeight, titleLines(text, 0) * line(m.size.title) + 2 * m.row.paddingVertical)
+  const row = (text: EventText) =>
+    Math.max(m.row.minHeight, Math.max(titleLines(text, 0) * line(m.size.title), text.avatars > 0 ? m.avatar : 0) + 2 * m.row.paddingVertical)
   return {
     chips(chips: readonly { title: string; detail: boolean }[]): number {
       const chipWidth = (width - m.gap) / 2 - 2 * m.chip.paddingHorizontal
@@ -179,7 +187,7 @@ export function unitHeights(m: TodayMetrics, width: number) {
     card(text: EventText, detail: boolean): number {
       const inner = width - 2 * m.card.paddingHorizontal
       return (
-        m.card.paddingTop + Math.max(line(m.size.label), text.avatars > 0 ? m.size.cardAvatar : 0) +
+        m.card.paddingTop + Math.max(line(m.size.label), text.avatars > 0 ? m.cardAvatar : 0) +
         CARD_TITLE_GAP + textLines(text.title, m.size.cardTitle * m.factor, inner, 2) * line(m.size.cardTitle) +
         (detail ? CARD_DETAIL_GAP + line(m.size.detail) : 0) + m.card.paddingBottom
       )

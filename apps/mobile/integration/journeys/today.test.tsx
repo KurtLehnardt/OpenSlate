@@ -4,6 +4,7 @@
  */
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { layout } from '../../components/testing/rn-dom-mock'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { saveTodaySettings } from '../../lib/today/store'
@@ -318,6 +319,12 @@ describe('the agenda', () => {
     expect(rows).toBeLessThan(12)
     expect(app.screen.getByLabel(`${12 - rows} more later: see the whole day`)).toBeTruthy()
     expect(app.screen.queryByText('Tomorrow')).toBeNull()
+
+    // A row turns out to be three rows high: two others give way, and are counted.
+    await act(async () => layout(app.screen.getByLabel(/^Event 2, /).parentElement!, 880, 180))
+    await app.waitForIdle()
+    expect(spoken(app).filter((l) => l.includes('Event '))).toHaveLength(rows - 2)
+    expect(app.screen.getByLabel(`${12 - rows + 2} more later: see the whole day`)).toBeTruthy()
   })
 })
 

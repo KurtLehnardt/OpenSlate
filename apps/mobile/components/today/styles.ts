@@ -15,7 +15,7 @@ export function makeStyles(colors: Palette, m: TodayMetrics) {
     when: { flex: 1 },
     date: { ...type(m.dateSize), fontWeight: '700' },
     away: { ...type(m.size.second) },
-    clock: { ...type(m.clockSize), fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] },
+    clock: { ...type(m.clockSize), fontWeight: '700', letterSpacing: -0.5 },
 
     agenda: { gap: m.gap },
     chips: { flexDirection: m.stacked ? 'column' : 'row', gap: m.gap },
@@ -34,6 +34,7 @@ export function makeStyles(colors: Palette, m: TodayMetrics) {
     },
     bar: { width: BAR_WIDTH, alignSelf: 'stretch', marginVertical: 4, borderRadius: BAR_WIDTH / 2 },
     words: { flex: 1 },
+    stackedHead: { flexDirection: 'row', alignItems: 'center', gap: ROW_GAP },
     time: { ...type(m.size.time), fontWeight: '600' },
     timeColumn: { width: m.timeColumn },
     // The card's border and padding are taken off, so the bars of the card and of the rows below stand in one line.

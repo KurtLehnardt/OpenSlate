@@ -84,7 +84,7 @@ export const AgendaCard = memo(function AgendaCard({ card, clock, today, hasAllD
     sentence: cardSentence(card, formatHHmm),
     onPress: () => onOpen(event),
     styles,
-    avatars: event.assignees?.length ? <MemberAvatarStack members={event.assignees} size={metrics.size.cardAvatar} max={MAX_AVATARS} /> : null,
+    avatars: event.assignees?.length ? <MemberAvatarStack members={event.assignees} size={metrics.cardAvatar} max={MAX_AVATARS} fixed /> : null,
     children: (
       <>
         <TodayText style={styles.cardTitle} numberOfLines={linesOf(metrics, 2)}>

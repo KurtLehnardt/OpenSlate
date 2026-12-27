@@ -26,6 +26,9 @@ const LINE_HEIGHT = 1.3
 /** A joined emoji this iPadOS has no single picture for is drawn as its parts side by side: shrink to fit. */
 const JOINER = '\u200D'
 
+/** Neither Dynamic Type nor the text size setting. */
+export const FIXED = { allowFontScaling: false, maxTextScale: 1 } as const
+
 interface FaceProps {
   /** members.avatar_url as stored. */
   avatar: string | null | undefined
@@ -40,12 +43,19 @@ interface FaceProps {
   border?: number
   /** Fainter, for a past event. */
   faded?: boolean
+  /** The initial keeps to its circle too, for a caller whose circles grow with the text themselves. */
+  fixed?: boolean
 }
 
 /** What goes inside a member's circle. For a circle that is a button itself; otherwise use MemberAvatar. */
-export function AvatarFace({ avatar, initial, size, textColor, textStyle, border = 0, faded = false }: FaceProps) {
+export function AvatarFace({ avatar, initial, size, textColor, textStyle, border = 0, faded = false, fixed = false }: FaceProps) {
   const emoji = avatarEmoji(avatar)
-  if (!emoji) return <Text style={[textStyle, { color: textColor }]}>{initial}</Text>
+  if (!emoji)
+    return (
+      <Text style={[textStyle, { color: textColor }]} {...(fixed ? FIXED : null)}>
+        {initial}
+      </Text>
+    )
   const inside = size - 2 * border
   const fontSize = inside <= SMALL_INSIDE ? Math.floor(inside * OF_SMALL_INSIDE) : Math.round(Math.min(size * OF_CIRCLE, inside * OF_INSIDE))
   return (
