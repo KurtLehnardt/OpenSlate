@@ -191,6 +191,20 @@ describe('dinner', () => {
     expect(inAgenda(app, 'lasagna')).toEqual([])
   })
 
+  it('a category renamed while the tile is shown: its repeating meals stay out of the agenda', async () => {
+    const app = await today(WEEK)
+    await arrives(app, ({ repos }) => repos.households.patchSettings({ meal_plan: { categories: { dinner: { name: 'Supper' } } } }))
+    expect(tiles(app)[0]).toBe('Supper')
+    expect(inAgenda(app, 'Taco night')).toEqual([])
+  })
+
+  it("today's lunch is not dinner", async () => {
+    // In the morning, so that the lunch is still to come.
+    const app = await today((home) => meal(home, TODAY, 'lunch', ['Soup'], true), { now: '2026-12-01T09:00:00' })
+    expect(tiles(app)[1]).toBe('Dinner: Not planned')
+    expect(inAgenda(app, 'Soup')).toHaveLength(1)
+  })
+
   it('a hidden dinner category: no tile and no dinner event; shown again, both rules are back', async () => {
     const app = await today(async (home) => {
       await WEEK(home)
@@ -382,6 +396,23 @@ describe('groceries', () => {
   })
 })
 
+describe('a list that cannot be made', () => {
+  it('Add says so and stays; the next tap makes it', async () => {
+    const app = await today()
+    app.allowConsoleError(/disk full/)
+    const repos = await app.repos()
+    const real = repos.lists.create
+    repos.lists.create = () => Promise.reject(new Error('disk full'))
+    await app.press('Add to Groceries')
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not create the list', message: 'disk full' })
+    expect(app.route().pathname).toBe('/today')
+    await app.answerAlert('OK')
+    repos.lists.create = real
+    await app.press('Add to Groceries')
+    expect([app.route().pathname.startsWith('/list/'), app.db.all('SELECT * FROM lists').length]).toEqual([true, 1])
+  })
+})
+
 describe('reading', () => {
   /** Makes a read fail or wait, from now on, until released. */
   async function reads(app: App, repo: 'meals' | 'lists', method: 'listRange' | 'listWithItems') {
@@ -561,8 +592,10 @@ describe('cost', () => {
     const app = await renderApp({ seed: family(undefined, false), now: AFTERNOON })
     const keys = app.natives.queryClients.flatMap((c) => c.getQueryCache().getAll().map((q) => q.queryKey[0]))
     expect(keys.filter((k) => k === 'today-tiles' || k === 'lists')).toEqual([])
+    const reads = readsFrom(app)
     await app.openLink('/today')
     expect(drawn.texts).toEqual([])
+    expect(reads.filter((k) => k === 'today-tiles' || k === 'lists')).toEqual([])
   })
 
   it('at rest the tiles are not drawn again and nothing is read, in front or behind another tab', async () => {
