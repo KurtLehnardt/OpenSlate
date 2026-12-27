@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -162,7 +162,8 @@ interface AgendaRegionProps {
   width: number
 }
 
-function AgendaRegion({ agenda, view, unread, clock, part, measure, onOpenDay, width }: AgendaRegionProps) {
+/** Drawn again only when something in it changes: not when a calendar is read again and still fails, for example. */
+const AgendaRegion = memo(function AgendaRegion({ agenda, view, unread, clock, part, measure, onOpenDay, width }: AgendaRegionProps) {
   const { styles, metrics } = part
   const { today, allDay, card } = agenda
   return (
@@ -222,7 +223,7 @@ function AgendaRegion({ agenda, view, unread, clock, part, measure, onOpenDay, w
       <AgendaFooter part={part} counts={view.footer} width={width} onPress={onOpenDay} />
     </>
   )
-}
+})
 
 /** Room for the chevron and the gap before it. */
 const CHEVRON_ROOM = 40

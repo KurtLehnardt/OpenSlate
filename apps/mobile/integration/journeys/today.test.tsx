@@ -47,11 +47,27 @@ vi.mock('../../components/household/MemberAvatarStack', async (original) => {
     },
   }
 })
-// Holds back the calendars of the device while a gate is set.
-const slow = vi.hoisted(() => ({ gate: null as Promise<void> | null }))
+// The heights the last plan of the agenda was given.
+const planned = vi.hoisted(() => ({ heights: [] as string[] }))
+vi.mock('../../lib/today/units', async (original) => {
+  const m = await original<typeof import('../../lib/today/units')>()
+  return {
+    ...m,
+    agendaView: (input: Parameters<typeof m.agendaView>[0]) => {
+      planned.heights = [...input.measured.keys()]
+      return m.agendaView(input)
+    },
+  }
+})
+// Holds back the calendars of the device while a gate is set, or makes them fail.
+const slow = vi.hoisted(() => ({ gate: null as Promise<void> | null, fail: false }))
 vi.mock('../../lib/external-calendar/device/calendars', async (original) => {
   const m = await original<typeof import('../../lib/external-calendar/device/calendars')>()
-  return { ...m, loadDeviceCalendars: async (...args: Parameters<typeof m.loadDeviceCalendars>) => (await slow.gate, m.loadDeviceCalendars(...args)) }
+  return { ...m, loadDeviceCalendars: async (...args: Parameters<typeof m.loadDeviceCalendars>) => {
+    await slow.gate
+    if (slow.fail) throw new Error('EventKit')
+    return m.loadDeviceCalendars(...args)
+  } }
 })
 // The order of the tab routes, hidden ones too: Back from another tab leads to the first.
 const rail = vi.hoisted(() => ({ routes: [] as string[] }))
@@ -68,7 +84,7 @@ vi.mock('../../components/layout/RailTabBar', async (original) => {
 const forget = () => void Object.assign(drawn, { texts: [], agendas: 0, avatars: 0 })
 beforeEach(() => {
   forget()
-  slow.gate = null
+  Object.assign(slow, { gate: null, fail: false })
 })
 
 const MINUTE = 60_000
@@ -252,6 +268,27 @@ describe('the agenda', () => {
     expect(app.route().pathname).toBe('/today')
   })
 
+  it('the footer opens the day of Today, for everybody, whatever the calendar showed; a visit by its tab keeps the filter', async () => {
+    const app = await today()
+    const heading = () => app.screen.queryByText(/^[A-Z][a-z]+day, [A-Z][a-z]+ \d+$/)?.textContent
+    const filtered = () => ['All members', /^Ann/, 'Leo'].map((chip) => app.screen.getByLabel(chip).getAttribute('aria-selected'))
+    await app.press('Calendar tab')
+    await app.press('Day view')
+    await app.press('Next day')
+    await app.press('Leo')
+    expect([heading(), ...filtered()]).toEqual(['Wednesday, December 2', 'false', 'false', 'true'])
+    expect(app.screen.queryByLabel(/^Vet, /)).toBeNull()
+
+    await app.press('Today tab')
+    await app.press('Calendar tab')
+    expect([heading(), ...filtered()]).toEqual(['Wednesday, December 2', 'false', 'false', 'true'])
+
+    await app.press('Today tab')
+    await app.press(/see the whole day$/)
+    expect([heading(), ...filtered()]).toEqual(['Tuesday, December 1', 'true', 'false', 'false'])
+    expect(app.screen.getByLabel(/^Book club, /)).toBeTruthy()
+  })
+
   it("an event of the device's own calendar stands among the others and opens its own screen", async () => {
     const app = await renderApp({
       seed: async (ctx) => {
@@ -368,6 +405,25 @@ describe('the agenda', () => {
     await app.waitForIdle()
     expect(spoken(app).filter((l) => l.includes('Event '))).toHaveLength(rows - 2)
     expect(app.screen.getByLabel(`${12 - rows + 2} more later: see the whole day`)).toBeTruthy()
+    // The ones that are only measured cannot be tapped either: below the last row there is nothing to see.
+    const row = (n: number) => app.screen.getByLabel(new RegExp(`Event ${n}, `)).parentElement!
+    const last = rows - 2
+    expect([last, last + 1, last + 2].map((n) => [measuredOnly(row(n)), row(n).getAttribute('data-pointer-events')])).toEqual([
+      [false, 'auto'],
+      [true, 'none'],
+      [true, 'none'],
+    ])
+  })
+
+  it('the heights of events that are gone are forgotten', async () => {
+    const app = await today(PLANNED, { now: '2026-12-01T17:00:00' })
+    await act(async () => layout(app.screen.getByLabel(/^Book club, /).parentElement!, 880, 70))
+    await app.waitForIdle()
+    expect(planned.heights).toEqual([expect.stringMatching(/^later:.*T20:00:00$/)])
+    await app.advance(17 * HOUR)
+    await act(async () => layout(app.screen.getByLabel(/^Science fair, /).parentElement!, 880, 100))
+    await app.waitForIdle()
+    expect(planned.heights).toEqual([expect.stringMatching(/^first:.*2026-12-04T13:00:00$/)])
   })
 })
 
@@ -412,7 +468,7 @@ describe('reading', () => {
   })
 
   /** Friday, 4 December, with an event only in a calendar of the device. */
-  const deviceOnly = (show = true): RenderAppOptions => ({
+  const deviceOnly = (show = true): RenderAppOptions & { seed: SeedFn } => ({
     seed: async (ctx) => {
       await family([], show)(ctx)
       const { patchDeviceSettings } = await import('../../lib/external-calendar/device/settings')
@@ -494,10 +550,263 @@ describe('reading', () => {
     expect(spoken(app)).toEqual(['Friday, December 4, 9:00 AM', 'Try again'])
     expect(app.screen.has('Could not load the calendar')).toBe(true)
     await own.release()
+    // Try again reads the external calendars as well: what changed in them meanwhile shows.
+    app.natives.calendar.events.splice(0, 1, { ...DEVICE_EVENT, title: 'Dentist, moved' })
+    const reads = readsFrom(app)
     await app.press('Try again')
+    expect(reads.filter((key) => key.endsWith('"device"]')).length).toBeGreaterThan(0)
     expect(app.screen.getByLabel(/^Next, in 1 hour: Haircut/)).toBeTruthy()
-    expect(app.screen.getByLabel(new RegExp(`^${DEVICE_EVENT.title}, 1:00 to 2:00 PM`))).toBeTruthy()
+    expect(app.screen.getByLabel(/^Dentist, moved, 1:00 to 2:00 PM/)).toBeTruthy()
     await app.advance(30_000)
+  })
+
+  const LOADED = /^Next, in .*: Dentist, 1:00 to 2:00 PM/
+  const nothingSaid = () => expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+  /** The app sleeps, no timer running, and is in front again at `time`. */
+  async function wake(app: App, time: string) {
+    await appState(app, 'background')
+    vi.setSystemTime(new Date(time))
+    await act(async () => {
+      app.natives.appState.current = 'active'
+      for (const listener of [...app.natives.appState.listeners]) listener('active')
+      await vi.advanceTimersByTimeAsync(0)
+    })
+  }
+
+  it('a calendar that cannot be read is not an empty one: said, and Try again reads it', async () => {
+    const app = await renderApp(deviceOnly())
+    app.allowConsoleError(/EventKit/)
+    await app.advance(10_000)
+    slow.fail = true
+    await app.press('Today tab')
+    const failed = ['Friday, December 4, 9:00 AM', 'Try again', 'See the calendar']
+    expect(spoken(app)).toEqual(failed)
+    expect(app.screen.has('Could not load the calendar')).toBe(true)
+
+    // It fails again: the words say that it was tried, and nothing else moves.
+    let answer = () => {}
+    slow.gate = new Promise<void>((resolve) => (answer = resolve))
+    await tap(app, 'Try again')
+    await pass(1000)
+    expect([app.screen.has('Loading the calendar'), app.screen.getByLabel('Try again').getAttribute('aria-disabled')]).toEqual([true, 'true'])
+    expect(spoken(app)).toEqual(failed)
+    answer()
+    await app.waitForIdle()
+    expect([app.screen.has('Could not load the calendar'), app.screen.getByLabel('Try again').getAttribute('aria-disabled')]).toEqual([true, null])
+
+    slow.fail = false
+    await app.press('Try again')
+    expect(app.screen.getByLabel(LOADED)).toBeTruthy()
+    expect(app.screen.queryByLabel('Try again')).toBeNull()
+    nothingSaid()
+    await app.advance(30_000)
+  })
+
+  it('a calendar that hangs: loading, then said; the next poll finds it', async () => {
+    const app = await renderApp(deviceOnly())
+    app.allowConsoleError(/did not answer/)
+    await app.advance(10_000)
+    let answer = () => {}
+    slow.gate = new Promise<void>((resolve) => (answer = resolve))
+    await tap(app, 'Today tab')
+    await pass(9_000)
+    expect(spoken(app)).toEqual(['Friday, December 4, 9:00 AM', 'Loading the calendar'])
+    await pass(2_000)
+    expect(app.screen.has('Could not load the calendar')).toBe(true)
+    answer()
+    slow.gate = null
+    await app.advance(5 * MINUTE)
+    expect(app.screen.getByLabel(LOADED)).toBeTruthy()
+    nothingSaid()
+    await app.advance(30_000)
+  })
+
+  it('a calendar that fails at midnight: its event of the new day was listed, so the day is not called free', async () => {
+    const app = await renderApp({ ...deviceOnly(), now: '2026-12-03T23:58:30' })
+    app.allowConsoleError(/EventKit/)
+    await app.advance(5_000)
+    await app.press('Today tab')
+    expect([app.screen.has('Nothing planned today'), app.screen.queryByLabel(/^Dentist/) !== null]).toEqual([true, true])
+    slow.fail = true
+    forget()
+    await app.advance(100_000)
+    expect(spoken(app)[0]).toBe('Friday, December 4, 12:00 AM')
+    expect(app.screen.has('Could not load the calendar')).toBe(true)
+    nothingSaid()
+    slow.fail = false
+    await app.advance(5 * MINUTE)
+    expect(app.screen.getByLabel(LOADED)).toBeTruthy()
+    nothingSaid()
+    await app.advance(30_000)
+  })
+
+  it.each([
+    ['two nights, over which its days still hold today', '2026-12-04T20:00:00', '2026-12-06T10:00:00'],
+    ['a few hours of the same day', '2026-12-06T07:00:00', '2026-12-06T10:00:00'],
+  ])('back after %s: an old answer does not say that the day is free', async (_, now, later) => {
+    const app = await renderApp({ ...deviceOnly(), now })
+    app.natives.calendar.events.length = 0
+    app.allowConsoleError(/EventKit/)
+    await app.advance(5_000)
+    await app.press('Today tab')
+    expect(app.screen.has('Nothing planned today')).toBe(true)
+    await app.advance(30_000)
+
+    app.natives.calendar.events.push({ ...DEVICE_EVENT, title: 'Birthday lunch', startDate: '2026-12-06T18:00:00.000Z', endDate: '2026-12-06T19:00:00.000Z' })
+    let answer = () => {}
+    slow.gate = new Promise<void>((resolve) => (answer = resolve))
+    await wake(app, later)
+    const quiet = ['Sunday, December 6, 10:00 AM']
+    expect([spoken(app), app.screen.has('Nothing planned today')]).toEqual([quiet, false])
+    await pass(1000)
+    expect(spoken(app)).toEqual([...quiet, 'Loading the calendar'])
+    // It cannot be read: the old answer still does not count.
+    slow.fail = true
+    answer()
+    await pass(5_000)
+    expect([app.screen.has('Could not load the calendar'), app.screen.has('Nothing planned today')]).toEqual([true, false])
+    Object.assign(slow, { gate: null, fail: false })
+    await app.press('Try again')
+    expect(app.screen.getByLabel(/^Next, in 3 hours: Birthday lunch/)).toBeTruthy()
+    await app.advance(30_000)
+  })
+
+  it('one failed poll says nothing: the last answer is still recent; when no poll succeeds, it is said', async () => {
+    const app = await renderApp(deviceOnly())
+    app.natives.calendar.events.length = 0
+    app.allowConsoleError(/EventKit/)
+    await app.press('Today tab')
+    await app.advance(10_000)
+    slow.fail = true
+    forget()
+    await app.advance(6 * MINUTE)
+    expect([app.screen.has('Nothing planned today'), app.screen.queryByLabel('Try again')]).toEqual([true, null])
+    await app.advance(15 * MINUTE)
+    expect([app.screen.has('Nothing planned today'), app.screen.has('Could not load the calendar')]).toEqual([false, true])
+    await app.advance(30_000)
+  })
+
+  it('back from another tab: what is older than a poll is read again at once, once', async () => {
+    const app = await renderApp(deviceOnly())
+    // Its first visit writes to the settings table, which reads the external calendars again.
+    await app.press('Tasks tab')
+    await app.press('Today tab')
+    await app.advance(10_000)
+    const reads = readsFrom(app)
+    const device = () => reads.filter((key) => key.endsWith('"device"]')).length
+    await app.press('Tasks tab')
+    await app.advance(MINUTE)
+    await app.press('Today tab')
+    expect(device()).toBe(0)
+    await app.press('Tasks tab')
+    await app.advance(20 * MINUTE)
+    expect(device()).toBe(0)
+    app.natives.calendar.events.splice(0, 1, { ...DEVICE_EVENT, title: 'Moved dentist' })
+    await app.press('Today tab')
+    expect(app.screen.getByLabel(/^Next, in .*: Moved dentist/)).toBeTruthy()
+    // The month of the calendar tab and the days of Today, as with every poll.
+    expect(device()).toBe(2)
+    await app.advance(30_000)
+  })
+
+  it('some calendars could not be read: the events that could stay, with one quiet line that a failing poll does not touch', async () => {
+    const options = deviceOnly()
+    const app = await renderApp({
+      ...options,
+      seed: async (ctx) => {
+        await options.seed(ctx)
+        const { id } = (await ctx.driver.get<{ id: string }>('SELECT id FROM households'))!
+        await ctx.repos.events.create({ household_id: id, title: 'Late dinner', start_time: '2026-12-04T19:00:00', end_time: '2026-12-04T20:00:00', memberIds: [] })
+      },
+    })
+    app.allowConsoleError(/EventKit/)
+    await app.advance(10_000)
+    let answer = () => {}
+    slow.gate = new Promise<void>((resolve) => (answer = resolve))
+    await tap(app, 'Today tab')
+    await pass(1000)
+    // The first read still runs: nothing has failed yet.
+    expect(spoken(app)).toEqual(['Friday, December 4, 9:00 AM', expect.stringMatching(/^Next, in 10 hours: Late dinner/), 'See the whole day'])
+    expect(app.screen.has('Some calendars could not be loaded')).toBe(false)
+    slow.fail = true
+    answer()
+    await app.waitForIdle()
+    const withLine = [expect.stringMatching(/^Friday/), expect.stringMatching(/^Next, in .*: Late dinner/), 'Try again', 'See the whole day']
+    expect(spoken(app)).toEqual(withLine)
+    expect(app.screen.has('Some calendars could not be loaded')).toBe(true)
+
+    // The polls fail as well: only the minute is drawn, as ever.
+    const reads = readsFrom(app)
+    forget()
+    await app.advance(11 * MINUTE)
+    expect(reads.filter((key) => key.endsWith('"device"]')).length).toBeGreaterThanOrEqual(2)
+    expect(drawn.texts.filter((t) => !/^\d+:\d\d AM$|^Next, in /.test(t))).toEqual([])
+    expect(drawn.agendas).toBe(0)
+
+    slow.fail = false
+    await app.press('Try again')
+    expect(spoken(app)).toEqual([expect.stringMatching(/^Friday/), expect.stringMatching(LOADED), expect.stringMatching(/^Late dinner/), 'See the whole day'])
+    expect(app.screen.has('Some calendars could not be loaded')).toBe(false)
+    await app.advance(30_000)
+  })
+
+  it.each([
+    ['nothing else today', [], ['Tuesday, December 1, 3:12 PM', 'Try again', 'See the calendar'], 'Could not load the calendar'],
+    ['other events today', [{ title: 'Swim class', ...on(1, '18:00', '18:45') }], ['Tuesday, December 1, 3:12 PM', expect.stringMatching(/^Next, .*Swim class/), 'Try again', 'See the whole day'], 'Some calendars could not be loaded'],
+  ])('a subscribed calendar that was never fetched on this iPad, out of reach, with %s; once fetched it is in the list', async (_, events, says, words) => {
+    let reachable = false
+    const feed = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:play@example.test', 'DTSTART:20261201T230000Z', 'DTEND:20261202T000000Z', 'SUMMARY:School play', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await family(events)(ctx)
+        const { id } = (await ctx.driver.get<{ id: string }>('SELECT id FROM households'))!
+        await ctx.repos.icsSubscriptions.create({ household_id: id, url: 'https://example.test/school.ics', name: 'School', color: MEMBER_COLORS[2] })
+      },
+      natives: (w) => {
+        w.fetchRoutes.push(({ url }) => {
+          if (url !== 'https://example.test/school.ics') return undefined
+          if (!reachable) throw new TypeError('Network request failed')
+          return new Response(feed, { status: 200 })
+        })
+      },
+      now: AFTERNOON,
+    })
+    await app.advance(10_000)
+    forget()
+    await app.press('Today tab')
+    await app.advance(12_000)
+    expect(spoken(app)).toEqual(says)
+    expect(app.screen.has(words)).toBe(true)
+    nothingSaid()
+    reachable = true
+    await app.advance(31 * MINUTE)
+    expect(app.screen.getByLabel(/School play, 6:00 to 7:00 PM/)).toBeTruthy()
+    expect(app.screen.queryByLabel('Try again')).toBeNull()
+    await app.advance(30_000)
+  })
+
+  it("a change of OpenSlate's own events cannot be read: the list stays and says so, and it is tried again by itself", async () => {
+    // No external calendar at all: nothing else polls.
+    const app = await today()
+    await app.advance(10_000)
+    app.allowConsoleError(/disk/)
+    const own = await events(app)
+    own.fail()
+    const repos = await app.repos()
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM households')!
+    await act(async () => void (await repos.events.create({ household_id: id, title: 'Haircut', start_time: '2026-12-01T19:00:00', end_time: '2026-12-01T19:30:00', memberIds: [] })))
+    await app.advance(5_000)
+    expect(app.screen.getByLabel(/Soccer practice/)).toBeTruthy()
+    expect([app.screen.has('Some calendars could not be loaded'), app.screen.queryByLabel(/^Haircut/)]).toEqual([true, null])
+    await own.release()
+    expect(app.screen.queryByLabel(/^Haircut/)).toBeNull()
+    await app.advance(5 * MINUTE)
+    expect(app.screen.getByLabel(/^Haircut, 7:00 to 7:30 PM/)).toBeTruthy()
+    expect(app.screen.has('Some calendars could not be loaded')).toBe(false)
+    // Then nothing polls any more.
+    const reads = readsFrom(app)
+    await app.advance(6 * MINUTE)
+    expect(reads.filter((key) => key.startsWith('["events"'))).toEqual([])
   })
 
   it("midnight while the new day is still being read: neither yesterday's events nor an empty screen", async () => {

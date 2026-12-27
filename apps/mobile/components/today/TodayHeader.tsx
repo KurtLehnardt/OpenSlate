@@ -1,4 +1,4 @@
-import React, { useSyncExternalStore, type ReactNode } from 'react'
+import React, { memo, useSyncExternalStore, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAwayFromHome } from '../../hooks/useTodayAgenda'
@@ -59,7 +59,7 @@ interface TodayHeaderProps {
 }
 
 /** The date, and on the wall the time (docs/specs/today-screen.md 3.3). Neither is a button. */
-export function TodayHeader({ clock, today, metrics, width, styles }: TodayHeaderProps) {
+export const TodayHeader = memo(function TodayHeader({ clock, today, metrics, width, styles }: TodayHeaderProps) {
   const { formatHHmm } = useTimeFormat()
   const away = useAwayFromHome(clock)
   const showTime = metrics.clockSize > 0
@@ -82,4 +82,4 @@ export function TodayHeader({ clock, today, metrics, width, styles }: TodayHeade
       ) : null}
     </TodayClock>
   )
-}
+})
