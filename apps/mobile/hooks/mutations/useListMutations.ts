@@ -3,6 +3,8 @@ import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { listPatch, newListRecord, type NewListInput } from './listInput';
 import type { ListType } from '../../lib/list-types';
+import type { Direction } from '../../lib/list-sections';
+import { stepItem, stepSection } from '../../lib/list-steps';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
@@ -57,10 +59,11 @@ export function useAddItem() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ listId, text }: { listId: string; text: string }) => {
+    /** sectionId: the section the item goes into (#250); none by default. */
+    mutationFn: async ({ listId, text, sectionId }: { listId: string; text: string; sectionId?: string | null }) => {
       const repos = await getRepos();
       // No sort_order: the repo appends the item after the highest existing one.
-      await repos.listItems.create({ list_id: listId, text });
+      await repos.listItems.create({ list_id: listId, text, section_id: sectionId ?? null });
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -120,31 +123,39 @@ export function useClearChecked() {
   });
 }
 
-/**
- * `items` is the FULL ordered list of the list's items: the repo renumbers
- * 0..n-1 in the order given by `sort_order` (the values only order the
- * entries; ids not listed are appended after, ids deleted meanwhile are
- * skipped). On failure the list is refetched so the UI shows the stored order.
- */
-export function useReorderItems() {
+/** One change of a list's sections (#250), or of the order of its items. A section or an item that is gone meanwhile is left alone. */
+export type SectionChange =
+  | { type: 'add'; name: string }
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'remove'; id: string }
+  | { type: 'shift'; id: string; direction: Direction }
+  /** One place up or down within the item's own section, or in a list without sections. */
+  | { type: 'shiftItem'; itemId: string; direction: Direction }
+  /** Puts an item at the end of a section, or of the items without one (null). */
+  | { type: 'moveItem'; itemId: string; sectionId: string | null };
+
+export function useChangeSections() {
   const queryClient = useQueryClient();
-  const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ items, listId }: { items: { id: string; sort_order: number }[]; listId: string }) => {
-      // One atomic renumbering; the repo keeps sort_order contiguous.
-      const orderedIds = [...items].sort((a, b) => a.sort_order - b.sort_order).map((i) => i.id);
+    mutationFn: async ({ listId, change }: { listId: string; change: SectionChange }): Promise<unknown> => {
       const repos = await getRepos();
-      await repos.listItems.reorder(listId, orderedIds);
-      return { listId };
+      switch (change.type) {
+        case 'add':
+          return repos.listSections.create({ list_id: listId, name: change.name });
+        case 'rename':
+          return repos.listSections.rename(change.id, change.name);
+        case 'remove':
+          return repos.listSections.remove(change.id);
+        case 'shift':
+          return stepSection(repos, listId, change.id, change.direction);
+        case 'shiftItem':
+          return stepItem(repos, listId, change.itemId, change.direction);
+        case 'moveItem':
+          return repos.listItems.moveToSection(change.itemId, change.sectionId);
+      }
     },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
-      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
-    },
-    onError: (_err, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
-      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
-    },
+    // The list cards show no sections: only the open list changes. Returned, so that a caller that waits sees the new list.
+    onSettled: (_data, _err, variables) => queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] }),
   });
 }

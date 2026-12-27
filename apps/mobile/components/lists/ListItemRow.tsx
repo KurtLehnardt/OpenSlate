@@ -4,7 +4,7 @@ import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { useToggleItem, useDeleteItem } from '../../hooks/mutations/useListMutations';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
-import type { ListItem } from '@skylite/shared';
+import type { ListItemRecord as ListItem } from '../../lib/db/rows';
 
 interface ListItemRowProps {
   item: ListItem;
@@ -14,9 +14,14 @@ interface ListItemRowProps {
   onMove?: (index: number, direction: 'up' | 'down') => void;
   isFirst?: boolean;
   isLast?: boolean;
+  /**
+   * In a list with sections (#250): one button in place of the two arrows, for
+   * everything that moves the item. Must be referentially stable, like `onMove`.
+   */
+  onMore?: (itemId: string) => void;
 }
 
-function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: ListItemRowProps) {
+function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast, onMore }: ListItemRowProps) {
   const toggleItem = useToggleItem();
   const deleteItem = useDeleteItem();
   const { accent, colors } = useAppTheme();
@@ -71,6 +76,17 @@ function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: 
         </Text>
 
         <View style={styles.reorderButtons}>
+          {onMore && (
+            <TouchableOpacity
+              onPress={() => onMore(item.id)}
+              style={styles.reorderButton}
+              accessibilityRole="button"
+              accessibilityLabel={`Move ${item.text}`}
+              accessibilityHint="Move it to a section, or up or down"
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          )}
           {!isFirst && onMove && (
             <TouchableOpacity
               onPress={() => onMove(index, 'up')}

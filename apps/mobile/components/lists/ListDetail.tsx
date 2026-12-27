@@ -15,25 +15,31 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
 import { useKrogerLabs } from '../../hooks/useKrogerLabs';
 import { entryVisible } from '../../lib/grocery/kroger/entry';
 import {
   useAddItem,
+  useChangeSections,
   useClearChecked,
   useDeleteList,
   useUpdateList,
-  useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
 import { ListFormModal } from './ListFormModal';
+import { SectionHeading } from './SectionHeading';
+import { SectionsSheet } from './SectionsSheet';
+import { MoveItemSheet } from './MoveItemSheet';
+import { createAfterDismiss } from '../../lib/after-dismiss';
+import { listRows, sectionOf, type ListRow } from '../../lib/list-sections';
 import { listChanges } from '../../hooks/mutations/listInput';
 import { listColorName, listColorOf } from '../../lib/list-colors';
 import { confirmDelete } from '../../lib/delete-guard';
 import { readableOnLoose, useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
-import type { ListItem } from '@skylite/shared';
+import type { ListItemRecord } from '../../lib/db/rows';
+import type { ListSection } from '../../lib/db/repos/types';
 import {
   DEFAULT_LIST_TYPE,
   LIST_TYPES,
@@ -54,6 +60,9 @@ import {
 const NOTICE_MS = 3000;
 
 type ListDraft = { name: string; color: string | null };
+type Row = ListRow<ListSection, ListItemRecord>;
+const NO_SECTIONS: ListSection[] = [];
+const NO_ITEMS: ListItemRecord[] = [];
 
 interface ListDetailProps {
   id: string | undefined;
@@ -82,6 +91,8 @@ function stackHeaderHeight(topInset: number, landscape: boolean): number {
   return 56 + topInset;
 }
 
+const moveFailed = (err: unknown) => Alert.alert('Could not move the item', err instanceof Error ? err.message : 'Please try again.');
+
 export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -91,8 +102,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const addItem = useAddItem();
   const deleteList = useDeleteList();
   const updateList = useUpdateList();
-  const reorderItems = useReorderItems();
   const clearChecked = useClearChecked();
+  const changeSections = useChangeSections();
   const router = useRouter();
   const krogerLabsOn = useKrogerLabs();
 
@@ -101,6 +112,36 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const [edit, setEdit] = useState<{ opened: ListDraft; draft: ListDraft } | null>(null);
   const saving = useRef(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  // Sections (#250). A list without any is drawn, reordered and added to as before.
+  const sections = list?.sections ?? NO_SECTIONS;
+  const listItems = list?.items ?? NO_ITEMS;
+  const rows = useMemo(() => listRows(sections, listItems), [sections, listItems]);
+  const sectioned = sections.length > 0;
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [afterEdit] = useState(() => createAfterDismiss());
+  useEffect(() => () => afterEdit.cancel(), [afterEdit]);
+  // The section new items go into. Gone with the section, also when another device deletes it.
+  const [targetId, setTargetId] = useState<string | null>(null);
+  const target = sections.find((s) => s.id === targetId) ?? null;
+  const addInput = useRef<TextInput>(null);
+  const listRef = useRef<FlatList<Row>>(null);
+  const latestRows = useRef(rows);
+  latestRows.current = rows;
+
+  // Keep the heading of that section in view, above the keyboard once it is up.
+  const shownTarget = target?.id;
+  useEffect(() => {
+    if (!shownTarget) return;
+    const show = () => {
+      const index = latestRows.current.findIndex((r) => r.kind === 'section' && r.section.id === shownTarget);
+      if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 });
+    };
+    show();
+    const up = Keyboard.addListener('keyboardDidShow', show);
+    return () => up.remove();
+  }, [shownTarget]);
   // Window y of the pushed screen's content (where the KeyboardAvoidingView
   // starts), i.e. the real header height. null until measured.
   const [measuredOffset, setMeasuredOffset] = useState<number | null>(null);
@@ -141,7 +182,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
 
   const handleAddItem = async () => {
     if (!newItemText.trim() || !id) return;
-    await addItem.mutateAsync({ listId: id, text: newItemText.trim() });
+    await addItem.mutateAsync({ listId: id, text: newItemText.trim(), sectionId: target?.id });
     setNewItemText('');
   };
 
@@ -203,9 +244,10 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const changeDraft = (patch: Partial<ListDraft>) =>
     setEdit((e) => (e ? { ...e, draft: { ...e.draft, ...patch } } : e));
 
-  const handleSaveEdit = async () => {
+  /** Resolves true once the dialog is closed and the list is still there. */
+  const handleSaveEdit = async (): Promise<boolean> => {
     // The button and the return key can both fire before the dialog is gone.
-    if (!edit || !id || !edit.draft.name.trim() || saving.current) return;
+    if (!edit || !id || !edit.draft.name.trim() || saving.current) return false;
     const changes = listChanges(edit.opened, edit.draft);
     saving.current = true;
     try {
@@ -213,11 +255,36 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       const gone = !list || (!!changes && (await updateList.mutateAsync({ id, ...changes })) === null);
       if (gone) Alert.alert('The list no longer exists', 'It was deleted, perhaps on another device. Nothing was saved.');
       setEdit(null);
+      return !gone;
     } catch (err) {
       Alert.alert('Could not save the list', err instanceof Error ? err.message : 'Please try again.');
+      return false;
     } finally {
       saving.current = false;
     }
+  };
+
+  // iOS presents one modal at a time: the sheet opens once the dialog is gone.
+  const handleOpenSections = async () => {
+    if (await handleSaveEdit()) afterEdit.arm(() => setSectionsOpen(true));
+  };
+
+  const handleAddToSection = useCallback((sectionId: string) => {
+    setTargetId(sectionId);
+    addInput.current?.focus();
+  }, []);
+
+  const moving = listItems.find((i) => i.id === movingId) ?? null;
+  const handlePickSection = (section: ListSection | null) => {
+    setMovingId(null);
+    if (!id || !moving || sectionOf(moving, sections) === section) return;
+    changeSections.mutate(
+      { listId: id, change: { type: 'moveItem', itemId: moving.id, sectionId: section?.id ?? null } },
+      {
+        onSuccess: () => AccessibilityInfo.announceForAccessibility(section ? `Moved to ${section.name}` : 'Moved out of its section'),
+        onError: moveFailed,
+      }
+    );
   };
 
   const listType: ListType = (list && listTypeOf(list)) ?? DEFAULT_LIST_TYPE;
@@ -248,32 +315,31 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const handleMoveItem = useCallback(
     (index: number, direction: 'up' | 'down') => {
       if (!list || !id) return;
-      const items = [...list.items];
-      const targetIndex = direction === 'up' ? index - 1 : index + 1;
-      if (targetIndex < 0 || targetIndex >= items.length) return;
-
-      // Swap
-      [items[index], items[targetIndex]] = [items[targetIndex], items[index]];
-      const reordered = items.map((item, i) => ({ id: item.id, sort_order: i }));
-      reorderItems.mutate({ items: reordered, listId: id });
+      const item = list.items[index];
+      if (item) changeSections.mutate({ listId: id, change: { type: 'shiftItem', itemId: item.id, direction } }, { onError: moveFailed });
     },
-    [list, id, reorderItems]
+    [list, id, changeSections]
   );
 
   // `onMove` must stay referentially stable or React.memo on ListItemRow is a
   // no-op — the previous inline `onMoveUp`/`onMoveDown` arrows changed every render.
   const renderItem = useCallback(
-    ({ item, index }: { item: ListItem; index: number }) => (
-      <ListItemRow
-        item={item}
-        listId={id!}
-        index={index}
-        isFirst={index === 0}
-        isLast={index === (list?.items.length ?? 0) - 1}
-        onMove={handleMoveItem}
-      />
-    ),
-    [id, list?.items.length, handleMoveItem]
+    ({ item: row, index }: { item: Row; index: number }) =>
+      row.kind === 'section' ? (
+        <SectionHeading section={row.section} onAdd={handleAddToSection} />
+      ) : (
+        <ListItemRow
+          item={row.item}
+          listId={id!}
+          index={index}
+          isFirst={row.first}
+          isLast={row.last}
+          // The index is a place among the items only while there are no headings.
+          onMove={sectioned ? undefined : handleMoveItem}
+          onMore={sectioned ? setMovingId : undefined}
+        />
+      ),
+    [id, sectioned, handleMoveItem, handleAddToSection]
   );
 
   // null: no colour, and the name is plain text.
@@ -311,11 +377,35 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       onChangeName={(name) => changeDraft({ name })}
       color={edit?.draft.color ?? null}
       onChangeColor={(next) => changeDraft({ color: next })}
+      sections={{ text: sectioned ? 'Edit sections' : 'Add sections', onPress: handleOpenSections }}
+      onDismiss={() => afterEdit.dismissed()}
       submitText="Save"
       submitLabel="Save list"
       onSubmit={handleSaveEdit}
       onCancel={() => setEdit(null)}
     />
+  );
+
+  const sheets = (
+    <>
+      <SectionsSheet
+        visible={sectionsOpen && !!list}
+        listId={id}
+        sections={sections}
+        items={listItems}
+        onClose={() => setSectionsOpen(false)}
+      />
+      <MoveItemSheet
+        item={moving}
+        sections={sections}
+        items={listItems}
+        onShift={(direction) =>
+          id && moving && changeSections.mutate({ listId: id, change: { type: 'shiftItem', itemId: moving.id, direction } }, { onError: moveFailed })
+        }
+        onPick={handlePickSection}
+        onClose={() => setMovingId(null)}
+      />
+    </>
   );
 
   const typeButton = (
@@ -366,13 +456,28 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
           : [styles.addBarBottom, { paddingBottom: keyboardVisible ? 12 : insets.bottom + 12 }],
       ]}
     >
+      {target ? (
+        <TouchableOpacity
+          style={styles.target}
+          onPress={() => setTargetId(null)}
+          accessibilityRole="button"
+          accessibilityLabel={`Adding to ${target.name}`}
+          accessibilityHint="Double tap to add without a section"
+        >
+          <Text style={styles.targetText} numberOfLines={1}>
+            {target.name}
+          </Text>
+          <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+        </TouchableOpacity>
+      ) : null}
       <TextInput
+        ref={addInput}
         style={styles.addInput}
         placeholderTextColor={colors.placeholder}
         value={newItemText}
         onChangeText={setNewItemText}
         placeholder="Add item..."
-        accessibilityLabel="Add item to list"
+        accessibilityLabel={target ? `Add item to ${target.name}` : 'Add item to list'}
         onSubmitEditing={handleAddItem}
         returnKeyType="done"
       />
@@ -415,13 +520,17 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
 
   const items = (
     <FlatList
-      data={list?.items ?? []}
+      ref={listRef}
+      testID="list-items"
+      data={rows}
       renderItem={renderItem}
-      keyExtractor={(item) => item.id}
+      keyExtractor={(row) => (row.kind === 'section' ? row.section.id : row.item.id)}
+      // The heading that was tapped is on the screen, so its place is known; without this handler a miss would throw.
+      onScrollToIndexFailed={() => undefined}
       keyboardShouldPersistTaps="handled"
       // In the pane there is no KeyboardAvoidingView; the scroll view insets itself.
       automaticallyAdjustKeyboardInsets={embedded}
-      contentContainerStyle={(list?.items ?? []).length === 0 ? styles.emptyContainer : undefined}
+      contentContainerStyle={rows.length === 0 ? styles.emptyContainer : undefined}
       ListEmptyComponent={
         isLoading ? null : (
           <View style={styles.empty}>
@@ -429,6 +538,18 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             <Text style={styles.emptySubtext}>{embedded ? 'Add an item above' : 'Add an item below'}</Text>
           </View>
         )
+      }
+      ListFooterComponent={
+        sectioned ? (
+          <TouchableOpacity
+            style={styles.editSections}
+            onPress={() => setSectionsOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Edit sections"
+          >
+            <Text style={[styles.typeButtonText, { color: accent }]}>Edit sections</Text>
+          </TouchableOpacity>
+        ) : null
       }
       refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
     />
@@ -447,6 +568,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         {clearBar}
         {items}
         {editModal}
+        {sheets}
       </View>
     );
   }
@@ -470,11 +592,13 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             ),
           }}
         />
-        {clearBar}
+        {/* On a phone on its side the keyboard leaves room for this bar or for the section being added to. */}
+        {target && keyboardVisible ? null : clearBar}
         {items}
         {addBar}
       </KeyboardAvoidingView>
       {editModal}
+      {sheets}
     </View>
   );
 }
@@ -620,6 +744,31 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   addBarTop: {
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+  },
+  target: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '40%',
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 12,
+    marginRight: 8,
+    borderRadius: 10,
+    backgroundColor: colors.primaryLight,
+  },
+  targetText: {
+    flexShrink: 1,
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  editSections: {
+    alignSelf: 'flex-start',
+    minHeight: MIN_TAP_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    marginTop: 12,
+    marginBottom: 24,
   },
   addInput: {
     flex: 1,

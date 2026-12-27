@@ -37,6 +37,7 @@ import {
   type EraseOptions,
   type EraseResult,
   type ImportResult,
+  type ValidatedBackup,
 } from '../db/backup'
 import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import { recipeImageFileNameOf } from '../recipe-image'
@@ -155,8 +156,11 @@ export const BACKUP_ADDRESS_NOTE =
 export const RESTORE_PHOTOS_NOTE =
   'Photos not in this backup are kept for 30 days in case you restore a newer backup.'
 
-export function describeCounts(counts: BackupCounts): string {
-  return COUNT_LABELS.map(([key, label]) => `${counts[key] ?? 0} ${label}`).join('\n')
+export function describeCounts(counts: BackupCounts, tables: ValidatedBackup['backup']['tables'] = {}): string {
+  // A section of a list is a row of list_items (#250), but nobody would call it a list item.
+  const sections = (tables.list_items ?? []).filter((r) => r.is_section === 1).length
+  const shown = { ...counts, list_items: (counts.list_items ?? 0) - sections }
+  return COUNT_LABELS.map(([key, label]) => `${shown[key] ?? 0} ${label}`).join('\n')
 }
 
 async function formatExportedAt(d: Driver, iso: string): Promise<string> {
@@ -343,7 +347,7 @@ async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportRes
 
     const ok = await deps.confirm(
       'Replace all data on this device?',
-      `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
+      `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts, checked.backup.tables)}\n\n` +
         'Everything currently on this device will be replaced. The Security PIN is not part of a backup and will ' +
         `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
       'Replace'
@@ -380,7 +384,7 @@ async function restoreArchive(
 
   const ok = await deps.confirm(
     'Replace all data on this device?',
-    `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
+    `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts, checked.backup.tables)}\n\n` +
       `${restoreArchiveNote(scan)}\n\n` +
       'Everything currently on this device will be replaced. The Security PIN is not part of a backup and will ' +
       `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,

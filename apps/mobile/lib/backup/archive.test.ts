@@ -278,6 +278,17 @@ describe('size estimate', () => {
 })
 
 describe('round trip with photos', () => {
+  it('the question before an archive is restored does not count the sections of a list as list items', async () => {
+    await seed(src, { name: 'From backup', photos: ['a.jpg'] })
+    srcIo.put(`${P.photos}/a.jpg`, new Uint8Array(10))
+    await src.run(`INSERT INTO lists (id, household_id, name) VALUES ('lb', 'h1', 'Groceries')`)
+    await src.run(`INSERT INTO list_items (id, list_id, text, is_section) VALUES ('s', 'lb', 'Dairy', 1), ('i', 'lb', 'Milk', 0)`)
+    const { shared } = await runBackup({ includePhotos: true })
+    const { ui: u } = await runRestore(shared!, { confirm: [false] })
+    expect(String(u.confirm.mock.calls[0][1])).toMatch(/also contains 1 photo/)
+    expect(String(u.confirm.mock.calls[0][1])).toContain('\n1 lists\n1 list items\n')
+  })
+
   it('backs up the JSON first and every named file, and restores them byte for byte', async () => {
     await seed(src, { name: 'From backup', photos: ['a.jpg', 'B.mov', 'gone.jpg'], reward: 'r.png' })
     srcIo.put(`${P.photos}/a.jpg`, bytesOf(700, 1))

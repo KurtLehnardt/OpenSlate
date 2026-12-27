@@ -13,7 +13,7 @@
  * subscriptions, ics_subscriptions; 10 changed no backed-up table, it added the
  * device-only sync tables; 11 added the meals dish and member columns and
  * meal_series, the repeating meals; 13 added tasks.icon, events.countdown and
- * lists.color). An older backup is upgraded step by step
+ * lists.color; 14 added list_items.is_section and section_id). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
@@ -88,7 +88,7 @@ import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
-import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, SYNC_DEVICE_TABLES, V13_TABLES, v11MealRow, v13Row, v6SourceFromDescription } from './migrations'
+import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, SYNC_DEVICE_TABLES, V13_TABLES, v11MealRow, v13Row, v14Row, v6SourceFromDescription } from './migrations'
 import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
 import { BackupError, checkSemantics, checkType, columnsOf, type BackupRow } from './row-validator'
 
@@ -256,6 +256,13 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // restore without a picture, its events without a countdown and its lists in
   // the default colour.
   13: (tables) => withRowsV13(tables),
+  // v14 added list_items.is_section and section_id. A v1-v13 backup has neither:
+  // every row gets them at the migration's defaults through v14Row, as
+  // SYNC_ROW_UPGRADES[5] does, so its lists restore without sections.
+  14: (tables) =>
+    Array.isArray(tables.list_items)
+      ? { ...tables, list_items: tables.list_items.map((row: unknown) => (isPlainObject(row) ? v14Row('list_items', row) : row)) }
+      : tables,
 }
 
 /**

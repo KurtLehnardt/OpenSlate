@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from '../db/migrations'
-import { DEFAULT_CODEC, SYNC_ROW_UPGRADES, type SyncCodec } from './codec'
+import { DEFAULT_CODEC, SYNC_ROW_UPGRADES, SYNC_SHAPE_VERSION, type SyncCodec } from './codec'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, ownerZone, savedNames, seedHousehold, type SimDevice } from './testing/device'
 
@@ -55,7 +55,7 @@ describe('a sharing device is updated from v12 (shape 3) to v13 (shape 4)', () =
     }
     // The waiting edit is the only row sent.
     expect(savedNames(ck, 'owner', from).filter((n) => inCloud.includes(n))).toEqual(['tasks:t1'])
-    expect(ck.record(zone, 'tasks:t1')?.fields.shape).toBe(4)
+    expect(ck.record(zone, 'tasks:t1')?.fields.shape).toBe(SYNC_SHAPE_VERSION)
     expect(ck.record(zone, 'events:e1')?.fields.shape).toBe(3)
     expect(await ipad.kv('sync.upload')).toBeNull()
     expect(await ipad.changeLog()).toEqual([])

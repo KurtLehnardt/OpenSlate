@@ -41,8 +41,8 @@ vi.mock('react-native', async () => {
   }
 })
 vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, useRouter: () => ({ push: () => undefined }) }))
-vi.mock('@expo/vector-icons', () => ({ MaterialCommunityIcons: () => null }))
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: () => null, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItemAsync: async () => undefined }))
 vi.mock('../../lib/pin', () => ({ hasPinOrUnknown: async () => state.pinSet }))
 vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }), MIN_TAP_TARGET: 44 }))
@@ -54,10 +54,10 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
   const idle = { isPending: false, mutate: () => undefined, mutateAsync: async () => undefined }
   return {
     useAddItem: () => ({ ...idle, mutateAsync: async (input: unknown) => void state.added.push(input) }),
+    useChangeSections: () => idle,
     useClearChecked: () => idle,
     useDeleteList: () => ({ ...idle, mutateAsync: async (id: string) => void state.deleted.push(id) }),
     useUpdateList: () => idle,
-    useReorderItems: () => idle,
   }
 })
 vi.mock('./ListItemRow', () => ({ ListItemRow: () => null }))

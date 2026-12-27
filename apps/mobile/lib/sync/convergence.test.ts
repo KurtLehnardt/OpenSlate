@@ -58,13 +58,14 @@
  * SYNC_FUZZ_SEEDS=1-200 SYNC_FUZZ_OPS=600 pnpm vitest run lib/sync/convergence.test.ts
  */
 import { describe, expect, it, vi } from 'vitest'
+import { stepItem, stepSection } from '../list-steps'
 import { pantryNameKey } from '../pantry-key'
 import type { Fold, MasterChoice } from './apply'
 import { SYNC_TABLES } from './codec'
 import { readUploadMarker, turnOffSync } from './state'
 import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
 import { SyncTransportError } from './types'
-import { makeDevice, makePair, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { canStep, makeDevice, makePair, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
 
 vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async () => undefined,
@@ -115,6 +116,30 @@ interface OpCounts {
   rewardOps: number
 }
 
+/**
+ * List sections (#250): now and then a list_items row is or becomes a section, or goes into one (of any list, so also
+ * one that another device deletes). Chosen by the number of the operation and not drawn, so that the pinned seeds keep
+ * the operations they were chosen for.
+ */
+function sectionColumns(n: number, sections: readonly string[]): { is_section?: number; section_id?: string | null } {
+  if (n % 4 === 0) return { is_section: 1, section_id: null }
+  if (n % 4 === 1) return { section_id: sections.length ? sections[n % sections.length] : null }
+  return {}
+}
+
+/**
+ * A step up or down (#250) of an item or a section that has a neighbour, on every fourth operation. Chosen by the number
+ * and not drawn, like sectionColumns.
+ */
+async function listStep(d: SimDevice, n: number): Promise<void> {
+  if (n % 4 !== 2) return
+  const direction = n % 16 < 8 ? 'up' : 'down'
+  const rows = await d.db.all<{ id: string; list_id: string; is_section: number }>(canStep(direction))
+  // The sections are the first rows: one of them on every other step.
+  const row = rows[n % 8 === 2 ? 0 : n % rows.length]
+  if (row) await d.listChange((repos) => (row.is_section ? stepSection : stepItem)(repos, row.list_id, row.id, direction))
+}
+
 /** Run one random local operation on `d`. A local constraint failure (the app would not do it) is skipped. */
 async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Promise<void> {
   const id = (p: string) => `${p}-${d.name}-${n}`
@@ -125,17 +150,18 @@ async function randomOp(d: SimDevice, r: Rng, n: number, counts: OpCounts): Prom
     return xs.length ? r.pick(xs) : null
   }
   const hh = (await d.db.get<{ id: string }>('SELECT id FROM households'))!.id
+  await listStep(d, n)
   try {
     switch (r.int(34)) {
       case 0: {
         const list = await any('lists')
-        if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}` })
+        if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}`, ...sectionColumns(n, await ids('list_items', 'is_section = 1')) })
         break
       }
       case 1: {
         const item = await any('list_items')
         // Now and then too large to send (held back on every build until edited again).
-        if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2) })
+        if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2), ...sectionColumns(n, await ids('list_items', 'is_section = 1')) })
         break
       }
       case 2: {

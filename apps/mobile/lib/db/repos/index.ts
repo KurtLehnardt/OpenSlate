@@ -16,6 +16,7 @@ import { createTaskCompletionsRepo } from './task-completions'
 import { createBalancesRepo } from './balances'
 import { createListsRepo } from './lists'
 import { createListItemsRepo } from './list-items'
+import { createListSectionsRepo } from './list-sections'
 import { createRecipesRepo } from './recipes'
 import { createMealsRepo } from './meals'
 import { createMealSeriesRepo } from './meal-series'
@@ -63,6 +64,7 @@ function build(d: Driver, hooks: RepoHooks, queue: Release[] | null): Repos {
     balances: createBalancesRepo(d),
     lists: createListsRepo(d),
     listItems: createListItemsRepo(d),
+    listSections: createListSectionsRepo(d),
     recipes: createRecipesRepo(d),
     meals: createMealsRepo(d),
     mealSeries: createMealSeriesRepo(d),

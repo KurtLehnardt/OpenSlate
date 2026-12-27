@@ -203,6 +203,21 @@ describe('restoreFlow', () => {
     expect(RESTORE_PHOTOS_NOTE).toBe('Photos not in this backup are kept for 30 days in case you restore a newer backup.')
   })
 
+  it('the restore confirm does not count the sections of a list as list items', async () => {
+    await seed()
+    const backup = JSON.parse(await backupText()) as { tables: Record<string, unknown[]> }
+    const at = '2026-12-01T10:00:00.000Z'
+    const row = { list_id: 'lb', checked: 0, sort_order: 0, section_id: null, created_at: at, updated_at: at }
+    backup.tables.lists = [{ id: 'lb', household_id: 'hb', name: 'Groceries', created_at: at, updated_at: at }]
+    backup.tables.list_items = [
+      { ...row, id: 's', text: 'Dairy', is_section: 1 },
+      { ...row, id: 'i', text: 'Milk', is_section: 0 },
+    ]
+    const ui = makeUi({ confirm: [false] })
+    await restoreFlow(restoreDeps(ui, JSON.stringify(backup)), { requireAdmin: true, pin: true })
+    expect(String(ui.confirm.mock.calls[0][1])).toContain('\n1 lists\n1 list items\n')
+  })
+
   it('runs afterRestore once the data is replaced, and never when the restore is cancelled', async () => {
     await seed()
     const seen: (string | undefined)[] = []
@@ -596,6 +611,14 @@ describe('F12 calendar subscriptions in the backup screens', () => {
     expect(describeCounts(counts)).toContain('3 calendar subscriptions')
     expect(BACKUP_ADDRESS_NOTE).toMatch(/addresses/)
     expect(BACKUP_ADDRESS_NOTE).toMatch(/private/)
+  })
+})
+
+describe('sections of a list in the backup screens (schema v14)', () => {
+  it('the restore confirmation does not count them as list items', async () => {
+    const { describeCounts } = await import('./flows')
+    const counts = { list_items: 3 } as Parameters<typeof describeCounts>[0]
+    expect(describeCounts(counts, { list_items: [{ id: 'a', is_section: 0 }, { id: 'b', is_section: 1 }, { id: 'c', is_section: 0 }] })).toContain('2 list items')
   })
 })
 

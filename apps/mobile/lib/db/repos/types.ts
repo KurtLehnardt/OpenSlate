@@ -52,6 +52,7 @@
  *     (lists have a user-controlled order via reorder(); the old cloud
  *     hook also ordered lists by sort_order)
  *   - listItems.list and the items inside listWithItems: sort_order asc
+ *   - listSections.list: sort_order asc
  *   - events.list: created_at desc; events.listRange: start_time asc
  *   - tasks.list/listWithCompletions: created_at desc (completions inside:
  *     completed_at desc)
@@ -480,13 +481,37 @@ export interface ListsRepo extends CrudRepo<ListRecord, ListCreate> {
 }
 
 type ListItemCreate = Pick<ListItemRecord, 'list_id' | 'text'> &
-  Partial<Pick<ListItemRecord, 'id' | 'checked' | 'sort_order'>>
+  Partial<Pick<ListItemRecord, 'id' | 'checked' | 'sort_order' | 'section_id'>>
 
 export interface ListItemsRepo extends CrudRepo<ListItemRecord, ListItemCreate> {
   /** sort_order asc. */
   list(listId: string): Promise<ListItemRecord[]>
   toggle(id: string, checked: boolean): Promise<ListItemRecord | null>
   clearChecked(listId: string): Promise<number>
+  /** To the end of a section, or of the items without one (null). */
+  moveToSection(id: string, sectionId: string | null): Promise<void>
+  /** Puts these items in this order among themselves, with as few rows written as possible (./places.ts). Ids that are gone are skipped, other items keep their places. */
+  reorder(listId: string, orderedIds: readonly string[]): Promise<void>
+}
+
+/** A named section of a list (v14, #250): a list_items row with is_section = 1, whose text is the name. */
+export interface ListSection {
+  id: string
+  list_id: string
+  name: string
+  sort_order: number
+}
+
+export interface ListSectionsRepo {
+  /** sort_order asc. */
+  list(listId: string): Promise<ListSection[]>
+  /** After the list's other sections. */
+  create(input: { id?: string; list_id: string; name: string }): Promise<ListSection>
+  /** false: there is no such section any more. */
+  rename(id: string, name: string): Promise<boolean>
+  /** Deletes the heading only: its items stay, and show without a section. */
+  remove(id: string): Promise<boolean>
+  /** Puts these sections in this order among themselves, like `listItems.reorder`. */
   reorder(listId: string, orderedIds: readonly string[]): Promise<void>
 }
 
@@ -1001,6 +1026,7 @@ export interface RepoSet {
   balances: BalancesRepo
   lists: ListsRepo
   listItems: ListItemsRepo
+  listSections: ListSectionsRepo
   recipes: RecipesRepo
   meals: MealsRepo
   mealSeries: MealSeriesRepo

@@ -371,3 +371,29 @@ describe('the Kroger send screen', () => {
     expect(app.screen.getAllByText(/site \(smithsfoodanddrug\.com\)/)).toHaveLength(1)
   })
 })
+
+describe('a list with sections (#250)', () => {
+  it('sends the items of every section in the order the list shows them, and never a section', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seed(ctx)
+        const { listItems, listSections } = ctx.repos
+        const dairy = await listSections.create({ list_id: 'shop', name: 'Dairy' })
+        const bakery = await listSections.create({ list_id: 'shop', name: 'Bakery' })
+        await listItems.create({ list_id: 'shop', text: 'wheat bread', section_id: bakery.id })
+        await listItems.create({ list_id: 'shop', text: 'butter', section_id: dairy.id })
+      },
+    })
+    app.natives.keychain.set(SECURE_KEYS.krogerClientId, 'fake-client-id')
+    app.natives.keychain.set(SECURE_KEYS.krogerClientSecret, 'fake-client-secret')
+    app.natives.keychain.set(SECURE_KEYS.krogerAccessToken, 'fake-access-token')
+    app.natives.keychain.set(SECURE_KEYS.krogerRefreshToken, 'fake-refresh-token')
+    app.natives.keychain.set(SECURE_KEYS.krogerExpiresAt, String(Date.now() + 24 * 3_600_000))
+    await app.navigate(SEND)
+    expect(app.screen.getByLabel('Search Kroger for 3 items')).toBeTruthy()
+    const text = app.screen.text()
+    expect(['whole milk', 'butter', 'wheat bread'].map((t) => text.indexOf(t))).toEqual([...['whole milk', 'butter', 'wheat bread'].map((t) => text.indexOf(t))].sort((a, b) => a - b))
+    expect(text).toContain('butter')
+    expect(text).not.toMatch(/Dairy|Bakery/)
+  })
+})

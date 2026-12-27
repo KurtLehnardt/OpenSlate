@@ -196,7 +196,7 @@ describe('listItems.clearChecked: change_log, emit, transaction', () => {
 })
 
 describe('listItems.reorder', () => {
-  it('renumbers 0..n-1 in the given order', async () => {
+  it('puts the items in the given order', async () => {
     const [milk, eggs, bread, tea] = await seed()
     await items.reorder('L1', [tea, bread, milk, eggs])
     const rows = await items.list('L1')
@@ -204,15 +204,15 @@ describe('listItems.reorder', () => {
     expect(rows.map((r) => r.sort_order)).toEqual([0, 1, 2, 3])
   })
 
-  it('closes gaps left by deletes and leaves other lists untouched', async () => {
+  it('leaves a gap after a delete, the items it was not told about and other lists as they are', async () => {
     const [milk, , bread] = await seed()
     await items.create({ list_id: 'L2', text: 'screws', sort_order: 40 })
     await items.remove((await items.list('L1'))[1].id) // gap at 1
     await items.reorder('L1', [bread, milk])
     expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
       ['bread', 0],
-      ['milk', 1],
-      ['tea', 2],
+      ['milk', 2],
+      ['tea', 3],
     ])
     expect((await items.list('L2'))[0].sort_order).toBe(40)
   })
@@ -239,8 +239,8 @@ describe('listItems.reorder', () => {
     await items.reorder('L1', [tea, eggs, bread, milk])
     expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
       ['tea', 0],
-      ['bread', 1],
-      ['milk', 2],
+      ['bread', 2],
+      ['milk', 3],
     ])
   })
 
@@ -252,13 +252,13 @@ describe('listItems.reorder', () => {
     expect((await items.get(foreign.id))!.sort_order).toBe(0)
   })
 
-  it('appends items it was not told about, keeping sort_order contiguous', async () => {
+  it('one item alone has no order to change', async () => {
     const [, , bread] = await seed()
     await items.reorder('L1', [bread])
     expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
-      ['bread', 0],
-      ['milk', 1],
-      ['eggs', 2],
+      ['milk', 0],
+      ['eggs', 1],
+      ['bread', 2],
       ['tea', 3],
     ])
   })

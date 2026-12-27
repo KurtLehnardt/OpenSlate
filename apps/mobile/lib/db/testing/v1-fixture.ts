@@ -23,7 +23,9 @@
  * v12-schema.json pins the v12 schema (household sync files: sync_files),
  * frozen as well now that v13 builds on it.
  * v13-schema.json pins the v13 schema (tasks.icon, events.countdown and
- * lists.color); once v13 ships it is frozen too.
+ * lists.color), frozen as well now that v14 builds on it.
+ * v14-schema.json pins the v14 schema (list_items.is_section and section_id);
+ * once v14 ships it is frozen too.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -70,6 +72,8 @@ export const V11_SCHEMA: SchemaFixture = loadFixture('./v11-schema.json')
 export const V12_SCHEMA: SchemaFixture = loadFixture('./v12-schema.json')
 /** The v13 schema (tasks.icon, events.countdown, lists.color). */
 export const V13_SCHEMA: SchemaFixture = loadFixture('./v13-schema.json')
+/** The v14 schema (list_items.is_section, section_id). */
+export const V14_SCHEMA: SchemaFixture = loadFixture('./v14-schema.json')
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -141,6 +145,11 @@ export async function buildShippedV11(d: Driver): Promise<void> {
 /** The same as buildShippedV1, for the v12 schema (user_version 12), the schema the owners' devices run before v13. */
 export async function buildShippedV12(d: Driver): Promise<void> {
   await buildFromFixture(d, V12_SCHEMA)
+}
+
+/** The same as buildShippedV1, for the v13 schema (user_version 13), the schema the owners' devices run before v14. */
+export async function buildShippedV13(d: Driver): Promise<void> {
+  await buildFromFixture(d, V13_SCHEMA)
 }
 
 async function buildFromFixture(d: Driver, fixture: SchemaFixture): Promise<void> {
