@@ -76,6 +76,8 @@ interface EventFormProps {
     countdown?: boolean
   }
   members: Member[]
+  /** New event: the 'YYYY-MM-DD' it starts on when `initialValues` names no time (default today). */
+  defaultDate?: string
   /**
    * New event: the calendars it can be saved to (OpenSlate first, then the writable device calendars the user
    * chose). The Calendar field shows only when there is more than one.
@@ -131,6 +133,13 @@ function parseDate(iso: string): Date {
   return new Date(iso)
 }
 
+/** The 'YYYY-MM-DD' after `day`. */
+function dayAfter(day: string): string {
+  const date = new Date(`${day}T00:00:00`)
+  date.setDate(date.getDate() + 1)
+  return formatDateForInput(date)
+}
+
 function formatDisplayDate(date: Date): string {
   const months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -143,6 +152,7 @@ function formatDisplayDate(date: Date): string {
 export default function EventForm({
   initialValues,
   members,
+  defaultDate,
   calendarTargets,
   defaultCalendarId,
   fixedCalendar,
@@ -174,9 +184,13 @@ export default function EventForm({
   const deleteButtonRef = useRef<View>(null)
 
   const now = new Date()
-  const defaultStartDate = formatDateForInput(now)
+  const today = formatDateForInput(now)
+  const defaultStartDate = defaultDate ?? today
   const defaultStartTime = roundTo5Min(formatTimeForInput(now))
   const defaultEndResult = addMinutesToTime(defaultStartTime, 60)
+  // On another day, an hour that runs past midnight ends on the day after; today's form is left as it was.
+  const defaultEndDate =
+    defaultEndResult.crossesMidnight && defaultStartDate !== today ? dayAfter(defaultStartDate) : defaultStartDate
 
   // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
   const keepExactTimes = isEditing && !!fixedCalendar
@@ -191,7 +205,7 @@ export default function EventForm({
       : defaultStartTime
   )
   const [endDate, setEndDate] = useState(
-    initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultStartDate
+    initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultEndDate
   )
   const [endTime, setEndTime] = useState(
     initialValues?.end_time

@@ -20,9 +20,10 @@ import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
+import { BackToMonthButton } from '../../../components/calendar/BackToMonthButton'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import { useWeather } from '../../../hooks/useWeather'
-import { WeatherChip } from '../../../components/weather/WeatherChip'
+import { CHIP_MAX_FONT_SCALE, WeatherChip } from '../../../components/weather/WeatherChip'
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, eventMatchesFilter, filterEvents, filterSummary, toggleActiveMember, withoutHiddenMealEvents } from '../../../lib/calendar-filter'
 import { categoriesOf } from '../../../lib/meal-plan/categories'
@@ -274,6 +275,19 @@ export default function CalendarScreen() {
     setSelectedDate(date)
   }, [])
 
+  // A day opened from the month (#480) has a button back to it, until a view tab is used.
+  const [fromMonth, setFromMonth] = useState(false)
+  const handleOpenDay = useCallback((date: Date) => {
+    setSelectedDate(date)
+    setViewType('day')
+    setFromMonth(true)
+  }, [])
+  const handleBackToMonth = useCallback(() => {
+    setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
+    setViewType('month')
+    setFromMonth(false)
+  }, [selectedDate])
+
   const handleQuickCreate = useCallback((date: Date) => {
     setNewEventDefaults({
       start_time: `${formatDateForInput(date)}T09:00:00`,
@@ -377,13 +391,26 @@ export default function CalendarScreen() {
           there is room for it on both sides of the switcher, and on a row of its own below when
           there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}
       <View style={styles.viewSwitcherBar}>
-        <View style={styles.viewSwitcherRow}>
+        {/* Top left: beside the switcher where the weather chip fits on the other side, else on a row above it. */}
+        {fromMonth && (
+          <BackToMonthButton
+            date={selectedDate}
+            onPress={handleBackToMonth}
+            style={weatherInline ? styles.backSlot : styles.backRow}
+            maxFontSizeMultiplier={weatherInline ? CHIP_MAX_FONT_SCALE : undefined}
+          />
+        )}
+        {/* box-none: the row covers the back button's slot and must not take its touches. */}
+        <View style={styles.viewSwitcherRow} pointerEvents="box-none">
           <View style={styles.viewSwitcher}>
             {VIEW_TABS.map((tab) => (
               <TouchableOpacity
                 key={tab.key}
                 style={[styles.viewTab, viewType === tab.key && { backgroundColor: accent }]}
-                onPress={() => setViewType(tab.key)}
+                onPress={() => {
+                  setViewType(tab.key)
+                  setFromMonth(false)
+                }}
                 accessibilityLabel={`${tab.label} view`}
                 accessibilityRole="button"
                 accessibilityState={{ selected: viewType === tab.key }}
@@ -427,6 +454,7 @@ export default function CalendarScreen() {
                 events={events}
                 selectedDate={selectedDate}
                 onSelectDate={handleSelectDate}
+                onOpenDay={handleOpenDay}
                 onQuickCreate={handleQuickCreate}
                 onSelectEvent={handleSelectEvent}
                 householdTimezone={household?.timezone}
@@ -455,6 +483,7 @@ export default function CalendarScreen() {
             events={events}
             selectedDate={selectedDate}
             onSelectDate={handleSelectDate}
+            onOpenDay={handleOpenDay}
             onQuickCreate={handleQuickCreate}
             onSelectEvent={handleSelectEvent}
             householdTimezone={household?.timezone}
@@ -538,6 +567,8 @@ export default function CalendarScreen() {
           </View>
           <EventForm
             initialValues={newEventDefaults || undefined}
+            // The "+" menu names no time: the form keeps its own, on the day selected here (#482).
+            defaultDate={formatDateForInput(selectedDate)}
             members={members.map((m) => ({
               id: m.id,
               name: m.name,
@@ -579,6 +610,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     bottom: 0,
     right: 12,
     justifyContent: 'center',
+  },
+  backSlot: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 12,
+  },
+  backRow: {
+    alignSelf: 'flex-start',
+    marginLeft: 12,
+    marginTop: 4,
   },
   weatherRow: {
     alignItems: 'flex-end',
