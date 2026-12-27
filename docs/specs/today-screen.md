@@ -61,13 +61,13 @@ The wide form does not scroll. The medium form does not scroll while the agenda 
 
 ### 3.3 Regions and sizes
 
-Sizes are for text factor 1. "Wall" is the wide and medium form; "narrow" is the iPhone.
+Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narrow" is the narrow form, and an iPhone in every form, because a phone is read from close by.
 
 | Region | Shows | Wall | Narrow |
 |---|---|---|---|
 | Date | "Thursday, May 13" in the household's zone. Falls back to "Thu, May 13" when the long form does not fit | 40 bold | 28 bold |
 | Weather | Icon, high and low. Absent when weather is off | icon 32, text 26 | on a line below the date, icon 22, text 17 |
-| Clock | Household time. Not shown in the narrow form, because the iPhone's status bar has it | 56 bold | none |
+| Clock | Household time. Not shown on an iPhone or in the narrow form, where the status bar is close enough to read | 56 bold | none |
 | All day | Up to 2 chips side by side, 2 lines each, then "+2". The second line of an event over several days is "day 2 of 4" | 22, chip at least 44 high | 17 |
 | Now | Up to 2 running events, "until 3:30 PM" | title 28, second line 22, row at least 60 high | 20 and 17, row 52 |
 | Next | The next event that has not started: "Next, in 48 minutes", title on up to 2 lines, time and place | label 24, title 40, second line 24, avatars 48 | 17, 28, 17, avatars 36 |
@@ -90,7 +90,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 - **Order.** All-day events, running events, the next event, later events, next days.
 - **Next, not now, is the large card.** The people in a running event are already there. The others need to know when to leave. When nothing more starts today, the running event becomes the large card with "Now, until 3:30 PM".
 - **Over means gone.** An ended event leaves the list and is counted in the footer. The rule for "ended" is the one of the calendar (`lib/past-events.ts`: an event without an end lasts one hour).
-- **Only whole rows.** Rows are measured (`onLayout`), and a row that does not fit completely is not shown and is hidden from VoiceOver. The pure function `fitRows(bottoms, available)` counts them, and the footer says how many are missing. Nothing is cut without a word.
+- **Only whole rows.** Rows are measured (`onLayout`), and a row that does not fit completely is not shown and is hidden from VoiceOver. The pure function `fitRows(bottoms, available)` counts them, and the footer says how many are missing. Nothing is cut without a word. Where the whole page scrolls, there is nothing to measure: at most 3 later events are shown, so that dinner stays near the top, and the footer counts the rest.
 - **Several days.** An event that covers the whole household day, all-day or timed, becomes a chip. Its title takes one line, and "day 2 of 4" stands on a line of its own below, so a long title never hides it. A timed event that starts or ends today is a normal row.
 - **Dinner once.** A meal event of the dinner category is left out of the agenda while the dinner tile is on. Other meal events stay, under the calendar's rule for hidden categories (`withoutHiddenMealEvents`).
 
@@ -105,7 +105,8 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | No dinner planned | "Not planned" and a Plan button |
 | Dinner category hidden in settings | No dinner tile |
 | No chores today | "No chores today" on one line |
-| The household has no chores at all, or no shopping list | The chore tile is not shown. The grocery tile stays, because Add creates the list |
+| The household has no chores at all | No chore tile |
+| No shopping list | The grocery tile stays with "Nothing to buy"; Add creates the list |
 | All chores done | A check mark with the number, in `successText` |
 | Members without chores today | Not listed |
 | Chores for nobody in particular | A row "Anyone", as on the chore wall |
@@ -152,8 +153,8 @@ The wall opened from Today uses the scope "all", so that its counts are the coun
 
 | Option | Effect | Judgement |
 |---|---|---|
-| 1. Today on every device; More becomes a gear on Today (#367) | Every iPhone loses a tab it knows. More is not only settings: it also holds Recipes, Pantry, Rewards and Photos, and a gear hides them | Rejected as a default |
-| 2. Today on iPads and shared displays; a personal iPhone turns it on in settings. Then More becomes a button with the word "More" on Today | Nobody loses a screen. A parent has to find the switch once | Chosen |
+| 1. Today on every device; More becomes a gear on Today (#367) | Every iPhone gets Today. More holds "Switch profile" and all settings; they would be reached only from Today, so every existing iPhone loses a tab it knows | Good, but only for a phone whose owner wants Today. This is what happens there |
+| 2. Today on iPads and shared displays; a personal iPhone turns it on in settings. Then More becomes a button on Today, with the same cog and the same word as the tab | Nobody loses a tab without asking for it. A phone is also read at arm's length, where the calendar already answers the question. A parent has to find the switch once | Chosen |
 | 3. Today as a view inside the Calendar tab on iPhones | No tab moves | Rejected. The calendar already has four views, and Today would exist in two places with different behaviour |
 | 4. Merge Lists and Meals | Five tabs with Today | Rejected. It takes away two known places to add one |
 
@@ -173,6 +174,7 @@ An iPad has no five-tab limit here: the app draws its own rail, and the bottom b
 ### 5.3 Existing installs
 
 - **The wall iPad after the update.** The app opens on Today. Below it are Calendar, Tasks, Lists, Meals and More in their old order. A notice on Today appears once: "New: Today. The calendar is the next tab down." It has two buttons, "Open on Calendar" and "Keep Today". The first one turns "Open the app on Today" and "Go back to Today" off and goes to the calendar.
+- **An existing iPhone that is set as a shared display.** It opens on Today too, and More moves to the button. Its notice says so: "More is now the button at the top."
 - **An existing personal iPhone.** Nothing changes. Settings, Display has a new row "Today screen".
 - **Switching it off.** Settings, Display, Today screen, "Show Today". The tab goes away, More returns as a tab on an iPhone, and the app opens on the calendar.
 
@@ -221,7 +223,7 @@ Each new key follows the existing recipe: `lib/db/kv-keys.ts` with a comment, `B
 | `list/[id]` | Go to Today, unless its add field contains text. This is the screen that Groceries on Today opens, so it is the one most often left open on a wall |
 | `recipe/[id]` | Stays. Someone may be cooking from it |
 | `event/import`, `recipe/import*`, `photos/index`, `photos/[albumId]`, `grocery/kroger-send` | Stay. An import or a transfer may be running |
-| `settings/sharing`, `settings/data`, `settings/household` and all other settings with fields | Stay |
+| `settings/sharing`, `settings/data`, `settings/household` and all other settings | Stay. A settings screen may move to the "leave" list when it is shown that it saves every change at once |
 | `event/[id]`, `task/[id]`, `recipe/new`, every sheet and dialog, the household sync questions (`HouseholdJoinHost`) | Cannot be open under the screensaver: `lib/screensaver/idle.ts` does not go idle while anything is presented or the keyboard is up. They are still not on the list, as a second guard |
 
 So #367's "close open sheets" is not needed: a sheet that is open keeps the screensaver away.
@@ -270,9 +272,9 @@ If a real need for private OpenSlate events appears, it deserves its own issue, 
 
 **Midnight.** `useHouseholdToday` changes, all query keys follow, and the screen starts the new day by itself. The dinner tile changes to the new day's dinner at the same moment.
 
-**Clock changes.** "In 48 minutes" and "ended" are calculated from instants, never from wall-clock times, so they are right across both changes. A day has 23 or 25 hours; the range comes from the start of the household's day and the start of the day after next (`lib/calendar-layout.ts wallClockRange`), never from adding 24 hours. Tests cover March 14 and November 7, 2027 in America/New_York, and one zone that changes at midnight (America/Havana).
+**Clock changes.** "In 48 minutes" and "ended" are calculated from instants, never from wall-clock times, so they are right across both changes. A day has 23 or 25 hours; the range runs from the start of the household's day to the start of its eighth day (`lib/calendar-layout.ts wallClockRange`), never by adding 24 hours. Tests cover March 14 and November 7, 2027 in America/New_York, and one zone that changes at midnight (America/Havana).
 
-**Data that arrives by sync.** The change bus invalidates the queries of the changed tables, and the rows change in place. There is no spinner and no jump. Because the agenda does not scroll in the wide form, there is no scroll position to lose. If an event that is open in the event screen is deleted elsewhere, that screen already handles it.
+**Data that arrives by sync.** The change bus invalidates the queries of the changed tables, and the rows change in place. There is no spinner and no jump. Because the agenda does not scroll in the wide form, there is no scroll position to lose. What the event screen does when its event is deleted elsewhere stays as it is.
 
 **Timers.** There are at most two while Today is in front:
 
@@ -281,7 +283,7 @@ If a real need for private OpenSlate events appears, it deserves its own issue, 
 
 Both stop when another tab is in front, when the screensaver or sleep overlay is up (`presentation.isOverlayActive`) and when the app is in the background. They read the clock again when they resume. The weather chip has its own minute interval today; it takes the shared minute instead.
 
-**Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Nothing uses the network. External calendars are polled every 5 minutes only while one is active, as now.
+**Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Today starts no network request of its own. External calendars are polled every 5 minutes only while one is active, as now.
 
 **Budget on the 6th generation iPad.** At rest: 2 small renders per minute, no query, no list render. First display after a cold start: the header before any query has answered, the agenda within 1 second of the household being loaded. The pure work (sorting 200 events, 40 tasks) stays under 16 ms in the unit test's budget (`lib/testing/perf-budget.ts`). The last two numbers are targets that the build must measure.
 
