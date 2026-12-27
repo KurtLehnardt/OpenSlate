@@ -101,6 +101,22 @@ it('a third quick tap lands on the day view and opens no form', async () => {
   await app.press('Cancel')
 })
 
+it('a third quick tap that lands on an event of the day view does not open it', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')
+  const repos = await app.repos()
+  const event = await repos.events.create({ household_id, title: 'Choir', start_time: '2026-12-10T14:00:00', end_time: '2026-12-10T15:00:00', memberIds: [] })
+  await app.waitForIdle()
+  await doubleTap(app, 'December', 10)
+  await app.press(/^Choir, /)
+  expect(app.route().pathname).toBe('/calendar')
+  // Just after that, a tap opens it.
+  await app.advance(400)
+  await app.press(/^Choir, /)
+  expect(app.route().pathname).toBe(`/event/${event.id}`)
+  await app.advance(30_000)
+})
+
 it('a midnight passes while an opened day is on screen', async () => {
   const app = await renderApp({ seed: 'household', device: 'iphone', now: '2026-12-31T23:00:00' })
   await doubleTap(app, 'December', 31)

@@ -328,15 +328,6 @@ export default function CalendarScreen() {
     setShowEventForm(true)
   }, [])
 
-  // A third quick tap lands on the day view just opened: it must not open the form.
-  const handleDayCreateAtTime = useCallback(
-    (date: Date, hour: number, minute: number) => {
-      if (performance.now() - openedAt.current <= DOUBLE_TAP_MS) return
-      handleCreateAtTime(date, hour, minute)
-    },
-    [handleCreateAtTime]
-  )
-
   const handleSelectEvent = useCallback(
     (event: { id: string; isSynced?: boolean; external?: unknown }) => {
       if (event.isSynced) return // Can't edit synced events
@@ -350,6 +341,15 @@ export default function CalendarScreen() {
     },
     [router]
   )
+
+  // A third quick tap lands on the day view just opened: it must not open the form, or an event.
+  const justOpened = () => performance.now() - openedAt.current <= DOUBLE_TAP_MS
+  const handleDayCreateAtTime = (date: Date, hour: number, minute: number) => {
+    if (!justOpened()) handleCreateAtTime(date, hour, minute)
+  }
+  const handleDaySelectEvent = (event: Parameters<typeof handleSelectEvent>[0]) => {
+    if (!justOpened()) handleSelectEvent(event)
+  }
 
   // One save at a time: the form does not wait for onSave, so a double tap would create the event twice.
   const submittingRef = useRef(false)
@@ -540,7 +540,7 @@ export default function CalendarScreen() {
           <DayView
             events={events}
             selectedDate={selectedDate}
-            onSelectEvent={handleSelectEvent}
+            onSelectEvent={handleDaySelectEvent}
             onCreateAtTime={handleDayCreateAtTime}
             onDayChange={handleDayChange}
             dimPast={display.dimPast}

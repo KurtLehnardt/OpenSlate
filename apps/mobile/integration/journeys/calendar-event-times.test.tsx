@@ -192,3 +192,173 @@ it('late in the evening, an end date picked on the start day stays there as All 
   await app.press('All day event')
   expect(field(app, 'End date')).toBe('Thu, Dec 10, 2026')
 })
+
+/** The import screen's editor on the one event found in `text`: a new event, with no id yet. */
+async function editImported(app: App, text: string) {
+  await app.press('Add to calendar')
+  await app.answerAlert('Import events')
+  await app.type('Text to read for events', text)
+  await app.press('Find events in the text')
+  await app.press(/^Edit /)
+}
+/** Save the editor, add the event, and read what was stored. */
+async function addImported(app: App, title: string) {
+  await app.press('Save event')
+  await app.press(/^Add 1 event$/)
+  return stored(app, title)
+}
+
+it('an imported all-day event given a start time lasts an hour', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await editImported(app, 'Dec 18 Picture Day')
+  await app.press('All day event')
+  expect(field(app, 'End date')).toBe('Fri, Dec 18, 2026')
+  await pick(app, 'Start', '2:00 PM')
+  expect(end(app)).toEqual(['Fri, Dec 18, 2026', '3:00 PM'])
+  await pick(app, 'Start', '4:00 PM')
+  expect(await addImported(app, 'Picture Day')).toEqual({ start_time: '2026-12-18T16:00:00', end_time: '2026-12-18T17:00:00' })
+  await app.advance(30_000)
+})
+
+it('an imported two-day event keeps its second day through All Day and an end time', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await editImported(app, 'Dec 18 - Dec 19 Book Fair')
+  for (let i = 0; i < 4; i++) await app.press('All day event')
+  expect(field(app, 'End date')).toBe('Sat, Dec 19, 2026')
+  await app.press('All day event')
+  await pick(app, 'End', '5:00 PM')
+  await pick(app, 'End', '6:00 PM')
+  expect(end(app)).toEqual(['Sat, Dec 19, 2026', '6:00 PM'])
+  await app.press('All day event')
+  expect(await addImported(app, 'Book Fair')).toEqual({ start_time: '2026-12-18T00:00:00', end_time: '2026-12-19T23:59:59' })
+  await app.advance(30_000)
+})
+
+it('an end date picked on the next day stays there while the end time is corrected, again and again', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Trip', /^December 10, /)
+  await pick(app, 'Start', '3:00 PM')
+  await pickDate(app, 'End', 'Fri, Dec 11, 2026')
+  await pick(app, 'End', '11:00 AM')
+  await pick(app, 'End', '5:00 PM')
+  expect(end(app)).toEqual(['Fri, Dec 11, 2026', '5:00 PM'])
+  await pick(app, 'End', '10:00 AM')
+  await pick(app, 'End', '4:00 PM')
+  await app.press('Save event')
+  expect(stored(app, 'Trip')).toEqual({ start_time: '2026-12-10T15:00:00', end_time: '2026-12-11T16:00:00' })
+})
+
+it.each(['new', 'stored'] as const)('a start time picked by mistake and put back leaves a %s two-day event as it was', async (kind) => {
+  const app = await renderApp({ seed: 'household' })
+  if (kind === 'stored') await edit(app, 'Camp', '2026-12-10T09:00:00', '2026-12-11T10:00:00')
+  else {
+    await newEvent(app, 'Camp', /^December 10, /)
+    await pickDate(app, 'End', 'Fri, Dec 11, 2026')
+  }
+  for (const [wrong, right] of [['11:30 PM', '9:00 AM'], ['10:00 PM', '9:00 AM']]) {
+    await pick(app, 'Start', wrong)
+    await pick(app, 'Start', right)
+  }
+  await app.press('Save event')
+  expect(stored(app, 'Camp')).toEqual({ start_time: '2026-12-10T09:00:00', end_time: '2026-12-11T10:00:00' })
+})
+
+it('an hour pushed over midnight by the start time comes back with it, again and again', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Choir', /^December 10, /)
+  for (let i = 0; i < 2; i++) {
+    await pick(app, 'Start', '11:30 PM')
+    expect(end(app)).toEqual(['Fri, Dec 11, 2026', '12:30 AM'])
+    await pick(app, 'Start', '9:00 AM')
+    expect(end(app)).toEqual(['Thu, Dec 10, 2026', '10:00 AM'])
+  }
+})
+
+it('an end time picked before the start is overnight: All Day is one day, and the start moves it', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Watch', /^December 10, /)
+  await pick(app, 'End', '1:00 AM')
+  await app.press('All day event')
+  expect(field(app, 'End date')).toBe('Thu, Dec 10, 2026')
+  await app.press('All day event')
+  await pick(app, 'Start', '8:00 AM')
+  expect(end(app)).toEqual(['Fri, Dec 11, 2026', '12:00 AM'])
+})
+
+it('a duration chip that runs past midnight counts as overnight', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Film', /^December 10, /)
+  await pickDate(app, 'End', 'Fri, Dec 11, 2026')
+  await pick(app, 'Start', '11:30 PM')
+  await app.press('Set duration to 1 hour')
+  await pick(app, 'Start', '9:00 AM')
+  expect(end(app)).toEqual(['Thu, Dec 10, 2026', '10:00 AM'])
+})
+
+it('a stored overnight event still ends at 5 after the start moves to 9 PM, and at 4 after 8 PM', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await edit(app, 'Shift', '2026-12-10T22:00:00', '2026-12-11T06:00:00')
+  await pick(app, 'Start', '9:00 PM')
+  expect(end(app)).toEqual(['Fri, Dec 11, 2026', '5:00 AM'])
+  await pick(app, 'Start', '8:00 PM')
+  await app.press('Save event')
+  expect(stored(app, 'Shift')).toEqual({ start_time: '2026-12-10T20:00:00', end_time: '2026-12-11T04:00:00' })
+})
+
+it('a stored event over a day long whose end is corrected to the morning is not taken for overnight', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await edit(app, 'Retreat', '2026-12-10T09:00:00', '2026-12-11T10:00:00')
+  await pick(app, 'End', '6:00 AM')
+  await pick(app, 'Start', '8:00 AM')
+  expect(end(app)).toEqual(['Fri, Dec 11, 2026', '6:00 AM'])
+})
+
+it('a stored event over several days, its start date moved to the day before its end, keeps the end', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await edit(app, 'Trip', '2026-12-10T17:00:00', '2026-12-12T11:00:00')
+  await pickDate(app, 'Start', 'Fri, Dec 11, 2026')
+  await pick(app, 'Start', '6:00 PM')
+  expect(end(app)).toEqual(['Sat, Dec 12, 2026', '11:00 AM'])
+})
+
+it('late in the evening, days picked while All Day stay through All Day off and on', async () => {
+  const app = await renderApp({ seed: 'household', now: LATE })
+  await newEvent(app, 'Visit', /^December 10, /)
+  await app.press('All day event')
+  await pickDate(app, 'Start', 'Wed, Dec 9, 2026')
+  await app.press('All day event')
+  await app.press('All day event')
+  await app.press('Save event')
+  expect(stored(app, 'Visit')).toEqual({ start_time: '2026-12-09T00:00:00', end_time: '2026-12-10T23:59:59' })
+})
+
+it('late in the evening, the start date picked again while All Day changes nothing', async () => {
+  const app = await renderApp({ seed: 'household', now: LATE })
+  await newEvent(app, 'Stars', /^December 10, /)
+  await app.press('All day event')
+  await pickDate(app, 'Start', 'Thu, Dec 10, 2026')
+  await app.press('All day event')
+  expect(end(app)).toEqual(['Fri, Dec 11, 2026', '12:10 AM'])
+})
+
+it.each([
+  ['a start time', ['2:00 PM']],
+  ['a late start time picked by mistake, then the right one', ['11:30 PM', '2:00 PM']],
+])('an imported two-day event given %s still ends on its second day', async (_name, starts) => {
+  const app = await renderApp({ seed: 'household' })
+  await editImported(app, 'Dec 18 - Dec 19 Book Fair')
+  await app.press('All day event')
+  for (const time of starts) await pick(app, 'Start', time)
+  expect(await addImported(app, 'Book Fair')).toEqual({ start_time: '2026-12-18T14:00:00', end_time: '2026-12-19T15:00:00' })
+  await app.advance(30_000)
+})
+
+it('a timed hour over midnight, its start date moved away and back, still ends with the start time', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Stars', /^December 10, /)
+  await pick(app, 'Start', '11:30 PM')
+  await pickDate(app, 'Start', 'Wed, Dec 9, 2026')
+  await pickDate(app, 'Start', 'Thu, Dec 10, 2026')
+  await pick(app, 'Start', '9:00 AM')
+  expect(end(app)).toEqual(['Thu, Dec 10, 2026', '10:00 AM'])
+})

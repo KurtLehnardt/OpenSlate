@@ -255,8 +255,10 @@ export default function EventForm({
     setReminderMinutes(notificationPrefs.event_reminder_minutes)
   }, [isEditing, notificationPrefs, initialValues?.reminder_minutes])
 
-  // Set once the person picks the end date themselves: All Day then leaves it alone.
-  const endDateChosen = useRef(false)
+  // True while the end is on the next day because the hours run past midnight, not because a date was put there:
+  // the form rolled it, or a timed event opened that way. Only then do the start time, the end time and All Day
+  // move the end date.
+  const ranOver = useRef(!allDay && endDate === dayAfter(startDate) && endTime <= startTime)
 
   // Picker state — only one open at a time to prevent overlap on small screens
   const [showStartTimePicker, setShowStartTimePicker] = useState(false)
@@ -284,6 +286,7 @@ export default function EventForm({
     (minutes: number) => {
       const result = addMinutesToTime(startTime, minutes)
       setEndTime(result.time)
+      ranOver.current = result.crossesMidnight
       if (result.crossesMidnight) {
         const sd = new Date(startDate + 'T00:00:00')
         sd.setDate(sd.getDate() + 1)
@@ -299,18 +302,19 @@ export default function EventForm({
     (time: string) => {
       setStartTime(time)
       setShowStartTimePicker(false)
-      // Recalculate end time with same duration. An end on the next day, at or before the start time, is an
-      // event running over midnight: its length counts from there.
-      const overnight = endDate === dayAfter(startDate) && endTime <= startTime
+      // Recalculate end time with same duration. An event running over midnight counts its length from there.
+      const overnight = ranOver.current && endDate === dayAfter(startDate) && endTime <= startTime
       const gap = minutesOfDay(endTime) - minutesOfDay(startTime)
       const duration = overnight ? gap + 24 * 60 : gap
       const result = addMinutesToTime(time, duration > 0 ? duration : 60)
       if (endDate > startDate && !overnight) {
         // An end on a later day stays on it, and its time follows the start only while that stays within the day.
-        if (gap > 0 && !result.crossesMidnight) setEndTime(result.time)
+        // An earlier time of day there is kept, except 00:00: an all-day event's times, once All Day is off.
+        if ((gap > 0 || endTime === '00:00') && !result.crossesMidnight) setEndTime(result.time)
         return
       }
       setEndTime(result.time)
+      ranOver.current = result.crossesMidnight
       if (result.crossesMidnight) setEndDate(dayAfter(startDate))
       else if (overnight) setEndDate(startDate)
     },
@@ -326,8 +330,9 @@ export default function EventForm({
       // the user wants an overnight event — roll the end date forward rather
       // than leaving a range that ends before it begins.
       if (endDate === startDate) {
+        ranOver.current = time <= startTime
         if (time <= startTime) setEndDate(dayAfter(startDate))
-      } else if (!isEditing && endDate === dayAfter(startDate) && endTime <= startTime && time > startTime) {
+      } else if (!isEditing && ranOver.current && endDate === dayAfter(startDate) && endTime <= startTime && time > startTime) {
         // A new event that ran over midnight, now ending later than it starts: the same day, not a day and more.
         setEndDate(startDate)
       }
@@ -339,8 +344,8 @@ export default function EventForm({
     (on: boolean) => {
       setAllDay(on)
       // A new event running over midnight is one day as an all-day event, and runs over midnight again without it.
-      if (isEditing || endTime > startTime) return
-      if (on && !endDateChosen.current && endDate === dayAfter(startDate)) setEndDate(startDate)
+      if (isEditing || !ranOver.current || endTime > startTime) return
+      if (on && endDate === dayAfter(startDate)) setEndDate(startDate)
       else if (!on && endDate === startDate) setEndDate(dayAfter(startDate))
     },
     [isEditing, startDate, startTime, endDate, endTime]
@@ -543,7 +548,12 @@ export default function EventForm({
               anchor={formatDateForInput(new Date())}
               daysBefore={7}
               value={startDate}
-              onChange={(val) => { setStartDate(val); setShowStartDatePicker(false) }}
+              onChange={(val) => {
+                // Days picked for an all-day event are the person's own.
+                if (allDay && val !== startDate) ranOver.current = false
+                setStartDate(val)
+                setShowStartDatePicker(false)
+              }}
             />
           )}
         </View>
@@ -609,7 +619,7 @@ export default function EventForm({
               anchor={startDate}
               value={endDate}
               onChange={(val) => {
-                endDateChosen.current = true
+                ranOver.current = false
                 setEndDate(val)
                 setShowEndDatePicker(false)
               }}
