@@ -31,8 +31,8 @@ describe('organizeList', () => {
     expect(await written()).toEqual([])
     expect(await organizeList(repos, 'l1', asked)).toMatchObject({ done: true })
     expect(await texts()).toEqual(['kale', '3 milk', 'bread', 'soap'])
-    // The duplicate, the sum, and the two that have to move. "soap" is not written.
-    expect(await written()).toEqual(['U i0', 'U i1', 'U i2', 'D i3'])
+    // The duplicate, the sum ("2 milk" had the most), and "bread", which has to move. "kale" and "soap" are not written.
+    expect(await written()).toEqual(['U i0', 'D i1', 'U i3'])
     await clearLog()
     const again = await ask()
     expect(again).toBe('No duplicates to merge, and the items are already in order.')
@@ -62,8 +62,8 @@ describe('organizeList', () => {
   it('all or nothing: a write that fails leaves every row as it was', async () => {
     const before = await rows()
     const asked = await ask()
-    // The removal and the sum come first; the move of "kale" then fails.
-    await db.exec("CREATE TRIGGER fail_move BEFORE UPDATE OF sort_order ON list_items WHEN old.id = 'i2' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    // The removal and the sum come first; a move then fails.
+    await db.exec("CREATE TRIGGER fail_move BEFORE UPDATE OF sort_order ON list_items BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     await expect(organizeList(repos, 'l1', asked)).rejects.toThrow('disk full')
     expect(await rows()).toEqual(before)
   })

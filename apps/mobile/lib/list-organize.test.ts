@@ -127,7 +127,9 @@ describe('duplicates', () => {
   it('writes at most one line of those it merges, and never a line it only keeps', () => {
     expect(planOrganize([], items('milk', 'Milk')).updates).toEqual([])
     expect(planOrganize([], items('apple', 'apples'))).toMatchObject({ updates: [], removals: ['i0'] })
-    expect(planOrganize([], items('milk', '2 milk'))).toMatchObject({ updates: [{ id: 'i0', text: '3 milk' }], removals: ['i1'] })
+    // The line with the most is the one that stays.
+    expect(planOrganize([], items('milk', '2 milk'))).toMatchObject({ updates: [{ id: 'i1', text: '3 milk' }], removals: ['i0'] })
+    expect(planOrganize([], items('2 milk', '5 milk', '1 milk'))).toMatchObject({ updates: [{ id: 'i1', text: '8 milk' }], removals: ['i0', 'i2'] })
   })
 
   describe('and check marks', () => {

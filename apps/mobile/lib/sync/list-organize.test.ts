@@ -82,6 +82,23 @@ describe('Organize while another device is offline', () => {
     expect((await settle()).checked).toEqual(left)
   })
 
+  // "Milk" and "2 milk" become "3 Milk" in the row of "2 milk", which had the most.
+  it('a check mark made after it on the line that took the sum: the older words of that line stay, the line that went stays gone', async () => {
+    const { ipad, phone, settle } = await pair(['2 milk'])
+    await organize(ipad)
+    phone.tick(180_000)
+    await phone.update('list_items', 'i10', { checked: 1 })
+    expect(await settle()).toEqual({ texts: ['2 milk'], checked: ['i10'] })
+  })
+
+  it('a check mark made after it on a line that went into another: that line stays gone, and the sum is still to buy', async () => {
+    const { ipad, phone, settle } = await pair(['2 milk'])
+    await organize(ipad)
+    phone.tick(180_000)
+    await phone.update('list_items', 'li1', { checked: 1 })
+    expect(await settle()).toEqual({ texts: ['3 Milk'], checked: [] })
+  })
+
   it('both organize the same list: one sum, one of each, on both', async () => {
     const { ipad, phone, settle } = await pair(['bread', '2 milk', 'kale'])
     await organize(ipad)

@@ -167,7 +167,10 @@ function mergeInto<I extends Item>(entries: readonly Entry<I>[], home: string | 
   const name = (plural(entries) ?? entries[0]).line.name
   const sum = sumText(entries, name)
   if (!sum) return null
-  return { keeper: stay[0], ...sum }
+  // The line with the most stays. If another device changes it before it has this, its old version wins the row
+  // while the others stay deleted: so the less they held, the less goes with them.
+  const most = stay.reduce((best, e) => ((e.line.quantity ?? 0) > (best.line.quantity ?? 0) ? e : best))
+  return { keeper: most, ...sum }
 }
 
 /** Splits one name's lines into those that may merge: one section with the lines of none, or else each place alone. */
