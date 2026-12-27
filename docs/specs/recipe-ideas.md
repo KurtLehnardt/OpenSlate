@@ -1,0 +1,759 @@
+# Recipe ideas: suggestions, AI meal plans, and recipes by voice or from a photo of the fridge
+
+Part of issues #484 (recipe suggestions), #313 (AI meal plan) and #83 to #89 (AI with the family's own key). This is a design. It contains no product code. Only one PR, the optional last-but-one, needs a database migration or changes what household sync sends.
+
+Paths are relative to `apps/mobile/` unless they start with `docs/`, `packages/` or `apps/`. Sizes are in points (pt). The recipes, dates and pantry items in the examples are invented. Sources are listed in section 18 as [S1], [S2] and so on. They were read on 2026-12-27.
+
+## 1. Who it is for, and the questions it answers
+
+A family has an iPad (6th generation, iPadOS 17.7) on the kitchen wall and an iPhone 17 (iOS 27) in the same synced household. The old iPad cannot run Apple Intelligence and never will. The family wants help that is free and works without internet where possible, and nobody wants to rank recipes by hand.
+
+The three features answer three questions:
+
+| Question | Feature | Needs a language model |
+|---|---|---|
+| What should we eat tonight? | "Suggested for tonight" from the family's own recipes | no |
+| What can I make with what is here? | "What can I make?" from the pantry, typing, voice or a photo of the fridge | no. Recognizing a photo uses a model that only names things |
+| Can you think of something new, or plan the week around a wish? | A new recipe, and "Ask AI" in Plan my week | yes |
+
+The first two must be good on the wall iPad with no network and no AI. The third is an addition for those who turn it on.
+
+## 2. Decisions in short
+
+1. **Three flavors, in this order.** A: a scoring function over the family's own data, on every device. B: Apple's built-in model, on devices that have it, or a provider the family pays with its own API key. C: a downloaded Qwen model, last, and only if a device needs it.
+2. **AI is never between the family and a plan.** The offline result is on screen first. AI is a second step that can replace parts of it. When AI fails, nothing on screen gets worse.
+3. **No "Sign in with Claude".** Anthropic does not permit third-party apps to use a person's Claude plan, and its two new sign-in products do not fit an app without a server (section 9.1). The family can use its own API key, stored in the Keychain of one device.
+4. **Code enforces allergies and diets, never a model.** Recipes are filtered before a model sees them. A generated recipe is checked line by line afterwards, and the check fails closed.
+5. **A person corrects the ingredient list before anything is suggested from voice or a photo.** Neither writes to the pantry by itself.
+6. **No ratings.** Liking is read from the meal history and from one optional heart.
+7. **No new sync shape.** Favorites are a tag, leftovers are a pantry item, and a generated recipe uses the `source` value that already exists. The phone can create a recipe or a plan with AI, and the wall iPad shows the result through the sync that exists today.
+8. **A control that cannot work on a device is not shown there.** One pure function decides this for every screen.
+9. **Children can use everything that stays on the device and only picks or recognizes.** Everything that writes text with a model, or sends something out, needs a parent.
+10. **The build is 18 small PRs.** The first seven need no AI, no native build and no migration.
+
+## 3. What today's data can and cannot say
+
+### 3.1 Signals
+
+| Signal | Exists today | Where, or how it is added |
+|---|---|---|
+| Ingredients on hand | yes, as presence only | `pantry_items.name`. Amounts are never compared: "1 egg" covers "12 eggs" (`packages/shared/src/meal-planner/types.ts`) |
+| Always on hand | yes | `is_staple` and the staples in the meal settings (`effectiveStaples`) |
+| Expiry | yes, when somebody typed it | `pantry_items.expires_on` |
+| Diets, ingredients to leave out | yes, for the whole household. Nobody has a diet of their own | `households.settings` |
+| Preferred cuisines | yes | `meal_preferences.cuisines` |
+| When a recipe was last made | almost | The latest past date of a linked dish in `meals` and in repeating meals. **A planned meal counts as made.** The app never asks "did you cook it?" |
+| How often it is made | almost | The same dates, counted |
+| Favorite | no. The planner already accepts it, but the app never fills it in | PR 1: a heart, stored as the recipe tag `Favorite` |
+| Star rating | no | Not added (decision 6) |
+| Leftovers | no | PR 6: a pantry item in the category `Leftovers` |
+| Cooking time | no. Imports put it into the description as text | Only the tags `Quick` and `Slow cooker` are used. Columns are the optional PR 17 |
+| Servings | no, also only text | Not used. `family_size` therefore cannot change amounts, and no text says "serves 4" |
+
+### 3.2 A gap in Plan my week that is fixed first
+
+`hooks/useMealPlanReview.ts` loads only the meals of the week on screen. When a family plans next week on Sunday, the planner does not know what they ate this week. The "do not repeat for 7 days" rule and the "not eaten lately" bonus therefore stop at the week's edge. Suggestions need the history anyway, so PR 1 loads it once and gives it to both.
+
+`lib/recipe-ideas/history.ts` reads the 366 days before today through `meals.listRange` and the repeating meals, counts every linked dish, and returns for each recipe the last date, the number of times in the last 180 days, and the dates in the coming 7 days. A typed meal without a link counts when its title is equal to the title of exactly one recipe, ignoring case and spaces.
+
+### 3.3 Leftovers
+
+"Save leftovers" is on the sheet of a meal of today or yesterday, and on the leftovers line of the ideas screen. It opens a small form:
+
+> **Save leftovers**\
+> Name: Beef stew\
+> Use by: Saturday, October 17\
+> *USDA advice: keep leftovers 3 to 4 days in the refrigerator.*\
+> [Save]
+
+- The date is filled in as the day of the meal plus 3 days, the careful end of the USDA range [S1]. The person can change it. A model is never asked.
+- It is stored as a pantry item named "Beef stew (leftovers)" in the category `Leftovers`. No new column is needed.
+- It is not an ingredient. One adapter, `lib/recipe-ideas/stock.ts`, removes the category before the planner, the recipe screen and the shopping lists read the pantry. A device with an older version has no adapter, and it is still harmless there: `pantryCoversIngredient('Rice (leftovers)', '1 cup rice')` is false in today's code. This was tried for six names, and a test in PR 6 keeps it so.
+- Leftovers are offered before any recipe: "Leftovers: Beef stew. Use by Saturday." with "Plan it" and "Used up". "Plan it" writes a typed meal without a recipe link, so nothing is added to the shopping list and the stew does not count as made again. "Used up" removes the pantry item, with Undo.
+- After the date they are not offered. The pantry shows them as expired, as it does for everything.
+
+## 4. Flavor A: the scoring
+
+### 4.1 Where it lives
+
+A new pure module `packages/shared/src/meal-planner/suggest.ts`:
+
+```ts
+suggestMeals(input: SuggestInput): { ideas: Suggestion[]; leftOut: ExcludedRecipe[]; relaxed: boolean }
+```
+
+It reads no clock, uses no random number and never throws. The rules that remove a recipe move out of `planner.ts` into `eligibility.ts`, and both use them. There is one allergen rule in the app, not two. The planner's results must not change; its tests prove that.
+
+### 4.2 What is removed before scoring
+
+In this order: ingredients to leave out, diets and excluded tags (exactly the planner's rules); recipes that do not fit the meal (`fitsSlots`); recipes already planned in the next 7 days; recipes made within the household's no-repeat window (default 7 days); recipes the person dismissed today.
+
+If fewer than three remain, the no-repeat window alone is relaxed. The missing places are filled with the recipes made longest ago, and their text says so: "Made 4 days ago." An allergy or a diet is never relaxed.
+
+### 4.3 The score
+
+| Part | Points | Rule |
+|---|---|---|
+| Stock | 0 to 3.0 | 3.0 × weighted coverage. A line counts 1. Water, ice, salt, pepper and cooking oil count 0.25, so a recipe does not win because the family owns salt. Staples count as on hand. Optional lines count for nothing |
+| Expiring | 0 to 1.5 | 1.5 × min(1, sum of urgencies ÷ 2). Urgency of an item that expires in d days (0 to 5) is 1 − d ÷ 6. The planner's formula |
+| Rested | 0 to 1.0 | min(1, days since last made ÷ 28). Never made: 0.7. So a proven recipe that rested for a month beats an untried one, and an untried one beats what was made two weeks ago |
+| Liked | 0 to 1.0 | Favorite: 1.0. Otherwise 0.5 × min(1, times in 180 days ÷ 4) |
+| Cuisine | 0 or 0.75 | The recipe carries a preferred cuisine as a tag |
+| Quick | 0 or 0.3 | Tag `Quick`, Monday to Friday |
+| Too late | 0 or −1.0 | Tag `Slow cooker`, for tonight, after 14:00 |
+| Same main ingredient | 0 or −1.5 | As a meal of the day before, the same day or the day after |
+| Same kind | 0 or −1.0 | Shares a tag that counts for variety with such a meal (`NON_VARIETY_TAGS` is unchanged, plus `favorite`) |
+| Chosen | 0 to 2.0 | Only in "What can I make?": 2.0 × chosen ingredients used ÷ chosen ingredients |
+
+The list is filled one by one. The best recipe comes first. For the next places, a recipe with the same main ingredient as one already listed loses 1.5, and one that shares a variety tag loses 1.0, so three ideas are three different dinners. Equal scores go to the lower title, then the lower id.
+
+There is no random part. The list changes when the data, the day or the part of the day changes, and at no other time. Two devices with the same data show the same list, so suggestions need no sync.
+
+### 4.4 Worked example
+
+Wednesday, October 14, 11:00, for dinner. The household leaves out shellfish. Yesterday was an Italian pasta bake. Salt, pepper, olive oil and butter are staples. The pantry has chicken thighs (expires Friday), spinach (expires tomorrow), eggs (October 28), milk (October 18), rice, spaghetti, cheddar cheese, onions, garlic, diced tomatoes, black beans, tortillas, carrots and soy sauce.
+
+The numbers come from a throwaway script that calls the real parser and pantry code of `packages/shared`. They become the first test of PR 2.
+
+| Recipe | On hand | Stock | Expiring | Rested | Liked | Quick | Variety | Score |
+|---|---|---|---|---|---|---|---|---|
+| Chicken and rice skillet (made 35 days ago, 2 times) | 7 of 9 | 6.25 ÷ 8.25 → 2.27 | chicken 0.67 + spinach 0.83 → 1.13 | 1.00 | 0.25 | | | **4.65** |
+| Spinach and cheddar omelet (never made, `Quick`) | 5 of 5 | 3.00 | spinach 0.83 → 0.63 | 0.70 | 0 | 0.30 | | **4.63** |
+| Beef stew (70 days, favorite, `Slow cooker`) | 3 of 8 | 2.25 ÷ 7.25 → 0.93 | 0 | 1.00 | 1.00 | | | **2.93** |
+| Spaghetti with tomato sauce (16 days, 5 times, `Italian`) | 6 of 8 | 4.5 ÷ 6.5 → 2.08 | 0 | 0.57 | 0.50 | | −1.00 | **2.15** |
+| Black bean tacos (6 days ago) | 4 of 7 | removed: inside the 7 days | | | | | | |
+| Shrimp stir fry | | removed: "Possibly contains shellfish" | | | | | | |
+
+Shown at 11:00: skillet, omelet, stew. After 14:00 the stew loses 1.0 and has 1.93, so the spaghetti takes third place. Without a usable pantry (section 4.6) the first two parts are 0, and the order at 11:00 is stew (2.00), skillet (1.25), omelet (1.00).
+
+"What can I make?" with eggs, spinach and cheese chosen: the omelet uses all three, but "cheese" is only a close match for "cheddar cheese" and counts half, so it gets 2.0 × 2.5 ÷ 3 = 1.67 and has 6.29. The skillet uses one of three and has 4.65 + 0.67 = 5.31.
+
+### 4.5 The text under an idea
+
+At most two sentences, in this order. The first ones that apply are used.
+
+1. Stock, when there is a usable pantry: "You have everything." or, from half of the ingredients on, "You have 7 of 9 ingredients." Below half it is left out. The counts are those of the recipe screen (`markRecipeStock`), so "7 of 9" never becomes "6 of 9" after a tap.
+2. Expiry within 3 days: "Use the spinach today.", "Use the spinach by tomorrow.", "Use the chicken thighs by Friday." The date is the one the family typed.
+3. "A favorite."
+4. Rest: 14 to 27 days "Not made for 2 weeks.", 28 to 59 "Not made for a month.", from 60 "Not made for 2 months.", never "Not planned before."
+5. "You make this often." from 4 times in 180 days.
+6. "You like Mexican food."
+
+In the example: "You have 7 of 9 ingredients. Use the spinach by tomorrow." and "You have everything. Use the spinach by tomorrow." and "A favorite. Not made for 2 months." If nothing expires, the skillet reads "You have 7 of 9 ingredients. Not made for a month."
+
+When one to three things are missing, a second line names them: "To buy: chicken broth, lemon."
+
+### 4.6 Empty and small cases
+
+| Case | What is shown |
+|---|---|
+| No recipes | "Add a few recipes and OpenSlate can suggest dinner." with "Add a recipe" |
+| 1 to 3 recipes | All that are allowed, the ones not made lately first. The window is relaxed as in 4.2 |
+| Pantry not in use: fewer than 5 items that are neither staples nor expired | Stock and expiry are 0 and not mentioned. "What can I make?" opens with typing, not with the pantry |
+| Everything is left out by diets or allergies | "None of your recipes fits the family's food settings." with "Food settings" |
+| Everything dismissed today | "No more ideas for tonight." with "Show them again" |
+| Dinner is planned already | No suggestion for that day |
+| The dinner category is hidden | No suggestion at all |
+| A recipe has no readable ingredients | Can appear, without a stock sentence |
+| An error in the engine | No suggestion strip. The error goes to the log. The screen works as before |
+
+### 4.7 Speed on the 6th generation iPad
+
+A prototype of this scoring ran on a development Mac in the `hermes` tool that ships with React Native, with 300 recipes of 10 lines each. These are not numbers from an iPad.
+
+| Step | Mac, Hermes |
+|---|---|
+| Everything, first time | about 200 ms |
+| Everything again, with the parsed lines kept | about 95 ms, nearly all of it the allergy scan |
+| The same with staples compared per line through `pantryCoversIngredient`, as `markRecipeStock` does for one recipe | about 2,700 ms |
+
+Three rules follow:
+
+1. Staples go into the analyzer as pantry entries. They are never compared line by line for all recipes.
+2. The parse cache and the result of the allergy scan are kept in memory, keyed by the recipe's id and `updated_at` and by the diet settings. A change to one recipe recalculates one recipe.
+3. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the strip is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
+
+Budgets, measured on the real iPad before PR 3 is merged with 300 recipes: no frame longer than 32 ms because of this work, a warm result within 300 ms, the first result within 5 s of the first drawing. If the first result takes longer, PR 3 stores the parsed lines in a cache file.
+
+## 5. Screens
+
+All wording is final unless the owner changes it. "Wall" is the iPad in landscape or portrait. On Today, nothing is smaller than 20 pt (`docs/specs/today-screen.md`). Everywhere else the app's normal text sizes apply. Buttons are at least 48 pt high on the wall and 44 pt on the iPhone.
+
+### 5.1 "Suggested for tonight"
+
+It appears in three places, and always means the same list.
+
+**Meals tab.** A strip above the week, only in the current week, for the first empty dinner of today or tomorrow. Today counts until 20:00. The heading is "Suggested for tonight" or "Suggested for tomorrow".
+
+- Wall: three cards side by side, each with the picture if there is one, the title (22 pt, two lines), the reason, and "Plan it".
+- iPhone: one card with "1 of 3", swiped or moved with "Another idea". VoiceOver gets the button, not the swipe.
+- A tap on the card opens the recipe. "Plan it" writes the dinner through the same code as the picker, so the calendar event and the rules for existing meals stay the same. A toast says "Beef stew is planned for tonight." with "Undo".
+- The menu "..." has "Not tonight" (gone until tomorrow, on this device), "Never suggest" (adds the recipe to a list on this device, reversible in the settings) and "Hide suggestions".
+- Below the cards: "What can I make?"
+
+**Today, dinner tile.** Today shows "Not planned" with "Plan" when there is no dinner (PR #502). With this feature that state becomes:
+
+> Suggested for tonight\
+> **Chicken and rice skillet**\
+> You have 7 of 9 ingredients.\
+> [Plan it] [Another idea]
+
+The tile shows one idea and one sentence, because of its size. "Another idea" steps through the three and then starts again. A tap on the text opens the Meals tab as before. When there is nothing to suggest, the tile is what PR #502 builds. This changes the rule of the Today spec that Today changes no data: "Plan it" writes one dinner, with Undo, and planning a meal needs no PIN today either.
+
+**Plan my week.** The planner goes on choosing the week, because it looks at all days together. Two things change. Its rows use the sentences of section 4.5, and "Swap" opens "Other ideas for Thursday" with the three best recipes for that day, their reasons, and "Choose a recipe". Today "Swap" replaces the dish without saying why.
+
+### 5.2 "What can I make?"
+
+A new screen, `app/recipe/ideas.tsx`. It opens from the strip, from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
+
+> **What can I make?**\
+> [From the pantry] [Type] [Speak] [Photo]
+>
+> **Use these** (tap to remove)\
+> (eggs ×) (spinach ×) (cheese ×) [+ Add]
+>
+> [Show ideas]
+
+- Each way of adding fills the same list of chips. They can be mixed.
+- "From the pantry" adds what expires within 3 days, and offers the rest as unselected chips. The pantry always counts as stock, also when none of it is chosen.
+- "Type" is a text field with suggestions from known ingredients. The normal keyboard is always enough.
+- "Speak" and "Photo" are shown only where they work (section 6).
+- "Show ideas" lists up to 10 recipes that use at least one chosen ingredient, with the score of section 4.3. Here the no-repeat window does not remove anything, because the person asked. The text says "Made 6 days ago."
+- Groups: "Ready to cook", "1 to 3 things to buy", "More to buy".
+- The recipe screen that opens from here also counts the chosen ingredients as on hand, so both screens show the same numbers. They are kept in memory only.
+- "Add these to the pantry" is offered below the list and is never automatic.
+- When no recipe fits: "None of your recipes uses these." with "Import a recipe", and "New recipe from these" where section 6 allows it.
+
+**Close matches.** The pantry rule is strict on purpose: "chicken" does not cover "chicken thighs". For a chosen ingredient that would find too little. So a chosen name also matches when all its words occur in the ingredient's name. Such a match counts half, never counts as "you have", and is shown: "Needs chicken thighs. You said chicken." A list of product words stops wrong matches: "chicken" does not match "chicken broth", and "milk" does not match "coconut milk" (broth, stock, paste, sauce, powder, vinegar, syrup, starch, flour, oil, juice, extract, seed, and plant names before milk, butter and cream).
+
+### 5.3 Speaking
+
+1. Tap "Speak". The first time, iOS asks for the microphone and for speech recognition.
+2. "Listening. Say what you have, for example: eggs, spinach and half a cabbage." The words appear as they are heard. A red dot and the word "Listening" show that the microphone is on.
+3. It stops with "Done", after 3 seconds of silence, or after 30 seconds. There is no wake word, and the microphone is never on by itself.
+4. "Is this right?" shows the chips. What was heard but not understood is shown as text: "Not understood: that green stuff", with "Add anyway" and "Leave out".
+
+`lib/recipe-ideas/spoken.ts` splits the text without a model. It looks for the longest known names from the family's recipes, the pantry and a fixed food list. Words after "no", "without", "we don't have" and "out of" go to a separate group, "You said you don't have: eggs". They never become a chosen ingredient. "Leftover chicken" becomes the ingredient "chicken" with the note "leftover".
+
+### 5.4 Photo of the fridge
+
+1. "Photo" offers "Take a photo" and "Choose a photo", up to 3 photos. The hint says "Open the door wide and take one photo per shelf."
+2. "Looking at your photo on this device."
+3. "Is this right? Tap what is wrong. Add what is missing." Every chip can be renamed or removed. Unsure ones are in a second group, "Maybe", and are not selected. The photo stays visible above the chips and is deleted when the screen closes.
+4. A fixed line under the chips: "A photo cannot show whether food is still good or what is in a jar. Check labels."
+
+"Show ideas" stays the only way forward, so a person has always seen the list before anything is suggested.
+
+### 5.5 A new recipe
+
+"New recipe from these" is on the ideas screen and on an empty dinner in Plan my week. It shows what will be used and one field:
+
+> **New recipe**\
+> Uses: eggs, spinach, cheese\
+> Leaves out: shellfish\
+> Anything else? *For example: something warm, in one pan*\
+> Written by: Apple Intelligence on this iPhone\
+> [Write a recipe]
+
+The result opens in the recipe form that imports use (`app/recipe/new.tsx`), not in a new screen. Above the fields:
+
+> **Written by AI. Read it before you cook.**\
+> OpenSlate checked the ingredients against the family's food settings. It cannot see hidden ingredients in a sauce or a spice mix, so check labels.
+>
+> **Check these ingredients** (2)\
+> "curry paste": read the label.\
+> "asafoetida": OpenSlate does not know this ingredient.\
+> [ ] I checked these ingredients
+
+"Save Recipe" works after the box is ticked. The box appears only when something is listed and the household has a diet or an ingredient to leave out. Nothing is stored before "Save Recipe". Closing the form asks "Throw this recipe away?" and leaves no trace.
+
+A saved recipe has `source = 'ai_generated'` and shows "Written by AI" on its page and in the lists. The mark stays when the recipe is edited. No diet tag is ever added by itself.
+
+When the check fails (section 8), the recipe is not shown: "The recipe contained peanuts, which your family leaves out. OpenSlate threw it away." with "Try again" and "Show my own recipes".
+
+### 5.6 AI in Plan my week
+
+The sheet opens with the offline plan, as today. Below the options is one more row, only where AI is available:
+
+> **Ask AI to change this plan**\
+> *For example: two quick dinners, one soup, no pasta*\
+> [Ask]
+
+- Before a provider is called for the first time, the consent sheet appears (section 9.4).
+- "Asking Claude..." with "Cancel". The offline plan stays on screen and can be used while waiting.
+- Changed rows are marked "Changed by AI". Their reasons are the app's own sentences from section 4.5. The model's words are not shown, because nobody could check them. "Undo AI changes" brings the offline plan back.
+- The model only chooses among the family's own recipes that code has allowed. It cannot invent one here. A day it left out, or filled with something invalid, keeps the offline choice.
+- Locked rows, meals that are already there and empty days are never changed.
+- Writing the plan is the same "Plan" button as before.
+- On any error: "Could not ask Claude. Your plan is unchanged." and the reason in plain words (no internet, the key was refused, no credit left, too many requests).
+
+### 5.7 Settings
+
+Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
+
+| Setting | Key | Default | Backup | Sync |
+|---|---|---|---|---|
+| Suggest meals | kv `ideas.enabled` | on | yes | no |
+| Never suggested (list, "Suggest again") | kv `ideas.never` | empty | yes | no |
+| Dismissed today | kv `ideas.dismissed` | empty | no | no |
+| Write recipes with: Automatic, Apple Intelligence, your provider, Off | kv `ai.source` | Off | no | no |
+| Provider, model, address, consent version, calls and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl`, `ai.consent`, `ai.usage` | empty | no | no |
+| API key | Keychain `ai.key.<provider>` | none | never | never |
+
+- "Write recipes with" needs a parent (section 7). "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
+- If neither source can exist on the device, the row is replaced by a sentence that is not a button: "This iPad cannot run Apple Intelligence. Recipes written on another device in your household appear here after they are saved."
+- If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to use it here." or "Apple Intelligence is still being prepared on this device."
+- The provider part appears only after "AI with your own key" is turned on in Labs.
+
+## 6. What works on which device
+
+| Feature | Wall: iPad 6, iPadOS 17.7 | iPhone 17, iOS 27 | Without internet | When it does not work |
+|---|---|---|---|---|
+| Suggested for tonight | yes | yes | yes | It is absent, and the screen is as today |
+| What can I make: pantry, typing | yes | yes | yes | |
+| Leftovers, favorites | yes | yes | yes | |
+| Speaking | yes, by Apple's statement for A9 and later [S2]. Checked at run time | yes | yes, only on the device | No "Speak" button. Typing |
+| Photo, recognized by Vision | yes, if PR 9 passes its quality gate | yes, used when Apple's model is not available | yes | No "Photo" button. Speaking and typing |
+| Photo, recognized by Apple's model | no | yes, from iOS 27 with Apple Intelligence on [S3, S4] | yes | Vision, if it passed |
+| Photo, recognized by a provider | yes, with a key on this iPad | yes, with a key on this iPhone | no | The result from the device stays |
+| New recipe by Apple's model | no | yes, from iOS 26 with Apple Intelligence on [S3, S5] | yes | The provider if chosen, otherwise the button is absent |
+| New recipe by a provider | yes, with a key | yes, with a key | no | Message, nothing lost |
+| AI in Plan my week | only with a key | Apple's model or a key | Apple's model only | The offline plan stays |
+| Result of the iPhone's AI on the wall | yes, after it is saved, through sync | | shows what was synced | |
+| Downloaded model (flavor C) | no: A10 chip and too little memory | not needed, Apple's model is there | yes | not offered |
+
+**How "no dead button" is enforced.** `lib/recipe-ideas/capabilities.ts` has one pure function:
+
+```ts
+ideaCapabilities(facts: { speech, vision, visionGate, appleText, appleImage, provider, consent, labs, mayUseAi, language })
+  : { speak, photo, newRecipe, askAi, settingsRow }
+```
+
+Every value says "show", "absent" or "explain in the settings". Screens may not test the platform or the OS version themselves; a source test looks for it. A table test runs the rows above. Internet is not one of the facts, because the app has no reliable way to know. A provider button is therefore shown without internet, and its failure is a message that leaves everything as it was.
+
+### 6.1 What Apple provides
+
+**Foundation Models.**
+- From iOS and iPadOS 26. The device must support Apple Intelligence [S3]: iPhone 15 Pro, iPhone 16 and later (also iPhone Air and iPhone Duo), iPads with an A17 Pro, an A20 Pro or an M1 and later [S5]. Apple now lists version 27 as the required system for Apple Intelligence [S5]. The iPad 6 has an A10 [S6] and stops at iPadOS 17 [S7].
+- `SystemLanguageModel.default.availability` answers `available`, or `unavailable` with `deviceNotEligible`, `appleIntelligenceNotEnabled` or `modelNotReady` [S8]. `supportsLocale` answers for the language [S9].
+- Guided generation returns values of a given type and prevents malformed output. A schema can be built at run time, with a fixed list of allowed values [S10]. That is how a plan is limited to the allowed recipes.
+- The context is 4,000 to 8,000 tokens for question and answer together, depending on the device and the OS. The app must read `contextSize` and `tokenCount(for:)` instead of assuming a number [S8, S11].
+- Images can be part of a prompt from iOS 27 (`Attachment`) [S4]. Apple's own guide names this use: "Identifying a list of items within a photo of a fridge to generate recipe ideas."
+- The model changes with OS updates, so prompts must be tested again for each version [S12].
+- Apple's rules forbid, among others, getting around the guardrails and giving dangerous output in high-risk fields such as medicine [S13]. Nothing here needs either. The app must handle `guardrailViolation` and `refusal`.
+
+**Private Cloud Compute.** From iOS 27 the same framework can use a larger Apple model with 32,000 tokens on Apple's servers. It costs the developer nothing, needs no key, has a daily limit per person, needs a network, and is only for devices with Apple Intelligence [S14]. The developer must be in the App Store Small Business Program, have fewer than 2 million first-time downloads, and be granted an entitlement [S15]. It is **not used in this design**: it does not help the wall iPad, the entitlement is the owner's to request, and it would add a second way for data to leave the device. It is a good candidate later, because it needs no key.
+
+**Speech.** `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true` keeps the audio on the device, but only where `supportsOnDeviceRecognition` is true [S16]. Without that check iOS would send the audio to Apple. Apple said in 2019 that iPhones and iPads with an A9 or later can do it, and that the server's limits on number and length then do not apply [S2]. The newer `SpeechAnalyzer` needs iOS 26 [S17] and is not used at first, so both devices run the same code. Up to 100 short phrases can be given as hints [S18]. Both permission texts are required, also for recognition on the device [S19].
+
+**Vision.** `VNClassifyImageRequest` exists since iOS 13 [S20] and needs no permission of its own. On macOS 27.0 its list has 1,303 labels. Many are foods in the raw state (apple, bell pepper, carrot, egg, salmon, spinach, yogurt). Common ones are missing: milk, cream, cabbage, tofu, raw chicken. The list on iPadOS 17 may differ. It labels a whole picture, not the things in it, so a full fridge needs several overlapping cut-outs. It will miss a lot. The text recognition the app already has can read packages and helps with milk and cream. Whether both together are good enough is unknown, so PR 9 starts with a measurement and has a gate:
+
+> At least half of the visible ingredients found, and at most one wrong name for every five right ones, on 30 photos of real and staged fridges that contain no people and may be published.
+
+If the gate is not passed, "Photo" is shown only where Apple's model or a provider can read the photo, and the wall iPad keeps speaking and typing.
+
+## 7. Who may do what
+
+| Action | Child | Parent |
+|---|---|---|
+| See ideas, "Plan it", "Another idea", "Not tonight" | yes, as planning works today | yes |
+| Pantry, typing, speaking, photo read on the device | yes | yes |
+| Save leftovers, heart | yes | yes |
+| Anything a language model writes: new recipe, "Ask AI" | no | yes |
+| Send a photo or text to a provider | no | yes |
+| Enter a key, give or withdraw consent, choose the source | no | yes |
+
+- "Parent" is the app's existing check, `requireAdminAccess` with the `destructive` option: the PIN when one is set, otherwise an admin profile.
+- A provider can be set up only when a PIN exists on that device. Without a PIN the app cannot tell a child from a parent on a shared display. The text is "Set a PIN first, so that only a parent can use this."
+- On a shared display the check runs for every request, not once per 5 minutes, because the next person at the wall may be a child. This needs a new option in `lib/pin-guard.ts` that ignores the open window (PR 10).
+- For a child the AI buttons are absent on a personal device. On a shared display, where the app does not know who is standing there, they are shown and ask for the PIN.
+- Anthropic's rules for apps that minors use directly ask for extra safeguards and for telling people that they are dealing with AI [S21]. Here minors cannot start a request, and every result says "Written by AI".
+
+## 8. Safety
+
+### 8.1 Two checks by code
+
+**Before the model.** For a plan, the model receives only recipes that passed `eligibility.ts`. It answers with aliases (`r1` to `r60`), and the schema allows no other value. An alias the app did not send is dropped.
+
+**After the model.** `checkGeneratedRecipe(recipe, rules)` in `packages/shared/src/meal-planner/recipe-check.ts` decides about every new recipe:
+
+| Step | Finds | Result |
+|---|---|---|
+| 1. Form | No title, fewer than 2 or more than 40 ingredients, no steps, a line over 500 characters, a web address | Rejected |
+| 2. Diets and ingredients to leave out | A hit in the title, an ingredient, the description **or a step**. A model can write "top with peanuts" in step 4 and forget it in the list | Rejected, with the word that was found |
+| 3. Steps against ingredients | A known food in a step that is not in the list | Listed under "Check these ingredients" |
+| 4. Unknown ingredient | A name that is in no list of `packages/shared` | Listed: "OpenSlate does not know this ingredient." |
+| 5. Mixed products | Sauce, paste, stock cube, breadcrumbs, spice mix, chocolate, sausage and similar | Listed: "read the label" |
+| 6. Diets that text cannot prove | Kosher, halal, keto, low-carb, paleo | The word rules run as today. The recipe is saved without the tag, with "OpenSlate cannot confirm that this is kosher. Add the tag yourself if it is." Without the tag the planner will not choose it |
+| 7. Anything unexpected | An exception, a line that could not be read | Rejected: "This recipe could not be checked." |
+
+Today's `recipeDietProblem` answers "no problem" when it fails, which is acceptable for a warning on the family's own recipe. It must not be used for generated ones. A test forces an error inside the check and expects a rejection.
+
+The check is a convenience filter, not an allergy guarantee, and the app's existing sentence (`ALLERGY_DISCLAIMER`) is shown on the review form. The words "safe", "allergy-free" and "guaranteed" are not used anywhere in this feature.
+
+### 8.2 No food safety advice from a model
+
+- The schema has no field for storage, shelf life or temperatures, and the prompt asks for none.
+- A step that speaks of keeping, storing, freezing or reheating is removed, and the form says "OpenSlate removed a storage tip."
+- Recipes with meat, poultry, fish or eggs show a fixed sentence written by a person: "Cook meat, poultry, fish and eggs all the way through. Use a food thermometer." If it names temperatures, they are copied from the USDA table and checked by a second person.
+- Dates for leftovers come from section 3.3.
+
+### 8.3 What a wrong recognition can cause
+
+| Mistake | Effect | What limits it |
+|---|---|---|
+| Something is missed | Fewer or worse ideas | "Add what is missing" |
+| Something is named that is not there | An idea that cannot be cooked. In the pantry it would also be missing from the shopping list | The person corrects first. The pantry is changed only by a separate tap |
+| "Almond milk" is seen as "milk", or the reverse | Wrong stock | Allergies are checked against the text of the recipe, never against the photo. The app never says that a food in the photo is free of something |
+| "No eggs" is heard as "eggs" | A wrong ingredient | The group "You said you don't have" |
+| Spoiled food is on the photo | The app would suggest using it | The fixed line in 5.4. Freshness is never judged |
+| The photo shows people, letters or medicine | Private things could leave the device | On the device only food names are kept. Before a photo goes to a provider it is shown, and the person can cancel |
+
+### 8.4 Text that is not to be trusted
+
+Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, control characters and web addresses are removed and each is cut to 100 characters. They are sent inside a marked block. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
+
+## 9. Privacy
+
+### 9.1 Which sign-in is possible with Claude
+
+#313 asks whether a family can sign in with its own Claude account. The answer is no.
+
+| Way | Allowed and possible here? |
+|---|---|
+| Sign in with a Claude plan (Free, Pro, Max, Ultra) and use its limits | **Not permitted.** "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users." [S22] |
+| "Sign in with Claude", in beta since December 2026 | Gives an app a name and an email address. "It doesn't get access to their Claude data, plan, or billing." [S23] It does not help here |
+| Linked billing, in beta: the customer's organization pays | Requests are sent by the developer's back end and run in the developer's organization, under its data retention [S24]. OpenSlate has no server that handles family data, and the developer would then receive it. Rejected |
+| **The family's own API key** from the Claude Console | **Yes.** This is what Anthropic tells developers to use [S22] |
+
+The setup text says it in plain words: "A Claude subscription is not an API key. Create a key at platform.claude.com. Anthropic bills it separately." The Claude API has no free tier, and the smallest purchase is $5 [S25]. Max, Ultra and Team plans include monthly API credits that can be claimed for a Console organization [S26]. The text recommends a separate workspace with a spending limit.
+
+### 9.2 What leaves the device
+
+| Action | Leaves the device | Goes to | Consent |
+|---|---|---|---|
+| Suggestions, typing, pantry, leftovers | nothing | | none needed |
+| Speaking | nothing. Without recognition on the device there is no button | | the two iOS permissions |
+| Photo, read by Vision or Apple's model on the device | nothing | | camera permission. The photo is deleted afterwards |
+| New recipe or plan with Apple's model on the device | nothing | | a parent turns it on |
+| Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
+| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish | the same | the same |
+| Photo with a provider | That photo, made smaller, without its location and camera data | the same | **every time**, with the photo shown |
+
+**The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health.
+
+**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address. A test compares the payload of a household full of such data with the fixed list.
+
+Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the provider's own policy and makes no promise in its place.
+
+### 9.3 Keys
+
+- In the Keychain only, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, listed in `SECURE_KEYS`. Never in SQLite, kv, a backup, sync, a log, an error report or a screenshot of the settings (only the last 4 characters are shown).
+- One key per device. The key on the iPhone does not reach the iPad.
+- "Remove key" deletes it at once. Erase and restore delete it, as they do for the PIN.
+- Like the Kroger keys, an AI key must not count as a sign of an earlier install, or it would block setting a PIN.
+- The logger learns to blank anything that looks like a key or an `Authorization` header. A test logs such values.
+- Provider calls refuse redirects and go only to the address of the chosen provider.
+
+### 9.4 The consent sheet
+
+App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so." [S29]
+
+> **Send recipe data to Anthropic?**\
+> To change your plan, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude:
+> - titles, tags and main ingredients of up to 60 of your recipes
+> - which days and meals to plan
+> - what you typed
+>
+> Not sent: names, calendar, photos, your allergies. When you ask for a new recipe, the ingredients to leave out are sent too.\
+> Anthropic bills your account and keeps the data for up to 30 days. OpenSlate's developer receives nothing.\
+> [See exactly what is sent] [Anthropic's privacy policy]\
+> [Not now] [Agree and send]
+
+Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
+
+### 9.5 Documents and store answers that change
+
+| Document | Change | With |
+|---|---|---|
+| `PRIVACY.md` and its copy `docs/privacy-policy.md` | "The app does not use your microphone" is no longer true. New rows for microphone and speech recognition | PR 8 |
+| The same | Camera and photo rows name the fridge photo | PR 9 |
+| The same | A new network item for each provider, the exception to "never uploaded" for a photo a parent sends, the Keychain item, the part about children | PR 12 to 16 |
+| `app.config.ts` | Microphone and speech texts. The camera text ends with "It is never uploaded"; from PR 15 on it must say "unless a parent chooses to send it to an AI provider" | PR 8, 9, 15 |
+| `store/app-privacy.md`, `store/data-safety.md` | One row per new request | PR 12 to 16 |
+| `store/review-notes.md` | How to reach the feature, a test key, that consent is asked first | PR 13 |
+| `store/app-store-listing.md` | The age rating questionnaire must be read again for AI content | PR 11 |
+
+A test in the style of `lib/grocery/kroger/privacy-docs.test.ts` fails when a provider address or a permission text exists without its paragraph in the policy.
+
+**The App Privacy label.** The label is "Data Not Collected". Apple counts data as collected when it is sent off the device so that "you and/or your third-party partners" can access it longer than the request needs. "Third-party partners" are outside vendors whose code is in the app [S30]. The app would contain no code of the provider, and the family has its own contract with it, so the answer could stay. But the same page says that an app with a feature for uploading photos must disclose that type. This is question 1 for the owner.
+
+**Downloaded models.** Guideline 2.5.2 forbids downloading code that changes the app's features. 4.2.3(ii) asks for the size and a prompt before a download that the app needs at first launch [S29]. A model file is data and not code, but the guidelines do not say this about language models in so many words. Flavor C would show the size and ask in any case.
+
+## 10. The model side
+
+### 10.1 One interface
+
+As in #84, with one more source:
+
+```ts
+interface RecipeWriter {
+  id: 'apple' | 'anthropic' | 'openai' | 'compatible'
+  generateJson<T>(task: Task, input: Payload, signal: AbortSignal): Promise<Result<T>>
+  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<string[]>>
+}
+```
+
+One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds. Errors are a closed list (`no_internet`, `key_refused`, `no_credit`, `busy`, `refused`, `invalid_answer`, `too_long`, `cancelled`), each with a plain sentence.
+
+### 10.2 Apple's model on the device
+
+A local Expo module, `modules/openslate-foundation-models`, built like `modules/openslate-text-recognition`: it is optional, it is null where it does not exist, and the framework is linked weakly, because the app also runs on iPadOS 17. It offers `availability()`, `contextSize()`, `choose(...)`, `writeRecipe(...)` and, from iOS 27, `listFoods(photo)`. The safety check stays in TypeScript, so there is one check for all sources.
+
+For a plan it gets the 20 best recipes of flavor A, or fewer when `tokenCount(for:)` says that they do not fit. It answers three or four days at a time.
+
+### 10.3 Anthropic
+
+- Plain `fetch` to `POST https://api.anthropic.com/v1/messages`. The official TypeScript SDK states "React Native is not supported at this time" [S31]. This answers #83.
+- `output_config.format` with a JSON schema [S32]. The schema is fixed: the aliases are always `r1` to `r60`, so it holds no household data. That matters because Anthropic keeps schemas for up to 24 hours [S32]. Lengths and numbers of items are not enforced by the API [S33], so the app checks them.
+- Claude Opus 5.6 is one of the models that need a retention of 30 days; for others Anthropic keeps less by default [S28]. The model picker says so next to the name.
+- `stop_reason` is checked before the answer is read. `refusal`, `max_tokens` and `schema_enforcement_failed` are failures, not recipes.
+- The parent picks the model. The list comes from the API, and Claude Opus 5.6 is preselected.
+
+| Model | Price per million tokens, in and out [S25] | Plan | New recipe | Fridge photo |
+|---|---|---|---|---|
+| Claude Opus 5.6 (`claude-opus-5-6`) | $4 and $20 | about $0.04 | about $0.04 | about $0.02 |
+| Claude Sonnet 5.6 (`claude-sonnet-5-6`) | $2 and $10 | about $0.02 | about $0.02 | about $0.01 |
+| Claude Haiku 5.5 (`claude-haiku-5-5`) | $0.10 and $0.50 | under $0.01 | under $0.01 | under $0.01 |
+
+The costs are estimates from assumed sizes (3,500 tokens in and 1,500 out for a plan, 900 and 2,000 for a recipe, 2,850 and 600 for a photo). PR 14 replaces them with measured ones. The settings show the real tokens of the month, and prices only with the date they were read.
+
+- A photo is sent as a JPEG of at most 1568 pixels on its longer side. An image costs one token for each block of 28 × 28 pixels, so a 1568 × 1176 photo costs 2,352 tokens [S34]. All current Claude models accept images [S35].
+
+### 10.4 Other providers
+
+The choice of #84 stays with the family: Anthropic, OpenAI, or an address of their own that speaks the OpenAI format, such as a computer at home. Anthropic comes first because the web app already has its prompts and schemas (`apps/web/src/lib/ai.ts`, `ai-schemas.ts`). The others follow in PR 16. An own address may be `http` only inside the home network. `docs/local-inference.md` found that models below about 4 billion parameters give poor results and that valid JSON can still be wrong, so the check of section 8 is the same for all.
+
+### 10.5 Flavor C: a downloaded model
+
+It comes last, and this design recommends not building it now.
+
+- Qwen3.5 2B and 0.8B have the Apache 2.0 license [S36, S37]. Published 4-bit files are about 1.2 to 1.3 GB and about 0.5 GB [S38]. The authors describe the 2B model as meant for prototyping, fine-tuning and research [S36].
+- `react-native-executorch` now needs React Native 0.83 or Expo SDK 55 [S39]. The app is on 0.81.5 and SDK 54, so it is blocked until an upgrade.
+- `llama.rn` works with the new architecture and has JSON schemas, but its GPU support starts at Apple7, the A14 [S40].
+- Apple's Core AI can run a Qwen-like model behind the same Foundation Models interface, but only from iOS 27 [S41], where most devices already have Apple's own model.
+- So it would help neither the wall iPad nor the iPhone 17. It helps iPhones and iPads with an A14 or later that cannot run Apple Intelligence.
+
+If somebody needs it, the order of #484 stays: first a test set with allergy traps, then the runtime, then training only if the test set shows a gap. The download is off by default, shows its size, waits for Wi-Fi, can resume, is verified with a checksum and can be deleted.
+
+## 11. Data, migration and sync
+
+A device that receives a newer sync shape stops syncing until its app is updated. An old wall iPad may be updated late. So every PR says what it does:
+
+| Data | Where | Migration | Sync shape |
+|---|---|---|---|
+| Favorite | Recipe tag `Favorite` | none | unchanged (5) |
+| Leftovers | `pantry_items`, category `Leftovers` | none | unchanged |
+| Mark of a generated recipe | `recipes.source = 'ai_generated'`, allowed since the first schema | none | unchanged. Older versions show it as a normal recipe |
+| Dismissed, never suggested, settings | kv, this device | none | not synced |
+| Keys | Keychain, this device | none | not synced |
+| Chosen ingredients, photos, unsaved recipes, answers | memory only | none | not synced |
+| Suggestions | calculated on each device | none | not synced |
+| Servings and minutes (optional PR 17) | `recipes.servings`, `recipes.total_minutes` | v15 | **6.** Older devices pause until they are updated |
+
+- `households.settings` is synced, but the whole row goes to the last writer. A heart stored there could undo somebody's change to the allergy list. That is why favorites are a tag on the recipe.
+- PR 17 is not needed for anything else here. It should wait until another change needs a new shape, so that devices pause once and not twice.
+- New kv keys go into `lib/db/kv-keys.ts` and `hooks/useLocalInvalidation.ts`, and into `BACKUP_KV_KEYS` where the table in 5.7 says so.
+- #484 proposes that a capable phone writes suggestions and syncs them. That is not needed. Suggestions are calculated on the iPad too, and what AI wrote is synced once it is saved as a recipe or a meal.
+
+## 12. Accessibility and language
+
+- A card is one element for VoiceOver: "Suggested for tonight. Chicken and rice skillet. You have 7 of 9 ingredients. Use the spinach by tomorrow." with the actions "Plan it", "Another idea" and "Not tonight".
+- Chips are buttons: "Eggs, chosen. Double tap to remove." Unsure ones say "maybe". Nothing is shown by color alone.
+- "Listening" and "Is this right?" are announced. Listening also works with the buttons only.
+- The app's wording is English. The allergen lists and the ingredient parser are English too. If the household writes its recipes in another language, the check of section 8 finds unknown words and lists them. AI is offered only for a device language the model supports, and the answer is requested in English.
+
+## 13. Test plan
+
+**Pure functions**, in `packages/shared` and `lib/recipe-ideas`:
+- `suggestMeals`: the example of section 4.4 to two decimals; order of the input does not matter; the same input gives the same output in Hermes; ties; every row of 4.6; the 14:00 and 20:00 limits; three ideas with three main ingredients.
+- `eligibility`: all existing planner tests unchanged. A property test: a recipe the planner leaves out is never suggested, not even when the window is relaxed.
+- Text: each sentence at its limits (13, 14, 27, 28, 59 and 60 days); counts equal `markRecipeStock` for 100 generated recipes.
+- History: across weeks, months and a change of daylight saving; extra dishes; repeating meals; typed titles.
+- `spoken`: 40 sentences with "no", "without", "leftover", numbers, no commas and repeated words.
+- Close matches: "chicken" and "chicken broth", "milk" and "coconut milk", "butter" and "peanut butter".
+- `ideaCapabilities`: every row of section 6.
+- Payload: the fixed list, and a household whose every text field holds a marker word that must not appear.
+
+**Allergy traps for `checkGeneratedRecipe`**, each must be rejected or listed: an allergen only in a step; only in the title; "tahini" for sesame; "ghee" for dairy; "seitan" for gluten; "surimi" for fish; "satay sauce"; "vegan butter" and "peanut butter" with nut-free and dairy-free; "marzipan"; a misspelled "penuts"; an allergen in another language; a line of 501 characters; a zero-width character inside "peanut"; "contains no nuts" followed by almonds. What today's word lists do not find is added to the lists for the whole app, not only here.
+
+**Broken answers**, with a fake writer: not JSON; half of a JSON; valid JSON with empty fields; an unknown alias; the same recipe seven times; 300 ingredients; a refusal; an answer after "Cancel"; an instruction hidden in a recipe title; a redirect; 401, 402, 429, 500 and a timeout. In each case the offline plan is unchanged and nothing was stored.
+
+**Journeys** (`integration/journeys/recipe-ideas.test.tsx` and `recipe-ai.test.tsx`):
+1. An empty dinner: three ideas, "Plan it", the dinner is there, Undo removes it.
+2. "Not tonight" on one device: gone until tomorrow, back after midnight.
+3. Allergy on: the recipe disappears from the strip, the tile, the ideas and Swap.
+4. Next week is planned on Sunday: nothing of this week is repeated.
+5. Leftovers are saved, offered first, planned, used up. They never appear as an ingredient or on a shopping list.
+6. Heart: a backup and a restore keep it. A device with the older version keeps the tag.
+7. What can I make: typing, chips, ideas; the recipe screen shows the same counts.
+8. Speech fake: "eggs, no milk, spinach" gives two chips and one "don't have".
+9. Photo fake: chips are corrected, the photo file is gone afterwards, the pantry is unchanged.
+10. iPad 6 facts: no AI button anywhere, no empty row, the sentence in the settings.
+11. A generated recipe with an unknown ingredient: saving needs the box; closing stores nothing; the saved one is marked and reaches a second device through the sync test driver.
+12. AI plan: consent, preview, answer, "Undo AI changes", withdrawal, and consent asked again after a change of provider.
+13. A child profile and a shared display: no request without the PIN, and a new PIN prompt for each request.
+14. Erase and restore remove the key. The key is in no backup.
+
+**On real devices, before the PR named is merged:**
+
+| Check | Device | PR |
+|---|---|---|
+| Speed budgets of 4.7 with 300 recipes | iPad 6 | 3 |
+| The tile from 1.5 m, with a long title | iPad 6 | 4 |
+| `supportsOnDeviceRecognition` is true, in airplane mode, in the household's language, from 1 m with a fan running | iPad 6 and iPhone 17 | 8 |
+| The 30 photos, the time per photo and the memory use | iPad 6 and iPhone 17 | 9 |
+| Availability in all states, `contextSize`, 20 recipes, 10 plans, airplane mode | iPhone 17 | 11 |
+| The app starts with the new framework linked weakly | iPad 6 | 11 |
+| One real request of each kind, with the network traffic recorded and compared with 9.2 | both | 14, 15 |
+
+**Guards that must stay green:** `components/ui/text-guard.test.ts`, `theme/no-color-literals.test.ts`, `lib/time-format-guard.test.ts`, `lib/device-neutral-copy.test.ts`, and `lib/no-cloud-code.test.ts`, which gets an allowed section for `lib/ai` with a closed list of hosts, as Kroger and the weather have.
+
+## 14. Build order
+
+"Tier" is the kind of worker that should build it. "Native" means a new build of the app is needed, not only new JavaScript. PRs 1 to 7 have no AI and are useful on the wall iPad.
+
+| PR | Content | Files | Tier | Migration | Native | Accepted when |
+|---|---|---|---|---|---|---|
+| 1. The planner knows the past, and favorites | Load the history once and give it to Plan my week. A heart on the recipe, stored as a tag | `lib/recipe-ideas/history.ts`, `hooks/useMealPlanReview.ts`, `lib/meal-plan/{apply,review}.ts`, `app/recipe/{[id],index}.tsx`, `packages/shared/src/meal-planner/planner.ts` (one tag) | sonnet | no | no | Journeys 4 and 6. A favorite is preferred in Plan my week |
+| 2. The scoring | `suggestMeals`, `eligibility.ts`, the sentences, the example as a test. Nothing visible | `packages/shared/src/meal-planner/{suggest,eligibility,reasons}.ts`, `planner.ts` | opus | no | no | All planner tests pass unchanged. The numbers of 4.4. Same output in Hermes |
+| 3. Suggested for tonight, on Meals | The strip, Plan it, Not tonight, the settings page, work in small pieces | `lib/recipe-ideas/{stock,suggestions,store}.ts`, `hooks/useSuggestions.ts`, `components/recipe-ideas/*`, `app/(tabs)/meals/index.tsx`, `app/settings/recipe-ideas.tsx`, `lib/settings/menu.ts` | opus | no | no | Journeys 1 to 3. Every row of 4.6. Speed on the real iPad |
+| 4. Suggested for tonight, on Today | The "Not planned" state of the dinner tile | `components/today/DinnerTile.tsx`, `lib/today/dinner.ts`, `docs/specs/today-screen.md` | sonnet | no | no | Readable from 1.5 m. With suggestions off, the tile is as before |
+| 5. What can I make? | The screen, chips, pantry and typing, close matches, `ideaCapabilities` | `app/recipe/ideas.tsx`, `components/recipe-ideas/IngredientChips.tsx`, `lib/recipe-ideas/{chosen,capabilities}.ts`, `packages/shared/src/meal-planner/close-match.ts` | sonnet | no | no | Journey 7. The route is in the list of the Today spec once that list exists |
+| 6. Leftovers | Save, offer first, used up, the adapter | `components/meals/SaveLeftoversSheet.tsx`, `lib/recipe-ideas/{leftovers,stock}.ts`, `lib/pantry-view.ts` | sonnet | no | no | Journey 5 |
+| 7. Reasons and Swap in Plan my week | The same sentences, "Other ideas for Thursday" | `components/meals/PlanWeekSheet.tsx`, `lib/meal-plan/review.ts` | sonnet | no | no | Swap never offers something the planner leaves out |
+| 8. Speaking | A local speech module that can only work on the device, the splitter, permissions, policy | `modules/openslate-speech`, `lib/recipe-ideas/spoken.ts`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Journey 8. Works in airplane mode on both devices. No code path without `requiresOnDeviceRecognition` |
+| 9. Photo of the fridge, on the device | First the measurement, then the screen if the gate is passed | `modules/openslate-text-recognition` (a labels function), `lib/recipe-ideas/{photo,food-labels}.ts`, `components/recipe-ideas/PhotoSource.tsx`, policy | opus | no | yes | Gate of 6.1. Journey 9. If the gate fails, only the measurement and the shared parts are merged |
+| 10. The check for generated recipes | `checkGeneratedRecipe`, the review form, the mark, the PIN for every request, a fake writer. Nothing visible in a release | `packages/shared/src/meal-planner/recipe-check.ts`, `app/recipe/new.tsx`, `lib/recipe-import/review.ts`, `components/recipe-ideas/AiMark.tsx`, `lib/pin-guard.ts` | opus | no | no | All allergy traps and broken answers. An error inside the check rejects |
+| 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `app/recipe/ideas.tsx`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
+| 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{anthropic,payload,schemas,keys,guard}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
+| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent |
+| 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
+| 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
+| 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |
+| 17. Servings and minutes (optional) | Two columns, filled by imports, used for "Quick" and for amounts | `lib/db/{migrations,rows,backup}.ts`, `lib/sync/codec.ts`, `app/recipe/*` | opus | **yes, v15** | no | Bundled with the next change of the sync shape. Old backups restore |
+| 18. A downloaded model (not now) | Test set, then a decision | `docs/` first | opus | no | yes | See 10.5 |
+
+**Dependencies**
+
+| PR | Needs | Can be built at the same time as |
+|---|---|---|
+| 1, 2, 12 | nothing | each other. 1 changes one line of `planner.ts`, which 2 splits, so 1 is merged first |
+| 3 | 1, 2 | 5, 10, 12 |
+| 4 | 3, and **PR #502 merged** (it adds `DinnerTile.tsx` and is still a draft) | 5, 6, 7 |
+| 5 | 2 | 3, 7, 10 |
+| 6 | 3 | 4, 7, 10 |
+| 7 | 1, 2 | 3, 5, 6 |
+| 8, 9 | 5 | each other. Both touch `app.config.ts` and `PRIVACY.md`, so the second is rebased. One native build for both |
+| 10 | 2 | 3, 5, 6, 12 |
+| 11 | 5, 10. The photo part also needs the screen of 9 | 12, 13 |
+| 13 | 10, 12 | 11 |
+| 14 | 7, 13, and 11 for Apple's model | 15 |
+| 15 | 5, 10, 13 | 14 |
+| 16 | 13 | 14, 15 |
+
+If the family should get value from the iPhone first, 11 can come before 8 and 9. Nothing else changes.
+
+**What happens to the issues**
+
+| Issue | PR |
+|---|---|
+| #484 recipe suggestions | Flavor A: 1 to 7. Flavor B: 11. Flavor C: 18. Stays open until the owner decides about C. Its synced suggestions are replaced (section 11) |
+| #313 weekly AI plan with an own Claude account | Its first question is answered: no sign-in (9.1). 12, 13 and 14 close it with an API key |
+| #83 SDK or plain fetch | Answered: plain `fetch` (10.3). Closed by 12 |
+| #84 provider layer | 12, and closed by 16 |
+| #85 keys and settings storage | 12 and 13 |
+| #86 meal plan and recipe logic | 10, 14 and 15. The payload is smaller than in the issue: a plan does not contain diets |
+| #87 settings and consent | 13 |
+| #88 AI in the plan sheet and the recipe form | 14 and 15. "Generate from pantry" moves from the recipe form to "What can I make?" |
+| #89 policy, store answers, network settings | Split up. Each of 8, 9, 11 and 12 to 16 changes the documents it makes untrue. Closed by 16 |
+| #187 read a recipe photo with the AI key | 15 |
+| #252 meal planner depth | Not replaced. 1 fixes its history across weeks, 7 improves its review |
+| #152 share extension, #234 reading order of text in photos | Not affected. A better reading order (#234) also helps with packages in 9 |
+
+## 15. Risks
+
+| Risk | What is done |
+|---|---|
+| Planned is not cooked, so "last made" can be wrong | Said openly in the settings. Removing a meal from the plan corrects it |
+| Few families keep a pantry up to date | Without it the ideas use the history only. Speaking and photos make it easier to fill |
+| Recognition on the old iPad is poor | The gate in PR 9, and a design in which nothing depends on it |
+| Apple's model gets worse or better with an update | The same check for every answer, the 20 test recipes again for each iOS version, and the variant and OS version in the log |
+| The App Store build machine does not have the iOS 27 SDK | The image part is compiled only when the SDK has it. Check before PR 11 |
+| A provider changes its rules or models | The model list is read from the provider. The sources in section 18 are read again before PR 12 |
+
+## 16. Not part of this
+
+- Ratings, profiles of taste for each person, and diets for each person.
+- Buying ingredients. The shopping list and Kroger work as before.
+- Nutrition values, calories and health advice.
+- A chat, a wake word, an assistant that answers questions while cooking.
+- Counting amounts in the pantry, or reading expiry dates from a photo.
+- AI in the background or on a schedule.
+- Pictures made by AI.
+
+## 17. Questions for the owner
+
+The recommended answer is used unless the owner says otherwise.
+
+1. **Should the App Store version offer AI with an own key, although "Data Not Collected" may then have to change?** Recommended: not in the first store version. Keep it in Labs in builds outside the store, and leave it out of the store build. `store/app-privacy.md` offers the same way for Sign in with Kroger. When it is added to the store build, declare photos and other user content as used for app functionality and not linked to the person. Suggestions, voice, photos and Apple's model on the device do not affect the label.
+2. **May a planned meal count as made?** Recommended: yes. The other way is to ask every evening whether the dinner was cooked, and nobody will answer.
+3. **May the downloaded Qwen model wait until somebody has a device that needs it?** Recommended: yes. It cannot run on the wall iPad, and the iPhone 17 has Apple's model.
+
+## 18. Sources
+
+All read on 2026-12-27.
+
+| | Source |
+|---|---|
+| S1 | USDA FSIS, Leftovers and Food Safety: `https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/leftovers-and-food-safety`. The site refused the automatic request; the 3 to 4 days come from a search result that quotes it. Open the page before PR 6 |
+| S2 | Apple, WWDC 2019, Advances in Speech Recognition: `https://developer.apple.com/videos/play/wwdc2019/256/` |
+| S3 | Apple, Foundation Models: `https://developer.apple.com/documentation/foundationmodels` |
+| S4 | Apple, Analyzing images with multimodal prompting: `https://developer.apple.com/documentation/foundationmodels/analyzing-images-with-multimodal-prompting`, and Attachment (iOS 27): `https://developer.apple.com/documentation/foundationmodels/attachment` |
+| S5 | Apple, How to get Apple Intelligence: `https://support.apple.com/en-us/121115` |
+| S6 | Apple, iPad (6th generation), technical specifications: `https://support.apple.com/en-us/111957` |
+| S7 | Apple, models compatible with iPadOS 17: `https://support.apple.com/guide/ipad/ipad-models-compatible-with-ipados-17-ipad213a25b2/17.0/ipados/17.0`, and iPadOS 18, without the 6th generation: `https://support.apple.com/guide/ipad/ipad-models-compatible-with-ipados-18-ipad213a25b2/18.0/ipados/18.0` |
+| S8 | Apple, Detecting available Apple Foundation Models: `https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models` |
+| S9 | Apple, Supporting languages and locales: `https://developer.apple.com/documentation/foundationmodels/supporting-languages-and-locales-with-foundation-models` |
+| S10 | Apple, Generating Swift data structures with guided generation: `https://developer.apple.com/documentation/foundationmodels/generating-swift-data-structures-with-guided-generation` |
+| S11 | Apple, Managing the context window: `https://developer.apple.com/documentation/foundationmodels/managing-the-context-window` |
+| S12 | Apple, Foundation Models updates: `https://developer.apple.com/documentation/updates/foundationmodels` |
+| S13 | Apple, Acceptable use requirements: `https://developer.apple.com/apple-intelligence/acceptable-use-requirements-for-the-foundation-models-framework/`, and Improving the safety of generative model output: `https://developer.apple.com/documentation/foundationmodels/improving-the-safety-of-generative-model-output` |
+| S14 | Apple, Adding server-side intelligence with Private Cloud Compute: `https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute` |
+| S15 | Apple, Accessing Private Cloud Compute: `https://developer.apple.com/private-cloud-compute/` |
+| S16 | Apple, requiresOnDeviceRecognition: `https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition`, and supportsOnDeviceRecognition: `https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition` |
+| S17 | Apple, SpeechAnalyzer: `https://developer.apple.com/documentation/speech/speechanalyzer` |
+| S18 | Apple, contextualStrings: `https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/contextualstrings` |
+| S19 | Apple, Asking permission to use speech recognition: `https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition` |
+| S20 | Apple, VNClassifyImageRequest: `https://developer.apple.com/documentation/vision/vnclassifyimagerequest`. The labels were listed with `supportedIdentifiers()` on macOS 27.0.1 |
+| S21 | Anthropic, guidelines for organizations serving minors: `https://support.claude.com/en/articles/9307344-responsible-use-of-anthropic-s-models-guidelines-for-organizations-serving-minors` |
+| S22 | Anthropic, Legal and compliance, Authentication and credential use: `https://code.claude.com/docs/en/legal-and-compliance` |
+| S23 | Anthropic, Let people sign in to your app with Claude: `https://support.claude.com/en/articles/19079180-let-people-sign-in-to-your-app-with-claude` |
+| S24 | Anthropic, Linked billing: `https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing` |
+| S25 | Anthropic, Pricing: `https://platform.claude.com/docs/en/about-claude/pricing` |
+| S26 | Anthropic, API credits for Max, Ultra, and Team plans: `https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers` |
+| S27 | Anthropic, How long do you store my organization's data: `https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data` |
+| S28 | Anthropic, API and data retention: `https://platform.claude.com/docs/en/manage-claude/api-and-data-retention` |
+| S29 | Apple, App Review Guidelines, 2.5.2, 4.2.3 and 5.1.2(i): `https://developer.apple.com/app-store/review/guidelines/` |
+| S30 | Apple, App privacy details: `https://developer.apple.com/app-store/app-privacy-details/` |
+| S31 | Anthropic, TypeScript SDK, Requirements: `https://github.com/anthropics/anthropic-sdk-typescript` |
+| S32 | Anthropic, Structured outputs: `https://platform.claude.com/docs/en/build-with-claude/structured-outputs` |
+| S33 | Anthropic, Structured outputs schema rules: `https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules` |
+| S34 | Anthropic, Vision: `https://platform.claude.com/docs/en/build-with-claude/vision` |
+| S35 | Anthropic, Models overview: `https://platform.claude.com/docs/en/models/overview` |
+| S36 | Qwen3.5-2B: `https://huggingface.co/Qwen/Qwen3.5-2B` |
+| S37 | Qwen3.5-0.8B: `https://huggingface.co/Qwen/Qwen3.5-0.8B` |
+| S38 | File sizes of a third party's 4-bit versions: `https://huggingface.co/unsloth/Qwen3.5-2B-GGUF` and `https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF` |
+| S39 | React Native ExecuTorch, Getting started: `https://docs.swmansion.com/react-native-executorch/docs/fundamentals/getting-started` |
+| S40 | llama.rn: `https://github.com/mybigday/llama.rn` |
+| S41 | Apple, Running a Core AI model in a Foundation Models session: `https://developer.apple.com/documentation/foundationmodels/running-a-core-ai-model-in-a-foundation-models-session` |
