@@ -233,6 +233,8 @@ const switchProfileTo = async (app: App, label: string) => {
 }
 const kv = (app: App, key: string) => app.db.get<{ value: string }>('SELECT value FROM kv WHERE key = ?', key)?.value ?? null
 const tapped = (app: App) => kv(app, 'tapped_member_id')
+/** An install from before the shared display setting, not migrated at the moment of the action. No bus event. */
+const forgetMode = async () => (await (await import('../../lib/db/client')).getDb()).run(`DELETE FROM kv WHERE key LIKE 'device.%'`)
 const memberId = (app: App, name: string) => app.db.get<{ id: string }>('SELECT id FROM members WHERE name = ?', name)!.id
 const tap = (el: HTMLElement) =>
   act(async () => {
@@ -342,9 +344,6 @@ describe('what counts as a tap, and when it stops counting', () => {
 })
 
 describe('an iPad with no stored device mode yet', () => {
-  /** An install from before the shared display setting, not migrated at the moment of the action. No bus event. */
-  const forgetMode = async () => (await (await import('../../lib/db/client')).getDb()).run(`DELETE FROM kv WHERE key LIKE 'device.%'`)
-
   it('is a shared display for skip and undo skip', async () => {
     const app = await launch({ stored: 'Mom' })
     await app.navigate('/task/t-mom')
@@ -363,6 +362,60 @@ describe('an iPad with no stored device mode yet', () => {
     await app.press('Cancel')
     await app.advance(SETTLE)
     expect(app.db.all('SELECT status FROM task_completions')).toHaveLength(1)
+  })
+})
+
+describe('joining, and the picker', () => {
+  it('"Add me" stores the new person as current and tapped, and no picker follows', async () => {
+    const ck = new FakeCloudKit()
+    const first = await makeDevice(ck, { name: 'first', user: 'owner', scope: 'private' })
+    await seedSimHousehold(first)
+    await setupHousehold(ck, first)
+    const app = await renderApp({ seed: 'fresh', natives: (w) => void (w.nativeModules.OpenSlateHouseholdSync = fakeNativeModule(ck, 'owner')) })
+    await app.press('Use the household in my iCloud')
+    await app.press('Use the household in iCloud')
+    await app.type('Your name', 'Dad')
+    await app.press('Add me')
+    await app.advance(SETTLE)
+    const got = { current: kv(app, 'current_member_id'), tapped: tapped(app), sheets: app.screen.dialogs().length, picker: app.screen.has('Switch profile') }
+    await (await import('../../components/sync/syncRuntime')).householdSyncRuntime()?.stop()
+    expect(got).toEqual({ current: memberId(app, 'Dad'), tapped: memberId(app, 'Dad'), sheets: 0, picker: false })
+  })
+
+  it('a tap on the profile already in use does not drop a household change being read', async () => {
+    const app = await launch({ chosen: 'Mom', pin: false })
+    const repos = await app.repos()
+    await app.navigate('/more')
+    await app.press(/^Switch profile/)
+    const mom = app.screen.getByLabel('Mom, Admin')
+    const list = repos.members.list.bind(repos.members)
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => (release = r))
+    let held = 0
+    const slow = vi.spyOn(repos.members, 'list').mockImplementation(async (...args: Parameters<typeof list>) => {
+      const read = await list(...args)
+      held++
+      await gate
+      return read
+    })
+    // Stands in for sync: the change is still being read while the tap goes through.
+    await act(async () => {
+      await repos.members.update(memberId(app, 'Bo'), { name: 'Bobby' })
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(held).toBeGreaterThan(0)
+    await tap(mom)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)))
+    slow.mockRestore()
+    await act(async () => {
+      release()
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    await app.advance(SETTLE)
+    await app.press(/^Switch profile/)
+    expect(app.screen.queryByLabel('Bobby, Child')).not.toBeNull()
+    await app.press('Done')
+    await app.advance(SETTLE)
   })
 })
 
@@ -479,6 +532,7 @@ describe('the member sheet on a shared display', () => {
     ['a stored member nobody tapped', { stored: 'Mom' }, false],
     ['the tapped member', { chosen: 'Mom' }, true],
     ['no PIN, a stored member nobody tapped, as before', { stored: 'Mom', pin: false }, true],
+    ['the first-member fallback on a personal device', { mode: 'personal' }, false],
   ])('%s: after the unlock window ran out, saving that member', async (_what, d, saves) => {
     const app = await launch(d)
     await app.navigate('/settings/household')
@@ -493,16 +547,34 @@ describe('the member sheet on a shared display', () => {
     expect(row(app).color).toBe(saves ? MEMBER_COLORS[3] : MEMBER_COLORS[0])
     await app.advance(SETTLE)
   })
+
+  it('an iPad with no stored device mode is a shared display here too', async () => {
+    const app = await launch({ stored: 'Mom' })
+    await app.navigate('/settings/household')
+    await enterPin(app, PIN)
+    await app.advance(SETTLE)
+    await app.press(/^Edit Mom, Admin/)
+    await app.press('Color Red')
+    await app.advance(10 * 60_000)
+    await forgetMode()
+    await app.press('Save member')
+    expect(app.natives.alerts.filter((a) => a.open).map((a) => a.title)).toEqual(['Admin access needed'])
+    await app.answerAlert('OK')
+    expect(row(app).color).toBe(MEMBER_COLORS[0])
+    await app.advance(SETTLE)
+  })
 })
 
 describe('the approver of a reward', () => {
   const approvedBy = (app: App) => app.db.get<{ approved_by: string | null; status: string }>('SELECT approved_by, status FROM reward_redemptions')!
 
-  it.each<[string, Device, 'Mom' | null]>([
-    ['a shared display with nobody tapped records nobody', { stored: 'Mom' }, null],
-    ['a shared display records the tapped member', { chosen: 'Mom' }, 'Mom'],
-    ['a personal device records the current member, as before', { mode: 'personal' }, 'Mom'],
-  ])('%s', async (_what, d, approver) => {
+  it.each<[string, Device, 'Approve' | 'Reject', 'Mom' | null, boolean?]>([
+    ['a shared display with nobody tapped records nobody', { stored: 'Mom' }, 'Approve', null],
+    ['and nobody on a rejection', { stored: 'Mom' }, 'Reject', null],
+    ['an iPad with no stored device mode records nobody', { stored: 'Mom' }, 'Approve', null, true],
+    ['a shared display records the tapped member', { chosen: 'Mom' }, 'Approve', 'Mom'],
+    ['a personal device records the current member, as before', { mode: 'personal' }, 'Approve', 'Mom'],
+  ])('%s', async (_what, d, action, approver, unstoredMode) => {
     const app = await launch(d)
     const repos = await app.repos()
     const h = (await repos.households.get())!
@@ -512,9 +584,10 @@ describe('the approver of a reward', () => {
     const reward = await repos.rewards.create({ household_id: h.id, title: 'Ice cream', star_cost: 1 })
     expect(await repos.rewards.redeem(reward.id, bo)).toMatchObject({ ok: true })
     await app.navigate('/tasks?segment=rewards')
-    await app.press('Approve Ice cream for Bo')
+    await app.press(`${action} Ice cream for Bo`)
+    if (unstoredMode) await forgetMode()
     await enterPin(app, PIN)
     await app.advance(SETTLE)
-    expect(approvedBy(app)).toEqual({ status: 'approved', approved_by: approver ? memberId(app, approver) : null })
+    expect(approvedBy(app)).toEqual({ status: action === 'Approve' ? 'approved' : 'rejected', approved_by: approver ? memberId(app, approver) : null })
   })
 })
