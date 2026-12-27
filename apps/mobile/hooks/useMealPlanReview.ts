@@ -5,9 +5,12 @@ import { useHousehold } from '../contexts/HouseholdContext';
 import { useMealsQuery } from './queries/useMealsQuery';
 import { useMealSeriesQuery } from './queries/useMealSeriesQuery';
 import { useRecipesQuery } from './queries/useRecipesQuery';
+import { useMealHistoryQuery } from './queries/useMealHistoryQuery';
+import { buildMealHistory } from '../lib/recipe-ideas/history';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
+import { addDaysToKey } from '../lib/meal-week';
 import { shoppingListsOnly } from '../lib/list-types';
 import { categoriesFromOverrides, categoryNames as categoryNamesOf_ } from '../lib/meal-plan/categories';
 import { effectiveStaples, resolveMealPlanSettings } from '../lib/meal-plan/settings';
@@ -39,7 +42,7 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 /**
  * State and data of the Plan my week sheet (issue #80).
  *
- * Loads recipes, pantry, the week's meals and the lists, keeps the pure
+ * Loads recipes, pantry, the week's meals, the meal history and the lists, keeps the pure
  * ReviewState (lib/meal-plan/review.ts) in a reducer, and re-plans when
  * `planKey` changes. Planning runs off the render path: the reducer is put in
  * its busy state first, the planner runs one timer tick later, and a result
@@ -68,6 +71,10 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const weekStart = state.options.startDate;
   const mealsQuery = useMealsQuery(weekStart, weekEnd(weekStart));
   const seriesQuery = useMealSeriesQuery(weekStart, weekEnd(weekStart));
+  const today = householdTodayKey(timezone);
+  // What was made before and is planned until this week starts (lib/recipe-ideas/history.ts).
+  const beforeWeek = addDaysToKey(weekStart, -1);
+  const historyQuery = useMealHistoryQuery(today, beforeWeek, active);
 
   // One cache for the life of the sheet.
   const parseCache = useRef(createParseCache());
@@ -98,7 +105,13 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   // Meal preferences (#173): restrictions filter, cuisines nudge, family size is who the plan feeds.
   const prefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings]);
   const householdSize = planningHouseholdSize(prefs, members.length);
-  const today = householdTodayKey(timezone);
+  const history = useMemo(
+    () =>
+      historyQuery.data
+        ? buildMealHistory({ ...historyQuery.data, today, through: beforeWeek, recipes: recipesQuery.data ?? [] })
+        : undefined,
+    [historyQuery.data, today, beforeWeek, recipesQuery.data]
+  );
 
   const categoryNames = useMemo(() => categoryNamesOf_(categoriesFromOverrides(settings.categories)), [settings.categories]);
   const hiddenSlots = useMemo(
@@ -111,6 +124,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       pantry: pantryItems,
       staples,
       existing,
+      history,
       householdSize,
       dietaryRestrictions: prefs.dietaryRestrictions,
       preferredCuisines: prefs.cuisines,
@@ -120,10 +134,12 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       categoryNames,
       hiddenSlots,
     }),
-    [recipes, pantryItems, staples, existing, householdSize, prefs, settings.noRepeatDays, today, categoryNames, hiddenSlots]
+    [recipes, pantryItems, staples, existing, history, householdSize, prefs, settings.noRepeatDays, today, categoryNames, hiddenSlots]
   );
   const loaded =
-    recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && seriesQuery.data !== undefined && listsQuery.data !== undefined;
+    recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && seriesQuery.data !== undefined && listsQuery.data !== undefined &&
+    // A history that cannot be read does not hold the sheet back: it plans from the week alone.
+    (history !== undefined || historyQuery.isError);
 
   // The latest values, for work that finishes after a tick.
   const latest = useRef({ state, data });

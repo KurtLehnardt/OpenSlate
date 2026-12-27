@@ -12,7 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
-import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
+import { useDeleteRecipe, useSetFavorite } from '../../hooks/mutations/useMealMutations';
 import { confirmDelete } from '../../lib/delete-guard';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
@@ -26,6 +26,8 @@ import type { RecipeRecord } from '../../lib/db/rows';
 import { isValidSourceUrl, sourceUrlHost } from '../../lib/recipe-source-url';
 import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
+import { FavoriteButton } from '../../components/recipes/FavoriteButton';
+import { isFavorite } from '../../lib/recipe-ideas/favorite';
 import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
 import { PantryToast } from '../../components/pantry/PantryToast';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
@@ -45,6 +47,7 @@ export default function RecipeDetailScreen() {
   const sideBySide = breakpoint === 'expanded';
   const contentStyle = useContentStyle('reading');
   const deleteRecipe = useDeleteRecipe();
+  const setFavorite = useSetFavorite();
   const { data: lists } = useListsQuery();
   const [addingToList, setAddingToList] = useState(false);
   const { data: pantry } = usePantryQuery();
@@ -179,6 +182,15 @@ export default function RecipeDetailScreen() {
     );
   };
 
+  const toggleFavorite = () => {
+    if (!recipe) return;
+    setFavorite
+      .mutateAsync({ id: recipe.id, favorite: !isFavorite(recipe.tags) })
+      .catch((err: unknown) =>
+        Alert.alert('Could not change the favorite', err instanceof Error ? err.message : 'Please try again.')
+      );
+  };
+
   if (isLoading) {
     return (
       <View style={styles.loading}>
@@ -207,6 +219,7 @@ export default function RecipeDetailScreen() {
           title: recipe.title,
           headerRight: () => (
             <View style={styles.headerActions}>
+              <FavoriteButton favorite={isFavorite(recipe.tags)} onPress={toggleFavorite} label="Favorite" />
               <TouchableOpacity
                 onPress={() => router.push({ pathname: '/recipe/new', params: { edit: recipe.id } })}
                 style={styles.deleteButton}

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getDb, getRepos } from '../../lib/db/client';
+import { setFavorite } from '../../lib/recipe-ideas/favorite';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import type { Json, MealType } from '@skylite/shared';
@@ -165,6 +166,25 @@ export function useUpdateRecipe() {
       queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
       queryClient.invalidateQueries({ queryKey: ['recipe', vars.id] });
       queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
+    },
+  });
+}
+
+/** The heart of a recipe (lib/recipe-ideas/favorite.ts). */
+export function useSetFavorite() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async ({ id, favorite }: { id: string; favorite: boolean }) => {
+      const updated = await setFavorite(await getRepos(), id, favorite);
+      if (!updated) throw new Error('Recipe not found');
+      return updated;
+    },
+    onSuccess: (updated) => {
+      // Written into the cache at once: the edit form fills itself from it once, so a stale copy would save the old tags.
+      queryClient.setQueryData(['recipe', updated.id], updated);
+      queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
     },
   });
 }

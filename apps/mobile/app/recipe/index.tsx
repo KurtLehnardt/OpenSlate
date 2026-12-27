@@ -15,9 +15,10 @@ import { ChipSelect } from '../../components/ui/ChipSelect';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
-import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
+import { useDeleteRecipe, useSetFavorite } from '../../hooks/mutations/useMealMutations';
 import { confirmDelete } from '../../lib/delete-guard';
 import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
+import { isFavorite } from '../../lib/recipe-ideas/favorite';
 import type { Recipe } from '@skylite/shared';
 
 /**
@@ -32,6 +33,7 @@ export default function AllRecipesScreen() {
   const { data: recipes, isLoading } = useRecipesQuery();
   // mutateAsync is stable; the mutation object is not, which would defeat React.memo on the rows.
   const { mutateAsync: deleteRecipeAsync } = useDeleteRecipe();
+  const { mutateAsync: setFavoriteAsync } = useSetFavorite();
   const [search, setSearch] = useState('');
   const [tags, setTags] = useState<string[]>([]);
 
@@ -49,6 +51,14 @@ export default function AllRecipesScreen() {
   const handleEdit = useCallback(
     (r: Recipe) => router.push({ pathname: '/recipe/new', params: { edit: r.id } }),
     [router]
+  );
+  const handleToggleFavorite = useCallback(
+    (r: Recipe) => {
+      setFavoriteAsync({ id: r.id, favorite: !isFavorite(r.tags) }).catch((err: unknown) =>
+        Alert.alert('Could not change the favorite', err instanceof Error ? err.message : 'Please try again.')
+      );
+    },
+    [setFavoriteAsync]
   );
   // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = useCallback(
@@ -121,7 +131,13 @@ export default function AllRecipesScreen() {
           data={visible}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
-            <RecipeManagerRow recipe={item} onOpen={handleOpen} onEdit={handleEdit} onDelete={handleDelete} />
+            <RecipeManagerRow
+              recipe={item}
+              onOpen={handleOpen}
+              onToggleFavorite={handleToggleFavorite}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+            />
           )}
           ListHeaderComponent={header}
           ListEmptyComponent={
