@@ -102,6 +102,8 @@ export interface World {
   actionSheets: ActionSheetRecord[]
   announcements: string[]
   openedUrls: string[]
+  /** Addresses shown in the browser view inside the app (expo-web-browser), apart from those handed to iOS. */
+  inAppUrls: string[]
   shares: unknown[]
   scrolls: { method: string; args: unknown[] }[]
   appState: { current: AppStateName; listeners: Set<(s: AppStateName) => void> }
@@ -156,6 +158,7 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     actionSheets: [],
     announcements: [],
     openedUrls: [],
+    inAppUrls: [],
     shares: [],
     scrolls: [],
     appState: { current: 'active', listeners: new Set() },

@@ -137,8 +137,10 @@ describe('the Kroger send screen', () => {
     expect(app.screen.queryByLabel('Done')).not.toBeNull()
 
     await app.press(VIEW)
-    expect(app.natives.openedUrls).toEqual([CART_URL])
-    // Opening the cart leaves the app; the result is still there on the way back, and nothing was sent again.
+    // In the app's own browser view: an address handed to iOS opens the store's app instead (#478).
+    expect(app.natives.inAppUrls).toEqual([CART_URL])
+    expect(app.natives.openedUrls).toEqual([])
+    // The person may leave the app from there; the result is still there on the way back, and nothing was sent again.
     await appState(app, 'background')
     await appState(app, 'active')
     expect(lowest(app)).toBe(VIEW)
@@ -161,7 +163,8 @@ describe('the Kroger send screen', () => {
     expect(lowest(app)).toBe(VIEW)
     expect(app.screen.queryByLabel(ADD)).toBeNull()
     await app.press(VIEW)
-    expect(app.natives.openedUrls).toEqual([CART_URL])
+    expect(app.natives.inAppUrls).toEqual([CART_URL])
+    expect(app.natives.openedUrls).toEqual([])
     await app.advance(120_000)
     expect(puts).toHaveLength(1)
 

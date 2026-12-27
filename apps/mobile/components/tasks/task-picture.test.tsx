@@ -19,6 +19,7 @@ vi.mock('react-native-gesture-handler', async () => {
   return { Swipeable: ({ children }: { children?: ReactNode }) => h('div', null, children) }
 })
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
 vi.mock('expo-haptics', () => ({ notificationAsync: async () => undefined, NotificationFeedbackType: { Success: 'success' } }))
 vi.mock('../../theme', () => ({ MIN_TAP_TARGET: 44, useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }) }))
 vi.mock('../household/MemberAvatarStack', () => ({ MemberAvatarStack: () => null }))

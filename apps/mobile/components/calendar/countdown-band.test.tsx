@@ -72,6 +72,13 @@ describe('the band', () => {
 })
 
 describe('on the chore wall', () => {
+  it('never takes more than about a third of the window, so the wall under it keeps its Exit button (#487)', () => {
+    state.always = true
+    const band = byTestId(render(AlwaysCountdownBand).m.host, 'countdown-band')!
+    const frame = band.parentElement!.closest('[data-style]')!
+    expect(styleOf(frame)).toMatchObject({ flexGrow: 0, maxHeight: 768 * 0.35 })
+  })
+
   it('shows only with "Always show countdowns" on', () => {
     expect(byTestId(render(AlwaysCountdownBand).m.host, 'countdown-band')).toBeNull()
     state.always = true

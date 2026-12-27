@@ -35,7 +35,7 @@ PERMISSIONS
 Notifications (only when a reminder is turned on), Calendars (only after tapping Allow calendar access), Camera (only for Take a photo when importing a recipe or events), Face ID (only for Forgot PIN). Photos use the system picker. Location is not used.
 
 LINKS
-Web links (a recipe's source link, Report an issue, the privacy policy, Kroger cart page) open in Safari, outside the app. There is no in-app browser.
+Web links (a recipe's source link, Report an issue, the privacy policy) open in Safari, outside the app. One page is shown inside the app: the Kroger cart page (Labs only), in Apple's Safari view, at a fixed list of Kroger-family store addresses. No address can be typed.
 
 DATA
 Account deletion does not apply, because there are no accounts. More > Security & data > Backup & Restore > Erase all data deletes everything on the device. Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md

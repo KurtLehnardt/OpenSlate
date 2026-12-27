@@ -1,7 +1,7 @@
 /**
  * Where the app sends the user after the items are added. Kroger says checkout must happen on
- * its own site or app, so the app only opens the cart page and never a checkout address. On iPad
- * and iPhone, iOS opens this link in the Kroger app when it is installed.
+ * its own site or app, so the app only opens the cart page and never a checkout address. Handed to
+ * iOS, this link opens the Kroger app when it is installed, so it is shown by cart-page.ts instead.
  */
 export const KROGER_CART_URL = 'https://www.kroger.com/cart'
 

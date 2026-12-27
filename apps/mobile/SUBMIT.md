@@ -539,9 +539,11 @@ OpenSlate-specific risks worth pre-empting:
   open. If you answer "Yes" to Parental Controls, a reviewer may test it.
 - **Account deletion** does not apply (no accounts). Erase all data is under
   More > Security & data > Backup & Restore; the review notes say so.
-- **Age rating.** Unrestricted Web Access is answered No because every web
-  link opens outside the app (#216). `lib/no-in-app-browser.test.ts` guards
-  it.
+- **Age rating.** Unrestricted Web Access has been answered No because web
+  links open outside the app (#216). Since #478 the Kroger cart page (Labs)
+  opens in a Safari view inside the app: decide the answer again before
+  submitting (`store/app-store-listing.md`, Unrestricted Web Access).
+  `lib/no-in-app-browser.test.ts` allows no other in-app page.
 
 **Google Play** — from [Google's common policy violations](https://android-developers.googleblog.com/2020/10/developer-tips-and-guides-common-policy.html):
 

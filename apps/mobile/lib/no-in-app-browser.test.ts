@@ -5,9 +5,14 @@
  * opens outside the app with Linking.openURL. This guard fails if an in-app browser or a web view comes back,
  * in TypeScript or JavaScript anywhere in the app, or in the native Swift and Objective-C of the local modules.
  *
- * The one allowed system web sheet is Kroger sign-in (WebBrowser.openAuthSessionAsync, an
- * ASWebAuthenticationSession for Kroger's own sign-in page, Labs, off by default). expo-web-browser may be
- * imported only there, so no other browsing call from that package can slip in under another name.
+ * Two system web sheets are allowed, both in Kroger (Labs, off by default) and both in one file, the only one
+ * that may import expo-web-browser, so no other browsing call from that package can slip in under another name:
+ *
+ * - Kroger sign-in (WebBrowser.openAuthSessionAsync, an ASWebAuthenticationSession for Kroger's own page).
+ * - The cart page (#478): one openBrowserAsync call, a Safari view inside the app, because an address handed to
+ *   iOS opens the store's own app. It is reached only through createCartPageOpener, which shows nothing but an
+ *   address on the cart allow-list (lib/grocery/kroger/cart-page.test.ts). The person can follow links on the
+ *   store's page, so the age rating answer has to be decided again before the next submission (see the listing).
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -39,6 +44,10 @@ const WEB_BROWSER_IMPORT =
 /** The only file that may import expo-web-browser, for Kroger sign-in. */
 const WEB_BROWSER_ALLOWED = new Set(['components/grocery/krogerRuntime.ts'])
 
+/** The one in-app browser call, written exactly so: behind the opener that checks the cart allow-list. */
+const CART_PAGE_CALL =
+  /createCartPageOpener\(presentation, \(url\) =>\s*Platform\.OS === 'ios' \? WebBrowser\.openBrowserAsync\(url\) : Linking\.openURL\(url\)\s*\)/
+
 /** Files at the app root that hold code: the entry point and the build configuration. */
 const ROOT_FILES = ['index.ts', 'app.config.ts', 'metro.config.js', 'babel.config.js']
 
@@ -62,7 +71,9 @@ const relOf = (abs: string) => relative(ROOT, abs).split('\\').join('/')
 
 /** Every problem in one script file's text. Empty means clean. */
 function scriptProblems(rel: string, text: string): string[] {
-  const out = FORBIDDEN_SCRIPT.filter(([re]) => re.test(text)).map(([, why]) => `${rel}: ${why}`)
+  // Only the first such call, only in its own file, is taken out before the scan.
+  const scanned = WEB_BROWSER_ALLOWED.has(rel) ? text.replace(CART_PAGE_CALL, '') : text
+  const out = FORBIDDEN_SCRIPT.filter(([re]) => re.test(scanned)).map(([, why]) => `${rel}: ${why}`)
   if (WEB_BROWSER_IMPORT.test(text) && !WEB_BROWSER_ALLOWED.has(rel)) {
     out.push(`${rel}: expo-web-browser may be imported only for Kroger sign-in (components/grocery/krogerRuntime.ts)`)
   }
@@ -97,7 +108,20 @@ describe('no in-app web browsing (App Store age rating, #216)', () => {
     expect(nativeFiles().flatMap((abs) => nativeProblems(relOf(abs), readFileSync(abs, 'utf8')))).toEqual([])
   })
 
+  const CART_CALL =
+    "createCartPageOpener(presentation, (url) =>\n  Platform.OS === 'ios' ? WebBrowser.openBrowserAsync(url) : Linking.openURL(url)\n)"
+
+  it('allows the cart page call in its one place, and it is there', () => {
+    const runtime = readFileSync(join(ROOT, 'components/grocery/krogerRuntime.ts'), 'utf8')
+    expect(runtime).toMatch(CART_PAGE_CALL)
+    expect(scriptProblems('components/grocery/krogerRuntime.ts', CART_CALL)).toEqual([])
+  })
+
   it.each([
+    ['components/grocery/krogerRuntime.ts', `${CART_CALL}\nawait WebBrowser.openBrowserAsync(anything)`],
+    ['components/grocery/krogerRuntime.ts', `${CART_CALL}\n${CART_CALL}`],
+    ['components/grocery/krogerRuntime.ts', 'export const open = (url) => WebBrowser.openBrowserAsync(url)'],
+    ['app/grocery/kroger-send.tsx', CART_CALL],
     ['lib/open-source-url.ts', "import * as WebBrowser from 'expo-web-browser'\nawait WebBrowser.openBrowserAsync(url)"],
     ['lib/sneaky.ts', "import * as WB from 'expo-web-browser'\nawait WB['open' + 'BrowserAsync'](url)"],
     ['lib/sneaky-require.js', "const WB = require('expo-web-browser')"],

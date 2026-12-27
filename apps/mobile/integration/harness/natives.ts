@@ -194,7 +194,7 @@ export const webBrowser = {
   maybeCompleteAuthSession: () => ({ type: 'failed' }),
   openAuthSessionAsync: async () => ({ type: 'cancel' }),
   openBrowserAsync: async (url: string) => {
-    world().openedUrls.push(url)
+    world().inAppUrls.push(url)
     return { type: 'opened' }
   },
   dismissBrowser: () => {},

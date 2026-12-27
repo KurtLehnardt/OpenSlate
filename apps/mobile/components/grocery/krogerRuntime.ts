@@ -1,15 +1,16 @@
 /**
- * The real platform pieces for the Kroger cart: expo's fetch, the iOS web authentication session
- * and the Keychain storage. The rules live in lib/grocery/kroger/ and take these as inputs, so
+ * The real platform pieces for the Kroger cart: expo's fetch, the iOS web authentication session,
+ * the view that shows the cart page and the Keychain storage. The rules live in lib/grocery/kroger/ and take these as inputs, so
  * they are tested on Node. This is the only file that binds expo/fetch for the grocery code.
  */
 import 'react-native-get-random-values'
 import { fetch as expoFetch } from 'expo/fetch'
 import * as WebBrowser from 'expo-web-browser'
-import { AppState } from 'react-native'
+import { AppState, Linking, Platform } from 'react-native'
 import { BROKER_TOKEN_URL, projectApp } from '../../lib/grocery/kroger/broker'
 import { createKrogerClient, type KrogerClient } from '../../lib/grocery/kroger/client'
 import { gatedOpenAuth } from '../../lib/grocery/kroger/auth-session'
+import { createCartPageOpener } from '../../lib/grocery/kroger/cart-page'
 import { presentation } from '../../lib/screensaver/presented'
 import { choiceMemory, forgetWhenLeaving } from '../../lib/grocery/kroger/session'
 import { guardExactPost, guardFetch, type KrogerFetch } from '../../lib/grocery/kroger/http'
@@ -62,6 +63,14 @@ export const openKrogerAuth: OpenAuth = gatedOpenAuth(presentation, async (url, 
   const result = await WebBrowser.openAuthSessionAsync(url, `${callbackScheme}://`)
   return result.type === 'success' ? result.url : null
 })
+
+/**
+ * Shows the cart page: on iPhone and iPad in a Safari view inside the app, so the store's own app does not
+ * take the address over (lib/grocery/kroger/cart-page.ts). Elsewhere it goes to the system, as before.
+ */
+export const openCartPage = createCartPageOpener(presentation, (url) =>
+  Platform.OS === 'ios' ? WebBrowser.openBrowserAsync(url) : Linking.openURL(url)
+)
 
 let watching = false
 
