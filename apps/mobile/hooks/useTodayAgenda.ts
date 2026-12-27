@@ -54,8 +54,17 @@ export type TodayAgenda =
   /** Reading, for a moment: nothing to say yet. */
   | { state: 'quiet' }
   | { state: 'loading' }
-  | { state: 'failed'; retry: () => void }
-  | { state: 'ready'; agenda: Agenda<CalendarEventData> }
+  /** Nothing could be read. */
+  | ({ state: 'failed' } & Unread)
+  /** With `unread`, events may be missing from the agenda, so that nothing is planned must not be said. */
+  | { state: 'ready'; agenda: Agenda<CalendarEventData>; unread: Unread | null }
+
+/** Some or all of the events could not be read. */
+export interface Unread {
+  retry: () => void
+  /** Being read again because somebody asked. */
+  retrying: boolean
+}
 
 /**
  * The household's day for the Today screen: its key, the agenda, and the clock that both follow. The screen that calls
@@ -82,19 +91,31 @@ export function useTodayAgenda(): { clock: TodayClock; today: string; content: T
   const changesAt = agenda?.changesAt ?? day.endsAt
   useEffect(() => clock.setChangesAt(changesAt), [clock, changesAt, changes])
 
-  const { complete = false, failed = false, retry } = status ?? {}
-  const impatient = useImpatient(!complete && !failed)
+  const { complete = false, partial = false, failed = false, retry } = status ?? {}
+  const [retrying, setRetrying] = useState(false)
+  const unread = useMemo((): Unread | null => {
+    if (!retry || !(failed || partial)) return null
+    const again = () => {
+      setRetrying(true)
+      void retry().finally(() => setRetrying(false))
+    }
+    return { retry: again, retrying }
+  }, [failed, partial, retry, retrying])
+
   // After midnight the events of the last range stay until the new one is read. They hold the whole of the new day, so
-  // the screen goes on; after a longer sleep they do not, and the screen waits as it does at the start.
+  // what is planned stays on the screen; after a longer sleep they do not, and the screen waits as it does at the start.
   const answered = useRef<typeof range | null>(null)
   if (complete) answered.current = range
   const covered = answered.current !== null && answered.current.start <= range.start && range.start < answered.current.end
+  // That nothing is planned is said only when everything has answered for today, and not long ago. What is planned may
+  // be shown before that: from the last range, or once reading takes longer than a moment.
+  const planned = agenda !== null && 'event' in agenda.card
+  const impatient = useImpatient(!complete && !unread)
   const content = useMemo((): TodayAgenda => {
-    if (failed && retry) return { state: 'failed', retry }
-    // That nothing is planned is said only when every calendar has answered.
-    if (agenda && (complete || covered || (impatient && 'event' in agenda.card))) return { state: 'ready', agenda }
+    if (failed && unread) return { state: 'failed', ...unread }
+    if (agenda && (complete || unread || (planned && (covered || impatient)))) return { state: 'ready', agenda, unread }
     return { state: impatient ? 'loading' : 'quiet' }
-  }, [agenda, complete, covered, failed, impatient, retry])
+  }, [agenda, complete, planned, covered, failed, unread, impatient])
 
   return { clock, today: day.key, content }
 }

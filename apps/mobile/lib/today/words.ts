@@ -86,6 +86,15 @@ export function rowWhen(event: AgendaEvent, allDay: boolean, format: FormatHHmm)
   return allDay ? 'All day' : spanText(event, format)
 }
 
+/** What the screen says when something could not be read, and while it is read again. */
+export const UNREAD_WORDS = {
+  /** In place of the large card, or of everything. */
+  all: 'Could not load the calendar',
+  /** Below the events that could be read. */
+  some: 'Some calendars could not be loaded',
+  again: 'Loading the calendar',
+}
+
 export interface FooterCounts {
   /** Today's events that are not shown because there is no room. */
   now: number

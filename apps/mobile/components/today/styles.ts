@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native'
-import { BAR_WIDTH, CARD_DETAIL_GAP, CARD_TITLE_GAP, lineHeight, NOW_BORDER, ROW_GAP, type TodayMetrics } from '../../lib/today/layout'
+import { BAR_WIDTH, BUTTON_PADDING, CARD_DETAIL_GAP, CARD_TITLE_GAP, lineHeight, NOW_BORDER, ROW_GAP, type TodayMetrics } from '../../lib/today/layout'
 import { MIN_TAP_TARGET, type Palette } from '../../theme'
 
 const type = (fontSize: number) => ({ fontSize, lineHeight: lineHeight(fontSize) })
@@ -61,8 +61,13 @@ export function makeStyles(colors: Palette, m: TodayMetrics) {
 
     message: { backgroundColor: colors.surface, borderRadius: 20, padding: m.calm.padding, gap: m.calm.gap, alignItems: 'flex-start' },
     messageText: { ...type(m.size.title), fontWeight: '600' },
-    button: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 8, borderRadius: 26, backgroundColor: colors.primaryLight },
+    button: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: BUTTON_PADDING, borderRadius: 26, backgroundColor: colors.primaryLight },
+    // On the page itself: words only, as the footer.
+    plainButton: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', paddingVertical: BUTTON_PADDING },
     buttonText: { ...type(m.size.second), fontWeight: '600' },
+    // Below the events. Stacked, the words have the whole width and the button stands below them.
+    unreadLine: { flexDirection: m.stacked ? 'column' : 'row', alignItems: m.stacked ? 'flex-start' : 'center', columnGap: ROW_GAP },
+    unreadWords: { ...type(m.size.second), ...(m.stacked ? {} : { flex: 1 }) },
     waiting: { backgroundColor: colors.surfaceSecondary, borderRadius: 20 },
 
     hidden: { opacity: 0 },

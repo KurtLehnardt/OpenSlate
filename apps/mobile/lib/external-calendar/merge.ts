@@ -41,15 +41,29 @@ export function sameExternalEvent(a: ExternalEvent, b: ExternalEvent): boolean {
   )
 }
 
+const incomplete = new WeakSet<readonly ExternalEvent[]>()
+
+/** Says of a provider's list that events may be missing from it, because one of its calendars could not be read. */
+export function markIncomplete(events: ExternalEvent[]): ExternalEvent[] {
+  incomplete.add(events)
+  return events
+}
+
+export const isIncomplete = (events: readonly ExternalEvent[]): boolean => incomplete.has(events)
+
 /**
  * A provider's new list, or the old one when they read the same (TanStack's structuralSharing). Its default,
  * replaceEqualDeep, never keeps a list of events because a Date is not a plain object, so every revalidation of an
  * unchanged range gave the screen a new array, and the merge and the views' pass ran again for nothing (#270).
+ * The old list takes over whether the new one is complete, so that alone draws no calendar again.
  */
 export function shareExternalEvents(previous: unknown, next: ExternalEvent[]): ExternalEvent[] {
   if (!Array.isArray(previous) || previous.length !== next.length) return next
   const old = previous as ExternalEvent[]
-  return next.every((e, i) => sameExternalEvent(old[i], e)) ? old : next
+  if (!next.every((e, i) => sameExternalEvent(old[i], e))) return next
+  if (incomplete.has(next)) incomplete.add(old)
+  else incomplete.delete(old)
+  return old
 }
 
 /** How long one provider may take before its events are given up on, so a hung one cannot hold up the rest. */

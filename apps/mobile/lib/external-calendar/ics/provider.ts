@@ -5,8 +5,11 @@
  *
  * Parsing is memoised per (subscription, cached copy), so scrolling the calendar
  * expands windows without parsing the feed again. A feed that cannot be read, or
- * has no cached copy yet, contributes nothing and never fails the others.
+ * has no cached copy yet, contributes nothing and never fails the others; the list
+ * is then marked as incomplete (merge.ts), as it is when the time ran out. An older
+ * cached copy counts as an answer.
  */
+import { markIncomplete } from '../merge'
 import type { ExternalEvent, ExternalEventProvider } from '../types'
 import { DEFAULT_BUDGET_MS, expandFeedWithin } from './expand'
 import { routeForIcsEvent } from './key'
@@ -87,6 +90,7 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       const ctx = await deps.getContext()
       if (!ctx) return []
       const out: ExternalEvent[] = []
+      let complete = true
       const live = new Set<string>()
       // One budget for the whole call, however many feeds there are: the screen waits for all of them.
       const now = deps.now ?? Date.now
@@ -100,9 +104,11 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
         feedIndex += 1
         if (only !== undefined && sub.id !== only) continue
         try {
-          if (outOfTime()) continue
-          const parsed = await feedOf(sub, outOfTime)
-          if (!parsed) continue
+          const parsed = outOfTime() ? null : await feedOf(sub, outOfTime)
+          if (!parsed) {
+            complete = false
+            continue
+          }
           const { feed, parseMs } = parsed
           const expandStart = Date.now()
           const { occurrences, tooComplex } = expandFeedWithin(feed, range, {
@@ -121,6 +127,7 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
             n: occurrences.length,
             tooComplex,
           })
+          if (tooComplex) complete = false
           if (tooComplex && sub.last_error !== TOO_COMPLEX_MESSAGE) {
             try {
               await deps.onTooComplex?.(sub.id)
@@ -149,10 +156,12 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
           }
         } catch {
           // A feed that cannot be read shows nothing; the others are unaffected.
+          complete = false
         }
       }
       for (const id of [...memo.keys()]) if (!live.has(id)) memo.delete(id)
-      return out.sort((a, b) => a.start.getTime() - b.start.getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      out.sort((a, b) => a.start.getTime() - b.start.getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      return complete ? out : markIncomplete(out)
     },
   }
 }

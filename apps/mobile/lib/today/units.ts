@@ -23,6 +23,8 @@ export interface AgendaView<E> {
   /** The rows to draw. The first `shown` are visible; one or two more are drawn unseen, to know how high they are. */
   rows: AgendaRow<E>[]
   shown: number
+  /** Where it says that something could not be read: in place of a card that says the day is free, or below the events. */
+  unread: 'card' | 'line' | null
   footer: FooterCounts
 }
 
@@ -59,25 +61,44 @@ export interface ViewInput<E extends AgendaEvent> {
   /** Heights as measured, by key; the others are worked out. */
   measured: ReadonlyMap<string, number>
   withTiles: boolean
+  /** Events may be missing, because a calendar could not be read. */
+  unread?: boolean
   formatHHmm: FormatHHmm
 }
 
 export const CHIPS_KEY = 'chips'
-export const cardKey = (agenda: Agenda<AgendaEvent>): string => ('event' in agenda.card ? rowKey(agenda.card.event, agenda.card.kind) : agenda.card.kind)
+export const TILES_KEY = 'tiles'
+export const UNREAD_LINE_KEY = 'unread-line'
+const UNREAD_CARD_KEY = 'unread-card'
+export const cardKey = (agenda: Agenda<AgendaEvent>, unread = false): string =>
+  'event' in agenda.card ? rowKey(agenda.card.event, agenda.card.kind) : unread ? UNREAD_CARD_KEY : agenda.card.kind
 
-export function agendaView<E extends WordedEvent>({ agenda, metrics, width, available, measured, withTiles, formatHHmm }: ViewInput<E>): AgendaView<E> {
+/** Forgets the heights of events that are no longer in the agenda: on a wall it would otherwise gather them for months. */
+export function pruneHeights(heights: Map<string, number>, agenda: Agenda<AgendaEvent>): void {
+  const keep = new Set([
+    TILES_KEY, CHIPS_KEY, UNREAD_LINE_KEY, cardKey(agenda), cardKey(agenda, true),
+    ...agenda.running.map((event) => rowKey(event, 'now')),
+    ...rowsOf(agenda).map(({ key }) => key),
+  ])
+  for (const key of heights.keys()) if (!keep.has(key)) heights.delete(key)
+}
+
+export function agendaView<E extends WordedEvent>({ agenda, metrics, width, available, measured, withTiles, unread = false, formatHHmm }: ViewInput<E>): AgendaView<E> {
   const guess = unitHeights(metrics, width)
   const height = (key: string, worked: () => number) => measured.get(key) ?? worked()
   const { allDay, card, later } = agenda
 
   const running = agenda.running.map((event) => ({ key: rowKey(event, 'now'), event }))
   const chips = allDay.length > 0 ? height(CHIPS_KEY, () => guess.chips(allDay.map((c) => ({ title: c.event.title, detail: c.days > 1 })))) + metrics.gap : 0
-  const cardHeight = height(cardKey(agenda), () => ('event' in card ? guess.card(textOf(card.event), cardDetail(card, formatHHmm) !== '') : guess.calm()))
+  const cardHeight = height(cardKey(agenda, unread), () =>
+    'event' in card ? guess.card(textOf(card.event), cardDetail(card, formatHHmm) !== '') : unread ? guess.unreadCard() : guess.calm())
+  const unreadIn = !unread ? null : 'event' in card ? 'line' : 'card'
+  const line = unreadIn === 'line' ? metrics.gap + height(UNREAD_LINE_KEY, guess.unreadLine) : 0
   const rows = rowsOf(agenda)
   const plan = planAgenda({
     form: metrics.form,
-    available,
-    footer: metrics.gap + metrics.footerHeight + 1,
+    available: available - line,
+    footer: line + metrics.gap + metrics.footerHeight + 1,
     fixed: chips + cardHeight,
     running: running.map(({ key, event }) => height(key, () => guess.running(textOf(event)))),
     rows: rows.map(({ key, event, heading }) => height(key, () => (heading ? guess.dayRow : guess.row)(textOf(event)))),
@@ -97,6 +118,7 @@ export function agendaView<E extends WordedEvent>({ agenda, metrics, width, avai
     running: running.slice(0, plan.running),
     rows: drawn,
     shown,
+    unread: unreadIn,
     footer: {
       now: running.length - plan.running,
       later: Math.max(0, later.length - shown),

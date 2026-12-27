@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalEvent, ExternalEventProvider } from './types'
-import { PROVIDER_TIMEOUT_MS, collectEvents, listFromProvider, mergeExternalEvents } from './merge'
+import { PROVIDER_TIMEOUT_MS, collectEvents, isIncomplete, listFromProvider, markIncomplete, mergeExternalEvents, shareExternalEvents } from './merge'
 
 function ev(over: Partial<ExternalEvent> & { key: string; start: Date }): ExternalEvent {
   return {
@@ -40,6 +40,18 @@ describe('mergeExternalEvents (R4.1, R4.3)', () => {
 
   it('returns an empty list for no providers', () => {
     expect(mergeExternalEvents([])).toEqual([])
+  })
+})
+
+describe('a list from which events may be missing', () => {
+  const list = () => [ev({ key: 'x', start: new Date('2026-12-03T00:00:00Z') })]
+  it.each([['with events', list], ['empty', (): ExternalEvent[] => []]])('%s: the list that is kept takes over what the new one says', (_, make) => {
+    const kept = make()
+    expect(isIncomplete(kept)).toBe(false)
+    expect(shareExternalEvents(kept, markIncomplete(make()))).toBe(kept)
+    expect(isIncomplete(kept)).toBe(true)
+    expect(shareExternalEvents(kept, make())).toBe(kept)
+    expect(isIncomplete(kept)).toBe(false)
   })
 })
 

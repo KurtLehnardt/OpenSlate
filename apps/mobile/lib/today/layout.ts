@@ -3,9 +3,11 @@
  * everything is, and how much of the agenda fits. Pure. The styles (components/today/styles.ts) and the heights the
  * plan starts from use the same numbers, so what is guessed before the first measurement is what is then measured.
  */
+import { MIN_TAP_TARGET } from '../../theme/spacing'
 import { MAX_TOTAL_TEXT_SCALE, roomySheet, type Spacing } from '../text-size'
 import { fitRows } from './agenda'
 import { textLines, textWidth } from './text-width'
+import { UNREAD_WORDS } from './words'
 
 /** Wide: the agenda beside the tiles. Medium: above them. Narrow: one page that scrolls, in smaller type. */
 export type TodayForm = 'wide' | 'medium' | 'narrow'
@@ -95,6 +97,7 @@ export const BAR_WIDTH = 6
 export const NOW_BORDER = 1
 export const CARD_TITLE_GAP = 2
 export const CARD_DETAIL_GAP = 4
+export const BUTTON_PADDING = 8
 
 export interface MetricsInput {
   width: number
@@ -173,6 +176,7 @@ export function unitHeights(m: TodayMetrics, width: number) {
   const titleWidth = (text: EventText, inset: number) =>
     width - inset - m.timeColumn - ROW_GAP - BAR_WIDTH - ROW_GAP - avatarsWidth(text.avatars, m.avatar)
   const titleLines = (text: EventText, inset: number) => textLines(text.title, m.size.title * m.factor, titleWidth(text, inset), 2)
+  const buttonHeight = Math.max(MIN_TAP_TARGET, line(m.size.second) + 2 * BUTTON_PADDING)
   const row = (text: EventText) =>
     Math.max(m.row.minHeight, Math.max(titleLines(text, 0) * line(m.size.title), text.avatars > 0 ? m.avatar : 0) + 2 * m.row.paddingVertical)
   return {
@@ -195,6 +199,16 @@ export function unitHeights(m: TodayMetrics, width: number) {
       )
     },
     calm: (): number => 2 * m.calm.padding + m.calm.icon + m.calm.gap + line(m.size.cardTitle),
+    /** In place of the large card: that the calendar could not be loaded, and the button below it. */
+    unreadCard: (): number =>
+      2 * m.calm.padding + textLines(UNREAD_WORDS.all, m.size.title * m.factor, width - 2 * m.calm.padding, 3) * line(m.size.title) +
+      m.calm.gap + buttonHeight,
+    /** The line that says that some calendars could not be loaded, with its button beside it, or below it when stacked. */
+    unreadLine(): number {
+      const room = m.stacked ? width : width - ROW_GAP - textWidth('Try again', m.size.second * m.factor)
+      const words = textLines(UNREAD_WORDS.some, m.size.second * m.factor, room, 3) * line(m.size.second)
+      return m.stacked ? words + buttonHeight : Math.max(words, buttonHeight)
+    },
     row,
     /** The first row of a day, with the day's name above it. */
     dayRow: (text: EventText): number => m.day.marginTop + line(m.size.heading) + m.day.marginBottom + row(text),

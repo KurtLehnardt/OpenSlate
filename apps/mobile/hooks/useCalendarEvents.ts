@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { useEventsQuery, type CalendarEventData } from './queries/useEventsQuery'
 import { withoutHiddenMealEvents } from '../lib/calendar-filter'
@@ -8,6 +8,7 @@ import { calTimed } from '../lib/calendar-trace'
 import { useExternalEvents } from '../lib/external-calendar/providers'
 import { externalToCalendarEvent } from '../lib/external-calendar/to-calendar-event'
 import { categoriesOf } from '../lib/meal-plan/categories'
+import { useExternalRefresh } from './useExternalRefresh'
 
 export interface CalendarEventsOptions {
   /** False reads no device, subscribed or repeating-meal events. */
@@ -27,17 +28,17 @@ export interface CalendarEventsOptions {
 }
 
 export interface CalendarEventsStatus {
-  /** OpenSlate's own events have not been read yet. */
-  loading: boolean
   /**
-   * Everything has answered for this range: only now does an empty list mean that nothing is planned. After a change
-   * of the range `events` are those of the last one until then.
+   * Everything has answered for this range, recently enough: an empty list means that nothing is planned. After a
+   * change of the range `events` are those of the last one until then.
    */
   complete: boolean
-  /** OpenSlate's own events could not be read, and there are none from before. */
+  /** Events may be missing or out of date, because a calendar or OpenSlate's own events could not be read (ExternalStatus). */
+  partial: boolean
+  /** OpenSlate's own events could not be read, and there are none for this range. True until they are. */
   failed: boolean
-  /** Reads everything again, OpenSlate's own events too (`refresh` reads only the external calendars). */
-  retry: () => void
+  /** Reads everything again, OpenSlate's own events too (`refresh` reads only the external calendars). Never rejects. */
+  retry: () => Promise<unknown>
 }
 
 export interface CalendarEvents {
@@ -84,7 +85,7 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     () => (external && timezone ? wallClockRange(range, timezone) : null),
     [external, range, timezone]
   )
-  const { events: externalRaw, refresh, pending } = useExternalEvents(externalRange, { poll, staleTime, status: wantStatus })
+  const { events: externalRaw, refresh, status: externalStatus } = useExternalEvents(externalRange, { poll, staleTime, status: wantStatus })
 
   const skip = !merge || (awaitLocal && !local)
   const events = useMemo(() => {
@@ -97,22 +98,27 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     )
   }, [skip, local, externalRaw, timezone, members, trace])
 
-  const failed = wantStatus && localAll === undefined && localQuery.isError
-  const refetchLocal = wantStatus ? localQuery.refetch : undefined
-  const loading = localAll === undefined && !failed
+  // As for the external calendars: once a read has failed, only an answer ends it, not the next try.
+  const localUnread = useRef<'all' | 'changes' | null>(null)
+  const localError = wantStatus && localQuery.isError
   const heldOver = wantStatus && localQuery.isPlaceholderData
+  if (localError) localUnread.current = localAll === undefined ? 'all' : 'changes'
+  else if (localAll !== undefined && !heldOver) localUnread.current = null
+  const failed = localUnread.current === 'all'
+  const partial = externalStatus?.partial || localUnread.current === 'changes'
+  const complete = localAll !== undefined && !heldOver && !failed && !externalStatus?.pending && !partial
+  // Nothing else reads them again before they change: tried again as often as the external calendars are read.
+  const refetchLocal = wantStatus ? localQuery.refetch : undefined
+  useExternalRefresh(() => refetchLocal?.(), localError)
   const status = useMemo(
     () =>
       refetchLocal && {
-        loading,
-        complete: !loading && !failed && !heldOver && !pending,
+        complete,
+        partial,
         failed,
-        retry: () => {
-          void refetchLocal()
-          void refresh()
-        },
+        retry: () => Promise.all([refetchLocal(), refresh()]),
       },
-    [refetchLocal, loading, failed, heldOver, pending, refresh]
+    [refetchLocal, complete, partial, failed, refresh]
   )
 
   return status ? { events, refresh, status } : { events, refresh }

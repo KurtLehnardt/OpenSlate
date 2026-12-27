@@ -99,6 +99,8 @@ describe('unitHeights: the design, before anything is measured', () => {
     expect(h.row({ title: 'Swim class', avatars: 1 })).toBe(60)
     expect(h.dayRow({ title: 'Dentist', avatars: 1 })).toBe(94)
     expect(h.calm()).toBe(152)
+    expect(h.unreadCard()).toBe(134)
+    expect(h.unreadLine()).toBe(44)
   })
   it('a long title takes two lines, never three', () => {
     expect(h.row({ title: 'Parent-teacher conference', avatars: 2 })).toBe(80)

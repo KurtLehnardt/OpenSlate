@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -8,7 +8,7 @@ import { useTabContentWidth } from '../../contexts/TabContentWidthContext'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
-import { useTodayAgenda } from '../../hooks/useTodayAgenda'
+import { useTodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
 import { routeForExternalEvent } from '../../lib/external-calendar/providers'
 import { isExternalCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
@@ -16,23 +16,26 @@ import type { Agenda } from '../../lib/today/agenda'
 import type { TodayClock } from '../../lib/today/clock'
 import { todayMetrics, totalTextFactor } from '../../lib/today/layout'
 import { firstThatFits } from '../../lib/today/text-width'
-import { agendaView, cardKey, CHIPS_KEY, type AgendaView } from '../../lib/today/units'
-import { footerForms, type FooterCounts } from '../../lib/today/words'
+import { agendaView, cardKey, CHIPS_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type AgendaView } from '../../lib/today/units'
+import { footerForms, UNREAD_WORDS, type FooterCounts } from '../../lib/today/words'
 import { useAppTheme } from '../../theme'
 import { AgendaCard } from './AgendaCard'
 import { AllDayChips, EventRow, linesOf, NowRow, type AgendaPart } from './AgendaRows'
-import { makeStyles } from './styles'
+import { makeStyles, type TodayStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
 import { TodayText } from './TodayText'
 
 /** The bottom tab bar of React Navigation, for the first frame only: after it the screen has been measured. */
 const TAB_BAR_HEIGHT = 49
 
-/** Heights by key, gathered from onLayout. Several reported together draw the screen once. */
-function useMeasuredHeights(): { heights: ReadonlyMap<string, number>; measure: (key: string) => (e: LayoutChangeEvent) => void } {
+/** Heights by key, gathered from onLayout, of what is in `agenda`. Several reported together draw the screen once. */
+function useMeasuredHeights(agenda: Agenda<CalendarEventData> | null): { heights: ReadonlyMap<string, number>; measure: (key: string) => (e: LayoutChangeEvent) => void } {
   const latest = useRef(new Map<string, number>())
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(latest.current)
   const queued = useRef(false)
+  useEffect(() => {
+    if (agenda) pruneHeights(latest.current, agenda)
+  }, [agenda])
   const measure = useCallback(
     (key: string) => (e: LayoutChangeEvent) => {
       const { height } = e.nativeEvent.layout
@@ -85,20 +88,22 @@ export function TodayView({ tiles }: TodayViewProps) {
   )
   const styles = useMemo(() => makeStyles(colors, metrics), [colors, metrics])
 
-  const { heights, measure } = useMeasuredHeights()
+  const agenda = content.state === 'ready' ? content.agenda : null
+  const unread = content.state === 'ready' ? content.unread : null
+  const { heights, measure } = useMeasuredHeights(agenda)
   const wide = metrics.form === 'wide'
   // With the rail nothing keeps the page clear of the home indicator.
   const bottom = beside ? Math.max(metrics.bottom, insets.bottom) : metrics.bottom
   const pageWidth = width - 2 * metrics.side
   const agendaWidth = wide && tiles ? pageWidth - metrics.columnGap - metrics.tileColumn : pageWidth
   const footer = metrics.footerHeight + 1
-  const tilesBelow = !wide && tiles ? (heights.get('tiles') ?? 0) + metrics.gap : 0
+  const tilesBelow = !wide && tiles ? (heights.get(TILES_KEY) ?? 0) + metrics.gap : 0
   const available = height - metrics.top - metrics.headerHeight - metrics.gap - metrics.gap - footer - tilesBelow - bottom
 
-  const agenda = content.state === 'ready' ? content.agenda : null
+  const isUnread = unread !== null
   const view = useMemo(
-    () => agenda && agendaView({ agenda, metrics, width: agendaWidth, available, measured: heights, withTiles: !!tiles, formatHHmm }),
-    [agenda, metrics, agendaWidth, available, heights, tiles, formatHHmm]
+    () => agenda && agendaView({ agenda, metrics, width: agendaWidth, available, measured: heights, withTiles: !!tiles, unread: isUnread, formatHHmm }),
+    [agenda, metrics, agendaWidth, available, heights, tiles, isUnread, formatHHmm]
   )
   const scroll = view ? view.scroll : metrics.form === 'narrow'
 
@@ -115,7 +120,7 @@ export function TodayView({ tiles }: TodayViewProps) {
   const onOpenDay = useCallback(() => router.navigate(`/(tabs)/calendar?day=${today}` as never), [router, today])
   const part = useMemo((): AgendaPart => ({ metrics, styles, formatHHmm, onOpen }), [metrics, styles, formatHHmm, onOpen])
 
-  const below = tiles && !wide ? <View onLayout={measure('tiles')}>{tiles}</View> : null
+  const below = tiles && !wide ? <View onLayout={measure(TILES_KEY)}>{tiles}</View> : null
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} onLayout={onLayout}>
       <ScrollView
@@ -131,9 +136,9 @@ export function TodayView({ tiles }: TodayViewProps) {
         <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
           <View style={{ flex: 1, gap: metrics.gap }}>
             {agenda && view ? (
-              <AgendaRegion agenda={agenda} view={view} clock={clock} part={part} measure={measure} onOpenDay={onOpenDay} width={agendaWidth} />
+              <AgendaRegion agenda={agenda} view={view} unread={unread} clock={clock} part={part} measure={measure} onOpenDay={onOpenDay} width={agendaWidth} />
             ) : content.state === 'failed' ? (
-              <Failed part={part} retry={content.retry} />
+              <Failed part={part} unread={content} />
             ) : content.state === 'loading' ? (
               <Waiting part={part} />
             ) : null}
@@ -149,6 +154,7 @@ export function TodayView({ tiles }: TodayViewProps) {
 interface AgendaRegionProps {
   agenda: Agenda<CalendarEventData>
   view: AgendaView<CalendarEventData>
+  unread: Unread | null
   clock: TodayClock
   part: AgendaPart
   measure: (key: string) => (e: LayoutChangeEvent) => void
@@ -156,7 +162,7 @@ interface AgendaRegionProps {
   width: number
 }
 
-function AgendaRegion({ agenda, view, clock, part, measure, onOpenDay, width }: AgendaRegionProps) {
+function AgendaRegion({ agenda, view, unread, clock, part, measure, onOpenDay, width }: AgendaRegionProps) {
   const { styles, metrics } = part
   const { today, allDay, card } = agenda
   return (
@@ -172,8 +178,12 @@ function AgendaRegion({ agenda, view, clock, part, measure, onOpenDay, width }: 
             <NowRow {...part} event={event} today={today} />
           </View>
         ))}
-        <View onLayout={measure(cardKey(agenda))}>
-          <AgendaCard {...part} card={card} clock={clock} today={today} hasAllDay={allDay.length > 0} />
+        <View onLayout={measure(cardKey(agenda, unread !== null))}>
+          {unread && view.unread === 'card' ? (
+            <Failed part={part} unread={unread} />
+          ) : (
+            <AgendaCard {...part} card={card} clock={clock} today={today} hasAllDay={allDay.length > 0} />
+          )}
         </View>
         {view.rows.length > 0 ? (
           <View>
@@ -201,6 +211,14 @@ function AgendaRegion({ agenda, view, clock, part, measure, onOpenDay, width }: 
           </View>
         ) : null}
       </View>
+      {unread && view.unread === 'line' ? (
+        <View style={styles.unreadLine} onLayout={measure(UNREAD_LINE_KEY)}>
+          <TodayText tone="textSecondary" style={styles.unreadWords}>
+            {unread.retrying ? UNREAD_WORDS.again : UNREAD_WORDS.some}
+          </TodayText>
+          <TryAgain styles={styles} style={styles.plainButton} unread={unread} />
+        </View>
+      ) : null}
       <AgendaFooter part={part} counts={view.footer} width={width} onPress={onOpenDay} />
     </>
   )
@@ -229,18 +247,32 @@ function AgendaFooter({ part, counts, width, onPress }: { part: AgendaPart; coun
   )
 }
 
-/** The calendar could not be read. */
-function Failed({ part: { styles }, retry }: { part: AgendaPart; retry: () => void }) {
+/** Stays where it is while it reads, so that nothing moves. */
+function TryAgain({ styles, style = styles.button, unread: { retry, retrying } }: { styles: TodayStyles; style?: object; unread: Unread }) {
+  return (
+    <TouchableOpacity
+      style={style}
+      onPress={retry}
+      disabled={retrying}
+      accessibilityRole="button"
+      accessibilityLabel="Try again"
+      accessibilityState={{ disabled: retrying, busy: retrying }}
+    >
+      <TodayText tone="primaryDark" style={styles.buttonText}>
+        Try again
+      </TodayText>
+    </TouchableOpacity>
+  )
+}
+
+/** The calendar could not be read: in place of the whole agenda, or of a card that would say that the day is free. */
+function Failed({ part: { styles }, unread }: { part: AgendaPart; unread: Unread }) {
   return (
     <View style={styles.message}>
       <TodayText style={styles.messageText}>
-        Could not load the calendar
+        {unread.retrying ? UNREAD_WORDS.again : UNREAD_WORDS.all}
       </TodayText>
-      <TouchableOpacity style={styles.button} onPress={retry} accessibilityRole="button" accessibilityLabel="Try again">
-        <TodayText tone="primaryDark" style={styles.buttonText}>
-          Try again
-        </TodayText>
-      </TouchableOpacity>
+      <TryAgain styles={styles} unread={unread} />
     </View>
   )
 }

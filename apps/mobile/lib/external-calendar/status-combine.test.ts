@@ -11,37 +11,92 @@ vi.mock('../db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async 
 vi.mock('../logger', () => ({ logError: () => {} }))
 
 const { createExternalCombine, createExternalStatusCombine } = await import('./providers')
-type Results = Parameters<ReturnType<typeof createExternalCombine>>[0]
+const { markIncomplete } = await import('./merge')
+const { MAX_ANSWER_AGE_MS: MAX, POLL_INTERVAL_MS: POLL } = await import('./refresh')
+type Results = Parameters<ReturnType<typeof createExternalStatusCombine>>[0]
 
 const event = (eventId: string) => ({ key: eventId, sourceKind: 'ics', eventId, title: eventId, start: new Date(0), end: new Date(1), memberIds: [] }) as unknown as ExternalEvent
-const waiting = { data: undefined, isPending: true }
-const failed = { data: undefined, isPending: false }
-const answered = (...events: ExternalEvent[]) => ({ data: events, isPending: false })
+const T0 = Date.parse('2026-12-04T09:00:00Z')
+const waiting = { data: undefined, isPending: true, isFetching: true, isError: false, dataUpdatedAt: 0 }
+const failed = { ...waiting, isPending: false, isFetching: false, isError: true }
+const answered = (...events: ExternalEvent[]) => ({ data: events, isPending: false, isFetching: false, isError: false, dataUpdatedAt: T0 })
+type Answer = ReturnType<typeof answered>
+const reading = (answer: Answer) => ({ ...answer, isFetching: true })
+/** A later read failed: TanStack keeps what the one before brought. */
+const failedAgain = (answer: Answer) => ({ ...answer, isError: true })
 const results = (...list: unknown[]) => list as unknown as Results
 
 describe('createExternalStatusCombine', () => {
-  const create = () => createExternalStatusCombine(createExternalCombine(() => true))
+  let now = T0
+  const create = () => {
+    now = T0
+    return createExternalStatusCombine(createExternalCombine(() => true), () => now)
+  }
+  const complete = { pending: false, partial: false }
 
   it('pending until each provider has answered, with events or with a failure', () => {
     const combine = create()
     const fair = [event('fair')]
-    expect(combine(results(waiting, waiting)).pending).toBe(true)
-    expect(combine(results(answered(...fair), waiting))).toEqual({ events: fair, pending: true })
-    expect(combine(results(answered(...fair), failed))).toEqual({ events: fair, pending: false })
+    expect(combine(results(waiting, waiting))).toEqual({ events: [], pending: true, partial: false })
+    expect(combine(results(answered(...fair), waiting))).toEqual({ events: fair, pending: true, partial: false })
+    expect(combine(results(answered(...fair), answered()))).toEqual({ events: fair, ...complete })
   })
 
   it('pending again for a new range, while the events of the last one are held', () => {
     const combine = create()
     const list = answered(event('fair'))
     expect(combine(results(list, answered())).pending).toBe(false)
-    expect(combine(results(waiting, waiting))).toEqual({ events: list.data, pending: true })
-    expect(combine(results(answered(), answered()))).toEqual({ events: [], pending: false })
+    expect(combine(results(waiting, waiting))).toEqual({ events: list.data, ...complete, pending: true })
+    expect(combine(results(answered(), answered()))).toEqual({ events: [], ...complete })
   })
 
-  it('the same object while nothing changed, so that nothing is drawn again', () => {
+  it('the same object while nothing changed, so that nothing is drawn again: a poll that finds the same', () => {
     const combine = create()
     const list = answered(event('fair'))
     const first = combine(results(list, answered()))
-    expect(combine(results(list, answered()))).toBe(first)
+    now = T0 + POLL
+    expect(combine(results(reading(list), reading(answered())))).toBe(first)
+    expect(combine(results({ ...list, dataUpdatedAt: now }, { ...answered(), dataUpdatedAt: now }))).toBe(first)
+  })
+
+  it('partial once a provider could not be read, also while it is read again, until it answers', () => {
+    const combine = create()
+    const fair = answered(event('fair'))
+    expect(combine(results(fair, failed))).toEqual({ events: fair.data, ...complete, partial: true })
+    expect(combine(results(fair, waiting))).toMatchObject({ pending: true, partial: true })
+    expect(combine(results(fair, failed))).toMatchObject({ pending: false, partial: true })
+    // At midnight too, in the first read of the new range.
+    expect(combine(results(waiting, waiting))).toMatchObject({ pending: true, partial: true })
+    expect(combine(results(fair, answered()))).toEqual({ events: fair.data, ...complete })
+  })
+
+  it('partial when a list says that something is missing from it, and no longer when the next one does not', () => {
+    const combine = create()
+    const list = answered()
+    markIncomplete(list.data)
+    expect(combine(results(list, answered()))).toEqual({ events: [], ...complete, partial: true })
+    expect(combine(results(reading(list), answered())).partial).toBe(true)
+    expect(combine(results(answered(), answered())).partial).toBe(false)
+  })
+
+  it('a failed read leaves the last answer standing until it is too old', () => {
+    const combine = create()
+    const list = answered(event('fair'))
+    now = T0 + MAX
+    expect(combine(results(failedAgain(list), answered()))).toEqual({ events: list.data, ...complete })
+    now += 1
+    expect(combine(results(failedAgain(list), answered()))).toEqual({ events: list.data, ...complete, partial: true })
+    expect(combine(results(reading(failedAgain(list)), answered()))).toMatchObject({ partial: true })
+  })
+
+  it('pending while an old answer is read again; one that nobody reads again is what there is', () => {
+    const combine = create()
+    const list = answered(event('fair'))
+    now = T0 + MAX
+    expect(combine(results(reading(list), answered()))).toEqual({ events: list.data, ...complete })
+    now += 1
+    expect(combine(results(list, answered()))).toEqual({ events: list.data, ...complete })
+    expect(combine(results(reading(list), answered()))).toEqual({ events: list.data, ...complete, pending: true })
+    expect(combine(results({ ...list, dataUpdatedAt: now }, answered()))).toEqual({ events: list.data, ...complete })
   })
 })

@@ -4,6 +4,7 @@ import { parseCalendar } from './parse'
 import { GOOGLE, ICLOUD } from './testing/fixtures'
 import { makeSub } from './testing/fake-store'
 import type { IcsSubscription } from './types'
+import { isIncomplete } from '../merge'
 import { calendarTraceLines, resetCalendarTraceForTests } from '../../calendar-trace'
 
 const range = { start: new Date('2026-09-01T00:00:00Z'), end: new Date('2027-04-01T00:00:00Z') }
@@ -202,6 +203,47 @@ describe('the seam of the shared provider interface', () => {
     const { provider } = setup([{ sub: makeSub({ id: 's1' }), body: GOOGLE() }])
     const e = (await provider.list(range))[0]
     expect(provider.routeFor(e)).toBe(`/event/external?key=${encodeURIComponent(e.key)}`)
+  })
+})
+
+describe('whether something may be missing (Today must not call the day free)', () => {
+  const on = makeSub({ id: 'on' })
+  const other = makeSub({ id: 'other' })
+
+  it('complete: every followed feed has a copy, however old; one that is turned off does not count', async () => {
+    expect(isIncomplete(await setup([]).provider.list(range))).toBe(false)
+    expect(isIncomplete(await setup([{ sub: on, body: GOOGLE(), fetched_at: '2020-01-01T00:00:00.000Z' }]).provider.list(range))).toBe(false)
+    expect(isIncomplete(await setup([{ sub: makeSub({ enabled: false }), body: null }, { sub: on, body: GOOGLE() }]).provider.list(range))).toBe(false)
+  })
+
+  it('a feed that was never fetched on this device: the others are listed, and the list is not complete', async () => {
+    const events = await setup([{ sub: on, body: null }, { sub: other, body: GOOGLE() }]).provider.list(range)
+    expect(events.length).toBeGreaterThan(0)
+    expect(isIncomplete(events)).toBe(true)
+  })
+
+  it('a copy that cannot be read, or is gone', async () => {
+    for (const loadCache of [async () => Promise.reject(new Error('disk')), async () => null]) {
+      const provider = createIcsProvider({ getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }), ...reads(() => [{ sub: on, body: GOOGLE() }]), loadCache })
+      expect(isIncomplete(await provider.list(range))).toBe(true)
+    }
+  })
+
+  it('a feed left out, or cut short, for lack of time; the next read has it', async () => {
+    let clock = 0
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...reads(() => [{ sub: on, body: GOOGLE() }, { sub: other, body: GOOGLE() }]),
+      parse: (text) => ((clock += 100), parseCalendar(text)),
+      budgetMs: 100,
+      now: () => clock,
+    })
+    expect(isIncomplete(await provider.list(range))).toBe(true)
+    await provider.list(range)
+    expect(isIncomplete(await provider.list(range))).toBe(false)
+
+    const cut = createIcsProvider({ getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }), ...reads(() => [{ sub: on, body: GOOGLE() }]), budgetMs: 100, now: () => (clock += 30) })
+    expect(isIncomplete(await cut.list(range))).toBe(true)
   })
 })
 
