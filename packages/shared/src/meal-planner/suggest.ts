@@ -6,6 +6,7 @@ import {
   cachedWhyLeftOut,
   createFoodRuleCache,
   fitsSlots,
+  recipeLines,
   recipesById,
   resolveNoRepeatDays,
   type FoodConstraints,
@@ -75,15 +76,14 @@ const BASIC_INGREDIENTS: ReadonlySet<string> = new Set(
 
 // --- the interface ----------------------------------------------------------------------------------------------
 
-/** When a recipe was on the table. A planned meal counts as made. */
-export interface RecipeHistory {
-  recipeId: string
-  /** The latest past date, or null for never. */
-  lastMade?: DateString | null
+/** When one recipe was on the table, as the meal history of the app gives it. A planned meal counts as made. */
+export interface RecipeUse {
+  /** The last day before today, or null. */
+  lastDate: DateString | null
   /** Meals in the last 180 days. */
-  timesMade?: number
-  /** Dates from today on that it is planned for. */
-  upcoming?: readonly DateString[]
+  count: number
+  /** Days from today on that it is planned for. */
+  upcoming: readonly DateString[]
 }
 
 export interface SuggestInput {
@@ -100,7 +100,8 @@ export interface SuggestInput {
   date?: DateString
   /** Default: dinner. */
   slot?: PlanSlot
-  history?: readonly RecipeHistory[]
+  /** By recipe id. A recipe without an entry was never made. */
+  history?: ReadonlyMap<string, RecipeUse>
   /** The same constraints the planner gets. */
   constraints?: FoodConstraints & Pick<PlannerConstraints, 'noRepeatDays'>
   preferredCuisines?: readonly string[]
@@ -258,6 +259,7 @@ interface Candidate {
   id: string
   recipe: VersionedRecipe
   a: AnalyzedRecipe
+  past: Past
   kinds: string[]
   cuisine: string | null
   /** Days from the last time to the meal, or null for never. */
@@ -299,7 +301,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   )
   const foodResults = cache.food.results
 
-  // --- what is on hand. Staples and chosen ingredients go into the analyzer as pantry items: comparing them line by line is 15 times slower.
+  // --- what is on hand. Staples and chosen ingredients go into the analyzer as pantry items: comparing them with every line takes seconds for 300 recipes.
   const key = (name: string): string => {
     let k = cache.names.get(name)
     if (k === undefined) cache.names.set(name, (k = ingredientStorageKey(name)))
@@ -324,10 +326,6 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   yield
   const chosenAnalyzer = chosen.length > 0 ? createAnalyzer(chosen.map((name) => ({ name })), cache.lines, key) : null
 
-  // --- the past and the coming days
-  const history = mergeHistory(input.history ?? [])
-  yield
-
   // --- read every recipe. All of them, because one that is left out may be yesterday's dinner.
   const { byId } = recipesById(input.recipes)
   const cuisines = [...new Set((input.preferredCuisines ?? []).map(normalizeTag).filter(Boolean))].sort()
@@ -336,30 +334,31 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const dismissed = new Set(input.dismissedRecipeIds ?? [])
   const leftOut: LeftOutRecipe[] = []
   const nearby: Array<Pick<Candidate, 'a' | 'kinds'>> = []
-  const passed: Array<{ id: string; recipe: VersionedRecipe; a: AnalyzedRecipe; gap: number | null }> = []
+  const passed: Array<Pick<Candidate, 'id' | 'recipe' | 'a' | 'past' | 'gap'>> = []
   const ids = [...byId.keys()].sort()
   for (const id of ids) {
     const given = byId.get(id)!
     const recipe = Array.isArray(given.tags) ? { ...given, tags: sorted(given.tags) } : given
-    // A new line takes much longer than one that was seen before, so there is a stop after every second one.
-    if (Array.isArray(recipe.ingredients)) {
-      let fresh = 0
-      for (const line of recipe.ingredients) {
-        if (typeof line !== 'string') continue
-        if (!cache.lines.has(line) && ++fresh % 2 === 0) yield
-        analyzer.analyzeLine(line)
-      }
+    // A stop after two new lines, or four that were parsed before: those still have to be looked up in the pantry.
+    let work = 0
+    for (const line of recipeLines(recipe)) {
+      work += cache.lines.has(line) ? 1 : 2
+      analyzer.analyzeLine(line)
+      if (work < 4) continue
+      work = 0
+      yield
     }
     const a = analyzer.analyzeRecipe(recipe)
-    const past = history.get(id)
-    if (past && (near(past.lastMade, day) || past.upcoming.some((d) => near(d, day)))) nearby.push({ a, kinds: kindsOf(a) })
+    yield
+    const past = pastOf(input.history?.get(id))
+    if (near(past.lastMade, day) || past.upcoming.some((d) => near(d, day))) nearby.push({ a, kinds: kindsOf(a) })
 
     const food = cachedWhyLeftOut(id, recipe, a, rules, analyzer, foodResults)
     if (food !== null) leftOut.push(food)
     else if (!fitsSlots(a.tags)[slot]) leftOut.push({ recipeId: id, code: 'slot_fit', reason: `Not for ${slot}` })
-    else if (past?.upcoming.some((d) => d >= today && d <= day + PLANNED_DAYS)) leftOut.push({ recipeId: id, code: 'planned', reason: 'Planned already' })
+    else if (past.upcoming.some((d) => d >= today && d <= day + PLANNED_DAYS)) leftOut.push({ recipeId: id, code: 'planned', reason: 'Planned already' })
     else if (dismissed.has(id)) leftOut.push({ recipeId: id, code: 'dismissed', reason: 'Dismissed today' })
-    else passed.push({ id, recipe, a, gap: past?.lastMade == null ? null : Math.max(0, day - past.lastMade) })
+    else passed.push({ id, recipe, a, past, gap: past.lastMade === null ? null : Math.max(0, day - past.lastMade) })
     yield
   }
 
@@ -368,21 +367,20 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const tooLate = day === today && slot === 'dinner' && typeof input.minuteOfDay === 'number' && input.minuteOfDay >= TOO_LATE_MINUTE
   const fresh: Candidate[] = []
   const repeats: Candidate[] = []
-  for (const { id, recipe, a, gap } of passed) {
+  for (const { id, recipe, a, past, gap } of passed) {
     const use = chosenUse(a, chosen, chosenAnalyzer, input.closeMatch)
     if (chosen.length > 0 && use.points === 0) {
       leftOut.push({ recipeId: id, code: 'not_chosen', reason: 'Uses none of the chosen ingredients' })
       continue
     }
     const stock = stockOf(a, day, analyzer, notOnlyStaples)
-    const times = history.get(id)?.timesMade ?? 0
     const kinds = kindsOf(a)
     const cuisine = cuisines.find((c) => a.tags.has(c)) ?? null
     const parts: SuggestParts = {
       stock: pantryInUse && stock.weight > 0 ? SUGGEST_POINTS.stock * (stock.weightOnHand / stock.weight) : 0,
       expiring: SUGGEST_POINTS.expiring * Math.min(1, stock.urgency / 2),
       rested: gap === null ? SUGGEST_POINTS.neverMade : SUGGEST_POINTS.rested * Math.min(1, gap / RESTED_DAYS),
-      liked: isFavorite(recipe, a) ? SUGGEST_POINTS.favorite : SUGGEST_POINTS.often * Math.min(1, times / OFTEN_TIMES),
+      liked: isFavorite(recipe, a) ? SUGGEST_POINTS.favorite : SUGGEST_POINTS.often * Math.min(1, past.timesMade / OFTEN_TIMES),
       cuisine: cuisine !== null ? SUGGEST_POINTS.cuisine : 0,
       quick: quickDay && a.tags.has('quick') ? SUGGEST_POINTS.quick : 0,
       tooLate: tooLate && a.tags.has('slow-cooker') ? SUGGEST_POINTS.tooLate : 0,
@@ -394,7 +392,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
       parts[part] = round(parts[part])
       score += parts[part]
     }
-    const c: Candidate = { id, recipe, a, kinds, cuisine, gap, score: round(score), parts, stock, chosen: use }
+    const c: Candidate = { id, recipe, a, past, kinds, cuisine, gap, score: round(score), parts, stock, chosen: use }
     if (chosen.length === 0 && insideWindow(gap, noRepeat)) repeats.push(c)
     else fresh.push(c)
     yield
@@ -427,7 +425,6 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const ideas = picked.map(({ c, listPenalty, relaxed }): Suggestion => {
     const stock = pantryInUse && c.stock.total > 0 ? { have: c.stock.have, total: c.stock.total } : null
     const missing = stock === null ? [] : c.stock.missing
-    const lastMade = history.get(c.id)?.lastMade ?? null
     return {
       recipeId: c.id,
       title: c.recipe.title,
@@ -441,9 +438,9 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
         stock,
         expiring: c.stock.expiring,
         favorite: isFavorite(c.recipe, c.a),
-        lastMadeDay: lastMade,
+        lastMadeDay: c.past.lastMade,
         insideWindow: insideWindow(c.gap, noRepeat),
-        timesMade: history.get(c.id)?.timesMade ?? 0,
+        timesMade: c.past.timesMade,
         cuisine: c.cuisine,
       }),
       toBuy: toBuyText(missing),
@@ -473,22 +470,12 @@ interface Past {
   upcoming: number[]
 }
 
-/** The history by recipe. Two entries for one recipe are read as one. */
-function mergeHistory(history: readonly RecipeHistory[]): Map<string, Past> {
-  const out = new Map<string, Past>()
-  for (const h of history) {
-    if (!h || typeof h.recipeId !== 'string') continue
-    const past = out.get(h.recipeId) ?? { lastMade: null, timesMade: 0, upcoming: [] }
-    const last = dayNumber(h.lastMade)
-    if (last !== null && (past.lastMade === null || last > past.lastMade)) past.lastMade = last
-    if (typeof h.timesMade === 'number' && h.timesMade > past.timesMade) past.timesMade = h.timesMade
-    for (const date of h.upcoming ?? []) {
-      const d = dayNumber(date)
-      if (d !== null) past.upcoming.push(d)
-    }
-    out.set(h.recipeId, past)
-  }
-  return out
+const NEVER: Past = { lastMade: null, timesMade: 0, upcoming: [] }
+
+/** The history of one recipe in day numbers. */
+function pastOf(use: RecipeUse | undefined): Past {
+  if (!use) return NEVER
+  return { lastMade: dayNumber(use.lastDate), timesMade: use.count, upcoming: use.upcoming.map(dayNumber).filter((d) => d !== null) }
 }
 
 interface Stock {

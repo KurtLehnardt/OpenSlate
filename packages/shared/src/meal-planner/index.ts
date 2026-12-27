@@ -15,7 +15,7 @@ export {
   TOO_LATE_MINUTE,
   type EmptyReason,
   type LeftOutRecipe,
-  type RecipeHistory,
+  type RecipeUse,
   type SuggestCache,
   type SuggestInput,
   type SuggestJob,

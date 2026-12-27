@@ -11,7 +11,7 @@ import {
   toBuyText,
   type LeftOutRecipe,
   type ReasonFacts,
-  type RecipeHistory,
+  type RecipeUse,
   type SuggestInput,
   type SuggestResult,
   type VersionedRecipe,
@@ -22,6 +22,9 @@ import { household, lcg, shuffled } from './fixtures/households'
 /** docs/specs/recipe-ideas.md, section 4.4: Wednesday, October 14, 11:00, dinner. */
 const TODAY = '2026-10-14'
 const r = (id: string, title: string, tags: string[], ingredients: string[], more: Partial<VersionedRecipe> = {}): VersionedRecipe => ({ id, title, tags, ingredients, ...more })
+/** The history by recipe id: when it was last made, how often, and when it is planned. */
+const past = (uses: Record<string, Partial<RecipeUse>>): ReadonlyMap<string, RecipeUse> =>
+  new Map(Object.entries(uses).map(([id, use]) => [id, { lastDate: null, count: 0, upcoming: [], ...use }]))
 const EXAMPLE: SuggestInput = {
   today: TODAY,
   minuteOfDay: 11 * 60,
@@ -34,13 +37,13 @@ const EXAMPLE: SuggestInput = {
     r('shrimp', 'Shrimp stir fry', ['Dinner'], ['1 lb shrimp', '2 cups rice', '3 tbsp soy sauce', '2 cloves garlic', '1 onion']),
     r('bake', 'Pasta bake', ['Dinner', 'Italian'], ['1 lb penne', '2 cups ricotta', '3 cups tomato sauce']),
   ],
-  history: [
-    { recipeId: 'skillet', lastMade: '2026-09-09', timesMade: 2 },
-    { recipeId: 'stew', lastMade: '2026-08-05', timesMade: 1 },
-    { recipeId: 'spaghetti', lastMade: '2026-09-28', timesMade: 5 },
-    { recipeId: 'tacos', lastMade: '2026-10-08', timesMade: 6 },
-    { recipeId: 'bake', lastMade: '2026-10-13', timesMade: 1 },
-  ],
+  history: past({
+    skillet: { lastDate: '2026-09-09', count: 2 },
+    stew: { lastDate: '2026-08-05', count: 1 },
+    spaghetti: { lastDate: '2026-09-28', count: 5 },
+    tacos: { lastDate: '2026-10-08', count: 6 },
+    bake: { lastDate: '2026-10-13', count: 1 },
+  }),
   pantry: [
     { name: 'chicken thighs', expiresOn: '2026-10-16' }, { name: 'spinach', expiresOn: '2026-10-15' }, { name: 'eggs', expiresOn: '2026-10-28' }, { name: 'milk', expiresOn: '2026-10-18' },
     ...['rice', 'spaghetti', 'cheddar cheese', 'onions', 'garlic', 'diced tomatoes', 'black beans', 'tortillas', 'carrots', 'soy sauce'].map((name) => ({ name })),
@@ -127,14 +130,14 @@ const PANTRY = ['a1', 'a2', 'a3', 'a4', 'a5'].map((x) => ({ name: `thing ${x}` }
 
 describe('the parts of the score (section 4.3)', () => {
   it('rested: the days to the meal over 28, and 0.7 for a recipe that was never made', () => {
-    const rested = (days: number, over: Partial<SuggestInput> = {}) => one(dish('beef'), { history: [{ recipeId: 'beef', lastMade: daysBefore(days) }], ...over }).parts.rested
+    const rested = (days: number, over: Partial<SuggestInput> = {}) => one(dish('beef'), { history: past({ beef: { lastDate: daysBefore(days) } }), ...over }).parts.rested
     expect([7, 14, 27, 28, 29, 300].map((d) => rested(d))).toEqual([0.25, 0.5, 0.964286, 1, 1, 1])
     expect(one(dish('beef')).parts.rested).toBe(0.7)
     expect(rested(13, { date: '2026-10-15' })).toBe(0.5)
   })
 
   it('liked: a heart gives 1, otherwise a quarter of 0.5 for each meal up to four', () => {
-    const liked = (more: Partial<VersionedRecipe>, tags: string[], timesMade: number) => one(dish('beef', tags, undefined, more), { history: [{ recipeId: 'beef', lastMade: daysBefore(30), timesMade }] }).parts.liked
+    const liked = (more: Partial<VersionedRecipe>, tags: string[], count: number) => one(dish('beef', tags, undefined, more), { history: past({ beef: { lastDate: daysBefore(30), count } }) }).parts.liked
     expect([0, 1, 3, 4, 9].map((n) => liked({}, [], n))).toEqual([0, 0.125, 0.375, 0.5, 0.5])
     expect(liked({ favorite: true }, [], 1)).toBe(1)
     expect(liked({}, ['Favorite'], 1)).toBe(1)
@@ -194,26 +197,26 @@ describe('the parts of the score (section 4.3)', () => {
 
   it('the same main ingredient or kind as a meal of the day before, the same day or the day after', () => {
     const other = dish('other', ['Thai', 'Quick'], ['1 lb beef'])
-    const like = (history: Omit<RecipeHistory, 'recipeId'>, mine = dish('mine', ['Thai', 'Quick'], ['2 lb beef']), over: Partial<SuggestInput> = {}) => {
-      const s = run([mine, other], { history: [{ recipeId: 'other', ...history }], ...over })
+    const like = (use: Partial<RecipeUse>, mine = dish('mine', ['Thai', 'Quick'], ['2 lb beef']), over: Partial<SuggestInput> = {}) => {
+      const s = run([mine, other], { history: past({ other: use }), ...over })
       const { sameMain, sameKind } = s.ideas.find((i) => i.recipeId === 'mine')!.parts
       return [sameMain, sameKind]
     }
-    expect(like({ lastMade: daysBefore(1) })).toEqual([-1.5, -1])
-    expect(like({ lastMade: daysBefore(2) })).toEqual([0, 0])
+    expect(like({ lastDate: daysBefore(1) })).toEqual([-1.5, -1])
+    expect(like({ lastDate: daysBefore(2) })).toEqual([0, 0])
     expect(like({ upcoming: [TODAY] })).toEqual([-1.5, -1])
     expect(like({ upcoming: [daysBefore(-1)] })).toEqual([-1.5, -1])
     expect(like({ upcoming: [daysBefore(-2)] })).toEqual([0, 0])
-    expect(like({ lastMade: daysBefore(1) }, dish('mine', ['Quick', 'Dinner'], ['1 lb pork']))).toEqual([0, 0])
-    expect(like({ lastMade: daysBefore(1) }, dish('mine', ['Thai'], ['1 lb pork']))).toEqual([0, -1])
+    expect(like({ lastDate: daysBefore(1) }, dish('mine', ['Quick', 'Dinner'], ['1 lb pork']))).toEqual([0, 0])
+    expect(like({ lastDate: daysBefore(1) }, dish('mine', ['Thai'], ['1 lb pork']))).toEqual([0, -1])
     // A preferred cuisine is not a repeat, as in the planner. Neither is a heart.
-    expect(like({ lastMade: daysBefore(1) }, dish('mine', ['Thai'], ['1 lb pork']), { preferredCuisines: ['Thai'] })).toEqual([0, 0])
+    expect(like({ lastDate: daysBefore(1) }, dish('mine', ['Thai'], ['1 lb pork']), { preferredCuisines: ['Thai'] })).toEqual([0, 0])
     expect(run([dish('a', ['Favorite']), dish('b', ['Favorite'])]).ideas.map((i) => i.listPenalty)).toEqual([0, 0])
   })
 
   it('a meal of yesterday counts for variety even when the recipe itself is left out', () => {
     const s = run([dish('mine', [], ['1 lb shrimp paste noodles', '1 lb beef']), dish('beef', ['Thai'], ['1 lb beef', '1 lb shrimp']), dish('thai', ['Thai'])], {
-      history: [{ recipeId: 'beef', lastMade: daysBefore(1) }],
+      history: past({ beef: { lastDate: daysBefore(1) } }),
       constraints: { excludeIngredients: ['shrimp'] },
     })
     expect(s.ideas.find((i) => i.recipeId === 'thai')!.parts.sameKind).toBe(-1)
@@ -278,7 +281,7 @@ describe('what is removed (section 4.2)', () => {
   })
 
   it('a recipe planned from today to 7 days after the meal', () => {
-    const planned = (ahead: number, over: Partial<SuggestInput> = {}) => left(dish('x'), { history: [{ recipeId: 'x', upcoming: [daysBefore(-ahead)] }], ...over })
+    const planned = (ahead: number, over: Partial<SuggestInput> = {}) => left(dish('x'), { history: past({ x: { upcoming: [daysBefore(-ahead)] } }), ...over })
     expect([-1, 0, 7, 8].map((d) => planned(d))).toEqual([undefined, 'planned', 'planned', undefined])
     // For a meal on Saturday, what is planned on Thursday counts too.
     expect(planned(1, { date: '2026-10-17' })).toBe('planned')
@@ -286,7 +289,7 @@ describe('what is removed (section 4.2)', () => {
   })
 
   it('the no-repeat window, which is the planner\'s: 7 days apart is allowed', () => {
-    const made = (days: number, noRepeatDays?: number) => left(dish('x'), { history: [{ recipeId: 'x', lastMade: daysBefore(days) }], constraints: { noRepeatDays } })
+    const made = (days: number, noRepeatDays?: number) => left(dish('x'), { history: past({ x: { lastDate: daysBefore(days) } }), constraints: { noRepeatDays } })
     expect([1, 6, 7].map((d) => made(d))).toEqual(['repeat', 'repeat', undefined])
     expect(made(1, 0)).toBeUndefined()
     expect([13, 14].map((d) => made(d, 14))).toEqual(['repeat', undefined])
@@ -297,7 +300,7 @@ describe('what is removed (section 4.2)', () => {
   })
 
   it('fewer than three left: the window gives way, longest ago first, after the others, and the text says so', () => {
-    const history = [{ recipeId: 'a', lastMade: daysBefore(2) }, { recipeId: 'b', lastMade: daysBefore(4) }, { recipeId: 'c', lastMade: daysBefore(1) }]
+    const history = past({ a: { lastDate: daysBefore(2) }, b: { lastDate: daysBefore(4) }, c: { lastDate: daysBefore(1) } })
     const recipes = [dish('a', ['Favorite']), dish('b'), dish('c', ['Favorite']), dish('d')]
     const s = run(recipes, { history })
     expect(ids(s)).toEqual(['d', 'b', 'a'])
@@ -313,7 +316,7 @@ describe('what is removed (section 4.2)', () => {
   })
 
   it('"What can I make?" ignores the window, and says when the recipe was made', () => {
-    const s = run([dish('a', [], ['2 eggs']), dish('b')], { chosen: ['eggs'], history: [{ recipeId: 'a', lastMade: daysBefore(6) }] })
+    const s = run([dish('a', [], ['2 eggs']), dish('b')], { chosen: ['eggs'], history: past({ a: { lastDate: daysBefore(6) } }) })
     expect(ids(s)).toEqual(['a'])
     expect(text(s, 'a')).toBe('You have everything. Made 6 days ago.')
     expect([s.relaxed, codeOf(s, 'b')]).toEqual([false, 'not_chosen'])
@@ -326,7 +329,7 @@ describe('empty and small cases (section 4.6)', () => {
     expect(run([])).toEqual({ ideas: [], leftOut: [], relaxed: false, empty: 'no_recipes', pantryInUse: false })
   })
   it('1 to 3 recipes: all that are allowed, the ones not made lately first', () => {
-    const s = run([dish('a'), dish('b'), nuts[0]], { history: [{ recipeId: 'a', lastMade: daysBefore(3) }], constraints: { excludeIngredients: ['nut'] } })
+    const s = run([dish('a'), dish('b'), nuts[0]], { history: past({ a: { lastDate: daysBefore(3) } }), constraints: { excludeIngredients: ['nut'] } })
     expect([ids(s), s.relaxed, s.empty]).toEqual([['b', 'a'], true, null])
   })
   it('the pantry is in use from 5 items that are neither staples nor expired', () => {
@@ -349,7 +352,7 @@ describe('empty and small cases (section 4.6)', () => {
     expect(run([...nuts, dish('c', ['Dessert'])], { constraints: { excludeIngredients: ['nut'] } }).empty).toBe('none_left')
   })
   it('everything is dismissed, also when it was made this week', () => {
-    const history = [{ recipeId: 'n1', lastMade: daysBefore(2) }]
+    const history = past({ n1: { lastDate: daysBefore(2) } })
     expect(run(nuts, { dismissedRecipeIds: ['n1', 'n2'], history }).empty).toBe('dismissed')
     expect(run(nuts, { dismissedRecipeIds: ['n2'], constraints: { excludeRecipeIds: ['n1'] } }).empty).toBe('dismissed')
   })
@@ -390,7 +393,7 @@ describe('bad input gives an empty result with an error, never an exception', ()
   })
 
   it('odd entries in the lists are passed over', () => {
-    const odd = { ...EXAMPLE, recipes: [null, 5, { id: '' }, { id: 'bare' }, ...EXAMPLE.recipes], pantry: [null, { name: 5 }, { name: '' }, ...EXAMPLE.pantry], history: [null, {}, ...EXAMPLE.history!], staples: [null, ...EXAMPLE.staples!], limit: 10 }
+    const odd = { ...EXAMPLE, recipes: [null, 5, { id: '' }, { id: 'bare' }, ...EXAMPLE.recipes], pantry: [null, { name: 5 }, { name: '' }, ...EXAMPLE.pantry], staples: [null, ...EXAMPLE.staples!], limit: 10 }
     const s = suggestMeals(odd as unknown as SuggestInput)
     expect(s.error).toBeUndefined()
     expect(scores(s)).toMatchObject(scores(suggestMeals(example({ limit: 10 }))))
@@ -476,10 +479,10 @@ function suggestInput(n: number): SuggestInput {
     staples,
     constraints,
     preferredCuisines: plan.preferredCuisines,
-    history: [
-      ...recentlyEaten.map((e) => ({ recipeId: e.recipeId, lastMade: e.date, timesMade: 1 + Math.floor(rnd() * 5) })),
-      ...alreadyPlanned.map((p) => ({ recipeId: p.recipeId!, upcoming: [p.date] })),
-    ],
+    history: past(Object.fromEntries(plan.recipes.map(({ id }) => {
+      const lastDate = recentlyEaten.find((e) => e.recipeId === id)?.date ?? null
+      return [id, { lastDate, count: lastDate ? 1 + Math.floor(rnd() * 5) : 0, upcoming: alreadyPlanned.filter((p) => p.recipeId === id).map((p) => p.date) }]
+    }))),
     dismissedRecipeIds: plan.recipes.filter(() => rnd() < 0.05).map((x) => x.id),
     chosen: rnd() < 0.25 ? ['eggs', 'rice', 'peanut', 'butter'].filter(() => rnd() < 0.6) : undefined,
     limit: rnd() < 0.3 ? 10 : undefined,
@@ -499,7 +502,7 @@ describe('generated households', () => {
       const input = suggestInput(n)
       const { excluded } = planMeals(household(n).plan)
       const out = new Set(excluded.map((e) => e.recipeId))
-      const tight: SuggestInput = { ...input, chosen: undefined, history: input.recipes.map((x) => ({ recipeId: x.id, lastMade: daysBefore(1, input.today) })), constraints: { ...input.constraints, noRepeatDays: 7 } }
+      const tight: SuggestInput = { ...input, chosen: undefined, history: past(Object.fromEntries(input.recipes.map((x) => [x.id, { lastDate: daysBefore(1, input.today) }]))), constraints: { ...input.constraints, noRepeatDays: 7 } }
       for (const i of [input, tight, { ...tight, limit: 10 }]) {
         const s = suggestMeals(i)
         expect(s.error).toBeUndefined()
@@ -526,7 +529,8 @@ describe('generated households', () => {
   it('the order of the input does not matter, and nothing in it is changed', SLOW, () => {
     for (const n of SOME) {
       const input = suggestInput(n)
-      const before = JSON.stringify(input)
+      const all = () => JSON.stringify([input, [...input.history!]])
+      const before = all()
       const rnd = lcg(n + 99)
       const mix = <T,>(list: readonly T[] | undefined) => list && shuffled(list, rnd)
       const c = input.constraints!
@@ -535,7 +539,7 @@ describe('generated households', () => {
         recipes: shuffled(input.recipes, rnd).map((x) => ({ ...x, tags: mix(x.tags) })),
         pantry: shuffled(input.pantry, rnd),
         staples: mix(input.staples),
-        history: mix(input.history),
+        history: new Map(shuffled([...input.history!], rnd)),
         preferredCuisines: mix(input.preferredCuisines),
         dismissedRecipeIds: mix(input.dismissedRecipeIds),
         chosen: mix(input.chosen),
@@ -544,7 +548,7 @@ describe('generated households', () => {
       // Two copies of one id differ in the order of their tags, which decides the copy that is kept.
       const twice = new Set(input.recipes.map((x) => x.id)).size < input.recipes.length
       if (!twice) expect(suggestMeals(mixed), `household ${n}`).toEqual(suggestMeals(input))
-      expect(JSON.stringify(input)).toBe(before)
+      expect(all()).toBe(before)
     }
   })
 
@@ -652,7 +656,8 @@ if (!hermes) console.warn('[meal-suggest] SKIPPED: the Hermes tests need the `he
 describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
   it('gives the same output as Node for the example and 60 households', () => {
     const inputs = [EXAMPLE, ...SOME.slice(0, 60).map(suggestInput)]
-    const lines = runBodyInHermes(hermes!, srcPath('meal-planner/index.ts'), `${JSON.stringify(inputs)}.forEach(function (i) { print(JSON.stringify(__entry.suggestMeals(i))) })`)
-    expect(lines).toEqual(inputs.map((i) => JSON.stringify(suggestMeals(JSON.parse(JSON.stringify(i)) as SuggestInput))))
+    const json = JSON.stringify(inputs.map((i) => ({ ...i, history: [...i.history!] })))
+    const lines = runBodyInHermes(hermes!, srcPath('meal-planner/index.ts'), `${json}.forEach(function (i) { i.history = new Map(i.history); print(JSON.stringify(__entry.suggestMeals(i))) })`)
+    expect(lines).toEqual(inputs.map((i) => JSON.stringify(suggestMeals(i))))
   }, 120_000)
 })
