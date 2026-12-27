@@ -1,6 +1,6 @@
 import React, { useRef, useCallback, useMemo } from 'react';
 import { View, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
-import { Text } from '../ui/Text';
+import { Text, useTextSize } from '../ui/Text';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -43,7 +43,8 @@ interface TaskCardProps {
 function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const { members, currentMember, timezone } = useHousehold();
   const { colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), ['card']), [colors, roomy]);
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const skipTask = useSkipTask();

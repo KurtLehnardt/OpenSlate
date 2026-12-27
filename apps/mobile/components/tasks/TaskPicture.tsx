@@ -38,6 +38,8 @@ export function TaskPicture({ icon, size }: TaskPictureProps) {
       adjustsFontSizeToFit={picture.includes(JOINER)}
       minimumFontScale={0.2}
       maxFontSizeMultiplier={MAX_FONT_SCALE}
+      // A picture is large already and is not read: the text size setting (#255) leaves it as it is.
+      maxTextScale={1}
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"

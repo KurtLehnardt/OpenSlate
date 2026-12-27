@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
-import { Text } from '../ui/Text';
+import { Text, useTextSize } from '../ui/Text';
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ListWithItems } from '../../hooks/queries/useListsQuery';
@@ -23,7 +23,8 @@ interface ListCardProps {
 function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
   const router = useRouter();
   const { accent, colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), ['card']), [colors, roomy]);
 
   const handlePress = () => {
     if (onPress) {

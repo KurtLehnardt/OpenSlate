@@ -33,6 +33,7 @@ import { useAppTheme, type Palette } from '../../theme';
 import { taskPicture } from '../../lib/task-picture';
 import { ProgressBar } from './MemberProgress';
 import { TaskPicture } from './TaskPicture';
+import { useTextSize } from '../ui/Text';
 
 /** Space between columns, and around the board. */
 const GAP = 16;
@@ -41,6 +42,11 @@ const ROW_MIN_HEIGHT = 76;
 const CHECK_SIZE = 56;
 /** A chore's picture (#247): what a child who cannot read yet looks for, from across the room. */
 const PICTURE_SIZE = 72;
+/**
+ * With a larger text size (#255), a column narrower than this (grown with the
+ * text) has no room for a title beside its checkbox: the title goes below.
+ */
+const STACK_BELOW = 300;
 /** The star-pop animation on a completed chore. */
 const POP_MS = 200;
 
@@ -88,7 +94,9 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
   const { mode: deviceMode } = useDeviceMode();
   const { colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { boxScale, roomy } = useTextSize();
+  const larger = boxScale > 1;
+  const styles = useMemo(() => roomy(makeStyles(colors), WALL_ROOMY), [colors, roomy]);
   // mutateAsync is stable; the mutation object is not.
   const { mutateAsync: completeAsync } = useCompleteTaskFor();
   const [width, onLayout] = useLayoutWidth();
@@ -161,8 +169,9 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
 
   return (
     <View style={styles.container} onLayout={onLayout}>
-      <View style={styles.header}>
-        <Text style={styles.title} accessibilityRole="header" accessibilityLabel={scopeA11yLabel(scope, block)}>
+      {/* Larger text: the buttons move under the title rather than off the screen. */}
+      <View style={[styles.header, larger && styles.headerWrap]}>
+        <Text style={[styles.title, larger && styles.titleShrink]} accessibilityRole="header" accessibilityLabel={scopeA11yLabel(scope, block)}>
           {scope === 'now' ? `${TIME_BLOCK_LABELS[block]} chores` : 'All chores'}
         </Text>
         <TouchableOpacity
@@ -230,7 +239,9 @@ interface ColumnProps {
 
 function WallColumnViewComponent({ column, width, height, routeFor, onTap, deviceMode, emptyText }: ColumnProps) {
   const { colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { boxScale, box, roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), WALL_ROOMY), [colors, roomy]);
+  const stacked = boxScale > 1 && width < box(STACK_BELOW);
   const accent = column.color ?? colors.textSecondary;
   return (
     <View style={[styles.column, { width, height }]}>
@@ -259,7 +270,7 @@ function WallColumnViewComponent({ column, width, height, routeFor, onTap, devic
           <Text style={styles.noChores}>{emptyText}</Text>
         ) : (
           column.items.map((item) => (
-            <WallChore key={item.task.id} column={column} item={item} routeFor={routeFor} onTap={onTap} deviceMode={deviceMode} />
+            <WallChore key={item.task.id} column={column} item={item} routeFor={routeFor} onTap={onTap} deviceMode={deviceMode} stacked={stacked} />
           ))
         )}
       </ScrollView>
@@ -275,11 +286,14 @@ interface ChoreProps {
   routeFor: ColumnProps['routeFor'];
   onTap: ColumnProps['onTap'];
   deviceMode: DeviceMode;
+  /** The title below the checkbox: larger text in a narrow column. */
+  stacked: boolean;
 }
 
-function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: ChoreProps) {
+function WallChoreComponent({ column, item, routeFor, onTap, deviceMode, stacked }: ChoreProps) {
   const { colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { boxScale, roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), WALL_ROOMY), [colors, roomy]);
   const reduceMotion = useReduceMotion();
   const pop = useRef(new Animated.Value(0)).current;
   const { task, done } = item;
@@ -326,7 +340,7 @@ function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: Chore
   );
   const text = (
     <View style={styles.choreText}>
-      <Text style={[styles.choreTitle, done && !item.skipped && styles.choreTitleDone]} numberOfLines={3}>
+      <Text style={[styles.choreTitle, done && !item.skipped && styles.choreTitleDone]} numberOfLines={boxScale > 1 ? 4 : 3}>
         {task.title}
       </Text>
       {due && <Text style={[styles.choreDue, board?.overdue && { color: colors.dangerText }]}>{due}</Text>}
@@ -341,7 +355,7 @@ function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: Chore
   );
   return (
     <TouchableOpacity
-      style={[styles.chore, picture !== null && styles.chorePicture, done && styles.choreDone]}
+      style={[styles.chore, (picture !== null || stacked) && styles.chorePicture, done && styles.choreDone]}
       onPress={press}
       activeOpacity={0.7}
       accessibilityRole="button"
@@ -349,7 +363,19 @@ function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: Chore
       accessibilityHint={wallTapHint(route, { memberName: column.memberId ? column.name : undefined, deviceMode })}
       accessibilityState={{ checked: done }}
     >
-      {picture ? (
+      {stacked ? (
+        <>
+          <View style={styles.pictureRow}>
+            {check}
+            {picture ? <TaskPicture icon={task.icon} size={PICTURE_SIZE} /> : starCount}
+          </View>
+          {/* Not in a row, so the title has the column's whole width. */}
+          <View>
+            {text}
+            {picture ? starCount : null}
+          </View>
+        </>
+      ) : picture ? (
         <>
           <View style={styles.pictureRow}>
             {check}
@@ -373,7 +399,17 @@ function WallChoreComponent({ column, item, routeFor, onTap, deviceMode }: Chore
 
 const WallChore = React.memo(WallChoreComponent);
 
+/** The rows and cards that 'roomy' spacing gives more air. */
+const WALL_ROOMY = ['header', 'columnHeader', 'chores', 'chore'] as const;
+
 const makeStyles = (colors: Palette) => StyleSheet.create({
+  headerWrap: {
+    flexWrap: 'wrap',
+    rowGap: 8,
+  },
+  titleShrink: {
+    flexShrink: 1,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.background,
