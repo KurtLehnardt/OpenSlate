@@ -55,7 +55,7 @@ vi.mock('../../hooks/queries/useListsQuery', () => {
 vi.mock('../../hooks/mutations/useListMutations', () => {
   const idle = () => ({ isPending: false, mutate: () => undefined, mutateAsync: async () => undefined })
   return Object.fromEntries(
-    ['useAddItem', 'useChangeSections', 'useClearChecked', 'useDeleteItem', 'useDeleteList', 'useToggleItem', 'useUpdateList'].map((k) => [k, idle])
+    ['useAddItem', 'useChangeSections', 'useClearChecked', 'useDeleteItem', 'useDeleteList', 'useOrganizeList', 'useOrganizePreview', 'useToggleItem', 'useUpdateList'].map((k) => [k, idle])
   )
 })
 vi.mock('./ListFormModal', () => ({ ListFormModal: (p: Form) => ((state.form = p), null) }))

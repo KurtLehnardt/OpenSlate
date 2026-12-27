@@ -56,6 +56,8 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
     useAddItem: () => ({ ...idle, mutateAsync: async (input: unknown) => void state.added.push(input) }),
     useChangeSections: () => idle,
     useClearChecked: () => idle,
+    useOrganizeList: () => idle,
+    useOrganizePreview: () => idle,
     useDeleteList: () => ({ ...idle, mutateAsync: async (id: string) => void state.deleted.push(id) }),
     useUpdateList: () => idle,
   }

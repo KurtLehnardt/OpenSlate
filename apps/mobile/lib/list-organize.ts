@@ -22,8 +22,10 @@
  * one. In a list with sections it is within each section.
  */
 import { formatQuantity, parseIngredientLine, singularizeWord, type CanonicalUnit } from '@skylite/shared'
+import type { Repos } from './db/repos/types'
 import { CATEGORIES, categoryOf } from './list-categories'
 import { sectionOf } from './list-sections'
+import { isShoppingList } from './list-types'
 
 interface Item {
   id: string
@@ -243,4 +245,34 @@ export function organizeNotice(plan: OrganizePlan): string {
   const sorted = plan.sorted > 0 ? 'sorted the list' : ''
   const what = [merged, sorted].filter(Boolean).join(' and ')
   return what ? `${what[0].toUpperCase()}${what.slice(1)}` : 'Nothing to organize'
+}
+
+// ---------------------------------------------------------------------------
+// On the database
+
+/** From the rows as they are now. A list that is gone, or not for shopping, has nothing to do. */
+async function planFor(r: Repos, listId: string): Promise<OrganizePlan> {
+  const list = await r.lists.get(listId)
+  if (!list || !isShoppingList(list)) return planOrganize([], [])
+  return planOrganize(await r.listSections.list(listId), await r.listItems.list(listId))
+}
+
+export function previewOrganize(repos: Repos, listId: string): Promise<OrganizePlan> {
+  return repos.tx((r) => planFor(r, listId))
+}
+
+/**
+ * Does what `asked` (the message of organizePrompt) said, all or nothing. When
+ * the list has changed so that something else would happen now, nothing is
+ * written, and `done` is false: the caller asks again with the new plan.
+ */
+export function organizeList(repos: Repos, listId: string, asked: string): Promise<{ done: boolean; plan: OrganizePlan }> {
+  return repos.tx(async (r) => {
+    const plan = await planFor(r, listId)
+    if (organizePrompt(plan).message !== asked) return { done: false, plan }
+    for (const id of plan.removals) await r.listItems.remove(id)
+    for (const u of plan.updates) await r.listItems.update(u.id, { text: u.text })
+    for (const ids of plan.orders) await r.listItems.reorder(listId, ids, { fewest: true })
+    return { done: true, plan }
+  })
 }

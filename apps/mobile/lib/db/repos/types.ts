@@ -490,8 +490,11 @@ export interface ListItemsRepo extends CrudRepo<ListItemRecord, ListItemCreate> 
   clearChecked(listId: string): Promise<number>
   /** To the end of a section, or of the items without one (null). */
   moveToSection(id: string, sectionId: string | null): Promise<void>
-  /** Puts these items in this order among themselves, with as few rows written as possible (./places.ts). Ids that are gone are skipped, other items keep their places. */
-  reorder(listId: string, orderedIds: readonly string[]): Promise<void>
+  /**
+   * Puts these items in this order among themselves, with as few rows written as possible (./places.ts). Ids that are gone are skipped, other items keep their places.
+   * `fewest`: for a whole new order, rows may also share places, so that fewer are written than by trading them.
+   */
+  reorder(listId: string, orderedIds: readonly string[], options?: { fewest?: boolean }): Promise<void>
 }
 
 /** A named section of a list (v14, #250): a list_items row with is_section = 1, whose text is the name. */
