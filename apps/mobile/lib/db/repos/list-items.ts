@@ -90,8 +90,8 @@ export function createListItemsRepo(d: Driver): ListItemsRepo {
       return res.changes
     },
 
-    async reorder(listId, orderedIds) {
-      await reorderRows(d, listId, { is_section: 0 }, orderedIds)
+    async reorder(listId, orderedIds, { fewest = false } = {}) {
+      await reorderRows(d, listId, { is_section: 0 }, orderedIds, fewest)
       emit('list_items')
     },
   }

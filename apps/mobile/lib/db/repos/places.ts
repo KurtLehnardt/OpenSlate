@@ -15,12 +15,20 @@ const before = (a: Placed, b: Placed) => a.sort_order < b.sort_order || (a.sort_
  * one step writes two rows. Only when the two are tied (two devices added an
  * item at the same time) can that fail; then as few rows as possible get a new
  * place, which another row may have too when their ids are in order.
+ *
+ * `fewest` is for a whole new order (Organize, #251): trading writes every row
+ * between where one row was and where it goes, so the way of the tied rows is
+ * tried too, and the one that writes fewer is taken.
  */
-export function newPlaces(rows: readonly Placed[]): Placed[] {
+export function newPlaces(rows: readonly Placed[], fewest = false): Placed[] {
+  const changed = (next: Placed[]) => next.filter((r, i) => r.sort_order !== rows[i].sort_order)
   const places = rows.map((r) => r.sort_order).sort((a, b) => a - b)
   const traded = rows.map((r, i) => ({ id: r.id, sort_order: places[i] }))
-  const next = traded.every((r, i) => i === 0 || before(traded[i - 1], r)) ? traded : spread(rows)
-  return next.filter((r, i) => r.sort_order !== rows[i].sort_order)
+  if (!traded.every((r, i) => i === 0 || before(traded[i - 1], r))) return changed(spread(rows))
+  const trade = changed(traded)
+  if (!fewest || trade.length === 0) return trade
+  const kept = changed(spread(rows))
+  return kept.length < trade.length ? kept : trade
 }
 
 /** Keeps the longest run of rows that leaves room for the others between them. Places may go below zero. */
@@ -49,9 +57,15 @@ function spread(rows: readonly Placed[]): Placed[] {
  * Puts the listed rows of a list, its items or its sections, in this order
  * among themselves, all or nothing. Ids must be listed once; an id that is not
  * (or no longer) such a row of this list, e.g. deleted concurrently, is
- * skipped. Rows not mentioned keep their places.
+ * skipped. Rows not mentioned keep their places. `fewest`: see newPlaces.
  */
-export async function reorderRows(d: Driver, listId: string, kind: { is_section: 0 | 1 }, orderedIds: readonly string[]): Promise<void> {
+export async function reorderRows(
+  d: Driver,
+  listId: string,
+  kind: { is_section: 0 | 1 },
+  orderedIds: readonly string[],
+  fewest = false
+): Promise<void> {
   const twice = orderedIds.find((id, i) => orderedIds.indexOf(id) !== i)
   if (twice !== undefined) throw new Error(`reorder: duplicate id ${twice}`)
   await d.tx(async (t) => {
@@ -59,7 +73,7 @@ export async function reorderRows(d: Driver, listId: string, kind: { is_section:
     const byId = new Map(rows.map((r) => [r.id, r]))
     await t.batch(
       'UPDATE list_items SET sort_order = ? WHERE id = ?',
-      newPlaces(orderedIds.flatMap((id) => byId.get(id) ?? [])).map((r) => [r.sort_order, r.id])
+      newPlaces(orderedIds.flatMap((id) => byId.get(id) ?? []), fewest).map((r) => [r.sort_order, r.id])
     )
   })
 }

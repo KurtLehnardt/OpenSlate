@@ -25,6 +25,8 @@ import {
   useChangeSections,
   useClearChecked,
   useDeleteList,
+  useOrganizeList,
+  useOrganizePreview,
   useUpdateList,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
@@ -33,6 +35,7 @@ import { SectionHeading } from './SectionHeading';
 import { SectionsSheet } from './SectionsSheet';
 import { MoveItemSheet } from './MoveItemSheet';
 import { createAfterDismiss } from '../../lib/after-dismiss';
+import { organizeNotice, organizePrompt, type OrganizePlan } from '../../lib/list-organize';
 import { listRows, sectionOf, type ListRow } from '../../lib/list-sections';
 import { listChanges } from '../../hooks/mutations/listInput';
 import { listColorName, listColorOf } from '../../lib/list-colors';
@@ -92,6 +95,7 @@ function stackHeaderHeight(topInset: number, landscape: boolean): number {
 }
 
 const moveFailed = (err: unknown) => Alert.alert('Could not move the item', err instanceof Error ? err.message : 'Please try again.');
+const organizeFailed = (err: unknown) => Alert.alert('Could not organize the list', err instanceof Error ? err.message : 'Please try again.');
 
 export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
   const { accent, colors } = useAppTheme();
@@ -104,6 +108,10 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const updateList = useUpdateList();
   const clearChecked = useClearChecked();
   const changeSections = useChangeSections();
+  const organizePreview = useOrganizePreview();
+  const organize = useOrganizeList();
+  // Set from the tap until the question is up: a double tap asks once.
+  const asking = useRef(false);
   const router = useRouter();
   const krogerLabsOn = useKrogerLabs();
 
@@ -233,6 +241,42 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         },
       },
     ]);
+  };
+
+  // "Organize" (#251): the question says what will happen; as with "Clear checked", no PIN.
+  const askToOrganize = (listId: string, plan: OrganizePlan) => {
+    const { title, message, nothing } = organizePrompt(plan);
+    if (nothing) {
+      Alert.alert(title, message);
+      return;
+    }
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Organize',
+        onPress: () =>
+          organize.mutate(
+            { listId, asked: plan },
+            {
+              // Not done: the list changed while the question was up, so the new one is asked.
+              onSuccess: (r) => (r.done ? showNotice(organizeNotice(r.plan)) : askToOrganize(listId, r.plan)),
+              onError: organizeFailed,
+            }
+          ),
+      },
+    ]);
+  };
+
+  const handleOrganize = async () => {
+    if (!id || asking.current) return;
+    asking.current = true;
+    try {
+      askToOrganize(id, await organizePreview.mutateAsync(id));
+    } catch (err) {
+      organizeFailed(err);
+    } finally {
+      asking.current = false;
+    }
   };
 
   const handleEdit = () => {
@@ -493,19 +537,38 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     </View>
   );
 
+  // Shopping lists with items. Not while a phone's keyboard is up: there is little room, and nobody is tidying then.
+  const showOrganize = !!list && listType === 'shopping' && listItems.length > 0 && (embedded || !keyboardVisible);
+
+  // Beside "Organize" the notice has a line of its own, under the buttons: a long one would move "Clear checked".
+  const noticeText = notice ? (
+    <Text style={[styles.notice, showOrganize && styles.noticeBelow]} accessibilityLiveRegion="polite">
+      {notice}
+    </Text>
+  ) : null;
+
   const clearBar =
-    clearLabel || notice ? (
+    showOrganize || clearLabel || notice ? (
       <View style={styles.clearBar}>
-        {notice ? (
-          <Text style={styles.notice} accessibilityLiveRegion="polite">
-            {notice}
-          </Text>
+        {showOrganize ? (
+          <TouchableOpacity
+            onPress={handleOrganize}
+            style={[styles.barButton, organize.isPending && styles.clearButtonDisabled]}
+            accessibilityRole="button"
+            accessibilityLabel="Organize"
+            accessibilityHint="Merges duplicate items and sorts the list by grocery category, after asking"
+            accessibilityState={{ disabled: organize.isPending }}
+            disabled={organize.isPending}
+          >
+            <MaterialCommunityIcons name="sort-variant" size={18} color={accent} />
+            <Text style={[styles.typeButtonText, { color: accent }]}>Organize</Text>
+          </TouchableOpacity>
         ) : null}
-        <View style={styles.clearSpacer} />
+        {showOrganize ? null : noticeText}
         {clearLabel ? (
           <TouchableOpacity
             onPress={handleClearChecked}
-            style={[styles.clearButton, clearChecked.isPending && styles.clearButtonDisabled]}
+            style={[styles.barButton, styles.clearButton, clearChecked.isPending && styles.clearButtonDisabled]}
             accessibilityRole="button"
             accessibilityLabel={clearCheckedAccessibilityLabel(checkedCount)}
             accessibilityState={{ disabled: clearChecked.isPending }}
@@ -515,6 +578,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             <Text style={styles.clearButtonText}>{clearLabel}</Text>
           </TouchableOpacity>
         ) : null}
+        {showOrganize ? noticeText : null}
       </View>
     ) : null;
 
@@ -681,16 +745,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   clearBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    // With large text the two buttons do not fit side by side on a phone.
+    flexWrap: 'wrap',
     minHeight: MIN_TAP_TARGET,
     paddingHorizontal: 12,
     backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-  clearSpacer: {
-    flex: 1,
-  },
   clearButton: {
+    marginLeft: 'auto',
+  },
+  barButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -712,6 +778,11 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: colors.successText,
+  },
+  noticeBelow: {
+    width: '100%',
+    paddingHorizontal: 8,
+    paddingBottom: 8,
   },
   emptyContainer: {
     flex: 1,

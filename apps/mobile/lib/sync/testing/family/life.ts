@@ -288,6 +288,7 @@ export class Life {
         this.on(this.one<ListRow>(p, ITEM), (i) =>
           p.moveItem(i.id, r.chance(0.2) ? null : (this.one(p, `SELECT id FROM list_items WHERE is_section = 1 AND list_id = '${i.list_id}' ORDER BY id`)?.id ?? null))
         ),
+      'organize list': async () => this.on(list(), (l) => p.organize(l.id)),
       'clear checked': async () => this.on(this.one(p, 'SELECT list_id AS id FROM list_items WHERE checked = 1 AND is_section = 0 ORDER BY id') ?? list(), (l) => p.clearChecked(l.id)),
 
       'add chore': async () => p.addChore(this.word(r.pick(CHORES)), { stars: 2 + r.int(3), recurrence: r.pick([null, 'daily']), memberIds: r.chance(0.6) ? [active()!.id] : [] }),

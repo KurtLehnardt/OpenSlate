@@ -19,6 +19,7 @@ import { createEvent, deleteEvent, updateEvent, type EditMode, type EventFields 
 import { setCurrentMemberId } from '../../../household/current-member'
 import { editMember, removeMember, type MemberRole } from '../../../household/edit-member'
 import { stepItem, stepSection } from '../../../list-steps'
+import { organizeList, previewOrganize } from '../../../list-organize'
 import type { Direction } from '../../../list-sections'
 import { completeTaskFor, memberDueToday, skipTaskFor } from '../../../mark-done-for'
 import { runDishChange, type MealDishChange } from '../../../meal-dish-change'
@@ -296,6 +297,11 @@ export class Person {
 
   stepSection(listId: string, id: string, direction: Direction) {
     return this.act(`moves section ${id.slice(0, 8)} one place ${direction}`, (repos) => stepSection(repos, listId, id, direction))
+  }
+
+  /** components/lists/ListDetail.tsx: "Organize", asked and answered (#251). */
+  organize(listId: string) {
+    return this.act(`organizes list ${listId.slice(0, 8)}`, async (repos) => organizeList(repos, listId, await previewOrganize(repos, listId)))
   }
 
   clearChecked(listId: string) {

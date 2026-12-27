@@ -60,3 +60,46 @@ describe('newPlaces', () => {
     expect(written('d0 c0 b0 a0')).toHaveLength(3)
   })
 })
+
+describe('newPlaces with the fewest writes (Organize, #251)', () => {
+  const fewest = (s: string) => newPlaces(rows(s), true).map((r) => `${r.id}${r.sort_order}`)
+
+  it('a row that goes to the front or the end is written alone', () => {
+    expect(fewest('d3 a0 b1 c2')).toEqual(['d-1'])
+    expect(fewest('b1 c2 d3 a0')).toEqual(['a4'])
+    // The same moves as a step would make them: every row.
+    expect(written('d3 a0 b1 c2')).toHaveLength(4)
+  })
+
+  it('a row that goes between two others shares a place where its id allows it', () => {
+    expect(fewest('a0 d3 b1 c2')).toEqual(['d0'])
+  })
+
+  it('takes a gap instead of trading two places, and writes nothing for the order it has', () => {
+    expect(fewest('b2 a0 c5 d9')).toEqual(['a3'])
+    expect(fewest('a0 b0 c4 d4')).toEqual([])
+    expect(newPlaces([], true)).toEqual([])
+  })
+
+  it('any new order of a list with random ids: the order is right, never more rows than trading, and fewer in all', () => {
+    let seed = 7
+    const random = () => (seed = (seed * 48271) % 2147483647)
+    let traded = 0
+    let written = 0
+    for (let run = 0; run < 500; run++) {
+      const n = 2 + (random() % 25)
+      const list = Array.from({ length: n }, (_, i) => ({ id: String(random()).padStart(10, '0'), sort_order: i }))
+      // A sort by one of four categories, as Organize does: stable.
+      const category = new Map(list.map((r) => [r.id, random() % 4]))
+      const wanted = [...list].sort((a, b) => category.get(a.id)! - category.get(b.id)!)
+      const changes = newPlaces(wanted, true)
+      const changed = new Map(changes.map((r) => [r.id, r.sort_order]))
+      const after = wanted.map((r) => ({ id: r.id, sort_order: changed.get(r.id) ?? r.sort_order }))
+      expect([...after].sort((a, b) => a.sort_order - b.sort_order || (a.id < b.id ? -1 : 1))).toEqual(after)
+      expect(changes.length).toBeLessThanOrEqual(newPlaces(wanted).length)
+      traded += newPlaces(wanted).length
+      written += changes.length
+    }
+    expect(written).toBeLessThan(traded * 0.8)
+  })
+})
