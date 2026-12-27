@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { Text } from './Text';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { useTimeFormat } from '../../hooks/useTimeFormat';
 

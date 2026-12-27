@@ -1,6 +1,7 @@
 import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform } from 'react-native'
+import { View, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform } from 'react-native'
+import { Text } from '../ui/Text'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { redeemerOptions, type Balances, type RedeemerMember, type RedeemerOption } from '../../lib/reward-redeemers'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'

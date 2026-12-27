@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../ui/Text';
 import { useAppTheme, type Palette } from '../../theme';
 import { useReduceMotion } from '../../hooks/useReduceMotion';
 import type { MemberProgress as MemberProgressData } from '../../lib/task-progress';

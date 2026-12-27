@@ -1,6 +1,7 @@
 import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useState } from 'react'
-import { Alert, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Alert, Modal, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { visibleImportSources, type ImportSourceId } from '../../lib/recipe-import/sources'

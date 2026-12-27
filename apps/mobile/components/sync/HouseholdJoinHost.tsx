@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, ActivityIndicator, AppState, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { AccessibilityInfo, ActivityIndicator, AppState, Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useHouseholdJoinPrompt } from '../../hooks/useHouseholdSyncFlags'

@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, useMemo } from 'react'
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native'
+import { View, TouchableOpacity, ScrollView, StyleSheet } from 'react-native'
+import { Text } from './ui/Text'
 import { useAppTheme, type Palette } from '../theme'
 
 interface Props { children: React.ReactNode }

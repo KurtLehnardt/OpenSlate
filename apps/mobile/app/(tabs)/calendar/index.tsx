@@ -3,12 +3,12 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   Modal,
   AccessibilityInfo,
 } from 'react-native'
+import { Text, useTextSize } from '../../../components/ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -88,10 +88,13 @@ export default function CalendarScreen() {
   const router = useRouter()
   const { household, members, currentMember, timezone } = useHousehold()
   const { accent, colors } = useAppTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { factor, factorFor, roomy } = useTextSize()
+  const styles = useMemo(() => roomy(makeStyles(colors), ['viewSwitcher', 'viewTab', 'modalHeader']), [colors, roomy])
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
-  const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH
+  // The chip is wider with larger text (its words are about 100pt of it), and takes that much from each side.
+  const chipFactor = factorFor({ maxFontSizeMultiplier: CHIP_MAX_FONT_SCALE })
+  const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH + Math.round((chipFactor - 1) * 200)
 
   const weather = useWeather()
   const [viewType, setViewType] = useState<CalendarViewType>('month')
@@ -444,7 +447,12 @@ export default function CalendarScreen() {
                 accessibilityRole="button"
                 accessibilityState={{ selected: viewType === tab.key }}
               >
-                <Text style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}>
+                <Text
+                  style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}
+                  // Four tabs share a phone's width: a long word gets a little smaller rather than broken.
+                  numberOfLines={factor > 1 ? 1 : undefined}
+                  adjustsFontSizeToFit={factor > 1 || undefined}
+                >
                   {tab.label}
                 </Text>
               </TouchableOpacity>
@@ -580,7 +588,8 @@ export default function CalendarScreen() {
         accessibilityHint="Opens a menu to create an event or import events from a photo, PDF or text"
         accessibilityRole="button"
       >
-        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
+        {/* A glyph in a fixed circle, not words: it stays the size it is. */}
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]} maxTextScale={1}>+</Text>
       </TouchableOpacity>
 
       {/* Event Form Modal */}

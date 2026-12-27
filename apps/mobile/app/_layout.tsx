@@ -20,6 +20,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { HouseholdJoinHost } from '../components/sync/HouseholdJoinHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
+import { TextSizeProvider } from '../components/ui/TextSizeProvider'
 import { presentation } from '../lib/screensaver/presented'
 import { sleepControl } from '../lib/screensaver/sleep-control'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
@@ -70,11 +71,14 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.container}>
       <QueryClientProvider client={queryClient}>
         {/* No switch guard: switching profiles never asks for the PIN (issue #96). */}
-        <HouseholdProvider>
-          <ThemeProvider>
-            <RootLayoutInner />
-          </ThemeProvider>
-        </HouseholdProvider>
+        {/* Text size and spacing (#255): around everything that draws text, Modals included. */}
+        <TextSizeProvider>
+          <HouseholdProvider>
+            <ThemeProvider>
+              <RootLayoutInner />
+            </ThemeProvider>
+          </HouseholdProvider>
+        </TextSizeProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
   )

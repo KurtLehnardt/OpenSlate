@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { Text, TouchableOpacity, View, StyleSheet } from 'react-native'
+import { TouchableOpacity, View, StyleSheet } from 'react-native'
+import { Text, useTextSize } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import {
@@ -24,7 +25,8 @@ interface Props {
  */
 export const TaskGroupHeader = React.memo(function TaskGroupHeader({ group, collapsed, onToggle }: Props) {
   const { colors } = useAppTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { roomy } = useTextSize()
+  const styles = useMemo(() => roomy(makeStyles(colors), ['row']), [colors, roomy])
   const fraction = groupProgressFraction(group)
   const complete = group.total > 0 && group.done === group.total
 

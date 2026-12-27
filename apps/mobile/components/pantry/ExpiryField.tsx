@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { DateChipStrip } from '../ui/DateChipStrip';
 import { dateChipKeys } from '../../lib/date-chips';

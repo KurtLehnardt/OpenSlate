@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Alert, Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useChangeSections, type SectionChange } from '../../hooks/mutations/useListMutations'

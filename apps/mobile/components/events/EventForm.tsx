@@ -13,8 +13,6 @@ import {
 import { describeRecurrence } from '@skylite/shared'
 import {
   View,
-  Text,
-  TextInput,
   TouchableOpacity,
   ScrollView,
   Switch,
@@ -25,6 +23,7 @@ import {
   ActionSheetIOS,
   findNodeHandle,
 } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useQuery } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'

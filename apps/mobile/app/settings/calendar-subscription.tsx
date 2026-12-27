@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate } from '../../hooks/useAdminGate'

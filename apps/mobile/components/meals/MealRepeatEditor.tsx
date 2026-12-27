@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../ui/Text';
 import { CustomRepeatEditor } from '../events/CustomRepeatEditor';
 import { useAppTheme, type Palette } from '../../theme';
 import { describeCustomRepeat, weekdayOf, type CustomRepeat } from '../../lib/event-repeat';

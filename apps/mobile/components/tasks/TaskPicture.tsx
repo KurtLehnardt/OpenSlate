@@ -1,5 +1,6 @@
 import React from 'react'
-import { StyleSheet, Text } from 'react-native'
+import { StyleSheet } from 'react-native'
+import { Text } from '../ui/Text'
 import { useAppTheme } from '../../theme'
 import { taskPicture } from '../../lib/task-picture'
 
@@ -37,6 +38,8 @@ export function TaskPicture({ icon, size }: TaskPictureProps) {
       adjustsFontSizeToFit={picture.includes(JOINER)}
       minimumFontScale={0.2}
       maxFontSizeMultiplier={MAX_FONT_SCALE}
+      // A picture is large already and is not read: the text size setting (#255) leaves it as it is.
+      maxTextScale={1}
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"

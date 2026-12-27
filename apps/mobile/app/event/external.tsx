@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native'
+import { View, ScrollView, StyleSheet, TouchableOpacity } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery } from '@tanstack/react-query'
 import { useHousehold } from '../../contexts/HouseholdContext'

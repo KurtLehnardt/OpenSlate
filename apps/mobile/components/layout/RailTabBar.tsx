@@ -1,5 +1,6 @@
 import React, { type ComponentProps } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native'
+import { Text } from '../ui/Text'
 import type { Tabs } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { RAIL_WIDTH, railItems } from '../../lib/tab-shell'

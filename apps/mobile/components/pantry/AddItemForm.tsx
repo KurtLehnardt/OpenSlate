@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
 import { ExpiryField } from './ExpiryField';

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
-import { StyleSheet, Text, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+import { StyleSheet, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+import { Text } from '../ui/Text'
 import { PIN_DRIFT, clockLook, pinnedPlace, placeClock, stepValue, withPanelPadding } from '../../lib/screensaver/clock-look'
 import {
   CLOCK_BACKGROUND_TRANSPARENCY_MAX,
@@ -362,7 +363,7 @@ const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     title: { fontSize: 15, fontWeight: '700', color: colors.textPrimary, marginBottom: 12 },
     spaced: { marginTop: 20 },
-    label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
+    label: { flexShrink: 1, fontSize: 16, fontWeight: '500', color: colors.textPrimary },
     hint: { fontSize: 13, color: colors.textSecondary, marginTop: 6 },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     chip: {
@@ -385,7 +386,7 @@ const makeStyles = (colors: Palette) =>
       justifyContent: 'center',
     },
     cellText: { fontSize: 13, fontWeight: '700', color: colors.textSecondary },
-    stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, gap: 12 },
+    stepper: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, gap: 12 },
     stepperControls: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     stepButton: {
       width: 44,

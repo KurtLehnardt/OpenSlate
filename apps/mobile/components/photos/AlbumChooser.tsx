@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { FlatList, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { FlatList, Modal, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { usePresented } from '../../hooks/usePresented'
 import type { AlbumSummary } from '../../lib/db/repos/types'

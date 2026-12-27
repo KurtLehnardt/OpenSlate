@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -12,6 +11,7 @@ import {
   Switch,
   findNodeHandle,
 } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'

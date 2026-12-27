@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react'
-import { AccessibilityInfo, findNodeHandle, StyleSheet, Text, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native'
+import { AccessibilityInfo, findNodeHandle, StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { Text } from '../ui/Text'
 import { useAppTheme } from '../../theme'
 
 /** "‹ December" above a day opened from the month view (#480). It takes VoiceOver focus when it appears. */

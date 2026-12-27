@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import { Text } from '../ui/Text'
 import { Image } from 'expo-image'
 import { Ionicons } from '@expo/vector-icons'
 import { mediaFileUri } from '../../lib/media-files'

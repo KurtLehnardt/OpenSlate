@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
-import { StyleSheet, Text, View, type TextStyle } from 'react-native'
+import { StyleSheet, View, type TextStyle } from 'react-native'
+import { Text } from '../ui/Text'
 import { useCountdowns, useCountdownsAlways } from '../../hooks/useCountdowns'
 import { countdownWords } from '../../lib/countdowns'
 import { useAppTheme } from '../../theme'

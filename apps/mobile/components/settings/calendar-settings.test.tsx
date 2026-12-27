@@ -33,11 +33,15 @@ vi.mock('../../hooks/useCalendarDisplay', () => ({
   useCalendarDisplay: () => ({ ...h.display, loaded: true }),
   useSetCalendarDisplay: () => async (change: object) => void h.saved.push(change),
 }))
+vi.mock('../../hooks/useTextDisplay', () => ({
+  useTextDisplay: () => ({ textSize: 'normal', spacing: 'compact' }),
+  useSetTextDisplay: () => async () => {},
+}))
 vi.mock('../../contexts/ThemeContext', () => ({ useTheme: () => ({ mode: 'auto', setMode: () => {} }) }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ household: { timezone: 'UTC' } }) }))
 vi.mock('../../hooks/useCountdowns', () => ({ useCountdownsAlways: () => ({ always: false, setAlways: async () => {} }) }))
 vi.mock('../../hooks/useTimeFormat', () => ({
-  useTimeFormat: () => ({ preference: 'auto', setPreference: async () => {}, formatTime: () => '3 PM', formatHHmm: (v: string) => v, timeOptions: () => [] }),
+  useTimeFormat: () => ({ preference: 'auto', setPreference: async () => {}, formatTime: () => '3 PM', formatTimeRange: () => '5 PM - 6 PM', formatHHmm: (v: string) => v, timeOptions: () => [] }),
 }))
 vi.mock('../../hooks/useNotificationScheduler', () => ({ rescheduleNotifications: () => {} }))
 vi.mock('../../lib/theme-flags', () => ({ selectableModes: () => ['auto'] }))

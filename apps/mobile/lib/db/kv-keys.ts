@@ -110,6 +110,11 @@ export const KV_KEYS = {
    */
   calendarDisplay: 'calendar.display',
   /**
+   * Text size and spacing of this device (issue #255): JSON { textSize: 'normal' | 'large' | 'xlarge',
+   * spacing: 'compact' | 'roomy' } (lib/text-size.ts). Absent means normal and compact. In BACKUP_KV_KEYS.
+   */
+  textDisplay: 'display.textSize',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once

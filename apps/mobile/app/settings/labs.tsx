@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { View, Text, Switch, StyleSheet, ScrollView, Alert, Platform } from 'react-native'
+import { View, Switch, StyleSheet, ScrollView, Alert, Platform } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { useFocusEffect } from 'expo-router'
 import { krogerStorage, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useContentStyle } from '../../components/layout/ScreenContainer'

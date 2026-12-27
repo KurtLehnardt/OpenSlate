@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react'
-import { AccessibilityInfo, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { AccessibilityInfo, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { pinterestIpadGuidance } from '../../lib/recipe-import/sources'
 import { currentImportFeatures } from './importPhoto'

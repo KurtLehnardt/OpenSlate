@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, TouchableOpacity, StyleSheet } from 'react-native'
+import { Text } from './ui/Text'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { acknowledgePinReset, getPinResetNotice, hasPinOrUnknown } from '../lib/pin'

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Redirect } from 'expo-router'
-import { View, Text, ActivityIndicator, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, ActivityIndicator, TouchableOpacity, StyleSheet } from 'react-native'
+import { Text } from '../components/ui/Text'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { decideShellRoute, indexRedirect } from '../lib/shell/route'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'

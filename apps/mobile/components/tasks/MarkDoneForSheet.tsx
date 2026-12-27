@@ -1,6 +1,7 @@
 import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, Alert } from 'react-native'
+import { View, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, Alert } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { useHousehold } from '../../contexts/HouseholdContext'

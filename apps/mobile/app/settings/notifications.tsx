@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   View,
-  Text,
   Switch,
   TouchableOpacity,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   AppState,
   Linking,
 } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
 import type { NotificationPrefsRecord } from '../../lib/db/rows'

@@ -1,5 +1,6 @@
 import React, { useRef, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
+import { View, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
+import { Text, useTextSize } from '../ui/Text';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -42,7 +43,8 @@ interface TaskCardProps {
 function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const { members, currentMember, timezone } = useHousehold();
   const { colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy, factor } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), ['card']), [colors, roomy]);
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const skipTask = useSkipTask();
@@ -283,7 +285,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
               style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
             />
           )}
-          <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={1}>
+          <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={factor > 1 ? 2 : 1}>
             {task.title}
           </Text>
         </View>

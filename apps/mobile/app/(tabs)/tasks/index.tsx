@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ScrollView } from 'react-native';
+import { View, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ScrollView } from 'react-native';
+import { Text } from '../../../components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
 import { breakpoint, getColumns, maxContentWidth, sidePadding } from '../../../lib/layout';
@@ -456,7 +457,8 @@ export default function TasksScreen() {
         accessibilityRole="button"
         accessibilityLabel="Create new task"
       >
-        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
+        {/* A glyph in a fixed circle, not words: it stays the size it is. */}
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]} maxTextScale={1}>+</Text>
       </TouchableOpacity>
       </View>
       </View>
