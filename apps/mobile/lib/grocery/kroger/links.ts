@@ -1,13 +1,9 @@
 /**
  * Where the app sends the user after the items are added. Kroger says checkout must happen on
- * its own site or app, so the app only opens the cart page and never a checkout address.
- *
- * Keep the slash at the end (#478). The store sites' association files give the path "/cart", and not
- * "/cart/", to the store apps (universal links), and some of those apps do not work on every device. So
- * iOS hands "/cart" to an installed store app, and "/cart/" is not claimed by one. Not tried on a device:
- * if a site redirects "/cart/" back to "/cart", iOS may still open the app.
+ * its own site or app, so the app only opens the cart page and never a checkout address. On iPad
+ * and iPhone, iOS opens this link in the Kroger app when it is installed.
  */
-export const KROGER_CART_URL = 'https://www.kroger.com/cart/'
+export const KROGER_CART_URL = 'https://www.kroger.com/cart'
 
 interface Banner {
   name: string
@@ -17,7 +13,7 @@ interface Banner {
 /**
  * Kroger family banners, keyed by the `chain` field of a Kroger Locations API result (upper case,
  * no spaces or apostrophes, e.g. "SMITHS"). Only banners whose own site is known are listed; any
- * other chain falls back to kroger.com. Each cart page is https://<host>/cart/.
+ * other chain falls back to kroger.com. Each cart page is https://<host>/cart.
  *
  * Harris Teeter is left out on purpose: its site is served from a separate platform, so items
  * added through the Cart API may not show in a cart there. It falls back to kroger.com until
@@ -53,7 +49,7 @@ export const CART_HOST_ALLOW_LIST: readonly string[] = Object.values(BANNERS).ma
 export function cartLinkFor(chain: string | null | undefined): { url: string; banner: string; domain: string } {
   const key = typeof chain === 'string' ? chain.trim().toUpperCase() : ''
   const b = Object.prototype.hasOwnProperty.call(BANNERS, key) ? BANNERS[key] : BANNERS.KROGER
-  const url = `https://${b.host}/cart/`
+  const url = `https://${b.host}/cart`
   if (!isAllowedCartUrl(url)) return { url: KROGER_CART_URL, banner: 'Kroger', domain: 'kroger.com' }
   return { url, banner: b.name, domain: b.host.replace(/^www\./, '') }
 }
@@ -82,7 +78,7 @@ export function isAllowedCartUrl(url: string): boolean {
   } catch {
     return false
   }
-  return u.protocol === 'https:' && u.username === '' && u.password === '' && u.port === '' && u.search === '' && u.hash === '' && CART_HOST_ALLOW_LIST.includes(u.hostname) && u.pathname === '/cart/' && u.href === url && !url.includes('?') && !url.includes('#')
+  return u.protocol === 'https:' && u.username === '' && u.password === '' && u.port === '' && u.search === '' && u.hash === '' && CART_HOST_ALLOW_LIST.includes(u.hostname) && u.pathname === '/cart' && u.href === url && !url.includes('?') && !url.includes('#')
 }
 
 /** The line shown beside the cart button: the public Cart API cannot set the cart's store. */

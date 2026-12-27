@@ -70,7 +70,7 @@ export function AlwaysCountdownBand(props: Props) {
   const { height } = useWindowDimensions()
   if (!always) return null
   return (
-    <ScrollView style={{ flexGrow: 0, maxHeight: height * WALL_MAX_HEIGHT }}>
+    <ScrollView style={{ flexGrow: 0, maxHeight: height * WALL_MAX_HEIGHT }} alwaysBounceVertical={false}>
       <CountdownBand {...props} />
     </ScrollView>
   )

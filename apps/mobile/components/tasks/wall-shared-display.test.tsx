@@ -21,7 +21,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
-  return { ...reactNativeMock, Alert: { alert: (t: string) => void state.alerts.push(t) } }
+  return { ...reactNativeMock, Alert: { alert: (t: string) => void state.alerts.push(t) }, useWindowDimensions: () => ({ width: 1024, height: 768, fontScale: 1 }) }
 })
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))

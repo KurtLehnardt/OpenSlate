@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({ saved: [] as { op: string; input: Record<strin
 
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
-  return { ...reactNativeMock, ActivityIndicator: () => null }
+  return { ...reactNativeMock, ActivityIndicator: () => null, useWindowDimensions: () => ({ width: 1024, height: 768, fontScale: 1 }) }
 })
 vi.mock('react-native-gesture-handler', async () => {
   const { createElement: h } = await import('react')

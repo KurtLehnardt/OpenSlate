@@ -5,16 +5,20 @@
  * are counted is covered by lib/countdowns.test.ts, the clock and the filters
  * by integration/journeys/countdowns.test.tsx.
  */
-import { createElement } from 'react'
+import { createElement, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Countdown } from '../../lib/countdowns'
 import { byTestId, mount } from '../testing/mount'
 
 const state = vi.hoisted(() => ({ window: { width: 1024, fontScale: 1 }, countdowns: [] as unknown[], always: false }))
-vi.mock('react-native', async () => ({
-  ...(await import('../testing/rn-dom-mock')).reactNativeMock,
-  useWindowDimensions: () => ({ height: 768, ...state.window }),
-}))
+vi.mock('react-native', async () => {
+  const { reactNativeMock } = await import('../testing/rn-dom-mock')
+  const { createElement: h } = await import('react')
+  // The shared mock drops whether a ScrollView bounces when its content fits; a test here reads it.
+  const ScrollView = (p: { children?: ReactNode; style?: unknown; alwaysBounceVertical?: boolean }) =>
+    h('div', { 'data-style': JSON.stringify(p.style), 'data-bounce': String(p.alwaysBounceVertical) }, p.children)
+  return { ...reactNativeMock, ScrollView, useWindowDimensions: () => ({ height: 768, ...state.window }) }
+})
 vi.mock('../../theme', async () => ({
   ...(await import('../../theme/spacing')),
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
@@ -77,6 +81,12 @@ describe('on the chore wall', () => {
     const band = byTestId(render(AlwaysCountdownBand).m.host, 'countdown-band')!
     const frame = band.parentElement!.closest('[data-style]')!
     expect(styleOf(frame)).toMatchObject({ flexGrow: 0, maxHeight: 768 * 0.35 })
+  })
+
+  it('cannot be dragged when it fits (an iPad)', () => {
+    state.always = true
+    const band = byTestId(render(AlwaysCountdownBand).m.host, 'countdown-band')!
+    expect(band.parentElement!.closest('[data-bounce]')!.getAttribute('data-bounce')).toBe('false')
   })
 
   it('shows only with "Always show countdowns" on', () => {
