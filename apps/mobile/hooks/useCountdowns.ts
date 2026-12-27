@@ -11,44 +11,62 @@ import { usableZone } from '../lib/taskDay'
 import { parseWallClock, toWallClock } from '../lib/wallclock'
 import { useBoardClock } from './useBoardClock'
 
+interface CountdownOptions {
+  /** A screen's own filter; keep it stable. */
+  visible?: (event: EventView) => boolean
+  limit?: number
+  /** Leaves out what has ended today (lib/countdowns.ts nextCountdowns). */
+  upcomingOnly?: boolean
+  /** False reads nothing. */
+  enabled?: boolean
+}
+
+/**
+ * The countdowns at the time that the caller's clock last said (`now`), and when
+ * that clock has to look again. Events of a hidden meal category are never
+ * counted to, as the calendar leaves them out.
+ */
+export function useCountdownsAt(now: Date, { visible, limit, upcomingOnly, enabled = true }: CountdownOptions = {}) {
+  const { household, timezone } = useHousehold()
+  const householdId = household?.id
+  const zone = usableZone(now, timezone)
+  const today = toWallClock(now, zone).slice(0, 10)
+
+  const query = useQuery({
+    queryKey: ['events', householdId, 'countdowns', today],
+    queryFn: async () => (await getRepos()).events.listCountdowns(householdId!, `${today}T00:00:00`),
+    enabled: enabled && !!householdId,
+    // At midnight yesterday's rows already hold today's answer.
+    placeholderData: (previous) => previous,
+  })
+  const { data } = query
+
+  // A string, so that another change of the household's settings computes nothing.
+  const hidden = categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join()
+  const { items, endsAt } = useMemo(() => {
+    const hiddenTypes: string[] = hidden.split(',')
+    const rows = ((enabled && data) || []).filter((e) => !e.mealType || !hiddenTypes.includes(e.mealType))
+    // The time as it is now, not at the last tick: an event added at noon may already be over.
+    const { items, changesAt } = nextCountdowns(rows, { now: toWallClock(new Date(), zone), visible, limit, upcomingOnly })
+    return { items, endsAt: changesAt === null ? null : parseWallClock(changesAt, zone).getTime() }
+    // now is a trigger; the rest are the inputs.
+  }, [data, hidden, now, zone, visible, limit, upcomingOnly, enabled])
+
+  return { items, endsAt, query }
+}
+
 /**
  * The next countdowns (#248, lib/countdowns.ts), nearest first. They follow
  * the board clock: the household midnight, the return to the foreground, and
  * the end of an event of today or of one that is on now. `visible` is a
- * screen's own filter (keep it stable); events of a hidden meal category are
- * never counted to, as the calendar leaves them out.
+ * screen's own filter (keep it stable).
  */
 export function useCountdowns({ visible, limit }: { visible?: (event: EventView) => boolean; limit?: number } = {}): Countdown[] {
-  const { household, timezone } = useHousehold()
-  const householdId = household?.id
   const [endsAt, setEndsAt] = useState<number | null>(null)
   const clock = useBoardClock(endsAt === null ? [] : [endsAt])
-  const zone = usableZone(clock.now, timezone)
-  const today = toWallClock(clock.now, zone).slice(0, 10)
-
-  const { data } = useQuery({
-    queryKey: ['events', householdId, 'countdowns', today],
-    queryFn: async () => (await getRepos()).events.listCountdowns(householdId!, `${today}T00:00:00`),
-    enabled: !!householdId,
-    // At midnight yesterday's rows already hold today's answer.
-    placeholderData: (previous) => previous,
-  })
-
-  // A string, so that another change of the household's settings computes nothing.
-  const hidden = categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join()
-  const { items, changesAt } = useMemo(() => {
-    const hiddenTypes: string[] = hidden.split(',')
-    const rows = (data ?? []).filter((e) => !e.mealType || !hiddenTypes.includes(e.mealType))
-    // The time as it is now, not at the last tick: an event added at noon may already be over.
-    return nextCountdowns(rows, { now: toWallClock(new Date(), zone), visible, limit })
-    // clock is a trigger; the rest are the inputs.
-  }, [data, hidden, clock, zone, visible, limit])
-
-  useEffect(() => {
-    setEndsAt(changesAt === null ? null : parseWallClock(changesAt, zone).getTime())
-  }, [changesAt, zone])
-
-  return items
+  const read = useCountdownsAt(clock.now, { visible, limit })
+  useEffect(() => setEndsAt(read.endsAt), [read.endsAt])
+  return read.items
 }
 
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */

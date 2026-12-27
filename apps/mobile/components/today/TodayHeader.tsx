@@ -9,6 +9,7 @@ import type { TodayMetrics } from '../../lib/today/layout'
 import { firstThatFits, textWidth } from '../../lib/today/text-width'
 import type { TodayStyles } from './styles'
 import { TodayText } from './TodayText'
+import { useWallForecast, WallWeatherChip, wallChipWidth } from '../weather/WeatherChip'
 
 /** Between the date and the clock (styles.header). */
 const HEADER_GAP = 16
@@ -19,26 +20,30 @@ interface TodayClockProps {
   date: string
   showTime: boolean
   styles: TodayStyles
-  /** The date as it is written, and what stands between it and the clock: neither is drawn again each minute. */
+  /** The date as it is written, and the forecast beside or below it: neither is drawn again each minute. */
   children: ReactNode
-  between?: ReactNode
+  weather: ReactNode
+  /** The forecast stands on a line below the date. */
+  below: boolean
 }
 
 /**
  * Date and time, one element for VoiceOver. This is one of the two parts of the screen that are drawn each minute (the
  * other is the "Next, in …" card).
  */
-export function TodayClock({ clock, date, showTime, styles, children, between }: TodayClockProps) {
+export function TodayClock({ clock, date, showTime, styles, children, weather, below }: TodayClockProps) {
   const { timezone } = useHousehold()
   const { formatTime } = useTimeFormat()
   const minute = useSyncExternalStore(clock.subscribeMinute, clock.minute)
   const time = formatTime(new Date(minute), { timeZone: timezone })
   return (
     <View style={styles.header}>
-      <View style={styles.when} accessible accessibilityRole="header" accessibilityLabel={`${date}, ${time}`}>
-        {children}
+      <View style={below ? styles.whenBelow : styles.whenBeside}>
+        <View style={below ? styles.dateBelow : styles.dateBeside} accessible accessibilityRole="header" accessibilityLabel={`${date}, ${time}`}>
+          {children}
+        </View>
+        {weather}
       </View>
-      {between}
       {showTime ? (
         <TodayText style={styles.clock} numberOfLines={1} allowFontScaling={false} maxTextScale={1} accessible={false} accessibilityElementsHidden importantForAccessibility="no">
           {time}
@@ -58,7 +63,7 @@ interface TodayHeaderProps {
   styles: TodayStyles
 }
 
-/** The date, and on the wall the time (docs/specs/today-screen.md 3.3). Neither is a button. */
+/** The date, the forecast and on the wall the time (docs/specs/today-screen.md 3.3). Only the forecast is a button. */
 export const TodayHeader = memo(function TodayHeader({ clock, today, metrics, width, styles }: TodayHeaderProps) {
   const { formatHHmm } = useTimeFormat()
   const away = useAwayFromHome(clock)
@@ -66,12 +71,25 @@ export const TodayHeader = memo(function TodayHeader({ clock, today, metrics, wi
   const forms = dayKeyForms(today)
   // Room for the widest time, so the date does not change its form when the hour gets a second digit.
   const clockWidth = showTime ? HEADER_GAP + Math.max(...['12:30', '22:30'].map((t) => textWidth(formatHHmm(t), metrics.clockSize))) : 0
-  const room = width - clockWidth
+  // The forecast stands beside the date on the wall, and below it on a phone, in the narrow form and where even the
+  // short date would have to shrink to make room.
+  const forecast = useWallForecast(clock, today)
+  const look = { icon: metrics.size.weatherIcon, text: metrics.size.weather }
+  const weatherWidth = forecast.today ? HEADER_GAP + wallChipWidth(forecast.today, look, metrics.factor) : 0
+  const below = weatherWidth > 0 && (!showTime || width - clockWidth - weatherWidth < textWidth(forms[forms.length - 1]!, metrics.dateSize))
+  const room = width - clockWidth - (below ? 0 : weatherWidth)
   const text = firstThatFits(forms, metrics.dateSize, room)
   // Large text in a narrow window: beside the clock even the shortest form may need to be smaller, but never cut.
   const fit = metrics.uncut ? 1 : Math.min(1, room / textWidth(text, metrics.dateSize))
   return (
-    <TodayClock clock={clock} date={away && !showTime ? `${forms[0]}, times at home` : forms[0]} showTime={showTime} styles={styles}>
+    <TodayClock
+      clock={clock}
+      date={away && !showTime ? `${forms[0]}, times at home` : forms[0]}
+      showTime={showTime}
+      styles={styles}
+      below={below}
+      weather={<WallWeatherChip forecast={forecast} look={look} />}
+    >
       <TodayText style={[styles.date, fit < 1 && { fontSize: Math.floor(metrics.dateSize * fit) }]} numberOfLines={metrics.uncut ? undefined : 1} allowFontScaling={false} maxTextScale={1}>
         {text}
       </TodayText>

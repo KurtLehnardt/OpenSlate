@@ -8,7 +8,7 @@ import { useTabContentWidth } from '../../contexts/TabContentWidthContext'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
-import { useTodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
+import { useNewTodayClock, useTodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
 import { routeForExternalEvent } from '../../lib/external-calendar/providers'
 import { isExternalCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
@@ -66,8 +66,9 @@ export function TodayView({ tileSettings }: TodayViewProps) {
   const router = useRouter()
   const { colors } = useAppTheme()
   const { formatHHmm } = useTimeFormat()
-  const { tiles, leftOut } = useShownTiles(tileSettings)
-  const { clock, today, content } = useTodayAgenda(leftOut)
+  const clock = useNewTodayClock()
+  const { tiles, leftOut } = useShownTiles(tileSettings, clock)
+  const { today, content } = useTodayAgenda(clock, leftOut)
 
   // The size of the content: beside the rail, or above the tab bar.
   const window = useWindowDimensions()
@@ -132,7 +133,7 @@ export function TodayView({ tileSettings }: TodayViewProps) {
 
   const column = hasTiles ? (
     <View onLayout={measure(TILES_KEY)}>
-      <TodayTiles tiles={tiles} today={today} metrics={metrics} width={wide ? metrics.tileColumn : pageWidth} />
+      <TodayTiles tiles={tiles} clock={clock} today={today} metrics={metrics} width={wide ? metrics.tileColumn : pageWidth} />
     </View>
   ) : null
   return (

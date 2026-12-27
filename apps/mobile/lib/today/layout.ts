@@ -43,12 +43,15 @@ export const SCROLL_ROWS = { withTiles: 3, alone: 8 } as const
 
 const WALL = {
   date: 40, clock: 56, chip: 22, chipDetail: 20, label: 24, detail: 24, cardTitle: 40, cardAvatar: 48,
+  // The header's forecast, and the countdown tile's title and days.
+  weather: 26, weatherIcon: 32, countdownTitle: 22, countdownDays: 24,
   time: 24, title: 28, second: 22, avatar: 36, heading: 22, footer: 22,
   // The tiles: their heading, the dish and its side dishes, the number to buy, a quiet line, a button's word.
   tileLabel: 20, dish: 30, sides: 22, count: 30, message: 24, action: 22,
 }
 const NEAR: typeof WALL = {
   date: 28, clock: 0, chip: 17, chipDetail: 15, label: 17, detail: 17, cardTitle: 28, cardAvatar: 36,
+  weather: 17, weatherIcon: 22, countdownTitle: 17, countdownDays: 19,
   time: 17, title: 20, second: 17, avatar: 28, heading: 17, footer: 17,
   tileLabel: 15, dish: 22, sides: 17, count: 22, message: 17, action: 17,
 }
@@ -88,6 +91,8 @@ export interface TodayMetrics {
   calm: { padding: number; gap: number; icon: number }
   day: { marginTop: number; marginBottom: number }
   footerHeight: number
+  /** A countdown in its tile: it opens its event, so it is high enough to tap. */
+  countdownRow: number
   /** Between the agenda and the tiles, and the width of the tiles' column in the wide form. */
   columnGap: number
   tileGap: number
@@ -162,6 +167,7 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     calm: { ...air.calm, icon: grow(near ? 32 : 48) },
     day: air.day,
     footerHeight: grow(near ? 44 : 46),
+    countdownRow: grow(near ? 44 : 48),
     columnGap: 20,
     tileGap: 12,
     tileColumn: width >= 1200 ? 400 : 332,

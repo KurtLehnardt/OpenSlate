@@ -1,6 +1,7 @@
 /** What a tile of the Today screen is. The list of tiles is in TodayTiles.tsx. */
 import type { ComponentType } from 'react'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
+import type { TodayClock } from '../../lib/today/clock'
 import type { TodayMetrics } from '../../lib/today/layout'
 import type { TileName } from '../../lib/today/settings'
 
@@ -10,6 +11,8 @@ export interface TileProps {
   metrics: TodayMetrics
   /** The width of the tile. */
   width: number
+  /** The screen's one clock, for a tile that changes with the time of day. */
+  clock: TodayClock
 }
 
 export interface ShownTile {
@@ -27,6 +30,6 @@ export interface TodayTile {
    * Whether there is a tile to show: null when there is not. A hook, called on every render for every tile, also with
    * the tile switched off (`on` false), and then it must read nothing.
    */
-  useTile: (on: boolean) => ShownTile | null
+  useTile: (on: boolean, clock: TodayClock) => ShownTile | null
   Tile: ComponentType<TileProps>
 }

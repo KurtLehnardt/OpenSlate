@@ -67,15 +67,20 @@ export interface Unread {
   retrying: boolean
 }
 
+/** The clock of one Today screen: it runs once useTodayAgenda has it. */
+export function useNewTodayClock(): TodayClock {
+  const [clock] = useState(() => createTodayClock())
+  return clock
+}
+
 /**
- * The household's day for the Today screen: its key, the agenda, and the clock that both follow. The screen that calls
+ * The household's day for the Today screen: its key and the agenda, which follow `clock`. The screen that calls
  * this is drawn again when an event starts or ends, at the household's midnight and when events change, but not each
  * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10). Events that `leftOut`
  * names are shown elsewhere on the screen and are not in the agenda; keep it stable.
  */
-export function useTodayAgenda(leftOut?: (event: CalendarEventData) => boolean): { clock: TodayClock; today: string; content: TodayAgenda } {
+export function useTodayAgenda(clock: TodayClock, leftOut?: (event: CalendarEventData) => boolean): { today: string; content: TodayAgenda } {
   const { timezone } = useHousehold()
-  const [clock] = useState(() => createTodayClock())
   useClockRuns(clock)
 
   // The clock says when to look again; the time itself is read here.
@@ -124,7 +129,7 @@ export function useTodayAgenda(leftOut?: (event: CalendarEventData) => boolean):
     return { state: impatient ? 'loading' : 'quiet' }
   }, [agenda, complete, planned, covered, failed, unread, impatient])
 
-  return { clock, today: day.key, content }
+  return { today: day.key, content }
 }
 
 /** Whether this device's own time differs from the household's right now, so that the times shown are not the ones around it. */

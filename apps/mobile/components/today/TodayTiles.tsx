@@ -4,21 +4,24 @@
  */
 import React, { memo, useMemo } from 'react'
 import { View } from 'react-native'
+import type { TodayClock } from '../../lib/today/clock'
 import { tileOn, type TodayTileSettings } from '../../lib/today/settings'
 import { dinnerTile } from './DinnerTile'
 import { groceriesTile } from './GroceriesTile'
+import { countdownTile } from './CountdownTile'
 import type { ShownTile, TileProps, TodayTile } from './tile'
 
 /** In the order of the spec, which is the order on screen and for VoiceOver: dinner, chores, groceries, countdowns. */
 export const TODAY_TILES: readonly TodayTile[] = [
   dinnerTile,
   groceriesTile,
+  countdownTile,
 ]
 
 /** The tiles to draw, and the events that they show and the agenda leaves out. */
-export function useShownTiles(settings: TodayTileSettings): { tiles: readonly TodayTile[]; leftOut?: ShownTile['leftOut'] } {
+export function useShownTiles(settings: TodayTileSettings, clock: TodayClock): { tiles: readonly TodayTile[]; leftOut?: ShownTile['leftOut'] } {
   // A constant list, so these are the same hooks in the same order on every render.
-  const states = TODAY_TILES.map((tile) => tile.useTile(tileOn(settings, tile.name)))
+  const states = TODAY_TILES.map((tile) => tile.useTile(tileOn(settings, tile.name), clock))
   const names = TODAY_TILES.filter((_, i) => states[i]).map((t) => t.name).join()
   const tiles = useMemo(() => TODAY_TILES.filter((t) => names.split(',').includes(t.name)), [names])
   return { tiles, leftOut: states.find((s) => s?.leftOut)?.leftOut }
@@ -28,13 +31,13 @@ export function useShownTiles(settings: TodayTileSettings): { tiles: readonly To
  * One column; below the agenda in the medium form two plain ones, when both have a tile. `width` is the room they
  * stand in. Drawn again only when the tiles, the day or the layout change: each tile follows its own data.
  */
-export const TodayTiles = memo(function TodayTiles({ tiles, today, metrics, width }: TileProps & { tiles: readonly TodayTile[] }) {
+export const TodayTiles = memo(function TodayTiles({ tiles, clock, today, metrics, width }: TileProps & { tiles: readonly TodayTile[] }) {
   const gap = metrics.tileGap
   const left = tiles.filter((t) => t.column === 'left')
   const right = tiles.filter((t) => t.column === 'right')
   const two = metrics.form === 'medium' && left.length > 0 && right.length > 0
   const tileWidth = two ? (width - gap) / 2 : width
-  const stack = (some: readonly TodayTile[]) => some.map(({ name, Tile }) => <Tile key={name} today={today} metrics={metrics} width={tileWidth} />)
+  const stack = (some: readonly TodayTile[]) => some.map(({ name, Tile }) => <Tile key={name} clock={clock} today={today} metrics={metrics} width={tileWidth} />)
   if (!two) {
     return (
       <View testID="today-tiles" style={{ gap }}>
