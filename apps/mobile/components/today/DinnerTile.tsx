@@ -1,6 +1,7 @@
 /**
- * Tonight's dinner (docs/specs/today-screen.md 3.3 to 3.5): the dish and its side dishes, or "Not planned" and the way
- * to plan it. What it shows is left out of the agenda, and nothing of it while the dinner category is hidden.
+ * Tonight's dinner (docs/specs/today-screen.md 3.3 to 3.5): the dish, its side dishes and who it is for, or "Not
+ * planned" and the way to plan it. What it shows is left out of the agenda, and nothing of it while the dinner
+ * category is hidden.
  */
 import React, { memo, useMemo } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -13,8 +14,9 @@ import { occurrencesBySlot, slotKeyOf, slotView } from '../../lib/meal-repeat'
 import { categoriesOf, categoryTint, type MealCategory } from '../../lib/meal-plan/categories'
 import { cellSentence } from '../../lib/meal-sheet'
 import { dinnerEvents, sidesLine } from '../../lib/today/dinner'
-import { buttonBelow } from '../../lib/today/layout'
+import { buttonBelow, MAX_AVATARS } from '../../lib/today/layout'
 import { useAppTheme } from '../../theme'
+import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import type { ShownTile, TileProps, TodayTile } from './tile'
 import { TileButton, TileCard, TileHeading, TileOpen, tileText, TileUnread, TileWaiting, useTileRead } from './TileCard'
 import { TodayText } from './TodayText'
@@ -62,20 +64,26 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
   const heading = <TileHeading metrics={metrics} icon="silverware-fork-knife" label={category.name} tone={slot ? 'textPrimary' : 'textSecondary'} />
 
   if (slot) {
-    const dishes = slot.dishes.map((d) => ({ ...d, title: d.title.trim() || category.name }))
-    const titles = dishes.map((d) => d.title)
-    const sides = sidesLine(titles)
+    const titled = (d: (typeof slot.dishes)[number]) => d.title.trim() || category.name
+    const dishes = slot.dishes.map((d) => ({ ...d, title: titled(d) }))
+    const sides = sidesLine(slot.rows.map((r) => r.dishes.map(titled)))
     return (
       <TileCard metrics={metrics} tint={categoryTint(colors, category)}>
         {heading}
         <TileOpen metrics={metrics} label={cellSentence(category.name, dayKeyLabel(today), dishes, slot.members.map((m) => m.name))} hint={hint} onPress={open}>
           <TodayText style={[tileText(metrics.size.dish), styles.dish]} numberOfLines={lines(2)}>
-            {titles[0]}
+            {dishes[0]!.title}
           </TodayText>
           {sides ? (
             <TodayText style={tileText(metrics.size.sides)} numberOfLines={lines(1)}>
               {sides}
             </TodayText>
+          ) : null}
+          {/* Below the words, so that it takes no room from the dish. The label above names them. */}
+          {slot.members.length > 0 ? (
+            <View style={{ marginTop: metrics.tile.gap }}>
+              <MemberAvatarStack members={slot.members} size={metrics.avatar} max={MAX_AVATARS} fixed />
+            </View>
           ) : null}
         </TileOpen>
       </TileCard>

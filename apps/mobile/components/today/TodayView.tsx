@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -22,6 +22,7 @@ import { footerForms, UNREAD_WORDS, type FooterCounts } from '../../lib/today/wo
 import { useAppTheme } from '../../theme'
 import { AgendaCard } from './AgendaCard'
 import { AllDayChips, EventRow, linesOf, NowRow, type AgendaPart } from './AgendaRows'
+import { RetryingText } from './RetryingText'
 import { makeStyles, type TodayStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
 import { TodayText } from './TodayText'
@@ -228,7 +229,7 @@ const AgendaRegion = memo(function AgendaRegion({ agenda, view, unread, clock, p
       {unread && view.unread === 'line' ? (
         <View style={styles.unreadLine} onLayout={measure(UNREAD_LINE_KEY)}>
           <View style={styles.unreadWords}>
-            <UnreadText tone="textSecondary" style={styles.unreadText} words={UNREAD_WORDS.some} retrying={unread.retrying} styles={styles} />
+            <RetryingText tone="textSecondary" style={styles.unreadText} words={UNREAD_WORDS.some} again={UNREAD_WORDS.again} retrying={unread.retrying} />
           </View>
           <TryAgain styles={styles} style={styles.plainButton} unread={unread} />
         </View>
@@ -261,28 +262,6 @@ function AgendaFooter({ part, counts, width, onPress }: { part: AgendaPart; coun
   )
 }
 
-interface UnreadTextProps extends Pick<ComponentProps<typeof TodayText>, 'tone' | 'style'> {
-  words: string
-  retrying: boolean
-  styles: TodayStyles
-}
-
-/** `words`, which keep their room while others say that it is being read again: the button must not move under the finger. */
-function UnreadText({ words, retrying, tone, style, styles }: UnreadTextProps) {
-  return (
-    <>
-      <TodayText tone={tone} style={[style, retrying && styles.hidden]} accessibilityElementsHidden={retrying} importantForAccessibility={retrying ? 'no-hide-descendants' : 'auto'}>
-        {words}
-      </TodayText>
-      {retrying ? (
-        <TodayText tone={tone} style={[style, styles.over]}>
-          {UNREAD_WORDS.again}
-        </TodayText>
-      ) : null}
-    </>
-  )
-}
-
 /** Stays where it is while it reads, so that nothing moves. */
 function TryAgain({ styles, style = styles.button, unread: { retry, retrying } }: { styles: TodayStyles; style?: object; unread: Unread }) {
   return (
@@ -306,7 +285,7 @@ function Failed({ part: { styles }, unread }: { part: AgendaPart; unread: Unread
   return (
     <View style={styles.message}>
       <View>
-        <UnreadText style={styles.messageText} words={UNREAD_WORDS.all} retrying={unread.retrying} styles={styles} />
+        <RetryingText style={styles.messageText} words={UNREAD_WORDS.all} again={UNREAD_WORDS.again} retrying={unread.retrying} />
       </View>
       <TryAgain styles={styles} unread={unread} />
     </View>

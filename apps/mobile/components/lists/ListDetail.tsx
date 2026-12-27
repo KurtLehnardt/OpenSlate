@@ -145,6 +145,8 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
   const [targetId, setTargetId] = useState<string | null>(null);
   const target = sections.find((s) => s.id === targetId) ?? null;
   const addInput = useRef<TextInput>(null);
+  // As it was when the screen opened: `focusAdd` is used up once the list is read, which may be before the screen is on.
+  const [autoFocus] = useState(focusAdd);
   const listRef = useRef<FlatList<Row>>(null);
   const latestRows = useRef(rows);
   latestRows.current = rows;
@@ -584,7 +586,7 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
       <TextInput
         ref={addInput}
         // On the first display: the native view waits until it is on screen, which `focus()` above does not.
-        autoFocus={focusAdd}
+        autoFocus={autoFocus}
         style={styles.addInput}
         placeholderTextColor={colors.placeholder}
         value={newItemText}

@@ -4,6 +4,7 @@ import { groceryList, groceryWords } from './groceries'
 
 const list = (id: string, list_type: string, open = 0, checked = 0, is_default = false) => ({
   id,
+  name: `List ${id}`,
   list_type,
   is_default,
   items: [...Array.from({ length: open }, () => ({ checked: false })), ...Array.from({ length: checked }, () => ({ checked: true }))],
@@ -14,13 +15,13 @@ describe('groceryList', () => {
   const lists = [list('todo', 'todo', 9), list('first', 'shopping', 2, 3), list('default', 'shopping', 4, 0, true), list('costco', 'shopping', 1)]
 
   it("is the household's chosen shopping list, else the default one, else the first", () => {
-    expect(groceryList(lists, chosen('costco'))).toEqual({ id: 'costco', open: 1 })
-    expect(groceryList(lists, {})).toEqual({ id: 'default', open: 4 })
-    expect(groceryList(lists, null)).toEqual({ id: 'default', open: 4 })
+    expect(groceryList(lists, chosen('costco'))).toEqual({ id: 'costco', name: 'List costco', open: 1 })
+    expect(groceryList(lists, {})).toEqual({ id: 'default', name: 'List default', open: 4 })
+    expect(groceryList(lists, null)).toEqual({ id: 'default', name: 'List default', open: 4 })
     // A choice that is gone, or is no shopping list, falls back.
-    expect(groceryList(lists, chosen('gone'))).toEqual({ id: 'default', open: 4 })
-    expect(groceryList(lists, chosen('todo'))).toEqual({ id: 'default', open: 4 })
-    expect(groceryList(lists.slice(0, 2), {})).toEqual({ id: 'first', open: 2 })
+    expect(groceryList(lists, chosen('gone'))).toEqual({ id: 'default', name: 'List default', open: 4 })
+    expect(groceryList(lists, chosen('todo'))).toEqual({ id: 'default', name: 'List default', open: 4 })
+    expect(groceryList(lists.slice(0, 2), {})).toEqual({ id: 'first', name: 'List first', open: 2 })
   })
 
   it('there is none without a shopping list', () => {

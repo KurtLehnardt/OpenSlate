@@ -118,6 +118,8 @@ export type EventView = EventRecord & {
    * (meal planner depth 10.4: the calendar views leave out the meal events of a hidden category).
    */
   mealType?: string | null
+  /** That meal's day, 'YYYY-MM-DD', or null for an event with no meal. Read by listRange only. */
+  mealDate?: string | null
 }
 
 /**

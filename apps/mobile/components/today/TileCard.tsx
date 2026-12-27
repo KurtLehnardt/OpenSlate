@@ -5,9 +5,11 @@
 import React, { useCallback, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
+import { useExternalRefresh } from '../../hooks/useExternalRefresh'
 import { useImpatient } from '../../hooks/useTodayAgenda'
 import { lineHeight, TILE_EDGE, type TodayMetrics } from '../../lib/today/layout'
 import { MIN_TAP_TARGET, useAppTheme } from '../../theme'
+import { RetryingText } from './RetryingText'
 import { TodayText } from './TodayText'
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name']
@@ -157,10 +159,14 @@ export function useTileRead(queries: readonly Read[]): TileRead {
   const [retrying, setRetrying] = useState(false)
   const latest = useRef(queries)
   latest.current = queries
+  const again = useCallback(() => Promise.all(latest.current.map((q) => q.refetch())), [])
   const retry = useCallback(() => {
     setRetrying(true)
-    void Promise.all(latest.current.map((q) => q.refetch())).finally(() => setRetrying(false))
-  }, [])
+    void again().finally(() => setRetrying(false))
+  }, [again])
+  // Nobody may be there to press the button: as an external calendar that could not be read, it is read again as often
+  // as a poll and when the app comes back. Nothing is polled while nothing has failed.
+  useExternalRefresh(again, failed.current)
   return { answered, failed: failed.current, retry, retrying }
 }
 
@@ -168,7 +174,10 @@ export function useTileRead(queries: readonly Read[]): TileRead {
 export function TileUnread({ metrics, what, read: { retry, retrying } }: { metrics: TodayMetrics; what: string; read: TileRead }) {
   return (
     <View style={[styles.unread, { gap: metrics.tileGap }]}>
-      <TodayText style={[tileText(metrics.size.message), styles.message]}>{retrying ? `Loading ${what}` : `Could not load ${what}`}</TodayText>
+      {/* As wide as the card, so that the words that stand over these have their line. */}
+      <View style={styles.unreadWords}>
+        <RetryingText style={[tileText(metrics.size.message), styles.message]} words={`Could not load ${what}`} again={`Loading ${what}`} retrying={retrying} />
+      </View>
       <TileButton metrics={metrics} text="Try again" label={`Try loading ${what} again`} onPress={retry} disabled={retrying} busy={retrying} />
     </View>
   )
@@ -201,5 +210,6 @@ const styles = StyleSheet.create({
   },
   buttonText: { fontWeight: '600' },
   unread: { alignItems: 'flex-start' },
+  unreadWords: { alignSelf: 'stretch' },
   message: { fontWeight: '600' },
 })

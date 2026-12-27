@@ -25,7 +25,18 @@ vi.mock('../../components/today/TodayText', async (original) => {
     },
   }
 })
-beforeEach(() => void (drawn.texts = []))
+/** What a list's add field asked of iOS with `autoFocus`, render by render. */
+const addField = vi.hoisted(() => ({ autoFocus: [] as unknown[] }))
+vi.mock('../../components/ui/Text', async (original) => {
+  const m = await original<typeof import('../../components/ui/Text')>()
+  const { createElement, forwardRef } = await import('react')
+  const TextInput = forwardRef((props: Parameters<typeof m.TextInput>[0], ref) => {
+    if (props.accessibilityLabel === 'Add item to list') addField.autoFocus.push(props.autoFocus)
+    return createElement(m.TextInput, { ...props, ref } as never)
+  })
+  return { ...m, TextInput }
+})
+beforeEach(() => void ((drawn.texts = []), (addField.autoFocus = [])))
 
 const MINUTE = 60_000
 const AFTERNOON = '2026-12-01T15:12:00'
@@ -135,6 +146,29 @@ describe('dinner', () => {
     expect(app.route().pathname).toBe('/today')
   })
 
+  /** Moves the calendar event of the dinner of `date` to the day `to`, as the event form does: the meal stays where it is. */
+  async function movedOnCalendar(app: App, date: string, to: string) {
+    const { id } = app.db.get<{ id: string }>('SELECT e.id FROM events e JOIN meals m ON m.id = e.meal_id WHERE m.date = ?', date)!
+    await arrives(app, ({ repos }) => repos.events.update(id, { start_time: `${to}T17:00:00`, end_time: `${to}T18:30:00` }))
+  }
+
+  it("tomorrow's dinner event moved to today is listed: the tile does not show that meal", async () => {
+    const app = await today((home) => meal(home, TOMORROW, 'dinner', ['Pizza'], true))
+    expect(inAgenda(app, 'Pizza')).toEqual([])
+    await movedOnCalendar(app, TOMORROW, TODAY)
+    expect(tiles(app)[1]).toBe('Dinner: Not planned')
+    expect(inAgenda(app, 'Pizza')).toHaveLength(1)
+    expect(app.screen.has('Nothing planned today')).toBe(false)
+  })
+
+  it("today's dinner event moved to tomorrow is listed there, and the tile still names the meal", async () => {
+    const app = await today((home) => meal(home, TODAY, 'dinner', ['Lasagna'], true))
+    expect(inAgenda(app, 'Lasagna')).toEqual([])
+    await movedOnCalendar(app, TODAY, TOMORROW)
+    expect(tiles(app)[1]).toMatch(/: Lasagna\./)
+    expect(inAgenda(app, 'Lasagna')).toHaveLength(1)
+  })
+
   it('switched off, the dinner events are in the agenda again, and there is no tile', async () => {
     const app = await today(WEEK)
     await app.navigate('/settings/today')
@@ -155,6 +189,20 @@ describe('dinner', () => {
     expect(tiles(app)[0]).toBe('Supper')
     expect(inAgenda(app, 'Taco night')).toEqual([])
     expect(inAgenda(app, 'lasagna')).toEqual([])
+  })
+
+  it('a category renamed while the tile is shown: its repeating meals stay out of the agenda', async () => {
+    const app = await today(WEEK)
+    await arrives(app, ({ repos }) => repos.households.patchSettings({ meal_plan: { categories: { dinner: { name: 'Supper' } } } }))
+    expect(tiles(app)[0]).toBe('Supper')
+    expect(inAgenda(app, 'Taco night')).toEqual([])
+  })
+
+  it("today's lunch is not dinner", async () => {
+    // In the morning, so that the lunch is still to come.
+    const app = await today((home) => meal(home, TODAY, 'lunch', ['Soup'], true), { now: '2026-12-01T09:00:00' })
+    expect(tiles(app)[1]).toBe('Dinner: Not planned')
+    expect(inAgenda(app, 'Soup')).toHaveLength(1)
   })
 
   it('a hidden dinner category: no tile and no dinner event; shown again, both rules are back', async () => {
@@ -198,7 +246,24 @@ describe('dinner', () => {
     })
     // The planned meal first; repeating ones in the meal planner's order, which is that of their ids.
     expect(tiles(app)[1]).toMatch(/: Soup, (Bread and Fruit|Fruit and Bread)\./)
-    expect(app.screen.getByText(/^with (Bread|Fruit), 1 more$/)).toBeTruthy()
+    // Another meal is not a side dish of the first.
+    expect(app.screen.getByText(/^also (Bread|Fruit), 1 more$/)).toBeTruthy()
+  })
+
+  it('shows and says who a dinner is for; one for everybody names nobody', async () => {
+    const app = await today(async ({ repos, driver, hid }) => {
+      const id = async (name: string) => (await driver.get<{ id: string }>('SELECT id FROM members WHERE name = ?', [name]))!.id
+      await repos.meals.upsertSlot({ household_id: hid, date: TODAY, meal_type: 'dinner', title: 'Fish', dishes: dishes('Fish'), member_ids: [await id('Ann')] })
+      await repos.mealSeries.create({ household_id: hid, meal_type: 'dinner', dishes: dishes('Nuggets'), recurrence: 'RRULE:FREQ=DAILY', start_date: TODAY, member_ids: [await id('Mia')] })
+    })
+    const who = () => app.screen.queryByTestId('today-tiles')!.querySelector('[aria-label^="Assigned to"]')
+    expect([who()?.getAttribute('aria-label'), who()?.textContent]).toEqual(['Assigned to Ann and Mia', 'AM'])
+    expect(tiles(app)[1]).toContain('For Ann and Mia.')
+    expect(app.screen.has('also Nuggets')).toBe(true)
+
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM meals')!
+    await arrives(app, ({ repos }) => repos.meals.setMembers(id, []))
+    expect([who(), tiles(app)[1].includes('For ')]).toEqual([null, false])
   })
 
   it('midnight: the dinner of the new day', async () => {
@@ -242,7 +307,24 @@ describe('groceries', () => {
       const costco = await list(home, 'Costco', ['Coffee'])
       await home.repos.households.patchSettings({ meal_plan: { list_id: costco.id } })
     })
-    expect(tiles(app)).toContain('Groceries, 1 to buy')
+    expect(tiles(app).slice(3)).toEqual(['Costco', 'Costco, 1 to buy', 'Add to Costco'])
+  })
+
+  it('the heading and the labels name the list that is counted, and a long name moves Add below', async () => {
+    /** How the words and Add stand to each other. */
+    const layout = (app: App, heading: string) =>
+      JSON.parse(app.screen.getByText(heading).parentElement!.parentElement!.parentElement!.getAttribute('data-style')!) as object
+    const app = await today((home) => list(home, 'Groceries', ['Milk']))
+    expect(layout(app, 'Groceries')).toMatchObject({ flexDirection: 'row' })
+
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM lists')!
+    const name = 'Packing for summer camp'
+    await arrives(app, ({ repos }) => repos.lists.update(id, { name }))
+    expect(tiles(app).slice(3)).toEqual([name, `${name}, 1 to buy`, `Add to ${name}`])
+    expect(app.screen.has('Groceries')).toBe(false)
+    expect(layout(app, name)).toEqual({ alignItems: 'flex-start', gap: expect.any(Number) })
+    await app.press(`Add to ${name}`)
+    expect(app.route().pathname).toBe(`/list/${id}`)
   })
 
   it('Add opens the list with the field focused; the item is saved and Today shows one more (journey 4)', async () => {
@@ -253,6 +335,9 @@ describe('groceries', () => {
     expect(focused()).toBe('Add item to list')
     // Read once: the same link works again, and nothing repeats it.
     expect(app.route().params.add).toBeUndefined()
+    // iOS brings up the keyboard for a field that asks for it once its screen is on, which may be after the list is read
+    // and the link is used up: the field goes on asking.
+    expect([...new Set(addField.autoFocus)]).toEqual([true])
 
     await app.type('Add item to list', 'Coffee')
     await app.submit('Add item to list')
@@ -308,6 +393,23 @@ describe('groceries', () => {
     expect(app.route()).toMatchObject({ pathname: `/list/${made[0].id}`, stack: ['(tabs)', 'list/[id]'] })
     expect(focused()).toBe('Add item to list')
     expect(app.db.all('SELECT * FROM list_items WHERE list_id = ?', made[0].id)).toEqual([])
+  })
+})
+
+describe('a list that cannot be made', () => {
+  it('Add says so and stays; the next tap makes it', async () => {
+    const app = await today()
+    app.allowConsoleError(/disk full/)
+    const repos = await app.repos()
+    const real = repos.lists.create
+    repos.lists.create = () => Promise.reject(new Error('disk full'))
+    await app.press('Add to Groceries')
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not create the list', message: 'disk full' })
+    expect(app.route().pathname).toBe('/today')
+    await app.answerAlert('OK')
+    repos.lists.create = real
+    await app.press('Add to Groceries')
+    expect([app.route().pathname.startsWith('/list/'), app.db.all('SELECT * FROM lists').length]).toEqual([true, 1])
   })
 })
 
@@ -379,6 +481,34 @@ describe('reading', () => {
     await app.advance(30_000)
   })
 
+  it('Try again keeps its place while it reads, and says again that it could not', async () => {
+    const app = await renderApp({ seed: family(), now: AFTERNOON })
+    app.allowConsoleError(/disk/)
+    const meals = await reads(app, 'meals', 'listRange')
+    meals.fail()
+    await tap(app, 'Today tab')
+    await pass(5_000)
+    const button = () => app.screen.getByLabel('Try loading dinner again')
+
+    await tap(app, 'Try loading dinner again')
+    await pass(5_000)
+    expect([app.screen.has('Loading dinner'), app.screen.has('Could not load dinner'), button().getAttribute('aria-disabled')]).toEqual([false, true, null])
+
+    meals.release()
+    const slow = await reads(app, 'meals', 'listRange')
+    slow.hold()
+    await tap(app, 'Try loading dinner again')
+    await pass(1_000)
+    expect([app.screen.has('Loading dinner'), button().getAttribute('aria-disabled')]).toEqual([true, 'true'])
+    // The first words keep their room, unseen and unread, so that the button stays where it is.
+    expect(measuredOnly(app.screen.getByText('Could not load dinner'))).toBe(true)
+    expect(JSON.parse(app.screen.getByText('Loading dinner').getAttribute('data-style')!)).toMatchObject({ position: 'absolute', top: 0 })
+    slow.release()
+    await app.waitForIdle()
+    expect([app.screen.has('Could not load dinner'), app.screen.has('Not planned')]).toEqual([false, true])
+    await app.advance(30_000)
+  })
+
   it('a change that cannot be read does not turn into "Nothing to buy"', async () => {
     const app = await today((home) => list(home, 'Groceries', []))
     app.allowConsoleError(/disk/)
@@ -394,6 +524,25 @@ describe('reading', () => {
     await app.press('Try loading the list again')
     expect(tiles(app)).toContain('Groceries, 1 to buy')
     await app.advance(30_000)
+  })
+
+  it('a tile that could not be read is read again by itself, on a wall that nobody touches', async () => {
+    const app = await today((home) => list(home, 'Groceries', []))
+    app.allowConsoleError(/disk/)
+    const lists = await reads(app, 'lists', 'listWithItems')
+    lists.fail()
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM lists')!
+    const repos = await app.repos()
+    await act(async () => void (await repos.listItems.create({ list_id: id, text: 'Rice' })))
+    await pass(5_000)
+    expect(app.screen.has('Could not load the list')).toBe(true)
+    lists.release()
+    await app.advance(5 * MINUTE)
+    expect(tiles(app)).toContain('Groceries, 1 to buy')
+    // Read, so nothing is polled any more.
+    const after = readsFrom(app)
+    await app.advance(10 * MINUTE)
+    expect(after.filter((k) => k === 'lists' || k === 'meals')).toEqual([])
   })
 })
 
@@ -443,8 +592,10 @@ describe('cost', () => {
     const app = await renderApp({ seed: family(undefined, false), now: AFTERNOON })
     const keys = app.natives.queryClients.flatMap((c) => c.getQueryCache().getAll().map((q) => q.queryKey[0]))
     expect(keys.filter((k) => k === 'today-tiles' || k === 'lists')).toEqual([])
+    const reads = readsFrom(app)
     await app.openLink('/today')
     expect(drawn.texts).toEqual([])
+    expect(reads.filter((k) => k === 'today-tiles' || k === 'lists')).toEqual([])
   })
 
   it('at rest the tiles are not drawn again and nothing is read, in front or behind another tab', async () => {

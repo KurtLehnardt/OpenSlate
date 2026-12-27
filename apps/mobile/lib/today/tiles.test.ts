@@ -42,6 +42,11 @@ describe('today.tiles', () => {
     expect([tileOn(tiles, 'dinner'), tileOn(tiles, 'groceries'), tileOn(tiles, 'chores')]).toEqual([true, false, true])
   })
 
+  it('two switches tapped at once both stay', async () => {
+    await Promise.all([saveTodayTile(db, 'dinner', false), saveTodayTile(db, 'groceries', false)])
+    expect(await kvGet(db, 'today.tiles')).toBe(OFF)
+  })
+
   it('a damaged value, or a damaged field, counts as on; an unknown tile name is ignored', () => {
     for (const raw of [null, undefined, '', 'yes', '{', 'null', 'true', '0', '[]', '[false]', '"dinner"', '{}', '{"dinner":"false"}', '{"dinner":0}', '{"dinner":null}']) {
       expect(parseTodayTiles(raw), String(raw)).toEqual({})

@@ -19,6 +19,9 @@ export async function loadTodayTiles(d: Driver): Promise<TodayTileSettings> {
   return parseTodayTiles(await kvGet(d, KV_KEYS.todayTiles))
 }
 
+/** Read and written in one transaction, so that two quick taps on the switches cannot overwrite each other. */
 export async function saveTodayTile(d: Driver, name: TileName, on: boolean): Promise<void> {
-  await kvSet(d, KV_KEYS.todayTiles, JSON.stringify({ ...(await loadTodayTiles(d)), [name]: on }))
+  await d.tx(async (t) => {
+    await kvSet(t, KV_KEYS.todayTiles, JSON.stringify({ ...(await loadTodayTiles(t)), [name]: on }))
+  })
 }
