@@ -34,6 +34,16 @@ import { ToggleRow } from '../ui/ToggleRow'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
 import { initialFormTime, textToSave } from '../../lib/event-form-values'
+import {
+  addDays,
+  initialWhen,
+  pickAllDay,
+  pickDuration,
+  pickEndDate,
+  pickEndTime,
+  pickStartDate,
+  pickStartTime,
+} from '../../lib/event-form-dates'
 import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
 import { targetLabel, type CalendarTarget } from '../../lib/external-calendar/device/targets'
 import {
@@ -132,19 +142,6 @@ function parseDate(iso: string): Date {
   return new Date(iso)
 }
 
-/** The 'YYYY-MM-DD' after `day`. */
-function dayAfter(day: string): string {
-  const date = new Date(`${day}T00:00:00`)
-  date.setDate(date.getDate() + 1)
-  return formatDateForInput(date)
-}
-
-/** 'HH:MM' as minutes after midnight. */
-function minutesOfDay(time: string): number {
-  const [h, m] = time.split(':').map(Number)
-  return h * 60 + m
-}
-
 function formatDisplayDate(date: Date): string {
   const months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -193,28 +190,26 @@ export default function EventForm({
   const defaultStartTime = roundTo5Min(formatTimeForInput(now))
   const defaultEndResult = addMinutesToTime(defaultStartTime, 60)
   // An hour that runs past midnight ends on the day after.
-  const defaultEndDate = defaultEndResult.crossesMidnight ? dayAfter(defaultStartDate) : defaultStartDate
+  const defaultEndDate = defaultEndResult.crossesMidnight ? addDays(defaultStartDate, 1) : defaultStartDate
 
   // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
   const keepExactTimes = isEditing && !!fixedCalendar
   const [title, setTitle] = useState(initialValues?.title || '')
-  const [allDay, setAllDay] = useState(initialValues?.all_day || false)
-  const [startDate, setStartDate] = useState(
-    initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate
+  // Start and end, moved only by the pickers' steps in lib/event-form-dates.
+  const [when, setWhen] = useState(() =>
+    initialWhen({
+      allDay: initialValues?.all_day || false,
+      startDate: initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate,
+      startTime: initialValues?.start_time
+        ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
+        : defaultStartTime,
+      endDate: initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultEndDate,
+      endTime: initialValues?.end_time
+        ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
+        : defaultEndResult.time,
+    })
   )
-  const [startTime, setStartTime] = useState(
-    initialValues?.start_time
-      ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
-      : defaultStartTime
-  )
-  const [endDate, setEndDate] = useState(
-    initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultEndDate
-  )
-  const [endTime, setEndTime] = useState(
-    initialValues?.end_time
-      ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
-      : defaultEndResult.time
-  )
+  const { allDay, startDate, startTime, endDate, endTime } = when
   const [location, setLocation] = useState(initialValues?.location || '')
   const [description, setDescription] = useState(initialValues?.description || '')
   // Every assigned member, primary first (schema v4: several members per event).
@@ -254,11 +249,6 @@ export default function EventForm({
     setReminderMinutes(notificationPrefs.event_reminder_minutes)
   }, [isEditing, notificationPrefs, initialValues?.reminder_minutes])
 
-  // True while the end is on the next day because the hours run past midnight, not because a date was put there:
-  // the form rolled it, or a timed event opened that way. Only then do the start time, the end time and All Day
-  // move the end date.
-  const ranOver = useRef(!allDay && endDate === dayAfter(startDate) && endTime <= startTime)
-
   // Picker state — only one open at a time to prevent overlap on small screens
   const [showStartTimePicker, setShowStartTimePicker] = useState(false)
   const [showEndTimePicker, setShowEndTimePicker] = useState(false)
@@ -280,75 +270,22 @@ export default function EventForm({
   const { timeOptions } = timeFmt
   const timeIntervals = useMemo(() => timeOptions(), [timeOptions])
 
-  // Auto-bump end date on midnight crossing
-  const handleDurationSelect = useCallback(
-    (minutes: number) => {
-      const result = addMinutesToTime(startTime, minutes)
-      setEndTime(result.time)
-      ranOver.current = result.crossesMidnight
-      if (result.crossesMidnight) {
-        const sd = new Date(startDate + 'T00:00:00')
-        sd.setDate(sd.getDate() + 1)
-        setEndDate(formatDateForInput(sd))
-      } else {
-        setEndDate(startDate)
-      }
-    },
-    [startTime, startDate]
-  )
+  const handleDurationSelect = useCallback((minutes: number) => setWhen((w) => pickDuration(w, minutes)), [])
 
-  const handleStartTimeSelect = useCallback(
-    (time: string) => {
-      setStartTime(time)
-      setShowStartTimePicker(false)
-      // Recalculate end time with same duration. An event running over midnight counts its length from there.
-      const overnight = ranOver.current && endDate === dayAfter(startDate) && endTime <= startTime
-      const gap = minutesOfDay(endTime) - minutesOfDay(startTime)
-      const duration = overnight ? gap + 24 * 60 : gap
-      const result = addMinutesToTime(time, duration > 0 ? duration : 60)
-      if (endDate > startDate && !overnight) {
-        // An end on a later day stays on it, and its time follows the start only while that stays within the day.
-        // An earlier time of day there is kept, except 00:00: an all-day event's times, once All Day is off.
-        if ((gap > 0 || endTime === '00:00') && !result.crossesMidnight) setEndTime(result.time)
-        return
-      }
-      setEndTime(result.time)
-      ranOver.current = result.crossesMidnight
-      if (result.crossesMidnight) setEndDate(dayAfter(startDate))
-      else if (overnight) setEndDate(startDate)
-    },
-    [startTime, endTime, startDate, endDate]
-  )
+  const handleStartTimeSelect = useCallback((time: string) => {
+    setWhen((w) => pickStartTime(w, time))
+    setShowStartTimePicker(false)
+  }, [])
 
   const handleEndTimeSelect = useCallback(
     (time: string) => {
-      setEndTime(time)
+      setWhen((w) => pickEndTime(w, time, isEditing))
       setShowEndTimePicker(false)
-
-      // Picking an end time at or before the start time on the same day means
-      // the user wants an overnight event — roll the end date forward rather
-      // than leaving a range that ends before it begins.
-      if (endDate === startDate) {
-        ranOver.current = time <= startTime
-        if (time <= startTime) setEndDate(dayAfter(startDate))
-      } else if (!isEditing && ranOver.current && endDate === dayAfter(startDate) && endTime <= startTime && time > startTime) {
-        // A new event that ran over midnight, now ending later than it starts: the same day, not a day and more.
-        setEndDate(startDate)
-      }
     },
-    [startDate, startTime, endDate, endTime, isEditing]
+    [isEditing]
   )
 
-  const handleAllDay = useCallback(
-    (on: boolean) => {
-      setAllDay(on)
-      // A new event running over midnight is one day as an all-day event, and runs over midnight again without it.
-      if (isEditing || !ranOver.current || endTime > startTime) return
-      if (on && endDate === dayAfter(startDate)) setEndDate(startDate)
-      else if (!on && endDate === startDate) setEndDate(dayAfter(startDate))
-    },
-    [isEditing, startDate, startTime, endDate, endTime]
-  )
+  const handleAllDay = useCallback((on: boolean) => setWhen((w) => pickAllDay(w, on, isEditing)), [isEditing])
 
   const handleSave = useCallback(
     (editMode?: EditMode) => {
@@ -548,9 +485,7 @@ export default function EventForm({
               daysBefore={7}
               value={startDate}
               onChange={(val) => {
-                // Days picked for an all-day event are the person's own.
-                if (allDay && val !== startDate) ranOver.current = false
-                setStartDate(val)
+                setWhen((w) => pickStartDate(w, val))
                 setShowStartDatePicker(false)
               }}
             />
@@ -618,8 +553,7 @@ export default function EventForm({
               anchor={startDate}
               value={endDate}
               onChange={(val) => {
-                ranOver.current = false
-                setEndDate(val)
+                setWhen((w) => pickEndDate(w, val))
                 setShowEndDatePicker(false)
               }}
             />
