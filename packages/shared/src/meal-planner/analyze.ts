@@ -483,13 +483,18 @@ function own<T>(obj: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined
 }
 
-export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache: ParseCache = createParseCache()) {
+/** `storageKey` may be a kept version of `ingredientStorageKey`, for a caller that analyses the same pantry again and again. */
+export function createAnalyzer(
+  pantry: readonly PlannerPantryItem[],
+  parseCache: ParseCache = createParseCache(),
+  storageKey: (name: string) => string = ingredientStorageKey,
+) {
   // Pantry items are put in a canonical order (soonest expiry, then storage key, then name), so
   // no choice between items ever depends on their position in the input.
   const prepared: Array<{ name: string; storage: string; expiresDay: number | null }> = []
   for (const item of pantry) {
     if (!item || typeof item.name !== 'string') continue
-    const storage = ingredientStorageKey(item.name)
+    const storage = storageKey(item.name)
     if (!storage) continue
     prepared.push({ name: item.name, storage, expiresDay: item.expiresOn == null ? null : dayNumber(item.expiresOn) })
   }
@@ -724,6 +729,11 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     return entries[index].expiresDay
   }
 
+  /** The name of a pantry item as it was given. */
+  function nameOf(index: number): string {
+    return entries[index].name
+  }
+
   /**
    * Whether the recipe possibly contains an excluded term. Returns the term as
    * the caller wrote it and the text that matched, or null. A term that is not an
@@ -767,7 +777,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     return null
   }
 
-  return { analyzeRecipe, measure, coverageAt, expiresDayOf, perishableMissing, findExcluded }
+  return { analyzeLine, analyzeRecipe, usableCoverer, measure, coverageAt, expiresDayOf, nameOf, perishableMissing, findExcluded }
 }
 
 export type Analyzer = ReturnType<typeof createAnalyzer>

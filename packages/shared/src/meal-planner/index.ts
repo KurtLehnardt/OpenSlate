@@ -3,6 +3,28 @@
  * Native, DOM, Node, database, network or AI. See README.md.
  */
 export { planMeals, DEFAULT_WEIGHTS, DEFAULT_NO_REPEAT_DAYS, NON_VARIETY_TAGS, PLANNER_VERSION } from './planner'
+export {
+  createSuggestCache,
+  startSuggestMeals,
+  suggestionDay,
+  suggestMeals,
+  MIN_IDEAS,
+  MIN_PANTRY_ITEMS,
+  SUGGEST_POINTS,
+  TOMORROW_MINUTE,
+  TOO_LATE_MINUTE,
+  type EmptyReason,
+  type LeftOutRecipe,
+  type RecipeHistory,
+  type SuggestCache,
+  type SuggestInput,
+  type SuggestJob,
+  type SuggestParts,
+  type SuggestResult,
+  type Suggestion,
+} from './suggest'
+export { ideaSentences, toBuyText, type ReasonFacts, type Sentence, type SentenceCode } from './reasons'
+export { type FoodConstraints, type VersionedRecipe } from './eligibility'
 export { DIETARY_RESTRICTIONS, dietaryRules, dietBreaker, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
 export { dietaryProblem } from './check'
 export { buildShoppingList, type ShoppingSource } from './shopping'
