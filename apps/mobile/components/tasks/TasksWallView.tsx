@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, type LayoutChangeEvent, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Text } from '../ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -81,6 +81,8 @@ interface TasksWallViewProps {
    * shows the Undo toast. Called with the completion row it made.
    */
   onCompleted?: (task: CompletedTask, memberName: string | undefined, completion: ToastCompletion) => void;
+  /** A column to bring into view (a link to the wall); a new object asks again. */
+  focus?: { memberId?: string };
 }
 
 /**
@@ -103,7 +105,7 @@ interface TasksWallViewProps {
  * - Columns share the width when they fit and scroll sideways when they do
  *   not (measured width, so portrait, landscape and Split View all work).
  */
-export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange, onCompleted }: TasksWallViewProps) {
+export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange, onCompleted, focus }: TasksWallViewProps) {
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
   const { mode: deviceMode } = useDeviceMode();
   const { colors } = useAppTheme();
@@ -183,6 +185,24 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   }, []);
   const colHeight = Math.max(boardHeight - GAP, 0) || undefined;
 
+  // The column that was asked for is brought into view, also when the board is laid out anew (its measured width, a
+  // rotation, a member), until a finger moves the board.
+  const boardRef = useRef<ScrollView>(null);
+  const wanted = useRef<string | null>(null);
+  const asked = useRef<TasksWallViewProps['focus']>(undefined);
+  const showWanted = useCallback(() => {
+    const index = columns.findIndex((c) => c.id === wanted.current);
+    if (index < 0) return;
+    const content = columns.length * (colWidth + GAP) + GAP + insets.left + insets.right;
+    boardRef.current?.scrollTo({ x: Math.max(0, Math.min(index * (colWidth + GAP), content - width)), animated: false });
+  }, [columns, colWidth, width, insets.left, insets.right]);
+  useEffect(() => {
+    if (asked.current === focus) return;
+    asked.current = focus;
+    wanted.current = focus?.memberId ?? null;
+    showWanted();
+  }, [focus, showWanted]);
+
   return (
     <View style={styles.container} onLayout={onLayout}>
       {/*
@@ -228,6 +248,10 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
         </View>
       ) : (
         <ScrollView
+          ref={boardRef}
+          testID="wall-board"
+          onContentSizeChange={showWanted}
+          onScrollBeginDrag={() => (wanted.current = null)}
           horizontal
           // Re-key so a rotation re-lays the columns from the left.
           key={`${columns.length}:${colWidth}`}

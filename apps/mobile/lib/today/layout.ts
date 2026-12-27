@@ -46,11 +46,14 @@ const WALL = {
   time: 24, title: 28, second: 22, avatar: 36, heading: 22, footer: 22,
   // The tiles: their heading, the dish and its side dishes, the number to buy, a quiet line, a button's word.
   tileLabel: 20, dish: 30, sides: 22, count: 30, message: 24, action: 22,
+  // The chore tile: a row's name and count, alone and in two columns.
+  choreName: 24, choreCount: 24, chorePair: 18, chorePairCount: 22,
 }
 const NEAR: typeof WALL = {
   date: 28, clock: 0, chip: 17, chipDetail: 15, label: 17, detail: 17, cardTitle: 28, cardAvatar: 36,
   time: 17, title: 20, second: 17, avatar: 28, heading: 17, footer: 17,
   tileLabel: 15, dish: 22, sides: 17, count: 22, message: 17, action: 17,
+  choreName: 18, choreCount: 18, chorePair: 15, chorePairCount: 18,
 }
 
 /** The line height of a font size, both before text scaling. */
@@ -94,6 +97,8 @@ export interface TodayMetrics {
   tileColumn: number
   /** A tile's padding, the space below its heading and the height of its button. */
   tile: { paddingVertical: number; paddingHorizontal: number; gap: number; button: number }
+  /** The chore tile: the height of a row, alone and in two columns, and of a bar. */
+  chore: { row: number; pairRow: number; bar: number }
 }
 
 /** Between the parts of a row: time, bar, title, avatars. Never wider with "roomy", which would cut the title. */
@@ -133,9 +138,11 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
       calm: { padding: near ? 16 : 24, gap: 8 },
       day: { marginTop: 6, marginBottom: 2 },
       tile: near ? { paddingVertical: 12, paddingHorizontal: 14, gap: 4 } : { paddingVertical: 14, paddingHorizontal: 16, gap: 6 },
+      chore: { minHeight: near ? 44 : 48 },
+      chorePair: { minHeight: near ? 44 : 52 },
     },
     spacing,
-    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile']
+    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile', 'chore', 'chorePair']
   )
   const dateSize = size.date * Math.min(factor, MAX_DATE_FACTOR)
   const clockSize = near ? 0 : size.clock * Math.min(factor, MAX_CLOCK_FACTOR)
@@ -166,6 +173,7 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     tileGap: 12,
     tileColumn: width >= 1200 ? 400 : 332,
     tile: { ...air.tile, button: grow(near ? 44 : 52) },
+    chore: { row: grow(air.chore.minHeight), pairRow: grow(air.chorePair.minHeight), bar: near ? 10 : 12 },
   }
 }
 
