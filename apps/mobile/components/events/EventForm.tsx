@@ -197,17 +197,25 @@ export default function EventForm({
   const [title, setTitle] = useState(initialValues?.title || '')
   // Start and end, moved only by the pickers' steps in lib/event-form-dates.
   const [when, setWhen] = useState(() =>
-    initialWhen({
-      allDay: initialValues?.all_day || false,
-      startDate: initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate,
-      startTime: initialValues?.start_time
-        ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
-        : defaultStartTime,
-      endDate: initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultEndDate,
-      endTime: initialValues?.end_time
-        ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
-        : defaultEndResult.time,
-    })
+    initialWhen(
+      {
+        allDay: initialValues?.all_day || false,
+        startDate: initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate,
+        startTime: initialValues?.start_time
+          ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
+          : defaultStartTime,
+        endDate: initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultEndDate,
+        endTime: initialValues?.end_time
+          ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
+          : defaultEndResult.time,
+      },
+      initialValues?.start_time && initialValues.end_time
+        ? {
+            startTime: formatTimeForInput(parseDate(initialValues.start_time)),
+            endTime: formatTimeForInput(parseDate(initialValues.end_time)),
+          }
+        : undefined
+    )
   )
   const { allDay, startDate, startTime, endDate, endTime } = when
   const [location, setLocation] = useState(initialValues?.location || '')
@@ -277,13 +285,10 @@ export default function EventForm({
     setShowStartTimePicker(false)
   }, [])
 
-  const handleEndTimeSelect = useCallback(
-    (time: string) => {
-      setWhen((w) => pickEndTime(w, time, isEditing))
-      setShowEndTimePicker(false)
-    },
-    [isEditing]
-  )
+  const handleEndTimeSelect = useCallback((time: string) => {
+    setWhen((w) => pickEndTime(w, time))
+    setShowEndTimePicker(false)
+  }, [])
 
   const handleAllDay = useCallback((on: boolean) => setWhen((w) => pickAllDay(w, on, isEditing)), [isEditing])
 

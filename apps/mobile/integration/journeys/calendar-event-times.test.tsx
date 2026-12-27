@@ -1,6 +1,6 @@
 /**
- * The event form's end when the start time, the end time or All Day changes, with an hour that ran past midnight
- * (#482). The clock starts on Tuesday, 1 December.
+ * The event form's end when the start date, the start time, the end time or All Day changes, with an hour that ran past
+ * midnight (#482), and with a repeating event (#488). The clock starts on Tuesday, 1 December.
  */
 import { expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
@@ -113,14 +113,14 @@ it('two days picked on the late-evening form stay two days as All Day', async ()
   expect(stored(app, 'Fair')).toEqual({ start_time: '2026-12-10T00:00:00', end_time: '2026-12-11T23:59:59' })
 })
 
-it('editing an overnight event: the length is kept, and All Day and a picked end time leave the date alone', async () => {
+it('editing an overnight event: All Day leaves the date alone, a later end time brings it back, the length is kept', async () => {
   const app = await renderApp({ seed: 'household' })
   await edit(app, 'Shift', '2026-12-10T22:00:00', '2026-12-11T06:00:00')
   await app.press('All day event')
   expect(field(app, 'End date')).toBe('Fri, Dec 11, 2026')
   await app.press('All day event')
   await pick(app, 'End', '11:00 PM')
-  expect(end(app)).toEqual(['Fri, Dec 11, 2026', '11:00 PM'])
+  expect(end(app)).toEqual(['Thu, Dec 10, 2026', '11:00 PM'])
   await pick(app, 'End', '6:00 AM')
   await pick(app, 'Start', '9:00 PM')
   expect(end(app)).toEqual(['Fri, Dec 11, 2026', '5:00 AM'])
@@ -171,18 +171,14 @@ it('late in the evening, an end time before the start stays on the next day, and
   expect(end(app)).toEqual(['Sat, Dec 12, 2026', '11:45 PM'])
 })
 
-it('late in the evening, the start date moved while All Day: the days it then covers are kept', async () => {
+it('late in the evening, the start date moved while All Day: one day stays one day, and switching off restores the hour', async () => {
   const app = await renderApp({ seed: 'household', now: LATE })
   await newEvent(app, 'Visit', /^December 10, /)
   await app.press('All day event')
-  // The 10th alone; moving the start to the 9th makes it two days, which switching off keeps.
   await pickDate(app, 'Start', 'Wed, Dec 9, 2026')
+  expect(field(app, 'End date')).toBe('Wed, Dec 9, 2026')
   await app.press('All day event')
   expect(end(app)).toEqual(['Thu, Dec 10, 2026', '12:10 AM'])
-  // Two days not picked with the end date are still two days as All Day.
-  await pickDate(app, 'Start', 'Tue, Dec 8, 2026')
-  await app.press('All day event')
-  expect(field(app, 'End date')).toBe('Thu, Dec 10, 2026')
 })
 
 it('late in the evening, an end date picked on the start day stays there as All Day', async () => {
@@ -313,12 +309,12 @@ it('a stored event over a day long whose end is corrected to the morning is not 
   expect(end(app)).toEqual(['Fri, Dec 11, 2026', '6:00 AM'])
 })
 
-it('a stored event over several days, its start date moved to the day before its end, keeps the end', async () => {
+it('a stored event over several days keeps as many days when its start date moves', async () => {
   const app = await renderApp({ seed: 'household' })
   await edit(app, 'Trip', '2026-12-10T17:00:00', '2026-12-12T11:00:00')
   await pickDate(app, 'Start', 'Fri, Dec 11, 2026')
   await pick(app, 'Start', '6:00 PM')
-  expect(end(app)).toEqual(['Sat, Dec 12, 2026', '11:00 AM'])
+  expect(end(app)).toEqual(['Sun, Dec 13, 2026', '11:00 AM'])
 })
 
 it('late in the evening, days picked while All Day stay through All Day off and on', async () => {
@@ -326,6 +322,7 @@ it('late in the evening, days picked while All Day stay through All Day off and 
   await newEvent(app, 'Visit', /^December 10, /)
   await app.press('All day event')
   await pickDate(app, 'Start', 'Wed, Dec 9, 2026')
+  await pickDate(app, 'End', 'Thu, Dec 10, 2026')
   await app.press('All day event')
   await app.press('All day event')
   await app.press('Save event')
@@ -361,4 +358,111 @@ it('a timed hour over midnight, its start date moved away and back, still ends w
   await pickDate(app, 'Start', 'Thu, Dec 10, 2026')
   await pick(app, 'Start', '9:00 AM')
   expect(end(app)).toEqual(['Thu, Dec 10, 2026', '10:00 AM'])
+})
+
+// Issue #488.
+
+it('the start date moved a day back takes the end date with it: one hour stays one hour', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Dentist', /^December 10, /)
+  await pickDate(app, 'Start', 'Wed, Dec 9, 2026')
+  expect(end(app)).toEqual(['Wed, Dec 9, 2026', '10:00 AM'])
+  await app.press('Save event')
+  expect(stored(app, 'Dentist')).toEqual({ start_time: '2026-12-09T09:00:00', end_time: '2026-12-09T10:00:00' })
+})
+
+it('the start date moved past the end date saves without picking the end date too', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await edit(app, 'Trip', '2026-12-10T17:00:00', '2026-12-12T11:00:00')
+  await pickDate(app, 'Start', 'Thu, Dec 31, 2026')
+  await app.press('Save event')
+  expect(stored(app, 'Trip')).toEqual({ start_time: '2026-12-31T17:00:00', end_time: '2027-01-02T11:00:00' })
+})
+
+it('an all-day event over two days keeps two days when its start date moves', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await newEvent(app, 'Fair', /^December 10, /)
+  await app.press('All day event')
+  await pickDate(app, 'End', 'Fri, Dec 11, 2026')
+  await pickDate(app, 'Start', 'Mon, Dec 7, 2026')
+  await app.press('Save event')
+  expect(stored(app, 'Fair')).toEqual({ start_time: '2026-12-07T00:00:00', end_time: '2026-12-08T23:59:59' })
+})
+
+it('a stored overnight event given a later end time ends that evening, not a day later', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await edit(app, 'Shift', '2026-12-10T22:00:00', '2026-12-11T06:00:00')
+  await pick(app, 'End', '11:00 PM')
+  expect(end(app)).toEqual(['Thu, Dec 10, 2026', '11:00 PM'])
+  await app.press('Save event')
+  expect(stored(app, 'Shift')).toEqual({ start_time: '2026-12-10T22:00:00', end_time: '2026-12-10T23:00:00' })
+})
+
+it('a stored event over 24 hours keeps its end date through a morning end time and a later one', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await edit(app, 'Retreat', '2026-12-10T09:00:00', '2026-12-11T10:00:00')
+  await pick(app, 'End', '6:00 AM')
+  await pick(app, 'End', '11:00 AM')
+  await app.press('Save event')
+  expect(stored(app, 'Retreat')).toEqual({ start_time: '2026-12-10T09:00:00', end_time: '2026-12-11T11:00:00' })
+})
+
+/** A weekly event on Thursdays from 3 December, 9 PM to 10 PM, opened on one of its days. */
+async function weekly(app: App, rule: string, day: string) {
+  const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')
+  const repos = await app.repos()
+  const event = await repos.events.create({
+    household_id, title: 'Club', start_time: '2026-12-03T21:00:00', end_time: '2026-12-03T22:00:00', recurrence_rule: rule, memberIds: [],
+  })
+  await app.waitForIdle()
+  await app.navigate(`/event/${event.id}~${day}T210000`)
+  await app.press('Edit event')
+}
+async function saveAs(app: App, choice: 'Edit this event only' | 'All events') {
+  await app.press('Save event')
+  const sheet = app.natives.actionSheets.at(-1)!
+  expect(sheet.options.options).toContain(choice)
+  sheet.callback(sheet.options.options.indexOf(choice))
+  await app.waitForIdle()
+}
+const rows = (app: App) =>
+  app.db.all('SELECT start_time, end_time, recurrence_rule, original_start FROM events WHERE title = ? ORDER BY start_time', 'Club')
+
+it('one day of a series moved a day later keeps its hour, and its place in the series', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await weekly(app, 'RRULE:FREQ=WEEKLY', '20261210')
+  await pickDate(app, 'Start', 'Fri, Dec 11, 2026')
+  await saveAs(app, 'Edit this event only')
+  expect(rows(app)).toEqual([
+    { start_time: '2026-12-03T21:00:00', end_time: '2026-12-03T22:00:00', recurrence_rule: 'RRULE:FREQ=WEEKLY', original_start: null },
+    { start_time: '2026-12-11T21:00:00', end_time: '2026-12-11T22:00:00', recurrence_rule: null, original_start: '2026-12-10T21:00:00' },
+  ])
+})
+
+it('a whole series moved a day earlier keeps its hour', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await weekly(app, 'RRULE:FREQ=DAILY', '20261210')
+  await pickDate(app, 'Start', 'Wed, Dec 9, 2026')
+  await saveAs(app, 'All events')
+  expect(rows(app)).toEqual([
+    { start_time: '2026-12-02T21:00:00', end_time: '2026-12-02T22:00:00', recurrence_rule: 'RRULE:FREQ=DAILY', original_start: null },
+  ])
+})
+
+it('the start date moved past the day the repeat ends is still refused, and nothing changes', async () => {
+  const app = await renderApp({ seed: 'household' })
+  const rule = 'RRULE:FREQ=DAILY;UNTIL=20261212T235959'
+  await weekly(app, rule, '20261210')
+  // The repeat editor offers the same day; the start date's chips come first.
+  await app.press(/^Start date: /)
+  await app.press(app.screen.getAllByLabel('Sun, Dec 13, 2026')[0])
+  expect(field(app, 'End date')).toBe('Sun, Dec 13, 2026')
+  await saveAs(app, 'All events')
+  expect(app.natives.alerts.filter((a) => a.open).map((a) => [a.title, a.message])).toEqual([
+    ['Check the repeat', 'The repeat cannot end before the event starts.'],
+  ])
+  await app.answerAlert('OK')
+  expect(rows(app)).toEqual([
+    { start_time: '2026-12-03T21:00:00', end_time: '2026-12-03T22:00:00', recurrence_rule: rule, original_start: null },
+  ])
 })
