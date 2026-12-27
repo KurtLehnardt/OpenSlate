@@ -7,17 +7,18 @@
  * 26 December 2026.
  */
 import { act, createElement, type ReactNode } from 'react'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../testing/mount'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { THEMES, type ThemeName } from '../../theme/themes'
 import { dimmedColors } from '../../theme/dim'
 
-const h = vi.hoisted(() => ({
-  theme: 'light' as string,
-  appState: new Set<(s: string) => void>(),
-  window: 1024,
-}))
+const h = vi.hoisted(() => {
+  // Before anything makes a Date: the events and months below are made when this file is read.
+  const processTz = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  return { processTz, theme: 'light' as string, appState: new Set<(s: string) => void>(), window: 1024 }
+})
 
 vi.mock('react-native', async () => {
   const base = (await import('../testing/rn-dom-mock')).reactNativeMock
@@ -85,13 +86,9 @@ const { default: DayView } = await import('./DayView')
 const { default: ScheduleView } = await import('./ScheduleView')
 
 const TZ = 'America/New_York'
-let processTz: string | undefined
-beforeAll(() => {
-  processTz = process.env.TZ
-  process.env.TZ = TZ
-})
 afterAll(() => {
-  process.env.TZ = processTz
+  if (h.processTz === undefined) delete process.env.TZ
+  else process.env.TZ = h.processTz
 })
 
 beforeEach(() => {
