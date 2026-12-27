@@ -457,6 +457,9 @@ describe('the switch and the cost', () => {
     await app.navigate('/settings/today')
     await app.press('Chores')
     expect(app.db.all(`SELECT value FROM kv WHERE key = 'today.tiles'`)).toEqual([{ value: '{"chores":false}' }])
+    // Also with the chores already read.
+    await app.press('Back')
+    expect([app.route().pathname, headings(app).includes('Chores')]).toEqual(['/today', false])
     await app.relaunch()
     const reads = readsFrom(app)
     await app.press('Today tab')
