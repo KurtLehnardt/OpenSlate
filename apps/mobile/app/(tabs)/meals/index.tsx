@@ -2,13 +2,11 @@ import { usePresented } from '../../../hooks/usePresented';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
-  Text,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
   RefreshControl,
   Modal,
-  TextInput,
   FlatList,
   ActivityIndicator,
   Alert,
@@ -17,6 +15,7 @@ import {
   Platform,
   findNodeHandle,
 } from 'react-native';
+import { Text, TextInput } from '../../../components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';

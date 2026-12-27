@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
-import { StyleSheet, Text, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+import { StyleSheet, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
+import { Text } from '../ui/Text'
 import { PIN_DRIFT, clockLook, pinnedPlace, placeClock, stepValue, withPanelPadding } from '../../lib/screensaver/clock-look'
 import {
   CLOCK_BACKGROUND_TRANSPARENCY_MAX,

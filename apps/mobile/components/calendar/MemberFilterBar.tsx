@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { memberChipHint, memberChipLabel } from '../../lib/calendar-filter'
 

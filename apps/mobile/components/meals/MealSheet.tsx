@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
-import { AccessibilityInfo, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, Alert, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
 import { Ionicons } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { dishTitleProblem, MAX_DISHES, TOO_MANY_DISHES_MESSAGE } from '../../lib/meal-dishes';

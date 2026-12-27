@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, FlatList, Platform, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'

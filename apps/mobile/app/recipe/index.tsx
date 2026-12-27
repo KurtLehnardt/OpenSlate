@@ -1,14 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
-  Text,
-  TextInput,
   TouchableOpacity,
   FlatList,
   StyleSheet,
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { Text, TextInput } from '../../components/ui/Text';
 import { useRouter } from 'expo-router';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';

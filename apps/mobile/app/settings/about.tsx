@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { useRouter } from 'expo-router'
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'

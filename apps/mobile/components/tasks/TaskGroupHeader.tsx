@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { Text, TouchableOpacity, View, StyleSheet } from 'react-native'
+import { TouchableOpacity, View, StyleSheet } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import {

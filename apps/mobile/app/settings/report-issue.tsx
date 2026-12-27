@@ -6,11 +6,10 @@ import {
   ScrollView,
   Share,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { getAppVersionInfo } from '../../lib/app-info'

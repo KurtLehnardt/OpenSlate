@@ -1,14 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react'
 import {
   View,
-  Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
   Alert,
   ActivityIndicator,
 } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
 import { AddMemberModal } from '../../components/household/AddMemberModal'
 import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'

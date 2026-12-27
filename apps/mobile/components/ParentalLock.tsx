@@ -1,8 +1,14 @@
 import { usePresented } from '../hooks/usePresented'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  View, Text, TouchableOpacity, Modal, StyleSheet, ActivityIndicator, ScrollView,
+  View,
+  TouchableOpacity,
+  Modal,
+  StyleSheet,
+  ActivityIndicator,
+  ScrollView,
 } from 'react-native'
+import { Text } from './ui/Text'
 import { type DeviceAuthFailure } from '../lib/auth/biometric'
 import { createAfterDismiss } from '../lib/after-dismiss'
 import {

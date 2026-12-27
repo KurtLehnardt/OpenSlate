@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
-import { AccessibilityInfo, Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { AccessibilityInfo, Keyboard, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { TASK_PICTURE_GROUPS, pictureFrom, pictureName, pictureOption, suggestPicture, taskPicture } from '../../lib/task-picture'

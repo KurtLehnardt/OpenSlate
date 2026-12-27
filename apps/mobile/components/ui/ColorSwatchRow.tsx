@@ -1,5 +1,6 @@
 import React from 'react'
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from './Text'
 import { Ionicons } from '@expo/vector-icons'
 import { MIN_TAP_TARGET, readableOnLoose, useAppTheme } from '../../theme'
 import { EVENT_COLOR_OPTIONS, eventColorName, eventColorOption, isEventColor } from '../../lib/event-colors'

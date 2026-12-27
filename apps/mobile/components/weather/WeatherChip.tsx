@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { StyleSheet, Text, TouchableOpacity } from 'react-native'
+import { StyleSheet, TouchableOpacity } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useHouseholdToday } from '../../hooks/useHouseholdToday'
 import { useWeather, useWeatherRefreshNow } from '../../hooks/useWeather'

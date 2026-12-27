@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ScrollView } from 'react-native';
+import { View, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ScrollView } from 'react-native';
+import { Text } from '../../../components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
 import { breakpoint, getColumns, maxContentWidth, sidePadding } from '../../../lib/layout';

@@ -2,8 +2,6 @@ import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
-  Text,
-  TextInput,
   Modal,
   TouchableOpacity,
   ScrollView,
@@ -13,6 +11,7 @@ import {
   ActivityIndicator,
   Image,
 } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import * as DocumentPicker from 'expo-document-picker'
 import { getRepos } from '../../lib/db/client'

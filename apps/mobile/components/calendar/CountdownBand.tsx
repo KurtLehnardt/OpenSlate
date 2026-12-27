@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import { Text } from '../ui/Text'
 import { useCountdowns, useCountdownsAlways } from '../../hooks/useCountdowns'
 import { countdownSlots, countdownWords } from '../../lib/countdowns'
 import type { EventView } from '../../lib/db/repos/types'

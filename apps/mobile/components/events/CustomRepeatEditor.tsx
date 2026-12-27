@@ -1,5 +1,6 @@
 import React from 'react'
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { DateChipStrip } from '../ui/DateChipStrip'
 import { MIN_TAP_TARGET, useAppTheme } from '../../theme'
 import {

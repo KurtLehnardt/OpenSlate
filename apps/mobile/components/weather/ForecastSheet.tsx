@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { Modal, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Modal, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { usePresented } from '../../hooks/usePresented'
 import { useTimeFormat } from '../../hooks/useTimeFormat'

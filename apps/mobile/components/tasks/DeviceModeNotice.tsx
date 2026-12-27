@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react'
-import { AccessibilityInfo, Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { AccessibilityInfo, Platform, View, TouchableOpacity, StyleSheet } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { deviceModeNoticeText, type DeviceMode } from '../../lib/device-mode'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'

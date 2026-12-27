@@ -1,5 +1,6 @@
 import React from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { assigneesLabel, visibleAvatars, type AssignableMember } from '../../lib/member-assign'
 import { readableOnLoose, useAppTheme } from '../../theme'
 import { dimmedColors } from '../../theme/dim'

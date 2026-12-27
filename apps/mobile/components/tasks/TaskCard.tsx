@@ -1,5 +1,6 @@
 import React, { useRef, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
+import { View, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
+import { Text } from '../ui/Text';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';

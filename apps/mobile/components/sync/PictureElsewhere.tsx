@@ -1,5 +1,6 @@
 import React from 'react'
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme } from '../../theme'
 import { PICTURE_ELSEWHERE } from '../../lib/picture-elsewhere'

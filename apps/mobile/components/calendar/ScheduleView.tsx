@@ -1,12 +1,12 @@
 import React, { useMemo, useCallback } from 'react'
 import {
   View,
-  Text,
   TouchableOpacity,
   SectionList,
   StyleSheet,
   ActivityIndicator,
 } from 'react-native'
+import { Text } from '../ui/Text'
 import { useAppTheme, type Palette } from '../../theme'
 import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import { useTimeFormat } from '../../hooks/useTimeFormat'

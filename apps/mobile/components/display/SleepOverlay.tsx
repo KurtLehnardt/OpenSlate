@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
+import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
+import { Text } from '../ui/Text'
 import { setStatusBarHidden } from 'expo-status-bar'
 import { useAppTheme, type Palette } from '../../theme'
 import { useReduceMotion } from '../../hooks/useReduceMotion'

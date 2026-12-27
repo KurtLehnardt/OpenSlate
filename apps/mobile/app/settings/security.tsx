@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
+  View,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
 } from 'react-native'
+import { Text, TextInput } from '../../components/ui/Text'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { AppState, Linking, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text } from '../ui/Text'
 import { Image } from 'expo-image'
 import { Ionicons } from '@expo/vector-icons'
 import {

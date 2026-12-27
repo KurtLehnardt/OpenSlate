@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { usePresented } from '../../hooks/usePresented'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'

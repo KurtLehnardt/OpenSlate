@@ -6,12 +6,12 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type AccessibilityActionEvent,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { setStatusBarHidden } from 'expo-status-bar'
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context'

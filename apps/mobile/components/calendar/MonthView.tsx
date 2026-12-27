@@ -1,13 +1,13 @@
 import React, { memo, useEffect, useMemo, useCallback, useRef, useState } from 'react'
 import {
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   Animated,
   useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'

@@ -3,7 +3,6 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
-  Text,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   Modal,
   AppState,
 } from 'react-native'
+import { Text } from '../../components/ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'

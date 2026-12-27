@@ -2,8 +2,6 @@ import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   View,
-  Text,
-  TextInput,
   Modal,
   TouchableOpacity,
   ScrollView,
@@ -13,6 +11,7 @@ import {
   AccessibilityInfo,
   ActivityIndicator,
 } from 'react-native'
+import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
