@@ -16,7 +16,7 @@ import { dimmedColors } from '../../theme/dim'
 const h = vi.hoisted(() => ({
   theme: 'light' as string,
   appState: new Set<(s: string) => void>(),
-  layout: 750,
+  window: 1024,
 }))
 
 vi.mock('react-native', async () => {
@@ -48,7 +48,7 @@ vi.mock('react-native', async () => {
     ...base,
     SectionList,
     ActivityIndicator: () => null,
-    useWindowDimensions: () => ({ width: 1024, height: 768, scale: 2, fontScale: 1 }),
+    useWindowDimensions: () => ({ width: h.window, height: 768, scale: 2, fontScale: 1 }),
     PanResponder: { create: () => ({ panHandlers: {} }) },
     AppState: {
       currentState: 'active',
@@ -69,7 +69,7 @@ vi.mock('../../theme', async () => ({
   },
 }))
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1024, breakpoint: 'medium' }) }))
-vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [h.layout, () => {}] }))
+vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [750, () => {}] }))
 vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 vi.mock('../../hooks/usePeriodSwipe', () => ({ usePeriodSwipe: () => ({ panHandlers: {}, accessibilityAction: () => {} }) }))
 // The same functions on every render, as the real hook gives them.
@@ -99,7 +99,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 26, 12, 0))
   h.theme = 'light'
   h.appState.clear()
-  h.layout = 750
+  h.window = 1024
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -287,11 +287,14 @@ describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme)
   })
 
   it('month: the dots of a narrow grid', () => {
+    h.window = 320 // too narrow for titles
     const narrow = month({ dimPast: true, events: [DONE, NEXT] })
-    h.layout = 300
-    const dots = () => Array.from(cell(narrow.host, 26).lastElementChild!.children, (c) => style(c).backgroundColor)
-    narrow.rerender(createElement(MonthView, { ...monthProps, dimPast: true, events: [DONE, NEXT] }))
-    expect(dots()).toEqual([dim().fill, RED])
+    // A ring for what is over, in the event's own colour so that it does not vanish; a full dot for what is ahead.
+    const [past, ahead] = Array.from(cell(narrow.host, 26).lastElementChild!.children, style)
+    expect(past).toMatchObject({ borderWidth: 1, borderColor: RED })
+    expect(past.backgroundColor).toBeUndefined()
+    expect(ahead).toMatchObject({ backgroundColor: RED })
+    expect(ahead.borderWidth).toBeUndefined()
   })
 
   it('month: title chips', () => {
@@ -323,7 +326,8 @@ describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme)
     const done = labelled(host, 'Swim lesson')
     expect(style(textEl(done, 'Swim lesson'))).toMatchObject({ color: palette().textSecondary, fontWeight: '400' })
     expect(style(textEl(done, 'Town pool')).color).toBe(palette().textSecondary)
-    expect(style(done.firstElementChild).backgroundColor).toBe(dim().fill)
+    expect(style(done.firstElementChild)).toMatchObject({ borderWidth: 2, borderColor: RED })
+    expect(style(done.firstElementChild).backgroundColor).toBeUndefined()
     const next = labelled(host, 'Pizza night')
     expect(style(textEl(next, 'Pizza night')).color).toBe(palette().textPrimary)
     expect(style(next.firstElementChild).backgroundColor).toBe(RED)
@@ -359,7 +363,7 @@ describe('dim past events while the calendar stays open', () => {
     const { host } = view({ dimPast: true, events })
     const fill = () =>
       name === 'month' ? style(textEl(cell(host, 26), 'Pizza night').parentElement).backgroundColor
-      : name === 'schedule' ? style(labelled(host, 'Pizza night').firstElementChild).backgroundColor
+      : name === 'schedule' ? style(labelled(host, 'Pizza night').firstElementChild).backgroundColor ?? faded()
       : fillOf(host, 'Pizza night')
     expect(fill()).toBe(RED)
     await elapse(6.9 * 3_600_000) // 18:54

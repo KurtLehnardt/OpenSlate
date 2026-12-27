@@ -16,7 +16,6 @@ import { calTimed } from '../../lib/calendar-trace'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
-import { dimmedColors } from '../../theme/dim'
 
 interface CalendarEvent {
   id: string
@@ -232,7 +231,7 @@ export default function ScheduleView({
           accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
           accessibilityRole="button"
         >
-          <View style={[styles.colorDot, { backgroundColor: past ? dimmedColors(color, colors).fill : color }]} />
+          <View style={[styles.colorDot, past ? [styles.pastDot, { borderColor: color }] : { backgroundColor: color }]} />
           <View style={styles.eventContent}>
             <Text style={styles.eventTime}>{eventTimes(event)}</Text>
             <Text style={[styles.eventTitle, past && styles.pastTitle]} numberOfLines={1}>{event.title}</Text>
@@ -298,6 +297,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   weekend: {
     backgroundColor: colors.surfaceSecondary,
+  },
+  // A ring, not a faded dot: a pale mark this small would vanish.
+  pastDot: {
+    borderWidth: 2,
   },
   pastTitle: {
     fontWeight: '400',

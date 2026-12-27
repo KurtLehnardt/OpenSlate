@@ -15,7 +15,7 @@ function monthHeader(app: App): string[] {
   return Array.from(row.children, (c) => c.textContent!)
 }
 const monthCell = (app: App, day: string) => app.screen.getByLabel(new RegExp(`^${day},`))
-/** The fills of the event dots of a month cell, in time order (this iPad's month shows dots beside the day list). */
+/** The fills of the event dots of a month cell, in time order (a past one is a ring, with no fill). */
 const dots = (app: App, day: string) => Array.from(monthCell(app, day).lastElementChild!.children, (c) => style(c).backgroundColor)
 const block = (app: App, title: string) => style(app.screen.getByLabel(new RegExp(`^${title},`))).backgroundColor
 /** The text colour of an event's title in a schedule list. */
@@ -171,9 +171,8 @@ it.each(['ipad', 'iphone'] as const)('%s: "over" is judged by the household cloc
   const app = await renderApp({ seed: 'household', device })
   await addEvents(app)
   const repos = await app.repos()
-  const [{ id }] = app.db.all<{ id: string }>('SELECT id FROM households')
   // 09:00 on this device is 06:00 at home: the 07:00 swim has not begun.
-  await repos.households.update({ id, timezone: 'America/Los_Angeles' })
+  await repos.households.update({ timezone: 'America/Los_Angeles' })
   await app.waitForIdle()
   await app.navigate('/settings/appearance')
   await app.press('Dim past events')

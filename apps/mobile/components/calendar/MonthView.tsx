@@ -595,9 +595,12 @@ function MonthView({
                       {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => (
                         <View
                           key={event.id}
+                          // A past event's dot is a ring: faded, so small a mark would vanish on a filled cell.
                           style={[
                             styles.eventDot,
-                            { backgroundColor: eventColors(event).fill },
+                            isPast(event)
+                              ? [styles.pastDot, { borderColor: getEventColor(event, accent, colors) }]
+                              : { backgroundColor: getEventColor(event, accent, colors) },
                           ]}
                         />
                       ))}
@@ -709,6 +712,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   weekend: {
     backgroundColor: colors.surfaceSecondary,
+  },
+  pastDot: {
+    borderWidth: 1,
   },
   // The border takes the cell's own padding, so the day number does not move.
   todayRing: {
