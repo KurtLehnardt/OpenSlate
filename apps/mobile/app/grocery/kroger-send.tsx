@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Platform,
 } from 'react-native'
 import { Text } from '../../components/ui/Text'
@@ -17,7 +18,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { KrogerCartBar } from '../../components/grocery/KrogerCartBar'
 import { ProductMatchRow, type RowSearchActions } from '../../components/grocery/ProductMatchRow'
-import { getKrogerClient, krogerProjectApp, krogerStorage, openCartPage, sendGuard, watchAppStateForKroger } from '../../components/grocery/krogerRuntime'
+import { getKrogerClient, krogerProjectApp, krogerStorage, sendGuard, watchAppStateForKroger } from '../../components/grocery/krogerRuntime'
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery'
 import { getDb } from '../../lib/db/client'
 import type { Modality } from '../../lib/grocery/kroger/client'
@@ -359,7 +360,7 @@ export default function KrogerSendScreen() {
     (action: CartBarAction) => {
       if (action === 'add') send()
       else if (action === 'one_by_one') sendOneByOne()
-      else if (action === 'view') void openCartPage(cart.url).catch((err) => logError('kroger-send', err))
+      else if (action === 'view') void Linking.openURL(cart.url).catch((err) => logError('kroger-send', err))
       else if (action === 'acknowledge') ctl.acknowledge()
       else router.back()
     },

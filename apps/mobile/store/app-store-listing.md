@@ -205,21 +205,10 @@ is browsing "within the app", so the honest answer was Yes and the rating 16+.
 Since #216 every web link opens **outside** the app with `Linking.openURL`
 (Safari or the user's default browser): the recipe source link
 (`lib/open-source-url.ts`), Report an issue (`lib/open-issue.ts`), the privacy
-policy, the Kroger developer site, the weather credit links and the App Store
-link. `lib/no-in-app-browser.test.ts` fails if an in-app browser or a web view
-comes back, apart from the two system sheets below.
-
-**Open decision before the next submission (#478).** The Kroger cart page (Labs,
-off by default) is now shown inside the app, in SFSafariViewController: handed
-to iOS, the address opens the store's own app, which does not work on every
-device. Only a cart address from the fixed list in
-`lib/grocery/kroger/links.ts` is opened and no address can be typed, but the
-person can follow links on the store's page. The rule at the end of this
-section says an in-app browser makes the answer Yes (16+). Before submitting a
-build with this change, either confirm No for this one fixed page or answer
-Yes. The table below still says No until that is decided.
-
-The other web surfaces are not browsing:
+policy, the Kroger cart page, the Kroger developer site, the weather credit
+links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
+in-app browser or a web view comes back. The remaining web surfaces are not
+browsing:
 
 - **Kroger sign-in** (Labs, off by default, behind the PIN when one is set)
   uses `WebBrowser.openAuthSessionAsync`, the system sign-in sheet
@@ -243,7 +232,7 @@ rating 16+.
 ### Capabilities
 | Question | Answer | Basis |
 |---|---|---|
-| Unrestricted Web Access | **No** (to be confirmed, #478) | See the section above. |
+| Unrestricted Web Access | **No** | See the section above. |
 | User-Generated Content | **No** | Apple's definition is "the broad distribution of content created by users". Everything users type stays on the one device (and in backup files the user shares by hand); nothing is published or shown to anyone outside the device. Household sync is not shipped. Revisit when it ships: even then the content is shared only inside one household. |
 | Social Media | **No** | No feed, no profiles, no following, no comments, no distribution to other users. This question has been compulsory since September 2026 ([Apple Developer News](https://developer.apple.com/news/?id=tlur8uvi)). |
 | Messaging and Chat | **No** | No chat or messaging feature. |

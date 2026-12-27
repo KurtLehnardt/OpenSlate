@@ -105,9 +105,7 @@ describe('Kroger screens: accessibility and design rules', () => {
   it('the cart note sits above the bottom bar, whose one view button opens the cart page', () => {
     const src = read('app/grocery/kroger-send.tsx')
     expect(src).not.toMatch(/Open my|"Open cart"/)
-    expect([...src.matchAll(/openCartPage\(cart\.url\)/g)]).toHaveLength(1)
-    // Never handed to iOS: that opens the store's own app when it is installed (#478).
-    expect(src).not.toMatch(/Linking/)
+    expect([...src.matchAll(/Linking\.openURL\(cart\.url\)/g)]).toHaveLength(1)
     expect(src).toMatch(/cartStoreNote\(cart\.banner, cart\.domain\)/)
     // Under an added cart it is on the screen; with an unclear or partly added result it is in the bar, above the buttons.
     expect(src.indexOf('{storeNote}</Text>')).toBeGreaterThan(-1)
