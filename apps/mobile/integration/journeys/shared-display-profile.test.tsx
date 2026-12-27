@@ -478,10 +478,11 @@ describe('the member sheet on a shared display', () => {
   it.each<[string, Device, boolean]>([
     ['a stored member nobody tapped', { stored: 'Mom' }, false],
     ['the tapped member', { chosen: 'Mom' }, true],
+    ['no PIN, a stored member nobody tapped, as before', { stored: 'Mom', pin: false }, true],
   ])('%s: after the unlock window ran out, saving that member', async (_what, d, saves) => {
     const app = await launch(d)
     await app.navigate('/settings/household')
-    await enterPin(app, PIN)
+    if (d.pin !== false) await enterPin(app, PIN)
     await app.advance(SETTLE)
     await app.press(/^Edit Mom, Admin/)
     await app.press('Color Red')

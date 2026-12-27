@@ -15,6 +15,7 @@ import {
 import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { getDb, getRepos } from '../../lib/db/client'
+import { hasPinOrUnknown } from '../../lib/pin'
 import { readSelfMemberId } from '../../lib/household/current-member'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
@@ -143,13 +144,15 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
         setSaving(true)
         try {
           const repos = await getRepos()
+          // Only the stored profile counts as the actor, never the first-member fallback. With a PIN set, a shared
+          // display also needs a tap there (issue #498); without one the profile's role is the gate, as before.
+          const stored = currentMemberStored ? currentMember?.id : null
+          const actorId = (await hasPinOrUnknown()) ? await readSelfMemberId(await getDb(), stored, { isPad: isPadDevice() }) : stored
           // The gate, validation and last-admin rule run again inside editMember.
           const saved = await editMember(
             repos,
             { id: editing.id, ...changedFields(base, { name: nameCheck.name, color, role }), avatar: picked },
-            // Only the stored profile counts as the actor, never the first-member fallback, and on a shared display
-            // only one a person tapped there (issue #498).
-            { actorId: currentMemberStored ? await readSelfMemberId(await getDb(), currentMember?.id, { isPad: isPadDevice() }) : null }
+            { actorId }
           )
           onEdited?.(saved)
           onClose()
