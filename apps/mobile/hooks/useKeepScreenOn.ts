@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { Alert } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
@@ -23,6 +24,8 @@ export function useKeepScreenOn(): { on: boolean; setOn: (on: boolean) => Promis
       } catch (err) {
         logError('wall-display', err, { op: 'save' })
         await queryClient.invalidateQueries({ queryKey: KEEP_SCREEN_ON_KEY })
+        // As the Screensaver and Sleep mode screens say it.
+        Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
       }
     },
     [queryClient]

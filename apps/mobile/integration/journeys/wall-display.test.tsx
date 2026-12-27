@@ -106,6 +106,21 @@ it('keep the screen on: off by default, on, restarted, with the screensaver, asl
   expect(held(app)).toBe(false)
 }, 120_000)
 
+it('a choice that cannot be saved is put back and reported', async () => {
+  const app = await renderApp({ seed: 'household' })
+  const db = await (await import('../../lib/db/client')).getDb()
+  await db.exec(`CREATE TEMP TRIGGER no_keep BEFORE INSERT ON kv WHEN NEW.key = 'display.keepScreenOn' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+  app.allowConsoleError(/wall-display.*disk full/)
+  await openDisplaySettings(app)
+  await app.press(SWITCH)
+
+  expect(app.natives.alerts.map((a) => a.title)).toEqual(['Could not save'])
+  await app.answerAlert('OK')
+  expect(app.screen.getByLabel(SWITCH).getAttribute('aria-checked')).toBe('false')
+  expect(held(app)).toBe(false)
+  expect(stored(app)).toEqual([])
+})
+
 it('the split More pane shows the same section under Display', async () => {
   const app = await renderApp({ seed: 'household' })
   await app.press('More options tab')
@@ -130,6 +145,35 @@ describe('the Guided Access guide', () => {
     expect(labels.map((l) => l.slice(0, 12))).toEqual(['Step 1 of 5.', 'Step 2 of 5.', 'Step 3 of 5.', 'Step 4 of 5.', 'Step 5 of 5.'])
     expect(app.screen.has('On now')).toBe(false)
     expect(app.screen.has('Guided Access: Off')).toBe(false)
+  })
+
+  it('shows its header title and all three notes', async () => {
+    const app = await renderApp({ seed: 'household' })
+    await openDisplaySettings(app)
+    await app.press('Lock this iPad to OpenSlate')
+    expect(app.screen.getByTestId('stack-header').textContent).toContain('Guided Access')
+    for (const words of [
+      'What may not work while it is locked',
+      'web links (',
+      'End Guided Access first, then start it again.',
+      'If you use Sleep mode',
+      'if it did not, choose Never.',
+      'Emergencies',
+      'Crash Detection',
+    ])
+      expect(app.screen.has(words), words).toBe(true)
+  })
+
+  it('on a launch in the background nothing is held until the app comes to the front', async () => {
+    const app = await renderApp({ seed: 'household' })
+    await openDisplaySettings(app)
+    await app.press(SWITCH)
+    app.natives.appState.current = 'background'
+    await app.relaunch()
+    expect(stored(app)).toEqual(['1'])
+    expect(held(app)).toBe(false)
+    await appState(app, 'active')
+    expect(held(app)).toBe(true)
   })
 
   it('on an iPhone: its own names', async () => {
@@ -158,20 +202,24 @@ describe('the Guided Access guide', () => {
     })
     await app.navigate('/settings/guided-access')
     expect(app.screen.has('Guided Access: Off')).toBe(true)
+    // The first reading is on the screen to be read; only a change is announced.
+    expect(app.natives.announcements).toEqual([])
 
     on = true
     await act(async () => listeners.forEach((fn) => fn({ enabled: true })))
     await app.waitForIdle()
     expect(app.screen.has('Guided Access: On now')).toBe(true)
+    expect(app.natives.announcements).toEqual(['Guided Access: On now'])
 
     // A change missed while the app was away is read on the way back.
     on = false
     await appState(app, 'background')
     await appState(app, 'active')
     expect(app.screen.has('Guided Access: Off')).toBe(true)
+    expect(app.natives.announcements).toEqual(['Guided Access: On now', 'Guided Access: Off'])
 
-    await app.navigate('/calendar')
-    await app.relaunch()
-    expect(listeners.size).toBeLessThanOrEqual(1)
+    expect(listeners.size).toBe(1)
+    await app.unmount()
+    expect(listeners.size).toBe(0)
   })
 })

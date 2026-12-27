@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react'
-import { View, StyleSheet, ScrollView } from 'react-native'
+import React, { useEffect, useMemo, useRef } from 'react'
+import { AccessibilityInfo, View, StyleSheet, ScrollView } from 'react-native'
 import { Text } from '../../components/ui/Text'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useGuidedAccess } from '../../hooks/useGuidedAccess'
@@ -18,15 +18,20 @@ export default function GuidedAccessScreen() {
   const guide = guidedAccessGuide(isPadDevice())
   const status = guidedAccessStatusLabel(useGuidedAccess())
 
+  // Say a change out loud (VoiceOver); the first reading is just part of the screen.
+  const lastStatus = useRef(status)
+  useEffect(() => {
+    if (status && lastStatus.current && status !== lastStatus.current) AccessibilityInfo.announceForAccessibility(status)
+    lastStatus.current = status
+  }, [status])
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
       <Text style={styles.title} accessibilityRole="header">
         {guide.title}
       </Text>
       {status ? (
-        <Text style={styles.status} accessibilityLiveRegion="polite">
-          {status}
-        </Text>
+        <Text style={styles.status}>{status}</Text>
       ) : null}
       <Text style={styles.body}>{guide.intro}</Text>
 
@@ -46,6 +51,14 @@ export default function GuidedAccessScreen() {
             {note.title}
           </Text>
           <Text style={styles.body}>{note.text}</Text>
+          {note.items?.map((item) => (
+            // The dot is for the eye: VoiceOver reads the words.
+            <View key={item} style={styles.item} accessible accessibilityLabel={item}>
+              <Text style={styles.bullet}>•</Text>
+              <Text style={styles.itemText}>{item}</Text>
+            </View>
+          ))}
+          {note.after ? <Text style={[styles.body, styles.after]}>{note.after}</Text> : null}
         </View>
       ))}
     </ScrollView>
@@ -66,4 +79,8 @@ const makeStyles = (colors: Palette) =>
     stepText: { flex: 1, fontSize: 16, color: colors.textPrimary },
     note: { marginTop: 24 },
     noteTitle: { fontSize: 16, fontWeight: '700', color: colors.textPrimary, marginBottom: 6 },
+    item: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 4 },
+    bullet: { minWidth: 12, fontSize: 15, color: colors.textSecondary },
+    itemText: { flex: 1, fontSize: 15, color: colors.textSecondary },
+    after: { marginTop: 8 },
   })
