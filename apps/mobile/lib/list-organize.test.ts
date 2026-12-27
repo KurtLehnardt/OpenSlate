@@ -104,6 +104,7 @@ describe('duplicates', () => {
     ['a sum the list cannot write exactly', ['1/8 cup oil', '1.01 cups oil']],
     ['a range in words', ['2 to 3 limes', '2 to 3 limes']],
     ['a second number', ['2 towels 6', '2 towels 6']],
+    ['a percentage written apart', ['2 % milk', '2 % milk']],
   ])('keeps both for %s', (_why, lines) => {
     const list = items(...lines)
     const plan = planOrganize([], list)
