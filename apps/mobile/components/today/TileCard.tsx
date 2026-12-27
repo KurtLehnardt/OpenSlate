@@ -5,6 +5,7 @@
 import React, { useCallback, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
+import { useExternalRefresh } from '../../hooks/useExternalRefresh'
 import { useImpatient } from '../../hooks/useTodayAgenda'
 import { lineHeight, TILE_EDGE, type TodayMetrics } from '../../lib/today/layout'
 import { MIN_TAP_TARGET, useAppTheme } from '../../theme'
@@ -157,10 +158,14 @@ export function useTileRead(queries: readonly Read[]): TileRead {
   const [retrying, setRetrying] = useState(false)
   const latest = useRef(queries)
   latest.current = queries
+  const again = useCallback(() => Promise.all(latest.current.map((q) => q.refetch())), [])
   const retry = useCallback(() => {
     setRetrying(true)
-    void Promise.all(latest.current.map((q) => q.refetch())).finally(() => setRetrying(false))
-  }, [])
+    void again().finally(() => setRetrying(false))
+  }, [again])
+  // Nobody may be there to press the button: as an external calendar that could not be read, it is read again as often
+  // as a poll and when the app comes back. Nothing is polled while nothing has failed.
+  useExternalRefresh(again, failed.current)
   return { answered, failed: failed.current, retry, retrying }
 }
 

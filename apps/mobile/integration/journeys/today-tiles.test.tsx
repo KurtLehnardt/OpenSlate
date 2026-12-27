@@ -466,6 +466,25 @@ describe('reading', () => {
     expect(tiles(app)).toContain('Groceries, 1 to buy')
     await app.advance(30_000)
   })
+
+  it('a tile that could not be read is read again by itself, on a wall that nobody touches', async () => {
+    const app = await today((home) => list(home, 'Groceries', []))
+    app.allowConsoleError(/disk/)
+    const lists = await reads(app, 'lists', 'listWithItems')
+    lists.fail()
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM lists')!
+    const repos = await app.repos()
+    await act(async () => void (await repos.listItems.create({ list_id: id, text: 'Rice' })))
+    await pass(5_000)
+    expect(app.screen.has('Could not load the list')).toBe(true)
+    lists.release()
+    await app.advance(5 * MINUTE)
+    expect(tiles(app)).toContain('Groceries, 1 to buy')
+    // Read, so nothing is polled any more.
+    const after = readsFrom(app)
+    await app.advance(10 * MINUTE)
+    expect(after.filter((k) => k === 'lists' || k === 'meals')).toEqual([])
+  })
 })
 
 describe('the switches', () => {
