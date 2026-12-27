@@ -89,9 +89,13 @@ describe('J2 lists: add a grocery item', () => {
     await app.press('Groceries, Shopping list, No items')
     const list = app.db.get<{ id: string }>('SELECT id FROM lists')!
     expect(app.route()).toMatchObject({ pathname: `/list/${list.id}`, params: { id: list.id }, stack: ['(tabs)', 'list/[id]'] })
-    // ListDetail sets its header through <Stack.Screen options>: the title button and Delete.
-    expect(app.screen.getByLabel('List name: Groceries. Tap to edit')).toBeTruthy()
-    expect(app.screen.getByLabel('Delete list')).toBeTruthy()
+    // ListDetail sets its header through <Stack.Screen options>: back, the name and "More" only (issue #481).
+    const bar = app.screen.getByTestId('stack-header')
+    expect(Array.from(bar.querySelectorAll('[role="button"]'), (b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
+      'Back',
+      'List name: Groceries. Tap to edit',
+      'More',
+    ])
 
     await app.type('Add item to list', 'Milk')
     await app.submit('Add item to list')
@@ -107,5 +111,41 @@ describe('J2 lists: add a grocery item', () => {
     await app.press('Lists tab')
     await app.press('Groceries, Shopping list, 0/1 done')
     expect(app.screen.getByLabel('Milk, unchecked')).toBeTruthy()
+  })
+
+  it('on an iPhone: from the grocery list back to all lists, also after a link started the app (issue #481)', async () => {
+    const app = await renderApp({ seed: 'household', device: 'iphone' })
+    await createList(app, 'Groceries')
+    await app.press('Create new list')
+    await app.type('List name', 'Hardware')
+    await app.press('Create list')
+    const bothLists = () => {
+      expect(app.route()).toMatchObject({ pathname: '/lists', stack: ['(tabs)'] })
+      expect(app.screen.getByLabel('Groceries, Shopping list, No items')).toBeTruthy()
+      expect(app.screen.getByLabel('Hardware, Shopping list, No items')).toBeTruthy()
+    }
+
+    await app.press('Groceries, Shopping list, No items')
+    await app.press('Back')
+    bothLists()
+
+    // A link that starts the app opens the list with nothing behind it.
+    const { id } = app.db.get<{ id: string }>("SELECT id FROM lists WHERE name = 'Groceries'")!
+    await app.relaunch(`/list/${id}`)
+    expect(app.route()).toMatchObject({ pathname: `/list/${id}`, stack: ['list/[id]'] })
+    await app.press('Back')
+    bothLists()
+
+    // Delete is in "More"; from such a start it also ends on all lists.
+    await app.relaunch(`/list/${id}`)
+    await app.press('More')
+    const sheet = app.natives.actionSheets.at(-1)!
+    expect(sheet.options.options).toEqual(['List type: Shopping', 'Delete list', 'Cancel'])
+    sheet.callback(1)
+    await app.waitForIdle()
+    await app.answerAlert('Delete')
+    expect(app.route()).toMatchObject({ pathname: '/lists', stack: ['(tabs)'] })
+    expect(app.screen.queryByText('Groceries')).toBeNull()
+    expect(app.db.all('SELECT name FROM lists')).toEqual([{ name: 'Hardware' }])
   })
 })

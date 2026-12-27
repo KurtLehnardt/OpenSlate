@@ -105,7 +105,7 @@ Rules of thumb:
 | `repos()` | The running app's own repositories, so a write emits on its change bus |
 | `db.all(sql, ...)` / `db.get(sql, ...)` | Read the database file |
 | `natives` | The device: `keychain`, `notifications` (permission, scheduled), `alerts`, `actionSheets`, `haptics`, `openedUrls`, `shares`, `announcements`, `scrolls`, `appState`, `fetchRoutes`, `nativeModules`, `queryClients` |
-| `relaunch()` | Unmount, run the leak guard, reset the module graph and launch again on the same file and device |
+| `relaunch(link?)` | Unmount, run the leak guard, reset the module graph and launch again on the same file and device; with `link`, started by that deep link |
 | `allowConsoleError(re)` | Let an expected `console.error` pass the leak guard |
 
 ### What the fakes answer

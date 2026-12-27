@@ -11,6 +11,8 @@ import {
   Keyboard,
   AccessibilityInfo,
   useWindowDimensions,
+  ActionSheetIOS,
+  findNodeHandle,
 } from 'react-native';
 import { Text, TextInput, useTextSize } from '../ui/Text';
 import { TEXT_SCALE } from '../../lib/text-size';
@@ -61,6 +63,10 @@ import {
 
 /** How long the "Removed N items" confirmation stays up. */
 const NOTICE_MS = 3000;
+/** The pushed screen's bar is 44pt high on a phone: its name grows with the text size only as far as that holds it. */
+const HEADER_MAX_FONT_SCALE = 1.6;
+/** Room the back button, or "More", takes at one end of that bar, with its margins. */
+const HEADER_SIDE = 72;
 
 type ListDraft = { name: string; color: string | null };
 type Row = ListRow<ListSection, ListItemRecord>;
@@ -387,16 +393,44 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     [id, sectioned, handleMoveItem, handleAddToSection]
   );
 
+  // The pushed screen's bar (issue #481) holds back, the name and "More". iOS centres the name and does not shorten it
+  // by itself, so it is kept off both ends here.
+  const titleMaxWidth = width - insets.left - insets.right - 2 * HEADER_SIDE;
+  const moreRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
+  const handleMore = () => {
+    if (!list) return;
+    const typeLabel = `List type: ${LIST_TYPE_LABELS[listType]}`;
+    if (Platform.OS === 'ios') {
+      // On an iPad the sheet is a popover: it points at the button.
+      const anchor = Platform.isPad ? (findNodeHandle(moreRef.current) ?? undefined) : undefined;
+      ActionSheetIOS.showActionSheetWithOptions(
+        // No title: with large text on a phone on its side the name would push "Delete list" off the screen.
+        { options: [typeLabel, 'Delete list', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1, anchor },
+        (index) => {
+          if (index === 0) handleChangeType();
+          else if (index === 1) handleDeleteList();
+        }
+      );
+    } else {
+      Alert.alert(list.name, undefined, [
+        { text: typeLabel, onPress: handleChangeType },
+        { text: 'Delete list', style: 'destructive', onPress: handleDeleteList },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    }
+  };
+
   // null: no colour, and the name is plain text.
   const color = list ? listColorOf(list) : null;
-  // In the native header bar (the phone's list screen) the name and the actions share a fixed height and width with
-  // the back button, so they take no more than Large of the text size setting.
+  // In the native header bar (the pushed list screen) the name shares a fixed height with the back button and "More",
+  // so it takes no more than Large of the text size setting.
   const headerTextCap = embedded ? undefined : TEXT_SCALE.large;
   const nameText = (
     <Text
       maxTextScale={headerTextCap}
       style={[styles.headerTitle, embedded && styles.embeddedTitle, color ? { color: readableOnLoose(color) } : null]}
       numberOfLines={1}
+      maxFontSizeMultiplier={embedded ? undefined : HEADER_MAX_FONT_SCALE}
     >
       {list?.name ?? 'List'}
     </Text>
@@ -406,7 +440,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       onPress={handleEdit}
       accessibilityRole="button"
       accessibilityLabel={`List name: ${list?.name}${color ? `, ${listColorName(color)}` : ''}. Tap to edit`}
-      style={embedded ? styles.embeddedTitleButton : styles.titleButton}
+      style={embedded ? styles.embeddedTitleButton : [styles.titleButton, { maxWidth: titleMaxWidth }]}
     >
       {color ? (
         <View testID="list-color-pill" style={[styles.colorPill, embedded && styles.colorPillEmbedded, { backgroundColor: color }]}>
@@ -466,7 +500,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       disabled={!list}
     >
       <MaterialCommunityIcons name={LIST_TYPE_ICONS[listType]} size={18} color={accent} />
-      <Text maxTextScale={headerTextCap} style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
+      <Text style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
     </TouchableOpacity>
   );
 
@@ -481,7 +515,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityHint="Search Kroger for the unchecked items and add the ones you pick to your Kroger cart"
     >
       <MaterialCommunityIcons name="cart-arrow-right" size={18} color={accent} />
-      <Text maxTextScale={headerTextCap} style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
+      <Text style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
     </TouchableOpacity>
   ) : null;
 
@@ -492,9 +526,25 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityRole="button"
       accessibilityLabel="Delete list"
     >
-      <Text maxTextScale={headerTextCap} style={styles.deleteButtonText}>Delete</Text>
+      <Text style={styles.deleteButtonText}>Delete</Text>
     </TouchableOpacity>
   );
+
+  const moreButton = (
+    <TouchableOpacity
+      ref={moreRef}
+      onPress={handleMore}
+      style={styles.moreButton}
+      accessibilityRole="button"
+      accessibilityLabel="More"
+      accessibilityHint="List type and delete"
+      disabled={!list}
+    >
+      <Ionicons name="ellipsis-horizontal-circle-outline" size={24} color={accent} />
+    </TouchableOpacity>
+  );
+  // On the pushed screen "Send to Kroger" stays in sight, in the row below the bar.
+  const krogerBelow = !embedded && showKroger;
 
   const addBar = (
     <View
@@ -546,15 +596,17 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const showOrganize = !!list && listType === 'shopping' && listItems.length > 0 && (embedded || !keyboardVisible);
 
   // Beside "Organize" the notice has a line of its own, under the buttons: a long one would move "Clear checked".
+  const noticeLast = showOrganize || krogerBelow;
   const noticeText = notice ? (
-    <Text style={[styles.notice, showOrganize && styles.noticeBelow]} accessibilityLiveRegion="polite">
+    <Text style={[styles.notice, noticeLast && styles.noticeBelow]} accessibilityLiveRegion="polite">
       {notice}
     </Text>
   ) : null;
 
   const clearBar =
-    showOrganize || clearLabel || notice ? (
+    krogerBelow || showOrganize || clearLabel || notice ? (
       <View style={styles.clearBar}>
+        {krogerBelow ? krogerButton : null}
         {showOrganize ? (
           <TouchableOpacity
             onPress={handleOrganize}
@@ -569,7 +621,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             <Text style={[styles.typeButtonText, { color: accent }]}>Organize</Text>
           </TouchableOpacity>
         ) : null}
-        {showOrganize ? null : noticeText}
+        {noticeLast ? null : noticeText}
         {clearLabel ? (
           <TouchableOpacity
             onPress={handleClearChecked}
@@ -583,7 +635,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             <Text style={styles.clearButtonText}>{clearLabel}</Text>
           </TouchableOpacity>
         ) : null}
-        {showOrganize ? noticeText : null}
+        {noticeLast ? noticeText : null}
       </View>
     ) : null;
 
@@ -652,13 +704,9 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         <Stack.Screen
           options={{
             headerTitle: () => title,
-            headerRight: () => (
-              <View style={styles.headerActions}>
-                {typeButton}
-                {krogerButton}
-                {deleteButton}
-              </View>
-            ),
+            // Always this one item, from the first frame and on every device: iOS keeps the width of the first one put
+            // here, so anything that changed later could be out of reach or cover the back button.
+            headerRight: () => moreButton,
           }}
         />
         {/* On a phone on its side the keyboard leaves room for this bar or for the section being added to. */}
@@ -702,6 +750,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   embeddedHeader: {
     flexDirection: 'row',
+    // Large text: the buttons go on a further line instead of leaving the name no room.
+    flexWrap: 'wrap',
     alignItems: 'center',
     paddingLeft: 16,
     paddingRight: 4,
@@ -711,7 +761,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     borderBottomColor: colors.border,
   },
   embeddedTitleWrap: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 120,
   },
   embeddedTitleButton: {
     minHeight: 44,
@@ -720,10 +772,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   embeddedTitle: {
     fontSize: 20,
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   typeButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -731,10 +779,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     paddingHorizontal: 8,
     minHeight: 44,
     justifyContent: 'center',
+    maxWidth: '100%',
   },
   typeButtonText: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: '500',
+  },
+  moreButton: {
+    minWidth: MIN_TAP_TARGET,
+    minHeight: MIN_TAP_TARGET,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   deleteButton: {
     paddingHorizontal: 12,
@@ -769,11 +825,13 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: MIN_TAP_TARGET,
     minWidth: MIN_TAP_TARGET,
     justifyContent: 'center',
+    maxWidth: '100%',
   },
   clearButtonDisabled: {
     opacity: 0.45,
   },
   clearButtonText: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: '500',
     color: colors.dangerText,

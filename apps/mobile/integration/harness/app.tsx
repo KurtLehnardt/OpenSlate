@@ -79,8 +79,9 @@ export interface App {
    * A cold start: unmount, check for leaks, reset the module graph (the bus, getDb, the
    * QueryClient and every module-level singleton start again) and launch on the same database
    * file and the same device (Keychain, notification state). The fake clock keeps running.
+   * With `link`, the app is started by that deep link: its screen is the only one in the stack.
    */
-  relaunch(): Promise<void>
+  relaunch(link?: Href): Promise<void>
   /** Unmount and run the leak guard now (the afterEach in setup.ts does this for every test). */
   unmount(): Promise<void>
 }
@@ -154,7 +155,7 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     )
   }
 
-  const start = async () => {
+  const start = async (link: Href = '/') => {
     // Every launch is a cold start: a new module graph, so the bus, getDb(), the QueryClient and
     // every other module-level singleton begin again (and nothing leaks from an earlier test).
     vi.resetModules()
@@ -164,7 +165,7 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     const table = h.buildRouteTable(h.appRouteFiles())
     await h.loadRouteModules(table)
     const store = new h.RouterStore(table)
-    store.navigate('/', 'push')
+    store.navigate(link, 'push')
     const rootLayout = table.modules.get('app/_layout.tsx')
     if (!rootLayout) throw new Error('renderApp: app/_layout.tsx did not load')
     const host = document.createElement('div')
@@ -365,12 +366,12 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
       return theClock()
     },
     allowConsoleError: (p) => consoleCapture!.allow(p),
-    async relaunch() {
+    async relaunch(link) {
       const leaks = await stop()
       if (leaks) problems.push(`Before relaunch: ${leaks}`)
       reader?.close()
       reader = null
-      await start()
+      await start(link)
     },
     async unmount() {
       await teardown()

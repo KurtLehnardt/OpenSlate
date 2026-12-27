@@ -69,18 +69,20 @@ name: Lists CRUD
     timeout: 10000
 
 # --- DELETE (teardown) ----------------------------------------------------
-# Delete is a header button on the list detail screen -- not a long press and
+# Delete is behind "More" in the header of the list screen -- not a long press and
 # not a swipe. Without this the list is permanent, and every run used to add
 # another "E2E Grocery List" until `tapOn: text:` became ambiguous.
 - tapOn:
     text: "E2E Grocery List"
 - assertVisible:
-    id: "Delete list"
+    id: "More"
     timeout: 5000
 - tapOn:
-    id: "Delete list"
-# Confirmation dialog. Anchored below so "Delete" cannot match the header
-# button behind the dialog.
+    id: "More"
+- tapOn:
+    text: "Delete list"
+# Confirmation dialog. Anchored below so "Delete" cannot match the entry in
+# the menu.
 - assertVisible:
     text: 'Are you sure you want to delete "E2E Grocery List"?'
     timeout: 5000
