@@ -10,7 +10,8 @@ import { APP_TOKEN_RESPONSE, PRODUCTS_RESPONSE } from '../../lib/grocery/kroger/
 import { renderApp, type App, type RenderAppOptions } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
-const CART_URL = 'https://www.smithsfoodanddrug.com/cart'
+// With the slash: without it iOS opens the store's app (#478).
+const CART_URL = 'https://www.smithsfoodanddrug.com/cart/'
 const ADD = 'Add 1 to Kroger cart'
 const VIEW = 'View Kroger cart'
 
