@@ -40,6 +40,8 @@ vi.mock('react-native', async () => {
 })
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
+// Reached through lib/household/current-member (the reward's approver); never used by the picker.
+vi.mock('expo-secure-store', () => ({}))
 vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
   withAlpha: (c: string) => c,

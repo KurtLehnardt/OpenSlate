@@ -800,9 +800,9 @@ export interface RedemptionsRepo {
    */
   listForHousehold(householdId: string, opts?: { status?: RewardRedemptionRecord['status'] }): Promise<RewardRedemptionRecord[]>
   listForMember(memberId: string): Promise<RewardRedemptionRecord[]>
-  approve(id: string, approvedBy: string): Promise<RewardRedemptionRecord | null>
+  approve(id: string, approvedBy: string | null): Promise<RewardRedemptionRecord | null>
   /** Rejecting returns the reserved stars to the member's balance. */
-  reject(id: string, approvedBy: string): Promise<RewardRedemptionRecord | null>
+  reject(id: string, approvedBy: string | null): Promise<RewardRedemptionRecord | null>
   remove(id: string): Promise<boolean>
 }
 

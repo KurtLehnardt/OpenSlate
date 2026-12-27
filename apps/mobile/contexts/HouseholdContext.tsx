@@ -203,8 +203,10 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       persist: async (id) => setCurrentMemberId(await getDb(), id),
       apply: (member) => {
         // A refetch that started before the write would land with the old
-        // member; drop it (the kv emit triggers a fresh one).
-        requestId.current++
+        // member; drop it (the kv emit triggers a fresh one). Not for the
+        // member already current: that tap may write nothing, so nothing
+        // would read again what the dropped one was reading (issue #498).
+        if (latest.current.currentMember?.id !== member.id) requestId.current++
         latest.current = { ...latest.current, currentMember: member }
         setCurrentMemberState(member)
         // persist() stored it (or it was stored already): no longer a fallback.

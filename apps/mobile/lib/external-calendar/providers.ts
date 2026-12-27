@@ -92,6 +92,33 @@ export async function anyProviderActive(providers: readonly ExternalEventProvide
   return answers.some(Boolean)
 }
 
+/** Which calendars a provider reads, and since when (epoch ms); 0 when that has not changed since it was first asked. */
+export interface ProviderSelection {
+  chosen: string
+  since: number
+}
+
+/** Every provider's selection, after `previous`. One that cannot be read counts as unchanged. */
+export async function readSelections(
+  previous: readonly ProviderSelection[] | undefined,
+  providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
+): Promise<ProviderSelection[]> {
+  // The time before asking: the read of the events that the same change starts is newer than this.
+  const at = Date.now()
+  return Promise.all(
+    providers.map(async (provider, i) => {
+      const before = previous?.[i]
+      try {
+        const chosen = (await provider.selection?.()) ?? ''
+        if (!before) return { chosen, since: 0 }
+        return before.chosen === chosen ? before : { chosen, since: at }
+      } catch {
+        return before ?? { chosen: '', since: 0 }
+      }
+    })
+  )
+}
+
 /**
  * One provider's query for `range`: the hook reads it and the calendar prefetches it
  * (prefetchExternalEvents) under the same key, so a prefetched month shows at once.
@@ -187,8 +214,8 @@ export function createExternalCombine(hold: () => boolean): (results: readonly P
 /** What the providers' answers are worth: whether an empty list means that there is nothing. */
 export interface ExternalStatus {
   /**
-   * Some provider has not answered for this range yet, neither with events nor with a failure, or its answer is older
-   * than MAX_ANSWER_AGE_MS and is being read again.
+   * Some provider has not answered for this range yet, neither with events nor with a failure, or its answer is out of
+   * date and is being read again.
    */
   pending: boolean
   /**
@@ -210,24 +237,33 @@ export interface ProviderStatusResult extends ProviderListResult {
   dataUpdatedAt: number
 }
 
+/** What decides whether an answer is out of date. */
+export interface Asked {
+  /** False when nothing is polled: then a change brings a new read, and an answer does not age. */
+  polled: boolean
+  /** By provider: since when it reads the calendars it reads now (ProviderSelection). */
+  since: readonly number[]
+}
+
 /**
  * `merge` (createExternalCombine) and the ExternalStatus of what it merged. The same object is given until a part of it
- * changes. A read that fails keeps the events of the one before, and counts only once those are too old. An answer
- * that is not being read again is never too old: nothing is polled while no calendar is followed.
+ * changes. An answer is out of date when it is older than MAX_ANSWER_AGE_MS, or from before a calendar was turned on or
+ * off. A read that fails keeps the events of the one before, and counts once those are out of date, or at once when no
+ * poll will follow. An answer that is not being read again is what there is.
  */
 export function createExternalStatusCombine(
   merge: (results: readonly ProviderListResult[]) => ExternalEvent[],
   now: () => number = Date.now
-): (results: readonly ProviderStatusResult[]) => ExternalStatusResult {
+): (results: readonly ProviderStatusResult[], asked: Asked) => ExternalStatusResult {
   /** By provider: whether its last read left something out. */
   const unread: boolean[] = []
   let last: ExternalStatusResult = { events: NONE, pending: true, partial: false }
-  return (results) => {
+  return (results, { polled, since }) => {
     const events = merge(results)
     let pending = false
     results.forEach(({ data, isPending, isError, isFetching, dataUpdatedAt }, i) => {
-      const old = now() - dataUpdatedAt > MAX_ANSWER_AGE_MS
-      if (data !== undefined) unread[i] = isIncomplete(data) || (isError && old)
+      const old = dataUpdatedAt < (since[i] ?? 0) || (polled && now() - dataUpdatedAt > MAX_ANSWER_AGE_MS)
+      if (data !== undefined) unread[i] = isIncomplete(data) || (isError && (old || !polled))
       else if (!isPending) unread[i] = true
       if (isPending || (isFetching && old)) pending = true
     })
@@ -302,12 +338,13 @@ function refetchExternalEvents(queryClient: QueryClient): Promise<unknown> {
  * reads it again (see screenProviderEventsQuery). While a new range is being
  * read, each provider's events for the last range are kept (createExternalCombine). `status` fills the result's
  * `status`; left out, the caller is not drawn again for it. With it, a screen that comes back into view reads again
- * what is as old as a poll: nothing polled while it was away.
+ * what is as old as a poll: nothing polled while it was away. And what could not be read is tried again as often as a
+ * poll, also when no provider is active.
  */
 export function useExternalEvents(
   range: ExternalRange | null,
   options: { poll?: boolean; staleTime?: number; status?: boolean } = {}
-): { events: ExternalEvent[]; refresh: () => Promise<unknown>; status?: ExternalStatus } {
+): { events: ExternalEvent[]; refresh: () => Promise<unknown>; status?: ExternalStatus; expired?: () => boolean } {
   const queryClient = useQueryClient()
   // Under the external events key, so the foreground and permission handlers that invalidate it ask again.
   const { data: active = false } = useQuery({
@@ -318,17 +355,31 @@ export function useExternalEvents(
   // Read by the combine, which TanStack also calls outside render (when a query answers).
   const hasRange = useRef(range !== null)
   hasRange.current = range !== null
-  const [combine] = useState((): ((results: readonly ProviderStatusResult[]) => ExternalEvent[] | ExternalStatusResult) => {
-    const merge = createExternalCombine(() => hasRange.current)
-    return options.status ? createExternalStatusCombine(merge) : merge
+  const wantStatus = options.status === true
+  // Asked again with the events, when a table that decides about them changes.
+  const { data: selections } = useQuery({
+    queryKey: [EXTERNAL_EVENTS_KEY, 'selection'],
+    queryFn: ({ queryKey }) => readSelections(queryClient.getQueryData<ProviderSelection[]>(queryKey)),
+    enabled: wantStatus,
+    // Without `status` the caller is not drawn again for what another screen asked.
+    notifyOnChangeProps: wantStatus ? undefined : [],
   })
+  const [merge] = useState(() => createExternalCombine(() => hasRange.current))
+  const [withStatus] = useState(() => createExternalStatusCombine(merge))
+  // A new function only when what decides changes: TanStack then combines again.
+  const combine = useMemo((): ((results: readonly ProviderStatusResult[]) => ExternalEvent[] | ExternalStatusResult) => {
+    if (!wantStatus) return merge
+    const asked = { polled: poll, since: selections?.map((s) => s.since) ?? [] }
+    return (results) => withStatus(results, asked)
+  }, [wantStatus, merge, withStatus, poll, selections])
   const results = useQueries({ queries: externalEventsQueries(range, options.staleTime), combine })
   const refresh = useCallback(
     () => (range ? refetchExternalEvents(queryClient) : Promise.resolve()),
     [queryClient, range]
   )
-  useExternalRefresh(refresh, range !== null && poll)
-  const catchUp = options.status === true && poll
+  const unread = !Array.isArray(results) && results.partial
+  useExternalRefresh(refresh, range !== null && (poll || unread))
+  const catchUp = wantStatus && poll
   useFocusEffect(
     useCallback(() => {
       if (!catchUp || !range) return
@@ -337,11 +388,18 @@ export function useExternalEvents(
       if (queries.some(({ state }) => state.data !== undefined && state.dataUpdatedAt <= due)) void refresh()
     }, [catchUp, range, queryClient, refresh])
   )
+  // Polls that fail say so only when they come round: a screen that has a clock can ask in between.
+  const expired = useCallback(() => {
+    if (!poll || !range) return false
+    const oldest = Date.now() - MAX_ANSWER_AGE_MS
+    const queries = queryClient.getQueryCache().findAll({ queryKey: externalEventsKey(range) })
+    return queries.some(({ state }) => state.status === 'error' && state.data !== undefined && state.dataUpdatedAt < oldest)
+  }, [poll, range, queryClient])
   const noRange = range === null
   return useMemo(() => {
     if (Array.isArray(results)) return { events: results, refresh }
     const { events, ...status } = results
     // Nothing is asked, so nothing is missing.
-    return { events, refresh, status: noRange ? { pending: false, partial: false } : status }
-  }, [results, refresh, noRange])
+    return { events, refresh, status: noRange ? { pending: false, partial: false } : status, expired }
+  }, [results, refresh, noRange, expired])
 }

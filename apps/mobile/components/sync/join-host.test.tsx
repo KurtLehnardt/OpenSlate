@@ -105,7 +105,13 @@ vi.mock('../../lib/db/client', () => ({
     },
   }),
 }))
-vi.mock('../../lib/household/current-member', () => ({ readCurrentMemberId: async () => state.kept }))
+vi.mock('../../lib/household/current-member', () => ({
+  readCurrentMemberId: async () => state.kept,
+  setCurrentMemberId: async (_d: unknown, id: string) => {
+    state.chosen.push(id)
+    return true
+  },
+}))
 vi.mock('../../lib/pin-guard', () => ({
   requireAdminAccess: async (reason: string) => {
     state.admin.push(reason)
@@ -245,7 +251,9 @@ describe('the join sheet', () => {
     await type(m.host, 'Your name', 'Sam')
     await press(m.host, 'Add me')
     expect(state.created).toEqual([{ household_id: 'h1', name: 'Sam', color: expect.any(String), role: 'admin' }])
+    // Stored directly, then read again: the switcher does not know the new member until the next render.
     expect(state.chosen).toEqual(['new-member'])
+    expect(state.refreshes).toBe(2)
     expect(householdJoin.get().open).toBe(false)
     expect(m.host.innerHTML).toBe('')
     m.unmount()

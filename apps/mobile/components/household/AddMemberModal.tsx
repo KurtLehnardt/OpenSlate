@@ -14,7 +14,10 @@ import {
 } from 'react-native'
 import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
-import { getRepos } from '../../lib/db/client'
+import { getDb, getRepos } from '../../lib/db/client'
+import { hasPinOrUnknown } from '../../lib/pin'
+import { readSelfMemberId } from '../../lib/household/current-member'
+import { isPadDevice } from '../../hooks/useDeviceMode'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { eventColorOption } from '../../lib/event-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
@@ -28,6 +31,7 @@ import {
   validateMemberName,
 } from '../../lib/household/edit-member'
 import { createSubmitGuard } from '../../lib/submit-guard'
+import { changedFields } from '../../lib/form-sync'
 import { avatarEmoji, avatarName, avatarValue, memberInitial } from '../../lib/member-avatar'
 import { AvatarPickerPanel } from './AvatarPicker'
 import { MemberAvatar } from './MemberAvatar'
@@ -80,6 +84,9 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   const [name, setName] = useState('')
   const [color, setColor] = useState<string>(MEMBER_COLORS[0])
   const [role, setRole] = useState<Role>(NEW_MEMBER_ROLE)
+  // What the sheet was opened with. Save sends only what differs from it, so a value that changed elsewhere meanwhile
+  // (sync) is not written back (issue #497).
+  const [base, setBase] = useState<{ name: string; color: string; role: Role }>({ name: '', color: '', role: NEW_MEMBER_ROLE })
   // The picture chosen here: an emoji, null for none, undefined while the stored one stands (#257).
   const [picked, setPicked] = useState<string | null | undefined>(undefined)
   const [picking, setPicking] = useState(false)
@@ -93,9 +100,15 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   if (visible !== wasVisible) {
     setWasVisible(visible)
     if (visible) {
-      setName(editing?.name ?? '')
-      setRole(editing?.role ?? NEW_MEMBER_ROLE)
-      setColor(editing?.color ?? nextMemberColor(members.map((m) => m.color)))
+      const opened = {
+        name: editing?.name ?? '',
+        color: editing?.color ?? nextMemberColor(members.map((m) => m.color)),
+        role: editing?.role ?? NEW_MEMBER_ROLE,
+      }
+      setName(opened.name)
+      setRole(opened.role)
+      setColor(opened.color)
+      setBase({ ...opened, name: opened.name.trim() })
       setPicked(undefined)
       setPicking(false)
     }
@@ -106,8 +119,8 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   const trimmed = name.trim()
   const emoji = picked === undefined ? avatarEmoji(editing?.avatar_url) : picked
   // The last admin cannot be demoted: say so before Save, not after.
-  const roleProblem = editing ? lastAdminViolation(members, editing.id, role, currentMember?.id) : null
-  const nameCheck = validateMemberName(name, { skipLength: !!editing && trimmed === editing.name })
+  const roleProblem = editing && role !== base.role ? lastAdminViolation(members, editing.id, role, currentMember?.id) : null
+  const nameCheck = validateMemberName(name, { skipLength: !!editing && trimmed === base.name })
   // Said under the field once something is typed; an empty name just keeps Save off.
   const nameProblem = trimmed && !nameCheck.ok ? nameCheck.message : null
   const canSave = nameCheck.ok && !saving && !roleProblem
@@ -131,12 +144,15 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
         setSaving(true)
         try {
           const repos = await getRepos()
+          // Only the stored profile counts as the actor, never the first-member fallback. With a PIN set, a shared
+          // display also needs a tap there (issue #498); without one the profile's role is the gate, as before.
+          const stored = currentMemberStored ? currentMember?.id : null
+          const actorId = (await hasPinOrUnknown()) ? await readSelfMemberId(await getDb(), stored, { isPad: isPadDevice() }) : stored
           // The gate, validation and last-admin rule run again inside editMember.
           const saved = await editMember(
             repos,
-            { id: editing.id, name: nameCheck.name, color, role, avatar: picked },
-            // Only the stored profile counts as the actor, not the first-member fallback.
-            { actorId: currentMemberStored ? currentMember?.id : null }
+            { id: editing.id, ...changedFields(base, { name: nameCheck.name, color, role }), avatar: picked },
+            { actorId }
           )
           onEdited?.(saved)
           onClose()

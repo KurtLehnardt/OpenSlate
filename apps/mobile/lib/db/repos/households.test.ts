@@ -129,12 +129,14 @@ describe('households repo', () => {
   })
 
   it('remove also deletes the household kv keys, and keeps device-level ones', async () => {
-    expect([...HOUSEHOLD_KV_KEYS].sort()).toEqual([KV_KEYS.currentMemberId, KV_KEYS.onboardingComplete].sort())
+    expect([...HOUSEHOLD_KV_KEYS].sort()).toEqual([KV_KEYS.currentMemberId, KV_KEYS.tappedMemberId, KV_KEYS.onboardingComplete].sort())
     await repos.households.create({ name: 'Home' })
     await kvSet(db, KV_KEYS.currentMemberId, 'm1')
     await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    await kvSet(db, KV_KEYS.tappedMemberId, 'm1')
     expect(await repos.households.remove()).toBe(true)
     expect(await kvGet(db, KV_KEYS.currentMemberId)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.tappedMemberId)).toBeNull()
     expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
     expect(await kvGet(db, KV_KEYS.deviceId)).not.toBeNull()
   })

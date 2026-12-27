@@ -12,12 +12,12 @@ const NOT_UPDATABLE = new Set(['id', 'created_at', 'updated_at'])
 
 /**
  * kv keys that belong to the household and go with it on remove(). Literal
- * names (they must equal KV_KEYS.currentMemberId / onboardingComplete in
- * lib/db/kv.ts; households.test.ts checks that): kv.ts imports
+ * names (they must equal KV_KEYS.currentMemberId / tappedMemberId /
+ * onboardingComplete in lib/db/kv.ts; households.test.ts checks that): kv.ts imports
  * expo-secure-store, which cannot load under Node, and every test that builds
  * createRepos() would then fail to load.
  */
-export const HOUSEHOLD_KV_KEYS = ['current_member_id', 'onboarding_complete'] as const
+export const HOUSEHOLD_KV_KEYS = ['current_member_id', 'tapped_member_id', 'onboarding_complete'] as const
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)

@@ -417,3 +417,46 @@ describe('removeMember', () => {
     expect((await repos.members.get(a.id))!.deleted_at).toBeNull()
   })
 })
+
+describe('editMember with only the fields a person changed (issue #497)', () => {
+  it('what is left out keeps the stored value, also one changed since the form opened', async () => {
+    const admin = await add('Mom', 'admin')
+    const kid = await add('Tim', 'child', C0)
+    const edit = (change: { name?: string; color?: string; role?: 'admin' | 'member' | 'child' }) =>
+      editMember(repos, { id: kid.id, ...change }, { actorId: admin.id, hasAdminAccess: open })
+
+    await repos.members.update(kid.id, { color: C2 })
+    expect(await edit({ name: 'Timmy' })).toMatchObject({ name: 'Timmy', color: C2, role: 'child' })
+    await repos.members.update(kid.id, { name: 'Timothy' })
+    expect(await edit({ color: C1 })).toMatchObject({ name: 'Timothy', color: C1, role: 'child' })
+    await repos.members.update(kid.id, { role: 'member' })
+    expect(await edit({ name: 'T' })).toMatchObject({ name: 'T', color: C1, role: 'member' })
+  })
+
+  it('a self-edit that sends no role needs no admin access; one that sends another role does', async () => {
+    const kid = await add('Tim', 'child')
+    await expect(editMember(repos, { id: kid.id, color: C1 }, { actorId: kid.id, hasAdminAccess: closed })).resolves.toMatchObject({ color: C1 })
+    await expect(editMember(repos, { id: kid.id, role: 'admin' }, { actorId: kid.id, hasAdminAccess: closed })).rejects.toMatchObject({ code: 'denied' })
+    expect((await repos.members.get(kid.id))!.role).toBe('child')
+  })
+
+  it('another member needs admin access however little is sent', async () => {
+    const kid = await add('Tim', 'child')
+    const other = await add('Sam', 'child')
+    await expect(editMember(repos, { id: other.id }, { actorId: kid.id, hasAdminAccess: closed })).rejects.toMatchObject({ code: 'denied' })
+  })
+
+  it('a role that was the stored one at the check but not at the write is not written without admin access', async () => {
+    const kid = await add('Tim', 'member')
+    // The role changes between editMember's first read and its write (sync).
+    const racing = {
+      ...repos,
+      tx: async <T,>(fn: Parameters<typeof repos.tx<T>>[0]) => {
+        await repos.members.update(kid.id, { role: 'child' })
+        return repos.tx(fn)
+      },
+    }
+    await expect(editMember(racing, { id: kid.id, role: 'member' }, { actorId: kid.id, hasAdminAccess: closed })).rejects.toMatchObject({ code: 'denied' })
+    expect((await repos.members.get(kid.id))!.role).toBe('child')
+  })
+})

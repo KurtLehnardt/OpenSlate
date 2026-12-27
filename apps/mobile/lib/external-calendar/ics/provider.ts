@@ -86,6 +86,10 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       const ctx = await deps.getContext()
       return !!ctx && (await deps.list(ctx.householdId)).some((s) => s.enabled)
     },
+    async selection() {
+      const ctx = await deps.getContext()
+      return ctx ? (await deps.list(ctx.householdId)).filter((s) => s.enabled).map((s) => s.id).join() : ''
+    },
     async list(range, only?: string) {
       const ctx = await deps.getContext()
       if (!ctx) return []

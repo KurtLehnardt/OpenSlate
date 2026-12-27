@@ -38,6 +38,15 @@ export async function loadDeviceMode(d: Driver, opts: { isPad: boolean }): Promi
 }
 
 /**
+ * What the device is right now, read only: a stored choice, else the default
+ * for this kind of device (an existing iPad that has not been migrated yet is
+ * a shared display). For who counts as "yourself" (selfMemberId).
+ */
+export async function effectiveDeviceMode(d: Driver, opts: { isPad: boolean }): Promise<DeviceMode> {
+  return (await resolveFrom(d, opts.isPad)).mode
+}
+
+/**
  * The stored mode for a decision made at the moment of an action (a
  * completion's or a star value's PIN rule), read fresh and never migrated:
  * 'personal' while nothing is stored. That is the stricter rule for
@@ -54,6 +63,9 @@ export async function saveDeviceMode(d: Driver, mode: DeviceMode): Promise<Devic
   const valid = parseDeviceMode(mode)
   if (!valid) throw new Error(`Unknown device mode ${JSON.stringify(mode)}`)
   await d.tx(async (t) => {
+    // Becoming a shared display: a profile tapped while the device was one person's was not chosen for the wall
+    // (issue #498).
+    if (valid === 'shared' && (await kvGet(t, KV_KEYS.deviceMode)) !== 'shared') await kvRemove(t, KV_KEYS.tappedMemberId)
     await kvSet(t, KV_KEYS.deviceMode, valid)
     await kvRemove(t, KV_KEYS.deviceModeNotice)
   })

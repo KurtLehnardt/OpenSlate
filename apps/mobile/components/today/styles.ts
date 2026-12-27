@@ -67,7 +67,9 @@ export function makeStyles(colors: Palette, m: TodayMetrics) {
     buttonText: { ...type(m.size.second), fontWeight: '600' },
     // Below the events. Stacked, the words have the whole width and the button stands below them.
     unreadLine: { flexDirection: m.stacked ? 'column' : 'row', alignItems: m.stacked ? 'flex-start' : 'center', columnGap: ROW_GAP },
-    unreadWords: { ...type(m.size.second), ...(m.stacked ? {} : { flex: 1 }) },
+    unreadWords: m.stacked ? {} : { flex: 1 },
+    unreadText: type(m.size.second),
+    over: { position: 'absolute', top: 0, left: 0, right: 0 },
     waiting: { backgroundColor: colors.surfaceSecondary, borderRadius: 20 },
 
     hidden: { opacity: 0 },
