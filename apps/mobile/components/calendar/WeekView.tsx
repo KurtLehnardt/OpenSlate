@@ -19,6 +19,7 @@ import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
 import { dimmedColors } from '../../theme/dim'
+import { shadedLine } from '../../theme/weekend'
 import { WeatherIcon } from '../weather/WeatherIcon'
 import { spokenDay } from '../../lib/weather/labels'
 import type { ForecastDay } from '../../lib/weather/parse'
@@ -298,10 +299,10 @@ export default function WeekView({
     )
   }, [currentTime])
 
-  const todayIndex = useMemo(() => {
-    const today = new Date()
-    return weekDays.findIndex((d) => isSameDay(d, today))
-  }, [weekDays])
+  const todayIndex = useMemo(
+    () => weekDays.findIndex((d) => isSameDay(d, currentTime)),
+    [weekDays, currentTime]
+  )
 
   const handleTimeSlotPress = useCallback(
     (dayIndex: number, hour: number) => {
@@ -403,19 +404,6 @@ export default function WeekView({
       {/* Time grid */}
       <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
         <View style={[styles.gridContainer, { height: TOTAL_HEIGHT }]}>
-          {/* Weekend shade, drawn first so that the hour lines stay on top of it */}
-          {shadeWeekends &&
-            weekDays.map((day, i) =>
-              isWeekend(day.getDay()) ? (
-                <View
-                  key={`shade-${i}`}
-                  testID={`weekend-shade-${i}`}
-                  style={[styles.weekendColumn, styles.weekend, { left: TIME_GUTTER_WIDTH + i * dayColWidth, width: dayColWidth }]}
-                  pointerEvents="none"
-                />
-              ) : null
-            )}
-
           {/* Hour lines and labels */}
           {Array.from({ length: 24 }, (_, hour) => (
             <View key={hour} style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}>
@@ -425,6 +413,23 @@ export default function WeekView({
               <View style={styles.hourLine} />
             </View>
           ))}
+
+          {/* Weekend shade, over the full-width hour lines and with its own, stronger ones: the usual line barely shows on it */}
+          {shadeWeekends &&
+            weekDays.map((day, i) =>
+              isWeekend(day.getDay()) ? (
+                <View
+                  key={`shade-${i}`}
+                  testID={`weekend-shade-${i}`}
+                  style={[styles.weekendColumn, styles.weekend, { left: TIME_GUTTER_WIDTH + i * dayColWidth, width: dayColWidth }]}
+                  pointerEvents="none"
+                >
+                  {Array.from({ length: 24 }, (_, hour) => (
+                    <View key={hour} style={[styles.weekendLine, { top: hour * HOUR_HEIGHT, borderTopColor: shadedLine(colors) }]} />
+                  ))}
+                </View>
+              ) : null
+            )}
 
           {/* Day columns with tap targets */}
           <View style={styles.dayColumnsContainer}>
@@ -582,6 +587,12 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     position: 'absolute',
     top: 0,
     bottom: 0,
+  },
+  weekendLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   dayHeaderText: {
     fontSize: 12,

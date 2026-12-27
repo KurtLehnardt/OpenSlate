@@ -1,5 +1,5 @@
 import { usePresented } from '../../../hooks/usePresented'
-import React, { useState, useCallback, useMemo, useRef } from 'react'
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
@@ -48,7 +48,8 @@ import {
   wallClockRange,
   weekQueryRange,
 } from '../../../lib/calendar-layout'
-import { calendarWeekStart, midWeek, startOfWeek } from '../../../lib/calendar-display'
+import { afterMidnight, calendarWeekStart, midWeek, startOfWeek } from '../../../lib/calendar-display'
+import { useTodayKey } from '../../../hooks/useTodayKey'
 import { useCalendarDisplay } from '../../../hooks/useCalendarDisplay'
 
 // The month-change timing trace goes to Documents/calendar-trace.log (lib/calendar-trace.ts).
@@ -101,6 +102,22 @@ export default function CalendarScreen() {
   const weekStart = calendarWeekStart(display.weekStart)
   const [weekDay, setWeekDay] = useState(() => new Date())
   const currentWeekStart = useMemo(() => startOfWeek(weekDay, weekStart), [weekDay, weekStart])
+  // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
+  const todayKey = useTodayKey()
+  const seenToday = useRef(todayKey)
+  useEffect(() => {
+    if (seenToday.current === todayKey) return
+    const next = afterMidnight(
+      { selected: selectedDate, month: currentMonth, week: weekDay },
+      seenToday.current,
+      new Date(),
+      weekStart
+    )
+    seenToday.current = todayKey
+    setSelectedDate(next.selected)
+    setCurrentMonth(next.month)
+    setWeekDay(next.week)
+  }, [todayKey, selectedDate, currentMonth, weekDay, weekStart])
   const [showEventForm, setShowEventForm] = useState(false)
   const eventFormVisible = usePresented(showEventForm)
   const [newEventDefaults, setNewEventDefaults] = useState<{

@@ -28,6 +28,7 @@ import {
 import { resolveEventColor } from '../../lib/event-colors'
 import { CALENDAR_WEEK_START, isWeekend, orderedWeekdays, weekColumn, type WeekStartDay } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
+import { useTodayKey } from '../../hooks/useTodayKey'
 import { dimmedColors } from '../../theme/dim'
 import { calTrace, monthToken, watchJsStalls } from '../../lib/calendar-trace'
 
@@ -183,9 +184,11 @@ function MonthView({
     [householdTimezone]
   )
 
+  // Read again after each household midnight: the grid stays open on a wall for days.
+  const todayKey = useTodayKey(householdTimezone)
   const today = useMemo(
     () => toHouseholdDate(new Date().toISOString()),
-    [toHouseholdDate]
+    [toHouseholdDate, todayKey]
   )
 
   const reduceMotion = useReduceMotion()
@@ -558,6 +561,8 @@ function MonthView({
                     shaded && styles.weekend,
                     isToday && [styles.roundedCell, { backgroundColor: colors.primaryLight }],
                     isSelected && [styles.roundedCell, { backgroundColor: colors.primarySelected }],
+                    // The selected fill is close to the weekend shade in some themes, so with it that day has a ring too.
+                    isSelected && shadeWeekends && styles.selectedRing,
                     // The weekend shade is today's own fill in some themes, so with it today also has a ring.
                     isToday && shadeWeekends && styles.todayRing,
                   ]}
@@ -715,6 +720,13 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   pastDot: {
     borderWidth: 1,
+  },
+  selectedRing: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.textTertiary,
+    paddingTop: 3,
+    paddingBottom: 1,
   },
   // The border takes the cell's own padding, so the day number does not move.
   todayRing: {

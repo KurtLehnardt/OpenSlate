@@ -142,6 +142,16 @@ export default function MealsScreen() {
   const [weekOffset, setWeekOffset] = useState(() =>
     weekParam && display.loaded ? weekOffsetOf(weekParam, new Date(), timezone, weekStartsOn) ?? 0 : 0
   );
+  // A change of the start day keeps the days in view, as on the calendar: the week that holds the middle of the
+  // one shown. This week stays this week.
+  const [offsetStart, setOffsetStart] = useState(weekStartsOn);
+  if (offsetStart !== weekStartsOn) {
+    setOffsetStart(weekStartsOn);
+    if (weekOffset !== 0) {
+      const middle = weekDateKeys(new Date(), timezone, weekOffset, offsetStart)[3];
+      setWeekOffset(weekOffsetOf(middle, new Date(), timezone, weekStartsOn) ?? weekOffset);
+    }
+  }
   useEffect(() => {
     // Not before the week start is known: the day could fall in the week before or after.
     if (weekParam === undefined || !display.loaded) return;

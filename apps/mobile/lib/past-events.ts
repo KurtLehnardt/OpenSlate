@@ -16,10 +16,17 @@ export interface EventTimes {
   all_day?: boolean | null
 }
 
-/** The wall-clock time the event ends at (its start when it has no later end); null when it cannot be read. */
-function endOf(e: EventTimes): string | null {
-  const end = e.end_time && e.end_time > e.start_time ? e.end_time : e.start_time
-  return isWallClock(end) ? end : null
+const HOUR_MS = 3_600_000
+
+/**
+ * The wall-clock time the event ends at; null when it cannot be read. A timed event without a later end lasts an
+ * hour, as the day and week grids draw it (resolveEnd); an all-day one ends on its start day.
+ */
+function endOf(e: EventTimes, zone: string): string | null {
+  if (e.end_time && e.end_time > e.start_time) return isWallClock(e.end_time) ? e.end_time : null
+  if (!isWallClock(e.start_time)) return null
+  if (e.all_day) return e.start_time
+  return toWallClock(new Date(parseWallClock(e.start_time, zone).getTime() + HOUR_MS), zone)
 }
 
 const dayOf = (wall: string) => wall.slice(0, 10)
@@ -28,7 +35,7 @@ const dayOf = (wall: string) => wall.slice(0, 10)
 export function pastTest(now: number, zone: string): (event: EventTimes) => boolean {
   const today = dayOf(toWallClock(new Date(now), zone))
   return (event) => {
-    const end = endOf(event)
+    const end = endOf(event, zone)
     if (end === null) return false
     const day = dayOf(end)
     if (day !== today) return day < today
@@ -47,7 +54,7 @@ export function nextPastChange(events: readonly EventTimes[], now: number, zone:
   let next: number | null = null
   let midnight: number | null = null
   for (const event of events) {
-    const end = endOf(event)
+    const end = endOf(event, zone)
     if (end === null || isPast(event)) continue
     // An all-day event, and one that ends on a later day, change no earlier than midnight.
     const at = !event.all_day && dayOf(end) === today

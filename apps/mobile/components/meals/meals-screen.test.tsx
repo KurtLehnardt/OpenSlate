@@ -990,6 +990,13 @@ describe('the Meals tab with repeating meals', () => {
 })
 
 describe('opening the Meals tab at a week (a repeating meal tapped on the calendar, P7)', () => {
+  // A Wednesday: on a Sunday a week start that is not passed on still finds the right week, and the tests pass.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-16T12:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
   it('a ?week= param shows the week holding that day, then is cleared so the same link works again', () => {
     const later = weekDateKeys(new Date(), 'UTC', 3)
     state.params = { week: later[4] }
@@ -1005,12 +1012,19 @@ describe('opening the Meals tab at a week (a repeating meal tapped on the calend
     document.body.innerHTML = ''
     state.params = { week: 'soon' }
     state.setParams = []
-    expect(headers(mount(createElement(MealsScreen)).host)).toContain(weekRangeLabel(WEEK))
+    expect(headers(mount(createElement(MealsScreen)).host)).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC')))
     expect(state.setParams).toEqual([{ week: undefined }])
   })
 })
 
 describe('the week starts on (Settings > Appearance > Calendar, #254)', () => {
+  // A Wednesday, see above: what a ?week= test catches would otherwise depend on the day it runs.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-16T12:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
   /** The day column of the grid, top to bottom: 'Mon', 'Tue', ... */
   const dayNames = (host: HTMLElement) =>
     Array.from(host.querySelectorAll('span'))
@@ -1046,6 +1060,28 @@ describe('the week starts on (Settings > Appearance > Calendar, #254)', () => {
     m.rerender(createElement(MealsScreen))
     expect(dayNames(m.host)[0]).toBe('Sat')
     expect(headers(m.host)).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 0, 6)))
+  })
+
+  it('a week paged to keeps its days when the chosen day changes, and this week stays this week', () => {
+    const m = mount(createElement(MealsScreen))
+    const shown = () => headers(m.host)
+    const choose = (weekStart: 0 | 1 | 6) => {
+      state.weekStart = weekStart
+      m.rerender(createElement(MealsScreen))
+    }
+    choose(0)
+    expect(shown()).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 0, 0)))
+    for (let i = 0; i < 2; i++) m.act(() => byLabel(m.host, 'Next week').click())
+    // Sunday 27 December to Saturday 2 January: its middle day is Wednesday 30.
+    expect(shown()).toContain('Dec 27 - Jan 2')
+    choose(1)
+    expect(shown()).toContain('Dec 28 - Jan 3')
+    choose(6)
+    expect(shown()).toContain('Dec 26 - Jan 1')
+    // Backwards too: the Saturday week of 28 November to 4 December has its middle on Tuesday 1 December.
+    for (let i = 0; i < 4; i++) m.act(() => byLabel(m.host, 'Previous week').click())
+    choose(0)
+    expect(shown()).toContain('Nov 29 - Dec 5')
   })
 
   it('a ?week= link waits until the week start is read', () => {

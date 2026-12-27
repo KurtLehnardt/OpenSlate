@@ -37,11 +37,32 @@ describe('a timed event', () => {
     expect(past(trip, '2026-12-28T11:00:00')).toBe(true)
   })
 
-  it('with no end, or an end before its start, ends when it starts', () => {
-    for (const e of [timed('2026-12-26T09:00:00'), timed('2026-12-26T09:00:00', '2026-12-26T08:00:00')]) {
-      expect(past(e, '2026-12-26T08:59:00')).toBe(false)
-      expect(past(e, '2026-12-26T09:00:00')).toBe(true)
+  it('with no later end lasts an hour, as the day and week grids draw it', () => {
+    for (const end of [undefined, '2026-12-26T09:00:00', '2026-12-26T08:00:00']) {
+      const e = timed('2026-12-26T09:00:00', end)
+      expect(past(e, '2026-12-26T09:00:00'), String(end)).toBe(false)
+      expect(past(e, '2026-12-26T09:59:59'), String(end)).toBe(false)
+      expect(past(e, '2026-12-26T10:00:00'), String(end)).toBe(true)
     }
+  })
+
+  it('whose hour runs over midnight is past on the next day', () => {
+    const late = timed('2026-12-26T23:30:00')
+    expect(past(late, '2026-12-27T00:00:00')).toBe(false)
+    expect(past(late, '2026-12-27T00:30:00')).toBe(true)
+  })
+
+  it('counts that hour as time passed, over the hour the clocks skip', () => {
+    // 8 March 2026: 02:00 does not exist in New York.
+    const early = timed('2026-03-08T01:30:00')
+    expect(past(early, '2026-03-08T03:00:00')).toBe(false)
+    expect(past(early, '2026-03-08T03:30:00')).toBe(true)
+  })
+
+  it('that is all day and has no end is over with its day', () => {
+    const e: EventTimes = { start_time: '2026-12-26T00:00:00', all_day: true }
+    expect(past(e, '2026-12-26T23:59:59')).toBe(false)
+    expect(past(e, '2026-12-27T00:00:00')).toBe(true)
   })
 
   it('is read in the household zone, not the device or UTC', () => {
@@ -106,7 +127,7 @@ describe('nextPastChange: when to look again', () => {
   it('is the next end of today', () => {
     expect(
       next([timed('2026-12-26T09:00:00', '2026-12-26T08:00:00'), timed('2026-12-26T11:00:00', '2026-12-26T12:00:00'), timed('2026-12-26T09:00:00', '2026-12-26T10:15:00')])
-    ).toBe(at('2026-12-26T10:15:00'))
+    ).toBe(at('2026-12-26T10:00:00'))
   })
 
   it('is the household midnight while anything ends later than today, or lasts all day', () => {

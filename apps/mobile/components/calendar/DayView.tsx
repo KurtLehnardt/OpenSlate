@@ -18,6 +18,7 @@ import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
 import { dimmedColors } from '../../theme/dim'
+import { shadedLine } from '../../theme/weekend'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
@@ -297,8 +298,8 @@ export default function DayView({
 
       {/* All-day section */}
       {allDayEvents.length > 0 && (
-        <View style={styles.allDaySection}>
-          <Text style={styles.allDayLabel}>All Day</Text>
+        <View style={[styles.allDaySection, shaded && styles.weekend]}>
+          <Text style={[styles.allDayLabel, shaded && styles.allDayLabelShaded]}>All Day</Text>
           {allDayEvents.map((event) => {
             const { fill, text } = eventColors(event)
             return (
@@ -322,9 +323,6 @@ export default function DayView({
       {/* Time grid */}
       <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
         <View style={[styles.gridContainer, { height: TOTAL_HEIGHT }]}>
-          {/* Weekend shade, drawn first so that the hour lines stay on top of it */}
-          {shaded && <View testID="weekend-shade" style={[styles.weekendGrid, styles.weekend]} pointerEvents="none" />}
-
           {/* Hour lines */}
           {Array.from({ length: 24 }, (_, hour) => (
             <TouchableOpacity
@@ -340,6 +338,15 @@ export default function DayView({
               <View style={styles.hourLine} />
             </TouchableOpacity>
           ))}
+
+          {/* Weekend shade, over the hour lines and with its own, stronger ones: the usual line barely shows on it */}
+          {shaded && (
+            <View testID="weekend-shade" style={[styles.weekendGrid, styles.weekend]} pointerEvents="none">
+              {Array.from({ length: 24 }, (_, hour) => (
+                <View key={hour} style={[styles.weekendLine, { top: hour * HOUR_HEIGHT, borderTopColor: shadedLine(colors) }]} />
+              ))}
+            </View>
+          )}
 
           {/* Event blocks */}
           {layoutEvents.map(({ event, top, height, col, totalCols, continuesBefore, continuesAfter }) => {
@@ -443,6 +450,12 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     left: TIME_GUTTER_WIDTH,
     right: 0,
   },
+  weekendLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   headerText: {
     fontSize: 16,
     fontWeight: '600',
@@ -462,6 +475,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 11,
     color: colors.textTertiary,
     marginRight: 8,
+  },
+  // Tertiary text is under 4.5:1 on the muted surface.
+  allDayLabelShaded: {
+    color: colors.textSecondary,
   },
   allDayChip: {
     borderRadius: 4,

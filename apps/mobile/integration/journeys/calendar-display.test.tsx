@@ -207,3 +207,64 @@ it('on an iPhone the schedule shades its weekend days', async () => {
   await app.press('Schedule view')
   expect(heading(app, SATURDAY)).not.toBe(heading(app, FRIDAY))
 })
+
+const DAY_HEADING = /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, Dec(ember)? \d+$/
+/** The days of December whose number has a colour of its own: today, and a chosen day. */
+const markedToday = (app: App) => {
+  const cells = app.screen.getAllByLabel(/^December \d+,/)
+  const colour = (c: Element) => style(c.firstElementChild!).color
+  const usual = colour(monthCell(app, 'December 25'))
+  return cells.filter((c) => colour(c) !== usual).map((c) => Number(c.getAttribute('aria-label')!.match(/\d+/)![0]))
+}
+
+it('left on the calendar over two midnights: the day beside the month, its mark and the week move on', async () => {
+  const app = await renderApp({ seed: 'household' })
+  const pane = () => app.screen.getByText(DAY_HEADING).textContent
+  expect([markedToday(app), pane()]).toEqual([[1], 'Tuesday, December 1'])
+  await app.advance(16 * HOUR)
+  expect([markedToday(app), pane()]).toEqual([[2], 'Wednesday, December 2'])
+  await app.advance(24 * HOUR)
+  expect([markedToday(app), pane()]).toEqual([[3], 'Thursday, December 3'])
+
+  // A day the person chose stays; the mark still moves.
+  await app.press(/^December 10,/)
+  await app.advance(24 * HOUR)
+  // Today is now the 4th; the 10th keeps the look of a chosen day.
+  expect([markedToday(app), pane()]).toEqual([[4, 10], 'Thursday, December 10'])
+  // Back on today, over the end of the week: the week view follows.
+  await app.press('Jump to today')
+  await app.press('Week view')
+  await app.advance(2 * 24 * HOUR)
+  expect(app.screen.getByText(/^Sun 6$/)).toBeDefined()
+  expect(app.screen.queryByText(/^Sat 5$/)).toBeNull()
+})
+
+it('a day view on today moves on at midnight; a chosen day and a chosen week stay', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  await app.press('Day view')
+  const day = () => app.screen.getByText(DAY_HEADING).textContent
+  expect(day()).toBe('Tuesday, December 1')
+  await app.advance(16 * HOUR)
+  expect(day()).toBe('Wednesday, December 2')
+  await app.advance(24 * HOUR)
+  expect(day()).toBe('Thursday, December 3')
+
+  await app.press('Next day')
+  await app.press('Next day')
+  await app.advance(24 * HOUR)
+  expect(day()).toBe('Saturday, December 5')
+
+  await app.press('Week view')
+  await app.press('Next week')
+  await app.advance(2 * 24 * HOUR)
+  expect(app.screen.getByText(/^Sun 6$/)).toBeDefined()
+  expect(app.screen.getByText(/^Sat 12$/)).toBeDefined()
+})
+
+it('over the end of a month the grid follows today', async () => {
+  const app = await renderApp({ seed: 'household', now: '2026-11-30T09:00:00' })
+  expect(app.screen.getByText(/^November 2026$/)).toBeDefined()
+  await app.advance(16 * HOUR)
+  expect(app.screen.getByText(/^December 2026$/)).toBeDefined()
+  expect(markedToday(app)).toEqual([1])
+})

@@ -70,3 +70,30 @@ export function midWeek(first: Date): Date {
 
 /** Saturday and Sunday. */
 export const isWeekend = (weekday: number): boolean => weekday === 0 || weekday === 6
+
+/** What the calendar shows: the selected day, a day of the shown month and a day of the shown week. */
+export interface ShownDays {
+  selected: Date
+  month: Date
+  week: Date
+}
+
+/**
+ * What the calendar shows after a midnight (a wall display stays open for days). `was` is the 'YYYY-MM-DD' that
+ * was today. A selected day that was today moves to the new today, and then the month follows if it showed
+ * today. The week, which has no selected day, follows if it showed today. What a person chose stays. An unchanged
+ * value keeps its identity.
+ */
+export function afterMidnight(shown: ShownDays, was: string, now: Date, start: WeekStartDay): ShownDays {
+  const before = new Date(`${was}T00:00:00`)
+  const sameMonth = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
+  const followed = shown.selected.toDateString() === before.toDateString()
+  return {
+    selected: followed ? now : shown.selected,
+    month:
+      followed && sameMonth(shown.month, before) && !sameMonth(shown.month, now)
+        ? new Date(now.getFullYear(), now.getMonth(), 1)
+        : shown.month,
+    week: startOfWeek(shown.week, start).getTime() === startOfWeek(before, start).getTime() ? now : shown.week,
+  }
+}

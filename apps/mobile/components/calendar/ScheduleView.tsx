@@ -16,6 +16,7 @@ import { calTimed } from '../../lib/calendar-trace'
 import { resolveEventColor } from '../../lib/event-colors'
 import { isWeekend } from '../../lib/calendar-display'
 import { usePastEvents } from '../../hooks/usePastEvents'
+import { useTodayKey } from '../../hooks/useTodayKey'
 
 interface CalendarEvent {
   id: string
@@ -123,7 +124,9 @@ export default function ScheduleView({
   const badgeFont = calendarFontSize(10, bp)
   const isPast = usePastEvents(events, householdTimezone, dimPast)
   // The list draws its rows again when this changes.
-  const drawnWith = useMemo(() => [timeFormat, isPast, shadeWeekends], [timeFormat, isPast, shadeWeekends])
+  // The "Today" heading is the device's day (isToday above), so the device's midnight moves it.
+  const todayKey = useTodayKey()
+  const drawnWith = useMemo(() => [timeFormat, isPast, shadeWeekends, todayKey], [timeFormat, isPast, shadeWeekends, todayKey])
 
   const sections: Section[] = useMemo(() => {
     if (singleDay) {

@@ -3,7 +3,7 @@
  * saving changes, and the two "usual" starts (calendar Sunday, meal plan Monday).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import {
+import { afterMidnight,
   CALENDAR_WEEK_START,
   DEFAULT_CALENDAR_DISPLAY,
   MEAL_WEEK_START,
@@ -122,5 +122,38 @@ describe('the setting', () => {
     for (const junk of [null, '', 'banana', '7', '[]', 'null', '{"weekStart":3,"dimPast":"yes","shadeWeekends":1}', '{"weekStart":"1"}']) {
       expect(parseCalendarDisplay(junk), String(junk)).toEqual(DEFAULT_CALENDAR_DISPLAY)
     }
+  })
+})
+
+describe('afterMidnight', () => {
+  const day = (m: number, d: number) => new Date(2026, m - 1, d, 0, 0, 1)
+  const shown = (selected: Date, month = selected, week = selected) => ({ selected, month, week })
+
+  it('moves what showed today on to the new today', () => {
+    const next = afterMidnight(shown(day(12, 5)), '2026-12-05', day(12, 6), 0)
+    expect(next.selected).toEqual(day(12, 6))
+    expect(next.week).toEqual(day(12, 6))
+    // Still December: the month is the same object, so nothing is read again.
+    expect(next.month).toEqual(day(12, 5))
+  })
+
+  it('takes the month along over a month end, when it showed today', () => {
+    expect(afterMidnight(shown(day(11, 30)), '2026-11-30', day(12, 1), 0).month).toEqual(new Date(2026, 11, 1))
+    expect(afterMidnight(shown(day(11, 30), day(10, 1)), '2026-11-30', day(12, 1), 0).month).toEqual(day(10, 1))
+  })
+
+  it('leaves a chosen day, and the month it is in', () => {
+    const chosen = shown(day(11, 12), day(11, 30), day(11, 30))
+    const next = afterMidnight(chosen, '2026-11-30', day(12, 1), 0)
+    expect(next.selected).toBe(chosen.selected)
+    expect(next.month).toBe(chosen.month)
+  })
+
+  it('leaves a week that did not show today; follows one that did, over its end', () => {
+    // Saturday 5 December to Sunday 6: a new week from Sunday, the same week from Monday.
+    const other = shown(day(12, 5), day(12, 5), day(12, 20))
+    expect(afterMidnight(other, '2026-12-05', day(12, 6), 0).week).toBe(other.week)
+    const earlier = shown(day(12, 20), day(12, 5), day(12, 1))
+    expect(afterMidnight(earlier, '2026-12-05', day(12, 6), 0).week).toEqual(day(12, 6))
   })
 })
