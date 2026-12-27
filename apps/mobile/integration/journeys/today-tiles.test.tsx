@@ -25,7 +25,18 @@ vi.mock('../../components/today/TodayText', async (original) => {
     },
   }
 })
-beforeEach(() => void (drawn.texts = []))
+/** What a list's add field asked of iOS with `autoFocus`, render by render. */
+const addField = vi.hoisted(() => ({ autoFocus: [] as unknown[] }))
+vi.mock('../../components/ui/Text', async (original) => {
+  const m = await original<typeof import('../../components/ui/Text')>()
+  const { createElement, forwardRef } = await import('react')
+  const TextInput = forwardRef((props: Parameters<typeof m.TextInput>[0], ref) => {
+    if (props.accessibilityLabel === 'Add item to list') addField.autoFocus.push(props.autoFocus)
+    return createElement(m.TextInput, { ...props, ref } as never)
+  })
+  return { ...m, TextInput }
+})
+beforeEach(() => void ((drawn.texts = []), (addField.autoFocus = [])))
 
 const MINUTE = 60_000
 const AFTERNOON = '2026-12-01T15:12:00'
@@ -293,6 +304,9 @@ describe('groceries', () => {
     expect(focused()).toBe('Add item to list')
     // Read once: the same link works again, and nothing repeats it.
     expect(app.route().params.add).toBeUndefined()
+    // iOS brings up the keyboard for a field that asks for it once its screen is on, which may be after the list is read
+    // and the link is used up: the field goes on asking.
+    expect([...new Set(addField.autoFocus)]).toEqual([true])
 
     await app.type('Add item to list', 'Coffee')
     await app.submit('Add item to list')
