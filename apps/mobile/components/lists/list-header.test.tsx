@@ -91,6 +91,7 @@ vi.mock('../../hooks/mutations/useListMutations', () => {
 vi.mock('./ListItemRow', () => ({ ListItemRow: () => null }))
 vi.mock('./ListFormModal', () => ({ ListFormModal: () => null }))
 
+const { TextSizeContext } = await import('../ui/Text')
 const { adminUnlock, registerPinPrompter } = await import('../../lib/pin-guard')
 const { ListDetail } = await import('./ListDetail')
 
@@ -264,6 +265,24 @@ describe('the bar of a pushed list', () => {
     document.body.innerHTML = ''
     state.list = list()
     expect(all(open(), 'More')[0].getAttribute('aria-disabled')).not.toBe('true')
+  })
+})
+
+describe('with the app\'s Extra large text', () => {
+  const large = () =>
+    mount(createElement(TextSizeContext.Provider, { value: { textScale: 1.5, osScale: 1, spacing: 'compact' } }, createElement(ListDetail, { id: 'l1' } as never))).host
+  const size = (el: Element) => style(el.querySelector('span')!).fontSize
+
+  it('grows the name in the bar only as far as Large', () => {
+    expect(size(bar(large(), 'bar-title'))).toBe(17 * 1.25)
+  })
+
+  it('grows the row below the bar all the way, and lets it wrap', () => {
+    const host = large()
+    for (const label of ['Send to Kroger', 'Organize', 'Clear checked. Removes 1 item that is checked']) {
+      expect(size(all(host, label)[0])).toBe(15 * 1.5)
+    }
+    expect(style(all(host, 'Send to Kroger')[0].parentElement!)).toMatchObject({ flexWrap: 'wrap' })
   })
 })
 

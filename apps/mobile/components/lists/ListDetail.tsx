@@ -421,8 +421,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
 
   // null: no colour, and the name is plain text.
   const color = list ? listColorOf(list) : null;
-  // In the native header bar (the phone's list screen) the name and the actions share a fixed height and width with
-  // the back button, so they take no more than Large of the text size setting.
+  // In the native header bar (the pushed list screen) the name shares a fixed height with the back button and "More",
+  // so it takes no more than Large of the text size setting.
   const headerTextCap = embedded ? undefined : TEXT_SCALE.large;
   const nameText = (
     <Text
@@ -499,7 +499,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       disabled={!list}
     >
       <MaterialCommunityIcons name={LIST_TYPE_ICONS[listType]} size={18} color={accent} />
-      <Text maxTextScale={headerTextCap} style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
+      <Text style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
     </TouchableOpacity>
   );
 
@@ -514,7 +514,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityHint="Search Kroger for the unchecked items and add the ones you pick to your Kroger cart"
     >
       <MaterialCommunityIcons name="cart-arrow-right" size={18} color={accent} />
-      <Text maxTextScale={headerTextCap} style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
+      <Text style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
     </TouchableOpacity>
   ) : null;
 
@@ -525,7 +525,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityRole="button"
       accessibilityLabel="Delete list"
     >
-      <Text maxTextScale={headerTextCap} style={styles.deleteButtonText}>Delete</Text>
+      <Text style={styles.deleteButtonText}>Delete</Text>
     </TouchableOpacity>
   );
 
