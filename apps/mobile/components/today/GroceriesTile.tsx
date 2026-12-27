@@ -11,8 +11,9 @@ import { useListsQuery } from '../../hooks/queries/useListsQuery'
 import { GROCERIES_LIST_NAME } from '../../lib/list-types'
 import { logError } from '../../lib/logger'
 import { groceryList, groceryWords } from '../../lib/today/groceries'
+import { buttonBelow } from '../../lib/today/layout'
 import type { TileProps, TodayTile } from './tile'
-import { buttonBelow, TileButton, TileCard, TileHeading, TileOpen, tileText, TileUnread, TileWaiting, useTileRead } from './TileCard'
+import { TileButton, TileCard, TileHeading, TileOpen, tileText, TileUnread, TileWaiting, useTileRead } from './TileCard'
 import { TodayText } from './TodayText'
 
 const LABEL = 'Groceries'
@@ -50,7 +51,8 @@ function GroceriesTileView({ metrics, width }: TileProps) {
   const words = known ? groceryWords(list?.open ?? 0) : ''
   // A number to buy is large; "Nothing to buy" is a quiet line.
   const wordsSize = list?.open ? metrics.size.count : metrics.size.message
-  const below = buttonBelow(metrics, width, { text: words, size: wordsSize }, { text: 'Add', icon: true })
+  // The heading stands beside the button too.
+  const below = buttonBelow(metrics, width, [{ text: LABEL, size: metrics.size.tileLabel, icon: true }, { text: words, size: wordsSize }], { text: 'Add', icon: true })
   const heading = <TileHeading metrics={metrics} icon="cart-outline" label={LABEL} />
   if (!known && read.failed) {
     return (

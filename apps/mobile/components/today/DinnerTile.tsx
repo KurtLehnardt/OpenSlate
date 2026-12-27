@@ -13,9 +13,10 @@ import { occurrencesBySlot, slotKeyOf, slotView } from '../../lib/meal-repeat'
 import { categoriesOf, categoryTint, type MealCategory } from '../../lib/meal-plan/categories'
 import { cellSentence } from '../../lib/meal-sheet'
 import { dinnerEvents, sidesLine } from '../../lib/today/dinner'
+import { buttonBelow } from '../../lib/today/layout'
 import { useAppTheme } from '../../theme'
 import type { ShownTile, TileProps, TodayTile } from './tile'
-import { buttonBelow, TileButton, TileCard, TileHeading, TileOpen, tileText, TileUnread, TileWaiting, useTileRead } from './TileCard'
+import { TileButton, TileCard, TileHeading, TileOpen, tileText, TileUnread, TileWaiting, useTileRead } from './TileCard'
 import { TodayText } from './TodayText'
 
 const NOT_PLANNED = 'Not planned'
@@ -81,7 +82,7 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
     )
   }
 
-  const below = buttonBelow(metrics, width, { text: NOT_PLANNED, size: metrics.size.message }, { text: 'Plan' })
+  const below = buttonBelow(metrics, width, [{ text: NOT_PLANNED, size: metrics.size.message }], { text: 'Plan' })
   return (
     <TileCard metrics={metrics}>
       {heading}

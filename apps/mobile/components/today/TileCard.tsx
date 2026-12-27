@@ -6,17 +6,13 @@ import React, { useCallback, useRef, useState, type ComponentProps, type ReactNo
 import { StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useImpatient } from '../../hooks/useTodayAgenda'
-import { lineHeight, type TodayMetrics } from '../../lib/today/layout'
-import { textWidth } from '../../lib/today/text-width'
+import { lineHeight, TILE_EDGE, type TodayMetrics } from '../../lib/today/layout'
 import { MIN_TAP_TARGET, useAppTheme } from '../../theme'
 import { TodayText } from './TodayText'
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name']
 
-const BUTTON_PADDING_X = 20
 const BUTTON_PADDING_Y = 6
-const ICON_GAP = 6
-const BORDER = 1
 
 export const tileText = (fontSize: number) => ({ fontSize, lineHeight: lineHeight(fontSize) })
 
@@ -28,7 +24,7 @@ export function TileCard({ metrics: { tile }, tint, children }: { metrics: Today
       style={{
         backgroundColor: tint ?? colors.surface,
         borderColor: tint ?? colors.border,
-        borderWidth: BORDER,
+        borderWidth: TILE_EDGE.border,
         borderRadius: 20,
         paddingVertical: tile.paddingVertical,
         paddingHorizontal: tile.paddingHorizontal,
@@ -92,15 +88,6 @@ export function TileOpen({
       {children}
     </TouchableOpacity>
   )
-}
-
-/** Whether a button cannot stand beside `words` in a tile of this width, and goes below them. */
-export function buttonBelow(metrics: TodayMetrics, width: number, words: { text: string; size: number }, button: { text: string; icon?: boolean }): boolean {
-  const { factor, size, tile, tileGap } = metrics
-  const inner = width - 2 * (tile.paddingHorizontal + BORDER)
-  const icon = button.icon ? size.action * factor + ICON_GAP : 0
-  const buttonWidth = Math.max(MIN_TAP_TARGET, textWidth(button.text, size.action) * factor + icon + 2 * BUTTON_PADDING_X)
-  return textWidth(words.text, words.size) * factor + tileGap + buttonWidth > inner
 }
 
 interface TileButtonProps {
@@ -200,16 +187,16 @@ export function TileWaiting({ metrics, what }: { metrics: TodayMetrics; what: st
 }
 
 const styles = StyleSheet.create({
-  heading: { flexDirection: 'row', alignItems: 'center', gap: ICON_GAP },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: TILE_EDGE.iconGap },
   headingText: { flex: 1, fontWeight: '600' },
   open: { minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
   button: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: ICON_GAP,
+    gap: TILE_EDGE.iconGap,
     minWidth: MIN_TAP_TARGET,
-    paddingHorizontal: BUTTON_PADDING_X,
+    paddingHorizontal: TILE_EDGE.buttonPadding,
     paddingVertical: BUTTON_PADDING_Y,
   },
   buttonText: { fontWeight: '600' },

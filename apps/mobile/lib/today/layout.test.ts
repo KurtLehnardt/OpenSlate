@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RAIL_WIDTH } from '../tab-shell'
-import { MIN_AGENDA_HEIGHT, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
+import { MIN_AGENDA_HEIGHT, buttonBelow, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
 import { firstThatFits, textLines, textWidth } from './text-width'
 
 const TWELVE = ['10:30 PM', '12:30 AM']
@@ -141,6 +141,18 @@ describe('tiles', () => {
     expect(metrics({ isPad: false, width: 393, height: 710 }).tile.button).toBe(44)
     expect(metrics({ factor: 1.25 }).tile.button).toBe(65)
     expect(metrics({ factor: 0.82 }).tile.button).toBe(52)
+  })
+
+  it('a button goes below the words of its tile when its heading or its line would not fit beside it', () => {
+    const add = { text: 'Add', icon: true }
+    const groceries = (words: string, size: number) => [{ text: 'Groceries', size: 20, icon: true }, { text: words, size }]
+    const wall = metrics()
+    expect(buttonBelow(wall, 332, groceries('Nothing to buy', wall.size.message), add)).toBe(false)
+    expect(buttonBelow(wall, 332, groceries('128 to buy', wall.size.count), add)).toBe(false)
+    // On a 320 pt window with the largest text the number is short, the heading is not.
+    const phone = metrics({ width: 320, height: 768, factor: 2, isPad: false })
+    expect(buttonBelow(phone, 288, [{ text: '7', size: phone.size.count }], add)).toBe(false)
+    expect(buttonBelow(phone, 288, groceries('7', phone.size.count), add)).toBe(true)
   })
 
   it('beside the agenda: a column that is higher than the room makes the page longer by what it lacks', () => {

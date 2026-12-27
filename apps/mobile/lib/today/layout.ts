@@ -265,3 +265,22 @@ export function tileColumnRoom(metrics: TodayMetrics, height: number, bottom: nu
   const room = height - metrics.top - metrics.headerHeight - metrics.gap - bottom
   return { room, over: tilesHeight > room + 0.5 ? tilesHeight - room : 0 }
 }
+
+/** A tile card's edge, a button's side padding and the space beside an icon. */
+export const TILE_EDGE = { border: 1, buttonPadding: 20, iconGap: 6 }
+
+/**
+ * Whether a button cannot stand beside the lines of its tile, `width` wide, and goes below them. An icon is as wide as
+ * its text is high, and stands before it.
+ */
+export function buttonBelow(
+  { factor, size, tile, tileGap }: TodayMetrics,
+  width: number,
+  lines: readonly { text: string; size: number; icon?: boolean }[],
+  button: { text: string; icon?: boolean }
+): boolean {
+  const widthOf = (text: string, fontSize: number, icon?: boolean) => (textWidth(text, fontSize) + (icon ? fontSize : 0)) * factor + (icon ? TILE_EDGE.iconGap : 0)
+  const inner = width - 2 * (tile.paddingHorizontal + TILE_EDGE.border)
+  const words = Math.max(...lines.map((l) => widthOf(l.text, l.size, l.icon)))
+  return words + tileGap + widthOf(button.text, size.action, button.icon) + 2 * TILE_EDGE.buttonPadding > inner
+}
