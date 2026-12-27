@@ -16,7 +16,7 @@ import { dimmedColors } from '../../theme/dim'
 const h = vi.hoisted(() => ({
   theme: 'light' as string,
   appState: new Set<(s: string) => void>(),
-  commits: 0,
+  layout: 750,
 }))
 
 vi.mock('react-native', async () => {
@@ -69,7 +69,7 @@ vi.mock('../../theme', async () => ({
   },
 }))
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1024, breakpoint: 'medium' }) }))
-vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [750, () => {}] }))
+vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [h.layout, () => {}] }))
 vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 vi.mock('../../hooks/usePeriodSwipe', () => ({ usePeriodSwipe: () => ({ panHandlers: {}, accessibilityAction: () => {} }) }))
 vi.mock('../../hooks/useTimeFormat', () => ({
@@ -96,6 +96,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 26, 12, 0))
   h.theme = 'light'
   h.appState.clear()
+  h.layout = 750
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -160,6 +161,12 @@ describe('month grid: the week start', () => {
     expect(headers(host)).toEqual(names)
     expect(rowDays(host, 1)).toEqual(first)
     expect(rowDays(host, 31)).toEqual(last)
+  })
+
+  it('lays the open month out again when the week start changes', () => {
+    const m = month()
+    m.rerender(createElement(MonthView, { ...monthProps, weekStart: 1 }))
+    expect(rowDays(m.host, 1)).toEqual(['', '1', '2', '3', '4', '5', '6'])
   })
 
   it('lays a multi-day event over the columns of the chosen week', () => {
@@ -230,6 +237,13 @@ describe.each(Object.keys(THEMES))('shade weekends, %s', (theme) => {
     expect(heading('2026-12-26')).toBe(palette().primaryLight)
   })
 
+  it('month: the count of further events reads on a shaded cell', () => {
+    const many = Array.from({ length: 6 }, (_, i) => event(`m${i}`, `M${i}`, '2026-12-19T09:00:00', '2026-12-19T10:00:00'))
+    const more = (over: object) => style(Array.from(cell(month({ events: many, ...over }).host, 19).querySelectorAll('span')).find((e) => e.textContent!.startsWith('+'))).color
+    expect(more({ shadeWeekends: true })).toBe(palette().textSecondary)
+    expect(more({})).not.toBe(palette().textSecondary)
+  })
+
   it('is off unless asked for', () => {
     const shade = palette().surfaceSecondary
     const m = month()
@@ -269,7 +283,15 @@ describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme)
     if (view === week) expect(drawn(host, 'School fair', 'School fair')).toEqual(faded())
   })
 
-  it('month: title chips and dots', () => {
+  it('month: the dots of a narrow grid', () => {
+    const narrow = month({ dimPast: true, events: [DONE, NEXT] })
+    h.layout = 300
+    const dots = () => Array.from(cell(narrow.host, 26).lastElementChild!.children, (c) => style(c).backgroundColor)
+    narrow.rerender(createElement(MonthView, { ...monthProps, dimPast: true, events: [DONE, NEXT] }))
+    expect(dots()).toEqual([dim().fill, RED])
+  })
+
+  it('month: title chips', () => {
     const { host } = month({ dimPast: true })
     expect(style(textEl(cell(host, 26), 'Swim lesson').parentElement).backgroundColor).toBe(dim().fill)
     expect(style(textEl(cell(host, 26), 'Swim lesson')).color).toBe(dim().text)
@@ -281,6 +303,15 @@ describe.each(['light', 'dark', 'high-contrast'])('dim past events, %s', (theme)
     const { host } = month({ dimPast: true, events: [span('a', 'Fair', '2026-12-21', '2026-12-22'), span('b', 'Camp', '2026-12-24', '2026-12-26')] })
     expect(drawn(host, 'Fair', 'Fair')).toEqual(faded())
     expect(drawn(host, 'Camp', 'Camp')[0]).toBe(RED)
+  })
+
+  it('schedule: the initials of who goes are quieter too', () => {
+    const assignees = [{ id: 'm', name: 'Robin', color: MEMBER_COLORS[0] }]
+    const { host } = schedule({ dimPast: true, events: [{ ...DONE, assignees }, { ...NEXT, assignees }] })
+    const quiet = dimmedColors(MEMBER_COLORS[0], palette())
+    const initial = (title: string) => textEl(labelled(host, title), 'R')
+    expect([style(initial('Swim lesson').parentElement).backgroundColor, style(initial('Swim lesson')).color]).toEqual([quiet.fill, quiet.text])
+    expect(style(initial('Pizza night').parentElement).backgroundColor).toBe(MEMBER_COLORS[0])
   })
 
   it('schedule: title, place and dot are quieter', () => {

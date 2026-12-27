@@ -101,3 +101,40 @@ it('a change of the week start moves an open week view at once, around the same 
     ['Mon 30', 'Tue 1', 'Wed 2', 'Thu 3', 'Fri 4', 'Sat 5', 'Sun 6']
   )
 })
+
+it('on an iPhone the month grid, the day and the schedule take the settings too', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  await addEvents(app)
+  await app.navigate('/settings/appearance')
+  await app.press('Week starts on: Monday')
+  await app.press('Dim past events')
+  await app.press('Shade weekends')
+  await app.navigate('/calendar')
+
+  expect(monthHeader(app)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+  expect(style(monthCell(app, 'December 5')).backgroundColor).toBeDefined()
+  const [past, ahead] = dots(app, 'December 1')
+  expect(past).not.toBe(ahead)
+
+  await app.press('Day view')
+  expect(block(app, 'Early swim')).not.toBe(block(app, 'Choir'))
+  expect(app.screen.queryByTestId('weekend-shade')).toBeNull()
+  for (let i = 0; i < 4; i++) await app.press('Next day')
+  expect(app.screen.getByTestId('weekend-shade')).toBeDefined()
+
+  await app.press('Jump to today')
+  await app.press('Schedule view')
+  const title = (name: string) => style(app.screen.getByText(new RegExp(`^${name}$`)))
+  expect(title('Early swim').color).not.toBe(title('Choir').color)
+})
+
+it('the Today button brings back the week of today', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await app.press('Calendar tab')
+  await app.press('Week view')
+  await app.press('Next week')
+  await app.press('Next week')
+  expect(app.screen.queryByText(/^Tue 1$/)).toBeNull()
+  await app.press('Jump to today')
+  expect(app.screen.getByText(/^Tue 1$/)).toBeDefined()
+})
