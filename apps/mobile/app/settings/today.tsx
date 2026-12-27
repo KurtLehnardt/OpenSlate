@@ -1,0 +1,63 @@
+import React, { useMemo } from 'react'
+import { ScrollView, StyleSheet, View } from 'react-native'
+import { Text } from '../../components/ui/Text'
+import { ToggleRow } from '../../components/ui/ToggleRow'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { isPadDevice } from '../../hooks/useDeviceMode'
+import { useSetShowToday, useTodaySettings } from '../../hooks/useTodaySettings'
+import { useAppTheme, type Palette } from '../../theme'
+
+/**
+ * Settings > Display > Today screen (docs/specs/today-screen.md 6). Like Appearance it asks for no PIN: nothing here
+ * deletes or reveals anything new. The row that leads here is on iPads only, but a link can open it anywhere.
+ */
+export default function TodaySettingsScreen() {
+  const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const contentStyle = useContentStyle('form')
+  const { show } = useTodaySettings()
+  const setShow = useSetShowToday()
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
+      {isPadDevice() ? (
+        <>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            On this device
+          </Text>
+          <View style={styles.card}>
+            <ToggleRow
+              label="Show Today"
+              hint="The first tab. The other tabs stay where they are."
+              value={show}
+              onValueChange={(next) => void setShow(next)}
+            />
+          </View>
+          <Text style={styles.note}>
+            Today shows the calendars that are turned on for this device: to keep a calendar off this display, turn it
+            off in Settings, Calendars.
+          </Text>
+        </>
+      ) : (
+        <Text style={styles.note}>The Today screen is not available on this device yet.</Text>
+      )}
+    </ScrollView>
+  )
+}
+
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { paddingVertical: 20 },
+    sectionTitle: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+      marginBottom: 8,
+      marginLeft: 4,
+    },
+    card: { backgroundColor: colors.surface, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 },
+    note: { fontSize: 13, color: colors.textSecondary, marginTop: 8, marginHorizontal: 4 },
+  })

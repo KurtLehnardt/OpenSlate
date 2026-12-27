@@ -183,6 +183,31 @@ export function createExternalCombine(hold: () => boolean): (results: readonly P
   }
 }
 
+/** What useExternalEvents reads with its `status` option. */
+export interface ExternalStatusResult {
+  events: ExternalEvent[]
+  /** Some provider has not answered yet, neither with events nor with a failure. */
+  pending: boolean
+}
+
+/**
+ * `merge` (createExternalCombine), and whether some provider has never answered. Once each has, a new range does not
+ * make it pending again: the events of the last one are held. The same object is given until either part changes.
+ */
+export function createExternalStatusCombine(
+  merge: (results: readonly ProviderListResult[]) => ExternalEvent[]
+): (results: readonly ProviderListResult[]) => ExternalStatusResult {
+  const answered: boolean[] = []
+  let last: ExternalStatusResult = { events: NONE, pending: true }
+  return (results) => {
+    results.forEach((r, i) => (answered[i] ||= !r.isPending))
+    const events = merge(results)
+    const pending = !results.every((_, i) => answered[i])
+    if (events !== last.events || pending !== last.pending) last = { events, pending }
+    return last
+  }
+}
+
 /**
  * Read every provider's events for `range` into the query cache ahead of time
  * (the months either side of the one on screen). A range already cached and
@@ -246,12 +271,13 @@ function refetchExternalEvents(queryClient: QueryClient): Promise<unknown> {
  * on screen, so one instance is enough. Pass a `null` range to read nothing.
  * `staleTime` is how old an entry may be before an observer coming onto it
  * reads it again (see screenProviderEventsQuery). While a new range is being
- * read, each provider's events for the last range are kept (createExternalCombine).
+ * read, each provider's events for the last range are kept (createExternalCombine). `status` fills `pending`; without
+ * it `pending` is false, and the caller is not drawn again for it.
  */
 export function useExternalEvents(
   range: ExternalRange | null,
-  options: { poll?: boolean; staleTime?: number } = {}
-): { events: ExternalEvent[]; refresh: () => Promise<unknown> } {
+  options: { poll?: boolean; staleTime?: number; status?: boolean } = {}
+): { events: ExternalEvent[]; refresh: () => Promise<unknown>; pending: boolean } {
   const queryClient = useQueryClient()
   // Under the external events key, so the foreground and permission handlers that invalidate it ask again.
   const { data: active = false } = useQuery({
@@ -262,12 +288,19 @@ export function useExternalEvents(
   // Read by the combine, which TanStack also calls outside render (when a query answers).
   const hasRange = useRef(range !== null)
   hasRange.current = range !== null
-  const [combine] = useState(() => createExternalCombine(() => hasRange.current))
+  const [combine] = useState((): ((results: readonly ProviderListResult[]) => ExternalEvent[] | ExternalStatusResult) => {
+    const merge = createExternalCombine(() => hasRange.current)
+    return options.status ? createExternalStatusCombine(merge) : merge
+  })
   const results = useQueries({ queries: externalEventsQueries(range, options.staleTime), combine })
   const refresh = useCallback(
     () => (range ? refetchExternalEvents(queryClient) : Promise.resolve()),
     [queryClient, range]
   )
   useExternalRefresh(refresh, range !== null && poll)
-  return useMemo(() => ({ events: results, refresh }), [results, refresh])
+  const noRange = range === null
+  return useMemo(
+    () => (Array.isArray(results) ? { events: results, refresh, pending: false } : { events: results.events, refresh, pending: results.pending && !noRange }),
+    [results, refresh, noRange]
+  )
 }

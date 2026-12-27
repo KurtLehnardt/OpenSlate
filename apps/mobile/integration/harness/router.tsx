@@ -13,7 +13,8 @@
  *     `presentation` so a test can see that a modal was presented.
  *   - Tabs keeps each visited tab mounted, shows the active one, and draws
  *     the tab bar: the layout's own `tabBar` (RailTabBar on a wide iPad) with
- *     the props bottom-tabs gives it, or a plain bar of tab buttons.
+ *     the props bottom-tabs gives it, or a plain bar of tab buttons (none for
+ *     a tab with `href: null`).
  *
  * Hooks: useRouter (push, replace, navigate, back, canGoBack, dismiss,
  * dismissAll, dismissTo, setParams, home), useLocalSearchParams,
@@ -623,11 +624,17 @@ function StackNavigator({ screenOptions, children }: { screenOptions?: OptionsAr
   )
 }
 
+/** `href: null` as expo-router 6 hands it on (layouts/TabsClient): the tab stays registered and its bar item is not drawn. */
+function withoutHref({ href, ...options }: Record<string, unknown>): Record<string, unknown> {
+  return href === null ? { ...options, tabBarItemStyle: { display: 'none' }, tabBarButton: () => null } : options
+}
+
 function DefaultTabBar({ state, descriptors, navigation }: TabBarProps) {
   return (
     <View accessibilityRole="tablist" testID="tab-bar">
       {state.routes.map((route, i) => {
         const o = descriptors[route.key].options
+        if ((o.tabBarItemStyle as { display?: string } | undefined)?.display === 'none') return null
         const label = (typeof o.tabBarLabel === 'string' ? o.tabBarLabel : (o.title as string | undefined)) ?? route.name
         return (
           <TouchableOpacity
@@ -670,7 +677,7 @@ function TabsNavigator({ screenOptions, tabBar, children }: { screenOptions?: Op
   const routes: TabRoute[] = names.map((name) => ({ key: `${layoutKey}:${name}`, name, params: nav.state.entries.find((e) => e.node.name === name)?.params }))
   const optionsFor = (name: string, key: string) => {
     const fake = { key, node: { kind: 'leaf', name } as ChildNode, params: {} } as Entry
-    return { ...resolveOptions(screenOptions, fake), ...resolveOptions(configs.find((c) => c.name === name)?.options, fake) }
+    return { ...resolveOptions(screenOptions, fake), ...withoutHref(resolveOptions(configs.find((c) => c.name === name)?.options, fake)) }
   }
   const descriptors: TabBarProps['descriptors'] = {}
   for (const r of routes) descriptors[r.key] = { options: optionsFor(r.name, r.key), route: r, navigation: {}, render: () => null }

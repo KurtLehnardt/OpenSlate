@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest'
+import { RAIL_WIDTH } from '../tab-shell'
+import { MIN_AGENDA_HEIGHT, planAgenda, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
+import { firstThatFits, textLines, textWidth } from './text-width'
+
+const TWELVE = ['10:30 PM', '12:30 AM']
+const metrics = (over: Partial<MetricsInput> = {}) => todayMetrics({ width: 928, height: 744, factor: 1, spacing: 'compact', isPad: true, times: TWELVE, ...over })
+
+describe('todayForm', () => {
+  it.each([
+    ['iPad in landscape, beside the rail', 1024 - RAIL_WIDTH, 744, 1, 'wide'],
+    ['the largest iPad in landscape', 1366 - RAIL_WIDTH, 1000, 1, 'wide'],
+    ['the narrowest window with the rail', 996 - RAIL_WIDTH, 744, 1, 'wide'],
+    ['the widest window without it', 995, 700, 1, 'wide'],
+    ['iPad in portrait', 768, 954, 1, 'medium'],
+    ['two thirds of Split View', 678, 694, 1, 'medium'],
+    ['iPhone in landscape', 852, 340, 1, 'medium'],
+    ['a wide but low window', 1000, 599, 1, 'medium'],
+    ['half of Split View', 507, 694, 1, 'narrow'],
+    ['one third of Split View', 320, 694, 1, 'narrow'],
+    ['iPhone in portrait', 393, 710, 1, 'narrow'],
+  ] as const)('%s', (_, width, height, factor, form) => expect(todayForm({ width, height, factor })).toBe(form))
+
+  it('larger text: wide up to 1.25, medium up to 1.5, narrow above', () => {
+    const forms = (width: number) => [1, 1.25, 1.26, 1.5, 1.51, 2].map((factor) => todayForm({ width, height: 744, factor }))
+    expect(forms(928)).toEqual(['wide', 'wide', 'medium', 'medium', 'narrow', 'narrow'])
+    expect(forms(768)).toEqual(['medium', 'medium', 'medium', 'medium', 'narrow', 'narrow'])
+    expect(forms(599)).toEqual(Array(6).fill('narrow'))
+  })
+  it('the edges of each form', () => {
+    expect([879, 880].map((width) => todayForm({ width, height: 600, factor: 1 }))).toEqual(['medium', 'wide'])
+    expect([599, 600].map((width) => todayForm({ width, height: 600, factor: 1 }))).toEqual(['narrow', 'medium'])
+  })
+})
+
+it('the total text factor never passes 2', () => {
+  expect(totalTextFactor(1, 1)).toBe(1)
+  expect(totalTextFactor(1.25, 1)).toBe(1.25)
+  expect(totalTextFactor(1, 1.35)).toBe(1.35)
+  expect(totalTextFactor(1, 3.12)).toBe(2)
+  expect(totalTextFactor(1.5, 2)).toBe(2)
+})
+
+describe('todayMetrics', () => {
+  it('sizes for the wall, and for reading from close by', () => {
+    expect(metrics().size).toMatchObject({ date: 40, clock: 56, chip: 22, chipDetail: 20, label: 24, cardTitle: 40, cardAvatar: 48, time: 24, title: 28, second: 22, avatar: 36, heading: 22, footer: 22 })
+    const narrow = metrics({ width: 393 })
+    expect(narrow.size).toMatchObject({ date: 28, chip: 17, chipDetail: 15, label: 17, cardTitle: 28, cardAvatar: 36, time: 17, title: 20, second: 17, avatar: 28, heading: 17, footer: 17 })
+    expect(narrow.clockSize).toBe(0)
+    // A phone in landscape has the medium form in the small sizes, and no clock.
+    const phone = metrics({ width: 852, height: 340, isPad: false })
+    expect([phone.form, phone.size, phone.clockSize]).toEqual(['medium', narrow.size, 0])
+  })
+  it('fixed heights grow with the text, the clock up to 1.25 and the date up to 1.5', () => {
+    const at = (factor: number, width = 928) => metrics({ factor, width })
+    expect([at(1).row.minHeight, at(1.25).row.minHeight, at(1.5).row.minHeight]).toEqual([60, 75, 90])
+    expect([at(1).footerHeight, at(1.25).footerHeight]).toEqual([46, 58])
+    expect([at(1).clockSize, at(1.25).clockSize, at(1.5).clockSize]).toEqual([56, 70, 70])
+    expect([at(1.25).dateSize, at(1.5).dateSize, at(2).dateSize]).toEqual([50, 60, 42])
+  })
+  it('"roomy" gives rows and gaps more air', () => {
+    const roomy = metrics({ spacing: 'roomy' })
+    expect([roomy.gap, roomy.row.minHeight, roomy.row.paddingVertical, roomy.chip.minHeight]).toEqual([12, 72, 9, 53])
+  })
+  it('every target is at least 44 high', () => {
+    for (const width of [320, 393, 507, 678, 768, 928, 1270]) for (const isPad of [true, false]) {
+      const m = metrics({ width, isPad })
+      expect(Math.min(m.row.minHeight, m.now.minHeight, m.chip.minHeight, m.footerHeight)).toBeGreaterThanOrEqual(44)
+    }
+  })
+  it('the column of times holds the longest time and "All day", and is narrower with 24 hours', () => {
+    const [h12, h24] = [metrics(), metrics({ times: ['22:30'] })]
+    expect(h12.timeColumn).toBeGreaterThanOrEqual(104)
+    expect(h12.timeColumn).toBeLessThan(118)
+    expect(h24.timeColumn).toBeLessThan(h12.timeColumn - 15)
+  })
+  it('the time goes above the title only where the two do not fit side by side; the largest text is never cut', () => {
+    expect(metrics({ width: 320 })).toMatchObject({ stacked: false, uncut: false })
+    expect(metrics({ width: 320, factor: 1.25 })).toMatchObject({ stacked: true, uncut: true })
+    expect(metrics({ width: 768, factor: 2 })).toMatchObject({ stacked: false, uncut: true })
+  })
+  it('the tiles get the column of the design', () => {
+    expect([metrics().tileColumn, metrics({ width: 1199 }).tileColumn, metrics({ width: 1200 }).tileColumn]).toEqual([332, 332, 400])
+  })
+})
+
+describe('unitHeights: the design, before anything is measured', () => {
+  const m = metrics()
+  // The agenda beside the tiles.
+  const h = unitHeights(m, 528)
+  it('one line', () => {
+    expect(h.chips([{ title: 'Grandma is visiting', detail: true }, { title: 'Library books due', detail: false }])).toBe(62)
+    expect(h.chips([{ title: 'No school', detail: false }])).toBe(44)
+    expect(h.running({ title: 'Piano lesson', avatars: 1 })).toBe(74)
+    expect(h.card({ title: 'Soccer practice', avatars: 2 }, true)).toBe(161)
+    expect(h.row({ title: 'Swim class', avatars: 1 })).toBe(60)
+    expect(h.dayRow({ title: 'Dentist', avatars: 1 })).toBe(94)
+    expect(h.calm()).toBe(152)
+  })
+  it('a long title takes two lines, never three', () => {
+    expect(h.row({ title: 'Parent-teacher conference', avatars: 2 })).toBe(80)
+    expect(h.row({ title: 'Pick up the cousins at the airport and drive them home', avatars: 1 })).toBe(80)
+    expect(h.card({ title: 'Regional science fair, setting up the volcano and the posters', avatars: 3 }, true)).toBe(209)
+  })
+})
+
+describe('planAgenda', () => {
+  const plan = (over: Partial<Parameters<typeof planAgenda>[0]> = {}) =>
+    planAgenda({ form: 'wide', available: 600, footer: 55, fixed: 231, running: [74], rows: [60, 60, 60, 60, 60, 60], gap: 8, ...over })
+  it('shows the whole rows that fit', () => {
+    // 231 + 74 + 8 + 8 = 321, so 279 are left.
+    expect(plan()).toEqual({ scroll: false, running: 1, rows: 4 })
+    expect(plan({ available: 621 })).toMatchObject({ rows: 5 })
+    expect(plan({ available: 620 })).toMatchObject({ rows: 4 })
+    expect(plan({ rows: [] })).toMatchObject({ rows: 0 })
+  })
+  it('never more than two running events, and only one where the second does not fit', () => {
+    expect(plan({ running: [74, 74, 74] })).toMatchObject({ scroll: false, running: 2 })
+    expect(plan({ running: [74, 74], available: 390 })).toEqual({ scroll: false, running: 1, rows: 1 })
+  })
+  it('scrolls as a whole when the card does not fit, and in the medium form below 420', () => {
+    expect(plan({ available: 230 })).toEqual({ scroll: true, running: 1, rows: 6 })
+    expect(plan({ available: 300, running: [74, 74, 74] })).toEqual({ scroll: true, running: 2, rows: 6 })
+    expect(plan({ form: 'medium', available: MIN_AGENDA_HEIGHT - 56 }).scroll).toBe(true)
+    expect(plan({ form: 'medium', available: MIN_AGENDA_HEIGHT - 55 }).scroll).toBe(false)
+    expect(plan({ available: MIN_AGENDA_HEIGHT - 56 }).scroll).toBe(false)
+  })
+  it('the narrow form always scrolls', () => {
+    expect(plan({ form: 'narrow', available: 5000 }).scroll).toBe(true)
+  })
+})
+
+describe('textWidth', () => {
+  // Measured with the system font (bold at 40, semibold at 24).
+  it.each([
+    ['Wednesday, September 29', 40, 496.9],
+    ['Wed, September 29', 40, 364.3],
+    ['Wed, Sep 29', 40, 230.8],
+    ['Thursday, May 13', 40, 320.9],
+    ['10:30 PM', 24, 103.9],
+    ['All day', 24, 73],
+    ['1 more later, 3 earlier: see the whole day', 24, 429.4],
+  ])('%s: not less than it is, and at most a tenth more', (text, size, real) => {
+    expect(textWidth(text, size)).toBeGreaterThanOrEqual(real)
+    expect(textWidth(text, size)).toBeLessThan(real * 1.1)
+  })
+  it('the first form that fits, the last when none does', () => {
+    const forms = ['Wednesday, September 29', 'Wed, September 29', 'Wed, Sep 29']
+    expect([800, 400, 260, 10].map((w) => firstThatFits(forms, 40, w))).toEqual([forms[0], forms[1], forms[2], forms[2]])
+  })
+  it('lines', () => {
+    expect(textLines('Swim class', 28, 300)).toBe(1)
+    expect(textLines('Parent-teacher conference', 28, 300)).toBe(2)
+    expect(textLines('one two three four five six seven eight nine', 28, 100, 2)).toBe(2)
+    expect(textLines('Donaudampfschifffahrtsgesellschaft', 28, 200)).toBeGreaterThan(2)
+    expect(textLines('', 28, 200)).toBe(1)
+  })
+})

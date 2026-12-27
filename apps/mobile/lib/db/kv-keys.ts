@@ -121,6 +121,12 @@ export const KV_KEYS = {
    */
   keepScreenOn: 'display.keepScreenOn',
   /**
+   * The Today screen on this device (docs/specs/today-screen.md 6, lib/today/settings.ts): JSON { show?: boolean }.
+   * Absent, or a missing field, means "not chosen". Device preference, this device only (a wall iPad shows Today, a
+   * parent's phone does not): never synced and not in BACKUP_KV_KEYS.
+   */
+  todayDevice: 'today.device',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once

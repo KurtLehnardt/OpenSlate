@@ -22,6 +22,19 @@ export interface CalendarEventsOptions {
   awaitLocal?: boolean
   /** The name of the merge in the calendar timing trace. */
   trace?: 'screen.merge' | 'day.merge'
+  /** True fills `status`. Left out, a screen is not drawn again for what it does not show. */
+  status?: boolean
+}
+
+export interface CalendarEventsStatus {
+  /** OpenSlate's own events have not been read yet. */
+  loading: boolean
+  /** Everything has answered at least once: only now does an empty list mean that nothing is planned. */
+  complete: boolean
+  /** OpenSlate's own events could not be read, and there are none from before. */
+  failed: boolean
+  /** Reads everything again. */
+  retry: () => void
 }
 
 export interface CalendarEvents {
@@ -29,6 +42,8 @@ export interface CalendarEvents {
   events: CalendarEventData[] | undefined
   /** Reads every external calendar on screen again (pull to refresh). */
   refresh: () => Promise<unknown>
+  /** Only with the `status` option. */
+  status?: CalendarEventsStatus
 }
 
 /** The empty events list, one array, so a screen with no events keeps the same value between renders. */
@@ -43,9 +58,11 @@ const NO_EVENTS: never[] = []
 export function useCalendarEvents(range: DateRange): CalendarEvents & { events: CalendarEventData[] }
 export function useCalendarEvents(range: DateRange, options: CalendarEventsOptions): CalendarEvents
 export function useCalendarEvents(range: DateRange, options: CalendarEventsOptions = {}): CalendarEvents {
-  const { external = true, poll, staleTime, merge = true, awaitLocal = false, trace = 'screen.merge' } = options
+  const { external = true, poll, staleTime, merge = true, awaitLocal = false, trace = 'screen.merge', status: wantStatus = false } = options
   const { household, members, timezone } = useHousehold()
-  const { data: localAll } = useEventsQuery(range.start, range.end)
+  // TanStack draws the screen again only for the fields it read, so the others are read only for `status`.
+  const localQuery = useEventsQuery(range.start, range.end)
+  const localAll = localQuery.data
   // Meal events of a hidden meal category are left out, as the meal planner leaves those meals out (spec 10.4).
   // Keyed on the hidden keys, not the settings object, so an unrelated settings change keeps the same arrays.
   const hiddenMealKey = useMemo(
@@ -64,7 +81,7 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     () => (external && timezone ? wallClockRange(range, timezone) : null),
     [external, range, timezone]
   )
-  const { events: externalRaw, refresh } = useExternalEvents(externalRange, { poll, staleTime })
+  const { events: externalRaw, refresh, pending } = useExternalEvents(externalRange, { poll, staleTime, status: wantStatus })
 
   const skip = !merge || (awaitLocal && !local)
   const events = useMemo(() => {
@@ -77,5 +94,22 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     )
   }, [skip, local, externalRaw, timezone, members, trace])
 
-  return { events, refresh }
+  const failed = wantStatus && localAll === undefined && localQuery.isError
+  const refetchLocal = wantStatus ? localQuery.refetch : undefined
+  const loading = localAll === undefined && !failed
+  const status = useMemo(
+    () =>
+      refetchLocal && {
+        loading,
+        complete: !loading && !failed && !pending,
+        failed,
+        retry: () => {
+          void refetchLocal()
+          void refresh()
+        },
+      },
+    [refetchLocal, loading, failed, pending, refresh]
+  )
+
+  return status ? { events, refresh, status } : { events, refresh }
 }

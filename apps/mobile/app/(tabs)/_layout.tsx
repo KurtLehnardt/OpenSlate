@@ -6,6 +6,7 @@ import { TabContentWidthContext } from '../../contexts/TabContentWidthContext'
 import { RailTabBar } from '../../components/layout/RailTabBar'
 import { RAIL_WIDTH, contentWidth, useSidebar } from '../../lib/tab-shell'
 import { INITIAL_TAB_ROUTE } from '../../lib/shell/route'
+import { useTodaySettings } from '../../hooks/useTodaySettings'
 
 // Launch lands on the Calendar tab (issue #96); see lib/shell/route.ts.
 export const unstable_settings = { initialRouteName: INITIAL_TAB_ROUTE }
@@ -24,6 +25,22 @@ export default function TabLayout() {
   // What the screens actually get, so their first frame is not laid out at the
   // (wider) window width and then collapsed once onLayout reports.
   const tabContentWidth = sidebar ? contentWidth(width, RAIL_WIDTH) : width
+  // Always registered, so a link to it finds a screen. Without its tab it stands last: the first route is where Back
+  // leads from another tab, and that must stay the calendar.
+  const { show: showToday } = useTodaySettings()
+  const today = (
+    <Tabs.Screen
+      key="today"
+      name="today/index"
+      options={{
+        title: 'Today',
+        tabBarLabel: 'Today',
+        tabBarAccessibilityLabel: 'Today tab',
+        tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="home" size={size} color={color} />,
+        href: showToday ? undefined : null,
+      }}
+    />
+  )
 
   return (
     <TabContentWidthContext.Provider value={tabContentWidth}>
@@ -42,6 +59,8 @@ export default function TabLayout() {
           tabBarPosition: sidebar ? 'left' : 'bottom',
         }}
       >
+        {/* Lists, because the navigator warns about a child that is null. */}
+        {showToday ? [today] : []}
         <Tabs.Screen
           name="calendar/index"
           options={{
@@ -97,6 +116,7 @@ export default function TabLayout() {
             ),
           }}
         />
+        {showToday ? [] : [today]}
       </Tabs>
     </TabContentWidthContext.Provider>
   )

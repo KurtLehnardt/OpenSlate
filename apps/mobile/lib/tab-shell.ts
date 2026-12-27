@@ -51,11 +51,16 @@ export function routeBaseName(name: string): string {
  * Split tab routes for the left rail: everything in order at the top, "More"
  * pinned alone to the bottom. The stock bottom-tabs left bar cannot do this.
  * The bottom bar (narrow windows) keeps the plain route order, More last.
+ * `isHidden` drops the routes that stay registered without a tab (`href: null`).
  */
-export function railItems<T extends { name: string }>(routes: readonly T[]): { top: T[]; bottom: T[] } {
+export function railItems<T extends { name: string }>(
+  routes: readonly T[],
+  isHidden: (route: T) => boolean = () => false
+): { top: T[]; bottom: T[] } {
   const top: T[] = []
   const bottom: T[] = []
   for (const route of routes) {
+    if (isHidden(route)) continue
     ;(routeBaseName(route.name) === RAIL_BOTTOM_ROUTE ? bottom : top).push(route)
   }
   return { top, bottom }

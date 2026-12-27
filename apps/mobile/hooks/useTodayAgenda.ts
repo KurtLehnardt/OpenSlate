@@ -1,0 +1,105 @@
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { AppState, type AppStateStatus } from 'react-native'
+import { useFocusEffect } from 'expo-router'
+import { useHousehold } from '../contexts/HouseholdContext'
+import { householdDateKey } from '../lib/dates'
+import { POLL_INTERVAL_MS } from '../lib/external-calendar/refresh'
+import { presentation } from '../lib/screensaver/presented'
+import { householdDayWindow, usableZone } from '../lib/taskDay'
+import { agendaRange, buildAgenda, type Agenda } from '../lib/today/agenda'
+import { createTodayClock, type TodayClock } from '../lib/today/clock'
+import { deviceTimeZone, toWallClock } from '../lib/wallclock'
+import type { CalendarEventData } from './queries/useEventsQuery'
+import { useCalendarEvents } from './useCalendarEvents'
+
+/** How long the screen stays empty while it reads, before it says so. */
+const PATIENCE_MS = 300
+
+/** The clock runs while Today is in front: not on another tab, under the screensaver or sleep mode, or in the background. */
+function useClockRuns(clock: TodayClock): void {
+  useFocusEffect(
+    useCallback(() => {
+      let app: AppStateStatus = AppState.currentState
+      const update = () => clock.setRunning(app !== 'background' && !presentation.isOverlayUp())
+      update()
+      const appState = AppState.addEventListener('change', (state) => {
+        app = state
+        update()
+      })
+      const unsubscribe = presentation.subscribeOverlayUp(update)
+      return () => {
+        appState.remove()
+        unsubscribe()
+        clock.setRunning(false)
+      }
+    }, [clock])
+  )
+}
+
+/** True once `waiting` has been true for PATIENCE_MS. */
+function useImpatient(waiting: boolean): boolean {
+  const [impatient, setImpatient] = useState(false)
+  useEffect(() => {
+    if (!waiting) return
+    const id = setTimeout(() => setImpatient(true), PATIENCE_MS)
+    return () => {
+      clearTimeout(id)
+      setImpatient(false)
+    }
+  }, [waiting])
+  return waiting && impatient
+}
+
+export type TodayAgenda =
+  /** Reading, for a moment: nothing to say yet. */
+  | { state: 'quiet' }
+  | { state: 'loading' }
+  | { state: 'failed'; retry: () => void }
+  | { state: 'ready'; agenda: Agenda<CalendarEventData> }
+
+/**
+ * The household's day for the Today screen: its key, the agenda, and the clock that both follow. The screen that calls
+ * this is drawn again when an event starts or ends, at the household's midnight and when events change, but not each
+ * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10).
+ */
+export function useTodayAgenda(): { clock: TodayClock; today: string; content: TodayAgenda } {
+  const { timezone } = useHousehold()
+  const [clock] = useState(() => createTodayClock())
+  useClockRuns(clock)
+
+  // The clock says when to look again; the time itself is read here.
+  const changes = useSyncExternalStore(clock.subscribeChanges, clock.changes)
+  const day = useMemo(() => {
+    const now = new Date()
+    return { key: householdDateKey(now, usableZone(now, timezone)), endsAt: Date.parse(householdDayWindow(timezone, now).endIso) }
+  }, [timezone, changes])
+
+  const range = useMemo(() => agendaRange(day.key), [day.key])
+  // The calendar tab may show the same days: joining what it read moments ago reads nothing again.
+  const { events, status } = useCalendarEvents(range, { staleTime: POLL_INTERVAL_MS, awaitLocal: true, status: true })
+  const agenda = useMemo(() => (events ? buildAgenda(events, Date.now(), timezone) : null), [events, timezone, changes])
+
+  const changesAt = agenda?.changesAt ?? day.endsAt
+  useEffect(() => clock.setChangesAt(changesAt), [clock, changesAt, changes])
+
+  const { complete = false, failed = false, retry } = status ?? {}
+  const impatient = useImpatient(!complete && !failed)
+  const content = useMemo((): TodayAgenda => {
+    if (failed && retry) return { state: 'failed', retry }
+    // That nothing is planned is said only when every calendar has answered.
+    if (agenda && (complete || (impatient && 'event' in agenda.card))) return { state: 'ready', agenda }
+    return { state: impatient ? 'loading' : 'quiet' }
+  }, [agenda, complete, failed, impatient, retry])
+
+  return { clock, today: day.key, content }
+}
+
+/** Whether this device's own time differs from the household's right now, so that the times shown are not the ones around it. */
+export function useAwayFromHome(clock: TodayClock): boolean {
+  const { timezone } = useHousehold()
+  // Minute by minute, but only an answer that changed draws anything again.
+  return useSyncExternalStore(clock.subscribeMinute, () => {
+    const at = new Date(clock.minute())
+    return toWallClock(at, usableZone(at, timezone)) !== toWallClock(at, deviceTimeZone())
+  })
+}

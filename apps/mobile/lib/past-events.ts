@@ -22,7 +22,7 @@ const HOUR_MS = 3_600_000
  * The wall-clock time the event ends at; null when it cannot be read. A timed event without a later end lasts an
  * hour, as the day and week grids draw it (resolveEnd); an all-day one ends on its start day.
  */
-function endOf(e: EventTimes, zone: string): string | null {
+export function endOf(e: EventTimes, zone: string): string | null {
   if (e.end_time && e.end_time > e.start_time) return isWallClock(e.end_time) ? e.end_time : null
   if (!isWallClock(e.start_time)) return null
   if (e.all_day) return e.start_time
