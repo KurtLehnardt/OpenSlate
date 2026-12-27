@@ -88,6 +88,19 @@ it('the view tabs clear the back button; leaving the calendar tab keeps it', asy
   }
 })
 
+it('a third quick tap lands on the day view and opens no form', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  const hour = /^Create event at 2(:00)? PM$/
+  await doubleTap(app, 'December', 10)
+  await app.press(hour)
+  expect(app.screen.dialogs()).toEqual([])
+  // Just after that, the hour is an ordinary one again.
+  await app.advance(400)
+  await app.press(hour)
+  expect(app.screen.getByLabel(/^Start date: /).getAttribute('aria-label')).toBe('Start date: Thu, Dec 10, 2026')
+  await app.press('Cancel')
+})
+
 it('a midnight passes while an opened day is on screen', async () => {
   const app = await renderApp({ seed: 'household', device: 'iphone', now: '2026-12-31T23:00:00' })
   await doubleTap(app, 'December', 31)

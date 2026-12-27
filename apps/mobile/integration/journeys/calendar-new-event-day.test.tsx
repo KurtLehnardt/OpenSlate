@@ -47,7 +47,7 @@ it.each(['ipad', 'iphone'] as const)('%s: month view: the plus button uses the t
   expect(await offered(app)).toEqual(['Tue, Dec 1, 2026', '9:00 AM', 'Tue, Dec 1, 2026', '10:00 AM'])
 })
 
-it('every view uses the selected day: a day opened by double tap, after moving days, week and schedule', async () => {
+it('a day opened by double tap, the day view after moving days and the schedule use the selected day', async () => {
   const app = await renderApp({ seed: 'household', device: 'iphone' })
   await doubleTap(app, /^December 10, /)
   expect(await startDate(app)).toBe('Thu, Dec 10, 2026')
@@ -56,14 +56,53 @@ it('every view uses the selected day: a day opened by double tap, after moving d
   expect(await startDate(app)).toBe('Sat, Dec 12, 2026')
   await app.press('Schedule view')
   expect(await startDate(app)).toBe('Sat, Dec 12, 2026')
+  await app.advance(30_000)
+})
+
+it('week view: the selected day if that week shows it, else today, else the first day of the week', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  // Thursday the 3rd is in today's week.
+  await app.press(/^December 3, /)
   await app.press('Week view')
-  expect(await startDate(app)).toBe('Sat, Dec 12, 2026')
-  // The week view has no selection of its own: the day picked before stays, whatever week is shown.
+  expect(await startDate(app)).toBe('Thu, Dec 3, 2026')
+  await app.press('Month view')
+  await app.press(/^December 12, /)
+  await app.press('Week view')
+  // This week (Nov 29 to Dec 5) does not show the 12th, and does show today.
+  expect(await startDate(app)).toBe('Tue, Dec 1, 2026')
   await app.press('Next week')
   expect(await startDate(app)).toBe('Sat, Dec 12, 2026')
-  await app.press('Jump to today')
+  await app.press('Next week')
+  expect(await startDate(app)).toBe('Sun, Dec 13, 2026')
+  await app.advance(30_000)
+})
+
+it('iPhone month view swiped away: the selected day if shown, else today if shown, else the first of the month', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  await app.press(/^December 10, /)
+  await app.press('Next month')
+  expect(await startDate(app)).toBe('Fri, Jan 1, 2027')
+  await app.press(/^January 5, /)
+  await app.press('Previous month')
+  // December does not show 5 January, and does show today.
   expect(await startDate(app)).toBe('Tue, Dec 1, 2026')
-  await app.advance(10_000)
+  await app.press('Previous month')
+  expect(await startDate(app)).toBe('Sun, Nov 1, 2026')
+  await app.press('Next month')
+  await app.press('Next month')
+  expect(await startDate(app)).toBe('Tue, Jan 5, 2027')
+  // The same month a year on is another month.
+  for (let i = 0; i < 12; i++) await app.press('Next month')
+  expect(await startDate(app)).toBe('Sat, Jan 1, 2028')
+  await app.advance(30_000)
+})
+
+it('iPad: the selected day is beside the month, so it is used whatever month the grid shows', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await app.press(/^December 10, /)
+  await app.press('Next month')
+  expect(await startDate(app)).toBe('Thu, Dec 10, 2026')
+  await app.advance(30_000)
 })
 
 it('over a month border: the last day of December, and the day after it in January', async () => {
@@ -82,9 +121,10 @@ it('just before midnight the time rounds to 12:00 AM, on the selected day', asyn
   expect(await save(app, 'Early')).toEqual({ start_time: '2026-12-10T00:00:00', end_time: '2026-12-10T01:00:00' })
 })
 
-it('late in the evening with today selected the form is as before', async () => {
+it('late in the evening with today selected the hour ends tomorrow, and can be saved', async () => {
   const app = await renderApp({ seed: 'household', now: '2026-12-01T23:30:00' })
-  expect(await offered(app)).toEqual(['Tue, Dec 1, 2026', '11:30 PM', 'Tue, Dec 1, 2026', '12:30 AM'])
+  expect(await offered(app)).toEqual(['Tue, Dec 1, 2026', '11:30 PM', 'Wed, Dec 2, 2026', '12:30 AM'])
+  expect(await save(app, 'Tonight')).toEqual({ start_time: '2026-12-01T23:30:00', end_time: '2026-12-02T00:30:00' })
 })
 
 it('after midnight a today nobody chose is the new day', async () => {

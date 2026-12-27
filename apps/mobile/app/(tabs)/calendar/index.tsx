@@ -17,7 +17,7 @@ import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
-import MonthView from '../../../components/calendar/MonthView'
+import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
 import { BackToMonthButton } from '../../../components/calendar/BackToMonthButton'
@@ -271,13 +271,33 @@ export default function CalendarScreen() {
   const queryClient = useQueryClient()
   const { targets, defaultId } = useCalendarTargets()
 
+  /**
+   * The day the "+" menu's new event starts on (#482): the selected day while it is on screen, else today if that
+   * is, else the first day shown. The split view shows the selected day beside whatever month it browses.
+   */
+  const newEventDay = (): Date => {
+    const days = [selectedDate, new Date()]
+    if (viewType === 'week') {
+      const shown = (day: Date) => startOfWeek(day, weekStart).getTime() === currentWeekStart.getTime()
+      return days.find(shown) ?? currentWeekStart
+    }
+    if (viewType === 'month' && !splitMonth) {
+      const first = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1)
+      const shown = (day: Date) => day.getFullYear() === first.getFullYear() && day.getMonth() === first.getMonth()
+      return days.find(shown) ?? first
+    }
+    return selectedDate
+  }
+
   const handleSelectDate = useCallback((date: Date) => {
     setSelectedDate(date)
   }, [])
 
   // A day opened from the month (#480) has a button back to it, until a view tab is used.
   const [fromMonth, setFromMonth] = useState(false)
+  const openedAt = useRef(-Infinity)
   const handleOpenDay = useCallback((date: Date) => {
+    openedAt.current = performance.now()
     setSelectedDate(date)
     setViewType('day')
     setFromMonth(true)
@@ -307,6 +327,15 @@ export default function CalendarScreen() {
     })
     setShowEventForm(true)
   }, [])
+
+  // A third quick tap lands on the day view just opened: it must not open the form.
+  const handleDayCreateAtTime = useCallback(
+    (date: Date, hour: number, minute: number) => {
+      if (performance.now() - openedAt.current <= DOUBLE_TAP_MS) return
+      handleCreateAtTime(date, hour, minute)
+    },
+    [handleCreateAtTime]
+  )
 
   const handleSelectEvent = useCallback(
     (event: { id: string; isSynced?: boolean; external?: unknown }) => {
@@ -512,7 +541,7 @@ export default function CalendarScreen() {
             events={events}
             selectedDate={selectedDate}
             onSelectEvent={handleSelectEvent}
-            onCreateAtTime={handleCreateAtTime}
+            onCreateAtTime={handleDayCreateAtTime}
             onDayChange={handleDayChange}
             dimPast={display.dimPast}
             shadeWeekends={display.shadeWeekends}
@@ -567,8 +596,8 @@ export default function CalendarScreen() {
           </View>
           <EventForm
             initialValues={newEventDefaults || undefined}
-            // The "+" menu names no time: the form keeps its own, on the day selected here (#482).
-            defaultDate={formatDateForInput(selectedDate)}
+            // The "+" menu names no time: the form keeps its own, on the day shown here (#482).
+            defaultDate={formatDateForInput(newEventDay())}
             members={members.map((m) => ({
               id: m.id,
               name: m.name,

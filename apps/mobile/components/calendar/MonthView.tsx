@@ -48,7 +48,7 @@ const BAR_TOP_OFFSET = 22
 const MAX_BAR_LANES = 2
 
 /** A second tap on the same day within this opens it (#480). */
-const DOUBLE_TAP_MS = 350
+export const DOUBLE_TAP_MS = 350
 /** VoiceOver's way to open a day: its own double tap is the plain tap, which selects. */
 const DAY_ACTIONS = [{ name: 'openDay', label: 'Open day' }]
 
