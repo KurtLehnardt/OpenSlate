@@ -321,6 +321,25 @@ describe('the agenda', () => {
     expect(app.screen.getByLabel(/^Next, in 33 minutes: Pick up the cake/)).toBeTruthy()
   })
 
+  it('a member who chose an emoji is shown with it, on the card and in the rows; the others with their initial', async () => {
+    const app = await today(PLANNED, {
+      seed: async (ctx) => {
+        await family(PLANNED)(ctx)
+        for (const [name, emoji] of [['Leo', '🦊'], ['Mia', '🐼']]) {
+          const { id } = (await ctx.driver.get<{ id: string }>('SELECT id FROM members WHERE name = ?', [name]))!
+          await ctx.repos.members.update(id, { avatar_url: `emoji:${emoji}` })
+        }
+      },
+    })
+    const people = (label: RegExp) => app.screen.getByLabel(label).querySelector('[aria-label^="Assigned to"]')!.textContent
+    expect(people(/^Next, in 48 minutes: Soccer practice/)).toBe('🦊R')
+    expect(people(/^Now, until 3:30 PM: Piano lesson/)).toBe('🐼')
+    expect(people(/^Swim class/)).toBe('🐼')
+    expect(people(/^Book club/)).toBe('A')
+    // Read once, by name, in the label of the row.
+    expect(spoken(app).join()).not.toMatch(/🦊|🐼/u)
+  })
+
   it('no events at all: one calm card and the way to the calendar', async () => {
     const app = await today([])
     expect(spoken(app)).toEqual(['Tuesday, December 1, 3:12 PM', 'See the calendar'])
@@ -432,6 +451,30 @@ describe('reading', () => {
     expect(reads.filter((key) => key.startsWith('["events"'))).toHaveLength(1)
     await app.advance(30_000)
   })
+
+  it.each([['in front', 'Today tab'], ['behind another tab', 'Tasks tab']])(
+    'Today %s while an event is edited in Apple Calendar: shown on return, after one read of each external calendar',
+    async (_, tab) => {
+      const app = await renderApp(deviceOnly())
+      await app.advance(10_000)
+      await app.press('Today tab')
+      expect(app.screen.getByLabel(new RegExp(`^Next, in 4 hours: ${DEVICE_EVENT.title}`))).toBeTruthy()
+      await app.press(tab)
+      await appState(app, 'background')
+      app.natives.calendar.events.splice(0, 1, { ...DEVICE_EVENT, title: 'Moved dentist' })
+      const reads = readsFrom(app)
+      await appState(app, 'active')
+      // The month of the calendar tab and the days of Today, each once.
+      const external = reads.filter((key) => key.includes('external-events'))
+      expect(external.filter((key) => key.endsWith('"device"]'))).toHaveLength(2)
+      expect(external).toEqual([...new Set(external)])
+      await app.press('Today tab')
+      expect(app.screen.getByLabel(/^Next, in 4 hours: Moved dentist/)).toBeTruthy()
+      expect(app.screen.queryByLabel(new RegExp(`: ${DEVICE_EVENT.title}`))).toBeNull()
+      expect(reads.filter((key) => key.includes('external-events'))).toEqual(external)
+      await app.advance(30_000)
+    }
+  )
 
   it("OpenSlate's own events cannot be read: said, although an external calendar answers, and Try again reads them", async () => {
     const app = await renderApp({
