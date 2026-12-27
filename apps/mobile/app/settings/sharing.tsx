@@ -41,6 +41,7 @@ const {
   INCLUDE_FILES_NOTE,
   LEAVE_QUESTION,
   MERGE_QUESTION,
+  OWN_DEVICES_HINT,
   PEOPLE_EXPLANATION,
   PUBLIC_RESET_WARNING,
   QR_CODE_HINT,
@@ -655,6 +656,7 @@ export default function HouseholdSharingScreen() {
         <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
           <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>People</Text>
           <Text style={[styles.hint, { color: colors.textSecondary }]}>{PEOPLE_EXPLANATION}</Text>
+          <Text style={[styles.hint, { color: colors.textPrimary }]}>{OWN_DEVICES_HINT}</Text>
           {people === null && !peopleError ? <ActivityIndicator color={accent} /> : null}
           {peopleError ? <Text style={[styles.hint, { color: colors.textSecondary }]}>{peopleError}</Text> : null}
           {people && people.length === 0 ? (

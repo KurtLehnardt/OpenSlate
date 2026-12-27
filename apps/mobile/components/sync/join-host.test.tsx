@@ -383,7 +383,7 @@ describe('the join sheet, review round 1 (#335)', () => {
     act(() => householdJoin.offer({ ...INVITATION, isOwner: true }))
     await settle()
     expect(text(m.host)).toContain('This is your household')
-    expect(labels(m.host)).toEqual(['OK'])
+    expect(labels(m.host)).toEqual(['Use the household in my iCloud', 'OK'])
     expect(state.admin).toEqual([])
     expect(rt.calls).toEqual(['dismiss'])
     await press(m.host, 'OK')
