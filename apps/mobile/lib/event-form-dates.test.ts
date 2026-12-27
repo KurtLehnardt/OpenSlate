@@ -110,6 +110,22 @@ describe('an end time after the start brings an end back from the next day when 
     expect(later.endDate).toBe(w.endDate)
   })
 
+  /** 10:00 to 10:02 the next day, which the form shows as 10:00 to 10:00. */
+  const justOverADay = () =>
+    initialWhen(
+      { startDate: '2026-12-10', startTime: '10:00', endDate: '2026-12-11', endTime: '10:00', allDay: false },
+      { startTime: '10:00', endTime: '10:02' }
+    )
+
+  it.each([
+    ['a duration chip', () => pickDuration(justOverADay(), 23 * 60)],
+    ['an end date picked on the start day, then an earlier end time', () => pickEndTime(pickEndDate(justOverADay(), '2026-12-10'), '09:00')],
+  ])('forgets that the event opened over 24 hours long after %s', (_name, set) => {
+    const w = set()
+    expect(w.endDate).toBe('2026-12-11')
+    expect(pickEndTime(w, '23:00').endDate).toBe('2026-12-10')
+  })
+
   it('does bring it back once a duration chip has set the end over midnight', () => {
     const long = pickDuration(pickEndDate(overnight(), '2026-12-11'), 180)
     expect(span(long)).toEqual(['2026-12-10 22:00', '2026-12-11 01:00'])
