@@ -77,7 +77,8 @@ describe('todayMetrics', () => {
     expect(h24.timeColumn).toBeLessThan(h12.timeColumn - 15)
   })
   it('the time goes above the title only where the two do not fit side by side; the largest text is never cut', () => {
-    expect(metrics({ width: 320 })).toMatchObject({ stacked: false, uncut: false })
+    expect(metrics({ width: 375 })).toMatchObject({ stacked: false, uncut: false })
+    expect(metrics({ width: 320 })).toMatchObject({ stacked: true, uncut: false })
     expect(metrics({ width: 320, factor: 1.25 })).toMatchObject({ stacked: true, uncut: true })
     expect(metrics({ width: 768, factor: 2 })).toMatchObject({ stacked: false, uncut: true })
   })

@@ -26,7 +26,9 @@ const MAX_CLOCK_FACTOR = 1.25
 const MAX_DATE_FACTOR = 1.5
 const MAX_AVATAR_FACTOR = 1.5
 /** Narrower than this, in points of unscaled text, the time stands above the title instead of beside it. */
-const STACK_BELOW = 300
+const STACK_BELOW = 330
+/** Narrower than this no line limit applies either. */
+const UNCUT_BELOW = 300
 /** The medium form scrolls when the agenda would get less than this. */
 export const MIN_AGENDA_HEIGHT = 420
 export const MAX_RUNNING = 2
@@ -137,7 +139,7 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     dateSize,
     clockSize,
     stacked,
-    uncut: narrow && (stacked || factor > 1.5),
+    uncut: narrow && (width / factor < UNCUT_BELOW || factor > 1.5),
     side: narrow ? 16 : 24,
     top: 4,
     bottom: 16,
