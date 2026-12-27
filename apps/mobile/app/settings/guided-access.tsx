@@ -52,6 +52,7 @@ export default function GuidedAccessScreen() {
   )
 }
 
+// The step number has a minimum width, not a width: larger text widens it.
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
@@ -61,7 +62,6 @@ const makeStyles = (colors: Palette) =>
     body: { fontSize: 15, color: colors.textSecondary },
     card: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, gap: 16, marginTop: 16 },
     step: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-    // A minimum, not a width: larger text widens it.
     number: { minWidth: 24, fontSize: 16, fontWeight: '700', color: colors.textPrimary },
     stepText: { flex: 1, fontSize: 16, color: colors.textPrimary },
     note: { marginTop: 24 },

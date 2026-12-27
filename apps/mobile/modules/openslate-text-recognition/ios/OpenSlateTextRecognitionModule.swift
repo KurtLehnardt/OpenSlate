@@ -29,8 +29,8 @@ public class OpenSlateTextRecognitionModule: Module {
 
     Events("onGuidedAccessChange")
 
-    OnStartObserving("onGuidedAccessChange") {
-      self.guidedAccessObserver = NotificationCenter.default.addObserver(
+    OnStartObserving("onGuidedAccessChange") { [weak self] in
+      self?.guidedAccessObserver = NotificationCenter.default.addObserver(
         forName: UIAccessibility.guidedAccessStatusDidChangeNotification,
         object: nil,
         queue: .main
@@ -39,10 +39,10 @@ public class OpenSlateTextRecognitionModule: Module {
       }
     }
 
-    OnStopObserving("onGuidedAccessChange") {
-      if let observer = self.guidedAccessObserver {
+    OnStopObserving("onGuidedAccessChange") { [weak self] in
+      if let observer = self?.guidedAccessObserver {
         NotificationCenter.default.removeObserver(observer)
-        self.guidedAccessObserver = nil
+        self?.guidedAccessObserver = nil
       }
     }
 

@@ -59,7 +59,8 @@ export function guidedAccessGuide(isPad: boolean): GuidedAccessGuide {
         title: 'If you use Sleep mode',
         text:
           'With Display Auto-Lock on Never, Sleep mode darkens OpenSlate but the screen stays lit behind it. To let the screen ' +
-          'turn off at night, choose a time in step 3 instead, and turn on Keep the screen on for the day.',
+          'turn off at night, choose a time in step 3 instead, turn on Keep the screen on, and check the next day that the ' +
+          'screen stayed on.',
       },
       {
         id: 'emergency',
