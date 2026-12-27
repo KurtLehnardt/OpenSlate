@@ -22,7 +22,7 @@ The iPad has 132 pt per inch, so 1 pt is 0.19 mm. A capital letter in the system
 | 40 | 12.4 | The next event, the date |
 | 56 | 17.4 | The clock |
 
-So nothing that a person needs from across the kitchen is smaller than 20 pt. Only the tab labels stay at 10 pt. They are read from close by, and they belong to the existing rail.
+So nothing that a person needs from across the kitchen is smaller than 20 pt. With five or more people the names in the chore tile are 18 pt, but the avatar and the count beside them are larger. Only the tab labels stay at 10 pt. They are read from close by, and they belong to the existing rail.
 
 ## 2. Decisions in short
 
@@ -75,7 +75,7 @@ Sizes are for text factor 1. "Wall" is the wide and medium form; "narrow" is the
 | Next days | "Tomorrow", then dates, only while there is room | heading 22, rows as above | heading 17 |
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
 | Dinner | Label, dish on up to 2 lines, side dishes on one line | label 20, dish 30, sides 22 | 15, 22, 17 |
-| Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48 | label 15, 18, bar 10, rows 44 |
+| Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44 |
 | Groceries | "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with more than 4 people or in the medium form | title 22, days 24, row 40 | 17 and 19 |
 
