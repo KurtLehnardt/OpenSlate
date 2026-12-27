@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -47,6 +49,15 @@ async function generated(flag: '0' | '1', drop?: string): Promise<{ appDelegate:
   }
 }
 
+function hasSwiftc(): boolean {
+  try {
+    execFileSync('xcrun', ['--find', 'swiftc'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false // not a Mac with Xcode (CI runs on Linux)
+  }
+}
+
 /** Swift without comments. */
 const code = (swift: string) => swift.replace(/^\s*\/\/.*$/gm, '')
 const sceneClass = (swift: string) => code(swift).slice(code(swift).indexOf('class SceneDelegate: UIResponder, UIWindowSceneDelegate {'))
@@ -70,17 +81,31 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
     const before = code(appDelegate).slice(0, code(appDelegate).indexOf('class SceneDelegate'))
     expect(before).not.toMatch(/startReactNative|UIWindow\(/)
     expect(sceneClass(appDelegate).match(/startReactNative\(/g)).toHaveLength(1)
-    expect(sceneClass(appDelegate)).toContain('UIWindow(windowScene: windowScene)')
-    expect(sceneClass(appDelegate)).toContain('appDelegate.window = window')
+    expect(sceneClass(appDelegate)).toMatch(
+      /let window = UIWindow\(windowScene: windowScene\)\s*self\.window = window\s*appDelegate\.window = window\s*appDelegate\.reactNativeFactory\?\.startReactNative\(/
+    )
+  })
+
+  it('shows the running window again, in the new scene, when iOS connects one while the app runs', async () => {
+    expect(sceneClass((await generated(flag)).appDelegate)).toMatch(
+      /if let running = appDelegate\.window \{\s*running\.windowScene = windowScene\s*window = running\s*running\.makeKeyAndVisible\(\)\s*\} else \{/
+    )
+  })
+
+  it('stops with a message, not a black screen, when the app delegate is another class', async () => {
+    expect(sceneClass((await generated(flag)).appDelegate)).toMatch(/guard let appDelegate else \{\s*fatalError\("SceneDelegate couldn't start React Native/)
   })
 
   it('passes links and user activities on, when they start the app and while it runs', async () => {
     const scene = sceneClass((await generated(flag)).appDelegate)
     expect(scene).toContain('launchOptions: Self.launchOptions(connectionOptions)')
     expect(scene).toContain('launchOptions[.url] = url')
+    expect(scene).toMatch(
+      /userActivities\.first\(where: \{ \$0\.activityType == NSUserActivityTypeBrowsingWeb \}\) \{\s*launchOptions\[\.userActivityDictionary\] = \[\s*"UIApplicationLaunchOptionsUserActivityTypeKey": activity\.activityType,\s*"UIApplicationLaunchOptionsUserActivityKey": activity,\s*\]\s*\}/
+    )
     expect(scene).toContain('connectionOptions.urlContexts.forEach { open($0) }')
     expect(scene).toContain('connectionOptions.userActivities.forEach { self.scene(scene, continue: $0) }')
-    expect(scene).toMatch(/openURLContexts URLContexts: Set<UIOpenURLContext>\) \{\s*URLContexts\.forEach \{ open\(\$0\) \}/)
+    expect(scene).toMatch(/openURLContexts URLContexts: Set<UIOpenURLContext>\) \{\s*URLContexts\.forEach \{ open\(\$0\) \}\s*\}\s*func /)
     expect(scene).toContain('application(UIApplication.shared, open: context.url)')
     expect(scene).toContain('application(UIApplication.shared, continue: userActivity')
   })
@@ -96,6 +121,19 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
       expect(scene).toMatch(new RegExp(`func ${from}\\(_ scene: UIScene\\) \\{\\s*appDelegate\\?\\.${to}\\(UIApplication\\.shared\\)`))
     }
   })
+
+  it('has balanced braces, and swiftc parses it (when Xcode is installed)', async () => {
+    const { appDelegate } = await generated(flag)
+    expect(code(appDelegate).split('{').length).toBe(code(appDelegate).split('}').length)
+    if (!hasSwiftc()) return
+    const dir = mkdtempSync(join(tmpdir(), 'openslate-scene-delegate-'))
+    try {
+      writeFileSync(join(dir, 'AppDelegate.swift'), appDelegate)
+      expect(() => execFileSync('xcrun', ['swiftc', '-parse', join(dir, 'AppDelegate.swift')], { stdio: 'pipe' })).not.toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })
 
 describe('the household invitation in the generated scene delegate', () => {

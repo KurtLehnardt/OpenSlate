@@ -9,10 +9,14 @@
  *     didFinishLaunchingWithOptions into a SceneDelegate class in the same file
  *     (so the Xcode project needs no new file).
  *
- * With scenes, iOS gives links, user activities and the become-active events to
+ * With scenes, iOS gives links, user activities and the four life cycle events to
  * the scene delegate only. The class hands them to the AppDelegate methods that
- * iOS called before, so Expo's subscribers and React Native's Linking see what
- * they always saw. It does the same on every iOS version the app supports.
+ * iOS called before, so Expo's subscribers and React Native's Linking still get
+ * them, on every iOS version the app supports. Two things differ from before:
+ *   - applicationWillEnterForeground is also called at a cold start, because
+ *     sceneWillEnterForeground is;
+ *   - a link arrives without its open options (source application, annotation,
+ *     open in place). Nothing in the app reads them.
  *
  * The household sync plugin adds the CloudKit invitation to this class, only in a
  * build with its flag. It needs the class to be there: list this plugin AFTER the
@@ -64,7 +68,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
   ) {
-    guard let windowScene = scene as? UIWindowScene, let appDelegate else { return }
+    guard let windowScene = scene as? UIWindowScene else { return }
+    guard let appDelegate else {
+      fatalError("SceneDelegate couldn't start React Native because the app delegate isn't this app's AppDelegate.")
+    }
 ${CONNECT_MARKER}
     if let running = appDelegate.window {
       // iOS dropped the scene in the background to free memory, and the app kept

@@ -111,7 +111,13 @@ function setHouseholdSyncInfoPlist(infoPlist, container) {
  * fails the prebuild instead of dropping the hook.
  */
 function addInvitationHook(contents) {
-  if (contents.includes(HOOK_BEGIN)) return contents
+  if (contents.includes(HOOK_BEGIN)) {
+    // Before the scene life cycle the hook was in the AppDelegate, where iOS no longer calls it.
+    if (!contents.includes('connectionOptions.cloudKitShareMetadata')) {
+      throw new Error('household sync: ios/ has the older invitation hook. Run expo prebuild --clean.')
+    }
+    return contents
+  }
   if (contents.includes(HOOK_METHOD)) {
     throw new Error(`household sync: AppDelegate.swift already handles ${HOOK_METHOD} (docs/specs/household-sync.md, section 5).`)
   }

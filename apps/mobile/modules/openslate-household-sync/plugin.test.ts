@@ -150,6 +150,25 @@ describe('the invitation hook in the scene delegate (fixture: the Expo SDK 54 Ap
     expect(plugin.addInvitationHook(out)).toBe(out)
   })
 
+  it('fails a prebuild without --clean over an ios/ folder that has the hook from before the scene life cycle', () => {
+    const oldHook = `  // @generated begin openslate-household-sync (modules/openslate-household-sync/app.plugin.js)
+  @objc(application:userDidAcceptCloudKitShareWithMetadata:)
+  public func application(
+    _ application: UIApplication,
+    userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata
+  ) {
+    HouseholdSyncInvitations.hold(cloudKitShareMetadata)
+  }
+  // @generated end openslate-household-sync
+
+`
+    const classLine = 'public class AppDelegate: ExpoAppDelegate {\n'
+    const old = `import CloudKit\nimport OpenSlateHouseholdSync\n${EXPO_FILE.replace(classLine, () => classLine + oldHook)}`
+    expect(old).toContain(oldHook)
+    // The scene delegate plugin runs first and adds its class; the invitation would still be lost.
+    expect(() => plugin.addInvitationHook(addSceneDelegate(old))).toThrow('ios/ has the older invitation hook. Run expo prebuild --clean.')
+  })
+
   it('fails the prebuild when there is no scene delegate, or it has another shape (the invitation would be lost)', () => {
     expect(() => plugin.addInvitationHook(EXPO_FILE)).toThrow(/no SceneDelegate/)
     expect(() => plugin.addInvitationHook(FIXTURE.replace('class SceneDelegate: UIResponder', 'class SceneDelegate: NSObject'))).toThrow(/no SceneDelegate/)
