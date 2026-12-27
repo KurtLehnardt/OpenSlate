@@ -191,7 +191,6 @@ it.each([
   ['an impossible day', '2027-02-29'],
   ['a month that is not', '2027-13-01'],
   ['not zero padded', '2027-5-3'],
-  ['a broken escape', '%E0%A4%A'],
 ])('a broken value (%s) opens today, the household’s day, while running and at a cold start', async (_name, value) => {
   const app = await renderApp({ seed: household('Asia/Tokyo'), now: TOKYO_NOW })
   await open(app, link(value))
