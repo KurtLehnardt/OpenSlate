@@ -46,7 +46,8 @@
       "semver@^7": "7.8.5"
     },
     "patchedDependencies": {
-      "expo-calendar@15.0.8": "patches/expo-calendar@15.0.8.patch"
+      "expo-calendar@15.0.8": "patches/expo-calendar@15.0.8.patch",
+      "react-native-screens@4.16.0": "patches/react-native-screens@4.16.0.patch"
     }
   }
 }
