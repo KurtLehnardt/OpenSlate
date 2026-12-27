@@ -73,12 +73,13 @@ export function textFactor(scale: number, osScale: number, maxFontSizeMultiplier
 }
 
 /**
- * What a fixed box that holds text (a month chip, an hour row) grows by. 1 at
- * the normal setting, also under Dynamic Type, so those boxes stay as they
- * were; with a larger size it covers both scales.
+ * What a fixed box that holds text (a month chip, an hour row) grows by: both
+ * scales together, up to the limit, also where Dynamic Type alone is past it.
+ * At the normal setting TextSizeProvider hands over osScale 1, so those boxes
+ * stay as they were.
  */
 export function boxScale(factor: number, osScale: number): number {
-  return factor > 1 ? Math.max(1, factor * osScale) : 1
+  return Math.max(1, Math.min(MAX_TOTAL_TEXT_SCALE, factor * osScale))
 }
 
 export interface FontStyle {

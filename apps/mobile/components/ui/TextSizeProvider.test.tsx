@@ -38,13 +38,15 @@ describe('the text size setting with Dynamic Type', () => {
     // Nothing here depends on the device's scale, so nothing redraws with it.
     expect(at('normal', 1.35)).toEqual({ fontSize: 20, box: 100, osScale: 1 })
     expect(at('normal', 2)).toEqual({ fontSize: 20, box: 100, osScale: 1 })
+    expect(at('normal', 3.1)).toEqual({ fontSize: 20, box: 100, osScale: 1 })
   })
 
   it('multiplies with it at Extra large, up to twice the size in all', () => {
     // iOS draws the returned size times 1.35: 40 points, twice the text's own 20.
     expect(at('xlarge', 1.35).fontSize * 1.35).toBeCloseTo(40)
     expect(at('xlarge', 1.35).box).toBe(200)
-    // Dynamic Type alone is already at the limit: the setting adds nothing, as at the normal size.
-    expect(at('xlarge', 2)).toEqual({ fontSize: 20, box: 100, osScale: 2 })
+    // Dynamic Type alone is at or past the limit: the text gets no larger, the boxes still make room for it.
+    expect(at('xlarge', 2)).toEqual({ fontSize: 20, box: 200, osScale: 2 })
+    expect(at('xlarge', 3.1)).toEqual({ fontSize: 20, box: 200, osScale: 3.1 })
   })
 })

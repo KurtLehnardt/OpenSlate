@@ -65,14 +65,18 @@ describe('textFactor', () => {
 })
 
 describe('boxScale (fixed cells and rows that hold text)', () => {
-  it('is 1 at the normal setting, also with Dynamic Type, so today is unchanged', () => {
-    expect(boxScale(1, 1.35)).toBe(1)
-    expect(boxScale(1, 3.1)).toBe(1)
+  it('is 1 at the normal setting, where the provider hands over no Dynamic Type', () => {
+    expect(boxScale(1, 1)).toBe(1)
   })
 
   it('covers both scales once a larger size is chosen', () => {
     expect(boxScale(1.5, 1)).toBe(1.5)
     expect(boxScale(1.25, 1.35)).toBeCloseTo(1.6875)
+  })
+
+  it('still grows where Dynamic Type alone is past the limit, up to the limit', () => {
+    expect(boxScale(1, 2)).toBe(2)
+    expect(boxScale(1, 3.1)).toBe(MAX_TOTAL_TEXT_SCALE)
   })
 
   it('never shrinks a box', () => {
