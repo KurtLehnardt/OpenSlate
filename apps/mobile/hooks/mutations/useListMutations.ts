@@ -5,7 +5,7 @@ import { listPatch, newListRecord, type NewListInput } from './listInput';
 import type { ListType } from '../../lib/list-types';
 import type { Direction } from '../../lib/list-sections';
 import { stepItem, stepSection } from '../../lib/list-steps';
-import { organizeList, previewOrganize } from '../../lib/list-organize';
+import { organizeList, previewOrganize, type OrganizePlan } from '../../lib/list-organize';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
@@ -137,7 +137,7 @@ export function useOrganizeList() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ listId, asked }: { listId: string; asked: string }) => organizeList(await getRepos(), listId, asked),
+    mutationFn: async ({ listId, asked }: { listId: string; asked: OrganizePlan }) => organizeList(await getRepos(), listId, asked),
     // Returned, so that a caller that waits sees the new list.
     onSettled: (_data, _err, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });

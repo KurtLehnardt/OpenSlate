@@ -21,21 +21,21 @@ const rows = () => db.all<{ id: string; text: string; checked: number; sort_orde
 const texts = async () => (await rows()).map((r) => r.text)
 const written = async () => (await db.all<{ row: string }>("SELECT op || ' ' || row_id AS row FROM change_log ORDER BY row_id, op")).map((r) => r.row)
 const clearLog = () => db.run('DELETE FROM change_log')
-const ask = async () => organizePrompt(await previewOrganize(repos, 'l1')).message
+const ask = () => previewOrganize(repos, 'l1')
 
 describe('organizeList', () => {
   it('the preview writes nothing; doing it writes the sum, the removal and the fewest places; again writes nothing', async () => {
     await clearLog()
     const asked = await ask()
-    expect(asked).toBe('Merge 1 duplicate and sort 4 items by category?\n\n“milk” and “2 milk” become “3 milk”')
+    expect(organizePrompt(asked).message).toBe('Merge 1 duplicate and sort 4 items by category?\n\n“milk” and “2 milk” become “3 milk”')
     expect(await written()).toEqual([])
     expect(await organizeList(repos, 'l1', asked)).toMatchObject({ done: true })
     expect(await texts()).toEqual(['kale', '3 milk', 'bread', 'soap'])
-    // The duplicate, the sum ("2 milk" had the most), and "bread", which has to move. "kale" and "soap" are not written.
-    expect(await written()).toEqual(['U i0', 'D i1', 'U i3'])
+    // The duplicate, the sum in the row with the lower id, and "bread" and "kale", which trade places. "soap" is not written.
+    expect(await written()).toEqual(['U i0', 'U i1', 'U i2', 'D i3'])
     await clearLog()
     const again = await ask()
-    expect(again).toBe('No duplicates to merge, and the items are already in order.')
+    expect(organizePrompt(again).message).toBe('No duplicates to merge, and the items are already in order.')
     expect(await organizeList(repos, 'l1', again)).toMatchObject({ done: true })
     expect(await written()).toEqual([])
   })
@@ -48,8 +48,19 @@ describe('organizeList', () => {
     expect(result.done).toBe(false)
     expect(organizePrompt(result.plan).message).toContain('Merge 2 duplicates')
     expect(await written()).toEqual([])
-    expect(await organizeList(repos, 'l1', organizePrompt(result.plan).message)).toMatchObject({ done: true })
+    expect(await organizeList(repos, 'l1', result.plan)).toMatchObject({ done: true })
     expect(await texts()).toEqual(['kale', '3 milk', 'bread', 'soap'])
+  })
+
+  it('asks again when something else would happen now, although it would be said in the same words', async () => {
+    const asked = await ask()
+    await repos.listItems.remove('i2')
+    await repos.listItems.create({ id: 'i9', list_id: 'l1', text: 'kale' })
+    await clearLog()
+    const result = await organizeList(repos, 'l1', asked)
+    expect(organizePrompt(result.plan).message).toBe(organizePrompt(asked).message)
+    expect(result.done).toBe(false)
+    expect(await written()).toEqual([])
   })
 
   it('a change that does not alter what happens is kept: an item checked while the question was up', async () => {

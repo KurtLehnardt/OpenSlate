@@ -127,7 +127,7 @@ describe('what it asks and does', () => {
     expect(state.asked).toEqual([])
     await press(host, 'Organize')
     await answer('Organize')
-    expect(state.asked).toEqual([{ listId: 'l1', asked: 'Sort 2 items by category?' }])
+    expect(state.asked).toEqual([{ listId: 'l1', asked: plan('bread', 'kale') }])
     expect(host.textContent).toContain('Sorted the list')
     expect(state.said).toEqual(['Sorted the list'])
     // On a line of its own after the buttons, so that it moves none of them.

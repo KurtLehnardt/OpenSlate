@@ -17,7 +17,7 @@ const sections = (...names: string[]) => names.map((name) => ({ id: name, name }
 
 /** The list after the plan, written like `items`. */
 function after(list: Item[], plan: OrganizePlan): string[] {
-  const left = list.filter((i) => !plan.removals.includes(i.id)).map((i) => ({ ...i, text: plan.updates.find((u) => u.id === i.id)?.text ?? i.text }))
+  const left = list.filter((i) => !plan.removals.includes(i.id)).map((i) => ({ ...i, ...plan.updates.find((u) => u.id === i.id) }))
   for (const ids of plan.orders) {
     const places = left.flatMap((i, at) => (ids.includes(i.id) ? [at] : []))
     const moved = ids.map((id) => left.find((i) => i.id === id)!)
@@ -38,7 +38,9 @@ describe('duplicates', () => {
     [['apple', 'apples'], ['apples']],
     [['Tomatoes', 'tomato'], ['Tomatoes']],
     [['berries', 'berry'], ['berries']],
-    [['jalapeño', 'jalapeno'], ['jalapeño']],
+    // One letter typed as one sign or as two, either apostrophe.
+    [['jalape\u00f1o', 'jalapen\u0303o'], ['jalape\u00f1o']],
+    [['Reese’s Pieces', "reese's pieces"], ['Reese’s Pieces']],
     [['green  beans', 'Green Bean'], ['green  beans']],
     // Numbers add up, and a line without one counts as one.
     [['2 milk', 'milk'], ['3 milk']],
@@ -83,6 +85,29 @@ describe('duplicates', () => {
     ['an emoji', ['milk 🎂', 'milk']],
     ['the spice and the vegetable', ['pepper', 'peppers']],
     ['the vegetables and the colour', ['greens', 'green']],
+    ['the drinking glasses and the stuff', ['glass', 'glasses']],
+    // Marks on letters tell foods apart.
+    ['a tilde', ['jalapeño', 'jalapeno']],
+    ['beef and butter in Vietnamese', ['bò', 'bơ']],
+    ['coconut, pineapple and melon in Vietnamese', ['dừa', 'dứa', 'dưa']],
+    ['sugar and chickpeas in Hindi', ['चीनी', 'चना']],
+    ['oil and sesame in Hindi', ['तेल', 'तिल']],
+    ['pork and noodles in Thai', ['หมู', 'หมี่']],
+    ['pork and a lid in Japanese', ['ぶた', 'ふた']],
+    ['beer and peel in Japanese', ['ビール', 'ピール']],
+    ['pasta and pâté in French', ['pâtes', 'pâté']],
+    // A size, or part of a name, is no count.
+    ['cups of a size', ['16 oz cups', '16 oz cups']],
+    ['bags of a size', ['1 gallon ziploc bags', '1 gallon ziploc bags']],
+    ['a tool', ['1 can opener', '1 can opener']],
+    ['a cake', ['1 pound cake', '1 pound cake']],
+    ['a box of boxes', ['1 lb boxes', '1 lb boxes']],
+    ['a sun factor', ['30 spf sunscreen', '30 spf sunscreen']],
+    ['a ring binder', ['3 ring binder', '3 ring binder']],
+    ['a hole punch', ['3 hole punch', '3 hole punch']],
+    ['a notebook', ['5 subject notebook', '5 subject notebook']],
+    ['a tent', ['4 season tent', '4 season tent']],
+    ['a chili', ['5 alarm chili', '5 alarm chili']],
     ['a range', ['2-3 apples', 'apples']],
     ['a pack size', ['6 pack beer', '6 pack beer']],
     ['a container size', ['2 liter cola', '2 liter cola']],
@@ -111,6 +136,29 @@ describe('duplicates', () => {
     expect({ removals: plan.removals, updates: plan.updates }).toEqual({ removals: [], updates: [] })
   })
 
+  it.each<[string[], string]>([
+    [['1 pound apples', '1 pound apples'], '2 pounds apples'],
+    [['1 lb apples', '1 lb apples'], '2 lb apples'],
+    [['1 LB apples', '2 pounds apples'], '3 LB apples'],
+    [['1 tin tomatoes', '1 tin tomatoes'], '2 tins tomatoes'],
+    [['1 box salt', '1 box salt'], '2 boxes salt'],
+    [['1 bunch kale', '1 bunch kale'], '2 bunches kale'],
+    [['1 pkg yeast', '1 pkg yeast'], '2 pkgs yeast'],
+    [['1 c milk', '1 c milk'], '2 cups milk'],
+    [['1 gram saffron', '2 grams saffron'], '3 grams saffron'],
+    [['1/4 cups oil', '1/4 cup oil'], '1/2 cup oil'],
+    [['1 loaf bread', '1 loaf bread'], '2 loaves bread'],
+    [['1 Loaf of bread', 'loaf of bread'], '2 Loaves of bread'],
+    [['2 loaves of bread', '1 loaf of bread'], '3 loaves of bread'],
+    [['1 Loaf bread', '1 loaf bread'], '2 Loaves bread'],
+    [['1 pair socks', '1 pair socks'], '2 pairs socks'],
+    [['1/2 loaf bread', '1/2 loaf bread'], '1 loaf bread'],
+  ])('keeps the unit as typed: %j', (lines, expected) => {
+    const merged = planOrganize([], items(...lines)).merges.map((m) => m.to)
+    expect(merged).toEqual(merged.length ? [expected] : [])
+    expect(organized(lines)).toEqual(merged.length ? [expected] : lines)
+  })
+
   it('knows a number that is part of the name', () => {
     expect(organized(['7 up', '7 up'])).toEqual(['7 up'])
     expect(organized(['7up', '7up'])).toEqual(['7up'])
@@ -125,12 +173,83 @@ describe('duplicates', () => {
     }
   })
 
-  it('writes at most one line of those it merges, and never a line it only keeps', () => {
+  it('writes at most the row that stays, and only what it does not say already', () => {
     expect(planOrganize([], items('milk', 'Milk')).updates).toEqual([])
-    expect(planOrganize([], items('apple', 'apples'))).toMatchObject({ updates: [], removals: ['i0'] })
-    // The line with the most is the one that stays.
-    expect(planOrganize([], items('milk', '2 milk'))).toMatchObject({ updates: [{ id: 'i1', text: '3 milk' }], removals: ['i0'] })
-    expect(planOrganize([], items('2 milk', '5 milk', '1 milk'))).toMatchObject({ updates: [{ id: 'i1', text: '8 milk' }], removals: ['i0', 'i2'] })
+    expect(planOrganize([], items('apples', 'apple'))).toMatchObject({ updates: [], removals: ['i1'] })
+    expect(planOrganize([], items('apple', 'apples'))).toMatchObject({ updates: [{ id: 'i0', text: 'apples' }], removals: ['i1'] })
+    expect(planOrganize([], items('milk', '2 milk'))).toMatchObject({ updates: [{ id: 'i0', text: '3 milk' }], removals: ['i1'] })
+    expect(planOrganize([], items('2 milk', '5 milk', '1 milk'))).toMatchObject({ updates: [{ id: 'i0', text: '8 milk' }], removals: ['i1', 'i2'] })
+  })
+
+  describe('which row stays', () => {
+    const row = (id: string, text: string, checked = false, section_id: string | null = null): Item => ({ id, text, checked, section_id })
+
+    it('the one with the lowest id, wherever it is, with the words, check mark and section the line is to have', () => {
+      const list = [row('c', '2 milk', false, 'A'), row('b', 'milk'), row('a', 'milk', true)]
+      expect(planOrganize(sections('A'), list)).toMatchObject({
+        removals: ['c', 'b'],
+        updates: [{ id: 'a', text: '3 milk', checked: false, section_id: 'A' }],
+      })
+    })
+
+    it('with the words of the first of them, or of the first plural one', () => {
+      expect(planOrganize([], [row('b', 'Milk'), row('a', 'milk')]).updates).toEqual([{ id: 'a', text: 'Milk' }])
+      expect(planOrganize([], [row('c', 'Apple'), row('b', 'apples'), row('a', 'Apples')]).updates).toEqual([{ id: 'a', text: 'apples' }])
+    })
+
+    it('shows where the first of the merged lines was', () => {
+      const list = [row('c', 'milk'), row('b', 'eggs'), row('a', 'milk')]
+      const plan = planOrganize([], list)
+      expect(after(list, plan)).toEqual(['milk', 'eggs'])
+      expect(plan).toMatchObject({ removals: ['c'], orders: [['a', 'b']], sorted: 0 })
+      expect(organizePrompt(plan).message).toBe('Merge 1 duplicate?\n\n“milk” and “milk” become “milk”')
+    })
+
+    it('where the first one still to buy was, rather than a checked one', () => {
+      const list = [row('a', 'milk', true), row('b', 'eggs'), row('c', 'milk')]
+      expect(planOrganize([], list)).toMatchObject({ orders: [['b', 'a']], sorted: 0 })
+    })
+
+    it('in a section, where the first one in that section was', () => {
+      const list = [row('a', 'milk'), row('b', 'eggs', false, 'A'), row('c', 'milk', false, 'A')]
+      expect(after(list, planOrganize(sections('A'), list))).toEqual(['A:eggs', 'A:milk'])
+    })
+
+    it('moves nothing when no line is between, or sorting puts it there anyway', () => {
+      expect(planOrganize([], [row('b', 'milk'), row('a', 'milk'), row('c', 'eggs')])).toMatchObject({ removals: ['b'], orders: [] })
+      expect(planOrganize([], [row('c', 'rice'), row('b', 'kale'), row('a', 'rice')])).toMatchObject({ removals: ['c'], orders: [], sorted: 0 })
+    })
+
+    // What keeps two devices from each deleting the row the other keeps: a row only ever goes in favour of a lower one.
+    it('by id alone, whatever the order, numbers, check marks and sections: two differing views never lose a line', () => {
+      let seed = 7
+      const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+      const pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)]
+      const names = ['bread', 'kale', 'rice']
+      const where = [null, null, 'A', 'B']
+      const nameOf = (text: string) => names.find((n) => text.toLowerCase().includes(n))!
+      let removed = 0
+      for (let run = 0; run < 2000; run++) {
+        const rows = Array.from({ length: 2 + Math.floor(rnd() * 6) }, (_, i) =>
+          row(`${Math.floor(rnd() * 90 + 10)}-${i}`, `${pick(['', '', '1 ', '2 '])}${pick(names)}`, rnd() < 0.25, pick(where))
+        )
+        const view = () => {
+          const own = rows.map((r) => ({ ...r }))
+          for (const r of own) {
+            if (rnd() < 0.2) r.checked = !r.checked
+            if (rnd() < 0.2) r.text = `${pick(['', '3 ', '4 '])}${nameOf(r.text)}`
+            if (rnd() < 0.2) r.text = `${r.text}s`
+            if (rnd() < 0.2) r.section_id = pick(where)
+          }
+          return own.sort(() => rnd() - 0.5)
+        }
+        const gone = new Set([view(), view()].flatMap((v) => planOrganize(sections('A', 'B'), v).removals))
+        removed += gone.size
+        const left = rows.filter((r) => !gone.has(r.id)).map((r) => nameOf(r.text))
+        expect(new Set(left), JSON.stringify(rows)).toEqual(new Set(rows.map((r) => nameOf(r.text))))
+      }
+      expect(removed).toBeGreaterThan(1000)
+    })
   })
 
   describe('and check marks', () => {
@@ -170,7 +289,7 @@ describe('sorting', () => {
     expect(planOrganize([], items('bread', 'kale', 'rice'))).toMatchObject({ sorted: 3, orders: [['i1', 'i0', 'i2']] })
     expect(planOrganize([], items('kale', 'bread', 'rice'))).toMatchObject({ sorted: 0, orders: [] })
     // Only the section that changes counts.
-    expect(planOrganize(sections('A'), items('kale', 'bread', 'A:rice', 'A:kale'))).toMatchObject({ sorted: 2, orders: [['i3', 'i2']] })
+    expect(planOrganize(sections('A'), items('kale', 'bread', 'A:rice', 'A:apple'))).toMatchObject({ sorted: 2, orders: [['i3', 'i2']] })
   })
 
   it('sorts the merged list, so a removed line moves nothing by itself', () => {
@@ -192,8 +311,8 @@ describe('sections', () => {
   })
 
   it.each<[string, string[], string[]]>([
-    ['the one in a section stays', ['milk', 'A:milk'], ['A:milk']],
-    ['and takes the sum', ['2 milk', 'A:milk'], ['A:3 milk']],
+    ['they merge into the section', ['milk', 'A:milk'], ['A:milk']],
+    ['with the sum', ['2 milk', 'A:milk'], ['A:3 milk']],
     ['checked copies too', ['✓milk', 'A:milk'], ['A:milk']],
     ['two checked', ['✓milk', 'A:✓milk'], ['A:✓milk']],
     ['two different sections: both stay', ['A:milk', 'B:milk'], ['A:milk', 'B:milk']],
@@ -230,10 +349,10 @@ describe('what is said', () => {
     expect(prompt(['A:bread', 'A:kale'], ['A']).message).toBe('Sort 2 items by category, each within its section?')
   })
 
-  it('names the duplicates only when there are few', () => {
-    const lines = ['a', 'b', 'c', 'd'].flatMap((x) => [x, x])
-    expect(prompt(lines).message).toBe('Merge 4 duplicates?')
-    expect(prompt(lines.slice(2)).message.split('\n')).toHaveLength(5)
+  it('names the first three merged lines, and counts the rest', () => {
+    const lines = ['a', 'b', 'c', 'd', 'e'].flatMap((x) => [x, x])
+    expect(prompt(lines).message).toBe('Merge 5 duplicates?\n\n“a” and “a” become “a”\n“b” and “b” become “b”\n“c” and “c” become “c”\nand 2 more')
+    expect(prompt(lines.slice(4)).message).not.toContain('more')
   })
 
   it('says so when there is nothing to do', () => {

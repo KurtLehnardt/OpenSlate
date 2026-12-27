@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createRepos } from '../db/repos'
-import { organizeList, organizePrompt, previewOrganize } from '../list-organize'
+import { organizeList, previewOrganize } from '../list-organize'
+import { stepItem } from '../list-steps'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makePair, syncUntilQuiet, type SimDevice } from './testing/device'
 
@@ -16,7 +17,7 @@ const TYPED = ['kale', 'apples', 'eggs', 'chicken', 'bread', 'rice', 'soda', 'ca
 const SORTED = ['kale', 'apples', 'onions', 'Milk', 'eggs', 'chicken', 'bread', 'rice', 'soda', 'candles', 'napkins']
 
 async function organize(d: SimDevice): Promise<string[]> {
-  const asked = organizePrompt(await previewOrganize(createRepos(d.db), 'l1')).message
+  const asked = await previewOrganize(createRepos(d.db), 'l1')
   return d.listChange(async (r) => expect((await organizeList(r, 'l1', asked)).done).toBe(true))
 }
 
@@ -42,21 +43,21 @@ describe('Organize while another device is offline', () => {
     const { ipad, phone, ids, settle } = await pair()
     for (const id of ids) await phone.update('list_items', id, { checked: 1 })
     ipad.tick(60_000)
-    // "Milk" and "milk" become one. Of the eleven that stay, ten change their place in the list, two are written.
+    // "Milk" and "milk" become one, in the row with the lower id. Of the eleven that stay, ten change their place in the list, two are written.
     const written = await organize(ipad)
     phone.tick(180_000)
     const after = await settle()
 
     expect(after.texts).toEqual(SORTED)
-    expect(written).toEqual(['i18', 'li1'])
-    // i19 is "milk": it stays removed, and its check mark goes with it.
+    expect(written).toEqual(['i18', 'i19'])
+    // li1 is "Milk": it stays removed, and its check mark goes with it.
     expect(ids.filter((id) => !after.checked.includes(id))).toEqual(['i18', 'i19', 'li1'])
     expect(after.checked).toHaveLength(9)
   })
 
   it('a check mark made after it stays; that row keeps the place the other device knew, and the next Organize fixes it', async () => {
     const { ipad, phone, settle } = await pair()
-    expect(await organize(ipad)).toEqual(['i18', 'li1'])
+    expect(await organize(ipad)).toEqual(['i18', 'i19'])
     phone.tick(180_000)
     await phone.update('list_items', 'i18', { checked: 1 }) // onions, which Organize moved
     await phone.update('list_items', 'i14', { checked: 1 }) // bread, which it did not
@@ -74,7 +75,7 @@ describe('Organize while another device is offline', () => {
     const { ipad, phone, ids, settle } = await pair()
     await organize(ipad)
     await settle()
-    const left = ids.filter((id) => id !== 'i19')
+    const left = ids.filter((id) => id !== 'li1')
     for (const id of left) await phone.update('list_items', id, { checked: 1 })
     ipad.tick(600_000)
     expect(await organize(ipad)).toEqual([])
@@ -82,7 +83,7 @@ describe('Organize while another device is offline', () => {
     expect((await settle()).checked).toEqual(left)
   })
 
-  // "Milk" and "2 milk" become "3 Milk" in the row of "2 milk", which had the most.
+  // "Milk" and "2 milk" become "3 Milk" in the row of "2 milk", which has the lower id.
   it('a check mark made after it on the line that took the sum: the older words of that line stay, the line that went stays gone', async () => {
     const { ipad, phone, settle } = await pair(['2 milk'])
     await organize(ipad)
@@ -105,5 +106,41 @@ describe('Organize while another device is offline', () => {
     phone.tick(30_000)
     await organize(phone)
     expect((await settle()).texts).toEqual(['kale', '3 Milk', 'bread'])
+  })
+})
+
+// Two devices with one difference they have not synced each organize. They must keep the same row: a row chosen by
+// what differs would be another one on each, and each would delete the other's.
+const DIFFERENCES: [string, string[], (phone: SimDevice) => Promise<unknown>, { iPad: string; phone: string }][] = [
+  // [what the phone did, the two lines, it, the line both end with, by which device organized last]
+  ['ticked one', ['bread', 'bread'], (p) => p.update('list_items', 'i10', { checked: 1 }), { iPad: 'bread', phone: 'bread' }],
+  ['gave one a number', ['bread', '2 bread'], (p) => p.update('list_items', 'i10', { text: '3 bread' }), { iPad: '3 bread', phone: '5 bread' }],
+  ['moved one up with the arrows', ['bread', 'bread'], (p) => p.listChange((r) => stepItem(r, 'l1', 'i11', 'up')), { iPad: 'bread', phone: 'bread' }],
+  ['made one plural', ['apple', 'apple'], (p) => p.update('list_items', 'i11', { text: 'apples' }), { iPad: 'apples', phone: 'apples' }],
+  [
+    'moved one into a section',
+    ['bread', 'bread'],
+    async (p) => {
+      await p.insert('list_items', { id: 's1', list_id: 'l1', text: 'Bakery', is_section: 1, sort_order: 0 })
+      await p.update('list_items', 'i11', { section_id: 's1' })
+    },
+    { iPad: 'bread', phone: 'bread' },
+  ],
+]
+
+describe.each(['iPad', 'phone'] as const)('two devices that differ both organize, the %s last', (last) => {
+  it.each(DIFFERENCES)('when the phone %s', async (_what, texts, change, expected) => {
+    const { ipad, phone, settle } = await pair(texts)
+    await syncUntilQuiet([ipad, phone])
+    await change(phone)
+    const [first, second] = last === 'phone' ? [ipad, phone] : [phone, ipad]
+    await organize(first)
+    second.tick(60_000)
+    await organize(second)
+    const after = await settle()
+    const name = expected.iPad.split(' ').pop()!.replace(/s$/, '')
+    expect(after.texts.filter((t) => t.includes(name))).toEqual([expected[last]])
+    const rows = (await ipad.all('list_items')).filter((r) => String(r.text).includes(name))
+    expect(rows.map((r) => [r.id, r.checked])).toEqual([['i10', 0]])
   })
 })

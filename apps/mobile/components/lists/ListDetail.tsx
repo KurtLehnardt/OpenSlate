@@ -256,7 +256,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         text: 'Organize',
         onPress: () =>
           organize.mutate(
-            { listId, asked: message },
+            { listId, asked: plan },
             {
               // Not done: the list changed while the question was up, so the new one is asked.
               onSuccess: (r) => (r.done ? showNotice(organizeNotice(r.plan)) : askToOrganize(listId, r.plan)),

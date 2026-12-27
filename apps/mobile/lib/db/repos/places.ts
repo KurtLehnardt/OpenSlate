@@ -33,7 +33,6 @@ export function newPlaces(rows: readonly Placed[], fewest = false): Placed[] {
 
 /** Keeps the longest run of rows that leaves room for the others between them. Places may go below zero. */
 function spread(rows: readonly Placed[]): Placed[] {
-  if (rows.length === 0) return []
   // Rows with the same place show in the order of their ids. So a row needs a higher place than the row before it only
   // where the ids turn back: counted here, up to each row.
   const turns = [0]
