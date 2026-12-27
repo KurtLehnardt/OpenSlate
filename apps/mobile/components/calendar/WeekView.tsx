@@ -10,7 +10,6 @@ import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
 import { useTextSize } from '../ui/Text'
-import { TEXT_SCALE } from '../../lib/text-size'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
@@ -172,6 +171,7 @@ export default function WeekView({
   // A larger text size (#255) makes the hours taller and the gutter wider, so a block still holds its lines.
   const { box, boxScale, roomy } = useTextSize()
   const hourHeight = box(HOUR_HEIGHT)
+  const stackDays = bp === 'compact' && boxScale > 1
   const gutterWidth = bp === 'compact' ? Math.min(box(TIME_GUTTER_WIDTH), PHONE_GUTTER_MAX) : box(TIME_GUTTER_WIDTH)
   const totalHeight = hourHeight * 24
   const minBlockHeight = box(MIN_BLOCK_HEIGHT)
@@ -372,13 +372,12 @@ export default function WeekView({
             >
               <Text
                 style={[styles.dayHeaderText, boxScale > 1 && styles.dayHeaderFit, today && { color: accent, fontWeight: '700' }]}
-                // A phone's columns have no room for more than Large.
-                maxTextScale={bp === 'compact' ? TEXT_SCALE.large : undefined}
-                // A narrow column at a larger size: "Wed 9" stays on one line, a little smaller if it must.
-                numberOfLines={boxScale > 1 ? 1 : undefined}
+                // A narrow column at a larger size: "Wed 9" stays on one line (two on a phone: the number below), a little
+                // smaller if it must.
+                numberOfLines={boxScale > 1 ? (stackDays ? 2 : 1) : undefined}
                 adjustsFontSizeToFit={boxScale > 1 || undefined}
               >
-                {formatShortDay(day)}
+                {stackDays ? formatShortDay(day).replace(' ', '\n') : formatShortDay(day)}
               </Text>
               {weather && <WeatherIcon code={weather.code} size={14} color={accent} />}
             </View>

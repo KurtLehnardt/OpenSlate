@@ -11,7 +11,7 @@ import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native'
-import { Text } from '../ui/Text'
+import { Text, useTextSize } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { setStatusBarHidden } from 'expo-status-bar'
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
@@ -161,11 +161,14 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
     [clockScalePercent, clockShadow, clockBackgroundTransparency, clockTextTransparency, big]
   )
 
+  const { box: textBox } = useTextSize()
+
   // Burn-in protection: the clock moves to its next place every few minutes.
   const [area, setArea] = useState({ width: 0, height: 0 })
   // The clock at its requested size, measured before it is scaled (a transform does not change layout).
   const [box, setBox] = useState({ width: 0, height: 0 })
-  const reserve = photos && settings.showCaption ? CAPTION_RESERVE : 0
+  // The caption is taller with larger text, and the clock keeps clear of all of it.
+  const reserve = photos && settings.showCaption ? textBox(CAPTION_RESERVE) : 0
   // A pinned clock (#333) stays in one place, inside the safe area, and hops a few points every few minutes; the automatic one moves far.
   const pinned = pinnedPlace(settings.clockPosition)
   const isPinned = pinned !== null

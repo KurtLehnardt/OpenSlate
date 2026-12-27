@@ -58,9 +58,9 @@ function MealCellComponent({
   const roomy = breakpoint !== 'compact';
   const { colors } = useAppTheme();
   const { roomy: airy } = useTextSize();
-  const styles = useMemo(() => airy(makeStyles(colors), ['cell', 'cellRoomy']), [colors, airy]);
-  // A phone's columns have no room for more than Large.
-  const cap = roomy ? undefined : TEXT_SCALE.large;
+  // A phone's four columns have no room for larger words or more padding: its cells stay as they are.
+  const styles = useMemo(() => (roomy ? airy(makeStyles(colors), ['cell', 'cellRoomy']) : makeStyles(colors)), [colors, airy, roomy]);
+  const cap = roomy ? undefined : TEXT_SCALE.normal;
 
   // Planned, but not for the members the grid is filtered by (10.1). Tapping opens the meal, never the picker,
   // because planning the slot again would replace that meal.
