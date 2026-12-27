@@ -149,6 +149,14 @@ describe('afterMidnight', () => {
     expect(next.month).toBe(chosen.month)
   })
 
+  it('leaves the kept day and its month, also when it was today; a different selection follows again', () => {
+    const chosen = shown(day(11, 30))
+    const next = afterMidnight(chosen, '2026-11-30', day(12, 1), 0, chosen.selected)
+    expect(next.selected).toBe(chosen.selected)
+    expect(next.month).toBe(chosen.month)
+    expect(afterMidnight(shown(day(11, 30)), '2026-11-30', day(12, 1), 0, chosen.selected).selected).toEqual(day(12, 1))
+  })
+
   it('leaves a week that did not show today; follows one that did, over its end', () => {
     // Saturday 5 December to Sunday 6: a new week from Sunday, the same week from Monday.
     const other = shown(day(12, 5), day(12, 5), day(12, 20))
