@@ -74,7 +74,7 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Later | One row per event: start, colour bar, title on up to 2 lines, up to 3 avatars | time 24, title 28, avatars 36, row at least 60 high | 17, 20, 28, row 52 |
 | Next days | "Tomorrow", then dates, only while there is room | heading 22, rows as above | heading 17 |
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
-| Dinner | Label, dish on up to 2 lines, side dishes on one line | label 20, dish 30, sides 22 | 15, 22, 17 |
+| Dinner | Label, dish on up to 2 lines, side dishes on one line, and below them up to 3 avatars when every meal of the day is for some members only | label 20, dish 30, sides 22 | 15, 22, 17 |
 | Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44 |
 | Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with more than 4 people or in the medium form | title 22, days 24, row 40 | 17 and 19 |
@@ -92,6 +92,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 - **Over means gone.** An ended event leaves the list and is counted in the footer. The rule for "ended" is the one of the calendar (`lib/past-events.ts`: an event without an end lasts one hour).
 - **Only whole rows.** Rows are measured (`onLayout`), and a row that does not fit completely is not shown and is hidden from VoiceOver. The pure function `fitRows(bottoms, available)` counts them, and the footer says how many are missing. Nothing is cut without a word. Where the whole page scrolls, there is nothing to measure: at most 3 later events are shown, so that dinner stays near the top, and the footer counts the rest.
 - **Several days.** An event that covers the whole household day, all-day or timed, becomes a chip. Its title takes one line, and "day 2 of 4" stands on a line of its own below, so a long title never hides it. A timed event that starts or ends today is a normal row.
+- **Several meals.** A planned meal and repeating meals of the day are one tile. "with" names a side dish of the first meal; another meal is "also".
 - **Dinner once.** A meal event of the dinner category is left out of the agenda while the dinner tile is on and the event stands on its meal's own day. One that was moved to another day is listed like any other event, because the tile shows the meal of its own day. Other meal events stay, under the calendar's rule for hidden categories (`withoutHiddenMealEvents`).
 
 ### 3.5 States

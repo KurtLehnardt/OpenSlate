@@ -19,9 +19,14 @@ export function dinnerEvents(categoryName: string): (event: CalendarEventData) =
   }
 }
 
-/** The line below the dish: "with green salad", "with fruit, 2 more"; null for a meal of one dish. */
-export function sidesLine(titles: readonly string[]): string | null {
-  if (titles.length < 2) return null
-  const more = titles.length - 2
-  return `with ${titles[1]}${more > 0 ? `, ${more} more` : ''}`
+/**
+ * The line below the first dish, from the dishes of each meal of the day: "with green salad", "with fruit, 2 more". What
+ * belongs to another meal is not eaten "with" it: "also Nuggets". Null for one dish.
+ */
+export function sidesLine(meals: readonly (readonly string[])[]): string | null {
+  const [first = [], next] = meals
+  const second = first[1] ?? next?.[0]
+  if (second === undefined) return null
+  const more = meals.reduce((sum, dishes) => sum + dishes.length, 0) - 2
+  return `${first.length > 1 ? 'with' : 'also'} ${second}${more > 0 ? `, ${more} more` : ''}`
 }

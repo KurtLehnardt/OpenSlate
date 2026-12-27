@@ -232,7 +232,24 @@ describe('dinner', () => {
     })
     // The planned meal first; repeating ones in the meal planner's order, which is that of their ids.
     expect(tiles(app)[1]).toMatch(/: Soup, (Bread and Fruit|Fruit and Bread)\./)
-    expect(app.screen.getByText(/^with (Bread|Fruit), 1 more$/)).toBeTruthy()
+    // Another meal is not a side dish of the first.
+    expect(app.screen.getByText(/^also (Bread|Fruit), 1 more$/)).toBeTruthy()
+  })
+
+  it('shows and says who a dinner is for; one for everybody names nobody', async () => {
+    const app = await today(async ({ repos, driver, hid }) => {
+      const id = async (name: string) => (await driver.get<{ id: string }>('SELECT id FROM members WHERE name = ?', [name]))!.id
+      await repos.meals.upsertSlot({ household_id: hid, date: TODAY, meal_type: 'dinner', title: 'Fish', dishes: dishes('Fish'), member_ids: [await id('Ann')] })
+      await repos.mealSeries.create({ household_id: hid, meal_type: 'dinner', dishes: dishes('Nuggets'), recurrence: 'RRULE:FREQ=DAILY', start_date: TODAY, member_ids: [await id('Mia')] })
+    })
+    const who = () => app.screen.queryByTestId('today-tiles')!.querySelector('[aria-label^="Assigned to"]')
+    expect([who()?.getAttribute('aria-label'), who()?.textContent]).toEqual(['Assigned to Ann and Mia', 'AM'])
+    expect(tiles(app)[1]).toContain('For Ann and Mia.')
+    expect(app.screen.has('also Nuggets')).toBe(true)
+
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM meals')!
+    await arrives(app, ({ repos }) => repos.meals.setMembers(id, []))
+    expect([who(), tiles(app)[1].includes('For ')]).toEqual([null, false])
   })
 
   it('midnight: the dinner of the new day', async () => {
