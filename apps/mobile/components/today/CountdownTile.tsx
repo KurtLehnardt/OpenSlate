@@ -9,8 +9,6 @@ import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useCountdownsAt } from '../../hooks/useCountdowns'
 import { countdownWords, type Countdown } from '../../lib/countdowns'
-import { householdDateKey } from '../../lib/dates'
-import { usableZone } from '../../lib/taskDay'
 import type { TodayClock } from '../../lib/today/clock'
 import { ROW_GAP, TILE_EDGE, type TodayMetrics } from '../../lib/today/layout'
 import { textWidth } from '../../lib/today/text-width'
@@ -25,19 +23,16 @@ const MOST = 2
 const MANY_PEOPLE = 4
 
 /**
- * The countdowns by the screen's clock. They are worked out again when the household's day changes and when one of
- * today's ends, not each minute, and no timer of their own is set.
+ * The countdowns by the screen's clock. They are worked out again when the list changes (an event starts or ends, the
+ * household's day is over, the device's clock is set back) and when a countdown of today ends, which the agenda may not
+ * hold: not each minute, and no timer of their own is set.
  */
 function useTodayCountdowns(clock: TodayClock, limit: number, enabled: boolean) {
-  const { timezone } = useHousehold()
   const [endsAt, setEndsAt] = useState<number | null>(null)
-  const mark = useSyncExternalStore(clock.subscribeMinute, () => {
-    if (!enabled) return ''
-    const at = new Date(clock.minute())
-    // changes(): also goes up when the device's clock is set back.
-    return `${householdDateKey(at, usableZone(at, timezone))} ${clock.changes()} ${endsAt !== null && at.getTime() >= endsAt}`
-  })
-  const now = useMemo(() => new Date(), [mark, timezone])
+  const mark = useSyncExternalStore(clock.subscribeMinute, () =>
+    enabled ? `${clock.changes()} ${endsAt !== null && clock.minute() >= endsAt}` : ''
+  )
+  const now = useMemo(() => new Date(), [mark])
   const read = useCountdownsAt(now, { limit, enabled, upcomingOnly: true })
   useEffect(() => setEndsAt(read.endsAt), [read.endsAt])
   return read

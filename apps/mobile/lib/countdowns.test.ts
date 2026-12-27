@@ -354,6 +354,32 @@ describe('the cost', () => {
   })
 })
 
+describe('upcomingOnly (the Today screen)', () => {
+  const upcoming = { upcomingOnly: true }
+
+  it('passes over a timed one of today once it has ended, and at its start when it has no end', async () => {
+    await timed('Playdate', '2026-12-14T09:00:00', '2026-12-14T10:00:00')
+    await timed('Call', '2026-12-14T11:00:00', null)
+    await allDay('Party', '2026-12-14')
+    expect(await says('2026-12-14T09:59:00', upcoming)).toEqual(['Party today', 'Playdate today', 'Call today'])
+    expect(await says('2026-12-14T10:00:00', upcoming)).toEqual(['Party today', 'Call today'])
+    expect(await says('2026-12-14T11:00:00', upcoming)).toEqual(['Party today'])
+    // Without it the calendar's band still says today of them.
+    expect(await says('2026-12-14T12:00:00')).toEqual(['Party today', 'Playdate today', 'Call today'])
+  })
+
+  it('keeps an all-day one for the whole day, also one that has no end', async () => {
+    await repos.events.create({ household_id: 'h1', title: 'Fair', start_time: '2026-12-14T00:00:00', end_time: null, all_day: true, countdown: true })
+    expect(await says('2026-12-14T23:00:00', upcoming)).toEqual(['Fair today'])
+  })
+
+  it('counts a series to its next time once today’s has ended', async () => {
+    await timed('Walk', '2026-12-01T08:00:00', '2026-12-01T09:00:00', { recurrence_rule: 'RRULE:FREQ=DAILY' })
+    expect(await says('2026-12-14T08:30:00', upcoming)).toEqual(['Walk today'])
+    expect(await says('2026-12-14T09:00:00', upcoming)).toEqual(['Walk tomorrow'])
+  })
+})
+
 describe('how many fit', () => {
   it('one on a phone, two or three as the calendar widens, fewer with large text', () => {
     expect([0, 393, 600, 810, 900, 1366].map((w) => countdownSlots(w, 1))).toEqual([1, 1, 2, 2, 3, 3])
