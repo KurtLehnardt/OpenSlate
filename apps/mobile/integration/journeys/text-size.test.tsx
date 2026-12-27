@@ -7,8 +7,8 @@ import { renderApp, type App } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
 const NOW = '2026-12-09T09:10:00'
-const WALL_IPAD = { kind: 'ipad', width: 768, height: 1024, insets: { top: 20, bottom: 0, left: 0, right: 0 } } as const
-const PHONE = { kind: 'iphone', width: 375, height: 667, insets: { top: 20, bottom: 0, left: 0, right: 0 } } as const
+const WALL_IPAD = { kind: 'ipad', width: 768, height: 1024, insets: { top: 20, bottom: 0, left: 0, right: 0 }, colorScheme: 'light' } as const
+const PHONE = { kind: 'iphone', width: 375, height: 667, insets: { top: 20, bottom: 0, left: 0, right: 0 }, colorScheme: 'light' } as const
 
 const XLARGE = 'Text size: Extra large. Half as large again, to read from across the room'
 const LARGE = 'Text size: Large. A quarter larger'
@@ -23,7 +23,7 @@ const seed: SeedFn = async (ctx) => {
   await repos.events.create({ household_id, title: 'Swim lesson', start_time: '2026-12-09T10:00:00', end_time: '2026-12-09T11:00:00', memberIds: [bo.id] })
   for (const [title, day] of [['Ski trip', '20'], ['Winter fair', '23']])
     await repos.events.create({ household_id, title, start_time: `2026-12-${day}T00:00:00`, end_time: `2026-12-${day}T23:59:00`, all_day: true, countdown: true, memberIds: [] })
-  await repos.tasks.create({ household_id, title: 'Feed the cat', memberIds: [mom.id], recurrence_rule: 'FREQ=DAILY' })
+  await repos.tasks.create({ household_id, title: 'Feed the cat', memberIds: [mom.id] })
   const list = await repos.lists.create({ household_id, name: 'Groceries', list_type: 'shopping' })
   await repos.listItems.create({ list_id: list.id, text: 'Oat milk' })
   await repos.meals.create({ household_id, date: '2026-12-09', meal_type: 'dinner', title: 'Lentil soup' })
