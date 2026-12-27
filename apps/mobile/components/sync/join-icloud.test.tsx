@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   created: [] as Record<string, unknown>[],
   appListeners: [] as ((s: string) => void)[],
   announced: [] as string[],
+  restore: null as Promise<null> | null,
 }))
 
 vi.mock('react-native', async () => {
@@ -111,7 +112,7 @@ vi.mock('../../lib/pin-guard', () => ({
     return state.adminAnswer
   },
 }))
-vi.mock('../backup/restoreFlow', () => ({ runRestoreFlow: async () => null }))
+vi.mock('../backup/restoreFlow', () => ({ runRestoreFlow: async () => state.restore }))
 vi.mock('./syncRuntime', async () => ({
   sharingCopy: await import('../../lib/sync/sharing-copy'),
   SharingError: (await import('../../lib/sync/types')).SharingError,
@@ -144,6 +145,8 @@ const FOUND = { kind: 'found', zone: ZONE, householdId: 'h1', name: 'The Doe Hom
 /** The runtime as the sheet uses it: what the next look-up and the next join answer, and what was called. */
 function fakeRuntime(look: unknown) {
   const calls: string[] = []
+  /** The look-up's last answer: what the question on screen is about. */
+  let asked: { impact?: { hasHousehold?: boolean } } | null = null
   const rt = {
     calls,
     look,
@@ -151,13 +154,15 @@ function fakeRuntime(look: unknown) {
     lookInICloud: async () => {
       calls.push('look')
       if (rt.look instanceof Error) throw rt.look
-      return rt.look
+      asked = (await rt.look) as typeof asked
+      return asked
     },
     useHouseholdInICloud: async (zone: unknown, householdId: string, opts?: unknown) => {
       calls.push(`join:${householdId}`)
       expect(zone).toEqual(ZONE)
-      // Never the take-over of a stopped upload (7.2): that writes to iCloud.
-      expect(opts).toBeUndefined()
+      // Never the take-over of a stopped upload (7.2): that writes to iCloud. And the join is told
+      // when the question said that there is no household here.
+      expect(opts).toEqual(asked?.impact?.hasHousehold === false ? { expectNoHousehold: true } : {})
       if (rt.join instanceof Error) throw rt.join
       return rt.join
     },
@@ -198,6 +203,7 @@ beforeEach(() => {
   state.created = []
   state.appListeners = []
   state.announced = []
+  state.restore = null
 })
 afterEach(() => {
   householdJoin.reset()
@@ -215,6 +221,27 @@ describe('the welcome screen', () => {
     expect(labels(m.host)).toContain('Join a household')
     await press(m.host, copy.USE_MY_ICLOUD)
     expect(householdJoin.get()).toEqual({ invitation: null, open: true, paste: false, icloud: true })
+    m.unmount()
+  })
+})
+
+describe('while a restore runs on the welcome screen', () => {
+  it('Join a household and Use the household in my iCloud are disabled, and work again after it', async () => {
+    let end: (v: null) => void = () => undefined
+    state.restore = new Promise((r) => (end = r))
+    const m = mount(createElement(OnboardingScreen))
+    act(() => householdSyncFlags.set({ available: true, enabled: false }))
+    await settle()
+    const disabled = (label: string) => m.host.querySelector(`[aria-label="${label}"]`)?.getAttribute('aria-disabled')
+    await press(m.host, 'Restore from a backup')
+    for (const label of ['Join a household', copy.USE_MY_ICLOUD]) {
+      expect(disabled(label), label).toBe('true')
+      await act(async () => m.host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click())
+    }
+    expect(householdJoin.get()).toEqual(CLOSED)
+    await act(async () => end(null))
+    await settle()
+    for (const label of ['Join a household', copy.USE_MY_ICLOUD]) expect(disabled(label), label).not.toBe('true')
     m.unmount()
   })
 })
@@ -307,8 +334,77 @@ describe('a device with no household', () => {
     m.unmount()
   })
 
+  it('not found, but another parent shares a household with this account: the invitation is what is missing', async () => {
+    const { host, m } = await open({ kind: 'not_found', shared: true })
+    expect(text(host)).toContain('open the invitation again on this device')
+    expect(labels(host)).toEqual(['Set up a new household', 'Look again', 'Paste an invitation'])
+    m.unmount()
+  })
+
+  it('an upload that has not finished, or stopped: what to do when the other device is gone, and Set up a new household', async () => {
+    const { host, m } = await open({ kind: 'not_ready' })
+    expect(text(host)).toContain(copy.joinMessage({ kind: 'not_ready' })!.message)
+    expect(text(host)).toContain('If the device that was uploading it is gone, set up a new household here. Then Settings, Household sharing offers what to do with the one in iCloud.')
+    expect(labels(host)).toEqual(['Look again', 'Set up a new household'])
+    await press(host, 'Set up a new household')
+    expect(householdJoin.get()).toEqual(CLOSED)
+    m.unmount()
+  })
+
+  it('a failure that comes after Cancel is not shown, not said, and not there on the next opening', async () => {
+    let fail: (e: unknown) => void = () => undefined
+    const { rt, host, m } = await open(new Promise((_r, reject) => (fail = reject)))
+    await press(host, 'Cancel')
+    rt.look = new Promise(() => undefined)
+    act(() => householdJoin.openICloud())
+    await act(async () => fail(new SharingError('networkUnavailable')))
+    await settle()
+    expect(text(host)).toContain(copy.LOOKING_IN_ICLOUD)
+    expect(text(host)).not.toContain(copy.LOOK_FAILED_TITLE)
+    expect(state.announced).not.toContain(copy.LOOK_FAILED_TITLE)
+    m.unmount()
+  })
+
+  it('a household appeared here since the question: said in its own words, nothing joined, and the full question with the PIN follows', async () => {
+    const { rt, host, m } = await open(FOUND)
+    rt.join = { kind: 'household_here' }
+    // What a restore that finished meanwhile left.
+    state.onboardingComplete = true
+    const impact = { pending: 2, sameHousehold: false, albums: 1, photos: 3, hasHousehold: true }
+    const yes = press(host, copy.USE_ICLOUD_HOUSEHOLD)
+    rt.look = { ...FOUND, impact }
+    await yes
+    expect(state.refreshes).toBe(1)
+    const said = copy.joinMessage({ kind: 'household_here' })!
+    expect(text(host)).toContain(said.title)
+    expect(text(host)).toContain(said.message)
+    expect(text(host)).toContain(copy.joinQuestion(impact).message)
+    expect(labels(host)).toEqual([copy.USE_ICLOUD_HOUSEHOLD, 'Back up first, with photos', 'Cancel'])
+    expect(rt.calls).toEqual(['look', 'join:h1', 'look'])
+    expect(state.admin).toEqual([])
+    // VoiceOver: why, then the question.
+    expect(state.announced.at(-1)).toBe(`${said.title}. ${said.message} ${copy.joinQuestion(impact).title}`)
+
+    rt.join = { kind: 'joined', quarantined: 0 }
+    await press(host, copy.USE_ICLOUD_HOUSEHOLD)
+    expect(state.admin).toEqual([copy.USE_ICLOUD_HOUSEHOLD])
+    m.unmount()
+  })
+
+  it('an old error is not on the paste screen, whichever way it opens', async () => {
+    const { rt, host, m } = await open(FOUND)
+    rt.join = { kind: 'changed' }
+    rt.look = { kind: 'not_found' }
+    await press(host, copy.USE_ICLOUD_HOUSEHOLD)
+    expect(text(host)).toContain(copy.ICLOUD_HOUSEHOLD_CHANGED)
+    await press(host, 'Paste an invitation')
+    expect(text(host)).toContain('Paste the invitation link')
+    expect(text(host)).not.toContain(copy.ICLOUD_HOUSEHOLD_CHANGED)
+    m.unmount()
+  })
+
   it.each([
-    ['the first upload has not finished, or stopped', { kind: 'not_ready' }, copy.joinMessage({ kind: 'not_ready' })!, ['Look again', 'Cancel']],
+    ['the first upload has not finished, or stopped', { kind: 'not_ready' }, copy.joinMessage({ kind: 'not_ready' })!, ['Look again', 'Set up a new household']],
     ['a newer version of the app', { kind: 'update_required' }, copy.joinMessage({ kind: 'update_required' })!, ['OK']],
     ['no iCloud account', { kind: 'no_account', status: 'noAccount' }, copy.turnOnMessage({ kind: 'no_account', status: 'noAccount' })!, ['Look again', 'Cancel']],
     ['no network', new SharingError('networkUnavailable'), { title: copy.LOOK_FAILED_TITLE, message: copy.sharingErrorText('networkUnavailable') }, ['Look again', 'Cancel']],
@@ -326,8 +422,10 @@ describe('a device with no household', () => {
     rt.join = new SharingError('networkUnavailable')
     await press(host, copy.USE_ICLOUD_HOUSEHOLD)
     expect(text(host)).toContain(copy.sharingErrorText('networkUnavailable'))
+    expect(state.announced.at(-1)).toBe(copy.sharingErrorText('networkUnavailable'))
     rt.join = { kind: 'not_ready' }
     await press(host, copy.USE_ICLOUD_HOUSEHOLD)
+    expect(state.announced.at(-1)).toContain('Not ready yet')
     expect(text(host)).toContain('Not ready yet')
     expect(text(host)).not.toContain(copy.sharingErrorText('networkUnavailable'))
     expect(labels(host)).toEqual([copy.USE_ICLOUD_HOUSEHOLD, 'Cancel'])
@@ -345,6 +443,7 @@ describe('a device with no household', () => {
     await press(host, copy.USE_ICLOUD_HOUSEHOLD)
     expect(text(host)).toContain('Use New Home?')
     expect(text(host)).toContain(copy.ICLOUD_HOUSEHOLD_CHANGED)
+    expect(state.announced.at(-1)).toBe(`${copy.ICLOUD_HOUSEHOLD_CHANGED} Use New Home?`)
     expect(rt.calls).toEqual(['look', 'join:h1', 'look'])
 
     rt.join = new SharingError('zoneNotFound')
@@ -383,6 +482,7 @@ describe('a device with a household of its own', () => {
     await press(m.host, copy.USE_ICLOUD_HOUSEHOLD)
     expect(state.admin).toEqual([copy.USE_ICLOUD_HOUSEHOLD])
     expect(text(m.host)).toContain(copy.JOIN_NOT_ALLOWED)
+    expect(state.announced.at(-1)).toBe(copy.JOIN_NOT_ALLOWED)
     expect(rt.calls).toEqual(['dismiss', 'look'])
 
     state.adminAnswer = true
@@ -391,6 +491,33 @@ describe('a device with a household of its own', () => {
     expect(rt.calls).toEqual(['dismiss', 'look', 'join:h1'])
     // This device's profile is a member of the household: nothing to ask.
     expect(householdJoin.get()).toEqual(CLOSED)
+    m.unmount()
+  })
+
+  it('in the wizard (a household, but setting up is not finished) there is no backup button, and no text that sends the person to it', async () => {
+    state.onboardingComplete = false
+    const { rt, host, m } = await open({ ...FOUND, impact })
+    expect(labels(host)).toEqual([copy.USE_ICLOUD_HOUSEHOLD, 'Cancel'])
+    expect(text(host)).toContain('2 changes on this device have not reached iCloud and will be lost.')
+    expect(text(host)).not.toMatch(/back up first/i)
+    await press(host, 'Cancel')
+    rt.previewInvitation = (async () => ({ kind: 'ask', impact })) as never
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(labels(host)).toEqual(['Join', 'Cancel'])
+    expect(text(host)).toContain('1 photo album and 3 photos and videos')
+    expect(text(host)).not.toMatch(/back up first/i)
+    m.unmount()
+  })
+
+  it('the button is only under the own household: another answer to an invitation has OK alone', async () => {
+    const rt = fakeRuntime(FOUND)
+    rt.previewInvitation = async () => ({ kind: 'not_household' })
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    expect(text(m.host)).toContain('Not a household invitation')
+    expect(labels(m.host)).toEqual(['OK'])
     m.unmount()
   })
 
@@ -411,8 +538,50 @@ describe('a device with a household of its own', () => {
     act(() => householdJoin.openICloud())
     await settle()
     expect(text(host)).toContain(copy.invitationMessage({ kind: 'already_joined' })!.title)
+    // It may be paused: nothing here says that it syncs now.
+    expect(text(host)).toContain('This device is already in this household. Settings, Household sharing shows its status.')
     await press(host, 'OK')
     expect(householdJoin.get()).toEqual(CLOSED)
+    m.unmount()
+  })
+})
+
+describe('another parent\'s invitation (the same race)', () => {
+  const FRESH_ASK = { kind: 'ask', impact: FRESH }
+  it('the question said there is no household here: the join is told; one that appeared is said, and the question with the backup and the PIN follows', async () => {
+    const rt = fakeRuntime(FOUND)
+    const impact = { pending: 2, sameHousehold: false, albums: 0, photos: 0, hasHousehold: true }
+    let answer: unknown = { kind: 'household_here' }
+    const opts: unknown[] = []
+    let preview: unknown = FRESH_ASK
+    Object.assign(rt, {
+      previewInvitation: async () => preview,
+      joinInvitation: async (_inv: unknown, o: unknown) => {
+        opts.push(o)
+        return answer
+      },
+    })
+    const m = mount(createElement(HouseholdJoinHost))
+    act(() => householdJoin.offer(INVITATION))
+    await settle()
+    state.onboardingComplete = true
+    const yes = press(m.host, 'Join')
+    preview = { kind: 'ask', impact }
+    await yes
+    const said = copy.joinMessage({ kind: 'household_here' })!
+    expect(opts).toEqual([{ expectNoHousehold: true }])
+    expect(text(m.host)).toContain(said.message)
+    expect(text(m.host)).toContain('This device\'s own household goes.')
+    expect(labels(m.host)).toEqual(['Join', 'Back up first', 'Cancel'])
+    expect(state.announced.at(-1)).toBe(`${said.title}. ${said.message}`)
+    expect(state.admin).toEqual([])
+
+    answer = { kind: 'not_ready' }
+    await press(m.host, 'Join')
+    expect(state.admin).toEqual(['Join a household'])
+    // Asked with the household that is here: nothing is expected any more.
+    expect(opts).toEqual([{ expectNoHousehold: true }, {}])
+    expect(state.announced.at(-1)).toContain('Not ready yet')
     m.unmount()
   })
 })

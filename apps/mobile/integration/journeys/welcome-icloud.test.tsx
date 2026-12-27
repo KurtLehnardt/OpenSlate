@@ -6,6 +6,7 @@
  * states of the look-up are in lib/sync/welcome-icloud.test.ts and
  * components/sync/join-icloud.test.tsx.
  */
+import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { FakeCloudKit, type FakeMethod } from '../../lib/sync/testing/fake-cloudkit'
@@ -78,6 +79,32 @@ describe('the household in my iCloud, from the welcome screen', () => {
     expect(app.route().pathname).toBe('/calendar')
     expect(households(app)).toEqual(['h1'])
     expect(app.screen.has('Switch profile')).toBe(true)
+    await endSync()
+  })
+
+  it('a household appears on the device while the question is up (a restore finished): it stays, and the full question follows', async () => {
+    const ck = new FakeCloudKit()
+    await householdInICloud(ck)
+    const app = await launch(ck, 'owner', 'iphone')
+    await app.press('Use the household in my iCloud')
+    const repos = await app.repos()
+    const { kvSet } = await import('../../lib/db/kv')
+    const { getDb } = await import('../../lib/db/client')
+    await act(async () => {
+      const h = await repos.households.create({ name: 'Restored home', timezone: 'America/New_York' })
+      await repos.members.create({ household_id: h.id, name: 'Local', color: '#336699', role: 'admin' })
+      await repos.lists.create({ household_id: h.id, name: 'Local list' })
+      await kvSet(await getDb(), 'onboarding_complete', '1')
+    })
+    const mine = households(app)
+    expect(mine).toHaveLength(1)
+    await app.press('Use the household in iCloud')
+    expect(households(app)).toEqual(mine)
+    expect(app.db.all<{ name: string }>('SELECT name FROM lists').map((l) => l.name)).toEqual(['Local list'])
+    expect(app.screen.has('Use a different household?')).toBe(true)
+    expect(app.screen.buttons()).toEqual(expect.arrayContaining(['Use the household in iCloud', 'Back up first', 'Cancel']))
+    await app.press('Cancel')
+    expect(households(app)).toEqual(mine)
     await endSync()
   })
 

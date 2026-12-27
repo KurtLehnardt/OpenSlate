@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBus } from '../db/bus'
 import { FakeCloudKit, type FakeMethod } from './testing/fake-cloudkit'
 import { makeDevice, ownerZone, putRow, seedHousehold, type SimDevice } from './testing/device'
-import { NAME_PAGE_SIZE } from './lookup'
+import { NAME_PAGE_SIZE, NAME_WAIT_MS } from './lookup'
 import { createSyncRuntime, type ICloudHousehold, type SyncRuntime } from './runtime'
 import { SYNC_SHAPE_VERSION } from './codec'
 import { STALE_UPLOAD_MS } from './state'
@@ -27,11 +27,15 @@ afterEach(() => {
   for (const rt of runtimes.splice(0)) rt.stop()
 })
 
+let timerId = 0
 /** Each device's Keychain marker: it outlives the app process, as the database does. */
 const markers = new WeakMap<SimDevice, { value: string | null }>()
 
+/** Timers set and not cleared, for a test that fires them. */
+type Timers = Map<number, { fn: () => void; ms: number }>
+
 /** The app process of a simulated device: the real runtime, started. Timers never fire by themselves. */
-async function launch(ck: FakeCloudKit, d: SimDevice): Promise<SyncRuntime> {
+async function launch(ck: FakeCloudKit, d: SimDevice, timers?: Timers): Promise<SyncRuntime> {
   const bus = createBus()
   const marker = markers.get(d) ?? { value: null }
   markers.set(d, marker)
@@ -50,8 +54,12 @@ async function launch(ck: FakeCloudKit, d: SimDevice): Promise<SyncRuntime> {
     isBlocked: () => joining,
     isDimmed: () => false,
     now: () => new Date(d.clock),
-    setTimer: () => 0,
-    clearTimer: () => undefined,
+    setTimer: (fn, ms) => {
+      const id = ++timerId
+      timers?.set(id, { fn, ms })
+      return id
+    },
+    clearTimer: (id) => void timers?.delete(id as number),
     // The join lock is this process's own: it goes with it.
     engine: { joinLock: { tryStart: () => (joining ? false : (joining = true)), end: () => void (joining = false) } },
   })
@@ -166,6 +174,143 @@ describe('a new device on the owner\'s Apple Account (7.5, #479)', () => {
     const from = ck.calls.length
     expect(found(await lookOnly(ck, phone, rt))).toMatchObject({ householdId: 'h1', name: null })
     expect(methods(ck, from)).toEqual(['accountStatus', 'findZones', 'fetchMeta', 'fetchChanges'])
+  })
+})
+
+describe('the name is not worth waiting for', () => {
+  it('no answer within a few seconds: found without the name, and the late answer changes nothing', async () => {
+    const ck = new FakeCloudKit()
+    await ownerDevice(ck)
+    const phone = await makeDevice(ck, { name: 'new', user: 'owner', scope: 'private', start: '2026-12-01T12:00:00.000Z' })
+    const timers: Timers = new Map()
+    const rt = await launch(ck, phone, timers)
+    const waiting = () => [...timers.values()].filter((t) => t.ms === NAME_WAIT_MS)
+    let answer: () => void = () => undefined
+    const reading = new Promise<void>((asked) =>
+      ck.onBefore((c) => {
+        if (c.method !== 'fetchChanges') return undefined
+        asked()
+        return new Promise<void>((r) => (answer = r))
+      })
+    )
+    const look = lookOnly(ck, phone, rt)
+    await reading
+    expect(waiting()).toHaveLength(1)
+    expect(NAME_WAIT_MS).toBeLessThanOrEqual(5_000)
+    waiting()[0].fn()
+    const r = found(await look)
+    expect(r).toMatchObject({ householdId: 'h1', name: null })
+    const before = await deviceBytes(phone)
+    answer()
+    await new Promise((res) => setTimeout(res, 0))
+    expect(r.name).toBeNull()
+    expect(await deviceBytes(phone)).toBe(before)
+
+    // An answer in time leaves no timer behind.
+    ck.onBefore(null)
+    expect(found(await lookOnly(ck, phone, rt)).name).toBe('Home')
+    expect(waiting()).toEqual([])
+  })
+})
+
+describe('the shared database', () => {
+  it('its failure alone does not fail the look-up: the private zones are read on their own', async () => {
+    const ck = new FakeCloudKit()
+    await ownerDevice(ck)
+    const { phone, rt } = await newDevice(ck)
+    ck.inject({ method: 'findZones', code: 'serviceUnavailable', user: 'owner' })
+    expect(found(await lookOnly(ck, phone, rt))).toMatchObject({ householdId: 'h1', zone: ownerZone('owner') })
+
+    const other = await newDevice(ck, 'nobody')
+    ck.inject({ method: 'findZones', code: 'internalError', user: 'nobody' })
+    expect(await lookOnly(ck, other.phone, other.rt)).toEqual({ kind: 'not_found' })
+  })
+
+  it('no connection, a signed-out account or a wait that iCloud asked for: that is the answer, and nothing else is asked', async () => {
+    const ck = new FakeCloudKit()
+    await ownerDevice(ck)
+    const { phone, rt } = await newDevice(ck)
+    for (const code of ['networkUnavailable', 'responseLost', 'notAuthenticated', 'accountChanged', 'requestRateLimited'] as const) {
+      ck.inject({ method: 'findZones', code, user: 'owner' })
+      const from = ck.calls.length
+      await expect(lookOnly(ck, phone, rt)).rejects.toMatchObject({ code })
+      expect(methods(ck, from)).toEqual(['accountStatus', 'findZones'])
+    }
+  })
+})
+
+describe('a household appears on the device after the question said there is none (a restore finished, the wizard was completed)', () => {
+  it('the own iCloud: nothing changes and iCloud is not asked; without the expectation, after the full question, it joins', async () => {
+    const ck = new FakeCloudKit()
+    await ownerDevice(ck)
+    const { phone, rt } = await newDevice(ck)
+    const r = found(await lookOnly(ck, phone, rt))
+    expect(r.impact.hasHousehold).toBe(false)
+    await seedHousehold(phone, 'h-local')
+    const before = { cloud: cloudBytes(ck), device: await deviceBytes(phone), calls: ck.calls.length }
+    expect(await rt.useHouseholdInICloud(r.zone, r.householdId, { expectNoHousehold: true })).toEqual({ kind: 'household_here' })
+    expect(await deviceBytes(phone)).toBe(before.device)
+    expect(cloudBytes(ck)).toBe(before.cloud)
+    expect(ck.calls.length).toBe(before.calls)
+
+    expect(found(await lookOnly(ck, phone, rt)).impact).toMatchObject({ hasHousehold: true, sameHousehold: false })
+    expect((await rt.useHouseholdInICloud(r.zone, r.householdId)).kind).toBe('joined')
+  })
+
+  it('also when it appears while the join downloads: the transaction checks again', async () => {
+    const ck = new FakeCloudKit()
+    await ownerDevice(ck)
+    const { phone, rt } = await newDevice(ck)
+    const r = found(await lookOnly(ck, phone, rt))
+    let made = ''
+    ck.onBefore(async (c) => {
+      if (c.method !== 'fetchChanges' || made) return
+      made = 'yes'
+      await seedHousehold(phone, 'h-local')
+      made = JSON.stringify([await phone.all('households'), await phone.all('members'), await phone.all('lists')])
+    })
+    expect(await rt.useHouseholdInICloud(r.zone, r.householdId, { expectNoHousehold: true })).toEqual({ kind: 'household_here' })
+    ck.onBefore(null)
+    expect(JSON.stringify([await phone.all('households'), await phone.all('members'), await phone.all('lists')])).toBe(made)
+    expect(await phone.kv('sync.enabled')).toBeNull()
+    expect(await phone.kv('sync.join')).toBeNull()
+  })
+
+  it('another parent\'s invitation: it is not even accepted, and nothing changes', async () => {
+    const ck = new FakeCloudKit()
+    const { rt: owner } = await ownerDevice(ck)
+    ck.onShareSheet = (ref) => ck.invite(ref, 'parent2')
+    await owner.invite(null)
+    const { phone, rt } = await newDevice(ck, 'parent2')
+    ck.tapLink('parent2', ck.shareOf(ownerZone('owner'))!.url)
+    const inv = (await rt.checkInvitations())!
+    expect(await rt.previewInvitation(inv)).toMatchObject({ kind: 'ask', impact: { hasHousehold: false } })
+    await seedHousehold(phone, 'h-local')
+    const before = await deviceBytes(phone)
+    expect(await rt.joinInvitation(inv, { expectNoHousehold: true })).toEqual({ kind: 'household_here' })
+    expect(await deviceBytes(phone)).toBe(before)
+    expect(ck.sharingCalls.some((c) => c.method === 'acceptInvitation')).toBe(false)
+    expect(await rt.previewInvitation(inv)).toMatchObject({ kind: 'ask', impact: { hasHousehold: true } })
+    expect((await rt.joinInvitation(inv)).kind).toBe('joined')
+  })
+
+  it('another parent\'s invitation, while the join downloads: the household stays', async () => {
+    const ck = new FakeCloudKit()
+    const { rt: owner } = await ownerDevice(ck)
+    ck.onShareSheet = (ref) => ck.invite(ref, 'parent2')
+    await owner.invite(null)
+    const { phone, rt } = await newDevice(ck, 'parent2')
+    ck.tapLink('parent2', ck.shareOf(ownerZone('owner'))!.url)
+    const inv = (await rt.checkInvitations())!
+    let made = false
+    ck.onBefore(async (c) => {
+      if (c.method !== 'fetchChanges' || made) return
+      made = true
+      await seedHousehold(phone, 'h-local')
+    })
+    expect(await rt.joinInvitation(inv, { expectNoHousehold: true })).toEqual({ kind: 'household_here' })
+    ck.onBefore(null)
+    expect((await phone.all('households')).map((h) => h.id)).toEqual(['h-local'])
   })
 })
 
@@ -343,7 +488,7 @@ describe('devices that are not at the welcome screen', () => {
     expect(ck.calls.length).toBe(from)
   })
 
-  it('an invited parent\'s device finds nothing in its own iCloud, and the invitation still works', async () => {
+  it('an invited parent\'s device finds nothing in its own iCloud; before and after it accepted, the invitation is what works', async () => {
     const ck = new FakeCloudKit()
     const { rt: owner } = await ownerDevice(ck)
     ck.onShareSheet = (ref) => ck.invite(ref, 'parent2')
@@ -355,6 +500,10 @@ describe('devices that are not at the welcome screen', () => {
     expect(await rt.previewInvitation(inv)).toMatchObject({ kind: 'ask' })
     expect((await rt.joinInvitation(inv)).kind).toBe('joined')
     expect((await phone.all('households')).map((h) => h.id)).toEqual(['h1'])
+
+    // Another device of that parent: the household is in the shared database, and the answer says so.
+    const second = await newDevice(ck, 'parent2')
+    expect(await lookOnly(ck, second.phone, second.rt)).toEqual({ kind: 'not_found', shared: true })
   })
 
   it('an invitation to the own household, on a new device: it is said, and the household is there without it', async () => {

@@ -324,8 +324,9 @@ export interface SyncRuntime {
    * 'changed' (#331 item 3). Null or absent: not known, and the question assumed another
    * household already. `stopped`: the person was told that its upload stopped before it finished (7.2
    * step 4, #432); it is joined all the same, unless another device goes on with that upload by now ('not_ready').
+   * `expectNoHousehold`: the question said that this device has no household; if it has one by now, nothing is joined ('household_here', #479).
    */
-  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null, opts?: { stopped?: boolean }): Promise<JoinResult | MarkerFailed | AppBusy>
+  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null, opts?: { stopped?: boolean; expectNoHousehold?: boolean }): Promise<JoinResult | MarkerFailed | AppBusy>
   /**
    * Replace iCloud with this device's data (11.2); the caller asked for confirmation
    * and the PIN. Meta is read again first: an upload that another device resumed
@@ -402,8 +403,10 @@ export interface SyncRuntime {
    * asked no question) it only ever accepts again: anything else answers ask_again (#335 B2), and
    * so does a run that did not happen (CloudKit's wait, sync.status.retryAt; a lock taken meanwhile)
    * or failed, which leaves what this device knows unchecked (#338).
+   * `expectNoHousehold`: the question said that this device has no household. If it has one by now,
+   * the answer is household_here and nothing changes here (#479).
    */
-  joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean }): Promise<InvitationJoinResult>
+  joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean; expectNoHousehold?: boolean }): Promise<InvitationJoinResult>
   /** Forget the warning that the share was public and was set back to none. */
   dismissShareWarning(): Promise<void>
 }
@@ -779,7 +782,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       if (!(await ensureMarker())) return { kind: 'marker_failed' }
       try {
         if (opts.stopped && (await uploadState(zone)) === 'busy') return { kind: 'not_ready' }
-        const r = await (await current()).join(zone, { householdId: householdId ?? null, stopped: opts.stopped })
+        const r = await (await current()).join(zone, { householdId: householdId ?? null, stopped: opts.stopped, expectNoHousehold: opts.expectNoHousehold })
         if (r.kind === 'joined') kick()
         return r
       } finally {
@@ -841,7 +844,10 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         const own = (await readZone(db))?.scope === 'private' && (await readStatus(db)).paused !== 'household_mismatch'
         return { kind: own ? 'already_joined' : 'sync_on' }
       }
-      const found = await lookForHousehold(deps.transport('private'))
+      const found = await lookForHousehold(deps.transport('private'), {
+        setTimer: deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
+        clearTimer: deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>)),
+      })
       return found.kind === 'found' ? { ...found, impact: await joinPreview(found.householdId) } : found
     },
 
@@ -1004,13 +1010,15 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
           kick()
           return { kind: 'already_joined' }
         }
+        // Checked again inside the join; here too, so that the invitation is not accepted for nothing.
+        if (opts.expectNoHousehold && (await joinPreview(null)).hasHousehold) return { kind: 'household_here' }
         if (!(await ensureMarker())) return { kind: 'marker_failed' }
         let zone = accepted.get(inv.id)
         if (!zone) {
           zone = await deps.sharing.acceptInvitation(inv.id)
           accepted.set(inv.id, zone)
         }
-        const r = await engine('shared').join(zone)
+        const r = await engine('shared').join(zone, { expectNoHousehold: opts.expectNoHousehold })
         if (r.kind === 'joined') {
           accepted.delete(inv.id)
           if (pendingInvitation?.id === inv.id) setInvitation(null)

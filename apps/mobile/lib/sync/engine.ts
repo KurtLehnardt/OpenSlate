@@ -205,6 +205,8 @@ export type JoinResult =
   | { kind: 'household_invalid'; detail: string }
   /** Meta names another household than the one the person was asked about (another device ran Replace meanwhile): nothing was written. */
   | { kind: 'changed' }
+  /** The person was asked about a device with no household, and it has one by now (a restore finished meanwhile): nothing was written (#479). */
+  | { kind: 'household_here' }
 
 interface Ctx {
   epoch: string
@@ -3382,10 +3384,13 @@ export class SyncEngine {
    * With `stopped` (7.2 step 4, #432) the household may be one whose upload stopped before it finished. This device
    * takes that upload over before it changes anything here, and finishes it after the join, with nothing deleted.
    */
-  async join(zone: ZoneRef, opts: { householdId?: string | null; stopped?: boolean } = {}): Promise<JoinResult> {
+  async join(zone: ZoneRef, opts: { householdId?: string | null; stopped?: boolean; expectNoHousehold?: boolean } = {}): Promise<JoinResult> {
     if (!this.joinLock.tryStart()) return { kind: 'busy' }
     const token = newEpoch()
+    // A household that came since the question would go with no warning, backup or PIN (#479).
+    const householdCame = async (d: Driver) => opts.expectNoHousehold === true && (await this.localHouseholdId(d)) !== null
     try {
+      if (await householdCame(this.db)) return { kind: 'household_here' }
       await kvWrite(this.db, KV_KEYS.syncJoin, token)
       const stillOurs = async () => {
         if ((await kvRead(this.db, KV_KEYS.syncJoin)) !== token) throw new JoinCancelled()
@@ -3417,6 +3422,8 @@ export class SyncEngine {
       const attempt = (forceQuarantine?: ReadonlySet<string>) =>
         this.db.tx(async (t) => {
           if ((await kvRead(t, KV_KEYS.syncJoin)) !== token) return null
+          // Again: the welcome screen's wizard does not take the lock.
+          if (await householdCame(t)) return 'household_here' as const
           const sameHousehold = (await this.localHouseholdId(t)) === meta.householdId
           for (const table of [...SYNC_TABLES].reverse()) {
             if (table === 'households' && sameHousehold) continue
@@ -3463,7 +3470,7 @@ export class SyncEngine {
           await writeStatus(t, { lastSuccessAt: this.nowIso(), ...(await this.counts(t)) })
           return r
         })
-      let res: ApplyResult | null
+      let res: ApplyResult | 'household_here' | null
       try {
         res = await attempt()
       } catch (err) {
@@ -3471,6 +3478,7 @@ export class SyncEngine {
         res = await attempt(new Set(err.names))
       }
       if (res === null) return { kind: 'cancelled' }
+      if (res === 'household_here') return { kind: 'household_here' }
       for (const f of res.folds) this.onFold(f)
       for (const c of res.masterChoices) this.onMasterChoice(c)
       this.emitAll()

@@ -431,11 +431,11 @@ export default function OnboardingScreen() {
             disabled={restoring || saving}
             accessibilityRole="button"
             accessibilityLabel="Use the household in my iCloud"
-            accessibilityHint="Looks for the household of your other devices on this Apple Account, and asks before it uses it"
+            accessibilityHint="Looks for a household in the iCloud of this device's Apple Account, and asks before it uses it"
             accessibilityState={{ disabled: restoring || saving }}
           >
             <Text style={styles.restorePrompt}>
-              On your other device already? <Text style={[styles.restoreNote, { color: accent }]}>Use the household in my iCloud</Text>
+              Already have a household? <Text style={[styles.restoreNote, { color: accent }]}>Use the household in my iCloud</Text>
             </Text>
           </TouchableOpacity>
         </>

@@ -347,6 +347,11 @@ export function joinMessage(r: JoinResult | MarkerFailed | AppBusy): Message | n
         title: 'The household in iCloud changed',
         message: 'Another device replaced the household in iCloud while you were deciding, so nothing on this device was changed. Turn on again to see the choices.',
       }
+    case 'household_here':
+      return {
+        title: 'This device has a household now',
+        message: 'It was added while you were deciding, for example from a backup. Nothing was changed. The question now says what is removed from this device.',
+      }
     case 'marker_failed':
     case 'app_busy':
       return turnOnMessage(r)
@@ -374,10 +379,20 @@ export interface JoinImpact {
   stopped?: boolean
 }
 
+/** Whether the question has its Back up first button. The wizard of the welcome screen has none: Backup & Restore is in Settings. */
+export interface QuestionOptions {
+  canBackUp?: boolean
+}
+
+/** What to do about the albums and photos that a join removes. */
+const mediaAdvice = (canBackUp: boolean): string =>
+  canBackUp ? ' A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.' : ''
+
 /** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
-export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
+export function joinQuestion(impact: JoinImpact, opts: QuestionOptions = {}): Message & { backUp: string } {
+  const canBackUp = opts.canBackUp !== false
   if (impact.stopped) {
-    const q = joinQuestion({ ...impact, stopped: false })
+    const q = joinQuestion({ ...impact, stopped: false }, opts)
     return { ...q, message: `${q.message} The upload of the household in iCloud stopped before it finished, so some of it can be missing.` }
   }
   const lost =
@@ -390,23 +405,23 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
     if (unsentAlbums + unsentPhotos > 0) {
       return {
         title: 'Use the household in iCloud?',
-        message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the albums and photos in iCloud come back with it, but this device's ${mediaPhrase(unsentAlbums, unsentPhotos)} that ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} not in iCloud yet ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} removed. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them. The PIN stays.${lost}`,
+        message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so the albums and photos in iCloud come back with it, but this device's ${mediaPhrase(unsentAlbums, unsentPhotos)} that ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} not in iCloud yet ${unsentAlbums + unsentPhotos === 1 ? 'is' : 'are'} removed.${mediaAdvice(canBackUp)} The PIN stays.${lost}`,
         backUp: BACK_UP_WITH_PHOTOS,
       }
     }
     return {
       title: 'Use the household in iCloud?',
-      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so its albums and photos in iCloud come back with it. The PIN stays.${lost}${lost ? ' Back up first to keep a copy.' : ''}`,
+      message: `The household in iCloud replaces ${SHARED_DATA} on this device. It is the same household, so its albums and photos in iCloud come back with it. The PIN stays.${lost}${lost && canBackUp ? ' Back up first to keep a copy.' : ''}`,
       backUp: 'Back up first',
     }
   }
   const media = impact.albums + impact.photos > 0
   const removed = media
-    ? ` This device's own household is removed, with its ${mediaPhrase(impact.albums, impact.photos)}. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    ? ` This device's own household is removed, with its ${mediaPhrase(impact.albums, impact.photos)}.${mediaAdvice(canBackUp)}`
     : " This device's own household is removed."
   return {
     title: 'Use a different household?',
-    message: `The household in iCloud is not the one on this device. It replaces ${SHARED_DATA} on this device.${removed} The PIN stays.${lost}${!media && lost ? ' Back up first to keep a copy.' : ''}`,
+    message: `The household in iCloud is not the one on this device. It replaces ${SHARED_DATA} on this device.${removed} The PIN stays.${lost}${!media && lost && canBackUp ? ' Back up first to keep a copy.' : ''}`,
     backUp: media ? BACK_UP_WITH_PHOTOS : 'Back up first',
   }
 }
@@ -427,33 +442,44 @@ export const LOOK_FAILED_TITLE = 'Could not look in iCloud'
 const NOT_IN_ICLOUD: Message = {
   title: 'No household in your iCloud',
   message:
-    "The iCloud of this device's Apple Account has no OpenSlate household. On the device that has the household, check that it is signed in to the same Apple Account and that Household sharing is on. If the household belongs to another Apple Account, ask for an invitation.",
+    "The iCloud of this device's Apple Account has no OpenSlate household. If another device has the household, check there that it is signed in to the same Apple Account and that Household sharing is on. If the household belongs to another Apple Account, ask for an invitation.",
 }
+
+const SHARED_WITH_YOU: Message = {
+  title: 'No household in your iCloud',
+  message: "Another Apple Account shares a household with you, and your own iCloud has none. To use the shared one, open the invitation again on this device.",
+}
+
+/** Added to "Not ready yet" on the welcome screen, where nothing can be done about a stopped upload. */
+const UPLOADER_GONE = ' If the device that was uploading it is gone, set up a new household here. Then Settings, Household sharing offers what to do with the one in iCloud.'
 
 /** Another device replaced the household after the question: the sheet has looked again and asks about the new one. */
 export const ICLOUD_HOUSEHOLD_CHANGED = 'Another device replaced the household in iCloud while you were deciding. Nothing on this device was changed. Choose again.'
 
 /** The question before using the household in the own iCloud. With a household on this device it is the one of Settings (11.2). */
-export function iCloudQuestion(name: string | null, impact: JoinImpact): Message & { backUp: string | null } {
-  if (impact.hasHousehold !== false) return joinQuestion(impact)
+export function iCloudQuestion(name: string | null, impact: JoinImpact, opts: QuestionOptions = {}): Message & { backUp: string | null } {
+  if (impact.hasHousehold !== false) return joinQuestion(impact, opts)
   return {
     title: name ? `Use ${name}?` : 'Use the household in iCloud?',
     message:
-      "This household is in your iCloud, from another device on this Apple Account. Its calendar, chores, lists, meals and photos come to this device, and changes made on one device reach the others.",
+      "This household is in the iCloud of this device's Apple Account. Its calendar, chores, lists, meals and photos come to this device, and changes made on one of your devices reach the others.",
     backUp: null,
   }
 }
 
-/** Why the household in the own iCloud cannot be used now; null when it can (the question follows). */
-export function iCloudMessage(r: ICloudHousehold): Message | null {
+/** Why the household in the own iCloud cannot be used now; null when it can (the question follows). `welcome`: on the welcome screen. */
+export function iCloudMessage(r: ICloudHousehold, opts: { welcome?: boolean } = {}): Message | null {
   switch (r.kind) {
     case 'found':
       return null
     case 'not_found':
-      return NOT_IN_ICLOUD
+      return r.shared ? SHARED_WITH_YOU : NOT_IN_ICLOUD
     case 'no_account':
       return turnOnMessage(r)
-    case 'not_ready':
+    case 'not_ready': {
+      const m = joinMessage(r)
+      return m && opts.welcome ? { ...m, message: m.message + UPLOADER_GONE } : m
+    }
     case 'update_required':
       return joinMessage(r)
     case 'already_joined':
@@ -585,7 +611,7 @@ export function ownerMessage(r: NotOwner): Message {
 }
 
 /** The question before joining from an invitation (7.4 step 2). */
-export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { device?: string } = {}): Message & { backUp: string | null } {
+export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: QuestionOptions & { device?: string } = {}): Message & { backUp: string | null } {
   const device = opts.device ?? 'this device'
   const household = inv.title.trim() || 'a household'
   const owner = inv.ownerName.trim()
@@ -607,7 +633,7 @@ export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: { 
       : ''
   const media = impact.albums + impact.photos > 0
   const removed = media
-    ? ` This device's own household goes, with its ${mediaPhrase(impact.albums, impact.photos)}. A restore is not possible while sharing is on, so back up first with Include photos turned on to keep them.`
+    ? ` This device's own household goes, with its ${mediaPhrase(impact.albums, impact.photos)}.${mediaAdvice(opts.canBackUp !== false)}`
     : " This device's own household goes."
   return {
     title,
@@ -627,7 +653,7 @@ export function invitationMessage(r: InvitationJoinResult): Message | null {
     case 'not_household':
       return { title: 'Not a household invitation', message: 'This link is not an invitation to an OpenSlate household.' }
     case 'already_joined':
-      return { title: 'Already in this household', message: 'This device already shares this household. It syncs now.' }
+      return { title: 'Already in this household', message: 'This device is already in this household. Settings, Household sharing shows its status.' }
     case 'sync_on':
       return {
         title: 'Turn off Household sharing on this device first',
