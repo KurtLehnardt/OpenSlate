@@ -10,7 +10,10 @@ import {
 } from 'react-native'
 import { Text, TextInput } from '../../components/ui/Text'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { getRepos } from '../../lib/db/client'
+import { getDb, getRepos } from '../../lib/db/client'
+import { editProfile, profileNeedsAdmin } from '../../lib/household/edit-profile'
+import { requireAdminAccess } from '../../lib/pin-guard'
+import { isPadDevice } from '../../hooks/useDeviceMode'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
@@ -68,9 +71,23 @@ function ProfileForm() {
 
     try {
       // The members repo emits on the db bus, which refreshes HouseholdContext.
-      const repos = await getRepos()
-      const updated = await repos.members.update(currentMember.id, changes)
-      if (!updated) throw new Error('This profile no longer exists.')
+      const [repos, d] = await Promise.all([getRepos(), getDb()])
+      const isPad = isPadDevice()
+      // On a shared display with nobody chosen this is not "your" profile: the PIN first, as for another member in
+      // Settings > Household (issue #498). Cancelled, nothing is changed and the edits stay.
+      if (await profileNeedsAdmin(repos, d, currentMember.id, isPad)) {
+        // The keyboard of the name would cover the PIN pad.
+        Keyboard.dismiss()
+        if (!(await requireAdminAccess('Edit member'))) return
+      }
+      // editProfile checks again when it writes.
+      const { avatar_url: chosen, ...fields } = changes
+      await editProfile(
+        repos,
+        d,
+        { id: currentMember.id, ...fields, ...(chosen === undefined ? {} : { avatar: avatarEmoji(chosen) }) },
+        { isPad }
+      )
       saved(changes)
       Alert.alert('Saved', 'Profile updated.')
     } catch (err) {

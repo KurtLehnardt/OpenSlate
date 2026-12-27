@@ -23,7 +23,7 @@ interface MemberPickerSheetProps {
  */
 export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) {
   const modalVisible = usePresented(visible)
-  const { members, currentMember, setCurrentMember } = useHousehold()
+  const { members, currentMember, currentMemberStored, setCurrentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
@@ -36,7 +36,8 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
 
   const choose = (id: string) => {
     if (switchingTo) return
-    if (id === currentMember?.id) {
+    // The first-member fallback is shown as current but nobody chose it: tapping it is a choice, and is stored (#498).
+    if (id === currentMember?.id && currentMemberStored) {
       onClose()
       return
     }

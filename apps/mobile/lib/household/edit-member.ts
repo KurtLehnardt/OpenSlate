@@ -177,11 +177,16 @@ export function lastAdminViolation(
   return actorId === targetId ? LAST_ADMIN_SELF_MESSAGE : LAST_ADMIN_OTHER_MESSAGE
 }
 
+/**
+ * What to change. A field that is left out keeps what is stored: a form sends
+ * only what the person changed, so a value it was opened with does not undo a
+ * newer one that arrived meanwhile (issue #497).
+ */
 export interface MemberEdit {
   id: string
-  name: string
-  color: string
-  role: MemberRole
+  name?: string
+  color?: string
+  role?: MemberRole
   /**
    * The picture (#257): one emoji, or null for none. Left out, what is stored
    * stays, also a value this build does not know.
@@ -228,31 +233,34 @@ export async function editMember(repos: Repos, input: MemberEdit, deps: EditMemb
   if (!target || target.deleted_at) throw new MemberEditError('not_found', GONE)
 
   const isSelf = !!deps.actorId && deps.actorId === target.id
-  const changesRole = input.role !== target.role
-  if (!isSelf || changesRole) {
+  const changesRole = input.role !== undefined && input.role !== target.role
+  const gated = !isSelf || changesRole
+  if (gated) {
     const actor = await activeActor(repos, deps.actorId)
     const allowed = await (deps.hasAdminAccess ?? defaultGate)(actor).catch(() => false)
     if (allowed !== true) throw new MemberEditError('denied', MEMBER_EDIT_DENIED_MESSAGE)
   }
 
-  const name = validateMemberName(input.name, { skipLength: input.name.trim() === target.name })
-  if (!name.ok) throw new MemberEditError('invalid', name.message)
-  const color = resolveMemberColor(input.color, target.color)
-  if (!color) throw new MemberEditError('invalid', 'Pick one of the colours shown.')
-  if (!MEMBER_ROLES.includes(input.role)) throw new MemberEditError('invalid', 'Pick a role.')
+  const name = input.name === undefined ? undefined : validateMemberName(input.name, { skipLength: input.name.trim() === target.name })
+  if (name && !name.ok) throw new MemberEditError('invalid', name.message)
+  const color = input.color === undefined ? undefined : resolveMemberColor(input.color, target.color)
+  if (color === null) throw new MemberEditError('invalid', 'Pick one of the colours shown.')
+  if (input.role !== undefined && !MEMBER_ROLES.includes(input.role)) throw new MemberEditError('invalid', 'Pick a role.')
   const avatarUrl = typeof input.avatar === 'string' ? avatarValue(input.avatar) : input.avatar
   if (typeof input.avatar === 'string' && avatarUrl === null) throw new MemberEditError('invalid', 'Pick one of the pictures shown.')
 
   return repos.tx(async (r) => {
     const fresh = await r.members.get(input.id)
     if (!fresh || fresh.deleted_at) throw new MemberEditError('not_found', GONE)
+    // The role changed since the check above, so this is now a role change that no gate has seen.
+    if (!gated && input.role !== undefined && input.role !== fresh.role) throw new MemberEditError('denied', MEMBER_EDIT_DENIED_MESSAGE)
     const active = await r.members.list(fresh.household_id)
-    const refusal = lastAdminViolation(active, fresh.id, input.role, deps.actorId)
+    const refusal = lastAdminViolation(active, fresh.id, input.role ?? fresh.role, deps.actorId)
     if (refusal) throw new MemberEditError('last_admin', refusal)
     const patch: Partial<Pick<MemberRecord, 'name' | 'color' | 'role' | 'avatar_url'>> = {}
-    if (name.name !== fresh.name) patch.name = name.name
-    if (color !== fresh.color) patch.color = color
-    if (input.role !== fresh.role) patch.role = input.role
+    if (name && name.name !== fresh.name) patch.name = name.name
+    if (color !== undefined && color !== fresh.color) patch.color = color
+    if (input.role !== undefined && input.role !== fresh.role) patch.role = input.role
     if (avatarUrl !== undefined && avatarUrl !== fresh.avatar_url) patch.avatar_url = avatarUrl
     if (Object.keys(patch).length === 0) return fresh
     const updated = await r.members.update(fresh.id, patch)

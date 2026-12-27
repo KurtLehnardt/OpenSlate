@@ -8,6 +8,7 @@
  * (the app-wide one from getDb(), never from inside repos.tx()).
  */
 import type { Driver } from '../db/driver'
+import type { DeviceMode } from '../device-mode'
 import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
@@ -18,6 +19,8 @@ import type { Repos } from '../db/repos/types'
  * first member in list order; null when the list is empty. Profiles only
  * attribute tasks and meals, so no role is preferred and no PIN is involved
  * (issue #96): admin areas are guarded by the PIN itself (lib/pin-guard.ts).
+ * A rule that lets "yourself" act without the PIN asks selfMemberId (below)
+ * instead: the fallback is nobody's choice.
  */
 export function resolveCurrentMember<M extends Pick<MemberRecord, 'id'>>(
   members: readonly M[],
@@ -28,6 +31,19 @@ export function resolveCurrentMember<M extends Pick<MemberRecord, 'id'>>(
     if (stored) return stored
   }
   return members[0] ?? null
+}
+
+/**
+ * The member an access rule may treat as "yourself", or null when nobody is.
+ * On a shared family display the first-member fallback is not a person who
+ * chose a profile, so it must not let whoever is at the screen act as that
+ * member without the PIN (issue #498): only a stored choice counts there. On
+ * a personal device the fallback counts, as the one person who uses it.
+ * What screens show is still currentMember.
+ */
+export function selfMemberId(currentId: string | null | undefined, stored: boolean, mode: DeviceMode): string | null {
+  if (mode === 'shared' && !stored) return null
+  return currentId ?? null
 }
 
 /**

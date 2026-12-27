@@ -5,6 +5,8 @@ import { useFocusEffect, useRouter } from 'expo-router'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { acknowledgePinReset, getPinResetNotice, hasPinOrUnknown } from '../lib/pin'
 import { isAdminMember, pinBanners } from '../lib/pin-guard'
+import { selfMemberId } from '../lib/household/current-member'
+import { useDeviceMode } from '../hooks/useDeviceMode'
 import { logError } from '../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 import { useTimeFormat } from '../hooks/useTimeFormat'
@@ -26,7 +28,8 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
   const router = useRouter()
   const { colors, accent } = useAppTheme()
   const { formatDateTime } = useTimeFormat()
-  const { currentMember, members } = useHousehold()
+  const { currentMember, currentMemberStored, members } = useHousehold()
+  const { mode, loading: modeLoading } = useDeviceMode()
   const [resetAtMs, setResetAtMs] = useState<number | null>(null)
   const [pinSet, setPinSet] = useState(true)
   const [noPinDismissed, setNoPinDismissed] = useState(noPinDismissedThisSession)
@@ -47,7 +50,9 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
   }, [])
   useFocusEffect(load)
 
-  const isAdmin = isAdminMember(currentMember)
+  // With a PIN set, a shared display with nobody chosen has no admin at the screen (issue #498).
+  const nobody = pinSet && selfMemberId(currentMember?.id, currentMemberStored, modeLoading ? 'shared' : mode) === null
+  const isAdmin = !nobody && isAdminMember(currentMember)
   const show = pinBanners({
     isAdmin,
     pinSet,
@@ -58,7 +63,7 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
 
   const acknowledge = async () => {
     // Re-checked here, not only by hiding the banner.
-    if (!isAdminMember(currentMember)) return
+    if (!isAdmin) return
     try {
       await acknowledgePinReset()
       setResetAtMs(null)
