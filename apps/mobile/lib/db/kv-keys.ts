@@ -105,6 +105,11 @@ export const KV_KEYS = {
    */
   countdownsAlways: 'countdowns.always',
   /**
+   * The calendar display settings of this device (issue #254): JSON { weekStart: 0 | 1 | 6 | null, dimPast,
+   * shadeWeekends } (lib/calendar-display.ts). Absent means all off and no week start chosen. In BACKUP_KV_KEYS.
+   */
+  calendarDisplay: 'calendar.display',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once
