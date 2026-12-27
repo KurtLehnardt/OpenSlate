@@ -324,10 +324,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     /**
      * Household sync (issue #244), off by default: see householdSync() above.
      * With OPENSLATE_ICLOUD_SYNC=1 it adds the iCloud (CloudKit) entitlements,
-     * CKSharingSupported and the invitation hook in AppDelegate.swift. Changing
+     * CKSharingSupported and the invitation hook in the scene delegate. Changing
      * the flag needs a native rebuild.
      */
     ['./modules/openslate-household-sync/app.plugin.js', householdSync()],
+    /**
+     * The UIScene life cycle (issue #470): iOS 27 stops an app built with its SDK
+     * that has not adopted it. Keep this AFTER the household sync plugin: the last
+     * plugin listed runs first, and that one adds the invitation to this one's class.
+     */
+    './modules/openslate-scene-delegate/app.plugin.js',
   ],
   experiments: {
     typedRoutes: true,

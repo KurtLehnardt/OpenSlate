@@ -4,15 +4,16 @@ import Foundation
 /// The pending-invitation slot (docs/specs/household-sync.md, section 5).
 ///
 /// When a person taps a household invitation link, iOS calls
-/// `application(_:userDidAcceptCloudKitShareWith:)` on the app delegate. The
-/// config plugin (`app.plugin.js`) adds that method to the generated
-/// `AppDelegate.swift`, and the method only calls `hold(_:)`. Nothing here
+/// `windowScene(_:userDidAcceptCloudKitShareWith:)` on the scene delegate, or, when
+/// the tap starts the app, puts the invitation in the scene's connection options.
+/// The config plugin (`app.plugin.js`) adds both to the `SceneDelegate` in the
+/// generated `AppDelegate.swift`, and they only call `hold(_:)`. Nothing here
 /// accepts the share: the person confirms in the app first, and only then does
 /// JavaScript ask the module to accept it (acceptInvitation,
 /// HouseholdSyncSharing.swift).
 ///
 /// The slot, not an event, is the source of truth: a tapped link often launches
-/// the app, and iOS calls the app delegate before JavaScript runs. JavaScript
+/// the app, and iOS gives it to the scene delegate before JavaScript runs. JavaScript
 /// takes it out of the slot when the app starts and when it comes to the
 /// foreground; `didHold` only wakes a screen that is already open (the module's
 /// onInvitation event). Taken invitations, and those a pasted link named, are

@@ -305,6 +305,10 @@ if ! xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release
 fi
 app="$DERIVED_DATA/Build/Products/Release-iphoneos/$scheme.app"
 [[ -f "$app/main.jsbundle" ]] || die "JS bundle missing in $app (not a Release build?)"
+# iOS 27 stops an app built with its SDK at launch when it has no scene life cycle.
+scene_delegate="$(plutil -extract UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName raw -o - "$app/Info.plist" 2>/dev/null)" \
+  || die "$app has no scene manifest (UIApplicationSceneManifest), so iOS 27 would stop it at launch. Check modules/openslate-scene-delegate."
+[[ "$scene_delegate" == *.SceneDelegate ]] || die "$app names the scene delegate '$scene_delegate'; expected <module>.SceneDelegate."
 
 # What the signed app really claims (16.5, item 1): the profile and the
 # generated entitlements must agree with the flag before anything is installed.
