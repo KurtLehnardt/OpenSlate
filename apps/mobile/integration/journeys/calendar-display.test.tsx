@@ -18,6 +18,12 @@ const monthCell = (app: App, day: string) => app.screen.getByLabel(new RegExp(`^
 /** The fills of the event dots of a month cell, in time order (this iPad's month shows dots beside the day list). */
 const dots = (app: App, day: string) => Array.from(monthCell(app, day).lastElementChild!.children, (c) => style(c).backgroundColor)
 const block = (app: App, title: string) => style(app.screen.getByLabel(new RegExp(`^${title},`))).backgroundColor
+/** The text colour of an event's title in a schedule list. */
+const listed = (app: App, title: string) => style(app.screen.getByText(new RegExp(`^${title}$`))).color
+/** The fill of a day heading in a schedule list. */
+const heading = (app: App, day: RegExp) => style(app.screen.getByText(day).parentElement!).backgroundColor
+const SATURDAY = /^Saturday, Dec(ember)? 5$/
+const FRIDAY = /^Friday, Dec(ember)? 4$/
 const mealDays = (app: App) => app.screen.getAllByText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/).map((e) => e.textContent)
 
 async function addEvents(app: App) {
@@ -60,6 +66,13 @@ it('week start, dimmed past events and shaded weekends: chosen in Settings, seen
     const [past, ahead] = dots(app, 'December 1')
     expect(past).not.toBe(full)
     expect(ahead).toBe(full)
+    // The day's list beside the month, on this wide screen.
+    expect(listed(app, 'Early swim')).not.toBe(listed(app, 'Choir'))
+    await app.press(/^December 5,/)
+    const weekendFill = heading(app, SATURDAY)
+    await app.press(/^December 4,/)
+    expect(heading(app, FRIDAY)).not.toBe(weekendFill)
+    await app.press('Jump to today')
 
     await app.press('Week view')
     expect(app.screen.getAllByText(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d+$/).map((e) => e.textContent)).toEqual(
@@ -67,6 +80,7 @@ it('week start, dimmed past events and shaded weekends: chosen in Settings, seen
     )
     expect(block(app, 'Early swim')).not.toBe(full)
     expect(block(app, 'Choir')).toBe(full)
+    expect(app.screen.getByTestId('weekend-shade-0')).toBeDefined()
     await app.press('Next week')
     expect(app.screen.getByText(/^Sat 5$/)).toBeTruthy()
     expect(app.screen.queryByText(/^Fri 4$/)).toBeNull()
@@ -137,4 +151,54 @@ it('the Today button brings back the week of today', async () => {
   expect(app.screen.queryByText(/^Tue 1$/)).toBeNull()
   await app.press('Jump to today')
   expect(app.screen.getByText(/^Tue 1$/)).toBeDefined()
+})
+
+it('a week chosen with the arrows keeps its days when the week start changes', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await app.press('Calendar tab')
+  await app.press('Week view')
+  await app.press('Next week')
+  expect(app.screen.getByText(/^Sun 6$/)).toBeDefined()
+  // Settings over the calendar and back again: the calendar stays on the week that was chosen.
+  await app.navigate('/settings/appearance')
+  await app.press('Week starts on: Monday')
+  await app.press('Back')
+  expect(app.screen.getByText(/^Mon 7$/)).toBeDefined()
+  expect(app.screen.queryByText(/^Mon 30$/)).toBeNull()
+})
+
+it.each(['ipad', 'iphone'] as const)('%s: "over" is judged by the household clock, not the device clock', async (device) => {
+  const app = await renderApp({ seed: 'household', device })
+  await addEvents(app)
+  const repos = await app.repos()
+  const [{ id }] = app.db.all<{ id: string }>('SELECT id FROM households')
+  // 09:00 on this device is 06:00 at home: the 07:00 swim has not begun.
+  await repos.households.update({ id, timezone: 'America/Los_Angeles' })
+  await app.waitForIdle()
+  await app.navigate('/settings/appearance')
+  await app.press('Dim past events')
+  await app.navigate('/calendar')
+
+  const views = async () => {
+    const seen: boolean[] = []
+    await app.press('Week view')
+    seen.push(block(app, 'Early swim') !== block(app, 'Choir'))
+    await app.press('Day view')
+    seen.push(block(app, 'Early swim') !== block(app, 'Choir'))
+    await app.press('Schedule view')
+    seen.push(listed(app, 'Early swim') !== listed(app, 'Choir'))
+    return seen
+  }
+  expect(await views()).toEqual([false, false, false])
+  await app.advance(3 * HOUR)
+  expect(await views()).toEqual([true, true, true])
+})
+
+it('on an iPhone the schedule shades its weekend days', async () => {
+  const app = await renderApp({ seed: 'household', device: 'iphone' })
+  await app.navigate('/settings/appearance')
+  await app.press('Shade weekends')
+  await app.navigate('/calendar')
+  await app.press('Schedule view')
+  expect(heading(app, SATURDAY)).not.toBe(heading(app, FRIDAY))
 })

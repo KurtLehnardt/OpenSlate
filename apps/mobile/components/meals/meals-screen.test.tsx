@@ -1040,6 +1040,14 @@ describe('the week starts on (Settings > Appearance > Calendar, #254)', () => {
     expect(headers(host)).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 1, 0)))
   })
 
+  it('a day chosen while the meal plan is open moves its week at once', () => {
+    const m = mount(createElement(MealsScreen))
+    state.weekStart = 6
+    m.rerender(createElement(MealsScreen))
+    expect(dayNames(m.host)[0]).toBe('Sat')
+    expect(headers(m.host)).toContain(weekRangeLabel(weekDateKeys(new Date(), 'UTC', 0, 6)))
+  })
+
   it('a ?week= link waits until the week start is read', () => {
     state.displayLoaded = false
     const later = weekDateKeys(new Date(), 'UTC', 3, 0)

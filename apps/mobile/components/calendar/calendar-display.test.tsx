@@ -72,9 +72,12 @@ vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 102
 vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [h.layout, () => {}] }))
 vi.mock('../../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 vi.mock('../../hooks/usePeriodSwipe', () => ({ usePeriodSwipe: () => ({ panHandlers: {}, accessibilityAction: () => {} }) }))
-vi.mock('../../hooks/useTimeFormat', () => ({
-  useTimeFormat: () => ({ preference: '24h', formatTimeRange: () => 'times', formatHour: (n: number) => `${n}h` }),
-}))
+// The same functions on every render, as the real hook gives them.
+vi.mock('../../hooks/useTimeFormat', () => {
+  const formatTimeRange = () => 'times'
+  const formatHour = (n: number) => `${n}h`
+  return { useTimeFormat: () => ({ preference: '24h', formatTimeRange, formatHour }) }
+})
 
 const { default: MonthView } = await import('./MonthView')
 const { default: WeekView } = await import('./WeekView')
