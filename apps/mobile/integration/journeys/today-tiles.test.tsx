@@ -265,7 +265,24 @@ describe('groceries', () => {
       const costco = await list(home, 'Costco', ['Coffee'])
       await home.repos.households.patchSettings({ meal_plan: { list_id: costco.id } })
     })
-    expect(tiles(app)).toContain('Groceries, 1 to buy')
+    expect(tiles(app).slice(3)).toEqual(['Costco', 'Costco, 1 to buy', 'Add to Costco'])
+  })
+
+  it('the heading and the labels name the list that is counted, and a long name moves Add below', async () => {
+    /** How the words and Add stand to each other. */
+    const layout = (app: App, heading: string) =>
+      JSON.parse(app.screen.getByText(heading).parentElement!.parentElement!.parentElement!.getAttribute('data-style')!) as object
+    const app = await today((home) => list(home, 'Groceries', ['Milk']))
+    expect(layout(app, 'Groceries')).toMatchObject({ flexDirection: 'row' })
+
+    const { id } = app.db.get<{ id: string }>('SELECT id FROM lists')!
+    const name = 'Packing for summer camp'
+    await arrives(app, ({ repos }) => repos.lists.update(id, { name }))
+    expect(tiles(app).slice(3)).toEqual([name, `${name}, 1 to buy`, `Add to ${name}`])
+    expect(app.screen.has('Groceries')).toBe(false)
+    expect(layout(app, name)).toEqual({ alignItems: 'flex-start', gap: expect.any(Number) })
+    await app.press(`Add to ${name}`)
+    expect(app.route().pathname).toBe(`/list/${id}`)
   })
 
   it('Add opens the list with the field focused; the item is saved and Today shows one more (journey 4)', async () => {

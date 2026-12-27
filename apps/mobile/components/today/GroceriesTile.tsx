@@ -1,6 +1,7 @@
 /**
  * How much there is to buy, and the way to add something (docs/specs/today-screen.md 3.3, 3.5, 4). The list is the one
- * that groceries go to everywhere (lib/today/groceries.ts). Without one, Add makes it.
+ * that groceries go to everywhere (lib/today/groceries.ts), and the tile bears its name, which need not be
+ * "Groceries". Without one, Add makes it.
  */
 import React, { memo, useMemo, useRef } from 'react'
 import { Alert, StyleSheet, View } from 'react-native'
@@ -32,6 +33,8 @@ function GroceriesTileView({ metrics, width }: TileProps) {
   // A count that was read is shown even when a later read failed; "Nothing to buy" is not.
   const known = list !== undefined && (!read.failed || !!list?.open)
 
+  // The tile's own name until there is a list to name: while the lists are read, and without a shopping list.
+  const name = list?.name || LABEL
   const openList = (id: string, add = false) => router.navigate(`/list/${encodeURIComponent(id)}${add ? '?add=1' : ''}` as never)
   const add = async () => {
     if (list) return openList(list.id, true)
@@ -52,8 +55,8 @@ function GroceriesTileView({ metrics, width }: TileProps) {
   // A number to buy is large; "Nothing to buy" is a quiet line.
   const wordsSize = list?.open ? metrics.size.count : metrics.size.message
   // The heading stands beside the button too.
-  const below = buttonBelow(metrics, width, [{ text: LABEL, size: metrics.size.tileLabel, icon: true }, { text: words, size: wordsSize }], { text: 'Add', icon: true })
-  const heading = <TileHeading metrics={metrics} icon="cart-outline" label={LABEL} />
+  const below = buttonBelow(metrics, width, [{ text: name, size: metrics.size.tileLabel, icon: true }, { text: words, size: wordsSize }], { text: 'Add', icon: true })
+  const heading = <TileHeading metrics={metrics} icon="cart-outline" label={name} />
   if (!known && read.failed) {
     return (
       <TileCard metrics={metrics}>
@@ -70,7 +73,7 @@ function GroceriesTileView({ metrics, width }: TileProps) {
           {known ? (
             <TileOpen
               metrics={metrics}
-              label={`${LABEL}, ${list?.open ? words : words.toLowerCase()}`}
+              label={`${name}, ${list?.open ? words : words.toLowerCase()}`}
               hint={list ? 'Opens the list' : 'Opens the lists'}
               onPress={() => (list ? openList(list.id) : router.navigate('/(tabs)/lists' as never))}
             >
@@ -80,7 +83,7 @@ function GroceriesTileView({ metrics, width }: TileProps) {
             <TileWaiting metrics={metrics} what="the list" />
           )}
         </View>
-        <TileButton metrics={metrics} strong icon="plus" text="Add" label={`Add to ${LABEL}`} onPress={() => void add()} disabled={!known} />
+        <TileButton metrics={metrics} strong icon="plus" text="Add" label={`Add to ${name}`} onPress={() => void add()} disabled={!known} />
       </View>
     </TileCard>
   )

@@ -76,7 +76,7 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
 | Dinner | Label, dish on up to 2 lines, side dishes on one line | label 20, dish 30, sides 22 | 15, 22, 17 |
 | Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44 |
-| Groceries | "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
+| Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with more than 4 people or in the medium form | title 22, days 24, row 40 | 17 and 19 |
 
 In the wide form the side padding is 24, the gap between the columns 20 and the gap between tiles 12. The right column is 332 wide, or 400 when the content is at least 1200 wide; the agenda takes the rest. In the medium form the agenda has the full width and the tiles stand below it in two columns: chores on the left; dinner, groceries and one countdown on the right.
@@ -106,7 +106,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | Dinner category hidden in settings | No dinner tile |
 | No chores today | "No chores today" on one line |
 | The household has no chores at all | No chore tile |
-| No shopping list | The grocery tile stays with "Nothing to buy"; Add creates the list |
+| No shopping list | The grocery tile stays, headed "Groceries", with "Nothing to buy"; Add creates the list |
 | All chores done | A check mark with the number, in `successText` |
 | Members without chores today | Not listed |
 | Chores for nobody in particular | A row "Anyone", as on the chore wall |
@@ -291,8 +291,8 @@ Both stop when another tab is in front, when the screensaver or sleep overlay is
 ## 11. Accessibility
 
 - **Order for VoiceOver.** Date and time as one element ("Thursday, May 13, 3:12 PM"), More button (iPhone), weather, all-day events, now, next, later, next days, footer, dinner, chores by person, groceries, Add, countdowns.
-- **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: "Groceries, 7 to buy", and "Add to Groceries" for the button. The rows reuse the label of `ScheduleView`.
-- "Today", "Dinner", "Chores", "Groceries" and the day headings have the role header, so the rotor can jump.
+- **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: the list's name, as in "Costco, 7 to buy", and "Add to Costco" for the button. The rows reuse the label of `ScheduleView`.
+- "Today", "Dinner", "Chores", the grocery list's name and the day headings have the role header, so the rotor can jump.
 - The clock and "in 48 minutes" are not live regions. Nothing speaks by itself.
 - Every target is at least 44 pt high; on the wall 48 to 60.
 - Colour is never the only sign. A person has an initial, "done" has a check mark, an event has its time and title. The chore bars are decoration for the count beside them, because some member colours have less than 3:1 against the track.
