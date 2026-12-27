@@ -97,13 +97,17 @@ export default function CalendarScreen() {
   // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
   const todayKey = useTodayKey()
   const seenToday = useRef(todayKey)
+  // A past day a link asked for. A link can reach the app before it is active again after a night, while it still
+  // takes that day for today: the day was chosen, so this midnight must not move it on.
+  const keptDay = useRef<Date | null>(null)
   useEffect(() => {
     if (seenToday.current === todayKey) return
     const next = afterMidnight(
       { selected: selectedDate, month: currentMonth, week: weekDay },
       seenToday.current,
       new Date(),
-      weekStart
+      weekStart,
+      keptDay.current
     )
     seenToday.current = todayKey
     setSelectedDate(next.selected)
@@ -258,6 +262,7 @@ export default function CalendarScreen() {
   // A link opens its day as a double tap on it would, whatever view was open.
   useEffect(() => {
     if (!linkedDay) return
+    keptDay.current = linkedDay < new Date(new Date().setHours(0, 0, 0, 0)) ? linkedDay : null
     handleOpenDay(linkedDay)
     setCurrentMonth(new Date(linkedDay.getFullYear(), linkedDay.getMonth(), 1))
   }, [linkedDay, handleOpenDay])

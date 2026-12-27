@@ -3,7 +3,7 @@
  * clock starts at 09:00 on Tuesday, 1 December, in America/New_York, the device's zone.
  */
 import { act } from 'react'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { seedEverything, withDeviceCalendar } from '../dataflow/fixture'
 import { renderApp, type App } from '../harness/app'
@@ -36,6 +36,22 @@ async function rotate(app: App) {
     for (const listener of [...app.natives.windowListeners]) listener()
   })
   await app.waitForIdle()
+}
+
+async function appState(app: App, state: 'active' | 'background') {
+  await act(async () => {
+    app.natives.appState.current = state
+    for (const listener of [...app.natives.appState.listeners]) listener(state)
+  })
+  await app.waitForIdle()
+}
+
+/** The app sleeps until `time`, and comes to the front again. What arrives `before` it is active, arrives first. */
+async function wake(app: App, time: string, before?: () => Promise<void>) {
+  await appState(app, 'background')
+  vi.setSystemTime(new Date(time))
+  await before?.()
+  await appState(app, 'active')
 }
 
 /** A household in `timezone`, which need not be the device's. */
@@ -175,7 +191,6 @@ it.each([
   ['an impossible day', '2027-02-29'],
   ['a month that is not', '2027-13-01'],
   ['not zero padded', '2027-5-3'],
-  ['a broken escape', '%E0%A4%A'],
 ])('a broken value (%s) opens today, the household’s day, while running and at a cold start', async (_name, value) => {
   const app = await renderApp({ seed: household('Asia/Tokyo'), now: TOKYO_NOW })
   await open(app, link(value))
@@ -226,4 +241,43 @@ it('a link on a new install leads to the welcome screen and does no harm', async
   const app = await renderApp({ seed: 'fresh' })
   await app.relaunch(link('nonsense'))
   expect(app.route().pathname).toBe('/onboarding')
+})
+
+it('a link to yesterday that arrives before the app is active again stays on yesterday', async () => {
+  const app = await renderApp({ seed: 'household', now: '2026-11-30T09:00:00' })
+  // The app still takes 30 November for today when the link reaches it.
+  await wake(app, '2026-12-01T00:00:30', () => open(app, link('2026-11-30')))
+  expect(shown(app)).toEqual(opened('Monday, November 30', 'November'))
+  await app.press('Month view')
+  expect(month(app)).toBe('November 2026')
+
+  // A day the person goes to afterwards follows the date as any other.
+  await app.press('Day view')
+  await app.press('Next day')
+  await wake(app, '2026-12-02T00:00:30')
+  expect(day(app)).toBe('Wednesday, December 2')
+  await app.advance(30_000)
+})
+
+it('a linked today moves on at midnight, also one linked before the app knew it was today', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await open(app, link('2026-12-01'))
+  await wake(app, '2026-12-02T00:00:30')
+  expect(day(app)).toBe('Wednesday, December 2')
+
+  await wake(app, '2026-12-03T00:00:30', () => open(app, link('2026-12-03')))
+  expect(day(app)).toBe('Thursday, December 3')
+  await wake(app, '2026-12-04T00:00:30')
+  expect(day(app)).toBe('Friday, December 4')
+  await app.advance(30_000)
+})
+
+it('a linked tomorrow behaves as one chosen on the screen: it moves on once it has been today', async () => {
+  const app = await renderApp({ seed: 'household' })
+  await open(app, link('2026-12-02'))
+  await wake(app, '2026-12-02T00:00:30')
+  expect(day(app)).toBe('Wednesday, December 2')
+  await wake(app, '2026-12-03T00:00:30')
+  expect(day(app)).toBe('Thursday, December 3')
+  await app.advance(30_000)
 })

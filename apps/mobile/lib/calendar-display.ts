@@ -82,12 +82,13 @@ export interface ShownDays {
  * What the calendar shows after a midnight (a wall display stays open for days). `was` is the 'YYYY-MM-DD' that
  * was today. A selected day that was today moves to the new today, and then the month follows if it showed
  * today. The week, which has no selected day, follows if it showed today. What a person chose stays. An unchanged
- * value keeps its identity.
+ * value keeps its identity. `kept` is a selected day that stays although it reads as `was`: a past day a link
+ * asked for while the app still took it for today.
  */
-export function afterMidnight(shown: ShownDays, was: string, now: Date, start: WeekStartDay): ShownDays {
+export function afterMidnight(shown: ShownDays, was: string, now: Date, start: WeekStartDay, kept: Date | null = null): ShownDays {
   const before = new Date(`${was}T00:00:00`)
   const sameMonth = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
-  const followed = shown.selected.toDateString() === before.toDateString()
+  const followed = shown.selected !== kept && shown.selected.toDateString() === before.toDateString()
   return {
     selected: followed ? now : shown.selected,
     month:
