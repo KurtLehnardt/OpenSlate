@@ -10,7 +10,8 @@ import {
 } from 'react-native'
 import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
-import { getRepos } from '../../lib/db/client'
+import { getDb, getRepos } from '../../lib/db/client'
+import { readSelfMemberId } from '../../lib/household/current-member'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useRewardsQuery, type Reward } from '../../hooks/queries/useRewardsQuery'
 import { RewardCard } from '../../components/rewards/RewardCard'
@@ -25,7 +26,7 @@ import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { useReduceMotion } from '../../hooks/useReduceMotion'
 import { TreasureAnimation } from './TreasureAnimation'
 import { RedeemerSheet, type RedeemerReward } from './RedeemerSheet'
-import { useDeviceMode } from '../../hooks/useDeviceMode'
+import { isPadDevice, useDeviceMode } from '../../hooks/useDeviceMode'
 import { bestBalance } from '../../lib/reward-redeemers'
 import { buildStarChips, chipBalanceLabel } from '../../lib/tasks-segment'
 import { startCelebration, type Celebration } from '../../lib/reward-celebration'
@@ -168,10 +169,13 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
     if (!currentMember) return
     try {
       const repos = await getRepos()
+      // Where nobody tapped the current member on a shared display, the approver is not known: left empty, as
+      // completed_by is (issue #498).
+      const approver = await readSelfMemberId(await getDb(), currentMember.id, { isPad: isPadDevice() })
       const out =
         action === 'approve'
-          ? await repos.redemptions.approve(id, currentMember.id)
-          : await repos.redemptions.reject(id, currentMember.id)
+          ? await repos.redemptions.approve(id, approver)
+          : await repos.redemptions.reject(id, approver)
       if (!out) Alert.alert('Already decided', 'This request is no longer pending.')
       await refresh()
     } catch (err) {
