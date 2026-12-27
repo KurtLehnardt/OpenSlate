@@ -29,11 +29,14 @@ export interface CalendarEventsOptions {
 export interface CalendarEventsStatus {
   /** OpenSlate's own events have not been read yet. */
   loading: boolean
-  /** Everything has answered at least once: only now does an empty list mean that nothing is planned. */
+  /**
+   * Everything has answered for this range: only now does an empty list mean that nothing is planned. After a change
+   * of the range `events` are those of the last one until then.
+   */
   complete: boolean
   /** OpenSlate's own events could not be read, and there are none from before. */
   failed: boolean
-  /** Reads everything again. */
+  /** Reads everything again, OpenSlate's own events too (`refresh` reads only the external calendars). */
   retry: () => void
 }
 
@@ -97,18 +100,19 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
   const failed = wantStatus && localAll === undefined && localQuery.isError
   const refetchLocal = wantStatus ? localQuery.refetch : undefined
   const loading = localAll === undefined && !failed
+  const heldOver = wantStatus && localQuery.isPlaceholderData
   const status = useMemo(
     () =>
       refetchLocal && {
         loading,
-        complete: !loading && !failed && !pending,
+        complete: !loading && !failed && !heldOver && !pending,
         failed,
         retry: () => {
           void refetchLocal()
           void refresh()
         },
       },
-    [refetchLocal, loading, failed, pending, refresh]
+    [refetchLocal, loading, failed, heldOver, pending, refresh]
   )
 
   return status ? { events, refresh, status } : { events, refresh }

@@ -14,6 +14,7 @@ import { mount } from '../testing/mount'
 const state = vi.hoisted(() => ({
   split: false,
   kroger: false,
+  pad: true,
   params: {} as { category?: string },
   canGoBack: false,
   push: [] as string[],
@@ -71,6 +72,7 @@ vi.mock('../../contexts/HouseholdContext', () => ({
   useHousehold: () => ({ currentMember: { name: 'Sam' }, household: { name: 'Lee family' } }),
 }))
 vi.mock('../../hooks/useKrogerLabs', () => ({ useKrogerGroceryRow: () => state.kroger }))
+vi.mock('../../hooks/useDeviceMode', () => ({ isPadDevice: () => state.pad }))
 vi.mock('../layout/ScreenContainer', () => ({
   ScreenContainer: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
 }))
@@ -160,6 +162,7 @@ function reachableRows(): Map<string, { route: string; category: string }> {
 beforeEach(() => {
   state.split = false
   state.kroger = false
+  state.pad = true
   state.params = {}
   state.canGoBack = false
   state.push = []
@@ -236,7 +239,7 @@ describe('More: categories', () => {
     expect(conditional.map((i) => i.route)).toEqual(['/settings/sharing'])
   })
 
-  it('the Labs Kroger row keeps its condition (useKrogerGroceryRow), and it and Household sharing are the only conditional rows', () => {
+  it('the Labs Kroger row keeps its condition (useKrogerGroceryRow), and it, Household sharing and Today screen are the only conditional rows', () => {
     state.kroger = false
     const hidden = reachableRows()
     expect(hidden.has('Grocery store')).toBe(false)
@@ -247,9 +250,17 @@ describe('More: categories', () => {
 
     const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.krogerLabs)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/grocery'])
-    // Every other row is shown whatever the device: only the Kroger and sharing rows have a condition.
+    // Every other row is shown whatever the device: only the Kroger, sharing and Today rows have a condition.
     const keys = new Set(menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).flatMap((i) => Object.keys(i)))
-    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['householdSync', 'krogerLabs'])
+    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['householdSync', 'iPadOnly', 'krogerLabs'])
+  })
+
+  it('Today screen is listed under Display, on iPads only', () => {
+    expect(reachableRows().get('Today screen')).toEqual({ route: '/settings/today', category: 'Display' })
+    state.pad = false
+    expect(reachableRows().has('Today screen')).toBe(false)
+    const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.iPadOnly)
+    expect(conditional.map((i) => i.route)).toEqual(['/settings/today'])
   })
 
   it('rows keep their subtitles as VoiceOver hints, live ones filled in', () => {

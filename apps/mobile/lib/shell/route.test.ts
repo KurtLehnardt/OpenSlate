@@ -76,6 +76,10 @@ describe('launch lands on the calendar (issue #96)', () => {
     const layout = readFileSync(resolve(import.meta.dirname, '../../app/(tabs)/_layout.tsx'), 'utf8')
     expect(layout).toMatch(/unstable_settings = \{ initialRouteName: INITIAL_TAB_ROUTE \}/)
     const order = [...layout.matchAll(/name="(\w+)\/index"/g)].map((m) => m[1])
-    expect(order).toEqual([...TAB_ORDER])
+    // Today is no part of the order: it stands before the calendar where it is turned on, and is a hidden route behind
+    // the others where it is not (integration/journeys/today.test.tsx).
+    expect(order).toEqual(['today', ...TAB_ORDER])
+    expect(layout).toMatch(/\{showToday \? \[today\] : \[\]\}\s*<Tabs\.Screen\s*name="calendar\/index"/)
+    expect(layout).toMatch(/\{showToday \? \[\] : \[today\]\}\s*<\/Tabs>/)
   })
 })

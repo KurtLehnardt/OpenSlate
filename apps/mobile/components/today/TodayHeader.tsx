@@ -1,15 +1,14 @@
 import React, { useSyncExternalStore, type ReactNode } from 'react'
 import { View } from 'react-native'
-import { Text } from '../ui/Text'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAwayFromHome } from '../../hooks/useTodayAgenda'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { dayKeyForms } from '../../lib/dates'
 import type { TodayClock as Clock } from '../../lib/today/clock'
 import type { TodayMetrics } from '../../lib/today/layout'
-import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import { firstThatFits, textWidth } from '../../lib/today/text-width'
 import type { TodayStyles } from './styles'
+import { TodayText } from './TodayText'
 
 /** Between the date and the clock (styles.header). */
 const HEADER_GAP = 16
@@ -41,9 +40,9 @@ export function TodayClock({ clock, date, showTime, styles, children, between }:
       </View>
       {between}
       {showTime ? (
-        <Text style={styles.clock} numberOfLines={1} allowFontScaling={false} maxTextScale={1} accessible={false} accessibilityElementsHidden importantForAccessibility="no">
+        <TodayText style={styles.clock} numberOfLines={1} allowFontScaling={false} maxTextScale={1} accessible={false} accessibilityElementsHidden importantForAccessibility="no">
           {time}
-        </Text>
+        </TodayText>
       ) : null}
     </View>
   )
@@ -69,13 +68,13 @@ export function TodayHeader({ clock, today, metrics, width, styles }: TodayHeade
   const clockWidth = showTime ? HEADER_GAP + Math.max(...['12:30', '22:30'].map((t) => textWidth(formatHHmm(t), metrics.clockSize))) : 0
   return (
     <TodayClock clock={clock} date={away && !showTime ? `${forms[0]}, times at home` : forms[0]} showTime={showTime} styles={styles}>
-      <Text style={styles.date} numberOfLines={metrics.uncut ? undefined : 1} allowFontScaling={false} maxTextScale={1}>
+      <TodayText style={styles.date} numberOfLines={metrics.uncut ? undefined : 1} allowFontScaling={false} maxTextScale={1}>
         {firstThatFits(forms, metrics.dateSize, width - clockWidth)}
-      </Text>
+      </TodayText>
       {away && !showTime ? (
-        <Text style={styles.away} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+        <TodayText tone="textSecondary" style={styles.away}>
           Times at home
-        </Text>
+        </TodayText>
       ) : null}
     </TodayClock>
   )

@@ -186,23 +186,21 @@ export function createExternalCombine(hold: () => boolean): (results: readonly P
 /** What useExternalEvents reads with its `status` option. */
 export interface ExternalStatusResult {
   events: ExternalEvent[]
-  /** Some provider has not answered yet, neither with events nor with a failure. */
+  /** Some provider has not answered for this range yet, neither with events nor with a failure. */
   pending: boolean
 }
 
 /**
- * `merge` (createExternalCombine), and whether some provider has never answered. Once each has, a new range does not
- * make it pending again: the events of the last one are held. The same object is given until either part changes.
+ * `merge` (createExternalCombine), and whether some provider has yet to answer for the range that is asked for now: the
+ * events are then partly those of the last range. The same object is given until either part changes.
  */
 export function createExternalStatusCombine(
   merge: (results: readonly ProviderListResult[]) => ExternalEvent[]
 ): (results: readonly ProviderListResult[]) => ExternalStatusResult {
-  const answered: boolean[] = []
   let last: ExternalStatusResult = { events: NONE, pending: true }
   return (results) => {
-    results.forEach((r, i) => (answered[i] ||= !r.isPending))
     const events = merge(results)
-    const pending = !results.every((_, i) => answered[i])
+    const pending = results.some((r) => r.isPending)
     if (events !== last.events || pending !== last.pending) last = { events, pending }
     return last
   }

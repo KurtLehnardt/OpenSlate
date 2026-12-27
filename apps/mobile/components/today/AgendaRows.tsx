@@ -1,15 +1,14 @@
 import React, { memo } from 'react'
 import { TouchableOpacity, View } from 'react-native'
-import { Text } from '../ui/Text'
 import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import { isEventColor, resolveEventColor } from '../../lib/event-colors'
-import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import type { AllDayEvent } from '../../lib/today/agenda'
 import { MAX_AVATARS, MAX_CHIPS, type TodayMetrics } from '../../lib/today/layout'
 import { cardSentence, dayOfText, rowSentence, rowTime, rowWhen, untilText, type FormatHHmm } from '../../lib/today/words'
 import { useAppTheme, withAlpha } from '../../theme'
 import type { TodayStyles } from './styles'
+import { TodayText } from './TodayText'
 
 /** How strongly an event's colour tints its chip: the title on it keeps 4.5:1 in every theme (contrast.test.ts). */
 export const CHIP_TINT = 0.2
@@ -55,13 +54,13 @@ export const AllDayChips = memo(function AllDayChips({ allDay, metrics, styles, 
             accessibilityLabel={rowSentence(event, detail ? `All day, ${detail}` : 'All day')}
             accessibilityHint="Opens the event"
           >
-            <Text style={styles.chipTitle} numberOfLines={linesOf(metrics, detail ? 1 : 2)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+            <TodayText style={styles.chipTitle} numberOfLines={linesOf(metrics, detail ? 1 : 2)}>
               {event.title}
-            </Text>
+            </TodayText>
             {detail ? (
-              <Text style={styles.chipDetail} numberOfLines={linesOf(metrics, 1)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+              <TodayText style={styles.chipDetail} numberOfLines={linesOf(metrics, 1)}>
                 {detail}
-              </Text>
+              </TodayText>
             ) : null}
           </TouchableOpacity>
         )
@@ -74,9 +73,9 @@ export const AllDayChips = memo(function AllDayChips({ allDay, metrics, styles, 
           accessibilityLabel={`${more} more all day`}
           accessibilityHint="Opens the day in the calendar"
         >
-          <Text style={styles.chipTitle} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+          <TodayText style={styles.chipTitle}>
             +{more}
-          </Text>
+          </TodayText>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -87,6 +86,7 @@ interface RowPartsProps {
   event: CalendarEventData
   /** The time, or "Now". */
   lead: string
+  leadTone: 'textSecondary' | 'primaryDark'
   leadStyle: object
   leadWidth: object
   second?: string
@@ -95,12 +95,12 @@ interface RowPartsProps {
 }
 
 /** Time, colour bar, title, avatars. Only the words in the middle stretch (docs/specs/today-screen.md 3.3). */
-function RowParts({ event, lead, leadStyle, leadWidth, second, metrics, styles }: RowPartsProps) {
+function RowParts({ event, lead, leadTone, leadStyle, leadWidth, second, metrics, styles }: RowPartsProps) {
   const color = useEventColor()(event)
   const time = (
-    <Text style={[leadStyle, !metrics.stacked && leadWidth]} numberOfLines={linesOf(metrics, 1)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+    <TodayText tone={leadTone} style={[leadStyle, !metrics.stacked && leadWidth]} numberOfLines={linesOf(metrics, 1)}>
       {lead}
-    </Text>
+    </TodayText>
   )
   return (
     <>
@@ -108,13 +108,13 @@ function RowParts({ event, lead, leadStyle, leadWidth, second, metrics, styles }
       <View style={[styles.bar, { backgroundColor: color }]} />
       <View style={styles.words}>
         {metrics.stacked ? time : null}
-        <Text style={styles.title} numberOfLines={linesOf(metrics, 2)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+        <TodayText style={styles.title} numberOfLines={linesOf(metrics, 2)}>
           {event.title}
-        </Text>
+        </TodayText>
         {second ? (
-          <Text style={styles.second} numberOfLines={linesOf(metrics, 1)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+          <TodayText tone="textSecondary" style={styles.second} numberOfLines={linesOf(metrics, 1)}>
             {second}
-          </Text>
+          </TodayText>
         ) : null}
       </View>
       {event.assignees?.length ? <MemberAvatarStack members={event.assignees} size={metrics.size.avatar} max={MAX_AVATARS} /> : null}
@@ -137,7 +137,7 @@ export const EventRow = memo(function EventRow({ event, allDay, metrics, styles,
       accessibilityLabel={rowSentence(event, rowWhen(event, allDay, formatHHmm))}
       accessibilityHint="Opens the event"
     >
-      <RowParts event={event} lead={rowTime(event, allDay, formatHHmm)} leadStyle={styles.time} leadWidth={styles.timeColumn} metrics={metrics} styles={styles} />
+      <RowParts event={event} lead={rowTime(event, allDay, formatHHmm)} leadTone="textSecondary" leadStyle={styles.time} leadWidth={styles.timeColumn} metrics={metrics} styles={styles} />
     </TouchableOpacity>
   )
 })
@@ -158,7 +158,7 @@ export const NowRow = memo(function NowRow({ event, today, metrics, styles, form
       accessibilityLabel={`Now, ${until}: ${cardSentence({ kind: 'now', event }, formatHHmm)}`}
       accessibilityHint="Opens the event"
     >
-      <RowParts event={event} lead="Now" leadStyle={styles.nowLabel} leadWidth={styles.nowColumn} second={until} metrics={metrics} styles={styles} />
+      <RowParts event={event} lead="Now" leadTone="primaryDark" leadStyle={styles.nowLabel} leadWidth={styles.nowColumn} second={until} metrics={metrics} styles={styles} />
     </TouchableOpacity>
   )
 })

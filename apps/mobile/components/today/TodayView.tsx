@@ -3,7 +3,7 @@ import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutCha
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Text, useTextSize } from '../ui/Text'
+import { useTextSize } from '../ui/Text'
 import { useTabContentWidth } from '../../contexts/TabContentWidthContext'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
@@ -23,6 +23,7 @@ import { AgendaCard } from './AgendaCard'
 import { AllDayChips, EventRow, linesOf, NowRow, type AgendaPart } from './AgendaRows'
 import { makeStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
+import { TodayText } from './TodayText'
 
 /** The bottom tab bar of React Navigation, for the first frame only: after it the screen has been measured. */
 const TAB_BAR_HEIGHT = 49
@@ -109,6 +110,8 @@ export function TodayView({ tiles }: TodayViewProps) {
     },
     [router]
   )
+  // `navigate` switches the tab, because this screen is one. From a screen pushed over the tabs it would put a second set
+  // of tabs on top: use router.dismissTo there.
   const onOpenDay = useCallback(() => router.navigate(`/(tabs)/calendar?day=${today}` as never), [router, today])
   const part = useMemo((): AgendaPart => ({ metrics, styles, formatHHmm, onOpen }), [metrics, styles, formatHHmm, onOpen])
 
@@ -187,9 +190,9 @@ function AgendaRegion({ agenda, view, clock, part, measure, onOpenDay, width }: 
                   importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
                 >
                   {heading ? (
-                    <Text style={styles.dayName} accessibilityRole="header" numberOfLines={linesOf(metrics, 1)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+                    <TodayText tone="textSecondary" style={styles.dayName} accessibilityRole="header" numberOfLines={linesOf(metrics, 1)}>
                       {heading}
-                    </Text>
+                    </TodayText>
                   ) : null}
                   <EventRow {...part} event={event} allDay={whole} />
                 </View>
@@ -212,9 +215,9 @@ function AgendaFooter({ part, counts, width, onPress }: { part: AgendaPart; coun
   const forms = footerForms(counts, metrics.form === 'narrow')
   return (
     <TouchableOpacity style={styles.footer} onPress={onPress} accessibilityRole="button" accessibilityLabel={forms[0]} accessibilityHint="Opens the calendar">
-      <Text style={styles.footerText} numberOfLines={linesOf(metrics, 1)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+      <TodayText tone="primaryDark" style={styles.footerText} numberOfLines={linesOf(metrics, 1)}>
         {firstThatFits(forms, metrics.size.footer * metrics.factor, width - CHEVRON_ROOM)}
-      </Text>
+      </TodayText>
       <MaterialCommunityIcons
         name="chevron-right"
         size={28}
@@ -230,13 +233,13 @@ function AgendaFooter({ part, counts, width, onPress }: { part: AgendaPart; coun
 function Failed({ part: { styles }, retry }: { part: AgendaPart; retry: () => void }) {
   return (
     <View style={styles.message}>
-      <Text style={styles.messageText} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+      <TodayText style={styles.messageText}>
         Could not load the calendar
-      </Text>
+      </TodayText>
       <TouchableOpacity style={styles.button} onPress={retry} accessibilityRole="button" accessibilityLabel="Try again">
-        <Text style={styles.buttonText} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+        <TodayText tone="primaryDark" style={styles.buttonText}>
           Try again
-        </Text>
+        </TodayText>
       </TouchableOpacity>
     </View>
   )

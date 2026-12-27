@@ -1,10 +1,8 @@
 import React, { memo, useSyncExternalStore, type ReactNode } from 'react'
 import { TouchableOpacity, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
-import { Text } from '../ui/Text'
 import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
-import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import type { AgendaCard as Card } from '../../lib/today/agenda'
 import type { TodayClock } from '../../lib/today/clock'
 import { MAX_AVATARS } from '../../lib/today/layout'
@@ -12,6 +10,7 @@ import { cardDetail, cardSentence, nextLabel, untilText } from '../../lib/today/
 import { useAppTheme } from '../../theme'
 import { linesOf, type AgendaPart } from './AgendaRows'
 import type { TodayStyles } from './styles'
+import { TodayText } from './TodayText'
 
 interface CardFrameProps {
   label: string
@@ -33,9 +32,9 @@ function CardFrame({ label, sentence, onPress, styles, avatars, children }: Card
       accessibilityHint="Opens the event"
     >
       <View style={styles.cardHead}>
-        <Text style={[styles.cardLabel, styles.words]} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+        <TodayText tone="primaryDark" style={[styles.cardLabel, styles.words]}>
           {label}
-        </Text>
+        </TodayText>
         {avatars}
       </View>
       {children}
@@ -73,9 +72,9 @@ export const AgendaCard = memo(function AgendaCard({ card, clock, today, hasAllD
           accessibilityElementsHidden
           importantForAccessibility="no"
         />
-        <Text style={styles.calmTitle} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+        <TodayText style={styles.calmTitle}>
           {card.kind === 'over' ? 'Nothing more today' : hasAllDay ? 'Nothing else today' : 'Nothing planned today'}
-        </Text>
+        </TodayText>
       </View>
     )
   }
@@ -88,13 +87,13 @@ export const AgendaCard = memo(function AgendaCard({ card, clock, today, hasAllD
     avatars: event.assignees?.length ? <MemberAvatarStack members={event.assignees} size={metrics.size.cardAvatar} max={MAX_AVATARS} /> : null,
     children: (
       <>
-        <Text style={styles.cardTitle} numberOfLines={linesOf(metrics, 2)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+        <TodayText style={styles.cardTitle} numberOfLines={linesOf(metrics, 2)}>
           {event.title}
-        </Text>
+        </TodayText>
         {detail ? (
-          <Text style={styles.cardDetail} numberOfLines={linesOf(metrics, 1)} maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE}>
+          <TodayText style={styles.cardDetail} numberOfLines={linesOf(metrics, 1)}>
             {detail}
-          </Text>
+          </TodayText>
         ) : null}
       </>
     ),

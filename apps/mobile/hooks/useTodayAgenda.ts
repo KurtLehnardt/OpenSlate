@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import { useHousehold } from '../contexts/HouseholdContext'
@@ -84,12 +84,17 @@ export function useTodayAgenda(): { clock: TodayClock; today: string; content: T
 
   const { complete = false, failed = false, retry } = status ?? {}
   const impatient = useImpatient(!complete && !failed)
+  // After midnight the events of the last range stay until the new one is read. They hold the whole of the new day, so
+  // the screen goes on; after a longer sleep they do not, and the screen waits as it does at the start.
+  const answered = useRef<typeof range | null>(null)
+  if (complete) answered.current = range
+  const covered = answered.current !== null && answered.current.start <= range.start && range.start < answered.current.end
   const content = useMemo((): TodayAgenda => {
     if (failed && retry) return { state: 'failed', retry }
     // That nothing is planned is said only when every calendar has answered.
-    if (agenda && (complete || (impatient && 'event' in agenda.card))) return { state: 'ready', agenda }
+    if (agenda && (complete || covered || (impatient && 'event' in agenda.card))) return { state: 'ready', agenda }
     return { state: impatient ? 'loading' : 'quiet' }
-  }, [agenda, complete, failed, impatient, retry])
+  }, [agenda, complete, covered, failed, impatient, retry])
 
   return { clock, today: day.key, content }
 }

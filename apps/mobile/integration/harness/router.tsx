@@ -795,11 +795,13 @@ export function useNavigation() {
 export function Redirect({ href }: { href: Href }) {
   const store = useStore()
   const done = useRef(false)
+  // As in expo-router, a redirect on a screen that is covered waits until the screen is in front.
+  const focused = useIsFocused()
   useEffect(() => {
-    if (done.current) return
+    if (!focused || done.current) return
     done.current = true
     store.navigate(href, 'replace')
-  }, [store, href])
+  }, [store, href, focused])
   return null
 }
 
