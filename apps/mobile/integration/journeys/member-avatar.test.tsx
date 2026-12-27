@@ -2,7 +2,9 @@
  * Emoji avatars (#257): chosen, changed and taken away through the UI, shown wherever a member's circle or colour dot
  * is, and received by a second device. The avatar is read from the database file and from the screen.
  */
+import { act } from 'react'
 import { describe, expect, it } from 'vitest'
+import { requestClose } from '../../components/testing/rn-dom-mock'
 import { renderApp, type App } from '../harness/app'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { MEMBER_COLORS } from '../../lib/member-colors'
@@ -223,5 +225,170 @@ describe('choosing a picture', () => {
     await app.type('Member name', 'Robert')
     await app.press('Save member')
     expect(stored(app, 'Robert')).toBe('https://example.invalid/a.png')
+  })
+})
+
+describe('the forms and lists that show a picture', () => {
+  it('the form for a new event and the form for an imported one', async () => {
+    const app = await renderApp({ seed: withPictures() })
+    await app.press('Add to calendar')
+    await app.answerAlert('New event')
+    expect(drawn(app, 'Assign to Bo')).toBe('🐼')
+    expect(drawn(app, 'Assign to Cy')).toBe('C')
+    await app.press('Cancel')
+
+    await app.navigate('/event/import')
+    await app.type('Text to read for events', 'Soccer practice December 5 at 4pm')
+    await app.press('Find events in the text')
+    await app.press('Edit details of Soccer practice')
+    expect(drawn(app, 'Assign to Bo')).toBe('🐼')
+  })
+
+  it('the progress cards', async () => {
+    const app = await renderApp({ seed: withPictures() })
+    await app.press('Tasks tab')
+    const card = (name: string) => app.screen.getByLabel(new RegExp(`^${name}: \\d+ of \\d+ chores? done`)).parentElement!.textContent
+    expect(card('Bo')).toContain('🐼')
+    expect(card('Cy')).not.toContain('🐼')
+  })
+
+  it('the rows of the members step when onboarding was left unfinished', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await withPictures()(ctx)
+        await ctx.driver.run(`DELETE FROM kv WHERE key = 'onboarding_complete'`)
+      },
+    })
+    expect(app.route().pathname).toBe('/onboarding')
+    expect(app.screen.text()).toContain('🐼 Bo')
+    expect(app.screen.text()).toContain('C Cy')
+  })
+
+  it('a member without a name still has an empty circle in the event form', async () => {
+    const app = await renderApp({ seed: withPictures() })
+    const repos = await app.repos()
+    const cy = app.db.get<{ id: string }>(`SELECT id FROM members WHERE name = 'Cy'`)!
+    await repos.members.update(cy.id, { name: '' })
+    await app.waitForIdle()
+    await app.press('Add to calendar')
+    await app.answerAlert('New event')
+    expect(drawn(app, /^Assign to ?$/)).toBe('')
+  })
+})
+
+describe('the member sheet', () => {
+  const value = (app: App) => app.screen.getByLabel('Change avatar').getAttribute('data-value')
+  const nameField = (app: App) => (app.screen.getByLabel('Member name') as HTMLInputElement).value
+  const swipeDown = async (app: App) => {
+    const sheet = app.screen.getByLabel('Member name').closest<HTMLElement>('[data-modal]')!
+    await act(async () => requestClose(sheet))
+    await app.waitForIdle()
+  }
+
+  it('a swipe down over the pictures closes only the pictures; the next one closes the form', async () => {
+    const app = await renderApp({ seed: 'household' })
+    await app.navigate('/settings/household')
+    await app.press('Add a member')
+    await app.type('Member name', 'Cy')
+    await app.press('Change avatar')
+    await swipeDown(app)
+    expect(app.screen.queryByLabel('Pictures')).toBeNull()
+    expect(nameField(app)).toBe('Cy')
+    await swipeDown(app)
+    expect(app.screen.queryByLabel('Member name')).toBeNull()
+  })
+
+  it('a pick that was cancelled reaches neither the next member nor a new one', async () => {
+    const app = await renderApp({ seed: 'household' })
+    await app.navigate('/settings/household')
+    await app.press('Edit Bo, Child')
+    await app.press('Change avatar')
+    await app.press('Fox')
+    await app.press('Cancel')
+
+    await app.press(/^Edit Mom/)
+    expect(value(app)).toBe('No picture')
+    await app.press('Save member')
+    expect(stored(app, 'Mom')).toBeNull()
+    expect(stored(app, 'Bo')).toBeNull()
+
+    await app.press('Add a member')
+    expect(value(app)).toBe('No picture')
+  })
+})
+
+describe('the profile screen belongs to one member', () => {
+  const value = (app: App) => app.screen.getByLabel('Change avatar').getAttribute('data-value')
+  const members = (app: App) => app.db.all<{ name: string; color: string; avatar_url: string | null }>('SELECT name, color, avatar_url FROM members WHERE deleted_at IS NULL ORDER BY sort_order')
+  const nameField = (app: App) => (app.screen.getByLabel('Your name') as HTMLInputElement).value
+  const switchToBo = async (app: App) => {
+    await app.press(/^Switch profile/)
+    await app.press('Bo, Child')
+  }
+  const save = async (app: App) => {
+    await app.press('Save profile changes')
+    await app.answerAlert('OK')
+  }
+  const nothingToSave = (app: App) => expect(app.screen.getByLabel('Save profile changes').getAttribute('aria-disabled')).toBe('true')
+
+  it('"No picture" takes the stored one away', async () => {
+    const app = await renderApp({ seed: withPictures() })
+    await app.navigate('/settings/profile')
+    await app.press('Change avatar')
+    await app.press('No picture')
+    expect(value(app)).toBe('No picture')
+    await save(app)
+    expect(stored(app, 'Mom')).toBeNull()
+    expect(stored(app, 'Bo')).toBe('emoji:🐼')
+  })
+
+  it('what was not saved does not move to the next profile', async () => {
+    const app = await renderApp({ seed: 'household' })
+    const before = members(app)
+    await app.navigate('/more')
+    await app.press('Change avatar')
+    await app.press('Robot')
+    await app.press(`Color ${MEMBER_COLORS[5]}`)
+    await app.type('Your name', 'Mother')
+    await switchToBo(app)
+    expect(value(app)).toBe('No picture')
+    expect(nameField(app)).toBe('Bo')
+    nothingToSave(app)
+    expect(members(app)).toEqual(before)
+  })
+
+  it('nor when the member is removed elsewhere while their pictures are open', async () => {
+    const app = await renderApp({ seed: 'household' })
+    const repos = await app.repos()
+    await app.navigate('/more')
+    await switchToBo(app)
+    await app.press('Change avatar')
+    await app.press('Fox')
+    await app.press('Change avatar')
+    const bo = app.db.get<{ id: string }>(`SELECT id FROM members WHERE name = 'Bo'`)!
+    await repos.members.softDelete(bo.id)
+    await app.waitForIdle()
+    // The sheet of the removed member is gone with their form.
+    expect(app.screen.queryByLabel('Pictures')).toBeNull()
+    expect(value(app)).toBe('No picture')
+    const before = members(app)
+    nothingToSave(app)
+    expect(members(app)).toEqual(before)
+  })
+
+  it('a change from elsewhere to the same member keeps what is being edited', async () => {
+    const app = await renderApp({ seed: 'household' })
+    const repos = await app.repos()
+    await app.navigate('/settings/profile')
+    await app.press('Change avatar')
+    await app.press('Robot')
+    await app.type('Your name', 'Mother')
+    const mom = app.db.get<{ id: string }>(`SELECT id FROM members WHERE name = 'Mom'`)!
+    await repos.members.update(mom.id, { color: MEMBER_COLORS[5]! })
+    await app.waitForIdle()
+    expect(value(app)).toBe('Robot')
+    expect(nameField(app)).toBe('Mother')
+    await save(app)
+    expect(members(app)[0]).toEqual({ name: 'Mother', color: MEMBER_COLORS[5], avatar_url: 'emoji:🤖' })
   })
 })

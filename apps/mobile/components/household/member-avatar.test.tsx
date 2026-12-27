@@ -65,6 +65,31 @@ describe('MemberAvatar', () => {
     m.unmount()
   })
 
+  /**
+   * Below 25 pt inside, an emoji is about 1.4 times as wide as its font size: at 0.6 of the inside it fits and leaves
+   * the colour to be seen. Larger circles hold a bigger one. [circle, border, font size]
+   */
+  it.each([
+    [18, 2, 8],
+    [20, 2, 9],
+    [22, 2, 10],
+    [28, 2, 14],
+    [20, 0, 12],
+    [24, 0, 14],
+    [26, 0, 17],
+    [40, 0, 26],
+    [44, 3, 29],
+    [88, 0, 58],
+  ])('a %i pt circle with a %i pt border draws the emoji at %i, no wider than the inside', (size, border, font) => {
+    const m = mount(createElement(MemberAvatar, { avatar: 'emoji:🦊', initial: 'B', size, fill: 'red', textColor: 'white', style: { borderWidth: border } }))
+    const emoji = styleOf(m.host.firstElementChild!.firstElementChild!)
+    expect(emoji).toMatchObject({ fontSize: font, maxWidth: size - 2 * border })
+    // A line of 1.2 cut up to a point off the top or bottom of the small ones.
+    expect(emoji.lineHeight).toBe(Math.round(font * 1.3))
+    expect(emoji.lineHeight as number).toBeLessThanOrEqual(size)
+    m.unmount()
+  })
+
   it.each(['https://example.invalid/a.png', 'emoji:Robert', 'emoji:🦊🐼', 'later:thing', ''])('%j is never shown: the initial is', (stored) => {
     const m = circle(stored)
     expect(m.host.textContent).toBe('B')
@@ -81,6 +106,18 @@ describe('MemberMark: a colour dot, or the picture in its place', () => {
     const m = mark(null)
     expect(m.host.textContent).toBe('')
     expect(styleOf(m.host.firstElementChild!)).toEqual({ width: 12, height: 12, borderRadius: 6, backgroundColor: 'red' })
+    m.unmount()
+  })
+
+  it.each([
+    [20, 36, -8],
+    [10, 20, -5],
+    [12, 26, -7],
+  ])('a picture takes the room of its %i pt dot, so the %i pt circle leaves the row as high as before', (dot, size, margin) => {
+    const m = mount(createElement(MemberMark, { avatar: 'emoji:🐼', color: 'red', size, dotStyle: { width: dot, height: dot } }))
+    const style = styleOf(m.host.firstElementChild!)
+    expect(style).toMatchObject({ width: size, height: size, marginVertical: margin })
+    expect(style).not.toHaveProperty('marginHorizontal')
     m.unmount()
   })
 
@@ -102,6 +139,13 @@ describe('MemberAvatarStack', () => {
     const m = mount(createElement(MemberAvatarStack, { members }))
     expect(m.host.textContent).toBe('🦊C')
     expect(m.host.firstElementChild!.getAttribute('aria-label')).toBe('Assigned to Bo and Cy')
+    m.unmount()
+  })
+
+  it('a member with no name and no picture: an empty circle, as before', () => {
+    const m = mount(createElement(MemberAvatarStack, { members: [{ id: 'x', name: '', color: 'red' }] }))
+    expect(m.host.textContent).toBe('')
+    expect(m.host.firstElementChild!.children).toHaveLength(1)
     m.unmount()
   })
 

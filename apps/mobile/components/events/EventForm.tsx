@@ -30,7 +30,6 @@ import { getRepos } from '../../lib/db/client'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
-import { memberInitial } from '../../lib/member-avatar'
 import { AvatarFace } from '../household/MemberAvatar'
 import { ToggleRow } from '../ui/ToggleRow'
 import { ScreenContainer } from '../layout/ScreenContainer'
@@ -743,7 +742,7 @@ export default function EventForm({
                   >
                     <AvatarFace
                       avatar={member.avatar_url}
-                      initial={memberInitial(member.name)}
+                      initial={member.name.charAt(0).toUpperCase()}
                       size={44}
                       border={on ? 3 : 2}
                       textColor={readableOnLoose(member.color || accent)}

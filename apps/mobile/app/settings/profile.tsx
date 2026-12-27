@@ -23,6 +23,13 @@ import { MemberAvatar } from '../../components/household/MemberAvatar'
 
 export default function ProfileScreen() {
   const { currentMember } = useHousehold()
+  // One form per member: what was not saved (name, colour, picture, an open sheet) stays with whoever it was for, also
+  // after a profile switch or when the member was removed on another device.
+  return <ProfileForm key={currentMember?.id ?? 'none'} />
+}
+
+function ProfileForm() {
+  const { currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { isSplit } = useTwoPane()

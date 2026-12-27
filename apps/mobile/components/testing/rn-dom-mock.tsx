@@ -113,6 +113,11 @@ export function accessibilityEscape(el: HTMLElement) {
   ;(el as HTMLElement & { __onAccessibilityEscape?: () => void }).__onAccessibilityEscape?.()
 }
 
+/** A swipe down on a sheet, or the back gesture: iOS asks, the component decides (onRequestClose). Call inside act. */
+export function requestClose(el: HTMLElement) {
+  ;(el as HTMLElement & { __onRequestClose?: () => void }).__onRequestClose?.()
+}
+
 class AnimatedValue {
   constructor(public value = 0) {}
   setValue(v: number) {

@@ -182,7 +182,13 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   }
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      // A swipe down over the pictures leaves them, not the form and what was typed in it.
+      onRequestClose={picking ? () => setPicking(false) : handleClose}
+    >
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity

@@ -16,7 +16,13 @@ import { useAppTheme } from '../../theme'
 /** The emoji's size as a share of the circle, and of what is left inside a border. */
 const OF_CIRCLE = 0.66
 const OF_INSIDE = 0.75
-const LINE_HEIGHT = 1.2
+/**
+ * Small emoji are wider than their font size (about 1.4 times at 11 to 16 pt): with this little room inside, a smaller
+ * one, so that it is not cut on the right and the member's colour still shows around it.
+ */
+const SMALL_INSIDE = 24
+const OF_SMALL_INSIDE = 0.6
+const LINE_HEIGHT = 1.3
 /** A joined emoji this iPadOS has no single picture for is drawn as its parts side by side: shrink to fit. */
 const JOINER = '\u200D'
 
@@ -41,7 +47,7 @@ export function AvatarFace({ avatar, initial, size, textColor, textStyle, border
   const emoji = avatarEmoji(avatar)
   if (!emoji) return <Text style={[textStyle, { color: textColor }]}>{initial}</Text>
   const inside = size - 2 * border
-  const fontSize = Math.round(Math.min(size * OF_CIRCLE, inside * OF_INSIDE))
+  const fontSize = inside <= SMALL_INSIDE ? Math.floor(inside * OF_SMALL_INSIDE) : Math.round(Math.min(size * OF_CIRCLE, inside * OF_INSIDE))
   return (
     <Text
       style={[styles.emoji, { color: textColor, fontSize, lineHeight: Math.round(fontSize * LINE_HEIGHT), maxWidth: inside }, faded && styles.faded]}
@@ -90,12 +96,14 @@ interface MemberMarkProps {
 /**
  * Where a member is marked by a dot of their colour beside their name (wall
  * columns, filter and star chips, progress cards): the dot, or their picture in
- * a circle of that colour in its place.
+ * a circle of that colour in its place. The larger circle reaches above and
+ * below the dot's room (negative margins), so no row grows for it.
  */
 export function MemberMark({ avatar, color, size, dotStyle }: MemberMarkProps) {
   const { colors } = useAppTheme()
   if (!avatarEmoji(avatar)) return <View style={[dotStyle, { backgroundColor: color }]} />
-  return <MemberAvatar avatar={avatar} initial="" size={size} fill={color} textColor={colors.textPrimary} />
+  const dot = Number(StyleSheet.flatten(dotStyle)?.height ?? size)
+  return <MemberAvatar avatar={avatar} initial="" size={size} fill={color} textColor={colors.textPrimary} style={{ marginVertical: (dot - size) / 2 }} />
 }
 
 const styles = StyleSheet.create({

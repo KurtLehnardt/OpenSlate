@@ -4,7 +4,6 @@ import { Text } from '../ui/Text'
 import { assigneesLabel, visibleAvatars, type AssignableMember } from '../../lib/member-assign'
 import { readableOnLoose, useAppTheme } from '../../theme'
 import { dimmedColors } from '../../theme/dim'
-import { memberInitial } from '../../lib/member-avatar'
 import { MemberAvatar } from './MemberAvatar'
 
 interface MemberAvatarStackProps {
@@ -46,7 +45,7 @@ export function MemberAvatarStack({ members, size = 24, max = 3, dim = false }: 
           <MemberAvatar
             key={m.id}
             avatar={m.avatar_url}
-            initial={memberInitial(m.name)}
+            initial={m.name.charAt(0).toUpperCase()}
             size={size}
             fill={fill}
             textColor={text}

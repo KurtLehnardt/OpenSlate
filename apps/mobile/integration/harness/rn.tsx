@@ -197,7 +197,7 @@ function TextInput({ ref, ...props }: Props) {
 }
 
 /** iOS order: onShow once it is up; onDismiss on the next tick after it hides. */
-function Modal({ visible = true, children, onShow, onDismiss, testID }: Props) {
+function Modal({ visible = true, children, onShow, onDismiss, onRequestClose, testID }: Props) {
   const shown = useRef(false)
   const handlers = useRef({ onShow, onDismiss })
   handlers.current = { onShow, onDismiss }
@@ -214,7 +214,11 @@ function Modal({ visible = true, children, onShow, onDismiss, testID }: Props) {
     }
   }, [visible])
   if (visible === false) return null
-  return React.createElement('div', { 'data-modal': 'true', role: 'dialog', 'aria-modal': 'true', 'data-testid': testID }, children)
+  // For requestClose() of the DOM stand-in: the system asking to close, as on a swipe down.
+  const ref = (el: (HTMLElement & { __onRequestClose?: unknown }) | null) => {
+    if (el) el.__onRequestClose = onRequestClose
+  }
+  return React.createElement('div', { ref, 'data-modal': 'true', role: 'dialog', 'aria-modal': 'true', 'data-testid': testID }, children)
 }
 
 const ActivityIndicator = ({ accessibilityLabel, testID }: Props) =>
