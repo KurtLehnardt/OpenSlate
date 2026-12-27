@@ -74,6 +74,7 @@ function host(tag: string, role?: string, scrolls = false) {
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
       }
     }
+    if (props.numberOfLines !== undefined) dom['data-lines'] = String(props.numberOfLines)
     if (props.disabled === true) dom['aria-disabled'] = 'true'
     else if (typeof props.accessibilityState === 'object' && props.accessibilityState && (props.accessibilityState as { disabled?: boolean }).disabled)
       dom['aria-disabled'] = 'true'

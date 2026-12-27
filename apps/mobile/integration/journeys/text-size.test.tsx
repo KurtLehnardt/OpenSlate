@@ -78,7 +78,11 @@ async function measure(app: App) {
   await app.navigate('/meals')
   const meal = size(app, /^Lentil soup$/)
 
-  return { month, countdowns, week, day, schedule, wall, list, meal }
+  // A task's title may take a second line with larger text; the floating + stays the size it is.
+  await app.press('Tasks tab')
+  const card = { lines: app.screen.getByText(/^Feed the cat$/).getAttribute('data-lines'), plus: size(app, /^\+$/) }
+
+  return { month, countdowns, week, day, schedule, wall, list, meal, card }
 }
 
 /** `n` grown by `factor`, where `n` is a font size the screen had at the normal setting. */
@@ -119,6 +123,8 @@ it('text size and spacing: chosen in Settings, seen on every wall screen at once
   expect(xlarge.wall.rowDirection).toBe('column')
   expect(xlarge.list.item).toBe(times(normal.list.item, 1.5))
   expect(xlarge.meal).toBe(times(normal.meal, 1.5))
+  expect([normal.card.lines, xlarge.card.lines]).toEqual(['1', '2'])
+  expect(xlarge.card.plus).toBe(normal.card.plus)
   // Fewer countdowns side by side, so each keeps its words.
   expect(xlarge.countdowns).toBe(1)
   // Compact: rows are as they were.

@@ -457,7 +457,8 @@ export default function TasksScreen() {
         accessibilityRole="button"
         accessibilityLabel="Create new task"
       >
-        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
+        {/* A glyph in a fixed circle, not words: it stays the size it is. */}
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]} maxTextScale={1}>+</Text>
       </TouchableOpacity>
       </View>
       </View>

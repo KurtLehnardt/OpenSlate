@@ -23,7 +23,7 @@ interface ListCardProps {
 function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
   const router = useRouter();
   const { accent, colors } = useAppTheme();
-  const { roomy } = useTextSize();
+  const { roomy, factor } = useTextSize();
   const styles = useMemo(() => roomy(makeStyles(colors), ['card']), [colors, roomy]);
 
   const handlePress = () => {
@@ -61,7 +61,7 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
         </View>
       ) : null}
       <View style={styles.content}>
-        <Text style={styles.name} numberOfLines={1}>
+        <Text style={styles.name} numberOfLines={factor > 1 ? 2 : 1}>
           {list.name}
         </Text>
         <View style={styles.metaRow}>

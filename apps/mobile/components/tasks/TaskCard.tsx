@@ -43,7 +43,7 @@ interface TaskCardProps {
 function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const { members, currentMember, timezone } = useHousehold();
   const { colors } = useAppTheme();
-  const { roomy } = useTextSize();
+  const { roomy, factor } = useTextSize();
   const styles = useMemo(() => roomy(makeStyles(colors), ['card']), [colors, roomy]);
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
@@ -285,7 +285,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
               style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
             />
           )}
-          <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={1}>
+          <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={factor > 1 ? 2 : 1}>
             {task.title}
           </Text>
         </View>

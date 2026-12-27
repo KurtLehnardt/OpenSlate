@@ -145,7 +145,8 @@ function ListsMaster({
         accessibilityRole="button"
         accessibilityLabel="Create new list"
       >
-        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
+        {/* A glyph in a fixed circle, not words: it stays the size it is. */}
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]} maxTextScale={1}>+</Text>
       </TouchableOpacity>
     </View>
   );
