@@ -3,6 +3,7 @@ import { View, TouchableOpacity, StyleSheet, ScrollView } from 'react-native'
 import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme } from '../../contexts/ThemeContext'
+import { TextSizeSettings } from '../../components/settings/TextSizeSettings'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { THEMES, useAppTheme, MIN_TAP_TARGET, type ThemeMode } from '../../theme'
 import { TIME_FORMAT_CHOICES } from '../../lib/dates'
@@ -157,6 +158,8 @@ export default function AppearanceScreen() {
           ? `Following the device appearance. Showing ${THEMES[themeName].label}.`
           : 'The theme applies immediately and is remembered on this device.'}
       </Text>
+
+      <TextSizeSettings />
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Time format

@@ -9,12 +9,11 @@ import { describe, expect, it } from 'vitest'
 
 const mobile = resolve(import.meta.dirname, '../..')
 
+/** Every source file under `dir`, but not tests and the test mocks. */
 function sources(dir: string): string[] {
-  return readdirSync(join(mobile, dir), { withFileTypes: true }).flatMap((entry) => {
-    const path = `${dir}/${entry.name}`
-    if (entry.isDirectory()) return path === 'components/testing' ? [] : sources(path)
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : []
-  })
+  return readdirSync(join(mobile, dir), { recursive: true })
+    .map((name) => `${dir}/${name}`)
+    .filter((path) => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path) && !path.startsWith('components/testing/'))
 }
 
 /** What a file takes from react-native that would draw unscaled text. */
