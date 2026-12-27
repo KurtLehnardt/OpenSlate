@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RAIL_WIDTH } from '../tab-shell'
-import { MIN_AGENDA_HEIGHT, planAgenda, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
+import { MIN_AGENDA_HEIGHT, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
 import { firstThatFits, textLines, textWidth } from './text-width'
 
 const TWELVE = ['10:30 PM', '12:30 AM']
@@ -132,6 +132,25 @@ describe('planAgenda', () => {
   })
   it('the narrow form always scrolls', () => {
     expect(plan({ form: 'narrow', available: 5000 }).scroll).toBe(true)
+  })
+})
+
+describe('tiles', () => {
+  it('a button is a 44 pt target, 52 pt where it is read from across the room, and grows with the text', () => {
+    expect(metrics().tile.button).toBe(52)
+    expect(metrics({ isPad: false, width: 393, height: 710 }).tile.button).toBe(44)
+    expect(metrics({ factor: 1.25 }).tile.button).toBe(65)
+    expect(metrics({ factor: 0.82 }).tile.button).toBe(52)
+  })
+
+  it('beside the agenda: a column that is higher than the room makes the page longer by what it lacks', () => {
+    const m = metrics()
+    const room = 744 - m.top - m.headerHeight - m.gap - 20
+    expect(tileColumnRoom(m, 744, 20, 0)).toEqual({ room, over: 0 })
+    expect(tileColumnRoom(m, 744, 20, room)).toEqual({ room, over: 0 })
+    // Rounding in a measured height is no reason to scroll.
+    expect(tileColumnRoom(m, 744, 20, room + 0.4).over).toBe(0)
+    expect(tileColumnRoom(m, 744, 20, room + 37).over).toBe(37)
   })
 })
 

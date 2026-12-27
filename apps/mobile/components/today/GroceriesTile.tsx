@@ -48,7 +48,9 @@ function GroceriesTileView({ metrics, width }: TileProps) {
   }
 
   const words = known ? groceryWords(list?.open ?? 0) : ''
-  const below = buttonBelow(metrics, width, { text: words, size: metrics.size.count }, { text: 'Add', icon: true })
+  // A number to buy is large; "Nothing to buy" is a quiet line.
+  const wordsSize = list?.open ? metrics.size.count : metrics.size.message
+  const below = buttonBelow(metrics, width, { text: words, size: wordsSize }, { text: 'Add', icon: true })
   const heading = <TileHeading metrics={metrics} icon="cart-outline" label={LABEL} />
   if (!known && read.failed) {
     return (
@@ -70,7 +72,7 @@ function GroceriesTileView({ metrics, width }: TileProps) {
               hint={list ? 'Opens the list' : 'Opens the lists'}
               onPress={() => (list ? openList(list.id) : router.navigate('/(tabs)/lists' as never))}
             >
-              <TodayText style={[tileText(list?.open ? metrics.size.count : metrics.size.message), styles.count]}>{words}</TodayText>
+              <TodayText style={[tileText(wordsSize), styles.count]}>{words}</TodayText>
             </TileOpen>
           ) : (
             <TileWaiting metrics={metrics} what="the list" />

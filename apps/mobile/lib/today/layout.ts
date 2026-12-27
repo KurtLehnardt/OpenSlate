@@ -256,3 +256,12 @@ export function planAgenda({ form, available, footer, fixed, running, rows, gap 
   let bottom = heightWith(shown) + gap
   return { scroll: false, running: shown, rows: fitRows(rows.map((h) => (bottom += h)), available) }
 }
+
+/**
+ * The room below the header for the tiles beside the agenda, and how much higher they are than it. Then the page
+ * scrolls by that, so that no tile is cut.
+ */
+export function tileColumnRoom(metrics: TodayMetrics, height: number, bottom: number, tilesHeight: number): { room: number; over: number } {
+  const room = height - metrics.top - metrics.headerHeight - metrics.gap - bottom
+  return { room, over: tilesHeight > room + 0.5 ? tilesHeight - room : 0 }
+}
