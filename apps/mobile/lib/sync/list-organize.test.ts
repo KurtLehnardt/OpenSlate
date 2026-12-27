@@ -42,7 +42,7 @@ describe('Organize while another device is offline', () => {
     const { ipad, phone, ids, settle } = await pair()
     for (const id of ids) await phone.update('list_items', id, { checked: 1 })
     ipad.tick(60_000)
-    // "Milk" and "milk" become one. Of the eleven that stay, nine change their place in the list, two are written.
+    // "Milk" and "milk" become one. Of the eleven that stay, ten change their place in the list, two are written.
     const written = await organize(ipad)
     phone.tick(180_000)
     const after = await settle()
