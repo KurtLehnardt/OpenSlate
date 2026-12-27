@@ -540,6 +540,13 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   // Shopping lists with items. Not while a phone's keyboard is up: there is little room, and nobody is tidying then.
   const showOrganize = !!list && listType === 'shopping' && listItems.length > 0 && (embedded || !keyboardVisible);
 
+  // Beside "Organize" the notice has a line of its own, under the buttons: a long one would move "Clear checked".
+  const noticeText = notice ? (
+    <Text style={[styles.notice, showOrganize && styles.noticeBelow]} accessibilityLiveRegion="polite">
+      {notice}
+    </Text>
+  ) : null;
+
   const clearBar =
     showOrganize || clearLabel || notice ? (
       <View style={styles.clearBar}>
@@ -557,11 +564,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             <Text style={[styles.typeButtonText, { color: accent }]}>Organize</Text>
           </TouchableOpacity>
         ) : null}
-        {notice ? (
-          <Text style={styles.notice} accessibilityLiveRegion="polite">
-            {notice}
-          </Text>
-        ) : null}
+        {showOrganize ? null : noticeText}
         {clearLabel ? (
           <TouchableOpacity
             onPress={handleClearChecked}
@@ -575,6 +578,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             <Text style={styles.clearButtonText}>{clearLabel}</Text>
           </TouchableOpacity>
         ) : null}
+        {showOrganize ? noticeText : null}
       </View>
     ) : null;
 
@@ -774,6 +778,11 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: colors.successText,
+  },
+  noticeBelow: {
+    width: '100%',
+    paddingHorizontal: 8,
+    paddingBottom: 8,
   },
   emptyContainer: {
     flex: 1,

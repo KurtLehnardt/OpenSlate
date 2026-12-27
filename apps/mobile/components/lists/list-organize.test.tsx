@@ -4,7 +4,7 @@
  * with the answer. The journey (integration/journeys/list-organize.test.tsx)
  * runs it on a database.
  */
-import { act, createElement, type ReactNode } from 'react'
+import { act, createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { planOrganize, type OrganizePlan } from '../../lib/list-organize'
 import { mount } from '../testing/mount'
@@ -129,6 +129,10 @@ describe('what it asks and does', () => {
     expect(state.asked).toEqual([{ listId: 'l1', asked: 'Sort 2 items by category?' }])
     expect(host.textContent).toContain('Sorted the list')
     expect(state.said).toEqual(['Sorted the list'])
+    // On a line of its own after the buttons, so that it moves none of them.
+    const notice = Array.from(host.querySelectorAll('span')).find((e) => e.textContent === 'Sorted the list')!
+    expect(style(notice)).toMatchObject({ width: '100%' })
+    expect(notice.parentElement!.lastElementChild).toBe(notice)
   })
 
   it('asks again when the list changed meanwhile', async () => {

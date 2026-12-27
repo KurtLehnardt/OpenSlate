@@ -21,7 +21,7 @@
  * SORTING is by category (./list-categories.ts), and keeps the order within
  * one. In a list with sections it is within each section.
  */
-import { formatQuantity, parseIngredientLine, singularizeWord, type CanonicalUnit } from '@skylite/shared'
+import { canonicalUnit, formatQuantity, parseIngredientLine, singularizeWord, type CanonicalUnit } from '@skylite/shared'
 import type { Repos } from './db/repos/types'
 import { CATEGORIES, categoryOf } from './list-categories'
 import { sectionOf } from './list-sections'
@@ -55,7 +55,7 @@ interface Line {
   /** null: no number. */
   quantity: number | null
   unit: CanonicalUnit | null
-  /** What is counted, as typed. */
+  /** What is counted, as typed; the whole line when there is no amount. */
   name: string
   /** With the unit, what makes two lines the same; null: this line is never merged. */
   key: string | null
@@ -63,14 +63,18 @@ interface Line {
   of: boolean
 }
 
-/** A number written in digits, "x" and a unit word, as they may stand before a name. */
-const AMOUNT = /^(?:\d+(?:[.,]\d+| \d+\/\d+|\/\d+)?|\d* ?[¼-¾⅐-⅞])(?: ?[x×] ?| ?)(?:(fl oz|[a-z]+)\.? )?(of )?$/i
+/** A count or measure written in digits ("2", "1.5", "1 1/2", "½"), perhaps "x", and what follows. "50/50" is none. */
+const AMOUNT = /^((?:\d+ )?[1-7]\/[2-8]|(?:\d+ ?)?[¼-¾⅐-⅞]|\d+(?:[.,]\d+)?)( ?[x×] | ?)([^ ].*)$/i
 /** "eggs x2" */
 const TIMES = /^(.*\S) [x×] ?(\d+)$/i
 /** A number of its own: not the 2 of "2%", "B12" or "7up". */
 const NUMBER = /(?<![\p{L}\d.,])(?:\d+(?:[.,]\d+)?(?![\p{L}\d%]|[.,]\d)|[¼-¾⅐-⅞])/u
 /** Names that begin with a number. */
-const NUMBERED_NAMES = /^(?:7[ -]up|3 musketeers|100 grand|9 lives|5 alive|[23] in 1|(?:3|4|5|7|12) (?:bean|cheese|spice|grain))\b/i
+const NUMBERED_NAMES = /^(?:7[ -]up|3 musketeers|5 gum|9 lives|5 alive)\b/i
+/** After a number, before another word, these say what kind it is, not how many: "2 percent milk", "2 ply tissue". */
+const KINDS = new Set(
+  'percent pct calorie ply inch in cm mm ft foot count ct pk meat cheese grain bean spice seed berry day hour minute year month week way star layer step tier speed watt volt amp gauge roll sheet size color colour'.split(' ')
+)
 /** Units that are written the same for one and for more. */
 const INVARIABLE = new Set(['g', 'kg', 'ml', 'l', 'oz', 'lb', 'tsp', 'tbsp', 'fl oz'])
 /** As a single word, the singular of these is another thing: "pepper" and "peppers". */
@@ -90,28 +94,39 @@ const isPlural = (name: string) => {
 function readLine(text: string): Line {
   const clean = text.replace(/\s+/g, ' ').trim()
   const plain = (key: string | null): Line => ({ quantity: null, unit: null, name: clean, key, of: false })
+  const counted = (quantity: number, unit: CanonicalUnit | null, name: string, of = false): Line => {
+    // Another number in what is counted ("1 lb 4 oz beef", "2 to 3 limes"): not a simple amount.
+    if (!/^(?:\p{L}|\d+(?:\.\d+)?%)/u.test(name) || NUMBER.test(name)) return plain(null)
+    return { quantity, unit, name, key: nameKey(name), of }
+  }
   if (NUMBERED_NAMES.test(clean)) return plain(nameKey(clean))
 
-  const p = parseIngredientLine(clean)
-  if (p.quantity === null) return plain(NUMBER.test(clean) ? null : nameKey(clean))
-  // There is an amount. It counts only when the line is exactly that amount and a name.
-  if (p.note !== undefined || p.quantityMax !== undefined || !p.item) return plain(null)
-  let name: string
-  let of = false
   const times = TIMES.exec(clean)
-  if (times && times[1].toLowerCase() === p.item) name = times[1]
-  else {
-    const at = clean.length - p.item.length
-    const amount = AMOUNT.exec(clean.slice(0, at))
-    if (!amount || clean.slice(at).toLowerCase() !== p.item) return plain(null)
-    const word = amount[1]?.toLowerCase()
-    // "6 pack", "2 liter": a size, not a number of packs or litres.
-    if (word && p.quantity > 1 && !INVARIABLE.has(word) && !word.endsWith('s')) return plain(null)
-    name = clean.slice(at)
-    of = !!amount[2]
+  if (times) return counted(Number(times[2]), null, times[1])
+
+  const amount = AMOUNT.exec(clean)
+  if (amount) {
+    const [, digits, gap, rest] = amount
+    // The shared parser's reading of the number alone: fractions, "1,5".
+    const { quantity } = parseIngredientLine(`${digits} x`)
+    const [, word, after] = /^(fl oz|[a-z]+)\.? (.+)$/i.exec(rest) ?? []
+    const unit = word ? canonicalUnit(word) : null
+    if (quantity !== null && unit) {
+      // "6 pack", "2 liter": a size, not a number of packs or litres. "5 lb bag": a size too.
+      const size = quantity > 1 && !INVARIABLE.has(word.toLowerCase()) && !/s$/i.test(word)
+      const [first, second] = after.replace(/^of /i, '').split(' ')
+      if (size || (second && canonicalUnit(first))) return plain(null)
+      return counted(quantity, unit, after.replace(/^of /i, ''), /^of /i.test(after))
+    }
+    if (quantity !== null && gap !== '') {
+      const [first, second] = rest.toLowerCase().split(' ')
+      // Nobody counts hundreds of a thing: "409 cleaner", "1000 island dressing".
+      if (quantity >= 100 || (second && KINDS.has(first))) return plain(null)
+      return counted(quantity, null, rest)
+    }
   }
-  if (NUMBER.test(name) && !NUMBERED_NAMES.test(name)) return plain(null)
-  return { quantity: p.quantity, unit: p.unit, name, key: nameKey(name), of }
+  // Another kind of number ("two", "a dozen", "2-3", "paper towels 2") is left as it is.
+  return plain(parseIngredientLine(clean).quantity !== null || NUMBER.test(clean) ? null : nameKey(clean))
 }
 
 // ---------------------------------------------------------------------------
