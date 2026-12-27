@@ -37,7 +37,7 @@ function useClockRuns(clock: TodayClock): void {
 }
 
 /** True once `waiting` has been true for PATIENCE_MS. */
-function useImpatient(waiting: boolean): boolean {
+export function useImpatient(waiting: boolean): boolean {
   const [impatient, setImpatient] = useState(false)
   useEffect(() => {
     if (!waiting) return
@@ -69,9 +69,10 @@ export interface Unread {
 /**
  * The household's day for the Today screen: its key, the agenda, and the clock that both follow. The screen that calls
  * this is drawn again when an event starts or ends, at the household's midnight and when events change, but not each
- * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10).
+ * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10). Events that `leftOut`
+ * names are shown elsewhere on the screen and are not in the agenda; keep it stable.
  */
-export function useTodayAgenda(): { clock: TodayClock; today: string; content: TodayAgenda } {
+export function useTodayAgenda(leftOut?: (event: CalendarEventData) => boolean): { clock: TodayClock; today: string; content: TodayAgenda } {
   const { timezone } = useHousehold()
   const [clock] = useState(() => createTodayClock())
   useClockRuns(clock)
@@ -86,7 +87,8 @@ export function useTodayAgenda(): { clock: TodayClock; today: string; content: T
   const range = useMemo(() => agendaRange(day.key), [day.key])
   // The calendar tab may show the same days: joining what it read moments ago reads nothing again.
   const { events, status } = useCalendarEvents(range, { staleTime: POLL_INTERVAL_MS, awaitLocal: true, status: true })
-  const agenda = useMemo(() => (events ? buildAgenda(events, Date.now(), timezone) : null), [events, timezone, changes])
+  const listed = useMemo(() => (leftOut ? events?.filter((e) => !leftOut(e)) : events), [events, leftOut])
+  const agenda = useMemo(() => (listed ? buildAgenda(listed, Date.now(), timezone) : null), [listed, timezone, changes])
 
   const changesAt = agenda?.changesAt ?? day.endsAt
   useEffect(() => clock.setChangesAt(changesAt), [clock, changesAt, changes])

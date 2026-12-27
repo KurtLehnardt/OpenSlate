@@ -11,8 +11,11 @@ import { isExternalCalendarEvent } from '../external-calendar/to-calendar-event'
  */
 export function dinnerEvents(categoryName: string): (event: CalendarEventData) => boolean {
   const source = mealSeriesSourceName(categoryName)
-  return (event) =>
-    event.meal_type === 'dinner' || (isExternalCalendarEvent(event) && event.external.sourceKind === MEAL_SERIES_KIND && event.sourceName === source)
+  return (event) => {
+    if (event.meal_type === 'dinner') return true
+    const other = event as CalendarEventData & { external?: unknown }
+    return isExternalCalendarEvent(other) && other.external.sourceKind === MEAL_SERIES_KIND && other.sourceName === source
+  }
 }
 
 /** The line below the dish: "with green salad", "with fruit, 2 more"; null for a meal of one dish. */

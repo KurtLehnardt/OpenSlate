@@ -44,10 +44,13 @@ export const SCROLL_ROWS = { withTiles: 3, alone: 8 } as const
 const WALL = {
   date: 40, clock: 56, chip: 22, chipDetail: 20, label: 24, detail: 24, cardTitle: 40, cardAvatar: 48,
   time: 24, title: 28, second: 22, avatar: 36, heading: 22, footer: 22,
+  // The tiles: their heading, the dish and its side dishes, the number to buy, a quiet line, a button's word.
+  tileLabel: 20, dish: 30, sides: 22, count: 30, message: 24, action: 22,
 }
 const NEAR: typeof WALL = {
   date: 28, clock: 0, chip: 17, chipDetail: 15, label: 17, detail: 17, cardTitle: 28, cardAvatar: 36,
   time: 17, title: 20, second: 17, avatar: 28, heading: 17, footer: 17,
+  tileLabel: 15, dish: 22, sides: 17, count: 22, message: 17, action: 17,
 }
 
 /** The line height of a font size, both before text scaling. */
@@ -89,6 +92,8 @@ export interface TodayMetrics {
   columnGap: number
   tileGap: number
   tileColumn: number
+  /** A tile's padding, the space below its heading and the height of its button. */
+  tile: { paddingVertical: number; paddingHorizontal: number; gap: number; button: number }
 }
 
 /** Between the parts of a row: time, bar, title, avatars. Never wider with "roomy", which would cut the title. */
@@ -127,9 +132,10 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
       card: near ? { paddingTop: 12, paddingBottom: 14 } : { paddingTop: 14, paddingBottom: 16 },
       calm: { padding: near ? 16 : 24, gap: 8 },
       day: { marginTop: 6, marginBottom: 2 },
+      tile: near ? { paddingVertical: 12, paddingHorizontal: 14, gap: 4 } : { paddingVertical: 14, paddingHorizontal: 16, gap: 6 },
     },
     spacing,
-    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day']
+    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile']
   )
   const dateSize = size.date * Math.min(factor, MAX_DATE_FACTOR)
   const clockSize = near ? 0 : size.clock * Math.min(factor, MAX_CLOCK_FACTOR)
@@ -159,6 +165,7 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     columnGap: 20,
     tileGap: 12,
     tileColumn: width >= 1200 ? 400 : 332,
+    tile: { ...air.tile, button: grow(near ? 44 : 52) },
   }
 }
 
