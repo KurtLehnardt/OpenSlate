@@ -5,6 +5,7 @@
  */
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { layout } from '../../components/testing/rn-dom-mock'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { saveTodaySettings, saveTodayTile } from '../../lib/today/store'
@@ -233,7 +234,7 @@ describe('countdowns', () => {
     expect(counted(app)).toEqual(expected)
   })
 
-  it('a long title is cut on one line; the whole of it is what VoiceOver says', async () => {
+  it('VoiceOver says the whole of a long title', async () => {
     const title = 'Kindergarten graduation with Grandma and Grandpa in the old gymnasium by the river'
     const app = await today({ countdowns: [allDay(title, day(3))] })
     expect(counted(app)).toEqual([`${title}, in 2 days`])
@@ -398,6 +399,20 @@ describe('weather on Today', () => {
     expect(drawn.icons.filter((i) => i.size !== 20)).toEqual([])
     expect(countdownReads(reads)).toEqual([])
     intervals.mockRestore()
+  })
+
+  it('a header that the forecast makes higher leaves the agenda less room', async () => {
+    const app = await today({
+      ...WEATHER_ON,
+      more: async ({ repos, hid }) => {
+        for (let i = 10; i < 22; i++) await repos.events.create({ household_id: hid, title: `Event ${i}`, start_time: `${day(1)}T16:${i}:00`, end_time: `${day(1)}T20:00:00`, memberIds: [] })
+      },
+    })
+    const later = () => Number(/(\d+) more later/.exec(app.screen.getByLabel(/more later/).getAttribute('aria-label')!)![1])
+    const before = later()
+    const header = app.screen.getByText('Tuesday, December 1').closest('[role=header]')!.parentElement!.parentElement!.parentElement!
+    await act(async () => layout(header, 700, 240))
+    expect(later()).toBeGreaterThan(before)
   })
 
   it('in the narrow form the chip is smaller', async () => {

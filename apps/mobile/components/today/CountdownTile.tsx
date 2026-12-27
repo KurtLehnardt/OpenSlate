@@ -53,7 +53,7 @@ interface RowProps {
   onOpen: (id: string) => void
 }
 
-/** The title and the days left; with large text in a narrow tile the days stand below, so that the title keeps its line. */
+/** The title, on up to two lines, and the days left; with large text in a narrow tile the days stand below the title. */
 function CountdownRow({ countdown, metrics, width, onOpen }: RowProps) {
   const { size, factor, uncut } = metrics
   const words = countdownWords(countdown)
@@ -66,7 +66,7 @@ function CountdownRow({ countdown, metrics, width, onOpen }: RowProps) {
       accessibilityLabel={`Countdown: ${countdown.title}, ${words}`}
       accessibilityHint="Opens the event"
     >
-      <TodayText style={[tileText(size.countdownTitle), !below && styles.title]} numberOfLines={uncut ? undefined : 1}>
+      <TodayText style={[tileText(size.countdownTitle), !below && styles.title]} numberOfLines={uncut ? undefined : 2}>
         {countdown.title}
       </TodayText>
       <TodayText style={[tileText(size.countdownDays), styles.days]}>{words}</TodayText>
