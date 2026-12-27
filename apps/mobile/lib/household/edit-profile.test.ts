@@ -12,7 +12,7 @@ const { createRepos } = await import('../db/repos')
 const { MEMBER_COLORS } = await import('../member-colors')
 const { createUnlockWindow } = await import('../pin-guard')
 const { saveDeviceMode } = await import('../device-mode-store')
-const { selfMemberId, setCurrentMemberId } = await import('./current-member')
+const { setCurrentMemberId } = await import('./current-member')
 const { editProfile, profileNeedsAdmin } = await import('./edit-profile')
 
 let db: ReturnType<typeof openNodeDriver>
@@ -119,14 +119,5 @@ describe('when the profile screen stays free', () => {
     await setCurrentMemberId(db, mom)
     await expect(editProfile(repos, db, { id: mom, name: 'a'.repeat(41) }, pinClosed())).rejects.toMatchObject({ code: 'invalid' })
     expect((await stored(mom))!.name).toBe('Mom')
-  })
-})
-
-describe('selfMemberId: who "yourself" is', () => {
-  it('the first-member fallback is nobody on a shared display only', () => {
-    expect(selfMemberId('mom', false, 'shared')).toBeNull()
-    expect(selfMemberId('mom', false, 'personal')).toBe('mom')
-    expect(selfMemberId('mom', true, 'shared')).toBe('mom')
-    expect(selfMemberId(undefined, true, 'personal')).toBeNull()
   })
 })

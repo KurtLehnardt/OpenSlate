@@ -9,6 +9,7 @@
  */
 import type { Driver } from '../db/driver'
 import type { DeviceMode } from '../device-mode'
+import { effectiveDeviceMode } from '../device-mode-store'
 import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
@@ -35,15 +36,22 @@ export function resolveCurrentMember<M extends Pick<MemberRecord, 'id'>>(
 
 /**
  * The member an access rule may treat as "yourself", or null when nobody is.
- * On a shared family display the first-member fallback is not a person who
- * chose a profile, so it must not let whoever is at the screen act as that
- * member without the PIN (issue #498): only a stored choice counts there. On
- * a personal device the fallback counts, as the one person who uses it.
- * What screens show is still currentMember.
+ * On a shared family display the current member may be nobody's choice (the
+ * first-member fallback, or what the onboarding wizard or a restored backup
+ * stored), so it must not let whoever is at the screen act as that member
+ * without the PIN (issue #498): there it counts only when a person tapped that
+ * member on this device (`tappedId`). On a personal device the current member
+ * counts, as the one person who uses it. What screens show is still
+ * currentMember.
  */
-export function selfMemberId(currentId: string | null | undefined, stored: boolean, mode: DeviceMode): string | null {
-  if (mode === 'shared' && !stored) return null
+export function selfMemberId(currentId: string | null | undefined, tappedId: string | null, mode: DeviceMode): string | null {
+  if (mode === 'shared' && tappedId !== currentId) return null
   return currentId ?? null
+}
+
+/** selfMemberId read from the database, at the moment of an action. */
+export async function readSelfMemberId(d: Driver, currentId: string | null | undefined, opts: { isPad: boolean }): Promise<string | null> {
+  return selfMemberId(currentId, await kvGet(d, KV_KEYS.tappedMemberId), await effectiveDeviceMode(d, opts))
 }
 
 /**
@@ -62,16 +70,22 @@ export function readCurrentMemberId(d: Driver): Promise<string | null> {
 }
 
 /**
- * Persist the device's current member. Writes (and so emits 'kv' on the db
- * bus) only when the stored id actually changes: HouseholdContext refetches
- * on 'kv', so an unconditional write would make every no-op switch cost a
+ * A person tapped `memberId` on this device: persist it as the device's current
+ * member and as the tapped one (tapped_member_id). Only for a real tap; the
+ * wizard and restore write current_member_id alone. Writes (and so emits 'kv'
+ * on the db bus) only what actually changes: HouseholdContext refetches on
+ * 'kv', so an unconditional write would make every no-op switch cost a
  * refetch. Resolves true when it wrote.
  */
 export function setCurrentMemberId(d: Driver, memberId: string): Promise<boolean> {
   return d.tx(async (t) => {
-    if ((await kvGet(t, KV_KEYS.currentMemberId)) === memberId) return false
-    await kvSet(t, KV_KEYS.currentMemberId, memberId)
-    return true
+    let wrote = false
+    for (const key of [KV_KEYS.currentMemberId, KV_KEYS.tappedMemberId]) {
+      if ((await kvGet(t, key)) === memberId) continue
+      await kvSet(t, key, memberId)
+      wrote = true
+    }
+    return wrote
   })
 }
 

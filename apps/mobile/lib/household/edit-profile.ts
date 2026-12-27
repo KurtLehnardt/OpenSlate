@@ -4,7 +4,7 @@
  * follows the rule of the member sheet (./edit-member): changing your own
  * name, colour or picture is free, changing anyone else takes admin access.
  * "Yourself" is decided here, from the database, when the write happens
- * (selfMemberId), not by the screen.
+ * (readSelfMemberId), not by the screen.
  *
  * Unlike the member sheet, a device with no PIN asks for no admin profile:
  * without a PIN the profile screen is open, as before.
@@ -14,9 +14,8 @@
 import type { Driver } from '../db/driver'
 import type { MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
-import { effectiveDeviceMode } from '../device-mode-store'
 import { hasAdminAccessNow, type AdminAccessDeps } from '../pin-guard'
-import { loadHouseholdSnapshot, selfMemberId } from './current-member'
+import { loadHouseholdSnapshot, readSelfMemberId } from './current-member'
 import { editMember, type MemberEdit } from './edit-member'
 
 /** Only the fields the person changed; the rest is left out. */
@@ -28,8 +27,8 @@ export interface ProfileDeps extends Omit<AdminAccessDeps, 'ask'> {
 }
 
 async function profileActorId(repos: Repos, d: Driver, isPad: boolean): Promise<string | null> {
-  const { currentMember, currentMemberStored } = await loadHouseholdSnapshot(repos, d)
-  return selfMemberId(currentMember?.id, currentMemberStored, await effectiveDeviceMode(d, { isPad }))
+  const { currentMember } = await loadHouseholdSnapshot(repos, d)
+  return readSelfMemberId(d, currentMember?.id, { isPad })
 }
 
 /** Whether changing `memberId` takes admin access: the screen asks for the PIN before it writes. */

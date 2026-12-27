@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getDb, getRepos } from '../../lib/db/client';
-import { effectiveDeviceMode, storedDeviceMode } from '../../lib/device-mode-store';
-import { selfMemberId } from '../../lib/household/current-member';
+import { storedDeviceMode } from '../../lib/device-mode-store';
+import { readSelfMemberId } from '../../lib/household/current-member';
 import { isPadDevice } from '../useDeviceMode';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
@@ -133,10 +133,9 @@ function useCompleteRunner() {
     });
   };
 
-  // Skipping and undoing a skip are free for yourself only. On a shared display with nobody chosen, nobody is
-  // "yourself", so the fallback member's chores take the PIN too (issue #498). Read when the action runs.
-  const selfId = async () =>
-    selfMemberId(currentMember?.id, currentMemberStored, await effectiveDeviceMode(await getDb(), { isPad: isPadDevice() }));
+  // Skipping and undoing a skip are free for yourself only. On a shared display where nobody tapped the current
+  // member, nobody is "yourself", so that member's chores take the PIN too (issue #498). Read when the action runs.
+  const selfId = async () => readSelfMemberId(await getDb(), currentMember?.id, { isPad: isPadDevice() });
 
   const skip = async (task: CompletableTask, memberId: string) => {
     const repos = await getRepos();

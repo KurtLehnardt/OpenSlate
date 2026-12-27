@@ -11,6 +11,7 @@ import {
 import { Text, TextInput } from '../../components/ui/Text'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { getDb, getRepos } from '../../lib/db/client'
+import { validateMemberName } from '../../lib/household/edit-member'
 import { editProfile, profileNeedsAdmin } from '../../lib/household/edit-profile'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { isPadDevice } from '../../hooks/useDeviceMode'
@@ -62,10 +63,20 @@ function ProfileForm() {
 
     // Send only what the user changed, so a field changed elsewhere in the
     // meantime is not overwritten with a stale local value.
-    const changes = changedFields(base, { ...values, name: name.trim() })
-    // Show the trimmed name so the form is clean once the save lands.
-    set({ name: name.trim() })
+    // The name is compared trimmed on both sides, as the member sheet does: a stored space is not the person's change.
+    const trimmed = name.trim()
+    const changes = changedFields({ ...base, name: base.name.trim() }, { ...values, name: trimmed })
+    // Show the trimmed name, or the stored one when only spaces differ, so the form is clean once the save lands.
+    set({ name: changes.name === undefined ? base.name : trimmed })
     if (Object.keys(changes).length === 0) return
+    // Said before the PIN is asked for a save that cannot happen.
+    if (changes.name !== undefined) {
+      const check = validateMemberName(changes.name)
+      if (!check.ok) {
+        Alert.alert('Could not save profile', check.message)
+        return
+      }
+    }
 
     setSaving(true)
 

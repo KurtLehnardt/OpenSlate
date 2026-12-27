@@ -879,8 +879,9 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
 
     for (const table of [...BACKUP_TABLES].reverse()) await t.run(`DELETE FROM ${quoteIdent(table)}`)
     // Portable keys are replaced wholesale; backgrounded_at belonged to the
-    // old session.
-    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt]
+    // old session, and nobody has tapped a profile of the restored household
+    // on this device (issue #498).
+    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt, KV_KEYS.tappedMemberId]
     await t.run(`DELETE FROM kv WHERE key IN (${reset.map(() => '?').join(', ')})`, reset)
 
     for (const table of BACKUP_TABLES) await insertRows(t, table, backup.tables[table] ?? [])

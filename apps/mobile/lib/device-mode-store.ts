@@ -63,6 +63,9 @@ export async function saveDeviceMode(d: Driver, mode: DeviceMode): Promise<Devic
   const valid = parseDeviceMode(mode)
   if (!valid) throw new Error(`Unknown device mode ${JSON.stringify(mode)}`)
   await d.tx(async (t) => {
+    // Becoming a shared display: a profile tapped while the device was one person's was not chosen for the wall
+    // (issue #498).
+    if (valid === 'shared' && (await kvGet(t, KV_KEYS.deviceMode)) !== 'shared') await kvRemove(t, KV_KEYS.tappedMemberId)
     await kvSet(t, KV_KEYS.deviceMode, valid)
     await kvRemove(t, KV_KEYS.deviceModeNotice)
   })

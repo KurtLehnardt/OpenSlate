@@ -18,7 +18,7 @@ async function decide(
   d: Driver,
   status: 'approved' | 'rejected',
   id: string,
-  approvedBy: string
+  approvedBy: string | null
 ): Promise<RewardRedemptionRecord | null> {
   const { changes } = await d.run(
     `UPDATE reward_redemptions SET status = ?, approved_by = ? WHERE id = ? AND status = 'pending'`,

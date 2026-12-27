@@ -14,7 +14,9 @@ import {
 } from 'react-native'
 import { Text, TextInput } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
-import { getRepos } from '../../lib/db/client'
+import { getDb, getRepos } from '../../lib/db/client'
+import { readSelfMemberId } from '../../lib/household/current-member'
+import { isPadDevice } from '../../hooks/useDeviceMode'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { eventColorOption } from '../../lib/event-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
@@ -117,7 +119,7 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
   const emoji = picked === undefined ? avatarEmoji(editing?.avatar_url) : picked
   // The last admin cannot be demoted: say so before Save, not after.
   const roleProblem = editing && role !== base.role ? lastAdminViolation(members, editing.id, role, currentMember?.id) : null
-  const nameCheck = validateMemberName(name, { skipLength: !!editing && trimmed === editing.name })
+  const nameCheck = validateMemberName(name, { skipLength: !!editing && trimmed === base.name })
   // Said under the field once something is typed; an empty name just keeps Save off.
   const nameProblem = trimmed && !nameCheck.ok ? nameCheck.message : null
   const canSave = nameCheck.ok && !saving && !roleProblem
@@ -145,8 +147,9 @@ export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, ca
           const saved = await editMember(
             repos,
             { id: editing.id, ...changedFields(base, { name: nameCheck.name, color, role }), avatar: picked },
-            // Only the stored profile counts as the actor, not the first-member fallback.
-            { actorId: currentMemberStored ? currentMember?.id : null }
+            // Only the stored profile counts as the actor, never the first-member fallback, and on a shared display
+            // only one a person tapped there (issue #498).
+            { actorId: currentMemberStored ? await readSelfMemberId(await getDb(), currentMember?.id, { isPad: isPadDevice() }) : null }
           )
           onEdited?.(saved)
           onClose()
