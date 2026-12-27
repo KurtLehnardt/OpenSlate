@@ -48,7 +48,8 @@ it('tied places: only as many rows as it takes', async () => {
   // Two devices each added an item at the end, and the list went on.
   await place('i8', 7)
   await place('i9', 8)
-  expect(await written(() => stepItem(repos, 'l1', 'i8', 'up'))).toEqual(['i7', 'i9'])
+  // i7 goes to place 8 beside i9, and its id puts it first.
+  expect(await written(() => stepItem(repos, 'l1', 'i8', 'up'))).toEqual(['i7'])
   expect(await order()).toBe('0123456879')
 })
 

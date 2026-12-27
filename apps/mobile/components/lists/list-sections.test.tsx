@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   changes: [] as unknown[],
   /** Set: each change waits until the test settles it. */
   pending: null as null | ((err?: Error) => void)[],
-  alerts: [] as { title: string; message: string }[],
+  alerts: [] as { title: string; message: string; buttons?: { text: string; onPress?: () => void }[] }[],
   said: [] as string[],
 }))
 
@@ -26,7 +26,7 @@ vi.mock('react-native', async () => {
     ...reactNativeMock,
     Modal: ({ visible, supportedOrientations, children }: { visible?: boolean; supportedOrientations?: string[]; children?: ReactNode }) =>
       visible ? h('div', { 'data-orientations': supportedOrientations?.join(' ') }, children) : null,
-    Alert: { alert: (title: string, message: string) => void state.alerts.push({ title, message }) },
+    Alert: { alert: (title: string, message: string, buttons?: { text: string; onPress?: () => void }[]) => void state.alerts.push({ title, message, ...(buttons && { buttons }) }) },
     AccessibilityInfo: { announceForAccessibility: (text: string) => void state.said.push(text) },
   }
 })
@@ -161,6 +161,20 @@ describe('the sheet that edits the sections', () => {
     await act(async () => state.pending![0](new Error('disk full')))
     expect(state.alerts).toEqual([{ title: 'Could not rename the section', message: 'disk full' }])
     expect(dairy.value).toBe('Cold things')
+    // Done tries it once more.
+    await click(labelled(host, 'Done'))
+    expect(state.changes).toHaveLength(2)
+  })
+
+  it('a section that could not be deleted can still be renamed', async () => {
+    state.pending = []
+    const { host } = sheet()
+    await click(labelled(host, 'Delete section Dairy'))
+    await act(async () => state.alerts[0].buttons!.find((b) => b.text === 'Delete')!.onPress!())
+    await act(async () => state.pending![0](new Error('disk full')))
+    await type(labelled(host, 'Name of section Dairy'), 'Cold things')
+    await click(labelled(host, 'Done'))
+    expect(state.changes).toEqual([{ type: 'remove', id: 'd' }, { type: 'rename', id: 'd', name: 'Cold things' }])
   })
 
   it('Done saves a name still being typed; an untouched or blank one is not written', async () => {

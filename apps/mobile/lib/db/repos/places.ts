@@ -12,9 +12,9 @@ const before = (a: Placed, b: Placed) => a.sort_order < b.sort_order || (a.sort_
  * with its new sort_order. Sync keeps the newer version of a whole row, so each
  * row written here can cost a check mark that another device made offline:
  * nothing is renumbered to close a gap. The rows trade the places they have, so
- * one step writes two rows. Only when places are tied (two devices added an
- * item at the same time) can that fail; then as few rows as possible get a
- * place of their own.
+ * one step writes two rows. Only when the two are tied (two devices added an
+ * item at the same time) can that fail; then as few rows as possible get a new
+ * place, which another row may have too when their ids are in order.
  */
 export function newPlaces(rows: readonly Placed[]): Placed[] {
   const places = rows.map((r) => r.sort_order).sort((a, b) => a - b)
@@ -25,7 +25,11 @@ export function newPlaces(rows: readonly Placed[]): Placed[] {
 
 /** Keeps the longest run of rows that leaves room for the others between them. Places may go below zero. */
 function spread(rows: readonly Placed[]): Placed[] {
-  const fits = (i: number, j: number) => (j === i + 1 ? before(rows[i], rows[j]) : rows[j].sort_order - rows[i].sort_order >= j - i)
+  // Rows with the same place show in the order of their ids. So a row needs a higher place than the row before it only
+  // where the ids turn back: counted here, up to each row.
+  const turns = [0]
+  for (let i = 1; i < rows.length; i++) turns[i] = turns[i - 1] + (rows[i - 1].id < rows[i].id ? 0 : 1)
+  const fits = (i: number, j: number) => rows[j].sort_order - rows[i].sort_order >= turns[j] - turns[i]
   // For each row: how many are kept when it is the last one kept, and the one kept before it.
   const kept: { n: number; prev: number }[] = []
   for (let j = 0; j < rows.length; j++) {
@@ -37,7 +41,7 @@ function spread(rows: readonly Placed[]): Placed[] {
   // Each other row counts up from the one kept before it, and those before the first one kept count down from it.
   return rows.map((r, i) => {
     const from = keep.filter((k) => k <= i).pop() ?? keep[0]
-    return { id: r.id, sort_order: rows[from].sort_order + i - from }
+    return { id: r.id, sort_order: rows[from].sort_order + turns[i] - turns[from] }
   })
 }
 

@@ -240,6 +240,53 @@ describe('list sections', () => {
     expect(shown(app).map((s) => s.split(',')[0])).toEqual(['Brie', 'Milk', 'Kale', 'Foil'])
   })
 
+  it('the Down arrow of a list without sections, and what a failed move says', async () => {
+    const app = await open(['Milk', 'Eggs', 'Brie'])
+    await app.press(app.screen.getAllByLabel('Move down')[0])
+    expect(stored(app).items).toEqual(['Eggs', 'Milk', 'Brie'])
+    expect(app.natives.alerts).toEqual([])
+
+    const db = await (await import('../../lib/db/client')).getDb()
+    await db.exec(`CREATE TEMP TRIGGER no_moves BEFORE UPDATE ON list_items BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+    await app.press(app.screen.getAllByLabel('Move down')[0])
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not move the item', message: expect.stringContaining('disk full') })
+    await app.answerAlert('OK')
+    expect(stored(app).items).toEqual(['Eggs', 'Milk', 'Brie'])
+  })
+
+  it('a name whose editing ends together with Done or Delete is reported once when the section is gone, and never when it was deleted here', async () => {
+    const app = await open([], { Dairy: [], Produce: [] })
+    const repos = await app.repos()
+    const id = (text: string) => app.db.get<{ id: string }>('SELECT id FROM list_items WHERE text = ?', text)!.id
+    await app.press('Edit sections')
+    await app.type('Name of section Dairy', 'Cold things')
+    const [dairy, done] = [app.screen.getByLabel('Name of section Dairy'), app.screen.getByLabel('Done')]
+    const gone = id('Dairy')
+    await act(async () => {
+      await repos.listSections.remove(gone)
+      done.click()
+      dairy.blur()
+    })
+    await app.waitForIdle()
+    expect(app.natives.alerts.map((a) => a.message)).toEqual(['The section no longer exists.'])
+    await app.answerAlert('OK')
+
+    await app.press('Edit sections')
+    await app.type('Name of section Produce', 'Fruit')
+    const produce = app.screen.getByLabel('Name of section Produce')
+    await app.press('Delete section Produce')
+    const question = app.natives.alerts.at(-1)!
+    question.open = false
+    await act(async () => {
+      question.buttons.find((b) => b.text === 'Delete')!.onPress!()
+      produce.blur()
+    })
+    await app.waitForIdle()
+    await app.press('Done')
+    expect(app.natives.alerts.at(-1)).toBe(question)
+    expect(stored(app).sections).toEqual([])
+  })
+
   it('the name typed in the Edit list dialog is saved on the way to the sections', async () => {
     const app = await open(['Milk'])
     await app.press(/^List name: Groceries/)

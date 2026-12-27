@@ -77,6 +77,28 @@ describe('a step up or down while another device checks items off without a netw
   })
 })
 
+describe('a step over two items that two devices added at the same time', () => {
+  it('in the middle of a full list: at most two rows are written, and the check marks on the later items stay', async () => {
+    const { ipad, phone } = await makePair(new FakeCloudKit(), {
+      seed: async (d) => {
+        // i20 and i21 share place 9.
+        for (let i = 12; i < 32; i++) await insertItem(d, `i${i}`, `Item ${i}`, null, i < 21 ? i - 11 : i - 12)
+      },
+    })
+    const checked = Array.from({ length: 10 }, (_, i) => `i${i + 22}`)
+    for (const id of checked) await phone.update('list_items', id, { checked: 1 })
+    ipad.tick(60_000)
+    expect((await ipad.listChange((r) => stepItem(r, 'l1', 'i21', 'up'))).length).toBeLessThanOrEqual(2)
+    phone.tick(180_000)
+    await syncUntilQuiet([ipad, phone])
+    const rows = await ipad.all('list_items')
+    expect(rows.filter((r) => r.checked).map((r) => r.id)).toEqual(checked)
+    expect(await phone.all('list_items')).toEqual(rows)
+    const order = (await shown(phone)).map((s) => s.split(' ')[1])
+    expect(order.indexOf('21')).toBe(order.indexOf('20') - 1)
+  })
+})
+
 describe('two devices change the sections of one list at the same time', () => {
   it('each adds a section and puts an item in it: both sections and both items stay', async () => {
     const { ipad, phone, settle } = await pair()

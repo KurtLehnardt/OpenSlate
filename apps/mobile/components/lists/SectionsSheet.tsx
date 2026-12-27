@@ -64,15 +64,19 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
       if (text && (await save({ type: 'add', name: text }, 'Could not add the section'))) setName((now) => (now === name ? '' : now))
     })
 
-  const forget = (id: string) => setDrafts(({ [id]: _, ...rest }) => rest)
+  // The end of editing can come together with Done or with Delete, before the drafts are drawn again.
+  const saving = useRef(new Map<string, string>())
+  const deletedHere = useRef(new Set<string>())
 
   const rename = async (id: string) => {
     const draft = drafts[id]
-    if (draft === undefined || !listId) return
+    if (draft === undefined || !listId || deletedHere.current.has(id) || saving.current.get(id) === draft) return
     const text = draft.trim()
     // A blank name is not saved: the old one comes back.
     if (text && text !== sections.find((s) => s.id === id)?.name) {
+      saving.current.set(id, draft)
       const found = await save({ type: 'rename', id, name: text }, 'Could not rename the section')
+      if (saving.current.get(id) === draft) saving.current.delete(id)
       if (found === null) return
       if (!found) Alert.alert('Could not rename the section', 'The section no longer exists.')
     }
@@ -86,18 +90,18 @@ export function SectionsSheet({ visible, listId, sections, items, onClose }: Sec
     onClose()
   }
 
+  const removeNow = async (id: string) => {
+    deletedHere.current.add(id)
+    // Still there when it could not be deleted: its name can be edited again.
+    if ((await save({ type: 'remove', id }, 'Could not delete the section')) === null) deletedHere.current.delete(id)
+    else setDrafts(({ [id]: _, ...rest }) => rest)
+  }
+
   const remove = (section: ListSection) => {
     const { title, message } = deleteSectionPrompt(section, sections, items)
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          forget(section.id)
-          void save({ type: 'remove', id: section.id }, 'Could not delete the section')
-        },
-      },
+      { text: 'Delete', style: 'destructive', onPress: () => void removeNow(section.id) },
     ])
   }
 
