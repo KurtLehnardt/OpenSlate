@@ -404,7 +404,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       // On an iPad the sheet is a popover: it points at the button.
       const anchor = Platform.isPad ? (findNodeHandle(moreRef.current) ?? undefined) : undefined;
       ActionSheetIOS.showActionSheetWithOptions(
-        { title: list.name, options: [typeLabel, 'Delete list', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1, anchor },
+        // No title: with large text on a phone on its side the name would push "Delete list" off the screen.
+        { options: [typeLabel, 'Delete list', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1, anchor },
         (index) => {
           if (index === 0) handleChangeType();
           else if (index === 1) handleDeleteList();

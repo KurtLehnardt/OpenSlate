@@ -201,13 +201,20 @@ describe('the bar of a pushed list', () => {
     const host = open()
     await press(host, 'More')
     expect(state.sheets.map((s) => s.options)).toEqual([
-      { title: LONG, options: ['List type: Shopping', 'Delete list', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1, anchor: undefined },
+      { options: ['List type: Shopping', 'Delete list', 'Cancel'], cancelButtonIndex: 2, destructiveButtonIndex: 1, anchor: undefined },
     ])
     await act(async () => state.sheets[0].pick(2))
     await settle()
     expect(state.log).toEqual([])
     await act(async () => state.sheets[0].pick(0))
     expect(state.log).toEqual(['alert:List type'])
+  })
+
+  // With the largest text on a phone on its side, a long name as the menu's title left "Delete list" below the screen.
+  it('gives the menu no title or message, so that its height is for the entries', async () => {
+    await press(open(), 'More')
+    expect(state.sheets[0].options).not.toHaveProperty('title')
+    expect(state.sheets[0].options).not.toHaveProperty('message')
   })
 
   it('"Delete list" from "More" keeps the PIN and then the question', async () => {
