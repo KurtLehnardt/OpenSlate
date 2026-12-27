@@ -59,7 +59,8 @@
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up), backgrounded_at
- *     (THIS device's session state) and every sync.* key (THIS device's
+ *     (THIS device's session state), tapped_member_id (who was tapped on THIS
+ *     device, issue #498) and every sync.* key (THIS device's
  *     household sync state) are excluded on export and ignored on
  *     import. onboarding_complete is not carried either: a restore always
  *     sets it, because a backup must contain a household. Any kv key a later
