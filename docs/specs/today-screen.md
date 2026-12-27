@@ -114,8 +114,9 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | Long names | The name is cut with an ellipsis; count and avatar always show whole. VoiceOver says the full name |
 | Weather off or no forecast | No chip; the date gets the space |
 | Weather out of date | The chip is muted, as on the calendar |
-| Loading | The header is drawn at once. Regions stay empty for up to 300 ms and then show their quiet placeholder. "Nothing planned today" appears only after the queries have answered |
+| Loading | The header is drawn at once. Regions stay empty for up to 300 ms and then show their quiet placeholder. "Nothing planned today", "Nothing else today" and "Nothing more today" appear only when every source has answered for today, and no answer that is being read again is out of date: older than 15 minutes while external calendars are polled, or from before a calendar was turned on or off on this device. Without an external calendar nothing is polled and an answer does not age. Events that are known may show while the rest is read |
 | A query fails | The region says "Could not load the calendar" with a Try again button. The other regions keep working |
+| Some calendars could not be read: a failed or hanging one, a subscription never fetched on this device or left out for lack of time | The events that are known stay, with one line above the footer, "Some calendars could not be loaded", and Try again. Where the card would say that nothing is planned, it says "Could not load the calendar" with Try again instead. Both stay until the calendar answers, also while it is polled, and the button stays in its place while it reads. What could not be read is tried again every 5 minutes, also when no external calendar is followed. Try again also downloads the subscriptions that have no saved copy yet. A subscription with an older saved copy counts as read, and so does a calendar whose polls fail while its last answer is at most 15 minutes old, checked each minute |
 | No calendar permission | Nothing on Today. The Calendar settings already explain it |
 
 ### 3.6 Text sizes
@@ -129,7 +130,7 @@ Text goes through `components/ui/Text.tsx`, so both the app's text size and Dyna
 | Date, clock | Nothing; they are not buttons | |
 | Weather | The 7 day forecast sheet | Close |
 | All-day chip, now, next, later, next days | The event (`/event/[id]`), or `routeForExternalEvent` for an external one | Close or Back returns to Today |
-| "+2" and the agenda footer | The Calendar tab on today in the day view: `?day=2027-05-13` | Today tab |
+| "+2" and the agenda footer | The Calendar tab on today in the day view, for everybody: `?day=2027-05-13` clears the member filter | Today tab |
 | Dinner | The Meals tab in this week: `?week=2027-05-13` | Today tab |
 | Plan | The same, as the tile without a plan | Today tab |
 | A person's chore row | The chore wall with that person's column in view: `?wall=1&member=<id>&from=today` | Exit on the wall returns to Today |
@@ -283,7 +284,7 @@ If a real need for private OpenSlate events appears, it deserves its own issue, 
 
 Both stop when another tab is in front, when the screensaver or sleep overlay is up (`presentation.isOverlayActive`) and when the app is in the background. They read the clock again when they resume. The weather chip has its own minute interval today; it takes the shared minute instead.
 
-**Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Today starts no network request of its own. External calendars are polled every 5 minutes only while one is active, as now.
+**Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Today starts no network request of its own, except when somebody presses Try again and a subscription has no saved copy. External calendars are polled every 5 minutes only while one is active, as now, or while Today says that something could not be read. Coming back to Today from another tab reads at once what is older than that.
 
 **Budget on the 6th generation iPad.** At rest: 2 small renders per minute, no query, no list render. First display after a cold start: the header before any query has answered, the agenda within 1 second of the household being loaded. The pure work (sorting 200 events, 40 tasks) stays under 16 ms in the unit test's budget (`lib/testing/perf-budget.ts`). The last two numbers are targets that the build must measure.
 

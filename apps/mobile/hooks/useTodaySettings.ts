@@ -1,0 +1,52 @@
+import { useCallback } from 'react'
+import { Alert } from 'react-native'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { getDb } from '../lib/db/client'
+import { logError } from '../lib/logger'
+import { showsToday, TODAY_DEFAULTS } from '../lib/today/settings'
+import { loadTodaySettings, saveTodaySettings } from '../lib/today/store'
+import { isPadDevice } from './useDeviceMode'
+
+/** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
+export const TODAY_DEVICE_KEY = ['today-device'] as const
+
+/**
+ * Whether this device shows the Today tab (docs/specs/today-screen.md 6; kv, this device only). Until the first read has
+ * finished `show` is false and `loading` true. On a device that is not offered Today nothing is read.
+ */
+export function useTodaySettings(): { show: boolean; loading: boolean } {
+  const offered = isPadDevice()
+  // A caller that reads only `show` is not drawn again when the first read says what the placeholder said.
+  const query = useQuery({
+    queryKey: TODAY_DEVICE_KEY,
+    queryFn: async () => loadTodaySettings(await getDb()),
+    enabled: offered,
+    placeholderData: TODAY_DEFAULTS,
+    select: (settings) => showsToday(settings, { isPad: offered }),
+  })
+  return {
+    show: query.data ?? false,
+    get loading() {
+      return offered && query.isPlaceholderData
+    },
+  }
+}
+
+/** Turns the Today tab of this device on or off. */
+export function useSetShowToday(): (show: boolean) => Promise<void> {
+  const queryClient = useQueryClient()
+  return useCallback(
+    async (show: boolean) => {
+      // Show it at once; the write follows and the bus confirms it.
+      queryClient.setQueryData(TODAY_DEVICE_KEY, { show })
+      try {
+        await saveTodaySettings(await getDb(), { show })
+      } catch (err) {
+        logError('today', err, { op: 'save' })
+        await queryClient.invalidateQueries({ queryKey: TODAY_DEVICE_KEY })
+        Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
+      }
+    },
+    [queryClient]
+  )
+}

@@ -9,6 +9,12 @@ export const EXTERNAL_EVENTS_KEY = 'external-events'
 
 export const POLL_INTERVAL_MS = 5 * 60 * 1000
 
+/**
+ * How old an answer may be and still say that a day is free: three polls, so that one failed read, or a short look at
+ * another tab, says nothing yet.
+ */
+export const MAX_ANSWER_AGE_MS = 3 * POLL_INTERVAL_MS
+
 /** How long a month's calendar query stays cached with no screen on it (the default 5 min would drop it on a wall display left on one month). */
 export const PREFETCH_GC_TIME_MS = 45 * 60_000
 

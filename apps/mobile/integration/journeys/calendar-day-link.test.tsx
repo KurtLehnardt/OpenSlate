@@ -103,6 +103,23 @@ it('the link replaces whatever view was open, also for the month it opened from'
   await app.advance(30_000)
 })
 
+it('the linked day shows everybody, whoever the calendar was filtered to', async () => {
+  const app = await renderApp({ seed: 'household' })
+  const all = () => app.screen.getByLabel('All members').getAttribute('aria-selected')
+  await app.press(SEED_HOUSEHOLD.members[1].name)
+  expect(all()).toBe('false')
+  await app.press('Tasks tab')
+  await app.press('Calendar tab')
+  expect(all()).toBe('false')
+  await open(app, link('2027-05-13'))
+  expect([all(), ...shown(app)]).toEqual(['true', ...opened('Thursday, May 13', 'May')])
+  // A filter chosen on that day stays.
+  await app.press(SEED_HOUSEHOLD.members[1].name)
+  await app.press('Next day')
+  expect(all()).toBe('false')
+  await app.advance(30_000)
+})
+
 it('from another tab, by a link and by the app itself', async () => {
   const app = await renderApp({ seed: 'household' })
   await app.press('Meals tab')

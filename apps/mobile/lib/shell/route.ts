@@ -36,7 +36,10 @@ export const ONBOARDING_PATH = '/onboarding'
 export const HOME_PATH = '/(tabs)/calendar'
 /** The tab layout's initial route (app/(tabs)/_layout.tsx unstable_settings). */
 export const INITIAL_TAB_ROUTE = 'calendar/index'
-/** Tab order, first to last. */
+/**
+ * Tab order, first to last. Today (docs/specs/today-screen.md 5) comes before them where it is turned on; elsewhere the
+ * layout keeps it registered and hidden, behind More.
+ */
 export const TAB_ORDER = ['calendar', 'tasks', 'lists', 'meals', 'more'] as const
 
 /** app/index.tsx: where to redirect at launch, or null to render (loading / error). */

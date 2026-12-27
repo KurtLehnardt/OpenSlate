@@ -28,6 +28,8 @@ export interface SettingsItem {
   krogerLabs?: boolean
   /** Household sharing: shown only in a build that has household sync (OPENSLATE_ICLOUD_SYNC=1). */
   householdSync?: boolean
+  /** Shown on iPads only. */
+  iPadOnly?: boolean
 }
 
 export interface SettingsCategory {
@@ -77,6 +79,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     icon: 'tv-outline',
     items: [
       { label: 'Shared display', subtitle: 'On the wall for the family, or a personal device', route: '/settings/shared-display' },
+      { label: 'Today screen', subtitle: "The day's events at a glance, as the first tab", route: '/settings/today', iPadOnly: true },
       { label: 'Appearance', subtitle: 'Theme, text size, time format, calendar, countdowns', route: '/settings/appearance' },
       { label: 'Screensaver', subtitle: 'Idle clock, timeout, hours', route: '/settings/screensaver' },
       { label: 'Sleep mode', subtitle: 'Bedtime and wake time', route: '/settings/sleep' },
@@ -148,13 +151,15 @@ export interface ItemContext {
   krogerGroceryRow: boolean
   /** The build has household sync (components/sync/syncStore.ts). */
   householdSyncRow: boolean
+  isPad: boolean
 }
 
-/** A category's rows as this device shows them: live subtitles filled in, the Kroger and sharing rows only while allowed. */
+/** A category's rows as this device shows them: live subtitles filled in, the Kroger, sharing and iPad rows only where allowed. */
 export function visibleItems(category: SettingsCategory, ctx: ItemContext): SettingsItem[] {
   return category.items
     .filter((item) => !item.krogerLabs || ctx.krogerGroceryRow)
     .filter((item) => !item.householdSync || ctx.householdSyncRow)
+    .filter((item) => !item.iPadOnly || ctx.isPad)
     .map((item) => {
       if (item.live === 'member') return { ...item, subtitle: ctx.memberName }
       if (item.live === 'household') return { ...item, subtitle: ctx.householdName }

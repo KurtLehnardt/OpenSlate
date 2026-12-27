@@ -264,6 +264,8 @@ export default function CalendarScreen() {
     if (!linkedDay) return
     keptDay.current = linkedDay < new Date(new Date().setHours(0, 0, 0, 0)) ? linkedDay : null
     handleOpenDay(linkedDay)
+    // Today lists everybody's events, so the day it opens shows everybody's too.
+    setStoredFilter([])
     setCurrentMonth(new Date(linkedDay.getFullYear(), linkedDay.getMonth(), 1))
   }, [linkedDay, handleOpenDay])
   const handleBackToMonth = useCallback(() => {

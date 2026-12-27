@@ -74,6 +74,10 @@ export interface PresentationGate {
   isOverlayActive(): boolean
   /** Called when isOverlayActive() changes (household sync slows its timer while the overlay is up). */
   subscribeOverlay(listener: () => void): () => void
+  /** The overlay covers the app. False again as soon as it starts to fade out, when the app shows through. */
+  isOverlayUp(): boolean
+  /** Called when isOverlayUp() changes (the Today screen's clock stops under the overlay). */
+  subscribeOverlayUp(listener: () => void): () => void
   /** How the gate takes the overlay down when a request needs the screen (the idle store's dismiss). */
   setDismissHandler(handler: (() => void) | null): void
   /**
@@ -99,21 +103,23 @@ export function createPresentationGate(
   const listeners = new Set<() => void>()
   const changeListeners = new Set<() => void>()
   const overlayListeners = new Set<() => void>()
+  const overlayUpListeners = new Set<() => void>()
   let lastBlocked = false
 
   /** Move the overlay to `next`, telling the overlay listeners when it starts or stops being active. */
   const setPhase = (next: OverlayPhase) => {
-    const was = phase !== 'none'
+    const [was, wasUp] = [phase !== 'none', phase === 'up']
     phase = next
-    if (was === (next !== 'none')) return
     // One listener that throws never stops the others, nor the queued presentations finish() runs next.
-    overlayListeners.forEach((l) => {
+    const tell = (listener: () => void) => {
       try {
-        l()
+        listener()
       } catch (err) {
         console.error('presentation overlay listener failed', err)
       }
-    })
+    }
+    if (wasUp !== (next === 'up')) overlayUpListeners.forEach(tell)
+    if (was !== (next !== 'none')) overlayListeners.forEach(tell)
   }
 
   const blocked = () => count > 0 || routeModal
@@ -190,6 +196,13 @@ export function createPresentationGate(
       overlayListeners.add(listener)
       return () => {
         overlayListeners.delete(listener)
+      }
+    },
+    isOverlayUp: () => phase === 'up',
+    subscribeOverlayUp(listener) {
+      overlayUpListeners.add(listener)
+      return () => {
+        overlayUpListeners.delete(listener)
       }
     },
     setDismissHandler(handler) {

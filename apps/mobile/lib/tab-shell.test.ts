@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import {
   MIN_CONTENT_WIDTH_FOR_RAIL,
@@ -86,7 +88,17 @@ describe('railItems', () => {
     expect(top.length + bottom.length).toBe(r.length)
     expect(bottom).toEqual([{ name: 'more' }])
   })
+  it('leaves out the routes that have no tab, wherever they stand', () => {
+    const hidden = { name: 'today/index', key: 'today-k' }
+    const isHidden = (r: { name: string }) => r.name === 'today/index'
+    for (const all of [[hidden, ...routes], [...routes, hidden]]) expect(railItems(all, isHidden)).toEqual(railItems(routes))
+  })
   it('has an empty bottom when there is no More', () => {
     expect(railItems([{ name: 'a' }]).bottom).toEqual([])
   })
+})
+
+it('expo-router still marks a route with `href: null` by display: none, which RailTabBar goes by', () => {
+  const tabs = readFileSync(createRequire(import.meta.url).resolve('expo-router/build/layouts/TabsClient.js'), 'utf8')
+  expect(tabs).toMatch(/tabBarItemStyle: href == null \? \{ display: 'none' \} : options\.tabBarItemStyle/)
 })

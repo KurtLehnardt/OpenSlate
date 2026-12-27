@@ -1,5 +1,5 @@
 import React, { type ComponentProps } from 'react'
-import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, Platform, type ViewStyle } from 'react-native'
 import { Text } from '../ui/Text'
 import type { Tabs } from 'expo-router'
 import { useAppTheme } from '../../theme'
@@ -12,15 +12,19 @@ const ITEM_MIN_HEIGHT = 56
 
 /**
  * Left rail for wide iPad windows. The stock bottom-tabs left bar cannot pin
- * one item to the bottom, so this renders the tabs itself: Calendar, Tasks,
- * Lists and Meals stacked at the top, More alone at the bottom-left (see
+ * one item to the bottom, so this renders the tabs itself: Today (where it is
+ * turned on), Calendar, Tasks, Lists and Meals stacked at the top, More alone at the bottom-left (see
  * railItems). Width stays pinned to RAIL_WIDTH, which is what the two-pane
  * screens' >= 900pt content budget in lib/tab-shell.ts assumes.
  * Not used for the bottom bar: narrow windows keep the stock bar, More last.
  */
 export function RailTabBar({ state, descriptors, navigation, insets }: RailTabBarProps) {
   const { colors } = useAppTheme()
-  const { top, bottom } = railItems(state.routes)
+  // expo-router turns `href: null` into this style, which hides the item in the stock bar.
+  const { top, bottom } = railItems(
+    state.routes,
+    (route) => StyleSheet.flatten(descriptors[route.key].options.tabBarItemStyle as ViewStyle | undefined)?.display === 'none'
+  )
 
   const renderItem = (route: (typeof state.routes)[number]) => {
     const { options } = descriptors[route.key]

@@ -71,6 +71,17 @@ export function dayKeyLabel(key: string): string {
   return `${LONG_WEEKDAYS[date.getUTCDay()]} ${d} ${LONG_MONTHS[mo - 1]}`
 }
 
+/**
+ * A household day key (`YYYY-MM-DD`) as the Today screen writes it, from the longest form to the shortest:
+ * "Wednesday, September 29", "Wed, September 29", "Wed, Sep 29". A key that is not a real date comes back unchanged.
+ */
+export function dayKeyForms(key: string): [long: string, medium: string, short: string] {
+  // The words of dayKeyLabel: "Wednesday 29 September".
+  const [weekday, day, month] = dayKeyLabel(key).split(' ')
+  if (!day || !month) return [key, key, key]
+  return [`${weekday}, ${month} ${day}`, `${weekday.slice(0, 3)}, ${month} ${day}`, `${weekday.slice(0, 3)}, ${month.slice(0, 3)} ${day}`]
+}
+
 /** Today's `YYYY-MM-DD` in the household's timezone. */
 export function householdTodayKey(timezone?: string | null): string {
   return householdDateKey(new Date(), timezone)
@@ -203,6 +214,15 @@ export function formatTimeRange(
   const { separator = ' - ', ...rest } = o
   const from = formatTime(start, pref, rest)
   return end ? `${from}${separator}${formatTime(end, pref, rest)}` : from
+}
+
+/**
+ * Two formatted times as one span, for a line that is read from a distance: "4:00 to 5:30 PM". What follows both
+ * times (AM, PM, Uhr) is said once: "11:30 AM to 1:00 PM", "16:00 to 17:30".
+ */
+export function formatTimeSpan(from: string, to: string): string {
+  const [, digits, after] = /^([\d:.]+)(\D+)$/.exec(from) ?? []
+  return `${after && to.endsWith(after) ? digits : from} to ${to}`
 }
 
 /** A date and a time together ('1/15/2026, 3:30 PM'); the date part follows the device locale. */

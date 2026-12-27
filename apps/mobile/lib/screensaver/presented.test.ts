@@ -406,3 +406,22 @@ describe('subscribeOverlay (household sync, #330 N3)', () => {
     }
   })
 })
+
+describe('isOverlayUp: the app is covered', () => {
+  it('false again when the overlay starts to fade, while the overlay still counts as active', () => {
+    const { gate, clock } = setup()
+    const told: boolean[] = []
+    const stop = gate.subscribeOverlayUp(() => told.push(gate.isOverlayUp()))
+    expect(gate.isOverlayUp()).toBe(false)
+    gate.overlayShown()
+    expect(gate.isOverlayUp()).toBe(true)
+    gate.overlayHidden()
+    expect([gate.isOverlayUp(), gate.isOverlayActive()]).toEqual([false, true])
+    clock.advance(5000)
+    expect([gate.isOverlayUp(), gate.isOverlayActive()]).toEqual([false, false])
+    expect(told).toEqual([true, false])
+    stop()
+    gate.overlayShown()
+    expect(told).toHaveLength(2)
+  })
+})

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_TIME_FORMAT,
   TIME_FORMAT_CHOICES,
+  dayKeyForms,
   formatDateTime,
   formatHHmm,
   formatHour,
   formatTime,
   formatTimeRange,
+  formatTimeSpan,
   parseTimeFormat,
   timeOptions5Min,
 } from './dates'
@@ -181,5 +183,26 @@ describe('timeOptions5Min', () => {
   it('auto follows the locale', () => {
     expect(timeOptions5Min('auto', { locale: 'de-DE' })[180].label).toBe('15:00')
     expect(timeOptions5Min('auto', { locale: 'en-US' })[180].label).toBe('3:00 PM')
+  })
+})
+
+describe('dayKeyForms', () => {
+  it('from the longest to the shortest', () => {
+    expect(dayKeyForms('2027-09-29')).toEqual(['Wednesday, September 29', 'Wed, September 29', 'Wed, Sep 29'])
+    expect(dayKeyForms('2027-05-01')).toEqual(['Saturday, May 1', 'Sat, May 1', 'Sat, May 1'])
+  })
+  it('a key that is no date comes back as it is', () => {
+    expect(dayKeyForms('soon')).toEqual(['soon', 'soon', 'soon'])
+  })
+})
+
+describe('formatTimeSpan', () => {
+  it('says what follows both times once', () => {
+    expect(formatTimeSpan('4:00 PM', '5:30 PM')).toBe('4:00 to 5:30 PM')
+    expect(formatTimeSpan('11:30 AM', '1:00 PM')).toBe('11:30 AM to 1:00 PM')
+    expect(formatTimeSpan('16:00', '17:30')).toBe('16:00 to 17:30')
+    expect(formatTimeSpan('16:00 Uhr', '17:30 Uhr')).toBe('16:00 to 17:30 Uhr')
+    // The narrow no-break space that newer systems put before AM and PM.
+    expect(formatTimeSpan('4:00\u202fPM', '5:30\u202fPM')).toBe('4:00 to 5:30\u202fPM')
   })
 })
