@@ -392,7 +392,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   );
 
   // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
-  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
+  const showKroger = !!list && entryVisible({ labsOn: !!krogerLabsOn, listType });
   // The pushed screen's bar (issue #481): without room, it holds the name and "More" only. The pane has its own header.
   const { actionsInHeader, titleMaxWidth } = listHeaderLayout({ width, height, fontScale }, insets, showKroger);
   const moreRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
@@ -530,7 +530,6 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityRole="button"
       accessibilityLabel="More"
       accessibilityHint="List type and delete"
-      disabled={!list}
     >
       <Ionicons name="ellipsis-horizontal-circle-outline" size={24} color={accent} />
     </TouchableOpacity>
@@ -696,16 +695,20 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         <Stack.Screen
           options={{
             headerTitle: () => title,
-            headerRight: () =>
-              actionsInHeader ? (
-                <View style={styles.headerActions}>
-                  {typeButton}
-                  {krogerButton}
-                  {deleteButton}
-                </View>
-              ) : (
-                moreButton
-              ),
+            // iOS keeps the width of what was first put here: nothing until the buttons are known.
+            headerRight:
+              !list || krogerLabsOn === undefined
+                ? undefined
+                : () =>
+                    actionsInHeader ? (
+                      <View style={styles.headerActions}>
+                        {typeButton}
+                        {krogerButton}
+                        {deleteButton}
+                      </View>
+                    ) : (
+                      moreButton
+                    ),
           }}
         />
         {/* On a phone on its side the keyboard leaves room for this bar or for the section being added to. */}

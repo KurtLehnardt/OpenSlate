@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   os: 'ios',
   isPad: false,
   list: null as null | Record<string, unknown>,
-  kroger: true,
+  kroger: true as boolean | undefined,
   pinSet: false,
   log: [] as string[],
   alerts: [] as { title: string; buttons: Button[] }[],
@@ -56,12 +56,12 @@ vi.mock('react-native', async () => {
 })
 vi.mock('expo-router', () => ({
   Stack: {
-    Screen: ({ options }: { options: { headerTitle: () => ReactNode; headerRight: () => ReactNode } }) =>
+    Screen: ({ options }: { options: { headerTitle: () => ReactNode; headerRight?: () => ReactNode } }) =>
       createElement(
         'div',
         { 'data-testid': 'bar' },
         createElement('div', { 'data-testid': 'bar-title' }, options.headerTitle()),
-        createElement('div', { 'data-testid': 'bar-right' }, options.headerRight())
+        createElement('div', { 'data-testid': 'bar-right' }, options.headerRight?.())
       ),
   },
   useRouter: () => ({ push: (to: { pathname: string }) => void state.log.push(`push:${to.pathname}`) }),
@@ -228,10 +228,19 @@ describe('the bar of a pushed list on a phone', () => {
     expect(state.log.slice(1)).toEqual(['alert:List type', 'alert:Delete List'])
   })
 
-  it('"More" waits until the list is loaded', async () => {
-    state.list = null
-    const host = open()
-    expect(all(host, 'More')[0].getAttribute('aria-disabled')).toBe('true')
+  // iOS keeps the width of what was first put on the right of the bar, so nothing goes there before it is known what will.
+  it.each([
+    ['the list is loaded', { list: null }],
+    ['the Kroger switch has been read', { kroger: undefined }],
+  ])('puts nothing on the right until %s', (_name, change) => {
+    Object.assign(state, change)
+    for (const width of [402, 744, 1032]) {
+      state.window = { width, height: 1376, fontScale: 1 }
+      const host = open()
+      expect(labels(bar(host, 'bar-right'))).toEqual([])
+      expect(bar(host, 'bar-title').querySelector('[role="button"]')).not.toBeNull()
+      document.body.innerHTML = ''
+    }
   })
 })
 
