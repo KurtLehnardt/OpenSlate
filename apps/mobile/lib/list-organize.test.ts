@@ -102,6 +102,7 @@ describe('duplicates', () => {
     ['a tool', ['1 can opener', '1 can opener']],
     ['a cake', ['1 pound cake', '1 pound cake']],
     ['a box of boxes', ['1 lb boxes', '1 lb boxes']],
+    ['a packet of a size', ['8 oz package cheese', '8 oz package cheese']],
     ['a sun factor', ['30 spf sunscreen', '30 spf sunscreen']],
     ['a ring binder', ['3 ring binder', '3 ring binder']],
     ['a hole punch', ['3 hole punch', '3 hole punch']],
@@ -138,6 +139,7 @@ describe('duplicates', () => {
 
   it.each<[string[], string]>([
     [['1 pound apples', '1 pound apples'], '2 pounds apples'],
+    [['2 pounds apples', '1 pound apples'], '3 pounds apples'],
     [['1 lb apples', '1 lb apples'], '2 lb apples'],
     [['1 LB apples', '2 pounds apples'], '3 LB apples'],
     [['1 tin tomatoes', '1 tin tomatoes'], '2 tins tomatoes'],
@@ -154,9 +156,7 @@ describe('duplicates', () => {
     [['1 pair socks', '1 pair socks'], '2 pairs socks'],
     [['1/2 loaf bread', '1/2 loaf bread'], '1 loaf bread'],
   ])('keeps the unit as typed: %j', (lines, expected) => {
-    const merged = planOrganize([], items(...lines)).merges.map((m) => m.to)
-    expect(merged).toEqual(merged.length ? [expected] : [])
-    expect(organized(lines)).toEqual(merged.length ? [expected] : lines)
+    expect(organized(lines)).toEqual([expected])
   })
 
   it('knows a number that is part of the name', () => {

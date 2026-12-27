@@ -144,3 +144,17 @@ describe.each(['iPad', 'phone'] as const)('two devices that differ both organize
     expect(rows.map((r) => [r.id, r.checked])).toEqual([['i10', 0]])
   })
 })
+
+// A known limit: the row that stays is deleted or renamed by hand on a device that has not heard of the Organize.
+describe.each<[string, (phone: SimDevice) => Promise<unknown>, string[]]>([
+  ['deletes it', (p) => p.remove('list_items', 'i10'), []],
+  ['turns it into another item', (p) => p.update('list_items', 'i10', { text: 'cheese' }), ['cheese']],
+])('the other device had not heard of the Organize and %s', (_what, change, left) => {
+  it('the line that went into it stays gone', async () => {
+    const { ipad, phone, settle } = await pair(['bread', 'bread'])
+    await organize(ipad)
+    phone.tick(180_000)
+    await change(phone)
+    expect((await settle()).texts.filter((t) => t !== 'Milk')).toEqual(left)
+  })
+})

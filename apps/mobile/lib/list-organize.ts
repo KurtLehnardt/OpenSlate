@@ -87,7 +87,7 @@ const KINDS = new Set(
  * the unit part of a name ("16 oz cups", "1 can opener", "1 pound cake").
  */
 const NOT_MEASURED = new Set(
-  'bag baggie bottle bowl box bucket can canister carton case container crate cup dish glass jar jug lid mug pan pitcher plate pot sack tin tray tub tumbler band blender blower bracket brush cake cam clamp clip crusher cutter dispenser fork grater holder knife lamp light opener peeler press puzzle rack scoop sheet shirt spoon string toaster'.split(' ')
+  'bag baggie bottle bowl box bucket can canister carton case container crate cup dish glass jar jug lid mug pan pitcher plate pot sack tin tray tub tumbler band blender blower bracket brush cake cam clamp clip crusher cutter dispenser fork grater holder knife lamp opener peeler press puzzle rack scoop sheet shirt spoon string toaster'.split(' ')
 )
 /** Words for an amount that are no unit of the shared parser: "1 loaf bread", "1 pair socks". */
 const MANY: Record<string, string> = { loaf: 'loaves', tube: 'tubes', roll: 'rolls', case: 'cases', carton: 'cartons', tub: 'tubs', pair: 'pairs' }
@@ -174,8 +174,8 @@ function unitWord(entries: readonly Entry<Item>[], quantity: number, standard: s
   const [first] = typed
   if (quantity <= 1) return typed.find((w) => !/s$/i.test(w)) ?? first
   if (INVARIABLE.has(first.toLowerCase())) return first
-  const many = typed.find((w) => /s$/i.test(w)) ?? `${first}${/(?:x|ch|sh)$/i.test(first) ? 'es' : 's'}`
-  // "c" has no plural of its own: the usual word then.
+  const many = /s$/i.test(first) ? first : `${first}s`
+  // "c" and "box" make no plural this way: the usual word then.
   return canonicalUnit(many) === entries[0].line.unit ? many : standard
 }
 
