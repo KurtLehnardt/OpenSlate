@@ -135,9 +135,10 @@ function RootLayoutInner() {
   useWeatherAutoRefresh(ready)
 
   // Household sync (issue #244): only in a build made with OPENSLATE_ICLOUD_SYNC=1, and it calls
-  // iCloud only once a person turned it on. In any other build this does nothing at all. It
-  // starts on the welcome screen too, so a tapped household invitation reaches a fresh
-  // install (docs/specs/household-sync.md 7.4; HouseholdJoinHost below).
+  // iCloud only once a person turned it on or asked for it (an invitation, the
+  // household in their iCloud). In any other build this does nothing at all. It starts on the
+  // welcome screen too, so a tapped household invitation reaches a fresh install
+  // (docs/specs/household-sync.md 7.4; HouseholdJoinHost below).
   useHouseholdSyncStart(ready || shellRoute === 'onboarding')
   // The join sheet is up (an invitation to answer, or "Who are you?"): the profile picker waits.
   const joinPrompt = useHouseholdJoinPrompt()
