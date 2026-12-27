@@ -1,6 +1,7 @@
 import ExpoModulesCore
 import ImageIO
 import PDFKit
+import UIKit
 import Vision
 
 /// Reads the text in an image file with Apple Vision. Everything happens on the
@@ -10,9 +11,40 @@ import Vision
 /// its longest side (ImageIO never decodes the full size picture), so a 48
 /// megapixel photo does not use the memory of an iPad with 2 GB. The thumbnail
 /// has the photo's rotation applied, so Vision sees it upright.
+///
+/// It also answers one question that has nothing to do with text: whether Guided Access is on
+/// (the wall display guide, issue #180). Read only; an app cannot turn Guided Access on here.
+/// It lives in this module because every iOS build has it, and one call does not earn a module.
 public class OpenSlateTextRecognitionModule: Module {
+  private var guidedAccessObserver: NSObjectProtocol?
+
   public func definition() -> ModuleDefinition {
     Name("OpenSlateTextRecognition")
+
+    // isGuidedAccessEnabledAsync() -> Bool, and the event { enabled } when it changes.
+    AsyncFunction("isGuidedAccessEnabledAsync") { () -> Bool in
+      return UIAccessibility.isGuidedAccessEnabled
+    }
+    .runOnQueue(.main)
+
+    Events("onGuidedAccessChange")
+
+    OnStartObserving("onGuidedAccessChange") { [weak self] in
+      self?.guidedAccessObserver = NotificationCenter.default.addObserver(
+        forName: UIAccessibility.guidedAccessStatusDidChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.sendEvent("onGuidedAccessChange", ["enabled": UIAccessibility.isGuidedAccessEnabled])
+      }
+    }
+
+    OnStopObserving("onGuidedAccessChange") { [weak self] in
+      if let observer = self?.guidedAccessObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self?.guidedAccessObserver = nil
+      }
+    }
 
     // recognizeAsync(uri, maxDimension) -> { width, height, blocks: [{ text, x, y, width, height, confidence, corners }] }
     // Boxes and corners are fractions of the image, origin at the top left.

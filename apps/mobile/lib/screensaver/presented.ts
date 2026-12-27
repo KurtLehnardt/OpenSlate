@@ -9,7 +9,8 @@
  * Dismissing the open presentation is not an option: it could throw away a
  * half-filled form. So while ANYTHING is presented the idle machine is
  * blocked (lib/screensaver/idle.ts): no idle period, no keep-awake, and the
- * normal iOS Auto-Lock applies.
+ * normal iOS Auto-Lock applies. A device with "Keep the screen on" (#180) is
+ * held on all the same: that is what the switch asks for.
  *
  * The reverse case: while the overlay is showing, something asks to be
  * presented (a notification deep link, the PIN prompt, the member picker).

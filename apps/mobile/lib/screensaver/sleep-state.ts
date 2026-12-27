@@ -84,13 +84,19 @@ export function timerDelay(nextCheckAt: number | null, now: number): number | nu
 }
 
 /**
- * Whether to hold the screen on. The idle machine (lib/screensaver/idle.ts)
- * holds it while the screensaver is on and the app is up; while the sleep
- * overlay is up it must not, or iOS Auto-Lock could never turn the screen
- * off. During a temporary wake and outside the window nothing changes.
+ * Whether to hold the screen on: the one decision in the app, applied by hooks/useIdle.ts alone. Two things ask
+ * for it. The idle machine (lib/screensaver/idle.ts), while the screensaver is on, the app is up and nothing is
+ * presented. And "Keep the screen on" (Settings > Display, #180), while the app is not in the background,
+ * whatever is presented and with or without the screensaver. While the sleep overlay is up neither holds it, or
+ * iOS Auto-Lock could never turn the screen off; during a temporary wake and outside the window nothing changes.
  */
-export function keepAwakeDecision(o: { idleKeepAwake: boolean; asleep: boolean }): boolean {
-  return o.idleKeepAwake && !o.asleep
+export function keepAwakeDecision(o: {
+  idleKeepAwake: boolean
+  keepScreenOn: boolean
+  inBackground: boolean
+  asleep: boolean
+}): boolean {
+  return !o.asleep && (o.idleKeepAwake || (o.keepScreenOn && !o.inBackground))
 }
 
 /** How the dim clock moves to its next place: glide, or with Reduce Motion fade out, jump, fade in (opacity only). */

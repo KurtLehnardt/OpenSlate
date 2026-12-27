@@ -24,6 +24,7 @@ import {
   type SettingsMenuRow,
   type SettingsRowHandle,
 } from '../../../components/settings/SettingsMenuSection'
+import { WallDisplaySection } from '../../../components/settings/WallDisplaySection'
 import { useSettingsItems } from '../../../hooks/useSettingsItems'
 import {
   SETTINGS_CATEGORIES,
@@ -189,6 +190,7 @@ export default function MoreScreen() {
             {category.title}
           </Text>
           <SettingsMenuSection rows={itemsOf(category).map((item) => itemRow(item, split))} />
+          {category.id === 'display' ? <WallDisplaySection /> : null}
         </>
       )
     }

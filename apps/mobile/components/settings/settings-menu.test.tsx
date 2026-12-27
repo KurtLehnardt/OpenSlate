@@ -84,6 +84,8 @@ vi.mock('../layout/TwoPane', () => ({
       state.split ? createElement('div', { 'data-testid': 'detail' }, detail) : null
     ),
 }))
+// The Wall display section has its own tests (wall-display-section.test.tsx); here only where it shows.
+vi.mock('./WallDisplaySection', () => ({ WallDisplaySection: () => createElement('div', { 'data-testid': 'wall-display' }) }))
 vi.mock('../household/MemberPickerSheet', () => ({ MemberPickerSheet: () => null }))
 vi.mock('../PinNoticeBanner', () => ({ PinNoticeBanner: () => null }))
 vi.mock('../../app/settings/profile', () => ({ default: () => createElement('div', { 'data-testid': 'pane-profile' }) }))
@@ -173,6 +175,21 @@ afterEach(() => {
 })
 
 describe('More: categories', () => {
+  it('the Wall display section (#180) is under Display, on its screen and in the split pane, and nowhere else', () => {
+    for (const c of menu.SETTINGS_CATEGORIES) {
+      state.params = { category: c.id }
+      const screen = mount(createElement(SettingsCategoryScreen))
+      expect(screen.host.querySelector('[data-testid="wall-display"]') !== null, c.id).toBe(c.id === 'display')
+      screen.unmount()
+    }
+    state.split = true
+    const more = mount(createElement(MoreScreen))
+    expect(more.host.querySelector('[data-testid="wall-display"]')).toBeNull()
+    more.act(() => button(more.host, 'Display').click())
+    expect(more.host.querySelector('[data-testid="wall-display"]')).not.toBeNull()
+    more.unmount()
+  })
+
   it('lists Switch profile and 5 to 7 categories, nothing else, under section headings', () => {
     const m = mount(createElement(MoreScreen))
     const cats = menu.SETTINGS_CATEGORIES.map((c) => c.title)

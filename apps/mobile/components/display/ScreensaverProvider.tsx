@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { useSegments } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useIdle } from '../../hooks/useIdle'
+import { useKeepScreenOn } from '../../hooks/useKeepScreenOn'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
 import { useSleepMode } from '../../hooks/useSleepMode'
 import { useSleepOverlay } from '../../hooks/useSleepOverlay'
@@ -35,8 +36,9 @@ export function useScreensaver(): ScreensaverControls {
  * window), and the overlay cannot be presented over one. So while anything is
  * presented (every Modal calls usePresented, and a modal route is detected
  * from the route segments) the idle machine is blocked: no idle, no
- * keep-awake, normal Auto-Lock (lib/screensaver/presented.ts). The overlay is
- * a Modal itself and dismisses itself.
+ * keep-awake from the screensaver (lib/screensaver/presented.ts; "Keep the
+ * screen on", #180, holds it regardless). The overlay is a Modal itself and
+ * dismisses itself.
  */
 export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { household } = useHousehold()
@@ -44,8 +46,9 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { preference: timeFormat } = useTimeFormat()
   const tz = household?.timezone ?? deviceTimeZone()
   const sleep = useSleepMode(tz)
+  const { on: keepScreenOn } = useKeepScreenOn()
   // Keep-awake follows the schedule alone; the overlay is presented only when nothing else is (useSleepOverlay).
-  const idle = useIdle(settings, tz, sleep.scheduleAsleep)
+  const idle = useIdle(settings, tz, sleep.scheduleAsleep, keepScreenOn)
   const sleepOverlay = useSleepOverlay(sleep.wantsOverlay)
   const sleepPresented = sleepOverlay.visible
   // The gate's dismiss handler reads this: something else asking to present while the dark screen is up makes it

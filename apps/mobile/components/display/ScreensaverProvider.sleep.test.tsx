@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   active: true,
   sleep: null as unknown,
   screensaver: null as unknown,
+  keepScreenOn: false,
   keepAwake: { activate: 0, deactivate: 0 },
 }))
 
@@ -35,6 +36,7 @@ vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ house
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ preference: '24h' }) }))
 vi.mock('../../hooks/useAppActive', () => ({ useAppActive: () => state.active }))
 vi.mock('../../hooks/useScreensaverSettings', () => ({ useScreensaverSettings: () => ({ settings: state.screensaver, loading: false }) }))
+vi.mock('../../hooks/useKeepScreenOn', () => ({ useKeepScreenOn: () => ({ on: state.keepScreenOn, setOn: async () => {} }) }))
 vi.mock('../../hooks/useSleepSettings', () => ({ useSleepSettings: () => ({ settings: state.sleep, loading: false, update: async () => state.sleep }) }))
 vi.mock('./Screensaver', () => ({
   Screensaver: (p: { visible: boolean }) => createElement('div', { 'data-testid': 'saver', 'data-visible': String(p.visible) }),
@@ -79,6 +81,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: BEDTIME - 30_000 })
   state.active = true
   state.keepAwake = { activate: 0, deactivate: 0 }
+  state.keepScreenOn = false
   setup()
 })
 afterEach(() => {
@@ -274,5 +277,63 @@ describe('hand-off with sheets', () => {
     elapse(2000)
     expect(visible('saver')).toBe(false)
     expect(visible('sleep')).toBe(true)
+  })
+})
+
+/** Whether the screen is held now: every switch-on has its switch-off. */
+const held = () => state.keepAwake.activate - state.keepAwake.deactivate
+
+describe('"Keep the screen on" (#180) with the sleep schedule and sheets', () => {
+  const screensaverOff = () => (state.screensaver = { ...SCREENSAVER_DEFAULTS, enabled: false, idleMinutes: 2 })
+
+  it('holds the screen with the screensaver off, lets go at bedtime, holds it through a tap and again at wake time', () => {
+    state.keepScreenOn = true
+    screensaverOff()
+    m = mount(tree())
+    expect(held()).toBe(1)
+
+    elapseTo(BEDTIME)
+    expect(visible('sleep')).toBe(true)
+    expect(held()).toBe(0)
+
+    m.act(() => byTestId(m.host, 'sleep')!.click())
+    expect(held()).toBe(1)
+    elapse(3 * 60_000)
+    expect(visible('sleep')).toBe(true)
+    expect(held()).toBe(0)
+
+    elapseTo(WAKE_TIME, 60_000)
+    expect(held()).toBe(1)
+    expect(visible('saver')).toBe(false)
+  })
+
+  it('keeps the screen held under an open sheet (the screensaver alone lets go there)', () => {
+    state.keepScreenOn = true
+    m = mount(tree(true))
+    expect(sheetUp()).toBe(true)
+    expect(held()).toBe(1)
+    // And never twice: one owner, one activation.
+    elapse(10_000)
+    expect(state.keepAwake).toEqual({ activate: 1, deactivate: 0 })
+  })
+
+  it('one hold for both reasons, and turning the switch off under a sheet lets go at once', () => {
+    state.keepScreenOn = true
+    m = mount(tree())
+    expect(state.keepAwake).toEqual({ activate: 1, deactivate: 0 })
+    m.rerender(tree(true))
+    expect(state.keepAwake).toEqual({ activate: 1, deactivate: 0 })
+    state.keepScreenOn = false
+    m.rerender(tree(true))
+    expect(held()).toBe(0)
+  })
+
+  it('still runs the screensaver when it is on', () => {
+    state.keepScreenOn = true
+    state.sleep = { ...SLEEP_DEFAULTS, enabled: false }
+    m = mount(tree())
+    elapse(2 * 60_000 + 1000)
+    expect(visible('saver')).toBe(true)
+    expect(held()).toBe(1)
   })
 })

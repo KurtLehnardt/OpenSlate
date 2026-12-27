@@ -130,15 +130,35 @@ describe('timerDelay', () => {
 })
 
 describe('keepAwakeDecision', () => {
+  const decide1 = (o: Partial<Parameters<typeof keepAwakeDecision>[0]>) =>
+    keepAwakeDecision({ idleKeepAwake: false, keepScreenOn: false, inBackground: false, asleep: false, ...o })
+
   it('releases the screen while the sleep overlay is up', () => {
-    expect(keepAwakeDecision({ idleKeepAwake: true, asleep: true })).toBe(false)
+    expect(decide1({ idleKeepAwake: true, asleep: true })).toBe(false)
   })
   it('holds it as before otherwise (awake, or woken)', () => {
-    expect(keepAwakeDecision({ idleKeepAwake: true, asleep: false })).toBe(true)
+    expect(decide1({ idleKeepAwake: true })).toBe(true)
   })
   it('never turns it on by itself (screensaver off, app in the background or something presented)', () => {
-    expect(keepAwakeDecision({ idleKeepAwake: false, asleep: false })).toBe(false)
-    expect(keepAwakeDecision({ idleKeepAwake: false, asleep: true })).toBe(false)
+    expect(decide1({})).toBe(false)
+    expect(decide1({ asleep: true })).toBe(false)
+  })
+  it('"Keep the screen on" (#180) holds it with no help from the screensaver, while the app is in front', () => {
+    expect(decide1({ keepScreenOn: true })).toBe(true)
+  })
+  it('"Keep the screen on" lets go in the background and during sleep mode', () => {
+    expect(decide1({ keepScreenOn: true, inBackground: true })).toBe(false)
+    expect(decide1({ keepScreenOn: true, asleep: true })).toBe(false)
+  })
+  it('for every input: asleep releases; otherwise the screensaver\'s answer, or the switch with the app in front', () => {
+    for (const idleKeepAwake of [false, true])
+      for (const keepScreenOn of [false, true])
+        for (const inBackground of [false, true])
+          for (const asleep of [false, true])
+            expect(
+              keepAwakeDecision({ idleKeepAwake, keepScreenOn, inBackground, asleep }),
+              JSON.stringify({ idleKeepAwake, keepScreenOn, inBackground, asleep })
+            ).toBe(!asleep && (idleKeepAwake || (keepScreenOn && !inBackground)))
   })
   it('follows a full night: awake, asleep, woken, asleep, morning', () => {
     const steps: Array<[number, number | null, boolean]> = [
@@ -150,7 +170,8 @@ describe('keepAwakeDecision', () => {
     ]
     for (const [now, wokenUntil, expected] of steps) {
       const d = decide(now, wokenUntil)
-      expect(keepAwakeDecision({ idleKeepAwake: true, asleep: d.asleep })).toBe(expected)
+      expect(decide1({ idleKeepAwake: true, asleep: d.asleep })).toBe(expected)
+      expect(decide1({ keepScreenOn: true, asleep: d.asleep })).toBe(expected)
     }
   })
 })
