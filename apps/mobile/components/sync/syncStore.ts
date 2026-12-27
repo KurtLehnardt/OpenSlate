@@ -57,9 +57,11 @@ export interface WaitingInvitation {
 /** The join sheet (components/sync/HouseholdJoinHost.tsx): the invitation it asks about, and whether it is open. */
 export interface HouseholdJoinPrompt {
   invitation: WaitingInvitation | null
-  /** The sheet is open: to answer `invitation`, or (`paste`) to paste an invitation link. */
+  /** The sheet is open: to answer `invitation`, (`paste`) to paste an invitation link, or (`icloud`) to look in the own iCloud. */
   open: boolean
   paste: boolean
+  /** Use the household in my iCloud (7.5, #479). Set only while the sheet is open for it. */
+  icloud?: true
 }
 
 const CLOSED: HouseholdJoinPrompt = { invitation: null, open: false, paste: false }
@@ -83,7 +85,7 @@ function openSoon(): void {
 }
 
 function setPrompt(next: HouseholdJoinPrompt): void {
-  if (next.invitation === prompt.invitation && next.open === prompt.open && next.paste === prompt.paste) return
+  if (next.invitation === prompt.invitation && next.open === prompt.open && next.paste === prompt.paste && next.icloud === prompt.icloud) return
   prompt = next
   for (const fn of [...promptListeners]) fn()
 }
@@ -118,6 +120,10 @@ export const householdJoin = {
   openPaste(): void {
     setPrompt({ invitation: null, open: true, paste: true })
   },
+  /** Open the sheet on Use the household in my iCloud: it looks there, then asks (7.5, #479). */
+  openICloud(): void {
+    setPrompt({ invitation: null, open: true, paste: false, icloud: true })
+  },
   /**
    * Show the waiting invitation again (after Back up first, from the Settings banner, or when iOS
    * did not present the sheet): it closes first and opens a moment later, so iOS presents it afresh.
@@ -131,7 +137,7 @@ export const householdJoin = {
   close(): void {
     if (reopenTimer) clearTimeout(reopenTimer)
     reopenTimer = null
-    setPrompt({ ...prompt, open: false, paste: false })
+    setPrompt({ invitation: prompt.invitation, open: false, paste: false })
   },
   subscribe(fn: () => void): () => void {
     promptListeners.add(fn)

@@ -411,19 +411,34 @@ export default function OnboardingScreen() {
       </TouchableOpacity>
 
       {canJoinHousehold ? (
-        <TouchableOpacity
-          style={styles.restoreLink}
-          onPress={() => householdJoin.openPaste()}
-          disabled={restoring || saving}
-          accessibilityRole="button"
-          accessibilityLabel="Join a household"
-          accessibilityHint="Uses a household another parent shares with you instead of setting one up"
-          accessibilityState={{ disabled: restoring || saving }}
-        >
-          <Text style={styles.restorePrompt}>
-            Invited to a household? <Text style={[styles.restoreNote, { color: accent }]}>Join a household</Text>
-          </Text>
-        </TouchableOpacity>
+        <>
+          <TouchableOpacity
+            style={styles.restoreLink}
+            onPress={() => householdJoin.openPaste()}
+            disabled={restoring || saving}
+            accessibilityRole="button"
+            accessibilityLabel="Join a household"
+            accessibilityHint="Uses a household another parent shares with you instead of setting one up"
+            accessibilityState={{ disabled: restoring || saving }}
+          >
+            <Text style={styles.restorePrompt}>
+              Invited to a household? <Text style={[styles.restoreNote, { color: accent }]}>Join a household</Text>
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.restoreLink}
+            onPress={() => householdJoin.openICloud()}
+            disabled={restoring || saving}
+            accessibilityRole="button"
+            accessibilityLabel="Use the household in my iCloud"
+            accessibilityHint="Looks for the household of your other devices on this Apple Account, and asks before it uses it"
+            accessibilityState={{ disabled: restoring || saving }}
+          >
+            <Text style={styles.restorePrompt}>
+              On your other device already? <Text style={[styles.restoreNote, { color: accent }]}>Use the household in my iCloud</Text>
+            </Text>
+          </TouchableOpacity>
+        </>
       ) : null}
 
       <Text style={styles.label}>Household name</Text>

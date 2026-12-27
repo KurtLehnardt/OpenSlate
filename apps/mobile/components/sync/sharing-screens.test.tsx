@@ -538,6 +538,8 @@ describe('Settings, Household sharing: sharing across Apple IDs (phase 4)', () =
     expect(text(m.host)).toContain('Sam')
     expect(text(m.host)).toContain('Invited, not joined yet')
     expect(text(m.host)).toContain(copy.PEOPLE_EXPLANATION)
+    // The owner's own devices need no invitation (#479).
+    expect(text(m.host)).toContain(copy.OWN_DEVICES_HINT)
     // The owner's own line has no Remove; nothing to stop yet beyond an invitation.
     expect(labels(m.host)).toContain('Remove Sam')
     expect(labels(m.host)).not.toContain('Remove Alex Doe')

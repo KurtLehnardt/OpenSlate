@@ -10,7 +10,7 @@
  */
 import { SYNC_TABLES } from './codec'
 import type { JoinResult, TurnOnResult } from './engine'
-import type { AppBusy, HeldBackItem, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
+import type { AppBusy, HeldBackItem, ICloudHousehold, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
 import type { OffNotice, PauseReason, SyncStatus, UploadMarker } from './state'
 import { CONNECTION_CODES, RETRYABLE_CODES, SharingError, SyncTransportError, type Invitation, type Participant } from './types'
 
@@ -411,6 +411,57 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
   }
 }
 
+// --- Use the household in my iCloud (7.5, #479): the welcome screen, and an invitation to the own household ---
+
+/** The entry on the welcome screen, and the button under "This is your household". */
+export const USE_MY_ICLOUD = 'Use the household in my iCloud'
+
+/** The button that joins, as in Settings, Household sharing. */
+export const USE_ICLOUD_HOUSEHOLD = 'Use the household in iCloud'
+
+export const LOOKING_IN_ICLOUD = 'Looking for your household in iCloud...'
+
+/** The title when iCloud could not be asked; the reason comes from sharingErrorText. */
+export const LOOK_FAILED_TITLE = 'Could not look in iCloud'
+
+const NOT_IN_ICLOUD: Message = {
+  title: 'No household in your iCloud',
+  message:
+    "The iCloud of this device's Apple Account has no OpenSlate household. On the device that has the household, check that it is signed in to the same Apple Account and that Household sharing is on. If the household belongs to another Apple Account, ask for an invitation.",
+}
+
+/** Another device replaced the household after the question: the sheet has looked again and asks about the new one. */
+export const ICLOUD_HOUSEHOLD_CHANGED = 'Another device replaced the household in iCloud while you were deciding. Nothing on this device was changed. Choose again.'
+
+/** The question before using the household in the own iCloud. With a household on this device it is the one of Settings (11.2). */
+export function iCloudQuestion(name: string | null, impact: JoinImpact): Message & { backUp: string | null } {
+  if (impact.hasHousehold !== false) return joinQuestion(impact)
+  return {
+    title: name ? `Use ${name}?` : 'Use the household in iCloud?',
+    message:
+      "This household is in your iCloud, from another device on this Apple Account. Its calendar, chores, lists, meals and photos come to this device, and changes made on one device reach the others.",
+    backUp: null,
+  }
+}
+
+/** Why the household in the own iCloud cannot be used now; null when it can (the question follows). */
+export function iCloudMessage(r: ICloudHousehold): Message | null {
+  switch (r.kind) {
+    case 'found':
+      return null
+    case 'not_found':
+      return NOT_IN_ICLOUD
+    case 'no_account':
+      return turnOnMessage(r)
+    case 'not_ready':
+    case 'update_required':
+      return joinMessage(r)
+    case 'already_joined':
+    case 'sync_on':
+      return invitationMessage(r)
+  }
+}
+
 /** The question before Replace iCloud with this device's data (11.2). */
 export const REPLACE_QUESTION: Message = {
   title: "Replace iCloud with this device's data?",
@@ -480,6 +531,9 @@ export function turnOffQuestion(info: { pending: number; uploading: false | Uplo
 /** What the owner reads above the people and the invite buttons (7.1, 7.3). */
 export const PEOPLE_EXPLANATION =
   "Invite the other parent by the email address or phone number of their Apple Account. Apple's sharing sheet sends the invitation from your own Messages or Mail; OpenSlate sends nothing. They need OpenSlate on their device, signed in to that Apple Account, and tap the link. Only the people you add can open the household: a forwarded link or a photographed QR code lets nobody else in."
+
+/** Above Invite a parent (#479). */
+export const OWN_DEVICES_HINT = 'Your own devices on the same Apple Account need no invitation.'
 
 /** Next to the QR code (7.3 step 3). */
 export const QR_CODE_HINT =
@@ -568,7 +622,7 @@ export function invitationMessage(r: InvitationJoinResult): Message | null {
     case 'own_household':
       return {
         title: 'This is your household',
-        message: 'This invitation is for the household this Apple Account owns. Turn on Household sharing on this device instead; it finds the household in your iCloud.',
+        message: 'This invitation is for the household this Apple Account owns. Your own devices need no invitation: this one can use the household in your iCloud.',
       }
     case 'not_household':
       return { title: 'Not a household invitation', message: 'This link is not an invitation to an OpenSlate household.' }

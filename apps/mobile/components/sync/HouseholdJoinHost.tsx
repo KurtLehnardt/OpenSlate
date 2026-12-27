@@ -13,10 +13,29 @@ import { logError } from '../../lib/logger'
 import { nextMemberColor } from '../../lib/member-colors'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
-import { householdSyncRuntime, sharingCopy, SharingError, type Invitation, type JoinImpact } from './syncRuntime'
+import { householdSyncRuntime, sharingCopy, SharingError, type ICloudHousehold, type Invitation, type JoinImpact } from './syncRuntime'
 import { householdJoin } from './syncStore'
 
-const { JOIN_NOT_ALLOWED, JOIN_PREVIEW_FAILED, REJOIN_WAIT, failureCode, invitationMessage, invitationQuestion, sharingErrorText } = sharingCopy
+const {
+  ICLOUD_HOUSEHOLD_CHANGED,
+  JOIN_NOT_ALLOWED,
+  JOIN_PREVIEW_FAILED,
+  LOOK_FAILED_TITLE,
+  LOOKING_IN_ICLOUD,
+  REJOIN_WAIT,
+  USE_ICLOUD_HOUSEHOLD,
+  USE_MY_ICLOUD,
+  failureCode,
+  iCloudMessage,
+  iCloudQuestion,
+  invitationMessage,
+  invitationQuestion,
+  joinMessage,
+  sharingErrorText,
+} = sharingCopy
+
+/** CloudKit's codes for a zone that is not there any more: the household was deleted after it was found. */
+const ZONE_GONE: ReadonlySet<string | null> = new Set(['zoneNotFound', 'userDeletedZone'])
 
 /** Where the sheet is: asking (the paste field, or the question), waiting for the PIN, joining, or asking who you are. */
 type Phase = 'ask' | 'pin' | 'joining' | 'who'
@@ -33,6 +52,11 @@ type Phase = 'ask' | 'pin' | 'joining' | 'who'
  *      household through the sync engine (12.4);
  *   4. "Who are you?": the members of the joined household, plus Add me (an admin).
  *      Skipped when this device's profile is a member of the household (re-joining).
+ *
+ * It also uses the household in this Apple Account's own iCloud (7.5, #479), from the welcome
+ * screen or from an invitation to the own household: it looks there without changing anything,
+ * asks the question of Settings (or a short one on a device with no household), then goes on
+ * with steps 3 and 4 without a share. It never offers Replace.
  *
  * In a build without household sync nothing ever opens it, and it renders nothing.
  */
@@ -53,7 +77,15 @@ export function HouseholdJoinHost() {
   const [newName, setNewName] = useState('')
   const [joinedTitle, setJoinedTitle] = useState('')
   /** Why the invitation needs no answer after all (already in it, own household): shown until OK. */
-  const [done, setDone] = useState<{ title: string; message: string } | null>(null)
+  const [done, setDone] = useState<{ title: string; message: string; own?: boolean } | null>(null)
+  /** What Use the household in my iCloud found (7.5, #479); null while it looks. */
+  const [look, setLook] = useState<ICloudHousehold | null>(null)
+  /** Why iCloud could not be asked. */
+  const [lookFailed, setLookFailed] = useState<string | null>(null)
+  /** Look again. */
+  const [lookTry, setLookTry] = useState(0)
+  /** A confirmed join is on its way (the PIN included): another tap does nothing. */
+  const acting = useRef(false)
   const [afterDismiss] = useState(() => createAfterDismiss())
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
 
@@ -108,7 +140,7 @@ export function HouseholdJoinHost() {
           return
         }
         rt.dismissInvitation()
-        setDone(invitationMessage(p))
+        showDone(p)
       })
       .catch((err: unknown) => {
         logError('sync', err, { op: 'previewInvitation' })
@@ -120,6 +152,34 @@ export function HouseholdJoinHost() {
       alive = false
     }
   }, [invitation, prompt.open, previewTry])
+
+  // Use the household in my iCloud (7.5, #479): look there when the sheet opens for it. This only reads.
+  useEffect(() => {
+    if (!prompt.icloud) return
+    const rt = householdSyncRuntime()
+    if (!rt) return
+    let alive = true
+    setLook(null)
+    setLookFailed(null)
+    AccessibilityInfo.announceForAccessibility(LOOKING_IN_ICLOUD)
+    rt.lookInICloud()
+      .then((found) => {
+        if (!alive) return
+        setLook(found)
+        const said = found.kind === 'found' ? iCloudQuestion(found.name, found.impact) : iCloudMessage(found)
+        if (said) AccessibilityInfo.announceForAccessibility(said.title)
+      })
+      .catch((err: unknown) => {
+        const code = failureCode(err)
+        if (!code) logError('sync', err, { op: 'lookInICloud' })
+        if (!alive) return
+        setLookFailed(sharingErrorText(code ?? 'internalError'))
+        AccessibilityInfo.announceForAccessibility(LOOK_FAILED_TITLE)
+      })
+    return () => {
+      alive = false
+    }
+  }, [prompt.icloud, lookTry])
 
   const visible = phase === 'joining' || phase === 'who' || (phase === 'ask' && prompt.open)
   const modalVisible = usePresented(visible)
@@ -153,12 +213,21 @@ export function HouseholdJoinHost() {
     setError(null)
     setNewName('')
     setDone(null)
+    setLook(null)
+    setLookFailed(null)
     householdJoin.close()
+  }
+
+  /** The invitation needs no answer: say why until OK, or offer the household in the own iCloud (#479). */
+  const showDone = (r: Parameters<typeof invitationMessage>[0]) => {
+    const m = invitationMessage(r)
+    setDone(m ? { ...m, own: r.kind === 'own_household' } : null)
   }
 
   const cancel = () => {
     if (busy || phase === 'joining') return
-    if (phase === 'who') {
+    // Nothing to forget: the household in the own iCloud is no invitation.
+    if (phase === 'who' || prompt.icloud) {
       finish()
       return
     }
@@ -181,6 +250,19 @@ export function HouseholdJoinHost() {
     } finally {
       setBusy(false)
     }
+  }
+
+  /** The household is on this device: ask who the person is, unless this device's profile is one of its members. */
+  const joined = async (m: { message: string } | null) => {
+    await refresh()
+    // Some records could not be shown here yet (quarantined): said on the next step.
+    setError(m ? m.message : null)
+    // A profile that is a member of the joined household was kept (re-joining): nothing to ask.
+    if (await readCurrentMemberId(await getDb())) {
+      finish()
+      return
+    }
+    setPhase('who')
   }
 
   /**
@@ -210,16 +292,7 @@ export function HouseholdJoinHost() {
         return
       }
       if (r.kind === 'joined') {
-        await refresh()
-        // Some records could not be shown here yet (quarantined): said on the next step.
-        const m = invitationMessage(r)
-        setError(m ? m.message : null)
-        // A profile that is a member of the joined household was kept (re-joining): nothing to ask.
-        if (await readCurrentMemberId(await getDb())) {
-          finish()
-          return
-        }
-        setPhase('who')
+        await joined(invitationMessage(r))
         return
       }
       setPhase('ask')
@@ -231,7 +304,7 @@ export function HouseholdJoinHost() {
       if (r.kind === 'already_joined' || r.kind === 'own_household' || r.kind === 'not_household' || r.kind === 'sync_on') {
         // Nothing more to answer: the invitation is done with; the sheet says why until OK.
         householdSyncRuntime()?.dismissInvitation()
-        setDone(m)
+        showDone(r)
         return
       }
       // Not joined, nothing on this device changed (busy, not ready, update first): the question stays.
@@ -252,29 +325,88 @@ export function HouseholdJoinHost() {
 
   joinRef.current = join
 
+  /** Join the household found in the own iCloud, after the person confirmed (and gave the PIN where it was needed). */
+  const joinFromICloud = async (found: Extract<ICloudHousehold, { kind: 'found' }>) => {
+    const rt = householdSyncRuntime()
+    if (!rt) return
+    setPhase('joining')
+    setJoinedTitle(found.name ?? '')
+    try {
+      const r = await rt.useHouseholdInICloud(found.zone, found.householdId)
+      const m = joinMessage(r)
+      if (r.kind === 'joined') {
+        await joined(m)
+        return
+      }
+      setPhase('ask')
+      if (r.kind === 'cancelled') {
+        finish()
+        return
+      }
+      if (r.kind === 'changed') {
+        // The question was about another household: look again and ask about the one that is there now.
+        setError(ICLOUD_HOUSEHOLD_CHANGED)
+        setLookTry((n) => n + 1)
+        return
+      }
+      if (m) setError(`${m.title}. ${m.message}`)
+    } catch (err) {
+      setPhase('ask')
+      const code = failureCode(err)
+      if (ZONE_GONE.has(code)) {
+        // Deleted from iCloud since: looking again says so.
+        setLookTry((n) => n + 1)
+        return
+      }
+      if (!code) logError('sync', err, { op: 'useHouseholdInICloud' })
+      setError(sharingErrorText(code ?? 'internalError'))
+    }
+  }
+
+  /**
+   * The person confirmed. On a device that has a household (finished setting up or not), joining
+   * replaces it: the PIN first (7.4 step 2, #335 N7). The PIN prompt is a modal of its own, so this
+   * sheet closes first (iOS shows one at a time).
+   */
+  const confirm = (on: JoinImpact, reason: string, go: () => Promise<void>) => {
+    if (acting.current) return
+    acting.current = true
+    setError(null)
+    const run = async () => {
+      try {
+        if (on.hasHousehold !== false && !(await requireAdminAccess(reason, { destructive: { member: memberRef.current } }))) {
+          setPhase('ask')
+          setError(JOIN_NOT_ALLOWED)
+          return
+        }
+        await go()
+      } finally {
+        acting.current = false
+      }
+    }
+    if (on.hasHousehold === false) {
+      void run()
+      return
+    }
+    setPhase('pin')
+    afterDismiss.arm(() => void run())
+  }
+
   const confirmJoin = () => {
     if (!invitation || busy || !impact) return
     const inv = invitation
-    // On a device that has a household (finished setting up or not), joining replaces it: the PIN
-    // first (7.4 step 2, #335 N7). The PIN prompt is a modal of its own, so this sheet closes first
-    // (iOS shows one at a time).
-    if (impact.hasHousehold !== false) {
-      setPhase('pin')
-      setError(null)
-      afterDismiss.arm(() => {
-        void (async () => {
-          const ok = await requireAdminAccess('Join a household', { destructive: { member: memberRef.current } })
-          if (ok) {
-            await join(inv)
-            return
-          }
-          setPhase('ask')
-          setError(JOIN_NOT_ALLOWED)
-        })()
-      })
-      return
-    }
-    void join(inv)
+    confirm(impact, 'Join a household', () => join(inv))
+  }
+
+  const confirmICloud = () => {
+    if (look?.kind !== 'found') return
+    const found = look
+    confirm(found.impact, USE_ICLOUD_HOUSEHOLD, () => joinFromICloud(found))
+  }
+
+  const lookAgain = () => {
+    setError(null)
+    setLookTry((n) => n + 1)
   }
 
   /** Read the preview again; an automatic re-accept that answered ask_again may run once more. */
@@ -283,13 +415,12 @@ export function HouseholdJoinHost() {
     setPreviewTry((n) => n + 1)
   }
 
-  const backUpFirst = () => {
+  const backUpFirst = (label: string) => {
     // The invitation stays: Settings, Household sharing offers it again after the backup.
     setPhase('ask')
     householdJoin.close()
     // "Back up first, with photos" opens Backup & Restore with Include photos turned on (#345 round 2).
-    const label = invitation && impact ? invitationQuestion(invitation, impact).backUp : null
-    const route = sharingCopy.backUpRoute(label ?? '')
+    const route = sharingCopy.backUpRoute(label)
     afterDismiss.arm(() => router.push(route as never))
   }
 
@@ -350,6 +481,60 @@ export function HouseholdJoinHost() {
     </TouchableOpacity>
   )
 
+  const useMyICloud = () => {
+    setDone(null)
+    setError(null)
+    householdJoin.openICloud()
+  }
+
+  /** Use the household in my iCloud (7.5, #479): looking, the question, or why there is nothing to use. */
+  const renderICloud = () => {
+    const found = look?.kind === 'found' ? look : null
+    if (found) {
+      const ask = iCloudQuestion(found.name, found.impact)
+      const { backUp } = ask
+      return (
+        <>
+          <Text style={styles.title} accessibilityRole="header">
+            {ask.title}
+          </Text>
+          <Text style={styles.body}>{ask.message}</Text>
+          {button(USE_ICLOUD_HOUSEHOLD, confirmICloud, 'primary')}
+          {backUp && onboardingComplete ? button(backUp, () => backUpFirst(backUp), 'outline') : null}
+          {button('Cancel', cancel, 'outline')}
+        </>
+      )
+    }
+    const m = lookFailed ? { title: LOOK_FAILED_TITLE, message: lookFailed } : look ? iCloudMessage(look) : null
+    if (!m) {
+      return (
+        <>
+          <View style={styles.center} accessibilityLiveRegion="polite">
+            <ActivityIndicator color={accent} />
+            <Text style={styles.body}>{LOOKING_IN_ICLOUD}</Text>
+          </View>
+          {button('Cancel', cancel, 'outline')}
+        </>
+      )
+    }
+    const kind = look?.kind
+    const settled = kind === 'already_joined' || kind === 'sync_on' || kind === 'update_required'
+    const setUp = kind === 'not_found' && !onboardingComplete
+    return (
+      <>
+        <Text style={styles.title} accessibilityRole="header">
+          {m.title}
+        </Text>
+        <Text style={styles.body}>{m.message}</Text>
+        {/* The welcome screen, where a household is set up, is under this sheet. */}
+        {setUp ? button('Set up a new household', finish, 'primary') : null}
+        {settled ? button('OK', finish, 'primary') : button('Look again', lookAgain, setUp ? 'outline' : 'primary')}
+        {kind === 'not_found' ? button('Paste an invitation', () => householdJoin.openPaste(), 'outline') : null}
+        {settled || setUp ? null : button('Cancel', cancel, 'outline')}
+      </>
+    )
+  }
+
   let body: React.ReactNode
   if (done && phase === 'ask') {
     body = (
@@ -358,7 +543,8 @@ export function HouseholdJoinHost() {
           {done.title}
         </Text>
         <Text style={styles.body}>{done.message}</Text>
-        {button('OK', finish, 'primary')}
+        {done.own ? button(USE_MY_ICLOUD, useMyICloud, 'primary') : null}
+        {button('OK', finish, done.own ? 'outline' : 'primary')}
       </>
     )
   } else if (phase === 'joining') {
@@ -406,6 +592,8 @@ export function HouseholdJoinHost() {
         {button('Later', finish, 'outline', busy)}
       </>
     )
+  } else if (prompt.icloud) {
+    body = renderICloud()
   } else if (pasting) {
     body = (
       <>
@@ -443,7 +631,7 @@ export function HouseholdJoinHost() {
         {q ? <Text style={styles.body}>{q.message}</Text> : previewFailed ? null : <ActivityIndicator color={accent} />}
         {previewFailed ? button('Retry', retry, 'primary', busy) : null}
         {button('Join', confirmJoin, 'primary', !q || busy)}
-        {q?.backUp && onboardingComplete ? button(q.backUp, backUpFirst, 'outline', busy) : null}
+        {q?.backUp && onboardingComplete ? button(q.backUp, () => backUpFirst(q.backUp ?? ''), 'outline', busy) : null}
         {button('Cancel', cancel, 'outline', busy)}
       </>
     )

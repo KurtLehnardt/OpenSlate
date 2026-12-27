@@ -296,6 +296,16 @@ She needs OpenSlate installed on her iPhone first. The app is not in the App Sto
 
 A device signed in to the owner's Apple ID (for example the owner's own iPhone) needs no invitation: Turn on finds the existing `household` zone in the private database and offers to join it, with steps 2 to 5 above. This uses the same join pipeline (12.4) and lands in phase 3, before invitations.
 
+A device with no household has no Settings to turn it on in, so its welcome screen offers **Use the household in my iCloud**, next to Join a household (#479):
+
+1. The app looks in the private database (`lib/sync/lookup.ts`): `accountStatus`, `findZones`, `Meta`, and one page of the zone's records for the household's name. The look-up gets a transport that has no call that writes, and no database, so it changes nothing in iCloud and nothing on the device. It never calls Turn on, which starts an upload when iCloud has nothing.
+2. If there is a household and its `Meta` is ready, the app asks once, with the name if that page had it, and joins as in 12.4. It then asks "Who are you?" (7.4 step 4). If the household was replaced or deleted since the question, nothing changes and the app looks again.
+3. If there is no zone, or no `Meta` in it, the app says so and offers to set up a new household, to paste an invitation, or to look again. With no iCloud account, no network, a household from a newer app version, or a `Meta` that is not ready, it says so with the texts of Turn on and of the join. Merge, Replace, Delete and the take-over of a stopped upload (7.2 step 4) are never offered here.
+
+An invitation to the household that the device's own Apple ID owns ("This is your household") has the same button. On a device that has a household, the question is the one of 11.2, with what is removed, Back up first and the PIN.
+
+The join is one transaction (12.4), so a device whose app is killed on the way is at the welcome screen or has the whole household. **Known limits:** only the private database is looked at. Another device of an invited parent has the household in its shared database, so the app finds nothing there and the parent opens the invitation again. A stopped upload cannot be told from a running one without noting something on the device, so the welcome screen says "Not ready yet" for both; the choices of 7.2 step 4 are in Settings, Household sharing, on a device that has a household.
+
 ### 7.6 People
 
 Household sharing lists the participants with their name as iCloud reports it and their status (invited, joined). The owner can remove a participant; that phone keeps its local copy and stops syncing (section 11). In v1 only the owner can invite or remove people.
@@ -1017,7 +1027,7 @@ Needs a build with `OPENSLATE_ICLOUD_SYNC=1` on the wall iPad (owner's Apple ID)
 12. Make a change on the iPad while offline, then turn off: the screen shows the pending change. Turn on again and choose Use the household in iCloud: the count is shown again, and the data is the same as on the other devices.
 13. Try to restore a backup while sync is on: refused with the message.
 14. Install an older build on the iPhone after the iPad has written records with a newer sync shape: the iPhone pauses with "Update OpenSlate".
-15. Turn on sync on a second device signed in to the owner's Apple ID: it offers to join the existing household; both converge.
+15. Turn on sync on a second device signed in to the owner's Apple ID: it offers to join the existing household; both converge. Then, on a fresh install signed in to that Apple ID, use the household in my iCloud from the welcome screen (7.5): it names the household, joins without an invitation, and both converge.
 16. CloudKit check (phase 3; `runCloudKitCheck` in `lib/sync/cloudkit-transport.ts`, the "Run the CloudKit check" button). Development builds only, Household sharing, behind the PIN: in a throwaway zone `probe` the app saves a record, deletes it, saves it again with the old system fields, deletes a missing record in an atomic batch, and fetches the zone's changes since before the first save. It shows whether the save answered `unknownItem` or re-created the record, whether the delete answered `unknownItem`, and whether the feed reported the deletion (8.4; section 19), then deletes the zone. Record the answers in the phase 3 pull request.
 17. CloudKit check (phase 3), with item 16's probe zone: a deletion in an atomic batch never answers `invalidArguments`, `constraintViolation` or `limitExceeded` for its record. The push does not hold a deletion back, and pauses on one refused on 3 cycles (8.1, step 3). If CloudKit can refuse a deletion for good, record which code and when, and revisit 8.1 step 3 before sync can be turned on.
 

@@ -47,6 +47,7 @@ import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { isSyncTable, parseRecordName } from './codec'
 import type { SyncFileStore } from './files'
+import { lookForHousehold, type HouseholdLookup } from './lookup'
 import { readMeta, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
@@ -236,6 +237,16 @@ export type InvitationPreview =
   | { kind: 'already_joined' }
   | { kind: 'sync_on' }
 
+/** What "Use the household in my iCloud" found (7.5, #479): the household with what using it does here, or why not. */
+export type ICloudHousehold =
+  /** Ask, then useHouseholdInICloud with this zone and household id. */
+  | (Extract<HouseholdLookup, { kind: 'found' }> & { impact: JoinImpact })
+  | Exclude<HouseholdLookup, { kind: 'found' }>
+  /** This device syncs that household already. */
+  | { kind: 'already_joined' }
+  /** This device syncs another household. */
+  | { kind: 'sync_on' }
+
 /** The iCloud share link in pasted text (the whole invitation message, or the link alone), or null. */
 export function parseInvitationLink(text: string): string | null {
   const m = /https:\/\/(?:www\.)?icloud\.com\/share\/\S+/i.exec(text)
@@ -346,6 +357,13 @@ export interface SyncRuntime {
    * device's own, so its albums and photos stay, or another, which removes them.
    */
   joinPreview(householdId: string | null): Promise<JoinImpact>
+  /**
+   * "Use the household in my iCloud" (7.5, #479), on the welcome screen and from an invitation to
+   * the own household: whether this Apple Account's iCloud has a household this device can use, and
+   * what using it would do here. It only reads, in iCloud and on this device; useHouseholdInICloud
+   * joins after the person confirmed. Rejects with SyncTransportError when iCloud cannot be reached.
+   */
+  lookInICloud(): Promise<ICloudHousehold>
 
   // Sharing across Apple IDs (phase 4, #280). Every owner action answers not_owner on a
   // device that does not sync the household as its owner.
@@ -814,6 +832,17 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
 
     joinPreview(householdId) {
       return joinPreview(householdId)
+    },
+
+    async lookInICloud() {
+      await ready()
+      if (await isSyncEnabled(db)) {
+        // Paused because iCloud has another household than this device (8.9): not that one yet.
+        const own = (await readZone(db))?.scope === 'private' && (await readStatus(db)).paused !== 'household_mismatch'
+        return { kind: own ? 'already_joined' : 'sync_on' }
+      }
+      const found = await lookForHousehold(deps.transport('private'))
+      return found.kind === 'found' ? { ...found, impact: await joinPreview(found.householdId) } : found
     },
 
     async people() {
