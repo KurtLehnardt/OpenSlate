@@ -40,7 +40,6 @@ import { createAfterDismiss } from '../../lib/after-dismiss';
 import { organizeNotice, organizePrompt, type OrganizePlan } from '../../lib/list-organize';
 import { listRows, sectionOf, type ListRow } from '../../lib/list-sections';
 import { listChanges } from '../../hooks/mutations/listInput';
-import { listHeaderLayout } from '../../lib/list-header';
 import { listColorName, listColorOf } from '../../lib/list-colors';
 import { confirmDelete } from '../../lib/delete-guard';
 import { readableOnLoose, useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
@@ -66,6 +65,8 @@ import {
 const NOTICE_MS = 3000;
 /** The pushed screen's bar is 44pt high on a phone: its name grows with the text size only as far as that holds it. */
 const HEADER_MAX_FONT_SCALE = 1.6;
+/** Room the back button, or "More", takes at one end of that bar, with its margins. */
+const HEADER_SIDE = 72;
 
 type ListDraft = { name: string; color: string | null };
 type Row = ListRow<ListSection, ListItemRecord>;
@@ -106,7 +107,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { data: list, isLoading, refetch } = useListDetailQuery(id);
   const addItem = useAddItem();
   const deleteList = useDeleteList();
@@ -391,10 +392,9 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     [id, sectioned, handleMoveItem, handleAddToSection]
   );
 
-  // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
-  const showKroger = !!list && entryVisible({ labsOn: !!krogerLabsOn, listType });
-  // The pushed screen's bar (issue #481): without room, it holds the name and "More" only. The pane has its own header.
-  const { actionsInHeader, titleMaxWidth } = listHeaderLayout({ width, height, fontScale }, insets, showKroger);
+  // The pushed screen's bar (issue #481) holds back, the name and "More". iOS centres the name and does not shorten it
+  // by itself, so it is kept off both ends here.
+  const titleMaxWidth = width - insets.left - insets.right - 2 * HEADER_SIDE;
   const moreRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
   const handleMore = () => {
     if (!list) return;
@@ -498,6 +498,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     </TouchableOpacity>
   );
 
+  // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
+  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
   const krogerButton = showKroger ? (
     <TouchableOpacity
       onPress={() => router.push({ pathname: '/grocery/kroger-send', params: { listId: id } } as never)}
@@ -530,12 +532,13 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       accessibilityRole="button"
       accessibilityLabel="More"
       accessibilityHint="List type and delete"
+      disabled={!list}
     >
       <Ionicons name="ellipsis-horizontal-circle-outline" size={24} color={accent} />
     </TouchableOpacity>
   );
-  // Without room in the bar, "Send to Kroger" stays in sight in the row below it.
-  const krogerBelow = !embedded && !actionsInHeader && showKroger;
+  // On the pushed screen "Send to Kroger" stays in sight, in the row below the bar.
+  const krogerBelow = !embedded && showKroger;
 
   const addBar = (
     <View
@@ -695,20 +698,9 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         <Stack.Screen
           options={{
             headerTitle: () => title,
-            // iOS keeps the width of what was first put here: nothing until the buttons are known.
-            headerRight:
-              !list || krogerLabsOn === undefined
-                ? undefined
-                : () =>
-                    actionsInHeader ? (
-                      <View style={styles.headerActions}>
-                        {typeButton}
-                        {krogerButton}
-                        {deleteButton}
-                      </View>
-                    ) : (
-                      moreButton
-                    ),
+            // Always this one item, from the first frame and on every device: iOS keeps the width of the first one put
+            // here, so anything that changed later could be out of reach or cover the back button.
+            headerRight: () => moreButton,
           }}
         />
         {/* On a phone on its side the keyboard leaves room for this bar or for the section being added to. */}
@@ -773,10 +765,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   embeddedTitle: {
     fontSize: 20,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
   },
   typeButton: {
     flexDirection: 'row',

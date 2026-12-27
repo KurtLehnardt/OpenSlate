@@ -2,7 +2,10 @@
 /**
  * What the native bar of a pushed list holds (issue #481: on an iPhone the type, "Send to Kroger" and "Delete" buttons
  * covered the back button). The bar itself is native, so only its contents are checked here; that it leaves the back
- * button free was checked on a simulator. lib/list-header.ts decides the layout.
+ * button free was checked on a simulator.
+ *
+ * iOS keeps the width of the first native item put on the right. So there is always exactly one, "More", on every device:
+ * anything that changes there while the screen is open can become unreachable or cover the back button.
  */
 import { act, createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +24,9 @@ const state = vi.hoisted(() => ({
   alerts: [] as { title: string; buttons: Button[] }[],
   sheets: [] as Sheet[],
   keyboard: {} as Record<string, () => void>,
+  insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  // What each render put on the right of the bar.
+  right: [] as string[],
 }))
 
 vi.mock('react-native', async () => {
@@ -56,18 +62,21 @@ vi.mock('react-native', async () => {
 })
 vi.mock('expo-router', () => ({
   Stack: {
-    Screen: ({ options }: { options: { headerTitle: () => ReactNode; headerRight?: () => ReactNode } }) =>
-      createElement(
+    Screen: ({ options }: { options: { headerTitle: () => ReactNode; headerRight?: () => ReactNode } }) => {
+      const right = options.headerRight?.() as { props: { accessibilityLabel?: string } } | undefined
+      state.right.push(right ? (right.props.accessibilityLabel ?? 'something else') : 'nothing')
+      return createElement(
         'div',
         { 'data-testid': 'bar' },
         createElement('div', { 'data-testid': 'bar-title' }, options.headerTitle()),
-        createElement('div', { 'data-testid': 'bar-right' }, options.headerRight?.())
-      ),
+        createElement('div', { 'data-testid': 'bar-right' }, right as ReactNode)
+      )
+    },
   },
   useRouter: () => ({ push: (to: { pathname: string }) => void state.log.push(`push:${to.pathname}`) }),
 }))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: () => null, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: () => null, useSafeAreaInsets: () => state.insets }))
 vi.mock('../../lib/pin', () => ({ hasPinOrUnknown: async () => state.pinSet }))
 vi.mock('../../theme', () => ({ useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }), readableOnLoose: (c: string) => c, MIN_TAP_TARGET: 44 }))
 vi.mock('../../hooks/useKrogerLabs', () => ({ useKrogerLabs: () => state.kroger }))
@@ -104,7 +113,7 @@ const name = `List name: ${LONG}. Tap to edit`
 
 let unregister: () => void = () => undefined
 beforeEach(() => {
-  Object.assign(state, { window: { width: 402, height: 874, fontScale: 1 }, os: 'ios', isPad: false, list: list(), kroger: true, pinSet: false, log: [], alerts: [], sheets: [], keyboard: {} })
+  Object.assign(state, { window: { width: 402, height: 874, fontScale: 1 }, os: 'ios', isPad: false, list: list(), kroger: true, pinSet: false, log: [], alerts: [], sheets: [], keyboard: {}, insets: { top: 0, bottom: 0, left: 0, right: 0 }, right: [] })
   adminUnlock.close()
   unregister = registerPinPrompter(async (title) => (state.log.push(`pin:${title}`), true))
 })
@@ -113,7 +122,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('the bar of a pushed list on a phone', () => {
+describe('the bar of a pushed list', () => {
   it('holds the name and one "More" button of 44 points', () => {
     const host = open()
     expect(labels(bar(host, 'bar-title'))).toEqual([name])
@@ -209,9 +218,9 @@ describe('the bar of a pushed list on a phone', () => {
     expect(state.log).toEqual(['pin:Delete list', 'alert:Delete List'])
   })
 
-  it('points the menu of a narrow iPad window at the button (a popover)', async () => {
+  it('points the menu of an iPad at the button (a popover)', async () => {
     state.isPad = true
-    state.window = { width: 507, height: 1180, fontScale: 1 }
+    state.window = { width: 1032, height: 1376, fontScale: 1 }
     await press(open(), 'More')
     expect(state.sheets[0].options.anchor).toBe(7)
   })
@@ -228,51 +237,63 @@ describe('the bar of a pushed list on a phone', () => {
     expect(state.log.slice(1)).toEqual(['alert:List type', 'alert:Delete List'])
   })
 
-  // iOS keeps the width of what was first put on the right of the bar, so nothing goes there before it is known what will.
   it.each([
-    ['the list is loaded', { list: null }],
-    ['the Kroger switch has been read', { kroger: undefined }],
-  ])('puts nothing on the right until %s', (_name, change) => {
-    Object.assign(state, change)
-    for (const width of [402, 744, 1032]) {
-      state.window = { width, height: 1376, fontScale: 1 }
-      const host = open()
-      expect(labels(bar(host, 'bar-right'))).toEqual([])
-      expect(bar(host, 'bar-title').querySelector('[role="button"]')).not.toBeNull()
-      document.body.innerHTML = ''
-    }
-  })
-})
-
-describe('where there is room', () => {
-  it('a wide iPad window keeps the three buttons in the bar and none below it', () => {
+    ['an iPad mini upright', 744, 1133],
+    ['an 11-inch iPad on its side', 1194, 834],
+    ['a 13-inch iPad', 1032, 1376],
+  ])('is the same on %s: "More" in the bar, "Send to Kroger" below it', (_name, width, height) => {
     state.isPad = true
-    state.window = { width: 1032, height: 1376, fontScale: 1 }
-    const host = open()
-    expect(labels(bar(host, 'bar-right'))).toEqual([type, 'Send to Kroger', 'Delete list'])
-    expect(all(host, 'Send to Kroger')).toHaveLength(1)
-    expect(all(host, 'More')).toHaveLength(0)
-    // iOS centres the name: it leaves the buttons' room free on both sides.
-    expect(style(all(host, name)[0])).toMatchObject({ maxWidth: 1032 - 2 * (330 + 56) })
-  })
-
-  it('has less to hold without "Send to Kroger", so a smaller iPad keeps its two buttons', () => {
-    state.window = { width: 744, height: 1133, fontScale: 1 }
-    state.kroger = false
-    expect(labels(bar(open(), 'bar-right'))).toEqual([type, 'Delete list'])
-    document.body.innerHTML = ''
-    state.kroger = true
-    expect(labels(bar(open(), 'bar-right'))).toEqual(['More'])
-  })
-
-  it('but not with text too large for it', () => {
-    state.window = { width: 1032, height: 1376, fontScale: 2 }
+    state.window = { width, height, fontScale: 1 }
     const host = open()
     expect(labels(bar(host, 'bar-right'))).toEqual(['More'])
     expect(all(host, 'Send to Kroger')).toHaveLength(1)
+    expect(style(all(host, name)[0])).toMatchObject({ maxWidth: width - 144 })
   })
 
-  it('the pane of the Lists tab keeps its header, with the buttons on a further line when they do not fit', () => {
+  it('limits the name by the safe area too, and by no text size', () => {
+    state.window = { width: 874, height: 402, fontScale: 3.5 }
+    state.insets = { top: 0, bottom: 21, left: 62, right: 62 }
+    expect(style(all(open(), name)[0])).toMatchObject({ maxWidth: 874 - 124 - 144 })
+  })
+
+  it('"More" waits, disabled, until the list is loaded', () => {
+    state.list = null
+    const host = open()
+    expect(state.right).toEqual(['More'])
+    expect(all(host, 'More')[0].getAttribute('aria-disabled')).toBe('true')
+    document.body.innerHTML = ''
+    state.list = list()
+    expect(all(open(), 'More')[0].getAttribute('aria-disabled')).not.toBe('true')
+  })
+})
+
+describe('the right of the bar while the list is open', () => {
+  const at = (width: number, height: number) => ({ window: { width, height, fontScale: 1 } })
+
+  it.each([
+    ['an iPad turns to its side', at(834, 1194), at(1194, 834)],
+    ['an iPad turns upright', at(1194, 834), at(834, 1194)],
+    ['a window shrinks to Split View', at(1032, 1376), at(375, 1376)],
+    ['a window grows from Split View', { ...at(375, 1376), kroger: false }, at(1032, 1376)],
+    ['the text gets larger', at(1032, 1376), { window: { width: 1032, height: 1376, fontScale: 3 } }],
+    ['the type changes', at(744, 1133), { list: list({ list_type: 'todo' }) }],
+    ['the type changes back', { ...at(744, 1133), list: list({ list_type: 'todo' }) }, { list: list() }],
+    ['the Kroger switch is read', { ...at(1032, 1376), kroger: undefined }, { kroger: true }],
+    ['the list is loaded', { list: null, kroger: undefined }, { list: list(), kroger: true }],
+  ])('stays "More" when %s', (_name, from, to) => {
+    Object.assign(state, from)
+    const m = mount(createElement(ListDetail, { id: 'l1' } as never))
+    const before = state.right.length
+    Object.assign(state, to)
+    m.rerender(createElement(ListDetail, { id: 'l1', onDeleted: () => undefined } as never))
+    expect(state.right.length).toBeGreaterThan(before)
+    expect(new Set(state.right)).toEqual(new Set(['More']))
+    expect(labels(bar(m.host, 'bar-right'))).toEqual(['More'])
+  })
+})
+
+describe('the pane of the Lists tab', () => {
+  it('keeps its header, with the buttons on a further line when they do not fit', () => {
     const host = open({ embedded: true })
     expect(host.querySelector('[data-testid="bar"]')).toBeNull()
     expect(all(host, 'More')).toHaveLength(0)
