@@ -611,6 +611,7 @@ export default function CalendarScreen() {
               id: m.id,
               name: m.name,
               color: m.color,
+              avatar_url: m.avatar_url,
             }))}
             calendarTargets={targets}
             defaultCalendarId={defaultId}

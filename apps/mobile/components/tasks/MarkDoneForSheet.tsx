@@ -19,6 +19,8 @@ import {
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import type { TaskWithMembers } from '../../lib/db/repos/types'
 import { TaskPicture } from './TaskPicture'
+import { MemberAvatar } from '../household/MemberAvatar'
+import { memberInitial } from '../../lib/member-avatar'
 
 /** A task with today's completions per member (TaskWithCompletions fits). */
 export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[]; skippedTodayBy?: string[]; lastDoneBy?: Record<string, string> }
@@ -156,11 +158,14 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose, onComplete
               accessibilityLabel={markDoneForLabel(target)}
               accessibilityState={{ disabled: target.done || !target.due, selected: !target.done && target.due && target.id === preselectId }}
             >
-              <View style={[styles.avatar, { backgroundColor: target.color ?? colors.textTertiary }]}>
-                <Text style={[styles.avatarText, { color: readableOnLoose(target.color ?? colors.textTertiary) }]}>
-                  {(target.name[0] ?? '?').toUpperCase()}
-                </Text>
-              </View>
+              <MemberAvatar
+                avatar={target.avatar_url}
+                initial={memberInitial(target.name)}
+                size={40}
+                fill={target.color ?? colors.textTertiary}
+                textColor={readableOnLoose(target.color ?? colors.textTertiary)}
+                textStyle={styles.avatarText}
+              />
               <View style={styles.rowText}>
                 <Text style={styles.name}>{target.isSelf ? `${target.name} (you)` : target.name}</Text>
                 <Text style={styles.status}>{target.skipped ? 'Skipped today' : target.done ? 'Done today' : target.notDueText ?? 'Not done today'}</Text>
@@ -217,7 +222,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: MIN_TAP_TARGET + 12,
   },
   rowDone: { opacity: 0.6 },
-  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontWeight: '700' },
   rowText: { flex: 1 },
   name: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },

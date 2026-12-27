@@ -593,7 +593,7 @@ export default function ImportEventsScreen() {
               initialValues={editing.values}
               defaultCalendarId={chosenCalendar}
               fixedCalendar={deviceTarget && chosenTarget ? { name: chosenTarget.label, sourceName: chosenTarget.sourceName } : undefined}
-              members={deviceTarget ? [] : members.map((m) => ({ id: m.id, name: m.name, color: m.color }))}
+              members={deviceTarget ? [] : members.map((m) => ({ id: m.id, name: m.name, color: m.color, avatar_url: m.avatar_url }))}
               onSave={onFormSave}
               onCancel={() => setEditingId(null)}
             />

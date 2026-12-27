@@ -6,6 +6,7 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
+  Keyboard,
 } from 'react-native'
 import { Text, TextInput } from '../../components/ui/Text'
 import { useHousehold } from '../../contexts/HouseholdContext'
@@ -16,8 +17,18 @@ import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
 import { changedFields } from '../../lib/form-sync'
+import { avatarEmoji, avatarName, avatarValue, memberInitial } from '../../lib/member-avatar'
+import { AvatarPickerSheet } from '../../components/household/AvatarPicker'
+import { MemberAvatar } from '../../components/household/MemberAvatar'
 
 export default function ProfileScreen() {
+  const { currentMember } = useHousehold()
+  // One form per member: what was not saved (name, colour, picture, an open sheet) stays with whoever it was for, also
+  // after a profile switch or when the member was removed on another device.
+  return <ProfileForm key={currentMember?.id ?? 'none'} />
+}
+
+function ProfileForm() {
   const { currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -28,11 +39,14 @@ export default function ProfileScreen() {
     () => ({
       name: currentMember?.name ?? '',
       color: currentMember?.color ?? (MEMBER_COLORS[0] as string),
+      avatar_url: currentMember?.avatar_url ?? null,
     }),
-    [currentMember?.name, currentMember?.color]
+    [currentMember?.name, currentMember?.color, currentMember?.avatar_url]
   )
   const { values, base, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
-  const { name, color } = values
+  const { name, color, avatar_url } = values
+  const emoji = avatarEmoji(avatar_url)
+  const [picking, setPicking] = useState(false)
   const setName = (v: string) => set({ name: v })
   const setColor = (v: string) => set({ color: v })
   const [saving, setSaving] = useState(false)
@@ -81,18 +95,25 @@ export default function ProfileScreen() {
           Profile
         </Text>
       )}
-      {/* Avatar placeholder */}
       <View style={styles.avatarSection}>
-        <View style={[styles.avatar, { backgroundColor: color }]}>
-          <Text style={[styles.avatarInitial, { color: readableOnLoose(color) }]}>
-            {(name || currentMember?.name || '?')[0].toUpperCase()}
-          </Text>
-        </View>
+        <MemberAvatar
+          avatar={avatar_url}
+          initial={memberInitial(name || currentMember?.name || '')}
+          size={88}
+          fill={color}
+          textColor={readableOnLoose(color)}
+          textStyle={styles.avatarInitial}
+        />
         <TouchableOpacity
           style={styles.changeAvatarButton}
-          onPress={() => Alert.alert('Coming Soon', 'Image picker will be available in a future update.')}
+          onPress={() => {
+            // The keyboard of the name would cover the pictures.
+            Keyboard.dismiss()
+            setPicking(true)
+          }}
           accessibilityLabel="Change avatar"
           accessibilityRole="button"
+          accessibilityValue={{ text: emoji ? avatarName(emoji) : 'No picture' }}
         >
           <Text style={[styles.changeAvatarText, { color: accent }]}>Change Avatar</Text>
         </TouchableOpacity>
@@ -148,6 +169,12 @@ export default function ProfileScreen() {
         )}
       </TouchableOpacity>
     </ScrollView>
+    <AvatarPickerSheet
+      visible={picking}
+      value={emoji}
+      onPick={(next) => set({ avatar_url: next ? avatarValue(next) : null })}
+      onClose={() => setPicking(false)}
+    />
     </ScreenContainer>
   )
 }
@@ -170,13 +197,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   avatarSection: {
     alignItems: 'center',
     marginBottom: 32,
-  },
-  avatar: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   avatarInitial: {
     fontSize: 36,

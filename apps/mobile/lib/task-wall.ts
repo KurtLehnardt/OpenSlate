@@ -8,6 +8,7 @@
  */
 import type { DeviceMode } from './device-mode'
 import { markDoneRoute } from './mark-done-for'
+import { avatarOf } from './member-assign'
 import { completionState } from './tasks-segment'
 import { boardInfo, countsInProgress, type BoardInfo, type BoardInput, type BoardableTask } from './task-board'
 import { householdDayWindow, type DayWindow } from './taskDay'
@@ -34,6 +35,8 @@ export interface WallItem<T> {
 }
 
 export interface WallColumn<T> {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   /** Member id, or ANYONE_COLUMN_ID. */
   id: string
   /** The member, or null for the Anyone column. */
@@ -119,6 +122,7 @@ export function buildWallColumns<T extends ProgressTask>(
       memberId: m.id,
       name: p.name,
       color: p.color,
+      ...avatarOf(p),
       done: col.done,
       total: col.total,
       percent,

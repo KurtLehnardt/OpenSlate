@@ -19,6 +19,7 @@
  * (lib/db/backup.ts).
  */
 import type { Driver, SqlValue } from '../driver'
+import { avatarOf } from '../../member-assign'
 import { generateId } from '../../utils'
 
 export interface AssigneeTable {
@@ -51,6 +52,8 @@ export interface AssignedMember {
   id: string
   name: string
   color: string
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string
 }
 
 /**
@@ -69,7 +72,7 @@ export function normaliseMemberIds(ids: unknown, what = 'memberIds'): string[] {
 
 /**
  * SQL for a correlated subquery (alias `p` for the parent row) that yields the
- * parent's members as a JSON array of {id, name, color, sort_order, primary},
+ * parent's members as a JSON array of {id, name, color, avatar_url, sort_order, primary},
  * so a list read stays one query. Order is applied in JS (decodeAssigned):
  * json_group_array does not promise an order.
  */
@@ -77,7 +80,7 @@ export function assignedMembersSql(t: AssigneeTable, alias = 'p'): string {
   // The legacy member is included even without a join row (reconciliation,
   // see the header): it is the primary member either way.
   return `(SELECT json_group_array(json_object(
-             'id', m.id, 'name', m.name, 'color', m.color, 'sort_order', m.sort_order,
+             'id', m.id, 'name', m.name, 'color', m.color, 'avatar_url', m.avatar_url, 'sort_order', m.sort_order,
              'primary', m.id IS ${alias}.${t.legacy}))
            FROM members m
           WHERE m.id IN (SELECT j.member_id FROM ${t.join} j WHERE j.${t.parentKey} = ${alias}.id)
@@ -114,6 +117,7 @@ interface RawAssigned {
   id: string
   name: string
   color: string
+  avatar_url: string | null
   sort_order: number
   primary: number | boolean
 }
@@ -146,7 +150,7 @@ export function decodeAssigned(
     if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
-  const out = raw.map(({ id, name, color }) => ({ id, name, color }))
+  const out: AssignedMember[] = raw.map((m) => ({ id: m.id, name: m.name, color: m.color, ...avatarOf(m) }))
   if (legacyId && !out.some((m) => m.id === legacyId)) {
     out.unshift(legacyMember ?? { id: legacyId, name: '', color: '' })
   }

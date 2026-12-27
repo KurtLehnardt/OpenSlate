@@ -3,7 +3,7 @@
  * per-segment primary action and the member star chips. No react-native
  * import, so it stays unit-testable under plain node.
  */
-import { assignedIds } from './member-assign'
+import { assignedIds, avatarOf } from './member-assign'
 
 export type TasksSegment = 'tasks' | 'rewards'
 
@@ -35,6 +35,8 @@ export function primaryAction(segment: TasksSegment, showAdminControls: boolean)
 }
 
 export interface StarChip {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   memberId: string
   name: string
   color: string
@@ -43,6 +45,8 @@ export interface StarChip {
 }
 
 interface ChipMember {
+  /** members.avatar_url as stored (#257), absent without one. */
+  avatar_url?: string | null
   id: string
   name: string
   color: string
@@ -65,6 +69,7 @@ export function buildStarChips(
     memberId: m.id,
     name: m.name,
     color: m.color,
+    ...avatarOf(m),
     stars: byMember.get(m.id) ?? 0,
     isCurrent: m.id === currentMemberId,
   }))
