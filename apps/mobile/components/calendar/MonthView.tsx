@@ -6,6 +6,7 @@ import {
   Animated,
   ScrollView,
   useWindowDimensions,
+  type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native'
 import { Text } from '../ui/Text'
@@ -57,6 +58,11 @@ const DOT_SIZE = 5
 /** Room to scroll the last row clear of the floating Today and + buttons. */
 const GRID_SCROLL_CONTENT = { paddingBottom: FLOATING_BUTTON_CLEARANCE }
 
+/** A second tap on the same day within this opens it (#480). */
+export const DOUBLE_TAP_MS = 350
+/** VoiceOver's way to open a day: its own double tap is the plain tap, which selects. */
+const DAY_ACTIONS = [{ name: 'openDay', label: 'Open day' }]
+
 interface CalendarEvent {
   id: string
   title: string
@@ -76,6 +82,8 @@ interface MonthViewProps {
   events: CalendarEvent[]
   selectedDate: Date
   onSelectDate: (date: Date) => void
+  /** A day tapped twice, or VoiceOver's "Open day". */
+  onOpenDay?: (date: Date) => void
   onQuickCreate: (date: Date) => void
   onSelectEvent?: (event: CalendarEvent) => void
   householdTimezone?: string
@@ -141,6 +149,7 @@ function MonthView({
   events,
   selectedDate,
   onSelectDate,
+  onOpenDay,
   onQuickCreate,
   onSelectEvent,
   householdTimezone,
@@ -224,10 +233,23 @@ function MonthView({
     changing.current = false
     if (sliding.current === 0) target.current = null
   }, [monthKey, slide.gen])
+  /** The day last tapped once, and when. */
+  const lastTap = useRef<{ day: number; at: number } | null>(null)
+  /** One tap selects at once; a second on the same day, soon after, also opens it. */
+  const pressDay = (date: Date, event?: GestureResponderEvent) => {
+    // The touch's own time, so a busy app does not turn a double tap into two slow ones.
+    const at = event?.nativeEvent?.timestamp ?? performance.now()
+    const last = lastTap.current
+    const again = last?.day === date.getTime() && at - last.at <= DOUBLE_TAP_MS
+    lastTap.current = again ? null : { day: date.getTime(), at }
+    onSelectDate(date)
+    if (again) onOpenDay?.(date)
+  }
   /** When the last month change was asked for (calendar trace). */
   const tapAt = useRef(0)
   const navigateMonth = useCallback(
     (delta: number) => {
+      lastTap.current = null
       const from = target.current ?? new Date(year, month, 1)
       const next = new Date(from.getFullYear(), from.getMonth() + delta, 1)
       target.current = next
@@ -547,7 +569,10 @@ function MonthView({
                       bar.continuesBefore && styles.barContinuesBefore,
                       bar.continuesAfter && styles.barContinuesAfter,
                     ]}
-                    onPress={() => onSelectEvent?.(bar.event)}
+                    onPress={() => {
+                      lastTap.current = null
+                      onSelectEvent?.(bar.event)
+                    }}
                     disabled={!onSelectEvent}
                     accessibilityRole="button"
                     accessibilityLabel={`${bar.event.title}, multi-day event${bar.event.sourceName ? `, ${bar.event.sourceName}` : ''}${
@@ -616,8 +641,15 @@ function MonthView({
                     // The weekend shade is today's own fill in some themes, so with it today also has a ring.
                     isToday && shadeWeekends && styles.todayRing,
                   ]}
-                  onPress={() => onSelectDate(cell.date!)}
-                  onLongPress={() => onQuickCreate(cell.date!)}
+                  onPress={(e) => pressDay(cell.date!, e)}
+                  onLongPress={() => {
+                    lastTap.current = null
+                    onQuickCreate(cell.date!)
+                  }}
+                  accessibilityActions={DAY_ACTIONS}
+                  onAccessibilityAction={(e) => {
+                    if (e.nativeEvent.actionName === 'openDay') onOpenDay?.(cell.date!)
+                  }}
                   accessibilityLabel={formatDateLabel(cell.date, eventCount)}
                   accessibilityRole="button"
                   activeOpacity={0.7}
