@@ -1,6 +1,7 @@
 /**
  * Tonight's dinner (docs/specs/today-screen.md 3.3 to 3.5): the dish, its side dishes and who it is for, or "Not
- * planned" and the way to plan it. What it shows is left out of the agenda, and nothing of it while the dinner category is hidden.
+ * planned" and the way to plan it. What it shows is left out of the agenda, and nothing of it while the dinner
+ * category is hidden.
  */
 import React, { memo, useMemo } from 'react'
 import { StyleSheet, View } from 'react-native'
