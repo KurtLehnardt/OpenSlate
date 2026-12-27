@@ -10,6 +10,7 @@ import { completeOnboarding } from '../../lib/onboarding/setup'
 import { saveTodaySettings } from '../../lib/today/store'
 import { renderApp, type App, type RenderAppOptions } from '../harness/app'
 import type { SeedContext, SeedFn } from '../harness/seed'
+import { DEVICES } from '../harness/world'
 
 const drawn = vi.hoisted(() => ({ texts: [] as string[] }))
 vi.mock('../../components/today/TodayText', async (original) => {
@@ -120,6 +121,7 @@ it("journey 3: a child's row opens the chore wall, a chore is ticked without a P
   // Mia's column is the third: two columns and their gaps to the left of it.
   expect(boardScrolls(app).at(-1)).toBe(2 * (240 + 16))
 
+  await app.advance(500)
   await app.press(/^Feed the cat, Mia's chore/)
   expect(app.screen.dialogs()).toEqual([])
   expect(app.db.all('SELECT member_id FROM task_completions')).toEqual([{ member_id: memberId(app, 'Mia') }])
@@ -188,6 +190,8 @@ describe('1, 4, 5, 8 and 10 people', () => {
     const shown = drawnAs(app)
     expect([shown.columns, shown.bars, shown.texts.length, shown.texts.at(-1)]).toEqual([2, 0, 8, '+3 more'])
     expect(rows(app).at(-1)).toBe('3 more. Hal: 0 of 1 chore done. Ida: 0 of 1 chore done. Jo: 0 of 1 chore done')
+    // VoiceOver says where a row leads, the last one too.
+    expect(rowElements(app).map((el) => el.getAttribute('data-hint'))).toEqual(Array(8).fill('Opens the chore wall'))
     await app.press(/^3 more\. /)
     expect(wallCounts(app)).toHaveLength(10)
     // Hal's column is the eighth of ten: the board goes as far as it can, to its end.
@@ -208,6 +212,13 @@ describe('1, 4, 5, 8 and 10 people', () => {
 })
 
 describe('states', () => {
+  it('in portrait, the chores stand in their own column, left of dinner and groceries', async () => {
+    const app = await today(family(NAMES, (home) => chore(home, 'Bins', ['Mia'])), { device: { ...DEVICES.ipad, width: 810, height: 1080 } })
+    const columns = Array.from(column(app).children).map((c) => Array.from(c.querySelectorAll('[role=header]')).map((el) => el.textContent))
+    expect(columns).toEqual([['Chores'], ['Dinner', 'Groceries']])
+    await app.advance(30_000)
+  })
+
   it('a household without chores has no tile; the first chore brings it, removing the last takes it away', async () => {
     const app = await today(family(NAMES))
     expect(headings(app)).not.toContain('Chores')
@@ -366,7 +377,7 @@ describe('the link to the wall', () => {
     await app.advance(30_000)
   })
 
-  it('left by the rail, the wall stays as it was: not scrolled again, and Exit still returns to Today', async () => {
+  it('left by the rail and back by Tasks, the wall stays as it was: not scrolled again, and Exit leads to the list', async () => {
     const app = await today(ONE)
     await app.press(/^Mia: /)
     await app.press('Show afternoon chores only')
@@ -375,7 +386,37 @@ describe('the link to the wall', () => {
     await app.press('Tasks tab')
     expect([wall(app), boardScrolls(app).length]).toEqual(['Showing what is due now, afternoon', scrolls])
     await app.press('Exit wall display')
+    expect([app.route().pathname, wall(app)]).toEqual(['/tasks', null])
+
+    // From a row again, Exit leads to Today again.
+    await app.press('Today tab')
+    await app.press(/^Mia: /)
+    await app.press('Exit wall display')
     expect(app.route().pathname).toBe('/today')
+    await app.advance(30_000)
+  })
+
+  it('a second tap right after a row ticks nothing off; a moment later a tap does', async () => {
+    const app = await today(ONE)
+    const done = () => app.db.all('SELECT * FROM task_completions').length
+    await app.press(/^Mia: /)
+    await app.advance(300)
+    await app.press(/^Bins, Mia's chore/)
+    expect([done(), app.screen.dialogs()]).toEqual([0, []])
+    await app.advance(200)
+    await app.press(/^Bins, Mia's chore/)
+    expect(done()).toBe(1)
+    await app.advance(30_000)
+  })
+
+  it('a later link without a person no longer brings the column of an earlier one into view', async () => {
+    const app = await today(family(['Ann', 'Ben', 'Mia', 'Zoe', 'Tom', 'Kim'], (home) => chore(home, 'Bins', ['Mia'])))
+    await app.press(/^Mia: /)
+    await app.openLink('/tasks?wall=1&from=today')
+    const scrolls = boardScrolls(app).length
+    await act(async () => (app.screen.getByTestId('wall-board') as HTMLElement & { __onContentSizeChange?: () => void }).__onContentSizeChange!())
+    expect(boardScrolls(app)).toHaveLength(scrolls)
+    await app.advance(30_000)
   })
 
   it('opened from the Tasks tab, the wall behaves as before: "Now" first, its choice shared with the list, Exit stays', async () => {
@@ -385,6 +426,9 @@ describe('the link to the wall', () => {
     expect(wall(app)).toBe('Showing what is due now, afternoon')
     expect(boardScrolls(app)).toEqual([])
     await app.press('Show all chores')
+    // A tap counts at once: no link opened this wall.
+    await app.press(/^Bins, Mia's chore/)
+    expect(app.db.all('SELECT * FROM task_completions')).toHaveLength(1)
     await app.press('Exit wall display')
     expect([app.route().pathname, wall(app)]).toEqual(['/tasks', null])
     expect(app.screen.getByLabel('Show all tasks').getAttribute('aria-selected')).toBe('true')
@@ -427,6 +471,9 @@ describe('the link to the wall', () => {
     expect(wall(app)).toBe('Showing all tasks')
     await app.press('Exit wall display')
     expect(app.route().pathname).toBe('/today')
+
+    await app.relaunch('/tasks?segment=tasks')
+    expect([app.route().pathname, app.route().params]).toEqual(['/tasks', {}])
 
     await app.navigate('/settings/today')
     await app.press('Show Today')

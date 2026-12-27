@@ -62,6 +62,8 @@ const BUTTON_MAX_FONT = 2;
 const SHORT_WINDOW = 500;
 /** The star-pop animation on a completed chore. */
 const POP_MS = 200;
+/** A link can open the wall under a finger that taps twice: for this long after it, a chore takes no tap. */
+const LINK_QUIET_MS = 500;
 
 interface TasksWallViewProps {
   tasks: readonly TaskWithCompletions[];
@@ -129,6 +131,8 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   // One completion per chore and member at a time. Not the mutation's own
   // isPending: that would drop a tap on another chore while one is running.
   const [inFlight] = useState(() => createInFlight());
+  // The time until which chores take no tap, set when a link asks for a column (`focus`).
+  const quietUntil = useRef(0);
   // Only a stored profile is the viewer (as in #229): the first-member
   // fallback is not known to be the person at the iPad, so it gets no free
   // completion and every tap goes through "Mark done for…".
@@ -150,6 +154,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
 
   const handleTap = useCallback(
     (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => {
+      if (Date.now() < quietUntil.current) return;
       const route = routeFor(column, item);
       if (route.kind === 'ignore') return;
       if (route.kind === 'sheet') {
@@ -199,6 +204,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   useEffect(() => {
     if (asked.current === focus) return;
     asked.current = focus;
+    if (focus) quietUntil.current = Date.now() + LINK_QUIET_MS;
     wanted.current = focus?.memberId ?? null;
     showWanted();
   }, [focus, showWanted]);

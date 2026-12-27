@@ -7,7 +7,7 @@ import { breakpoint, getColumns, maxContentWidth, sidePadding } from '../../../l
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
 import { useTasksQuery, useStarBalances } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { RewardsView } from '../../../components/rewards/RewardsView';
 import {
@@ -70,6 +70,8 @@ interface WallLink {
   focus: { memberId?: string };
   /** Opened from Today: it shows all chores, the ones counted there, apart from the list's choice. */
   scope?: BoardScope;
+  /** Exit leads back to Today. */
+  back?: boolean;
 }
 
 export default function TasksScreen() {
@@ -88,6 +90,8 @@ export default function TasksScreen() {
   // link, notification tap) sets it, then is cleared so that the same link
   // works again later.
   const router = useRouter();
+  // The screen's own setParams: router.setParams fails for a link that starts the app, before the navigation is ready.
+  const navigation = useNavigation();
   const { segment: segmentParam, wall: wallParam, member: memberParam, from: fromParam } =
     useLocalSearchParams<{ segment?: string; wall?: string; member?: string; from?: string }>();
   // Wall display (issue #166): a full-screen board over the list. The list
@@ -101,17 +105,23 @@ export default function TasksScreen() {
     // A deep link to a segment leaves the wall display (it sits over both).
     setWall(false);
     setWallLink(null);
-    router.setParams({ segment: undefined });
-  }, [segmentParam, router]);
+    navigation.setParams({ segment: undefined } as never);
+  }, [segmentParam, navigation]);
   // Read once and cleared, like ?segment=: coming back to the tab does not open the wall again.
   useEffect(() => {
     if (wallParam === undefined && memberParam === undefined && fromParam === undefined) return;
     if (wallParam === '1') {
       setWall(true);
-      setWallLink({ focus: { memberId: memberParam }, scope: fromParam === 'today' ? 'all' : undefined });
+      const fromToday = fromParam === 'today';
+      setWallLink({ focus: { memberId: memberParam }, scope: fromToday ? 'all' : undefined, back: fromToday });
     }
-    router.setParams({ wall: undefined, member: undefined, from: undefined });
-  }, [wallParam, memberParam, fromParam, router]);
+    navigation.setParams({ wall: undefined, member: undefined, from: undefined } as never);
+  }, [wallParam, memberParam, fromParam, navigation]);
+  // Who comes by the Tasks tab itself is not on the way from Today any more: Exit then leads to the list.
+  useEffect(
+    () => navigation.addListener('tabPress' as never, () => setWallLink((link) => (link?.back ? { ...link, back: false } : link))),
+    [navigation]
+  );
   const memberFilter = resolveMemberFilter(filterState.memberId, members.map((m) => m.id));
   const activeFilters = useMemo(() => ({ filter, memberId: memberFilter }), [filter, memberFilter]);
   const starChips = useMemo(
@@ -245,7 +255,7 @@ export default function TasksScreen() {
     setWall(false);
     setWallLink(null);
     // Back to where it was opened from. A link from elsewhere may name Today on a device that does not show it.
-    if (wallLink?.scope && todayShows()) router.navigate('/(tabs)/today' as never);
+    if (wallLink?.back && todayShows()) router.navigate('/(tabs)/today' as never);
   }, [wallLink, todayShows, router]);
   const openCountdown = useCallback((id: string) => router.push(`/event/${id}`), [router]);
 

@@ -75,7 +75,7 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Next days | "Tomorrow", then dates, only while there is room | heading 22, rows as above | heading 17 |
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
 | Dinner | Label, dish on up to 2 lines, side dishes on one line, and below them up to 3 avatars when every meal of the day is for some members only | label 20, dish 30, sides 22 | 15, 22, 17 |
-| Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44 |
+| Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44. In two columns: name 15, count 18 |
 | Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with more than 4 people or in the medium form | title 22, days 24, row 40 | 17 and 19 |
 
@@ -112,6 +112,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | Members without chores today | Not listed |
 | Chores for nobody in particular | A row "Anyone", as on the chore wall |
 | More than 8 rows of chores | 7 rows and "+2 more" |
+| A count does not fit whole beside its avatar in two columns (a narrow tile at large text) | 5 or more rows stay in one column, with bars |
 | Long names | The name is cut with an ellipsis; count and avatar always show whole. VoiceOver says the full name |
 | Weather off or no forecast | No chip; the date gets the space |
 | Weather out of date | The chip is muted, as on the calendar |
@@ -135,6 +136,8 @@ Text goes through `components/ui/Text.tsx`, so both the app's text size and Dyna
 | Dinner | The Meals tab in this week: `?week=2027-05-13` | Today tab |
 | Plan | The same, as the tile without a plan | Today tab |
 | A person's chore row | The chore wall with that person's column in view: `?wall=1&member=<id>&from=today` | Exit on the wall returns to Today |
+| "+2 more" in the chore tile | The same wall, with the column of the first person left out of the tile in view | Exit on the wall returns to Today |
+| "No chores today" | The chore wall: `?wall=1&from=today` | Exit on the wall returns to Today |
 | Groceries | The list: `/list/[id]` | Back returns to Today |
 | Add | The same list with the add field focused: `/list/[id]?add=1`. Without a shopping list it first creates "Groceries" | Back returns to Today |
 | Countdown | The event | Close or Back returns to Today |
@@ -148,6 +151,12 @@ Today is always one tap away as the first item of the rail or the tab bar. Pushe
 - Room. Checkboxes for four people need rows of 76 pt, which would push out groceries and countdowns.
 
 The wall opened from Today uses the scope "all", so that its counts are the counts the person just saw.
+
+**The wall opened by the link.**
+
+- For half a second after the link, a chore takes no tap. The second tap of a double tap on a row would otherwise tick off a child's chore.
+- Somebody who leaves that wall by the tab bar and taps Tasks later finds the wall still up. Its Exit then leads to the chore list, not to Today.
+- The Undo of a tick belongs to the chores screen, so an Exit that leads to Today leaves it out of sight. This is accepted.
 
 ## 5. Navigation
 
