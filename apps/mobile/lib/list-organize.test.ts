@@ -41,6 +41,8 @@ describe('duplicates', () => {
     // One letter typed as one sign or as two, either apostrophe.
     [['jalape\u00f1o', 'jalapen\u0303o'], ['jalape\u00f1o']],
     [['Reese’s Pieces', "reese's pieces"], ['Reese’s Pieces']],
+    // Full-width letters are the same letters.
+    [['ＭＩＬＫ', 'milk'], ['ＭＩＬＫ']],
     [['green  beans', 'Green Bean'], ['green  beans']],
     // Numbers add up, and a line without one counts as one.
     [['2 milk', 'milk'], ['3 milk']],
@@ -109,6 +111,30 @@ describe('duplicates', () => {
     ['a notebook', ['5 subject notebook', '5 subject notebook']],
     ['a tent', ['4 season tent', '4 season tent']],
     ['a chili', ['5 alarm chili', '5 alarm chili']],
+    ['a fan', ['1 box fan', '1 box fan']],
+    ['a saucepan', ['1 quart saucepan', '1 quart saucepan']],
+    ['a skillet', ['1 lb skillet', '1 lb skillet']],
+    ['a thermos', ['1 gallon thermos', '1 gallon thermos']],
+    ['a cooler', ['1 quart cooler', '1 quart cooler']],
+    ['tin foil', ['1 tin foil', '1 tin foil']],
+    ['hooks', ['1 cup hooks', '1 cup hooks']],
+    ['dumbbells', ['20 lb dumbbells', '20 lb dumbbells']],
+    ['a fish tank', ['1 gallon fish tank', '1 gallon fish tank']],
+    // The word before them may be part of the name.
+    ['tube socks', ['1 tube socks', '1 tube socks']],
+    ['a loaf pan', ['1 loaf pan', '1 loaf pan']],
+    ['loaf pans with no number on one', ['loaf pan', '1 loaf pan']],
+    ['a case fan', ['1 case fan', '1 case fan']],
+    ['a tub toy', ['1 tub toy', '1 tub toy']],
+    ['a tube top', ['1 tube top', '1 tube top']],
+    ['a case study', ['1 case study', '1 case study']],
+    ['a tube light', ['1 tube light', '1 tube light']],
+    ['a roll bar', ['roll bar', '2 roll bar']],
+    ['socks by the pair', ['1 pair socks', '1 pair socks']],
+    // Counts in digits that are not read: each line keeps its own.
+    ['full-width digits', ['２ milk', '２ milk']],
+    ['full-width digits after an x', ['eggs x２', 'eggs x２']],
+    ['Arabic digits', ['٢ حليب', '٢ حليب']],
     ['a range', ['2-3 apples', 'apples']],
     ['a pack size', ['6 pack beer', '6 pack beer']],
     ['a container size', ['2 liter cola', '2 liter cola']],
@@ -153,7 +179,11 @@ describe('duplicates', () => {
     [['1 Loaf of bread', 'loaf of bread'], '2 Loaves of bread'],
     [['2 loaves of bread', '1 loaf of bread'], '3 loaves of bread'],
     [['1 Loaf bread', '1 loaf bread'], '2 Loaves bread'],
-    [['1 pair socks', '1 pair socks'], '2 pairs socks'],
+    [['1 pair of socks', '1 pair of socks'], '2 pairs of socks'],
+    [['1 case of fans', '1 case of fans'], '2 cases of fans'],
+    [['1 pair jeans', '1 pair jeans'], '2 pairs jeans'],
+    [['1 constructor set', '1 constructor set'], '2 constructor set'],
+    [['1/2 tube socks', '1/2 tube socks'], '1 tube socks'],
     [['1/2 loaf bread', '1/2 loaf bread'], '1 loaf bread'],
   ])('keeps the unit as typed: %j', (lines, expected) => {
     expect(organized(lines)).toEqual([expected])
@@ -184,12 +214,17 @@ describe('duplicates', () => {
   describe('which row stays', () => {
     const row = (id: string, text: string, checked = false, section_id: string | null = null): Item => ({ id, text, checked, section_id })
 
-    it('the one with the lowest id, wherever it is, with the words, check mark and section the line is to have', () => {
-      const list = [row('c', '2 milk', false, 'A'), row('b', 'milk'), row('a', 'milk', true)]
+    it('the one with the lowest id, wherever it is, with the words and section the line is to have', () => {
+      const list = [row('c', '2 milk', false, 'A'), row('b', 'milk'), row('a', 'milk')]
       expect(planOrganize(sections('A'), list)).toMatchObject({
         removals: ['c', 'b'],
-        updates: [{ id: 'a', text: '3 milk', checked: false, section_id: 'A' }],
+        updates: [{ id: 'a', text: '3 milk', section_id: 'A' }],
       })
+    })
+
+    it('never a checked one, however low its id', () => {
+      const plan = planOrganize([], [row('a', 'milk', true), row('c', 'milk'), row('b', 'milk')])
+      expect(plan).toMatchObject({ removals: ['c'], updates: [] })
     })
 
     it('with the words of the first of them, or of the first plural one', () => {
@@ -205,11 +240,6 @@ describe('duplicates', () => {
       expect(organizePrompt(plan).message).toBe('Merge 1 duplicate?\n\n“milk” and “milk” become “milk”')
     })
 
-    it('where the first one still to buy was, rather than a checked one', () => {
-      const list = [row('a', 'milk', true), row('b', 'eggs'), row('c', 'milk')]
-      expect(planOrganize([], list)).toMatchObject({ orders: [['b', 'a']], sorted: 0 })
-    })
-
     it('in a section, where the first one in that section was', () => {
       const list = [row('a', 'milk'), row('b', 'eggs', false, 'A'), row('c', 'milk', false, 'A')]
       expect(after(list, planOrganize(sections('A'), list))).toEqual(['A:eggs', 'A:milk'])
@@ -221,7 +251,7 @@ describe('duplicates', () => {
     })
 
     // What keeps two devices from each deleting the row the other keeps: a row only ever goes in favour of a lower one.
-    it('by id alone, whatever the order, numbers, check marks and sections: two differing views never lose a line', () => {
+    it('by id alone, whatever the order, numbers, check marks and sections: two differing views never lose a line, and no checked row is touched', () => {
       let seed = 7
       const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
       const pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)]
@@ -243,7 +273,14 @@ describe('duplicates', () => {
           }
           return own.sort(() => rnd() - 0.5)
         }
-        const gone = new Set([view(), view()].flatMap((v) => planOrganize(sections('A', 'B'), v).removals))
+        const gone = new Set(
+          [view(), view()].flatMap((v) => {
+            const { removals, updates } = planOrganize(sections('A', 'B'), v)
+            const ticked = v.filter((r) => r.checked).map((r) => r.id)
+            expect([...removals, ...updates.map((u) => u.id)].filter((id) => ticked.includes(id))).toEqual([])
+            return removals
+          })
+        )
         removed += gone.size
         const left = rows.filter((r) => !gone.has(r.id)).map((r) => nameOf(r.text))
         expect(new Set(left), JSON.stringify(rows)).toEqual(new Set(rows.map((r) => nameOf(r.text))))
@@ -254,21 +291,16 @@ describe('duplicates', () => {
 
   describe('and check marks', () => {
     it.each<[string[], string[]]>([
-      [['✓milk', 'milk'], ['milk']],
-      [['milk', '✓milk'], ['milk']],
-      [['✓milk', '2 milk'], ['2 milk']],
-      [['✓2 milk', '2 milk'], ['2 milk']],
-      [['✓3 milk', '2 milk', 'milk'], ['3 milk']],
-      [['✓milk', '✓Milk'], ['✓milk']],
-      [['✓2 milk', '✓milk'], ['✓3 milk']],
-    ])('%j becomes %j', (lines, expected) => {
+      [['✓milk', 'milk'], ['✓milk', 'milk']],
+      [['milk', '✓milk'], ['milk', '✓milk']],
+      [['✓2 milk', '2 milk'], ['✓2 milk', '2 milk']],
+      [['✓milk', '✓Milk'], ['✓milk', '✓Milk']],
+      [['✓2 milk', '✓milk'], ['✓2 milk', '✓milk']],
+      // The unchecked ones among them still merge.
+      [['✓milk', 'milk', '2 milk'], ['✓milk', '3 milk']],
+      [['✓3 milk', '2 milk', 'milk', '✓milk'], ['✓3 milk', '3 milk', '✓milk']],
+    ])('never merges a checked line: %j becomes %j', (lines, expected) => {
       expect(organized(lines)).toEqual(expected)
-    })
-
-    it('keeps a checked line whose number the unchecked one does not say', () => {
-      expect(organized(['✓2 milk', 'milk'])).toEqual(['✓2 milk', 'milk'])
-      expect(organized(['✓1 lb apples', '2 lb apples'])).toEqual(['✓1 lb apples', '2 lb apples'])
-      expect(organized(['✓2 milk', '✓milk', 'milk'])).toEqual(['✓3 milk', 'milk'])
     })
 
     it('never changes what is checked', () => {
@@ -313,8 +345,9 @@ describe('sections', () => {
   it.each<[string, string[], string[]]>([
     ['they merge into the section', ['milk', 'A:milk'], ['A:milk']],
     ['with the sum', ['2 milk', 'A:milk'], ['A:3 milk']],
-    ['checked copies too', ['✓milk', 'A:milk'], ['A:milk']],
-    ['two checked', ['✓milk', 'A:✓milk'], ['A:✓milk']],
+    ['a checked line stays outside', ['✓milk', 'A:milk'], ['✓milk', 'A:milk']],
+    ['two checked: both stay', ['✓milk', 'A:✓milk'], ['✓milk', 'A:✓milk']],
+    ['a checked line in another section does not keep the unchecked ones apart', ['milk', 'A:milk', 'B:✓milk'], ['A:milk', 'B:✓milk']],
     ['two different sections: both stay', ['A:milk', 'B:milk'], ['A:milk', 'B:milk']],
     ['two sections and none: all three stay', ['milk', 'A:milk', 'B:milk'], ['milk', 'A:milk', 'B:milk']],
     ['each section merges its own', ['A:milk', 'A:milk', 'B:milk', 'milk', 'milk'], ['A:milk', 'B:milk', 'milk']],
@@ -341,7 +374,7 @@ describe('what is said', () => {
   it('asks, with the numbers and the duplicates', () => {
     expect(prompt(['bread', '2 milk', 'milk', '✓Kale', 'kale'])).toEqual({
       title: 'Organize list',
-      message: 'Merge 2 duplicates and sort 3 items by category?\n\n“2 milk” and “milk” become “3 milk”\n“Kale” (checked) and “kale” become “kale”',
+      message: 'Merge 1 duplicate and sort 4 items by category?\n\n“2 milk” and “milk” become “3 milk”',
       nothing: false,
     })
     expect(prompt(['milk', 'milk']).message).toBe('Merge 1 duplicate?\n\n“milk” and “milk” become “milk”')

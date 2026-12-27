@@ -13,13 +13,13 @@
  *  - counts add up, and a line without a number counts as one ("2 milk" and "milk": "3 milk");
  *  - the same unit adds up ("1 lb apples" and "2 lb apples"); another unit, or none, stays apart;
  *  - a number that may not be a count ("6 pack beer", "2-3 limes", "1 can opener") is never merged.
- * CHECK MARKS: a checked line goes in favour of an unchecked one when it has no
- * number of its own, or the same one. Checked lines merge among themselves.
+ * CHECK MARKS: only unchecked lines merge. A checked line is never merged, and a
+ * check mark is never written: an old checked row that stood for a new line
+ * would be cleared, or shown as bought, by a device that has not synced yet.
  * SECTIONS: lines in one section and lines in none merge, into that section.
  * Different sections are left alone.
- * WHICH ROW STAYS: always the one with the lowest id, which takes the words,
- * check mark and section the line is to have, and the place of the first of
- * them. Two devices that organize before they have synced see different orders,
+ * WHICH ROW STAYS: always the one with the lowest id, which takes the words and
+ * section the line is to have, and the place of the first of them. Two devices that organize before they have synced see different orders,
  * numbers and check marks; if they chose by those, each could delete the row the
  * other kept. By id, a row only ever goes in favour of a lower one.
  *
@@ -43,7 +43,7 @@ export interface OrganizePlan {
   /** Rows to delete. */
   removals: string[]
   /** What the rows that stay have to say, where it is not what they say now. */
-  updates: { id: string; text?: string; checked?: boolean; section_id?: string | null }[]
+  updates: { id: string; text?: string; section_id?: string | null }[]
   /** For each section (or the whole list) that is out of order: the ids of what stays, in their new order. */
   orders: string[][]
   /** How many items those are. */
@@ -87,10 +87,14 @@ const KINDS = new Set(
  * the unit part of a name ("16 oz cups", "1 can opener", "1 pound cake").
  */
 const NOT_MEASURED = new Set(
-  'bag baggie bottle bowl box bucket can canister carton case container crate cup dish glass jar jug lid mug pan pitcher plate pot sack tin tray tub tumbler band blender blower bracket brush cake cam clamp clip crusher cutter dispenser fork grater holder knife lamp opener peeler press puzzle rack scoop sheet shirt spoon string toaster'.split(' ')
+  'bag baggie bottle bowl box bucket can canister carton case container crate cup dish glass jar jug lid mug pan pitcher plate pot sack tin tray tub tumbler band blender blower bracket brush cake cam clamp clip cooler crusher cutter dispenser dumbbell fan foil fork grater holder hook knife lamp opener peeler press puzzle rack saucepan scoop sheet shirt skillet spoon string tank thermos toaster'.split(' ')
 )
 /** Words for an amount that are no unit of the shared parser: "1 loaf bread", "1 pair socks". */
-const MANY: Record<string, string> = { loaf: 'loaves', tube: 'tubes', roll: 'rolls', case: 'cases', carton: 'cartons', tub: 'tubs', pair: 'pairs' }
+const MANY = new Map(Object.entries({ loaf: 'loaves', tube: 'tubes', roll: 'rolls', case: 'cases', carton: 'cartons', tub: 'tubs', pair: 'pairs' }))
+/** After one of those words, and no "of", these may make it part of a name ("tube socks", "loaf pan", "case study"). */
+const PART_OF_A_NAME = new Set([...NOT_MEASURED, 'bar', 'light', 'sock', 'study', 'top', 'toy'])
+/** A digit of another script, or a full-width one: a number that is not read. */
+const OTHER_DIGITS = /[^\P{Nd}0-9]/u
 /** Units that are written the same for one and for more. */
 const INVARIABLE = new Set(['g', 'kg', 'ml', 'l', 'oz', 'lb', 'tsp', 'tbsp', 'fl oz'])
 /** As a single word, the singular of these is another thing: "pepper" and "peppers". */
@@ -106,6 +110,9 @@ function nameKey(name: string): string {
   if (words.length === 1 && OTHER_WHEN_PLURAL.has(words[0])) return words[0]
   return words.map(singularizeWord).join(' ')
 }
+/** Whether one of `words` is among the words of `what`, in one or more ("thermos", "bags"). */
+const holds = (what: string, words: ReadonlySet<string>) =>
+  what.toLowerCase().split(/[^\p{L}]+/u).some((w) => words.has(w) || words.has(singularizeWord(w)))
 const isPlural = (name: string) => {
   const last = name.toLowerCase().split(' ').pop()!
   return singularizeWord(last) !== last
@@ -119,6 +126,8 @@ function readLine(text: string): Line {
     if (!/^(?:\p{L}|\d+(?:\.\d+)?%)/u.test(name) || NUMBER.test(name)) return plain(null)
     return { quantity, unit, word, name, key: nameKey(name), of }
   }
+  // Not merged at all: two such lines may each be a count, and one of them would go.
+  if (OTHER_DIGITS.test(clean)) return plain(null)
   if (NUMBERED_NAMES.test(clean)) return plain(nameKey(clean))
 
   const times = TIMES.exec(clean)
@@ -136,8 +145,7 @@ function readLine(text: string): Line {
       const size = quantity > 1 && !INVARIABLE.has(word.toLowerCase()) && !/s$/i.test(word)
       const what = after.replace(/^of /i, '')
       const [first, second] = what.split(' ')
-      const thing = what.toLowerCase().split(/[^\p{L}]+/u).some((w) => NOT_MEASURED.has(singularizeWord(w)))
-      if (size || thing || (second && canonicalUnit(first))) return plain(null)
+      if (size || holds(what, NOT_MEASURED) || (second && canonicalUnit(first))) return plain(null)
       return counted(quantity, unit, what, word, what !== after)
     }
     if (quantity !== null && gap !== '') {
@@ -179,15 +187,17 @@ function unitWord(entries: readonly Entry<Item>[], quantity: number, standard: s
   return canonicalUnit(many) === entries[0].line.unit ? many : standard
 }
 
-/** "loaf bread" as more than one: "loaves bread". */
-const inNumber = (name: string, quantity: number) =>
-  quantity > 1 ? name.replace(/^(\p{L}+)(?= )/u, (word) => {
-    const many = MANY[word.toLowerCase()]
-    return many ? word[0] + many.slice(1) : word
-  }) : name
+/** "loaf bread" as more than one: "loaves bread". null: the first word may be part of the name, so nothing is added up. */
+function inNumber(name: string, quantity: number): string | null {
+  const [, first = '', rest = ''] = /^(\p{L}+) (.+)$/u.exec(name) ?? []
+  const many = MANY.get(first.toLowerCase())
+  if (quantity <= 1 || !many) return name
+  if (!/^of /i.test(rest) && holds(rest, PART_OF_A_NAME)) return null
+  return `${first[0]}${many.slice(1)} ${rest}`
+}
 
 /** "3 lb apples", or null when it cannot be written so that it reads back as the same thing. */
-function sumText(entries: readonly Entry<Item>[], name: string): { text: string; quantity: number } | null {
+function sumText(entries: readonly Entry<Item>[], name: string): string | null {
   const { unit, key } = entries[0].line
   // A line without a number is one. Several of them are one entry typed twice.
   const bare = entries.some((e) => e.line.quantity === null) ? 1 : 0
@@ -196,62 +206,48 @@ function sumText(entries: readonly Entry<Item>[], name: string): { text: string;
   // "1 1/2 cups": the number, and the unit's usual word.
   const [, number, standard] = /^(.*?)(?: (fl oz|[a-z]+))?$/.exec(formatQuantity(quantity, unit))!
   const head = unit ? `${number} ${unitWord(entries, quantity, standard)}` : number
-  const text = `${head} ${of}${unit ? name : inNumber(name, quantity)}`
+  const counted = unit ? name : inNumber(name, quantity)
+  if (counted === null) return null
+  const text = `${head} ${of}${counted}`
   const back = readLine(text)
   const same = back.key === key && back.unit === unit && back.quantity !== null && Math.abs(back.quantity - quantity) < 1e-9
-  return same ? { text, quantity } : null
+  return same ? text : null
 }
 
 /** The line that stays: by id, which every device has the same. */
 const lowest = <I extends Item>(entries: readonly Entry<I>[]) => entries.reduce((a, e) => (e.item.id < a.item.id ? e : a))
 
-/** What one line for `entries` (same name, unit and check mark) says. null: they cannot be added up. */
-function combined(entries: readonly Entry<Item>[]): { text: string; quantity: number | null } | null {
-  if (entries.length === 1) return { text: entries[0].item.text, quantity: entries[0].line.quantity }
+/** What one line for `entries` (same name and unit) says. null: they cannot be added up. */
+function combined(entries: readonly Entry<Item>[]): string | null {
   const plural = entries.find((e) => isPlural(e.line.name))
   // No numbers: the words of the first line, or of the first plural one.
-  if (entries.every((e) => e.line.quantity === null)) return { text: (plural ?? entries[0]).item.text, quantity: null }
+  if (entries.every((e) => e.line.quantity === null)) return (plural ?? entries[0]).item.text
   return sumText(entries, (plural ?? entries[0]).line.name)
 }
 
 /** Splits one name's lines into those that may merge: one section with the lines of none, or else each place alone. */
 function clusters<I extends Item>(entries: readonly Entry<I>[]): Entry<I>[][] {
   const places = [...new Set(entries.flatMap((e) => (e.place === null ? [] : [e.place])))]
-  const unchecked = entries.filter((e) => !e.item.checked)
-  // A checked line's section does not take an unchecked line: that one is still to buy, where it is.
-  if (places.length === 1 && (unchecked.length === 0 || unchecked.some((e) => e.place === places[0]))) return [[...entries]]
+  if (places.length === 1) return [[...entries]]
   return [null, ...places].map((place) => entries.filter((e) => e.place === place))
 }
 
 function mergeCluster<I extends Item>(cluster: readonly Entry<I>[], plan: OrganizePlan): void {
+  if (cluster.length < 2) return
+  const text = combined(cluster)
+  if (text === null) return
   const home = cluster.find((e) => e.place !== null)?.place ?? null
-  const unchecked = cluster.filter((e) => !e.item.checked)
-  const checked = cluster.filter((e) => e.item.checked)
-  const open = unchecked.length > 0 ? combined(unchecked) : null
-  const done = checked.length > 0 ? combined(checked) : null
-  // The checked ones say nothing the unchecked line does not.
-  const absorbed = !!open && !!done && (done.quantity === null || done.quantity === open.quantity)
-
-  for (const [merged, entries, isChecked] of [
-    [open, absorbed ? cluster : unchecked, false],
-    [done, absorbed ? [] : checked, true],
-  ] as const) {
-    if (!merged || entries.length < 2) continue
-    const { text } = merged
-    const keeper = lowest(entries)
-    const at = entries.some((e) => e.place === home) ? home : keeper.place
-    const patch = {
-      ...(text !== keeper.item.text && { text }),
-      ...(keeper.item.checked !== isChecked && { checked: isChecked }),
-      ...(keeper.place !== at && { section_id: at }),
-    }
-    if (Object.keys(patch).length > 0) plan.updates.push({ id: keeper.item.id, ...patch })
-    keeper.slot = entries.find((e) => e.place === at && e.item.checked === isChecked)!.slot
-    keeper.place = at
-    keeper.text = text
-    plan.removals.push(...entries.filter((e) => e !== keeper).map((e) => e.item.id))
-    plan.merges.push({ from: entries.map((e) => (e.item.checked && !isChecked ? `“${e.item.text}” (checked)` : `“${e.item.text}”`)), to: text })
+  const keeper = lowest(cluster)
+  const patch = {
+    ...(text !== keeper.item.text && { text }),
+    ...(keeper.place !== home && { section_id: home }),
   }
+  if (Object.keys(patch).length > 0) plan.updates.push({ id: keeper.item.id, ...patch })
+  keeper.slot = cluster.find((e) => e.place === home)!.slot
+  keeper.place = home
+  keeper.text = text
+  plan.removals.push(...cluster.filter((e) => e !== keeper).map((e) => e.item.id))
+  plan.merges.push({ from: cluster.map((e) => `“${e.item.text}”`), to: text })
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +260,8 @@ export function planOrganize(sections: readonly { id: string; name: string }[], 
 
   const same = new Map<string, typeof entries>()
   for (const e of entries) {
-    if (e.line.key === null || e.line.key === '') continue
+    // Checked lines are left as they are (CHECK MARKS above).
+    if (e.item.checked || e.line.key === null || e.line.key === '') continue
     const key = `${e.line.unit} ${e.line.key}`
     same.set(key, [...(same.get(key) ?? []), e])
   }

@@ -89,11 +89,11 @@ describe('Organize', () => {
     const { id } = app.db.get<{ id: string }>("SELECT id FROM lists WHERE name = 'Weekend'")!
     await repos.listItems.create({ list_id: id, text: 'kale' })
     await app.answerAlert('Organize')
-    expect(app.natives.alerts.at(-1)?.message).toBe('Merge 1 duplicate and sort 2 items by category?\n\n“kale” (checked) and “kale” become “kale”')
+    // The checked "kale" is not merged with the new one: only the order is at stake.
+    expect(app.natives.alerts.at(-1)?.message).toBe('Sort 3 items by category?')
     expect(stored(app)).toEqual(['bread', '✓ kale', 'kale'])
     await app.answerAlert('Organize')
-    // The unchecked one stays.
-    expect(stored(app)).toEqual(['kale', 'bread'])
+    expect(stored(app)).toEqual(['✓ kale', 'kale', 'bread'])
   })
 
   it('is not there on a to-do list', async () => {

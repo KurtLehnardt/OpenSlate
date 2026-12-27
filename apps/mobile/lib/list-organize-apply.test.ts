@@ -63,6 +63,16 @@ describe('organizeList', () => {
     expect(await written()).toEqual([])
   })
 
+  it('asks again when a line it would merge was checked while the question was up', async () => {
+    const asked = await ask()
+    await repos.listItems.toggle('i1', true)
+    await clearLog()
+    const result = await organizeList(repos, 'l1', asked)
+    expect(result.done).toBe(false)
+    expect(result.plan.removals).toEqual([])
+    expect(await written()).toEqual([])
+  })
+
   it('a change that does not alter what happens is kept: an item checked while the question was up', async () => {
     const asked = await ask()
     await repos.listItems.toggle('i0', true)

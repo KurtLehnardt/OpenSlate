@@ -111,9 +111,10 @@ describe('Organize while another device is offline', () => {
 
 // Two devices with one difference they have not synced each organize. They must keep the same row: a row chosen by
 // what differs would be another one on each, and each would delete the other's.
-const DIFFERENCES: [string, string[], (phone: SimDevice) => Promise<unknown>, { iPad: string; phone: string }][] = [
-  // [what the phone did, the two lines, it, the line both end with, by which device organized last]
-  ['ticked one', ['bread', 'bread'], (p) => p.update('list_items', 'i10', { checked: 1 }), { iPad: 'bread', phone: 'bread' }],
+const DIFFERENCES: [string, string[], (phone: SimDevice) => Promise<unknown>, { iPad: string; phone: string }, checked?: number][] = [
+  // [what the phone did, the two lines, it, the line both end with, by which device organized last, whether it is checked]
+  // The tick stays, and the bare twin went on the iPad: two lines without a number are one entry.
+  ['ticked one', ['bread', 'bread'], (p) => p.update('list_items', 'i10', { checked: 1 }), { iPad: 'bread', phone: 'bread' }, 1],
   ['gave one a number', ['bread', '2 bread'], (p) => p.update('list_items', 'i10', { text: '3 bread' }), { iPad: '3 bread', phone: '5 bread' }],
   ['moved one up with the arrows', ['bread', 'bread'], (p) => p.listChange((r) => stepItem(r, 'l1', 'i11', 'up')), { iPad: 'bread', phone: 'bread' }],
   ['made one plural', ['apple', 'apple'], (p) => p.update('list_items', 'i11', { text: 'apples' }), { iPad: 'apples', phone: 'apples' }],
@@ -129,7 +130,7 @@ const DIFFERENCES: [string, string[], (phone: SimDevice) => Promise<unknown>, { 
 ]
 
 describe.each(['iPad', 'phone'] as const)('two devices that differ both organize, the %s last', (last) => {
-  it.each(DIFFERENCES)('when the phone %s', async (_what, texts, change, expected) => {
+  it.each(DIFFERENCES)('when the phone %s', async (_what, texts, change, expected, checked = 0) => {
     const { ipad, phone, settle } = await pair(texts)
     await syncUntilQuiet([ipad, phone])
     await change(phone)
@@ -141,7 +142,7 @@ describe.each(['iPad', 'phone'] as const)('two devices that differ both organize
     const name = expected.iPad.split(' ').pop()!.replace(/s$/, '')
     expect(after.texts.filter((t) => t.includes(name))).toEqual([expected[last]])
     const rows = (await ipad.all('list_items')).filter((r) => String(r.text).includes(name))
-    expect(rows.map((r) => [r.id, r.checked])).toEqual([['i10', 0]])
+    expect(rows.map((r) => [r.id, r.checked])).toEqual([['i10', checked]])
   })
 })
 
@@ -156,5 +157,31 @@ describe.each<[string, (phone: SimDevice) => Promise<unknown>, string[]]>([
     phone.tick(180_000)
     await change(phone)
     expect((await settle()).texts.filter((t) => t !== 'Milk')).toEqual(left)
+  })
+})
+
+// An old checked "milk" has the lower id, and "milk" is added again on the iPad. Had Organize let the old row stand
+// for the new one, a phone that had not heard of it would clear it, or move it and show it as bought.
+const CHECKED_MILK: [string, (phone: SimDevice) => Promise<unknown>][] = [
+  ['clears the checked items', (p) => p.listChange((r) => r.listItems.clearChecked('l1'))],
+  ['moves the checked milk with the arrows', (p) => p.listChange((r) => stepItem(r, 'l1', 'i10', 'down'))],
+  ['moves another item past the checked milk', (p) => p.listChange((r) => stepItem(r, 'l1', 'i11', 'up'))],
+  ['organizes', organize],
+]
+
+describe.each(['iPad', 'phone'] as const)('milk to buy beside an old checked milk, the %s last', (last) => {
+  it.each(CHECKED_MILK)('is still to buy when the phone %s', async (_what, change) => {
+    const { ipad, phone, settle } = await pair(['milk', 'bread', 'kale'])
+    await ipad.remove('list_items', 'li1')
+    await ipad.update('list_items', 'i10', { checked: 1 })
+    await syncUntilQuiet([ipad, phone])
+    await ipad.insert('list_items', { id: 'i50', list_id: 'l1', text: 'milk', sort_order: 50 })
+    if (last === 'phone') phone.tick(120_000)
+    else ipad.tick(120_000)
+    await organize(ipad)
+    await change(phone)
+    await settle()
+    const milk = (await ipad.all('list_items')).filter((r) => r.text === 'milk' && !r.checked)
+    expect(milk.map((r) => r.id)).toEqual(['i50'])
   })
 })
