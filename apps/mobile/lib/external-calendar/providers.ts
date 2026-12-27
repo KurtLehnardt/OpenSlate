@@ -357,11 +357,12 @@ export function useExternalEvents(
   hasRange.current = range !== null
   const wantStatus = options.status === true
   // Asked again with the events, when a table that decides about them changes.
-  const selectionKey = [EXTERNAL_EVENTS_KEY, wantStatus ? 'selection' : 'no-selection']
   const { data: selections } = useQuery({
-    queryKey: selectionKey,
-    queryFn: () => readSelections(queryClient.getQueryData<ProviderSelection[]>(selectionKey)),
+    queryKey: [EXTERNAL_EVENTS_KEY, 'selection'],
+    queryFn: ({ queryKey }) => readSelections(queryClient.getQueryData<ProviderSelection[]>(queryKey)),
     enabled: wantStatus,
+    // Without `status` the caller is not drawn again for what another screen asked.
+    notifyOnChangeProps: wantStatus ? undefined : [],
   })
   const [merge] = useState(() => createExternalCombine(() => hasRange.current))
   const [withStatus] = useState(() => createExternalStatusCombine(merge))

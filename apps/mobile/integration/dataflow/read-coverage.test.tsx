@@ -49,6 +49,11 @@ const NOT_REFRESHED: { key: KeyPattern; tables: string[]; why: string }[] = [
     why: 'Only the time zone matters, and the range in the key moves with it. Another household setting must not expand every subscribed calendar again (PR #332).',
   },
   {
+    key: ['external-events', 'selection'],
+    tables: ['households'],
+    why: 'Only the id of the household, to find its subscriptions, and that does not change.',
+  },
+  {
     key: ['event', DEVICE_REF],
     tables: ['kv'],
     why: 'Which members a device calendar is for. Only this device writes it, on a settings screen that never opens over the event, and the event is read again each time it opens. Any other setting would read EventKit again.',
@@ -137,6 +142,8 @@ beforeAll(async () => {
     await visit('/settings/calendars')
     await visit('/settings/appearance')
     await visit('/settings/today')
+    await app.press('Show Today')
+    await visit('/today')
 
     // What HouseholdContext's refresh() reads.
     const { loadHouseholdSnapshot } = await import('../../lib/household/current-member')

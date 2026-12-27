@@ -872,12 +872,13 @@ describe('reading', () => {
     expect([app.screen.has('Nothing planned today'), app.screen.queryByLabel('Try again')]).toEqual([true, null])
     const reads = readsFrom(app)
     await app.advance(6 * MINUTE)
-    // Nor does a visit to another tab read anything: without a calendar that polls, nothing is late.
+    expect(reads).toEqual([])
+    // Nor is anything late after a visit to another tab. The first visit writes to the settings table, which reads.
     await app.press('Tasks tab')
     await app.advance(6 * MINUTE)
     const before = reads.length
     await app.press('Today tab')
-    expect(reads.slice(before).filter((key) => key.includes('external-events'))).toEqual([])
+    expect(reads.slice(before)).toEqual([])
   })
 
   it('back on the calendar tab nothing is read again for the time that passed, as before', async () => {
@@ -1086,9 +1087,9 @@ describe('the heights of what could not be read', () => {
     const meals = await readsOf('meal_series', mealsFail)
     await app.press('Today tab')
     await app.advance(2_000)
-    let box: Element | null = app.screen.getByText(words)
-    while (box && !('__onLayout' in box)) box = box.parentElement
-    await act(async () => layout(box as HTMLElement, 880, 300))
+    let box: HTMLElement = app.screen.getByText(words)
+    while (!(box as { __onLayout?: unknown }).__onLayout) box = box.parentElement!
+    await act(async () => layout(box, 880, 300))
     await app.waitForIdle()
     expect(planned.heights).toEqual(keys)
     meals.each = async () => {}
