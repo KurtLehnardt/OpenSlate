@@ -23,6 +23,8 @@ export function useSetTextDisplay(): (change: Partial<TextDisplay>) => Promise<v
   return useCallback(
     async (change: Partial<TextDisplay>) => {
       try {
+        // A read still on its way (an earlier tap's) would land on top of this choice.
+        await queryClient.cancelQueries({ queryKey: TEXT_DISPLAY_KEY })
         // Never a change on top of the defaults: a tap before the first read would lose what is stored.
         const current = queryClient.getQueryData<TextDisplay>(TEXT_DISPLAY_KEY) ?? (await loadTextDisplay(await getDb()))
         const next = { ...current, ...change }

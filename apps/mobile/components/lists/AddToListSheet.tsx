@@ -333,7 +333,7 @@ const makeStyles = (colors: Palette) =>
     },
     headerButton: { minWidth: 72, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
     headerButtonText: { fontSize: 16, color: colors.textSecondary },
-    title: { fontSize: 17, fontWeight: '600', color: colors.textPrimary },
+    title: { flexShrink: 1, fontSize: 17, fontWeight: '600', color: colors.textPrimary },
     content: { padding: spacing.lg, gap: spacing.lg },
     block: { gap: spacing.sm },
     heading: { fontSize: 16, fontWeight: '700', color: colors.textPrimary },

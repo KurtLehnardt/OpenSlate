@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { getDb, getRepos } from '../lib/db/client'
 import { mark, markError } from '../lib/startup/trace'
 import { ALL_TABLES, subscribe } from '../lib/db/bus'
@@ -155,10 +156,13 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
     }
   }, [])
 
+  const queryClient = useQueryClient()
   const retry = useCallback(async () => {
     setLoading(true)
+    // What failed along with it, such as the stored text size (#255), is read again too.
+    void queryClient.refetchQueries({ predicate: (query) => query.state.status === 'error' })
     await refresh()
-  }, [refresh])
+  }, [refresh, queryClient])
 
   useEffect(() => {
     void refresh()

@@ -161,7 +161,7 @@ const makeStyles = (colors: Palette) =>
     panel: { gap: spacing.sm },
     weekRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     weekButton: { width: MIN_TAP_TARGET, height: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
-    weekLabel: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+    weekLabel: { flexShrink: 1, textAlign: 'center', fontSize: 16, fontWeight: '600', color: colors.textPrimary },
     lockedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     lockedChip: {
       minHeight: MIN_TAP_TARGET,
