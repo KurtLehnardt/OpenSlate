@@ -71,12 +71,16 @@ describe('the calendar hides the meal events of a hidden category', () => {
 })
 
 describe('the Calendar screen applies it', () => {
-  // There is no renderer for the whole Calendar screen here, so this reads its source, as lib/external-calendar/a11y.test.ts does.
-  const src = readFileSync(join(import.meta.dirname, '..', 'app', '(tabs)', 'calendar', 'index.tsx'), 'utf8')
+  // There is no renderer for the whole Calendar screen here, so this reads the source, as lib/external-calendar/a11y.test.ts does.
+  const read = (...path: string[]) => readFileSync(join(import.meta.dirname, '..', ...path), 'utf8')
+  const screen = read('app', '(tabs)', 'calendar', 'index.tsx')
+  const src = read('hooks', 'useCalendarEvents.ts')
 
   it("to the month's events and to the split view's day pane, from the household's hidden categories", () => {
-    expect(src).toMatch(/withoutHiddenMealEvents\(localEventsAll, hiddenMealTypes\)/)
-    expect(src).toMatch(/withoutHiddenMealEvents\(dayQueryLocalAll, hiddenMealTypes\)/)
+    // Both read through useCalendarEvents, which leaves them out.
+    expect(screen).toMatch(/useCalendarEvents\(dateRange\)/)
+    expect(screen).toMatch(/useCalendarEvents\(dayQuery,/)
+    expect(src).toMatch(/withoutHiddenMealEvents\(localAll, hiddenMealTypes\)/)
     expect(src).toMatch(/categoriesOf\(household\?\.settings\)/)
   })
 })
