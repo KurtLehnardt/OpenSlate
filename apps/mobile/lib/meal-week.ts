@@ -1,3 +1,4 @@
+import { MEAL_WEEK_START, weekColumn, type WeekStartDay } from './calendar-display'
 import { householdDateKey } from './dates'
 
 /**
@@ -9,8 +10,6 @@ import { householdDateKey } from './dates'
  * on calendar days (UTC-midnight anchors, which have no DST), not on `+24h`
  * instants, so DST transition weeks still yield seven consecutive keys.
  */
-
-export type WeekStartsOn = 0 | 1 // 0 = Sunday, 1 = Monday
 
 interface Ymd {
   y: number
@@ -49,13 +48,11 @@ export function addDaysToKey(key: string, days: number): string {
 export function weekStart(
   now: Date,
   tz: string | null | undefined,
-  weekStartsOn: WeekStartsOn = 1
+  weekStartsOn: WeekStartDay = MEAL_WEEK_START
 ): string {
   const today = householdDateKey(now, tz)
   if (!today) return ''
-  const dow = anchor(parseKey(today)).getUTCDay() // 0 = Sunday
-  const back = (dow - weekStartsOn + 7) % 7
-  return addDaysToKey(today, -back)
+  return addDaysToKey(today, -weekColumn(anchor(parseKey(today)).getUTCDay(), weekStartsOn))
 }
 
 /**
@@ -66,7 +63,7 @@ export function weekDateKeys(
   now: Date,
   tz: string | null | undefined,
   offsetWeeks = 0,
-  weekStartsOn: WeekStartsOn = 1
+  weekStartsOn: WeekStartDay = MEAL_WEEK_START
 ): string[] {
   const start = weekStart(now, tz, weekStartsOn)
   if (!start) return []
@@ -101,12 +98,11 @@ export function weekOffsetOf(
   day: string,
   now: Date,
   tz: string | null | undefined,
-  weekStartsOn: WeekStartsOn = 1
+  weekStartsOn: WeekStartDay = MEAL_WEEK_START
 ): number | null {
   if (!DATE_KEY.test(day) || formatAnchor(anchor(parseKey(day))) !== day) return null
   const current = weekStart(now, tz, weekStartsOn)
   if (!current) return null
-  const dow = anchor(parseKey(day)).getUTCDay()
-  const first = addDaysToKey(day, -((dow - weekStartsOn + 7) % 7))
+  const first = addDaysToKey(day, -weekColumn(anchor(parseKey(day)).getUTCDay(), weekStartsOn))
   return Math.round((anchor(parseKey(first)).getTime() - anchor(parseKey(current)).getTime()) / (7 * 86_400_000))
 }

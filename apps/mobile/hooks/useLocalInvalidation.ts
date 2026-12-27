@@ -75,6 +75,7 @@ export function invalidatePlan(queryClient: QueryClient, plan: InvalidationPlan)
  *   ['weather']                           (kv: hooks/useWeather.ts, the weather settings and the cached forecast)
  *   ['device-mode']                       (kv: hooks/useDeviceMode.ts, the shared display setting, issue #366)
  *   ['countdowns-always']                 (kv: hooks/useCountdowns.ts, "Always show countdowns", issue #248)
+ *   ['calendar-display']                  (kv: hooks/useCalendarDisplay.ts, week start, dim past, shade weekends, #254)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -89,7 +90,7 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   members: ['events', 'event', 'tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
   // kv also feeds HouseholdContext (HOUSEHOLD_CONTEXT_TABLES); this key is the screensaver settings (device-local).
-  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always'],
+  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always', 'calendar-display'],
   pantry_items: ['pantry'],
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],

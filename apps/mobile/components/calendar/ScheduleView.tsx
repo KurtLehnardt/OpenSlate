@@ -14,6 +14,9 @@ import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
 import { calTimed } from '../../lib/calendar-trace'
 import { resolveEventColor } from '../../lib/event-colors'
+import { isWeekend } from '../../lib/calendar-display'
+import { usePastEvents } from '../../hooks/usePastEvents'
+import { useTodayKey } from '../../hooks/useTodayKey'
 
 interface CalendarEvent {
   id: string
@@ -41,7 +44,10 @@ interface ScheduleViewProps {
   isLoadingMore?: boolean
   /** Show only the selected day (used beside the month grid on wide screens). */
   singleDay?: boolean
-  /** Household timezone, used by `singleDay` to match the month grid's days. */
+  /** Draw events that have ended fainter. */
+  dimPast?: boolean
+  shadeWeekends?: boolean
+  /** Household timezone: `singleDay` matches the month grid's days with it, and `dimPast` reads "now" in it. */
   householdTimezone?: string
   /** Pull to refresh: the list is read again (device calendar events are read live). */
   onRefresh?: () => void
@@ -108,12 +114,19 @@ export default function ScheduleView({
   householdTimezone,
   onRefresh,
   refreshing = false,
+  dimPast = false,
+  shadeWeekends = false,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
   const { formatTimeRange, preference: timeFormat } = useTimeFormat()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
+  const isPast = usePastEvents(events, householdTimezone, dimPast)
+  // The list draws its rows again when this changes.
+  // The "Today" heading is the device's day (isToday above), so the device's midnight moves it.
+  const todayKey = useTodayKey()
+  const drawnWith = useMemo(() => [timeFormat, isPast, shadeWeekends, todayKey], [timeFormat, isPast, shadeWeekends, todayKey])
 
   const sections: Section[] = useMemo(() => {
     if (singleDay) {
@@ -173,9 +186,10 @@ export default function ScheduleView({
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) => {
       const today = isToday(section.dateKey)
+      const weekend = shadeWeekends && isWeekend(new Date(section.dateKey + 'T00:00:00').getDay())
       return (
         <View
-          style={[styles.sectionHeader, today && { backgroundColor: colors.primaryLight }]}
+          style={[styles.sectionHeader, weekend && styles.weekend, today && { backgroundColor: colors.primaryLight }]}
         >
           <Text style={[styles.sectionHeaderText, today && { color: accent }]}>
             {section.title}
@@ -188,7 +202,7 @@ export default function ScheduleView({
         </View>
       )
     },
-    [accent, colors.primaryLight, badgeFont, styles]
+    [accent, colors.primaryLight, badgeFont, styles, shadeWeekends]
   )
 
   const eventTimes = useCallback(
@@ -210,6 +224,9 @@ export default function ScheduleView({
       }
 
       const event = item
+      const past = isPast(event)
+      const color = getEventColor(event, accent, colors)
+      // A past event has no alpha on its words: they take the secondary colour, which reads at 4.5:1.
       return (
         <TouchableOpacity
           style={styles.eventItem}
@@ -217,23 +234,23 @@ export default function ScheduleView({
           accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
           accessibilityRole="button"
         >
-          <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent, colors) }]} />
+          <View style={[styles.colorDot, past ? [styles.pastDot, { borderColor: color }] : { backgroundColor: color }]} />
           <View style={styles.eventContent}>
             <Text style={styles.eventTime}>{eventTimes(event)}</Text>
-            <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
+            <Text style={[styles.eventTitle, past && styles.pastTitle]} numberOfLines={1}>{event.title}</Text>
             {event.location && (
-              <Text style={styles.eventLocation} numberOfLines={1}>{event.location}</Text>
+              <Text style={[styles.eventLocation, past && styles.pastLocation]} numberOfLines={1}>{event.location}</Text>
             )}
           </View>
           {event.assignees && event.assignees.length > 0 ? (
             <View style={styles.avatars}>
-              <MemberAvatarStack members={event.assignees} size={28} />
+              <MemberAvatarStack members={event.assignees} size={28} dim={past} />
             </View>
           ) : null}
         </TouchableOpacity>
       )
     },
-    [onSelectEvent, accent, colors, styles, eventTimes]
+    [onSelectEvent, accent, colors, styles, eventTimes, isPast]
   )
 
   const renderFooter = useCallback(() => {
@@ -250,7 +267,7 @@ export default function ScheduleView({
       sections={sections}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
-      extraData={timeFormat}
+      extraData={drawnWith}
       keyExtractor={(item) => item.id}
       stickySectionHeadersEnabled
       onRefresh={onRefresh}
@@ -280,6 +297,20 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     backgroundColor: colors.background,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
+  },
+  weekend: {
+    backgroundColor: colors.surfaceSecondary,
+  },
+  // A ring, not a faded dot: a pale mark this small would vanish.
+  pastDot: {
+    borderWidth: 2,
+  },
+  pastTitle: {
+    fontWeight: '400',
+    color: colors.textSecondary,
+  },
+  pastLocation: {
+    color: colors.textSecondary,
   },
   sectionHeaderText: {
     fontSize: 14,

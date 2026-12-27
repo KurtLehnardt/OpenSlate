@@ -15,6 +15,7 @@ vi.mock('react-native', async () => {
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: undefined }) }))
 vi.mock('../../lib/db/client', () => ({ getRepos: async () => ({}) }))
+vi.mock('../../hooks/useCalendarDisplay', () => ({ useCalendarDisplay: () => ({ weekStart: null, dimPast: false, shadeWeekends: false, loaded: true }) }))
 vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ formatHHmm: (v: string) => v, timeOptions: () => [] }) }))
 vi.mock('../layout/ScreenContainer', async () => {
   const { createElement: h } = await import('react')

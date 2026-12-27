@@ -18,6 +18,8 @@ import {
   type RepeatFreq,
   type WeekdayCode,
 } from '../../lib/event-repeat'
+import { calendarWeekStart, orderedWeekdays } from '../../lib/calendar-display'
+import { useCalendarDisplay } from '../../hooks/useCalendarDisplay'
 
 interface CustomRepeatEditorProps {
   value: CustomRepeat
@@ -77,6 +79,8 @@ export function CustomRepeatEditor({
   defaultEndDate,
 }: CustomRepeatEditorProps) {
   const { accent, colors } = useAppTheme()
+  // The chips stand in the order of the week; what is saved stays in the order of the rule.
+  const weekStart = calendarWeekStart(useCalendarDisplay().weekStart)
   const startDay = weekdayOf(startDate)
   // An empty weekday list means the start date's weekday; show it selected. A locked day is always shown selected.
   const listed: WeekdayCode[] = value.byDay.length > 0 ? value.byDay : [startDay]
@@ -190,7 +194,7 @@ export function CustomRepeatEditor({
         <>
           <Text style={[styles.label, { color: colors.textPrimary }]}>On</Text>
           <View style={styles.row}>
-            {WEEKDAY_CODES.map((code) => {
+            {orderedWeekdays(weekStart).map((weekday) => WEEKDAY_CODES[weekday]).map((code) => {
               const selected = shownDays.includes(code)
               const locked = code === lockedDay
               return (

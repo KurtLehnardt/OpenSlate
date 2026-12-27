@@ -1,5 +1,5 @@
 import { usePresented } from '../../../hooks/usePresented'
-import React, { useState, useCallback, useMemo, useRef } from 'react'
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
@@ -48,6 +48,9 @@ import {
   wallClockRange,
   weekQueryRange,
 } from '../../../lib/calendar-layout'
+import { afterMidnight, calendarWeekStart, midWeek, startOfWeek } from '../../../lib/calendar-display'
+import { useTodayKey } from '../../../hooks/useTodayKey'
+import { useCalendarDisplay } from '../../../hooks/useCalendarDisplay'
 
 // The month-change timing trace goes to Documents/calendar-trace.log (lib/calendar-trace.ts).
 installCalendarTraceFile()
@@ -80,13 +83,6 @@ function adaptExternal(
 /** The empty events list, one array, so a screen with no events keeps the same value between renders. */
 const NO_EVENTS: never[] = []
 
-function getWeekStart(date: Date): Date {
-  const d = new Date(date)
-  d.setDate(d.getDate() - d.getDay())
-  d.setHours(0, 0, 0, 0)
-  return d
-}
-
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members, currentMember, timezone } = useHousehold()
@@ -100,7 +96,28 @@ export default function CalendarScreen() {
   const [viewType, setViewType] = useState<CalendarViewType>('month')
   const [selectedDate, setSelectedDate] = useState(new Date())
   const [currentMonth, setCurrentMonth] = useState(new Date())
-  const [currentWeekStart, setCurrentWeekStart] = useState(getWeekStart(new Date()))
+  // Settings > Appearance > Calendar. The week shown is the one holding `weekDay`, so a change of the week start
+  // lays the same days out again at once.
+  const display = useCalendarDisplay()
+  const weekStart = calendarWeekStart(display.weekStart)
+  const [weekDay, setWeekDay] = useState(() => new Date())
+  const currentWeekStart = useMemo(() => startOfWeek(weekDay, weekStart), [weekDay, weekStart])
+  // When a midnight passes, what showed today moves on; a day, month or week the person chose stays.
+  const todayKey = useTodayKey()
+  const seenToday = useRef(todayKey)
+  useEffect(() => {
+    if (seenToday.current === todayKey) return
+    const next = afterMidnight(
+      { selected: selectedDate, month: currentMonth, week: weekDay },
+      seenToday.current,
+      new Date(),
+      weekStart
+    )
+    seenToday.current = todayKey
+    setSelectedDate(next.selected)
+    setCurrentMonth(next.month)
+    setWeekDay(next.week)
+  }, [todayKey, selectedDate, currentMonth, weekDay, weekStart])
   const [showEventForm, setShowEventForm] = useState(false)
   const eventFormVisible = usePresented(showEventForm)
   const [newEventDefaults, setNewEventDefaults] = useState<{
@@ -338,15 +355,15 @@ export default function CalendarScreen() {
     const today = new Date()
     setSelectedDate(today)
     setCurrentMonth(new Date(today.getFullYear(), today.getMonth(), 1))
-    setCurrentWeekStart(getWeekStart(today))
+    setWeekDay(today)
   }, [])
 
   const handleMonthChange = useCallback((date: Date) => {
     setCurrentMonth(date)
   }, [])
 
-  const handleWeekChange = useCallback((date: Date) => {
-    setCurrentWeekStart(date)
+  const handleWeekChange = useCallback((first: Date) => {
+    setWeekDay(midWeek(first))
   }, [])
 
   const handleDayChange = useCallback((date: Date) => {
@@ -415,6 +432,9 @@ export default function CalendarScreen() {
                 householdTimezone={household?.timezone}
                 currentMonth={currentMonth}
                 onMonthChange={handleMonthChange}
+                weekStart={weekStart}
+                dimPast={display.dimPast}
+                shadeWeekends={display.shadeWeekends}
               />
             }
             detail={
@@ -424,6 +444,8 @@ export default function CalendarScreen() {
                 onSelectEvent={handleSelectEvent}
                 householdTimezone={household?.timezone}
                 singleDay
+                dimPast={display.dimPast}
+                shadeWeekends={display.shadeWeekends}
               />
             }
           />
@@ -438,6 +460,9 @@ export default function CalendarScreen() {
             householdTimezone={household?.timezone}
             currentMonth={currentMonth}
             onMonthChange={handleMonthChange}
+            weekStart={weekStart}
+            dimPast={display.dimPast}
+            shadeWeekends={display.shadeWeekends}
           />
         )}
         {viewType === 'week' && (
@@ -448,6 +473,9 @@ export default function CalendarScreen() {
             currentWeekStart={currentWeekStart}
             onWeekChange={handleWeekChange}
             forecast={weather.settings.enabled ? weather.days : undefined}
+            dimPast={display.dimPast}
+            shadeWeekends={display.shadeWeekends}
+            householdTimezone={household?.timezone}
           />
         )}
         {viewType === 'day' && (
@@ -457,6 +485,9 @@ export default function CalendarScreen() {
             onSelectEvent={handleSelectEvent}
             onCreateAtTime={handleCreateAtTime}
             onDayChange={handleDayChange}
+            dimPast={display.dimPast}
+            shadeWeekends={display.shadeWeekends}
+            householdTimezone={household?.timezone}
           />
         )}
         {viewType === 'schedule' && (
@@ -466,6 +497,9 @@ export default function CalendarScreen() {
             onSelectEvent={handleSelectEvent}
             onRefresh={() => void handlePullRefresh()}
             refreshing={pulling}
+            dimPast={display.dimPast}
+            shadeWeekends={display.shadeWeekends}
+            householdTimezone={household?.timezone}
           />
         )}
       </View>

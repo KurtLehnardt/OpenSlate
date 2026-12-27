@@ -15,6 +15,10 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
+import { isWeekend } from '../../lib/calendar-display'
+import { usePastEvents } from '../../hooks/usePastEvents'
+import { dimmedColors } from '../../theme/dim'
+import { shadedLine } from '../../theme/weekend'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
@@ -44,6 +48,10 @@ interface DayViewProps {
   onSelectEvent: (event: CalendarEvent) => void
   onCreateAtTime: (date: Date, hour: number, minute: number) => void
   onDayChange: (date: Date) => void
+  /** Draw events that have ended fainter. */
+  dimPast?: boolean
+  shadeWeekends?: boolean
+  householdTimezone?: string
 }
 
 /** An event clipped to the rendered day. See WeekView for the same shape. */
@@ -122,6 +130,9 @@ export default function DayView({
   onSelectEvent,
   onCreateAtTime,
   onDayChange,
+  dimPast = false,
+  shadeWeekends = false,
+  householdTimezone,
 }: DayViewProps) {
   // Measured container width, so blocks stay correct inside a pane.
   const [containerWidth, onContainerLayout] = useLayoutWidth()
@@ -129,6 +140,16 @@ export default function DayView({
   const { accent, colors } = useAppTheme()
   const timeFmt = useTimeFormat()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  const isPast = usePastEvents(events, householdTimezone, dimPast)
+  const shaded = shadeWeekends && isWeekend(selectedDate.getDay())
+
+  /** An event's fill and the text on it, fainter once it is past. */
+  const eventColors = (event: CalendarEvent) => {
+    const color = getEventColor(event, accent, colors)
+    return isPast(event)
+      ? { ...dimmedColors(color, colors), past: true }
+      : { fill: color, text: readableOnLoose(color), past: false }
+  }
   const eventAreaWidth = useMemo(
     () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH + 16, 1),
     [containerWidth]
@@ -247,7 +268,7 @@ export default function DayView({
   return (
     <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>
       {/* Day header */}
-      <View style={styles.header}>
+      <View style={[styles.header, shaded && styles.weekend]}>
         <TouchableOpacity
           onPress={() => navigateDay(-1)}
           style={styles.navButton}
@@ -277,25 +298,25 @@ export default function DayView({
 
       {/* All-day section */}
       {allDayEvents.length > 0 && (
-        <View style={styles.allDaySection}>
-          <Text style={styles.allDayLabel}>All Day</Text>
-          {allDayEvents.map((event) => (
-            <TouchableOpacity
-              key={event.id}
-              style={[styles.allDayChip, { backgroundColor: getEventColor(event, accent, colors) }]}
-              onPress={() => onSelectEvent(event)}
-              hitSlop={CHIP_HIT_SLOP}
-              accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
-              accessibilityRole="button"
-            >
-              <Text
-                style={[styles.allDayChipText, { color: readableOnLoose(getEventColor(event, accent, colors)) }]}
-                numberOfLines={1}
+        <View style={[styles.allDaySection, shaded && styles.weekend]}>
+          <Text style={[styles.allDayLabel, shaded && styles.allDayLabelShaded]}>All Day</Text>
+          {allDayEvents.map((event) => {
+            const { fill, text } = eventColors(event)
+            return (
+              <TouchableOpacity
+                key={event.id}
+                style={[styles.allDayChip, { backgroundColor: fill }]}
+                onPress={() => onSelectEvent(event)}
+                hitSlop={CHIP_HIT_SLOP}
+                accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
+                accessibilityRole="button"
               >
-                {event.title}
-              </Text>
-            </TouchableOpacity>
-          ))}
+                <Text style={[styles.allDayChipText, { color: text }]} numberOfLines={1}>
+                  {event.title}
+                </Text>
+              </TouchableOpacity>
+            )
+          })}
         </View>
       )}
 
@@ -318,6 +339,15 @@ export default function DayView({
             </TouchableOpacity>
           ))}
 
+          {/* Weekend shade, over the hour lines and with its own, stronger ones: the usual line barely shows on it */}
+          {shaded && (
+            <View testID="weekend-shade" style={[styles.weekendGrid, styles.weekend]} pointerEvents="none">
+              {Array.from({ length: 24 }, (_, hour) => (
+                <View key={hour} style={[styles.weekendLine, { top: hour * HOUR_HEIGHT, borderTopColor: shadedLine(colors) }]} />
+              ))}
+            </View>
+          )}
+
           {/* Event blocks */}
           {layoutEvents.map(({ event, top, height, col, totalCols, continuesBefore, continuesAfter }) => {
             const colWidth = eventAreaWidth / totalCols
@@ -331,8 +361,9 @@ export default function DayView({
               ? ', continues next day'
               : ''
 
-            const blockColor = getEventColor(event, accent, colors)
-            const onBlock = readableOnLoose(blockColor)
+            const { fill: blockColor, text: onBlock, past } = eventColors(event)
+            // A past event's text is already soft: any alpha would take it under 4.5:1.
+            const soft = (alpha: number) => (past ? onBlock : withAlpha(onBlock, alpha))
 
             return (
               <TouchableOpacity
@@ -357,13 +388,13 @@ export default function DayView({
                   {continuesBefore ? `… ${event.title}` : event.title}
                 </Text>
                 {height > 36 && (
-                  <Text style={[styles.eventTime, { color: withAlpha(onBlock, 0.85) }]} numberOfLines={1}>
+                  <Text style={[styles.eventTime, { color: soft(0.85) }]} numberOfLines={1}>
                     {timeFmt.formatTimeRange(start, end)}
                   </Text>
                 )}
                 {height > 52 && event.members?.name && (
                   <Text
-                    style={[styles.eventMember, { fontSize: memberFont, color: withAlpha(onBlock, 0.75) }]}
+                    style={[styles.eventMember, { fontSize: memberFont, color: soft(0.75) }]}
                     numberOfLines={1}
                   >
                     {event.members.name}
@@ -409,6 +440,22 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  weekend: {
+    backgroundColor: colors.surfaceSecondary,
+  },
+  weekendGrid: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: TIME_GUTTER_WIDTH,
+    right: 0,
+  },
+  weekendLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   headerText: {
     fontSize: 16,
     fontWeight: '600',
@@ -428,6 +475,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontSize: 11,
     color: colors.textTertiary,
     marginRight: 8,
+  },
+  // Tertiary text is under 4.5:1 on the muted surface.
+  allDayLabelShaded: {
+    color: colors.textSecondary,
   },
   allDayChip: {
     borderRadius: 4,
