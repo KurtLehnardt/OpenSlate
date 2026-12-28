@@ -147,6 +147,76 @@ describe('journey 11: the review of a generated recipe', () => {
     await app.answerAlert('OK')
   })
 
+  it('a rule that arrives in the same moment as the tap on Save needs a new tick', async () => {
+    const app = await renderApp({ seed: family(NO_PEANUTS) })
+    await app.navigate('/recipe')
+    await open(app, GOOD_ANSWER)
+    await app.press(TICK)
+    expect(canSave(app)).toBe(true)
+    const { getRepos } = await import('../../lib/db/client')
+    const { households } = await getRepos()
+    await act(async () => {
+      // The recipe has no kiwi, so only the missing tick can stop it.
+      void households.patchSettings({ meal_plan: { exclude_ingredients: ['peanut', 'kiwi'] } })
+      app.screen.getByLabel('Save recipe').click()
+    })
+    await app.advance(2000)
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Recipe not saved', message: expect.stringContaining(TICK) })
+    expect(recipes(app)).toEqual([])
+    await app.answerAlert('OK')
+    expect(app.screen.has('Check them for: peanut, kiwi.')).toBe(true)
+    expect(canSave(app)).toBe(false)
+    await app.press(TICK)
+    await app.press('Save recipe')
+    expect(recipes(app)).toHaveLength(1)
+    await app.advance(11_000)
+  })
+
+  it('two taps on Save in the same moment store one recipe', async () => {
+    const app = await renderApp({ seed: family(NO_PEANUTS) })
+    await app.navigate('/recipe')
+    await open(app, GOOD_ANSWER)
+    await app.press(TICK)
+    const twice = async () => {
+      const button = app.screen.getByLabel('Save recipe')
+      await act(async () => {
+        button.click()
+        button.click()
+      })
+      await app.advance(2000)
+    }
+    await twice()
+    expect(recipes(app)).toHaveLength(1)
+    // The same form without an AI.
+    await app.navigate('/recipe/new')
+    await app.type('Recipe title', 'Toast')
+    await twice()
+    expect(recipes(app).map((r) => r.title).sort()).toEqual(['Spinach omelette', 'Toast'])
+    await app.advance(11_000)
+  })
+
+  it('Save works again after it was refused', async () => {
+    const app = await renderApp({ seed: family({}) })
+    await app.navigate('/recipe/new')
+    await app.type('Recipe title', 'Toast')
+    const { getRepos } = await import('../../lib/db/client')
+    const repos = await getRepos()
+    const create = repos.recipes.create
+    repos.recipes.create = async () => {
+      throw new Error('The disk is full')
+    }
+    try {
+      await app.press('Save recipe')
+    } finally {
+      repos.recipes.create = create
+    }
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not save recipe', message: 'The disk is full' })
+    await app.answerAlert('OK')
+    await app.press('Save recipe')
+    expect(recipes(app)).toMatchObject([{ title: 'Toast', source: 'manual' }])
+    await app.advance(11_000)
+  })
+
   it('closing asks, and leaves no trace', async () => {
     const app = await renderApp({ seed: family(NO_PEANUTS) })
     await app.navigate('/recipe')

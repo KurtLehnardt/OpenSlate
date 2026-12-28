@@ -28,7 +28,7 @@ import { foodRules, whyLeftOut, type FoodConstraints, type FoodRules } from './e
 import { ACTION_WORDS, BASICS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, IMITATIONS, MIXED_PRODUCTS, OFTEN_HOLDS, PARTS, PRODUCT_SHAPES, SILENT_PARTS, TASTES } from './foods'
 import { titlePromises, withoutAdvice, withoutClaims, withoutFreeFrom, type RemovedAdvice, type Stripped } from './recipe-advice'
 import {
-  contextOf, covered, explained, fold, isNamed, isProduct, isRuleName, KNOWN, namesIn, namesInNotes, piecesOf, readLine, readProse, SCANS_OF, strangersIn, TRADE_MARKS, type Context, type Line,
+  contextOf, covered, explained, fold, isNamed, isProduct, isKnownWord, isRuleName, namesIn, namesInNotes, piecesOf, readLine, readProse, SCANS_OF, strangersIn, TRADE_MARKS, type Context, type Line,
 } from './recipe-prose'
 
 /** A recipe as a model writes it: these four fields and no other. */
@@ -208,6 +208,7 @@ function compileRules(wantedTags: string[], givenDiets: string[], leaveOut: stri
     for (const term of terms) {
       watch(problem, what ?? term.term, termHit(term), [...term.variants.values(), ...(term.more?.values() ?? [])].flat().map((v) => v.join(' ')))
       if (term.group !== undefined) about.add(term.group === 'lactose' ? 'dairy' : term.group)
+      if (term.kindsOf === 'pork' || term.kindsOf === 'beef') about.add('meat')
     }
   }
   // The tests of a watch are made by functions and not in a loop: Hermes has one variable for all rounds of a
@@ -297,6 +298,19 @@ function changes(a: string, b: string): number {
   return Math.min(3, last[b.length])
 }
 
+/**
+ * True when an unknown word is a form of a longer food that begins with a name of the watch and is not that
+ * food: "brothy" is said of a broth, and "Brot" is bread. The ending must be a short one, so that no other
+ * name can hide behind the food.
+ */
+const isFormOfAnother = (word: string, name: string, watch: Watch): boolean => {
+  for (let end = Math.max(name.length + 1, word.length - 3); end < word.length; end++) {
+    const food = word.slice(0, end)
+    if (isNamed(food) && !watch.single.has(food)) return true
+  }
+  return false
+}
+
 /** A name of the watch that is written wrongly ("penut"), run together ("almondbutter") or apart ("pea nut"). */
 function disguised(w: readonly string[], watch: Watch): boolean {
   for (let i = 0; i < w.length; i++) {
@@ -307,9 +321,9 @@ function disguised(w: readonly string[], watch: Watch): boolean {
       if (watch.single.has(text) && text.length >= 5) return true
     }
     const word = w[i]
-    if (KNOWN.has(word) || word.length < 5) continue
+    if (isKnownWord(word) || word.length < 5) continue
     for (const name of watch.single) {
-      if (name.length >= 4 && word.length > name.length && (word.startsWith(name) || word.endsWith(name))) return true
+      if (name.length >= 4 && word.length > name.length && ((word.startsWith(name) && !isFormOfAnother(word, name, watch)) || word.endsWith(name))) return true
       const most = name.length >= 8 && word.length >= 8 ? 2 : 1
       // "Peantus" keeps its s, because words in -us are no plurals.
       if (name.length >= 5 && (changes(word, name) <= most || (word.endsWith('s') && changes(word.slice(0, -1), name) <= most))) return true
@@ -431,7 +445,7 @@ function usedInStep(run: readonly string[], step: string, context: Context, revi
     // A sauce or a stew can be what the recipe itself makes, and "coconut cream" can be the top of the listed coconut milk. They are shown and not rejected.
     if (BASICS.has(name) || (definite && words.length > 1 && listed.has(words[0]))) review.unlisted(name)
     else if (definite) reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
-    else if (isNamed(name) || EXPLAINED_BY.has(name) || ACTION_WORDS.has(name) || Object.prototype.hasOwnProperty.call(GENERAL_NAMES, name)) review.unlisted(name)
+    else if (isNamed(name) || EXPLAINED_BY.has(name) || ACTION_WORDS.has(name) || GENERAL_NAMES.has(name)) review.unlisted(name)
   }
   // "Chicken broth" in a step, with chicken and vegetable broth in the list: each word is listed, the product is not.
   for (let i = 1; i < run.length; i++) {
@@ -482,7 +496,7 @@ function createReview(context: Context): Review {
         return
       }
       const names = namesIn(line.itemWords)
-      const isFood = names.some((n) => isNamed(n) || n === 'water' || n === 'ice' || Object.prototype.hasOwnProperty.call(GENERAL_NAMES, n))
+      const isFood = names.some((n) => isNamed(n) || n === 'water' || n === 'ice' || GENERAL_NAMES.has(n))
       if (!isFood || strangersIn(line.itemWords).length > 0) return add({ kind: 'unknown', name: line.item })
       const free = (list: readonly string[], i: number) => list[i + 1] === 'free'
       if (names.some((n, i) => !free(names, i) && isProduct(n)) || isImitation(line.itemWords, names, family.watches)) return add({ kind: 'label', name: line.item })
