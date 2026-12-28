@@ -226,6 +226,7 @@ function RootLayoutInner() {
           <Stack.Screen name="list/[id]" options={{ title: 'List' }} />
           <Stack.Screen name="recipe/index" options={{ title: 'All recipes' }} />
           <Stack.Screen name="recipe/ideas" options={{ title: 'What can I make?' }} />
+          <Stack.Screen name="recipe/starter" options={{ title: 'Starter recipes' }} />
           <Stack.Screen name="recipe/[id]" options={{ title: 'Recipe' }} />
           <Stack.Screen name="recipe/import" options={{ title: 'Paste recipe' }} />
           <Stack.Screen

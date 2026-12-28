@@ -220,6 +220,14 @@ describe('database: preview the missing ingredients, add, top up, undo', () => {
     expect(await loadRecipeGroceries({ repos, recipeId: 'nope', listId: 'groc' })).toMatchObject({ ok: false, error: { code: 'recipe_missing' } })
   })
 
+  it('what somebody said they do not have is to buy, whatever the pantry says', async () => {
+    const have = await loadRecipeGroceries({ repos, recipeId: 'five', listId: 'groc' })
+    const not = await loadRecipeGroceries({ repos, recipeId: 'five', listId: 'groc', saidMissing: ['eggs'] })
+    if (!have.ok || !not.ok) throw new Error('no preview')
+    expect([have.stock.missing, not.stock.missing]).toEqual([3, 4])
+    expect(not.rows.length).toBe(have.rows.length + 1)
+  })
+
   it('adds to the list that was chosen', async () => {
     await repos.lists.create({ id: 'party', household_id: 'h1', name: 'Party', list_type: 'shopping' })
     const res = await addWeekToList(repos, 'party', (await preview('five', 'party')).rows)

@@ -66,6 +66,12 @@ const MEANS: WordMap<readonly string[]> = lazyMap(() => [
   ...each('hen chicken duck goose quail turkey', ['egg'], 'egg'),
   ...groups('celiac, coeliac, wheat flour, trigo, weizen, froment, blé, frumento', 'gluten'),
   ...groups('soja, soybean, soy bean, soya bean', 'soy'),
+  // The same for foods that are no allergen group and that `KINDS_OF` knows by their kinds.
+  ...groups('maize, maiz', 'corn'),
+  ...groups('apio, celeri, sellerie', 'celery'),
+  ...groups('cerdo, porc', 'pork'),
+  ...groups('boeuf', 'beef'),
+  ...groups('queso, fromage, formaggio, queijo', 'cheese'),
 ])
 
 /** What a picture in an entry stands for. Any other picture is said to be unknown. */
@@ -80,7 +86,7 @@ const KNOWN_FOODS: WordSet = lazySet(() => [
   ].flat(2).map((n) => wordsIn(n).join(' ')),
 ])
 /** Kinds of food. A recipe names the food and not its kind, so such an entry finds nearly nothing. */
-const KINDS: ReadonlySet<string> = new Set(['meat', 'seafood', 'poultry', 'dairy', 'grain', 'berry', 'nut butter', 'seed butter'])
+const KINDS: ReadonlySet<string> = new Set(['meat', 'deli meat', 'lunch meat', 'seafood', 'poultry', 'dairy', 'grain', 'berry', 'nut butter', 'seed butter'])
 /** Names that are nearly always a kind when there is a word in front of them: "hard cheese", "white pasta". */
 const WIDE = setOf('cheese pasta')
 /** Two group names that are one product, and not a list of two allergies. */
@@ -88,6 +94,13 @@ const ONE_PRODUCT = new Set(['nut milk', 'peanut milk', 'sesame milk'])
 
 /** Words that end the food and begin an exception: "all nuts except almonds". */
 const EXCEPT = /\b(?:except|excepting|excluding|but not|other than|apart from|not)\b/i
+/** The same in a list that begins with "no" or "not": there "not eggs" is one more food of the list. */
+const EXCEPT_IN_NO_LIST = /\b(?:except|excepting|excluding|but not|other than|apart from)\b/i
+const NO_LIST = /^\W*(?:no|not)\b/i
+/** "Not only peanuts" and "not even sesame" stress what is left out. They begin no exception. */
+const STRESS = /\bnot\s+(?:only|just|merely|even)\b/gi
+/** "Not even traces" adds no food to the ones before it. */
+const TRACES = setOf('trace traces')
 
 const NONE: ReadonlySet<string> = new Set()
 /** Own property lookup: "constructor" is a word too. */
@@ -192,16 +205,17 @@ const shownAs = (words: readonly string[], found: string): string => (MEANS.has(
 
 /** The entry in parts: at commas and "or", at the numbers and signs of a list, and before an exception. */
 function partsOf(entry: string): string[] {
-  const text = entry.replace(PICTURE, (p) => `, ${PICTURES[p.replace('\ufe0f', '')] ?? p} ,`)
+  const text = entry.replace(PICTURE, (p) => `, ${PICTURES[p.replace('\ufe0f', '')] ?? p} ,`).replace(STRESS, ' ')
   const out: string[] = []
   for (const part of cut(text, /[,;:/|()[\]\n•·*–—]|\s-+\s|\.(?=\s|$)|\bor\b/i)) {
-    const [before] = part.split(EXCEPT)
-    // "Not milk" is what the family leaves out. "Nuts, not coconut" and "nuts not coconut" name an exception.
+    const except = NO_LIST.test(out[0] ?? part) ? EXCEPT_IN_NO_LIST : EXCEPT
+    const [before] = part.split(except)
+    // "Not milk" is what the family leaves out, and so are both in "not milk, not eggs". "Nuts, not coconut" and "nuts not coconut" name an exception.
     if (foodWords(before).length > 0) out.push(before)
-    else if (out.length === 0 || !EXCEPT.test(part)) out.push(part)
+    else if (out.length === 0 || !except.test(part)) out.push(part)
   }
   // "Eggs (raw)": the second part says nothing that is not said without it.
-  const foods = out.filter((p) => without(foodWords(p), STATE).length > 0)
+  const foods = out.filter((p) => without(foodWords(p), STATE, TRACES).length > 0)
   return foods.length > 0 ? foods : out
 }
 

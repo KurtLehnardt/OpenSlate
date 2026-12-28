@@ -58,7 +58,10 @@ export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
   }
 }
 
-/** The facts of this build: it has no speech, no photo source and no model yet. PRs 8, 9, 11 and 13 fill them in. */
+/**
+ * What holds before anybody asked the device, and for what this build does not have yet: a photo source and a model
+ * (PRs 9, 11 and 13). hooks/useIdeaFacts.ts adds the speech recognition that the device reports.
+ */
 export const DEVICE_FACTS: Readonly<IdeaFacts> = Object.freeze({
   speech: false,
   vision: false,

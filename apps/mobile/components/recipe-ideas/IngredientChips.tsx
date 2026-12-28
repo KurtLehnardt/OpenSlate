@@ -10,13 +10,15 @@ interface Props {
   names: readonly string[];
   /** A chosen chip is removed by a tap (×), an offered one is added (+): the sign says it, not the colour alone. */
   chosen: boolean;
+  /** "You said you don't have": these are removed by a tap too, but nobody chose them. */
+  missing?: boolean;
   onPress: (name: string) => void;
   /** After the last chip, in the same row. */
   children?: React.ReactNode;
 }
 
 /** A wrapping row of ingredient chips (docs/specs/recipe-ideas.md 5.2). */
-export function IngredientChips({ names, chosen, onPress, children }: Props) {
+export function IngredientChips({ names, chosen, missing = false, onPress, children }: Props) {
   const { accent, colors } = useAppTheme();
   const { roomy } = useTextSize();
   const styles = useMemo(() => roomy(makeStyles(colors), ['row', 'chip']), [colors, roomy]);
@@ -25,10 +27,10 @@ export function IngredientChips({ names, chosen, onPress, children }: Props) {
       {names.map((name) => (
         <TouchableOpacity
           key={name}
-          style={[styles.chip, chosen && { borderColor: accent, borderWidth: 2 }]}
+          style={[styles.chip, chosen && !missing && { borderColor: accent, borderWidth: 2 }]}
           onPress={() => onPress(name)}
           accessibilityRole="button"
-          accessibilityLabel={chosen ? `${name}, chosen` : `${name}, not chosen`}
+          accessibilityLabel={missing ? `${name}, you don't have it` : chosen ? `${name}, chosen` : `${name}, not chosen`}
           accessibilityHint={chosen ? 'Double tap to remove' : 'Double tap to add'}
         >
           <Text style={styles.text}>{chosen ? `${name}  ×` : `+  ${name}`}</Text>

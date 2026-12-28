@@ -69,6 +69,7 @@ And these are in the app and **claimed**, so keep them working:
 | Import events from a photo or PDF, read on the device (iOS only) | Calendar > + > Import events |
 | Chores with stars, routines, rewards with adult approval behind the PIN | Tasks tab, `components/rewards/RewardsView.tsx` |
 | Recipes typed, pasted, from a web page, or from a photo (photo is iOS only); pantry | Meals tab |
+| Say which ingredients you have, recognised on the device (iOS only) | Meals tab > All recipes > What can I make? > Speak |
 | Screensaver with photos, sleep mode, colour themes | More > Display |
 | Security PIN set on the device | More > Security & data |
 | Weather and Kroger Labs, both off by default | More > Calendars & weather > Weather; More > Help & about > Labs (Kroger is iPad and iPhone only) |
