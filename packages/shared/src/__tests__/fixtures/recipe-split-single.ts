@@ -1794,6 +1794,461 @@ Shake everything in a jar. Refrigerate for 6 hours.
 • Berries + honey
 • Apple + walnuts
 `,
+  third_blogRecipeWord: `Recipe: The Fudgiest Brownies
+
+Recipes like this one are why I started baking.
+
+You need chocolate, butter and very little flour.
+
+Recipe
+
+Ingredients
+8 oz dark chocolate
+1 stick butter
+1 cup sugar
+2 eggs
+1/2 cup flour
+
+Instructions
+1. Melt the chocolate and butter.
+2. Stir in the rest and bake for 28 minutes.
+`,
+  third_blogMetaAndCard: `Title: How to make French Onion Soup
+Author: the kitchen desk
+Date: January 9
+
+Onion soup takes time, not skill.
+
+Ingredients
+Onions, butter and broth. That is all.
+
+Method
+Go slowly.
+
+Recipe: French Onion Soup
+
+Ingredients
+3 lb onions
+4 tbsp butter
+8 cups beef broth
+1 baguette
+
+Method
+1. Brown the onions for 50 minutes.
+2. Add the broth, simmer, top with toast and cheese and broil.
+`,
+  third_subRecipesNamed: `# Banh Mi
+
+Recipe for the pickles:
+1 daikon
+2 carrots
+1 cup rice vinegar
+
+Recipe for the pork:
+1 lb pork tenderloin
+2 tbsp fish sauce
+1 tbsp sugar
+
+Marinate the pork, grill it, and fill warm baguettes with pork, pickles, cilantro and chili.
+`,
+  third_blogCasual: `# My 5-Ingredient Pesto Chicken
+
+You guys. This one is so easy.
+
+## Ingredients
+
+- 4 chicken breasts
+- 1/2 cup pesto
+- 1 pint cherry tomatoes
+- 8 oz fresh mozzarella
+- salt
+
+## Directions
+
+1. Spread the pesto over the chicken.
+2. Add the tomatoes and cheese.
+3. Bake at 400 F for 25 minutes.
+
+## What to serve with it
+
+Rice, orzo or a big salad. My recipe for lemon orzo is here.
+
+## Reader tips
+
+"I used thighs." Sam
+"Froze well!" Priya
+`,
+  third_blogStepPhotos: `Skillet Peach Pancake
+
+[photo: the pan]
+
+Step 1. Heat the oven to 425 with the skillet in it.
+[photo: batter]
+Step 2. Blend 3 eggs, 3/4 cup milk, 3/4 cup flour and 1 tbsp sugar.
+[photo: peaches]
+Step 3. Melt 3 tbsp butter in the hot skillet, add 2 sliced peaches and the batter.
+Step 4. Bake for 20 minutes. Do not open the oven!
+
+Ingredients at a glance
+3 eggs
+3/4 cup milk
+3/4 cup flour
+2 peaches
+3 tbsp butter
+`,
+  third_cookbookHeadnote: `Charred Cabbage with Anchovy Butter
+Serves 4 as a side
+
+Cabbage is at its best when it is nearly burned.
+
+1 small green cabbage, cut in wedges
+6 tablespoons unsalted butter, soft
+8 anchovy fillets, chopped
+1 garlic clove, grated
+1 lemon
+
+Mash the butter with the anchovies and garlic. Set aside.
+
+Heat a cast iron skillet until it smokes. Lay in the cabbage and do not touch it for 6 minutes. Turn, lower the heat and cover for 5 minutes more.
+
+Smear the hot wedges with the butter and squeeze the lemon over.
+
+NOTE The butter keeps for a week and is good on radishes.
+`,
+  third_cookbookSeeOther: `Pappardelle with Duck Ragu
+
+INGREDIENTS
+1 recipe Fresh Egg Pasta (page 212)
+4 duck legs
+1 onion
+1 can plum tomatoes
+1 cup red wine
+
+METHOD
+Brown the duck legs, add the onion, wine and tomatoes and braise for 2 hours. Pull the meat from the bones and toss with the cooked pasta.
+
+VARIATIONS
+With rabbit: use 1 rabbit, cut in pieces.
+With mushrooms: replace the duck with 2 lb mixed mushrooms.
+`,
+  third_churchPunch: `WEDDING SHOWER PUNCH (serves 50)
+
+2 (46 oz.) cans pineapple juice
+2 (12 oz.) cans frozen lemonade
+2 qt. ginger ale
+1/2 gal. lime sherbet
+
+Mix juices ahead. Add ginger ale and sherbet just before serving.
+
+Ruth Lindquist
+(This recipe was my mother's.)
+`,
+  third_churchJello: `Recipe: Ribbon Jello Salad
+From: Bernice
+Serves: 16
+
+1 pkg. each lime, lemon and cherry jello
+8 oz. cream cheese
+1 c. whipped cream
+1 can crushed pineapple
+
+1st layer: lime jello, 2 c. water. Chill.
+2nd layer: lemon jello, 1 c. water, cream cheese, pineapple and whipped cream. Chill.
+3rd layer: cherry jello, 2 c. water. Chill overnight.
+`,
+  third_kitTwoCards: `SMOKY CHICKEN FAJITAS
+
+CARD FRONT
+Ingredients
+1 lb chicken strips
+2 peppers
+6 tortillas
+1 sachet fajita spice
+
+CARD BACK
+Method
+1. Fry the chicken with the spice for 8 minutes.
+2. Add the peppers for 5 minutes.
+3. Warm the tortillas and fill them.
+`,
+  third_menuGoose: `CHRISTMAS EVE
+
+Smoked trout
+*
+Roast goose, red cabbage, dumplings
+*
+Baked apples
+
+The goose
+
+Ingredients
+1 goose, about 10 lb
+4 apples
+2 onions
+1 bunch marjoram
+
+Method
+Prick the skin, stuff with the apples and onions and roast for 4 hours at 325 F. Pour off the fat as you go.
+`,
+  third_menuTrifle: `# New Year's Trifle
+
+## Lemon Curd
+
+### Ingredients
+- 4 yolks
+- 2 lemons
+- 1/2 cup sugar
+- 4 tbsp butter
+
+### Method
+1. Whisk over simmering water until thick.
+
+## Pound Cake
+
+### Ingredients
+- 1 cup butter
+- 1 cup sugar
+- 4 eggs
+- 2 cups flour
+
+### Method
+1. Cream, beat and bake for 1 hour.
+
+## Building the Trifle
+
+### Ingredients
+- 2 cups berries
+- 2 cups whipped cream
+
+### Method
+1. Layer the cubed cake, curd, berries and cream in a glass bowl.
+`,
+  third_breadRecipeSteps: `Recipe 1 of 1
+
+Title: Spelt Sandwich Loaf
+
+Ingredients - starter
+50 g active starter
+100 g spelt flour
+100 g water
+
+Ingredients - dough
+400 g spelt flour
+230 g water
+9 g salt
+20 g honey
+
+Method
+1. Build the starter and wait 6 hours.
+2. Mix the dough, fold twice and shape into a tin.
+3. Bake at 220 C for 35 minutes.
+`,
+  third_cakeLabelledParts: `Tiramisu Layer Cake
+
+Part 1: Espresso Sponge
+Ingredients
+6 eggs
+1 cup sugar
+1 1/2 cups flour
+Method
+Whip the eggs with the sugar, fold in the flour and bake.
+
+Part 2: Mascarpone Mousse
+Ingredients
+1 lb mascarpone
+2 cups cream
+3 yolks
+Method
+Whisk until thick.
+
+Part 3: Finishing
+Ingredients
+1 cup espresso
+2 tbsp cocoa
+Method
+Brush, fill, chill and dust.
+`,
+  third_cakeRecipeLabels: `# Strawberry Shortcake Layer Cake
+
+Recipe 1: Buttermilk Cake
+
+Ingredients
+3 cups flour
+2 cups sugar
+1 1/2 cups buttermilk
+
+Method
+Mix and bake in three pans.
+
+Recipe 2: Strawberry Filling
+
+Ingredients
+2 lb strawberries
+1/2 cup sugar
+
+Method
+Cook half to a jam and fold in the rest.
+`,
+  third_polish: `# Pierogi ruskie
+
+## Składniki
+- 500 g mąki
+- 1 szklanka ciepłej wody
+- 600 g ziemniaków
+- 250 g twarogu
+- 2 cebule
+
+## Przygotowanie
+1. Zagnieść ciasto i rozwałkować.
+2. Wymieszać ziemniaki z twarogiem i smażoną cebulą.
+3. Lepić i gotować 4 minuty.
+`,
+  third_germanRezept: `Rezept: Sauerbraten mit Rotkohl
+
+Zutaten Sauerbraten
+1,5 kg Rinderbraten
+500 ml Rotwein
+250 ml Essig
+
+Zutaten Rotkohl
+1 Rotkohl
+2 Äpfel
+3 Nelken
+
+Zubereitung
+1. Das Fleisch 4 Tage einlegen.
+2. Anbraten und 3 Stunden schmoren.
+3. Den Rotkohl mit Äpfeln und Nelken weich kochen.
+`,
+  third_frenchBuche: `Bûche de Noël
+
+Biscuit
+Ingrédients
+4 œufs
+100 g de sucre
+100 g de farine
+Préparation
+Monter les blancs, mélanger et cuire 10 minutes.
+
+Ganache
+Ingrédients
+300 g de chocolat
+300 ml de crème
+Préparation
+Verser la crème chaude sur le chocolat. Rouler, masquer et décorer.
+`,
+  third_spanishTacos: `# Tacos de pescado
+
+## Pescado empanizado
+
+### Ingredientes
+- 600 g de pescado blanco
+- 1 taza de harina
+- 1 cerveza
+
+### Preparación
+1. Rebozar y freír.
+
+## Crema de chipotle
+
+### Ingredientes
+- 1/2 taza de mayonesa
+- 2 chipotles
+
+### Preparación
+1. Licuar.
+
+## Ensalada de col
+
+### Ingredientes
+- 1/4 de col
+- 2 limones
+
+### Preparación
+1. Picar y aliñar. Armar los tacos.
+`,
+  third_italianOne: `Titolo: Pollo alla cacciatora
+Porzioni: 4
+
+Ingredienti:
+1 pollo a pezzi
+400 g di pomodori
+1 bicchiere di vino
+100 g di olive
+
+Preparazione:
+Rosolare il pollo, sfumare con il vino, unire i pomodori e cuocere un'ora. Aggiungere le olive.
+`,
+  third_appWithTitleTwice: `Title: Thai Basil Eggplant
+Servings: 3
+
+Title: Thai Basil Eggplant
+Ingredients:
+3 Japanese eggplants
+1 cup Thai basil
+2 tbsp oyster sauce
+Directions:
+Fry the eggplant until soft, add the sauce and basil.
+`,
+  third_smoker: `COMPETITION STYLE BRISKET
+
+Rub
+1/2 cup coarse pepper
+1/2 cup kosher salt
+2 tbsp garlic powder
+
+Injection
+2 cups beef broth
+1/4 cup worcestershire
+
+Cook
+1 packer brisket, 14 lb
+Oak wood
+
+12:00 am - fire up the smoker to 250
+1:00 am - inject, rub, put it on
+11:00 am - wrap at 165 internal
+4:00 pm - pull at 203, rest 2 hours
+`,
+  third_tinyNote: `green smoothie
+
+1 banana
+1 cup spinach
+1 cup oat milk
+1 tbsp almond butter
+
+blend. ice if you like
+`,
+  third_tableRecipe: `| Ingredient | Amount |
+|---|---|
+| Bread flour | 500 g |
+| Water | 350 g |
+| Olive oil | 30 g |
+| Salt | 10 g |
+| Yeast | 5 g |
+
+# Rosemary Focaccia
+
+1. Mix it all and rest for 12 hours in the fridge.
+2. Stretch in an oiled pan, dimple, scatter with rosemary.
+3. Bake at 450 F for 22 minutes.
+`,
+  third_halfAndDouble: `# Buttermilk Biscuits
+
+## Ingredients (small batch, 6)
+- 1 cup flour
+- 4 tbsp butter
+- 1/2 cup buttermilk
+
+## Ingredients (big batch, 18)
+- 3 cups flour
+- 12 tbsp butter
+- 1 1/2 cups buttermilk
+
+## Directions
+1. Cut in the butter, stir in the buttermilk and fold.
+2. Cut and bake at 450 F for 14 minutes.
+`,
 }
 
 /** Pages copied from a blog: the post and its recipe card are ONE recipe. Own wording. */
@@ -2955,5 +3410,144 @@ Ingredients
 
 Directions
 Cut the corn from the cob and toss it with the rest.
+`,
+  third_cookbookSauces: `Whole Fried Snapper with Three Sauces
+
+INGREDIENTS
+1 snapper, about 3 lb
+1 cup rice flour
+
+METHOD
+Score, dredge and fry for 5 minutes a side.
+
+TAMARIND SAUCE
+
+INGREDIENTS
+3 tbsp tamarind
+2 tbsp palm sugar
+
+METHOD
+Simmer until sticky.
+
+GREEN CHILI SAUCE
+
+INGREDIENTS
+6 green chilies
+2 limes
+
+METHOD
+Pound together.
+
+GARLIC OIL
+
+INGREDIENTS
+8 cloves garlic
+1/2 cup oil
+
+METHOD
+Fry gently until golden.
+`,
+  third_kitSwap: `Coconut Curry Shrimp
+
+Ingredients:
+10 oz shrimp
+1 can coconut milk
+1 tbsp curry paste
+1 cup rice
+
+Steps:
+1. Boil the rice.
+2. Simmer the coconut milk with the paste.
+3. Add the shrimp for 3 minutes.
+
+--- CUSTOMIZE ---
+
+Swapped for chickpeas?
+
+Ingredients:
+1 can chickpeas
+
+Steps:
+1. Add the chickpeas with the coconut milk and simmer for 10 minutes.
+`,
+  third_breadBrioche: `# Tangzhong
+
+## Ingredients
+- 25 g flour
+- 125 g milk
+
+## Method
+1. Cook to a paste.
+
+# Milk Bread
+
+## Ingredients
+- 350 g flour
+- 50 g sugar
+- 1 egg
+- 120 g milk
+- 7 g yeast
+- 50 g butter
+
+## Method
+1. Knead everything with the cooled paste for 15 minutes.
+2. Prove, shape in three rolls, prove again and bake for 30 minutes.
+`,
+  third_appSubRecipe: `Name: Poke Bowl
+Yield: 2 bowls
+
+Ingredients:
+12 oz tuna
+2 cups cooked rice
+1 avocado
+1 batch Ponzu (below)
+
+Directions:
+Cube the tuna, dress it and arrange over the rice.
+
+Name: Ponzu
+Yield: 1/2 cup
+
+Ingredients:
+1/4 cup soy sauce
+2 tbsp lime juice
+1 tbsp mirin
+
+Directions:
+Stir and chill.
+`,
+  third_dressingSalad: `# Chopped Italian Salad
+
+## Ingredients
+- 1 head romaine
+- 1 can chickpeas
+- 4 oz salami
+- 4 oz provolone
+
+## Instructions
+1. Chop everything and toss.
+
+---
+
+# Oregano Vinaigrette
+
+## Ingredients
+- 1/4 cup red wine vinegar
+- 1/2 cup olive oil
+- 1 tbsp dried oregano
+
+## Instructions
+1. Shake in a jar.
+
+---
+
+# Garlic Croutons
+
+## Ingredients
+- 3 cups bread cubes
+- 2 cloves garlic
+
+## Instructions
+1. Toss with oil and toast for 12 minutes.
 `,
 }

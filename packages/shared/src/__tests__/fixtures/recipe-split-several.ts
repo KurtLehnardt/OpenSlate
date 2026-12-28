@@ -1528,4 +1528,379 @@ Pour the coffee over.
 ## Instructions
 1. Prepare it all and cook until done.
 `],
+  third_labels3: [3, `Recipe 1: Smothered Cabbage
+
+Ingredients
+1 cabbage
+6 slices bacon
+
+Directions
+Fry the bacon, add the cabbage and cover for 20 minutes.
+
+Recipe 2: Dirty Rice
+
+Ingredients
+2 cups rice
+1/2 lb chicken livers
+
+Directions
+Brown the livers and stir in the rice.
+
+Recipe 3: Pecan Pralines
+
+Ingredients
+2 cups sugar
+1 cup cream
+2 cups pecans
+
+Directions
+Boil to 240 F and drop on paper.
+`],
+  third_appTitles: [4, `Title: Tom Kha Gai
+Servings: 4
+
+Ingredients:
+4 cups coconut milk
+1 lb chicken
+
+Directions:
+Cook it all until done.
+
+Title: Larb
+Servings: 4
+
+Ingredients:
+1 lb ground pork
+3 limes
+
+Directions:
+Cook it all until done.
+
+Title: Som Tam
+Servings: 4
+
+Ingredients:
+1 green papaya
+2 tbsp fish sauce
+
+Directions:
+Cook it all until done.
+
+Title: Mango Sticky Rice
+Servings: 4
+
+Ingredients:
+2 mangoes
+1 cup glutinous rice
+
+Directions:
+Cook it all until done.
+`],
+  third_appTitlesLines: [2, `Title: Cacio e Pepe
+
+Ingredients:
+12 oz tonnarelli
+2 cups pecorino
+
+Method:
+Toss with the pasta water.
+
+-----
+
+Title: Saltimbocca
+
+Ingredients:
+4 veal cutlets
+4 slices prosciutto
+8 sage leaves
+
+Method:
+Pin and fry for 2 minutes a side.
+`],
+  third_hTwo: [2, `# Tamale Pie
+
+## Ingredients
+- 1 lb ground beef
+- 1 cup masa harina
+
+## Directions
+1. Top the beef with the batter and bake for 40 minutes.
+
+# Horchata
+
+## Ingredients
+- 1 cup rice
+- 1 stick cinnamon
+- 6 cups water
+
+## Directions
+1. Soak overnight, blend and strain.
+`],
+  third_hFive: [5, `# Miso Soup
+
+## Ingredients
+- 4 cups dashi
+- 3 tbsp miso
+
+## Directions
+1. Whisk the miso into the dashi.
+
+# Oyakodon
+
+## Ingredients
+- 2 chicken thighs
+- 4 eggs
+
+## Directions
+1. Simmer and set the eggs on top.
+
+# Agedashi Tofu
+
+## Ingredients
+- 1 block tofu
+- 1/2 cup starch
+
+## Directions
+1. Dust and fry.
+
+# Kinpira
+
+## Ingredients
+- 1 burdock root
+- 1 carrot
+
+## Directions
+1. Fry the strips and glaze.
+
+# Dorayaki
+
+## Ingredients
+- 2 eggs
+- 1 cup red bean paste
+
+## Directions
+1. Cook small rounds and fill.
+`],
+  third_sepThree: [3, `Welsh Rarebit
+
+Ingredients
+2 cups cheddar
+1/2 cup ale
+
+Directions
+Melt, spread on toast and broil.
+
+=====
+Leek and Potato Soup
+
+Ingredients
+4 leeks
+3 potatoes
+
+Directions
+Simmer for 30 minutes and blend.
+
+=====
+Bara Brith
+
+Ingredients
+3 cups dried fruit
+1 cup strong tea
+2 cups flour
+
+Directions
+Soak the fruit, mix and bake for 90 minutes.
+`],
+  third_plainTwo: [2, `Injera
+
+Ingredients
+2 cups teff flour
+3 cups water
+
+Directions
+Ferment for 3 days and cook on one side.
+
+Doro Wat
+
+Ingredients
+1 chicken
+6 onions
+1/4 cup berbere
+
+Directions
+Cook the onions slowly, add the chicken and simmer for an hour.
+`],
+  third_plainFour: [4, `Caldo Verde
+
+Ingredients
+1 lb potatoes
+1 bunch kale
+
+Directions
+Simmer and blend half.
+
+Bacalhau a Bras
+
+Ingredients
+1 lb salt cod
+6 eggs
+
+Directions
+Fold the eggs through the cod.
+
+Piri Piri Wings
+
+Ingredients
+3 lb wings
+8 chilies
+
+Directions
+Marinate and grill.
+
+Arroz Doce
+
+Ingredients
+1 cup rice
+4 cups milk
+
+Directions
+Stir until creamy.
+`],
+  third_introBook: [3, `# The Lake House Cookbook
+
+Everything we ate that summer.
+
+## Beer Can Chicken
+
+### Ingredients
+- 1 chicken
+- 1 can beer
+
+### Directions
+1. Grill upright for 80 minutes.
+
+## Blueberry Buckle
+
+### Ingredients
+- 2 cups blueberries
+- 2 cups flour
+
+### Directions
+1. Bake for 45 minutes.
+
+## Pan-Fried Perch
+
+### Ingredients
+- 2 lb perch
+- 1 cup cracker crumbs
+
+### Directions
+1. Fry for 3 minutes a side.
+`],
+  third_story: [2, `This week I tested two things.
+
+# Air Fryer Falafel
+
+## Ingredients
+- 1 can chickpeas
+- 1/2 cup parsley
+
+## Directions
+1. Shape and cook for 15 minutes.
+
+# Beet Hummus
+
+## Ingredients
+- 1 beet
+- 1 can chickpeas
+- 2 tbsp tahini
+
+## Directions
+1. Roast the beet and blend.
+`],
+  third_norwegian: [2, `# Fiskesuppe
+
+## Ingredienser
+- 500 g torsk
+- 1 l melk
+- 2 gulrøtter
+
+## Fremgangsmåte
+1. Kok opp og la trekke.
+
+# Boller
+
+## Ingredienser
+- 1 kg mel
+- 5 dl melk
+- 50 g gjær
+
+## Fremgangsmåte
+1. Elt, hev og stek i 12 minutter.
+`],
+  third_spanish: [3, `Salmorejo
+
+Ingredientes
+1 kg de tomates
+200 g de pan
+
+Preparación
+Triturar y enfriar.
+
+Pisto
+
+Ingredientes
+2 calabacines
+1 berenjena
+
+Preparación
+Pochar una hora.
+
+Arroz con leche
+
+Ingredientes
+1 l de leche
+100 g de arroz
+
+Preparación
+Cocer removiendo.
+`],
+  third_bold: [2, `**Tzimmes**
+
+Ingredients
+- 2 lb carrots
+- 1 cup prunes
+
+Directions
+1. Braise with honey for an hour.
+
+**Noodle Kugel**
+
+Ingredients
+- 12 oz noodles
+- 1 lb cottage cheese
+
+Directions
+1. Mix and bake for 55 minutes.
+`],
+  third_recipeLabelTwo: [2, `Recipe: Scotch Eggs
+
+Ingredients
+6 eggs
+1 lb sausage
+1 cup crumbs
+
+Method
+Wrap, roll and fry.
+
+Recipe: Eton Mess
+
+Ingredients
+1 lb strawberries
+4 meringues
+2 cups cream
+
+Method
+Fold together and serve at once.
+`],
 }
