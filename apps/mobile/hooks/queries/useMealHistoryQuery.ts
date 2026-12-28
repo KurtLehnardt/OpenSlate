@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { historyRange, readHistoryRows, type MealHistoryRows } from '../../lib/recipe-ideas/history';
+import { historyRange, readHistoryRows, sameHistoryRows, type MealHistoryRows } from '../../lib/recipe-ideas/history';
 
 /**
  * The meals and repeating meals of the meal history (lib/recipe-ideas/history.ts),
@@ -22,5 +22,7 @@ export function useMealHistoryQuery(today: string, through: string, enabled: boo
     },
     enabled: enabled && !!household?.id,
     gcTime: 0,
+    // The library's own comparison goes through every field of a year of meals.
+    structuralSharing: (before, now) => (before && sameHistoryRows(before as MealHistoryRows, now as MealHistoryRows) ? before : now),
   });
 }
