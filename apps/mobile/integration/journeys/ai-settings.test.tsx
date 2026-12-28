@@ -256,6 +256,25 @@ describe('journey 12: taking it back', () => {
     expect(app.screen.has(/Test passed/)).toBe(true)
   })
 
+  it('removing the key stops the running request at once, also when the Keychain is slow', async () => {
+    const { app } = await running()
+    const secure = await import('expo-secure-store')
+    let finish: () => void = () => undefined
+    const remove = vi.spyOn(secure, 'deleteItemAsync').mockImplementationOnce(async (name) => {
+      await new Promise<void>((resolve) => (finish = resolve))
+      app.natives.keychain.delete(name)
+    })
+    await app.press('Remove key')
+    await pinIfAsked(app)
+    await app.answerAlert('Remove key')
+    expect(app.natives.keychain.has(KEY_NAME)).toBe(true)
+    expect(app.screen.has('Asking Anthropic...')).toBe(false)
+    await act(async () => finish())
+    await app.waitForIdle()
+    remove.mockRestore()
+    expect(app.natives.keychain.has(KEY_NAME)).toBe(false)
+  })
+
   it('a request that starts while the key is being removed is stopped too', async () => {
     const { app, asked, hold } = await launch({ kv: consent(), key: KEY })
     await openSettings(app)
