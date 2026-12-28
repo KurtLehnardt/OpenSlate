@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CART_HOST_ALLOW_LIST } from './grocery/kroger/links'
 import { perfBudget } from './testing/perf-budget'
@@ -276,9 +277,47 @@ function isScannedKrogerFile(file: string, files: Files): boolean {
   return reachableFromApp(files).has(file)
 }
 
+const stripped = new Map<string, string>()
+
+/**
+ * The text without its comments. TypeScript's own parser finds them, so a string such as 'image/*', a
+ * template, a regular expression or the text of a screen is never taken for one.
+ */
 function stripComments(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const known = stripped.get(text)
+  if (known !== undefined) return known
+  const parse = (kind: ts.ScriptKind) => ts.createSourceFile('x', text, ts.ScriptTarget.Latest, false, kind)
+  const failed = (f: ts.SourceFile) => (f as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics.length > 0
+  let source = parse(ts.ScriptKind.TSX)
+  // `<T>x` and `<T>(a) => b` are no JSX.
+  if (failed(source)) source = parse(ts.ScriptKind.TS)
+  let out = ''
+  const visit = (node: ts.Node) => {
+    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return
+    const children = node.getChildren(source)
+    if (children.length > 0) return children.forEach(visit)
+    // Between the end of the last token and the start of this one are only spaces and comments.
+    const start = node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(source)
+    out += text.slice(node.pos, start).replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '') + text.slice(start, node.end)
+  }
+  visit(source)
+  stripped.set(text, out)
+  return out
 }
+
+describe('stripComments', () => {
+  it.each([
+    ["const a = 'image/*'\nfetch(u)\n/* end */", "const a = 'image/*'\nfetch(u)\n"],
+    ['const a = `x /* ${b /* c */} */`\nf()', 'const a = `x /* ${b } */`\nf()'],
+    ['const r = /[/*]/g\nf() /* c */', 'const r = /[/*]/g\nf() '],
+    ["const u = 'https://a.example' // note\n// it's\nf()", "const u = 'https://a.example' \n\nf()"],
+    ["const x = <Text>Don't /* say */ // it</Text>\nf()", "const x = <Text>Don't /* say */ // it</Text>\nf()"],
+    ['/** doc */\nexport const x = <T,>(a: T) => a', '\nexport const x = <T,>(a: T) => a'],
+    ['const y = <T>(a: T) => a // c', 'const y = <T>(a: T) => a '],
+  ])('%j becomes %j', (from, to) => {
+    expect(stripComments(from)).toBe(to)
+  })
+})
 
 /** Every Kroger network rule broken in the given source files. Empty means clean. */
 export function scanKroger(files: Files): string[] {
@@ -550,6 +589,181 @@ export function scanWeather(files: Files): string[] {
   }
   return problems
 }
+
+/**
+ * AI with the family's own key (docs/specs/recipe-ideas.md, Labs, off by default). A request may leave the
+ * device only through lib/ai/guard.ts, which wants the Labs switch, a consent and a key for each one:
+ *   - the closed list of hosts is api.anthropic.com, written only in lib/ai/anthropic.ts. The hosts of other
+ *     AI providers may not be written anywhere;
+ *   - only guard.ts may import anthropic.ts, and it may not hand it on;
+ *   - only components/ai/aiRuntime.ts may create a guard. It is the one file of the AI code that may bind
+ *     expo/fetch and create the reader of the whole key, it must give the guard a readGate, and it may use the
+ *     fetch and the reader only inside the call that creates the guard. It does not exist yet: it comes with the
+ *     switch and the consent, so until then the app has no fetch for AI;
+ *   - no other file that uses lib/ai may name fetch;
+ *   - in lib/ai nothing may name fetch or the global object, and only the modules of AI_IMPORTS may be imported,
+ *     so neither a network library nor a helper file elsewhere can send something;
+ *   - the Keychain name of the key is written only in lib/db/kv.ts and used only in lib/ai/keys.ts.
+ */
+const AI_API_FILE = 'lib/ai/anthropic.ts'
+const AI_GUARD = 'lib/ai/guard.ts'
+const AI_RUNTIME = 'components/ai/aiRuntime.ts'
+const AI_HOSTS = ['api.anthropic.com']
+const OTHER_AI_HOSTS = ['api.openai.com', 'api.x.ai', 'openrouter.ai', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.groq.com', 'api.deepseek.com']
+/** True when the text names one of the hosts, or a host below one. Whole names are compared, so look-alikes do not count. */
+const namesHost = (text: string, hosts: readonly string[]) =>
+  (text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => hosts.some((h) => name === h || name.endsWith(`.${h}`)))
+/** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
+const AI_IMPORTS = new Set(['@skylite/shared', 'expo-secure-store', '../db/client', '../db/kv', '../logger', '../meal-prefs'])
+const FETCH_WORD = /(?<![\w$])fetch(?![\w$])/
+const GLOBAL_OBJECT = /(?<![.\w$])(?:globalThis|window|global|self)(?![\w$])/
+const OTHER_NETWORK = /\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/
+/** `fetch` as a name of its own or of the global object. `query.fetch` of something else is fine. */
+const OWN_NETWORK = new RegExp(`(?<![.\\w$])fetch(?![\\w$])|(?:globalThis|window|global|self)\\s*(?:\\.\\s*fetch\\b|\\[)|${OTHER_NETWORK.source}`)
+const COMPUTED_IMPORT = /\b(?:import|require)\s*\(\s*(?:[^'"`\s)]|(['"`])[^'"`]*\1\s*[^\s,)])/
+
+/** The text without the one call of createAiGuard and without its import lines. Null when there is no such call. */
+function outsideGuardCall(text: string): string | null {
+  const start = text.search(/\bcreateAiGuard\s*\(/)
+  if (start < 0) return null
+  let depth = 0
+  let end = text.indexOf('(', start)
+  do {
+    if (text[end] === '(') depth++
+    if (text[end] === ')') depth--
+    end++
+  } while (depth > 0 && end < text.length)
+  return (text.slice(0, start) + text.slice(end)).replace(/^\s*import\s[^;]*?from\s*['"][^'"]+['"]/gm, '')
+}
+
+/** What is wrong in the one file that may bind the fetch. */
+function runtimeProblems(text: string): string[] {
+  const outside = outsideGuardCall(text)
+  if (outside === null || !/\breadGate\b/.test(text)) return [`${AI_RUNTIME} must create the guard and give it a readGate`]
+  const name = /import\s*\{\s*fetch(?:\s+as\s+([\w$]+))?\s*\}\s*from\s*['"]expo\/fetch['"]/.exec(text)
+  if (!name) return [`${AI_RUNTIME} must bind the fetch with import { fetch as ... } from 'expo/fetch'`]
+  const used = new Set(outside.match(/[\w$]+/g))
+  const kept = [name[1] ?? 'fetch', 'fetch', 'createAiKeyReader', 'createAiGuard'].filter((n) => used.has(n))
+  return kept.map((n) => `${AI_RUNTIME} uses ${n} outside the call that creates the guard; nothing but the guard may leave it`)
+}
+
+/** Every rule for the AI requests that is broken in the given source files. Empty means clean. */
+export function scanAi(files: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(files)) {
+    if (!isScannedKrogerFile(file, files)) continue
+    const text = stripComments(raw)
+    const specs = specsOf(text)
+    const targets = specs.map((spec) => (spec.startsWith('.') ? resolveInTree(files, file, spec) : null))
+    const inAi = file.startsWith('lib/ai/')
+    if (namesHost(text, AI_HOSTS) && file !== AI_API_FILE) problems.push(`${file} names the Claude API host; only ${AI_API_FILE} may`)
+    if (namesHost(text, OTHER_AI_HOSTS)) problems.push(`${file} names the host of another AI provider, which is not on the closed list`)
+    if (targets.includes(AI_API_FILE) && file !== AI_GUARD) problems.push(`${file} imports ${AI_API_FILE}; only ${AI_GUARD} may, so no request goes around the guard`)
+    if (file === AI_GUARD && /export\s[^;]*?from\s*['"]\.\/anthropic['"]/.test(text)) problems.push(`${file} hands on ${AI_API_FILE}`)
+    if (/\bcreateAiGuard\b/.test(text) && file !== AI_GUARD && file !== AI_RUNTIME) problems.push(`${file} creates a guard; only ${AI_RUNTIME} may`)
+    if (inAi && (FETCH_WORD.test(text) || GLOBAL_OBJECT.test(text) || OTHER_NETWORK.test(text))) {
+      problems.push(`${file} uses the network itself; the AI code takes an injected fetch`)
+    }
+    if (inAi) {
+      specs.forEach((spec, i) => {
+        if (!AI_IMPORTS.has(spec) && !targets[i]?.startsWith('lib/ai/')) problems.push(`${file} imports ${spec}, which is not on the list of lib/ai`)
+      })
+      if (COMPUTED_IMPORT.test(text)) problems.push(`${file} imports a module whose name is not written out`)
+    }
+    if (/\bcreateAiKeyReader\b/.test(text) && file !== 'lib/ai/keys.ts' && file !== AI_RUNTIME) problems.push(`${file} can read the whole key; only ${AI_RUNTIME} may hand that to the guard`)
+    if (!inAi && file !== AI_RUNTIME && targets.some((t) => t?.startsWith('lib/ai/') || t === AI_RUNTIME) && OWN_NETWORK.test(text)) {
+      problems.push(`${file} uses lib/ai and also the network; AI requests go only through the guard`)
+    }
+    if (file === AI_RUNTIME) problems.push(...runtimeProblems(text))
+    if (/['"`]openslate\.ai_key_/.test(text) && file !== 'lib/db/kv.ts') problems.push(`${file} writes the Keychain name of an AI key; only lib/db/kv.ts may`)
+    if (/\baiKeyAnthropic\b/.test(text) && file !== 'lib/db/kv.ts' && file !== 'lib/ai/keys.ts') problems.push(`${file} uses the Keychain name of an AI key; only lib/ai/keys.ts may`)
+  }
+  return problems
+}
+
+describe('the AI allowance (own key, Labs)', () => {
+  const tree = loadTree()
+  const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })
+  const RUNTIME = [
+    "import { fetch as expoFetch } from 'expo/fetch'",
+    "import { createAiGuard } from '../../lib/ai/guard'",
+    "import { createAiKeyReader, createAiKeyStore } from '../../lib/ai/keys'",
+    'export const aiKeys = createAiKeyStore()',
+    'export const aiGuard = createAiGuard({ fetchImpl: (u, i) => expoFetch(u, i), keys: createAiKeyReader(), readGate })',
+  ].join('\n')
+
+  it('finds the files it is supposed to guard, and no rule is broken', () => {
+    for (const f of [AI_API_FILE, AI_GUARD, 'lib/ai/keys.ts', 'lib/ai/payload.ts']) expect(Object.keys(tree)).toContain(f)
+    expect(scanAi(tree)).toEqual([])
+  })
+
+  it('names exactly one host in anthropic.ts', () => {
+    expect([...new Set(stripComments(tree[AI_API_FILE]).match(/https?:\/\/[a-z0-9.-]+/gi))]).toEqual(['https://api.anthropic.com'])
+  })
+
+  // This PR has no switch and no consent, so it has no fetch either. The PR that adds aiRuntime.ts replaces this
+  // test, and lib/ai/privacy-docs.test.ts then asks for the paragraphs in the privacy documents.
+  it('has no file yet that gives the guard a fetch, and no screen that uses lib/ai', () => {
+    expect(Object.keys(tree)).not.toContain(AI_RUNTIME)
+    const users = Object.keys(tree).filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && specsOf(tree[f]).some((s) => s.startsWith('.') && resolveInTree(tree, f, s)?.startsWith('lib/ai/')))
+    expect(users).toEqual([])
+  })
+
+  describe('mutation tests', () => {
+    it.each([
+      ['app/settings/ai.tsx', "const u = 'https://api.anthropic.com/v1/messages'"],
+      ['lib/ai/openai.ts', "const u = 'https://api.openai.com/v1/responses'"],
+      ['lib/ai/openai2.ts', "const h = 'EU.api.openai.com'"],
+      ['app/x.tsx', "import { anthropicJson } from '../lib/ai/anthropic'"],
+      ['lib/ai/meal-plan-ai.ts', "import { anthropicJson } from './anthropic'"],
+      ['lib/ai/index.ts', "export * from './anthropic'"],
+      ['hooks/useAi.ts', "const a = await import('../lib/ai/anthropic')"],
+      ['hooks/useAi2.ts', "const a = require('../lib/ai/anthropic')"],
+      ['components/ai/other.ts', "import { createAiGuard } from '../../lib/ai/guard'"],
+      ['lib/ai/x1.ts', 'const r = await fetch(u)'],
+      ['lib/ai/x2.ts', 'const f = globalThis.fetch'],
+      ['lib/ai/x3.ts', "import { fetch as f } from 'expo/fetch'"],
+      ['lib/ai/x4.ts', 'const r = new XMLHttpRequest()'],
+      ['lib/ai/x5.ts', 'const f = fetch\nexport const go = (u: string) => f(u)'],
+      ['lib/ai/x6.ts', 'const { fetch: f } = globalThis'],
+      ['lib/ai/x7.ts', "const f = globalThis['fet' + 'ch']"],
+      ['lib/ai/x8.ts', "import axios from 'axios'\naxios.post(u, b)"],
+      ['lib/ai/x9.ts', "import { post } from '../http'"],
+      ['lib/ai/x10.ts', "const m = await import('ax' + 'ios')"],
+      ['lib/ai/x11.ts', 'const m = require(name)'],
+      [AI_GUARD, tree[AI_GUARD].replace('createAiGuard({ fetchImpl,', 'createAiGuard({ fetchImpl = fetch as never,')],
+      ['app/x2.tsx', "import { buildPlanRequest } from '../lib/ai/payload'\nconst accept = 'image/*'\nfetch(u, { body: JSON.stringify(buildPlanRequest(x)) })\n/* end */"],
+      ['app/x3.tsx', "import { buildPlanRequest } from '../lib/ai/payload'\nconst f = fetch"],
+      ['app/x4.tsx', "import { buildPlanRequest } from '../lib/ai/payload'\nconst { fetch: f } = globalThis"],
+      ['app/settings/ai2.tsx', "import { createAiKeyReader } from '../../lib/ai/keys'"],
+      ['app/recipe/ideas.tsx', "import { buildPlanRequest } from '../../lib/ai/payload'\nfetch(u, { body: JSON.stringify(buildPlanRequest(x)) })"],
+      ['lib/keys.ts', "import { SECURE_KEYS } from './db/kv'\nconst k = SECURE_KEYS.aiKeyAnthropic"],
+      ['lib/keys2.ts', "const k = 'openslate.ai_key_anthropic'"],
+      [AI_RUNTIME, "import { fetch } from 'expo/fetch'\nexport const x = 1"],
+      [AI_RUNTIME, RUNTIME.replace(', readGate', '')],
+      [AI_RUNTIME, `${RUNTIME}\nexport const aiFetch = expoFetch`],
+      [AI_RUNTIME, `${RUNTIME}\nexport { expoFetch }`],
+      [AI_RUNTIME, `${RUNTIME}\nexport {\n  expoFetch,\n}`],
+      [AI_RUNTIME, `${RUNTIME}\nexport const ping = (u: string) => expoFetch(u)`],
+      [AI_RUNTIME, `${RUNTIME}\nexport const reader = createAiKeyReader()`],
+      [AI_RUNTIME, `${RUNTIME}\nexport const open = createAiGuard({ fetchImpl, keys, readGate: always })`],
+      [AI_RUNTIME, RUNTIME.replace('{ fetch as expoFetch }', '* as expoFetch')],
+    ])('fails when %s breaks the rules', (path, text) => {
+      expect(scanAi(withFile(path, text)).join('\n')).toContain(path)
+    })
+
+    it('fails when the guard hands on the requests', () => {
+      expect(scanAi(withFile(AI_GUARD, `${tree[AI_GUARD]}\nexport { anthropicJson } from './anthropic'`)).join('\n')).toContain('hands on')
+    })
+
+    it('allows the runtime file as it is meant, comments and tests', () => {
+      expect(scanAi(withFile(AI_RUNTIME, RUNTIME))).toEqual([])
+      expect(scanAi(withFile('app/x.tsx', '// see https://api.anthropic.com and createAiGuard\nexport const x = 1'))).toEqual([])
+      expect(scanAi(withFile('lib/a.ts', "const n = 'notapi.x.ai'"))).toEqual([])
+      expect(scanAi(withFile('lib/ai/x.test.ts', "import { anthropicJson } from './anthropic'"))).toEqual([])
+    })
+  })
+})
 
 describe('the token server allowance (Sign in with Kroger)', () => {
   const tree = loadTree()

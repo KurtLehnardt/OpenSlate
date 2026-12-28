@@ -1,0 +1,38 @@
+/**
+ * Everything that can go wrong with an AI request, as a closed list with one plain sentence each.
+ * The sentences are fixed text. Nothing from the request, the answer or the key is ever put into a
+ * failure, so none of it can reach a screen or a log this way.
+ */
+import type { Failure, Usage } from './types'
+
+export const AI_ERRORS = {
+  /** The guard is closed: Labs switch, consent or key is missing. No request was made. */
+  not_allowed: 'AI is not set up on this device, so nothing was sent.',
+  /** The Keychain or the settings could not be read, or the Keychain could not be written. No request was made. */
+  storage_not_ready: 'Secure storage on this device is not ready yet, so unlock the device and try again in a moment.',
+  /** The payload has something in it that may not be sent, or a food to leave out that cannot be sent. No request was made. */
+  not_prepared: 'OpenSlate could not put this request together, so nothing was sent.',
+  /** No request was made. */
+  photo_not_sendable: 'This photo was not sent, because it was not approved or is too large.',
+  no_internet: 'The AI provider could not be reached, so check your internet connection and try again.',
+  timeout: 'The AI provider took too long to answer, and this request may still be billed.',
+  cancelled: 'Cancelled, but a request that was already sent may still be billed.',
+  key_refused: 'The AI provider did not accept the key, so check the key and what it is allowed to do.',
+  no_credit: 'Your account with the AI provider has no credit left or has reached its spending limit.',
+  busy: 'There are too many AI requests right now, so wait a moment and try again.',
+  /** HTTP 400, 404, 413 and the like: sending the same thing again will not help. */
+  rejected: 'The AI provider did not accept the request, so check which model is chosen.',
+  /** HTTP 5xx, a redirect, or a status nobody expects. */
+  provider_problem: 'The AI provider reported a problem, so try again later.',
+  /** The model declined. */
+  refused: 'The AI model declined to answer this request.',
+  too_long: 'The AI answer was too long and was cut off, so it was thrown away.',
+  invalid_answer: 'The AI answer was not usable, so it was thrown away.',
+} as const
+
+export type AiErrorCode = keyof typeof AI_ERRORS
+
+/** A failed result. `usage` is given when the provider counted tokens for it (a refusal is billed too). */
+export function fail(code: AiErrorCode, usage: Usage | null = null): Failure {
+  return { ok: false, code, message: AI_ERRORS[code], usage }
+}
