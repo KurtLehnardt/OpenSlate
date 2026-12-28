@@ -51,8 +51,9 @@ function textsIn(value: unknown): string[] {
   const left = [value]
   while (left.length > 0) {
     const next = left.pop()
-    if (typeof next === 'string') out.push(...splitLines(next))
-    else if (typeof next === 'object' && next !== null) left.push(...Object.values(next).reverse())
+    // One by one: a call with very many arguments throws.
+    if (typeof next === 'string') for (const line of splitLines(next)) out.push(line)
+    else if (typeof next === 'object' && next !== null) for (const inner of Object.values(next).reverse()) left.push(inner)
   }
   return out
 }

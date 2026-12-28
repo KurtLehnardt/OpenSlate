@@ -226,8 +226,9 @@ export function toPlannerRecipe(r: Pick<RecipeRecord, 'id' | 'title' | 'ingredie
   const ingredients: string[] = []
   const unreadText: string[] = []
   for (const entry of readIngredients(r.ingredients)) {
-    ingredients.push(...entry.lines)
-    unreadText.push(...entry.unreadText)
+    // One by one: a call with very many arguments throws.
+    for (const line of entry.lines) ingredients.push(line)
+    for (const text of entry.unreadText) unreadText.push(text)
   }
   const tags = Array.isArray(r.tags) ? r.tags : []
   return {

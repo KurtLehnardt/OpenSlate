@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from './db/migrations'
 import { openNodeDriver } from './db/testing/node-driver'
+import { toPlannerRecipe } from './meal-plan/apply'
 import { ingredientsFromForm, ingredientsFromText, ingredientsToForm, ingredientsToText, readIngredients, shownIngredient, unreadableEntries } from './recipe-form'
 import { FakeCloudKit } from './sync/testing/fake-cloudkit'
 import { makePair, syncUntilQuiet } from './sync/testing/device'
@@ -48,6 +49,15 @@ describe('readIngredients', () => {
       [['2 cups flour'], false],
       [['2 cups flour'], false],
     ])
+  })
+
+  it('reads an entry with very many values', () => {
+    const many = Array.from({ length: 300_000 }, () => 'rice')
+    for (const names of [many, [many.join('\n')]]) {
+      expect(readIngredients([{ names }])[0].unreadText).toHaveLength(300_000)
+      expect(toPlannerRecipe({ id: 'a', title: 'Rice', tags: [], ingredients: [{ names }] }).unreadText).toHaveLength(300_000)
+    }
+    expect(toPlannerRecipe({ id: 'a', title: 'Rice', tags: [], ingredients: [{ item: many.join('\n') }] }).ingredients).toHaveLength(300_000)
   })
 
   it('counts each entry that cannot be read, and something that is no list as one', () => {
