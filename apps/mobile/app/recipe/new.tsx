@@ -26,8 +26,8 @@ import {
 } from '../../lib/chips';
 import {
   canRemovePhoto,
-  ingredientsFromText,
-  ingredientsToText,
+  ingredientsFromForm,
+  ingredientsToForm,
   initialPhotoState,
   photoAfterPick,
   photoAfterRemove,
@@ -35,6 +35,7 @@ import {
   photoView,
   planPhotoSave,
   splitLines,
+  type KeptIngredient,
   type RecipePhotoState,
 } from '../../lib/recipe-form';
 import { buildRecipeImageValue, recipeImageFileName } from '../../lib/recipe-image';
@@ -46,7 +47,6 @@ import { generateId } from '../../lib/utils';
 import { usePresented } from '../../hooks/usePresented';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { pickRecipePhoto } from '../../components/recipes/recipePhoto';
-import type { RecipeIngredient } from '@skylite/shared';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
 import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type GeneratedDraft, type ImportDraft } from '../../lib/recipe-import/review';
@@ -82,6 +82,8 @@ export default function RecipeFormScreen() {
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceUrlError, setSourceUrlError] = useState<string | null>(null);
   const [ingredients, setIngredients] = useState('');
+  // Stored entries that are more than their line in the form: Save puts them back.
+  const keptIngredients = useRef<readonly KeptIngredient[]>([]);
   const [instructions, setInstructions] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   // The recipe's picture (#170): nothing is copied or trashed until Save.
@@ -244,7 +246,9 @@ export default function RecipeFormScreen() {
     setTitle(existing.title);
     setDescription(existing.description ?? '');
     setSourceUrl(existing.source_url ?? '');
-    setIngredients(ingredientsToText((existing.ingredients as unknown as RecipeIngredient[]) ?? []));
+    const form = ingredientsToForm(existing.ingredients);
+    keptIngredients.current = form.kept;
+    setIngredients(form.text);
     setInstructions(((existing.instructions as unknown as string[]) ?? []).map(String).join('\n'));
     setTags(distinctOptions(existing.tags ?? []));
     setPhoto(initialPhotoState(existing.image_url));
@@ -306,7 +310,7 @@ export default function RecipeFormScreen() {
         description: description.trim() || undefined,
         // null clears a link on edit; a new recipe without one stores NULL.
         source_url: link.value,
-        ingredients: ingredientsFromText(ingredients),
+        ingredients: ingredientsFromForm(ingredients, keptIngredients.current),
         instructions: splitLines(instructions),
         // Chip spelling, so 'dinner' and 'Dinner' never become two tags.
         tags: canonicalizeSelection(finalTags, tagOptions),
