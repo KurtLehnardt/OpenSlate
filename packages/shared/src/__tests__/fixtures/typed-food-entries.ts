@@ -156,6 +156,18 @@ export const LEFT_OUT: ReadonlyArray<readonly [entry: string, out: readonly stri
   ['wild salmon', ['1 lb salmon'], ['1 lb cod']],
   ['baby shrimp', ['1 lb shrimp'], []],
   ['black walnuts', ['1 cup walnuts'], []],
+  ['not milk, not eggs', ['1 cup milk', '2 eggs'], ['1 cup rice']],
+  ['no milk, not eggs', ['1 cup milk', '2 eggs'], ['1 cup rice']],
+  ['no eggs not milk', ['1 cup milk', '2 eggs'], []],
+  ['tree nuts, not just peanuts', ['1 cup walnuts', '1 cup peanuts'], []],
+  ['tree nuts not only peanuts', ['1 cup walnuts', '1 cup peanuts'], []],
+  ['nuts, not even traces of sesame', ['1 cup walnuts', '2 tbsp tahini'], []],
+  ['maize', ['1 cup corn', '2 tbsp cornstarch'], []],
+  ['maíz', ['1 cup corn'], []],
+  ['apio', ['2 stalks celery'], []],
+  ['cerdo', ['6 slices bacon', '1 lb pork'], []],
+  ['boeuf', ['1 lb ground beef'], []],
+  ['queso', ['1 cup shredded cheddar'], []],
 ]
 
 export const TOLD: ReadonlyArray<readonly [entry: string, kept: readonly string[]]> = [
@@ -209,4 +221,6 @@ export const TOLD: ReadonlyArray<readonly [entry: string, kept: readonly string[
   ['egg-based mayonnaise', []],
   ['peanuts (even traces)', []],
   ['swiss milk', []],
+  ['deli meat', []],
+  ['lunch meat', []],
 ]
