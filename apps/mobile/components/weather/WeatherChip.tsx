@@ -146,7 +146,7 @@ function Chip({ forecast: { weather, todayKey, today }, shown, look }: { forecas
   )
 }
 
-export const makeStyles = (colors: Palette) =>
+const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     chip: {
       flexDirection: 'row',

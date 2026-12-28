@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Every text of the Today screen on what it stands on, in every theme: 4.5:1 or more (docs/specs/today-screen.md 11). */
-import { createElement } from 'react'
+import { createElement, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { EVENT_COLOR_OPTIONS } from '../../lib/event-colors'
 import { SWATCH_TOKENS } from '../../lib/meal-plan/categories'
@@ -30,9 +30,9 @@ const { WeatherChip, WallWeatherChip } = await import('../weather/WeatherChip')
 const AA_TEXT = 4.5
 
 /** The chip as it is drawn: its words and icon on its fill, with any fading of the whole chip taken into account. */
-function drawnChip(p: Palette, chip: Parameters<typeof createElement>[0], props: object | null) {
+function drawnChip(p: Palette, chip: ReactElement) {
   h.colors = p
-  const m = mount(createElement(chip, props))
+  const m = mount(chip)
   const button = m.host.querySelector<HTMLElement>('[role=button]')!
   const { backgroundColor, opacity = 1 } = JSON.parse(button.dataset.style!)
   const words = JSON.parse(button.querySelector<HTMLElement>('span')!.dataset.style!).color as string
@@ -56,11 +56,11 @@ describe.each(THEME_LIST.map((t) => [t.name, t.palette] as const))('%s', (_, p) 
   ] as const)('%s', (_what, text, on) => expect(contrastRatio(p[text], p[on])).toBeGreaterThanOrEqual(AA_TEXT))
 
   const look = { icon: 32, text: 26, factor: 1 }
-  const forecast = { weather: null as unknown, todayKey: '2026-12-01', today: DAY }
+  const forecast = { todayKey: '2026-12-01', today: DAY }
   it.each([
-    ['on the calendar', DAY, () => drawnChip(p, WeatherChip, null)],
-    ['on the calendar, without a forecast for the day', null, () => drawnChip(p, WeatherChip, null)],
-    ['on Today', DAY, () => drawnChip(p, WallWeatherChip, { look, forecast: { ...forecast, weather: { settings: { enabled: true, place: { name: 'X' } }, days: [DAY], fetchedAt: 1, failure: { message: 'x' } } } })],
+    ['on the calendar', DAY, () => drawnChip(p, createElement(WeatherChip))],
+    ['on the calendar, without a forecast for the day', null, () => drawnChip(p, createElement(WeatherChip))],
+    ['on Today', DAY, () => drawnChip(p, createElement(WallWeatherChip, { look, forecast: { ...forecast, weather: { settings: { enabled: true, place: { name: 'X' } }, days: [DAY], fetchedAt: 1, failure: { message: 'x' } } as never } }))],
   ])('the weather chip that is out of date %s', (_where, day, draw) => {
     h.day = day
     const { words, icon, ratios } = draw()
