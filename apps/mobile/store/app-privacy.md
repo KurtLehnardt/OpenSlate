@@ -116,7 +116,8 @@ applies.
 | Weather: the town that is typed, then rounded coordinates | Open-Meteo, directly from the device | The same. Coarse Location is declared anyway for (b), which also covers a stricter reading here. |
 | Address of a recipe page, a calendar subscription or an older reward picture | The website the user chose | The same. |
 | Report an issue: the typed text and a diagnostics block | GitHub, in the browser | The user writes, reads and sends it on GitHub's page, and it becomes a public issue. The app sends nothing itself. |
-| Albums from Photos on the screensaver | Nowhere | iOS may download the user's own originals from the user's own iCloud. |
+| Photos and videos of the albums chosen for the screensaver | Nowhere | Never transmitted by the app. iOS may download the user's own originals from the user's own iCloud. |
+| Speech, while the user says which ingredients they have (microphone and speech recognition) | Nowhere | Never transmitted, not even to Apple: every request demands recognition on the device, the sound is not stored, and the words stay in memory. Apple: "Data that is processed only on device is not 'collected'". So Audio Data is not declared. |
 | Crash reports and usage statistics | Apple, if the user allows it | "You are not responsible for disclosing data collected by Apple." |
 
 ## What the owner confirms

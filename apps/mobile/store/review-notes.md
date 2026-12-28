@@ -24,7 +24,7 @@ WHERE EACH FEATURE IS
 - Calendar tab: month, week, day and schedule views. Tap + then New event to add one and assign it to a member, or + then Import events to read dates from a photo, PDF or pasted text, on the device.
 - Tasks tab: chores with star values. Mark one done to add stars. The Rewards segment at the top lists rewards; a child can ask for one, and an adult approves it.
 - Lists tab: shopping and to-do lists.
-- Meals tab: weekly meal grid, All recipes and Pantry. Recipes can be typed, pasted, imported from a web page address, or read from a photo of a recipe card (on the device, with Apple Vision).
+- Meals tab: weekly meal grid, All recipes and Pantry. Recipes can be typed, pasted, imported from a web page address, or read from a photo of a recipe card (on the device, with Apple Vision). All recipes > What can I make? finds recipes for the ingredients you pick, type or say.
 - More tab: Settings in six groups. Family & members (profile, household). Calendars & weather (the device's own calendars after the user allows access, iCal calendar subscriptions, local reminders, Weather). Display (theme, screensaver, sleep mode, photo albums). Tasks & meals (routines, meal planning). Security & data (Security PIN; Backup & Restore with Erase all data). Help & about (About, Report an issue, Labs).
 
 OFF BY DEFAULT
@@ -32,7 +32,7 @@ OFF BY DEFAULT
 - Labs > Kroger grocery cart (More > Help & about > Labs): an experimental feature for Kroger shoppers in the United States. It needs a Kroger account, so it can be skipped; nothing else depends on it. If tested: turn it on, open More > Tasks & meals > Grocery store, tap Sign in with Kroger (Kroger's own sign-in page opens in a system sheet), choose a store by ZIP code, then open a shopping list and tap Send to Kroger. The app adds items to the user's Kroger cart and never checks out or takes payment. List item names go straight from the device to Kroger; the sign-in code and renewal token pass through the developer's token server, which stores nothing.
 
 PERMISSIONS
-Notifications (only when a reminder is turned on), Calendars (only after tapping Allow calendar access), Camera (only for Take a photo when importing a recipe or events), Face ID (only for Forgot PIN). Photos use the system picker. Location is not used.
+Notifications (only when a reminder is turned on), Calendars (only after tapping Allow calendar access), Camera (only for Take a photo when importing a recipe or events), Face ID (only for Forgot PIN), Microphone and Speech Recognition (only after tapping Speak on What can I make?; recognition runs on the device only, audio is never stored or sent, and the button is hidden where the device cannot do that). Photos use the system picker. Location is not used.
 
 LINKS
 Web links (a recipe's source link, Report an issue, the privacy policy, Kroger cart page) open in Safari, outside the app. There is no in-app browser.
