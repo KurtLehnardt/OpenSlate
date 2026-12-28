@@ -106,6 +106,8 @@ describe('a chosen food that the food settings leave out', () => {
     expect(left(['chicken thighs', 'rice', 'shrimp'], { dietaryRestrictions: ['vegetarian'] })).toEqual(['chicken thighs', 'shrimp'])
     // A rule about tags says nothing about a food.
     expect(left(['eggs'], { includeTags: ['quick'], excludeTags: ['fried'] })).toEqual([])
+    // A diet that asks every recipe for its tag still names only the food that breaks it.
+    expect(left(['eggs', 'bacon'], { dietaryRestrictions: ['halal'] })).toEqual(['bacon'])
   })
 
   it('is said in one sentence', () => {
@@ -189,6 +191,16 @@ describe('the ideas', () => {
       ['More to buy', ['a']],
     ])
     expect(ideaGroups([idea('b', [])]).map((g) => g.title)).toEqual(['Ready to cook'])
+  })
+
+  it('are not ready while a line is not on hand, also with nothing to buy for it', () => {
+    // "salt to taste" is not on hand, and nobody can buy "to taste".
+    const short = idea('a', [], { stock: { have: 1, total: 2 } })
+    expect(ideaGroups([short, idea('b', [], { stock: { have: 2, total: 2 } })]).map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
+      ['Ready to cook', ['b']],
+      ['1 to 3 things to buy', ['a']],
+    ])
+    expect(ideaLines(short)).toEqual(['Check the ingredients: not every line could be read.'])
   })
 
   it('say what a close match needs, only while it is still to buy', () => {

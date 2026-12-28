@@ -162,12 +162,14 @@ describe('journey 7: what can I make', () => {
     await app.press('Show ideas')
 
     // The second tap comes before the first add has finished.
+    const writes = vi.spyOn((await app.repos()).pantry, 'upsert')
     const link = app.screen.getByLabel('Add these to the pantry') as HTMLElement
     await act(async () => {
       link.click()
       link.click()
     })
     await app.waitForIdle()
+    expect(writes).toHaveBeenCalledTimes(1)
 
     expect(app.db.all('SELECT name, quantity, unit FROM pantry_items ORDER BY name')).toEqual([
       { name: '80/20 ground beef', quantity: null, unit: null },
