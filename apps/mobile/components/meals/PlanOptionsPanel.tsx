@@ -18,6 +18,8 @@ import { mergeExclusions, weekText, type ReviewOptions } from '../../lib/meal-pl
 
 interface Props {
   options: ReviewOptions;
+  /** The household's foods to leave out as they are stored now: one that came while the sheet is open is locked too. */
+  householdExclusions?: readonly string[];
   onChange: (patch: Partial<ReviewOptions>) => void;
   /** The week shown has days before today: offer to plan them too. */
   showPastOption?: boolean;
@@ -35,7 +37,7 @@ function useStickyOptions(defaults: readonly string[], selected: readonly string
  * household's meal planning settings (Settings > Meal planning) when the sheet
  * opens; a change here applies to this visit only and is not saved.
  */
-export function PlanOptionsPanel({ options, onChange, showPastOption = false }: Props) {
+export function PlanOptionsPanel({ options, householdExclusions, onChange, showPastOption = false }: Props) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { household } = useHousehold();
@@ -47,7 +49,7 @@ export function PlanOptionsPanel({ options, onChange, showPastOption = false }: 
   // stays when the user turns it off so it can be turned back on.
   const dietOptions = useStickyOptions(DIET_CHOICES, options.diet);
   // Household exclusions are locked here (an admin changes them in Settings); the chips below are this visit's extras.
-  const locked = options.lockedExclusions;
+  const locked = mergeExclusions(options.lockedExclusions, householdExclusions ?? []);
   const isLocked = (name: string) => locked.some((l) => sameOption(l, name));
   const extras = options.excludeIngredients.filter((n) => !isLocked(n));
   const excludeOptions = useStickyOptions(

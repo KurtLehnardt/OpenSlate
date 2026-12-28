@@ -236,6 +236,14 @@ The tile shows one idea and one sentence, because of its size. "Another idea" st
 
 **Plan my week.** The planner goes on choosing the week, because it looks at all days together. Two things change. Its rows use the sentences of section 4.5, and "Swap" opens "Other ideas for Thursday" with the three best recipes for that day, their reasons, and "Choose a recipe". Today "Swap" replaces the dish without saying why.
 
+- A row says the sentences and, on a second line, what is to buy. They take the place of the planner's reasons and of "Pantry covers 3 of 5". When the planner has to repeat a dish and no sentence says "Made 4 days ago.", its own line about the repeat stays. A dish that is planned before that day, in this plan too, is not called rested. An item to use up is named on one row only. A day that is over says nothing about the pantry or the past. The sentences are worked out in small pieces: the rows before them stay until they are ready, and "Apply" waits.
+- Neither list offers a dish that is in the week already: a proposal, a meal that stays, the meal that the row replaces, or a dish typed by name. Allergies, diets and foods to leave out are never relaxed.
+- "Choose a recipe" lists by name every other recipe that fits the meal and the food settings, and says how many the food settings leave out. It does not apply the no-repeat window, because the person asks for the dish. "Never suggest" and "Not tonight" hold for the ideas and not for this list. When only planned dishes or dishes that were put aside would fit, the sheet says so, and that one can still be chosen.
+- "Apply" checks each stored recipe once more, in its transaction, against the food settings that are stored then, with the check that "Plan it" uses. A dish that they leave out, that is for another meal by now, or that cannot be checked is not written, and the result says which it was. A diet or a tag that was turned off for this visit stays off, but one that was stored since the sheet last looked counts.
+- A food to leave out, a diet or a tag that is stored while the sheet is open counts at once, and an edited recipe plans the week again. When that takes a locked or chosen dish away, the lock or the choice ends and the sheet says why.
+- An unknown diet is told in the sheet and in Swap ("Check your food settings."), and a dish whose ingredients the food rules could not look at says "Ingredients not known."
+- A tap on a dish changes the proposal only. A later re-plan keeps the chosen dish, as it keeps a locked one, for as long as the food settings allow it. "Shuffle" lets it go.
+
 ### 5.2 "What can I make?"
 
 A new screen, `app/recipe/ideas.tsx`. It opens from the sheet "More ideas", from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
