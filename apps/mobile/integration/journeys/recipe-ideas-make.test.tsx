@@ -3,7 +3,7 @@
  * ideas, and the recipe screen shows the same counts. The clock is 14 October 2026.
  */
 import { act } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
@@ -141,6 +141,49 @@ describe('journey 7: what can I make', () => {
     expect(app.screen.queryByLabel('Add these to the pantry')).toBeNull()
     // The list stays through the write.
     expect(ideas(app).length).toBeGreaterThan(0)
+  })
+
+  it('adds a name with a number in it as it is, once, also on a double tap', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seed([], [['Burgers', ['1 lb 80/20 ground beef', '4 buns']]])(ctx)
+        const household_id = (await ctx.repos.households.get())!.id
+        await ctx.repos.pantry.upsert({ household_id, name: 'ground beef', quantity: '1', unit: 'lb' })
+      },
+      now: NOW,
+    })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', '80')
+    await app.press('80/20 ground beef, not chosen')
+    await app.press('Show ideas')
+
+    // The second tap comes before the first add has finished.
+    const link = app.screen.getByLabel('Add these to the pantry') as HTMLElement
+    await act(async () => {
+      link.click()
+      link.click()
+    })
+    await app.waitForIdle()
+
+    expect(app.db.all('SELECT name, quantity, unit FROM pantry_items ORDER BY name')).toEqual([
+      { name: '80/20 ground beef', quantity: null, unit: null },
+      { name: 'ground beef', quantity: '1', unit: 'lb' },
+    ])
+    expect(app.db.all("SELECT 1 FROM change_log WHERE table_name = 'pantry_items' AND row_id = (SELECT id FROM pantry_items WHERE name = '80/20 ground beef')")).toHaveLength(1)
+    expect(app.screen.queryByLabel('Add these to the pantry')).toBeNull()
+  })
+
+  it('says when adding to the pantry fails', async () => {
+    const app = await renderApp({ seed: seed([]), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', 'leeks')
+    await app.press('Show ideas')
+    vi.spyOn((await app.repos()).pantry, 'upsert').mockRejectedValue(new Error('disk full'))
+    app.allowConsoleError(/disk full/)
+    await app.press('Add these to the pantry')
+
+    expect(app.screen.getByText('Could not add to the pantry. Please try again.')).toBeTruthy()
+    expect(app.screen.queryByLabel('Add these to the pantry')).toBeTruthy()
   })
 
   it('a sync brings no removed chip back, loses no typed text, and an allergy that arrives removes the idea at once', async () => {

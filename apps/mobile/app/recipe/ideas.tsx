@@ -15,7 +15,7 @@ import { useChosenIdeas, useKnownNames, type AskedIdeas } from '../../hooks/useC
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { logError } from '../../lib/logger';
 import { resolveMealPlanSettings } from '../../lib/meal-plan/settings';
-import { findByName, planAddLine } from '../../lib/pantry-view';
+import { findByName } from '../../lib/pantry-view';
 import { DEVICE_FACTS, ideaCapabilities } from '../../lib/recipe-ideas/capabilities';
 import {
   addChosen,
@@ -152,10 +152,9 @@ export default function WhatCanIMakeScreen() {
     const added: string[] = [];
     try {
       for (const name of notInPantry) {
-        const plan = planAddLine(name);
-        if (!plan.ok) continue;
-        await pantryActions.addLine(plan);
-        added.push(plan.input.name);
+        // A chip is a name already. Reading it as a line again would take "80/20" or "7" for an amount.
+        await pantryActions.addLine({ ok: true, input: { name, mode: 'add' }, amount: '' });
+        added.push(name);
       }
       if (added.length > 0) say(`Added to the pantry: ${added.join(', ')}.`);
     } catch (error) {
