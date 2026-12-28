@@ -338,7 +338,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const ids = [...byId.keys()].sort()
   for (const id of ids) {
     const given = byId.get(id)!
-    const recipe = Array.isArray(given.tags) ? { ...given, tags: sorted(given.tags) } : given
+    const recipe = { ...given, tags: sorted(given.tags) }
     // A stop after two new lines, or four that were parsed before: those still have to be looked up in the pantry.
     let work = 0
     for (const line of recipeLines(recipe)) {
@@ -420,7 +420,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
     else leftOut.push({ recipeId: c.id, code: 'repeat', reason: `Made less than ${noRepeat} days before` })
   }
   leftOut.sort((x, y) => (x.recipeId < y.recipeId ? -1 : 1))
-  if (cache.food.results === foodResults) for (const id of [...foodResults.keys()]) if (!byId.has(id)) foodResults.delete(id)
+  for (const id of [...foodResults.keys()]) if (!byId.has(id)) foodResults.delete(id)
 
   const ideas = picked.map(({ c, listPenalty, relaxed }): Suggestion => {
     const stock = pantryInUse && c.stock.total > 0 ? { have: c.stock.have, total: c.stock.total } : null

@@ -71,7 +71,7 @@ type Problem = Pick<ExcludedRecipe, 'code' | 'reason'>
 /** Why the family's food settings remove a recipe, or null. Tags first, then diets, then ingredients to leave out. */
 function foodProblem(recipe: PlannerRecipe, a: AnalyzedRecipe, rules: FoodRules, analyzer: Pick<Analyzer, 'findExcluded'>): Problem | null {
   const { diet } = rules
-  const badTag = a.tags.size > 0 ? [...a.tags].find((t) => rules.excludeTags.has(t)) : undefined
+  const badTag = [...a.tags].find((t) => rules.excludeTags.has(t))
   if (badTag !== undefined) return { code: 'tag_excluded', reason: `Has the excluded tag "${badTag}"` }
   const missingTag = rules.includeTags.find((t) => !a.tags.has(t))
   if (missingTag !== undefined) return { code: 'include_tags', reason: `Missing the required tag "${missingTag}"` }

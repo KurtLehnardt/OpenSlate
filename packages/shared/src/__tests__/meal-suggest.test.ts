@@ -172,6 +172,12 @@ describe('the parts of the score (section 4.3)', () => {
     expect(idea.missing).toEqual(['water', 'canola oil', 'lemon'])
   })
 
+  it('a recipe of one ingredient can have it all, and one of none has no points', () => {
+    expect(one(dish('x', [], ['1 lb beef']), { pantry: [...PANTRY, { name: 'beef' }] }).parts.stock).toBe(3)
+    expect(one(dish('x', [], ['1 tsp salt']), { pantry: PANTRY, staples: ['salt'] }).parts.stock).toBe(3)
+    expect(one(dish('x', [], ['!!!']), { pantry: PANTRY })).toMatchObject({ score: 0.7, parts: { stock: 0 } })
+  })
+
   it('expiring: 1 - d / 6 for each item up to 5 days, half the sum, at most 1.5; an item counts once', () => {
     const expiring = (days: (number | null)[], lines = days.map((_, i) => `1 lb food${i}`)) =>
       one(dish('x', [], lines), { pantry: [...PANTRY, ...days.map((d, i) => ({ name: `food${i}`, expiresOn: d === null ? null : daysBefore(-d) }))] }).parts.expiring
@@ -227,9 +233,15 @@ describe('the parts of the score (section 4.3)', () => {
     expect(chosen(['Eggs'])).toBe(2)
     expect(chosen(['Eggs', 'rice'])).toBe(1)
     expect(chosen(['eggs', 'Egg', ' '])).toBe(2)
+    expect(chosen(['Eggs', 'egg', 'rice'])).toBe(1)
+    expect(chosen(['eggs', '!!!'])).toBe(2)
     expect(chosen(['parsley'])).toBe(2)
     expect(chosen(['chicken'])).toBeUndefined()
     expect(chosen(['chicken'], allWords)).toBe(1)
+    expect(run([dish('x', [], ['!!!'])], { chosen: ['eggs'], closeMatch: () => true }).empty).toBe('not_chosen')
+    const close = (names: string[]) => run([dish('x', [], ['1 lb chicken thighs', '1 cup cheddar cheese'])], { chosen: names, closeMatch: allWords }).ideas[0].closeMatches.map((c) => c.chosen)
+    expect(close([' chicken ', 'cheese'])).toEqual(['cheese', 'chicken'])
+    expect(close(['cheese', 'chicken'])).toEqual(['cheese', 'chicken'])
   })
 })
 
@@ -241,6 +253,26 @@ describe('the list', () => {
     ], { limit: 5 })
     // a: 1.7. d and e: 0.7. c loses 1.0 and has 0.7, b loses 1.5 and has 0.2.
     expect(s.ideas.map((i) => [i.recipeId, i.score, i.listPenalty])).toEqual([['a', 1.7, 0], ['c', 1.7, -1], ['d', 0.7, 0], ['e', 0.7, 0], ['b', 1.7, -1.5]])
+  })
+
+  it('a penalty counts for the best one so far too', () => {
+    // After a, b has 1.7 - 1.5 = 0.2, and c, which comes later, has 0.7.
+    const s = run([dish('a', [], ['1 lb beef'], { favorite: true }), dish('b', [], ['1 lb beef'], { favorite: true }), dish('c')])
+    expect(ids(s)).toEqual(['a', 'c', 'b'])
+  })
+
+  it('the wording does not depend on the order of tags or cuisines', () => {
+    for (const mix of [(l: string[]) => l, (l: string[]) => [...l].reverse()]) {
+      const s = run([dish('x', mix(['Thai', 'Greek'])), dish('y', mix(['Spicy', 'Old']))], { preferredCuisines: mix(['Thai', 'Greek']), constraints: { excludeTags: mix(['Spicy', 'Old']) } })
+      expect([text(s, 'x'), s.leftOut[0].reason]).toEqual(['Not planned before. You like Greek food.', 'Has the excluded tag "old"'])
+    }
+  })
+
+  it('of three copies of one id the same one is kept, in every order', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((t) => ({ id: 'x', title: t, ingredients: [] }))
+    for (const recipes of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) expect(run(recipes).ideas.map((i) => i.title)).toEqual(['a'])
+    const { warnings } = planMeals({ recipes: [...'zyzy'].map((id) => ({ id, title: id, ingredients: [] })), pantry: [], startDate: TODAY, endDate: TODAY, slots: ['dinner'], householdSize: 1, seed: 1 })
+    expect(warnings.filter((w) => w.code === 'duplicate_recipe_id').map((w) => w.recipeId)).toEqual(['y', 'z'])
   })
 
   it('equal scores go to the lower title, then the lower id', () => {
@@ -278,6 +310,7 @@ describe('what is removed (section 4.2)', () => {
     expect(left(dish('x', ['Dessert']))).toBe('slot_fit')
     expect(left(dish('x', ['Breakfast']))).toBe('slot_fit')
     expect(left(dish('x', ['Breakfast']), { slot: 'breakfast' })).toBeUndefined()
+    expect([left(dish('x'), { slot: 'lunch' }), left(dish('x', ['Dinner']), { slot: 'lunch' })]).toEqual([undefined, 'slot_fit'])
   })
 
   it('a recipe planned from today to 7 days after the meal', () => {
@@ -293,6 +326,9 @@ describe('what is removed (section 4.2)', () => {
     expect([1, 6, 7].map((d) => made(d))).toEqual(['repeat', 'repeat', undefined])
     expect(made(1, 0)).toBeUndefined()
     expect([13, 14].map((d) => made(d, 14))).toEqual(['repeat', undefined])
+    // 0 turns the rule off for the planner too, even twice on one day.
+    const plan = planMeals({ recipes: [dish('x')], pantry: [], startDate: TODAY, endDate: TODAY, slots: ['lunch', 'dinner'], householdSize: 1, seed: 1, constraints: { noRepeatDays: 0 }, options: { allowRepeatFallback: false } })
+    expect(plan.slots.map((x) => x.recipeId)).toEqual(['x', 'x'])
   })
 
   it('a dismissed recipe', () => {
@@ -305,7 +341,7 @@ describe('what is removed (section 4.2)', () => {
     const s = run(recipes, { history })
     expect(ids(s)).toEqual(['d', 'b', 'a'])
     expect(s.relaxed).toBe(true)
-    expect(s.ideas.map((i) => i.relaxed)).toEqual([false, true, true])
+    expect(s.ideas.map((i) => [i.relaxed, i.listPenalty])).toEqual([[false, 0], [true, 0], [true, 0]])
     expect(text(s, 'b')).toBe('Made 4 days ago.')
     expect(text(s, 'a')).toBe('A favorite. Made 2 days ago.')
     expect(codeOf(s, 'c')).toBe('repeat')
@@ -313,6 +349,11 @@ describe('what is removed (section 4.2)', () => {
     expect(ids(three)).toEqual(['d', 'e', 'f'])
     expect(three.relaxed).toBe(false)
     expect(run(recipes, { history, limit: 1 }).relaxed).toBe(false)
+  })
+
+  it('made on the same day: the better score first, then the title', () => {
+    const all = past(Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => [id, { lastDate: daysBefore(3) }])))
+    expect(ids(run([dish('a'), dish('b', ['Quick']), dish('c', ['Favorite']), dish('d')], { history: all }))).toEqual(['c', 'b', 'a'])
   })
 
   it('"What can I make?" ignores the window, and says when the recipe was made', () => {
@@ -387,16 +428,39 @@ describe('bad input gives an empty result with an error, never an exception', ()
     ['ingredients to leave out that are no list', { ...EXAMPLE, constraints: { excludeIngredients: 5 } }],
     ['a close match that throws', { ...EXAMPLE, chosen: ['x'], closeMatch: () => { throw new Error('no') } }],
   ])('%s', (_name, input) => {
-    const s = suggestMeals(input as SuggestInput)
-    expect([s.ideas, s.empty]).toEqual([[], 'error'])
-    expect(s.error).toBeTruthy()
+    expect(suggestMeals(input as SuggestInput)).toEqual({ ideas: [], leftOut: [], relaxed: false, empty: 'error', pantryInUse: false, error: expect.stringMatching(/./) })
+  })
+
+  it('the error is the message, also of something thrown that is no Error', () => {
+    const thrown = (what: unknown) => suggestMeals({ ...EXAMPLE, chosen: ['x'], closeMatch: () => { throw what } }).error
+    expect([thrown(new Error('no')), thrown('text')]).toEqual(['no', 'text'])
+  })
+
+  it('numbers that are none give the default', () => {
+    for (const bad of [NaN, Infinity, 'x' as unknown as number]) {
+      expect(ids(suggestMeals(example({ limit: bad })))).toHaveLength(3)
+      expect(codeOf(suggestMeals(example({ constraints: { noRepeatDays: bad } })), 'tacos')).toBe('repeat')
+    }
+  })
+
+  it('empty and odd food settings remove nothing, and the others still count', () => {
+    expect(run([dish('egg'), dish('beef')], { constraints: { includeTags: [' '], excludeTags: [''], excludeIngredients: ['', null, 5, 'egg'] as string[] } }).leftOut.map((l) => l.recipeId)).toEqual(['egg'])
+  })
+
+  it('a recipe without a title and with odd lines is still checked for diets', () => {
+    const bare = (line: string) => ({ id: 'x', tags: ['Halal'], ingredients: [null, 5, line] }) as unknown as VersionedRecipe
+    for (const [diet, bad] of [['vegan', '1 cup milk'], ['halal', '4 slices bacon']]) {
+      const s = (line: string) => run([bare(line)], { constraints: { dietaryRestrictions: [diet] } })
+      expect([s(bad).leftOut.map((l) => l.code), ids(s('1 carrot')), s('1 carrot').error]).toEqual([['dietary_restriction'], ['x'], undefined])
+    }
   })
 
   it('odd entries in the lists are passed over', () => {
     const odd = { ...EXAMPLE, recipes: [null, 5, { id: '' }, { id: 'bare' }, ...EXAMPLE.recipes], pantry: [null, { name: 5 }, { name: '' }, ...EXAMPLE.pantry], staples: [null, ...EXAMPLE.staples!], limit: 10 }
     const s = suggestMeals(odd as unknown as SuggestInput)
     expect(s.error).toBeUndefined()
-    expect(scores(s)).toMatchObject(scores(suggestMeals(example({ limit: 10 }))))
+    expect(scores(s)).toEqual({ ...scores(suggestMeals(example({ limit: 10 }))), bare: '0.70' })
+    expect(suggestMeals({ ...EXAMPLE, recipes: null } as unknown as SuggestInput).empty).toBe('no_recipes')
   })
 })
 
@@ -454,6 +518,7 @@ describe('the sentences (section 4.5)', () => {
     const made = (days: number, over: Partial<ReasonFacts> = {}) => say({ insideWindow: true, lastMadeDay: FACTS.today - days, ...over })
     expect([made(0), made(1), made(2)]).toEqual([['Made today.'], ['Made yesterday.'], ['Made 2 days ago.']])
     expect(made(4, { stock: { have: 1, total: 1 }, expiring: { name: 'milk', day: FACTS.today }, favorite: true })).toEqual(['You have everything.', 'Made 4 days ago.'])
+    expect(made(4, { stock: { have: 1, total: 1 }, expiring: { name: 'milk', day: FACTS.today } })).toEqual(['You have everything.', 'Made 4 days ago.'])
     expect(made(20)).toEqual(['Made 20 days ago.'])
   })
 
@@ -606,6 +671,17 @@ describe('the cache of the food rules', () => {
     expect(go(safe, peanut)).toBeUndefined()
   })
 
+  it('scans again when the time of the last change is another one', () => {
+    const cache = createSuggestCache()
+    const kept = (updatedAt: string) => {
+      suggestMeals({ today: TODAY, pantry: [], recipes: [{ ...safe, updatedAt }] }, cache)
+      return cache.food.results.get('x')!
+    }
+    const first = kept('1')
+    expect(kept('1')).toBe(first)
+    expect(kept('2')).not.toBe(first)
+  })
+
   it('forgets recipes that are gone', () => {
     const cache = createSuggestCache()
     suggestMeals({ today: TODAY, pantry: [], recipes: [safe, dish('y')] }, cache)
@@ -634,10 +710,36 @@ describe('in small pieces', () => {
     const lines = new Set(input.recipes.flatMap((x) => x.ingredients)).size
     const job = startSuggestMeals(input)
     let steps = 0
-    while (job.step()) steps++
+    while (job.step()) {
+      steps++
+      expect(job.result()).toBeNull()
+    }
     expect(job.result()).toEqual(suggestMeals(input))
     expect(job.step()).toBe(false)
+    expect(job.result()).toEqual(suggestMeals(input))
     expect(steps).toBeGreaterThan(input.recipes.length + lines / 4)
+  })
+
+  it('one piece reads at most two new lines, four known ones, or 16 pantry names', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `1 lb food${i}`)
+    const input = { today: TODAY, recipes: [dish('x', [], lines)], pantry: Array.from({ length: 80 }, (_, i) => ({ name: `item ${i}` })) }
+    const cache = createSuggestCache()
+    const go = (i: SuggestInput) => {
+      const job = startSuggestMeals(i, cache)
+      const most = [0, 0]
+      let steps = 0
+      for (let more = true; more; steps++) {
+        const before = [cache.lines.size, cache.names.size]
+        more = job.step()
+        most[0] = Math.max(most[0], cache.lines.size - before[0])
+        most[1] = Math.max(most[1], cache.names.size - before[1])
+      }
+      return { most, steps }
+    }
+    const cold = go(input)
+    expect(cold.most).toEqual([2, 16])
+    const warm = go(input)
+    expect([cold.steps - warm.steps, warm.steps - go({ ...input, recipes: [dish('x', [], [])] }).steps]).toEqual([10, 10])
   })
 
   it('an allergen group is prepared in pieces too', () => {
