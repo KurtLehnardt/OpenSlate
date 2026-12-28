@@ -5,12 +5,12 @@
  *   - the recipe must still be there and must still fit the family's food settings, by the engine that suggested it.
  *     The check fails closed: when it cannot be made, nothing is planned and the caller gets the error.
  */
-import { suggestMeals } from '@skylite/shared'
 import type { Repos } from '../db/repos/types'
 import type { MealRecord } from '../db/rows'
 import { planSlot } from '../meal-picker'
 import { occurrencesBySlot, slotKeyOf } from '../meal-repeat'
-import { foodSettings, IDEA_SLOT, ideaRecipe } from './suggestions'
+import { checkRecipe, storedFoodRules } from './food-check'
+import { IDEA_SLOT, ideaRecipe } from './suggestions'
 
 export type PlanIdeaResult =
   | { outcome: 'planned'; meal: MealRecord }
@@ -37,13 +37,9 @@ export function planIdea(repos: Repos, { recipeId, date, today }: { recipeId: st
     const recipe = await r.recipes.get(recipeId)
     if (!recipe || recipe.household_id !== household.id) return { outcome: 'gone' }
     // One recipe, nothing kept from before.
-    const { constraints } = foodSettings(household.settings)
-    const { ideas, leftOut, error } = suggestMeals({ recipes: [ideaRecipe(recipe)], pantry: [], today, date, slot: IDEA_SLOT, constraints })
-    if (ideas.length !== 1) {
-      const code = leftOut[0]?.code
-      if (code === undefined) throw new Error(`The recipe could not be checked: ${error ?? 'no result'}`)
-      return { outcome: code === 'slot_fit' ? 'other_meal' : 'unsuitable' }
-    }
+    const { refused, error } = checkRecipe(ideaRecipe(recipe), IDEA_SLOT, date, storedFoodRules(household.settings))
+    if (refused === 'unchecked') throw new Error(`The recipe could not be checked: ${error}`)
+    if (refused !== null) return { outcome: refused }
     const meal = await planSlot(r, household.id, { date, mealType: IDEA_SLOT, title: recipe.title, recipeId: recipe.id })
     return { outcome: 'planned', meal }
   })

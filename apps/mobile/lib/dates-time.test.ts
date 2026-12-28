@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_TIME_FORMAT,
   TIME_FORMAT_CHOICES,
@@ -9,6 +9,7 @@ import {
   formatTime,
   formatTimeRange,
   formatTimeSpan,
+  minuteOfDayNow,
   parseTimeFormat,
   timeOptions5Min,
 } from './dates'
@@ -204,5 +205,18 @@ describe('formatTimeSpan', () => {
     expect(formatTimeSpan('16:00 Uhr', '17:30 Uhr')).toBe('16:00 to 17:30 Uhr')
     // The narrow no-break space that newer systems put before AM and PM.
     expect(formatTimeSpan('4:00\u202fPM', '5:30\u202fPM')).toBe('4:00 to 5:30\u202fPM')
+  })
+})
+
+describe('minuteOfDayNow', () => {
+  afterEach(() => vi.useRealTimers())
+  it("is the household's clock, not the device's", () => {
+    vi.useFakeTimers({ now: new Date('2026-12-01T19:30:00Z') })
+    expect(minuteOfDayNow('UTC')).toBe(19 * 60 + 30)
+    expect(minuteOfDayNow('America/New_York')).toBe(14 * 60 + 30)
+    expect(minuteOfDayNow('Asia/Kolkata')).toBe(60)
+    const device = new Date()
+    expect(minuteOfDayNow('No/Such_Zone')).toBe(device.getHours() * 60 + device.getMinutes())
+    expect(minuteOfDayNow(null)).toBe(device.getHours() * 60 + device.getMinutes())
   })
 })

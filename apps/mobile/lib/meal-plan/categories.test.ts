@@ -256,7 +256,7 @@ describe('names everywhere', () => {
     expect(slotName('2026-12-08', 'snack')).toBe('Tue 8 snack')
     expect(actionA11yLabel(row, 'swap')).toBe('Swap Tue 8 Dessert, Cake')
     expect(actionA11yLabel({ ...row, slotText: 'Snack' }, 'swap')).toBe('Swap Tue 8 snack, Cake')
-    expect(rowA11ySummary({ ...row, status: 'proposal', locked: false, replacesTitle: null, coverage: null } as never)).toBe('Tue 8 Dessert: Cake')
+    expect(rowA11ySummary({ ...row, status: 'proposal', locked: false, replacesTitle: null, reasons: [] } as never)).toBe('Tue 8 Dessert: Cake')
   })
 })
 
