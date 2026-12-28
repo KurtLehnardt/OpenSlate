@@ -219,14 +219,14 @@ export interface IdeaGroup {
 const allThere = (idea: Suggestion): boolean => idea.unreadable === 0 && (!idea.stock || idea.stock.have >= idea.stock.total)
 
 /**
- * "Ready to cook", "Check the ingredients", "1 to 3 things to buy", "More to buy", in the order of the ideas. The second
+ * "Ready to cook", "Check first", "1 to 3 things to buy", "More to buy", in the order of the ideas. The second
  * holds the recipes with nothing to buy that are not ready all the same: a line that nobody could read, or that is not
  * on hand.
  */
 export function ideaGroups(ideas: readonly Suggestion[]): IdeaGroup[] {
   const groups: IdeaGroup[] = [
     { key: 'ready', title: 'Ready to cook', ideas: [] },
-    { key: 'check', title: 'Check the ingredients', ideas: [] },
+    { key: 'check', title: 'Check first', ideas: [] },
     { key: 'few', title: '1 to 3 things to buy', ideas: [] },
     { key: 'more', title: 'More to buy', ideas: [] },
   ]

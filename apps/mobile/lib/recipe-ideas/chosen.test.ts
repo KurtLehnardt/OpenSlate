@@ -190,7 +190,7 @@ describe('the ideas', () => {
     ])
     expect(groups.map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
       ['Ready to cook', ['b', 'f']],
-      ['Check the ingredients', ['e']],
+      ['Check first', ['e']],
       ['1 to 3 things to buy', ['c', 'd']],
       ['More to buy', ['a']],
     ])
@@ -198,11 +198,11 @@ describe('the ideas', () => {
   })
 
   it('are not ready while a line is not on hand, and are not said to need shopping either', () => {
-    // "salt to taste" is not on hand, and nobody can buy "to taste".
+    // A line of only "½" is not on hand, and there is nothing to buy for it.
     const short = idea('a', [], { stock: { have: 1, total: 2 } })
     expect(ideaGroups([short, idea('b', [], { stock: { have: 2, total: 2 } })]).map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
       ['Ready to cook', ['b']],
-      ['Check the ingredients', ['a']],
+      ['Check first', ['a']],
     ])
     expect(ideaLines(short)).toEqual(['Not every ingredient is on hand.'])
   })
@@ -235,10 +235,13 @@ describe('the ideas', () => {
     expect(kept({ away: ['a'] })).toEqual(['b']) // "Never suggest" or "Not tonight"
   })
 
-  it('pass on a diet that is stored as bare text, so that the engine says that nothing is enforced for it', () => {
-    const { constraints } = foodSettings({ meal_preferences: { dietary_restrictions: 'no-sugar' } })
-    const result = suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints })
-    expect(result.warnings.map((w) => w.message).join(' ')).toContain('no-sugar')
+  it('pass on a diet that is stored as bare text or as no list, so that the engine says that nothing is enforced for it', () => {
+    const warnings = (stored: unknown) => {
+      const { constraints } = foodSettings({ meal_preferences: { dietary_restrictions: stored } })
+      return suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints }).warnings.map((w) => w.message)
+    }
+    expect(warnings('no-sugar').join(' ')).toContain('no-sugar')
+    expect(warnings({ vegan: true })).not.toEqual([])
   })
 
   it('say why nothing is listed, and never that a recipe was ruled out by something else', () => {

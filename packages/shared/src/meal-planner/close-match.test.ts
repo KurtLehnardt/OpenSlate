@@ -38,6 +38,7 @@ describe('close matches (docs/specs/recipe-ideas.md 5.2)', () => {
     ['butter', 'apple butter'],
     ['cream', 'coconut cream'],
     ['cream', 'cream of coconut'],
+    ['almond milk', 'coconut almond milk'], // the coconut was not said
     ['chicken thighs', 'chicken'],
     ['egg', 'eggplant'],
     ['', 'salt'],

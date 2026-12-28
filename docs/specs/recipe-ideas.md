@@ -254,7 +254,8 @@ A new screen, `app/recipe/ideas.tsx`. It opens from the sheet "More ideas", from
 - "Speak" and "Photo" are shown only where they work (section 6).
 - "Show ideas" lists up to 10 recipes that use at least one chosen ingredient, with the score of section 4.3. Here the no-repeat window does not remove anything, because the person asked. The text says "Made 6 days ago."
 - Recipes for every meal are listed, breakfasts, cakes and other desserts too: the question is not about one meal, so what a recipe is tagged for leaves nothing out (`anyMeal` in `suggestMeals`). The food settings apply as everywhere.
-- Groups: "Ready to cook", "1 to 3 things to buy", "More to buy".
+- Groups: "Ready to cook", "Check first", "1 to 3 things to buy", "More to buy". "Ready to cook" means that every line could be read and is on hand. A recipe with nothing to buy that is not ready is under "Check first", with "Not every line could be read." or "Not every ingredient is on hand."
+- A recipe set to "Never suggest", or put aside with "Not tonight" (until the day of that dinner is over), is not listed here either. "Suggest meals" turned off (section 5.7) does not affect this screen, because a person opens it on purpose. When such a recipe may be why nothing is listed, the screen says so.
 - The recipe screen that opens from here also counts the chosen ingredients as on hand, so both screens show the same numbers. They are kept in memory only.
 - "Add these to the pantry" is offered below the list and is never automatic.
 - When no recipe fits: "None of your recipes uses these." with "Import a recipe", and "New recipe from these" where section 6 allows it.
