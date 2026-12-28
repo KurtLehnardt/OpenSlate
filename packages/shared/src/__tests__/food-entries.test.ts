@@ -7,6 +7,7 @@ import { DISHES, FOODS, MIXED_PRODUCTS, QUALIFIERS } from '../meal-planner/foods
 import { KINDS_OF } from '../meal-planner/more-names'
 import { PLAIN } from './fixtures/generated-recipe-traps'
 import { LEFT_OUT, TOLD } from './fixtures/typed-food-entries'
+import { perfBudget } from './perf-budget'
 
 const analyzer = createAnalyzer([])
 const plannerLeavesOut = (rules: FoodConstraints, line: string) => {
@@ -104,7 +105,7 @@ describe('an entry is left out, or the family is told', () => {
   it('stays quick with a long entry', () => {
     const start = performance.now()
     for (const word of ['nut ', 'milk eggs ', '1. ', 'raw ', '( ', 'not ']) readFoodEntry(word.repeat(5000))
-    expect(performance.now() - start).toBeLessThan(5000)
+    expect(performance.now() - start).toBeLessThan(perfBudget(5000))
   })
 })
 
