@@ -87,6 +87,17 @@ export function householdTodayKey(timezone?: string | null): string {
   return householdDateKey(new Date(), timezone)
 }
 
+/** Minutes since midnight on the household's clock. An unknown zone falls back to the device's. */
+export function minuteOfDayNow(timezone?: string | null): number {
+  let now = new Date()
+  try {
+    if (timezone) now = toHouseholdTime(now, timezone)
+  } catch {
+    // As householdDateKey: a bad zone must not break the screen.
+  }
+  return now.getHours() * 60 + now.getMinutes()
+}
+
 /**
  * Whether any of `completedAt` (UTC ISO strings) falls on the household's
  * current calendar day.

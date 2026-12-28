@@ -10,16 +10,18 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   recipeId: string;
+  /** Ingredients somebody said they have ("What can I make?"): not missing. */
+  chosen?: readonly string[];
   /** Called after the write commits: the toast text and what was written, for Undo. */
   onAdded: (summary: string, done: WeekAdded) => void;
 }
 
 /** Add only the missing ingredients of one recipe to a shopping list (issue #70). */
-export function AddMissingToListSheet({ visible, onClose, recipeId, onAdded }: Props) {
+export function AddMissingToListSheet({ visible, onClose, recipeId, chosen, onAdded }: Props) {
   const { timezone } = useHousehold();
   const load = useCallback(
-    async (listId: string) => loadRecipeGroceries({ repos: await getRepos(), recipeId, listId, date: householdTodayKey(timezone) }),
-    [recipeId, timezone]
+    async (listId: string) => loadRecipeGroceries({ repos: await getRepos(), recipeId, listId, chosen, date: householdTodayKey(timezone) }),
+    [recipeId, chosen, timezone]
   );
   return (
     <AddToListSheet
@@ -27,12 +29,13 @@ export function AddMissingToListSheet({ visible, onClose, recipeId, onAdded }: P
       onClose={onClose}
       title="Add missing to list"
       subject="the recipe"
+      // `chosen` is not in the key: the preview is read afresh each time the sheet opens.
       queryKey={['recipe-groceries', recipeId]}
       load={load}
       emptyMessage={(data) =>
         data.stock.lines.size === 0
           ? 'This recipe has no ingredients, so there is nothing to add.'
-          : 'Nothing to add. Everything is in the pantry, covered by staples, or already on the list.'
+          : `Nothing to add. Everything is ${data.chosenSkipped > 0 ? 'on hand' : 'in the pantry'}, covered by staples, or already on the list.`
       }
       onAdded={onAdded}
     />

@@ -14,6 +14,7 @@ import {
   assemblePlan,
   buildApplyOptions,
   buildRows,
+  constraintsOf,
   dayLabel,
   excludedLines,
   fixedMeals,
@@ -22,14 +23,17 @@ import {
   hasProposals,
   initialOptions,
   initialState,
+  keepRowWords,
+  keptRows,
+  lostNotice,
   planKey,
   planWeek,
   reviewReducer,
+  rowWordsSteps,
   shoppingPreview,
   shortfallText,
   slotKey,
   slotRefs,
-  swapSlot,
   weekEnd,
   type ExistingMeal,
   type ReviewData,
@@ -99,7 +103,7 @@ describe('labels and slots', () => {
 
 describe('planning a week', () => {
   it('fills every dinner of the week and shows reasons', () => {
-    const d = data()
+    const d = data({}, { history: new Map() })
     const s = planned(d)
     const rows = buildRows(s, d)
     expect(rows).toHaveLength(7)
@@ -247,6 +251,9 @@ describe('lock, skip and the reducer', () => {
     expect(planKey(reviewReducer(s, { type: 'shuffle' }), d)).not.toBe(key)
     expect(planKey(s, data({ [TUE]: { id: 'x', recipeId: 'stew', title: 'Stew' } }))).not.toBe(key)
     expect(planKey(s, data({}, { recipes: RECIPES.slice(1) }))).not.toBe(key)
+    // The same recipes read again are the same plan; one edited line is not.
+    expect(planKey(s, data({}, { recipes: RECIPES.map((r) => ({ ...r })) }))).toBe(key)
+    expect(planKey(s, data({}, { recipes: RECIPES.map((r) => (r.id === 'veg' ? { ...r, ingredients: [...r.ingredients, '1 cup peanuts'] } : r)) }))).not.toBe(key)
   })
 
   it('keeps a plan failure message and clears busy', () => {
@@ -256,45 +263,229 @@ describe('lock, skip and the reducer', () => {
   })
 })
 
-describe('swap', () => {
-  it('rerolls only that slot, to a different recipe, and remembers it', () => {
+describe('a chosen recipe (Swap)', () => {
+  const ids = (s: ReviewState) => s.plan!.slots.map((x) => x.recipeId)
+  /** A recipe that the plan of `d` does not hold. */
+  const other = (s: ReviewState) => RECIPES.map((r) => r.id).find((id) => !ids(s).includes(id))!
+  const choose = (s: ReviewState, key: string, recipeId: string) => reviewReducer(s, { type: 'choose', key, recipeId })
+  const replanned = (s: ReviewState, d: ReviewData) => reviewReducer(s, { type: 'planned', plan: planWeek(s, d) })
+
+  it('changes only that slot', () => {
+    const d = data()
+    const s = planned(d)
+    const next = choose(s, TUE, other(s))
+    expect(ids(next)[1]).toBe(other(s))
+    expect(ids(next).filter((_, i) => i !== 1)).toEqual(ids(s).filter((_, i) => i !== 1))
+    expect(next.chosen[TUE]).toBe(other(s))
+    expect(planKey(next, d)).toBe(planKey(s, d))
+  })
+
+  it('is kept by a re-plan, as a proposal, and let go by Shuffle', () => {
     const d = data()
     let s = planned(d)
-    const ids = () => s.plan!.slots.map((x) => x.recipeId)
-    const before = ids()
-    const res = swapSlot(s, TUE, d)
-    expect(res.notice).toBeNull()
-    s = reviewReducer(s, { type: 'swapped', key: TUE, plan: res.plan, notice: res.notice, avoided: res.avoided })
-    const after = ids()
-    expect(after[1]).not.toBe(before[1])
-    expect(after.filter((_, i) => i !== 1)).toEqual(before.filter((_, i) => i !== 1))
-    expect(s.avoid[TUE]).toEqual([before[1]])
-    // a second swap avoids both
-    const again = swapSlot(s, TUE, d)
-    expect([before[1], after[1]]).not.toContain(again.plan.slots[1].recipeId)
+    const id = other(s)
+    s = replanned(reviewReducer(choose(s, TUE, id), { type: 'toggleSkip', key: WED }), d)
+    expect(ids(s)[1]).toBe(id)
+    expect(s.plan!.slots[1].source).toBe('planned')
+    expect(buildRows(s, d)[1].status).toBe('proposal')
+    expect(reviewReducer(s, { type: 'shuffle' }).chosen).toEqual({})
   })
 
-  it('is deterministic', () => {
+  it('is forgotten when its slot is left empty, and when the planning options change', () => {
+    const s = choose(planned(data()), TUE, 'veg')
+    expect(reviewReducer(s, { type: 'toggleSkip', key: TUE }).chosen).toEqual({})
+    expect(reviewReducer(s, { type: 'options', patch: { diet: ['vegetarian'] } }).chosen).toEqual({})
+  })
+
+  it('is not kept once the food settings leave it out, and neither is a locked one', () => {
     const d = data()
-    const s = planned(d)
-    expect(swapSlot(s, TUE, d).plan.slots.map((x) => x.recipeId)).toEqual(swapSlot(s, TUE, d).plan.slots.map((x) => x.recipeId))
+    let s = choose(planned(d), TUE, 'peanut')
+    s = reviewReducer(s, { type: 'toggleLock', key: MON })
+    const monday = ids(s)[0]!
+    const strict = data({}, { dietaryRestrictions: ['nut-free'] })
+    expect(planKey(s, strict)).not.toBe(planKey(s, d))
+    expect(ids(replanned(s, strict))).not.toContain('peanut')
+    const gone = data({}, { recipes: RECIPES.filter((r) => r.id !== monday && r.id !== 'peanut') })
+    expect(ids(replanned(s, gone))).not.toContain(monday)
+    expect(ids(replanned(s, gone))).not.toContain('peanut')
   })
 
-  it('says so when nothing else fits and leaves the plan alone', () => {
-    const only = [RECIPES[0]]
-    const d = data({}, { recipes: only })
-    const s = planned(d, { startDate: START })
-    const res = swapSlot(s, TUE, d)
-    expect(res.plan).toBe(s.plan)
-    expect(res.notice).toBe('No other recipe fits Tue 8 dinner.')
-    expect(res.avoided).toBeUndefined()
+  it('has no reasons of the dish it took the place of', () => {
+    const s = planned(data())
+    expect(s.plan!.slots[1].reasons).not.toEqual([])
+    expect(choose(s, TUE, other(s)).plan!.slots[1]).toEqual({ date: '2026-12-08', slot: 'dinner', recipeId: other(s), source: 'planned', reasons: [] })
   })
 
-  it('does nothing for a locked proposal or an existing meal', () => {
+  it('is forgotten when the meal of its day is kept after all', () => {
+    const d = data({ [TUE]: { id: 'm', recipeId: 'stew', title: 'Stew' } })
+    let s = replanned(reviewReducer(planned(d), { type: 'toggleOpen', key: TUE }), d)
+    s = choose(s, TUE, other(s))
+    expect(s.chosen[TUE]).toBeDefined()
+    expect(reviewReducer(s, { type: 'toggleOpen', key: TUE }).chosen).toEqual({})
+  })
+
+  it('cannot be put on a locked proposal or a meal that stays', () => {
     const d = data({ [TUE]: { id: 'm', recipeId: 'stew', title: 'Stew' } })
     const s = planned(d)
-    expect(swapSlot(s, TUE, d).notice).toBeNull()
-    expect(swapSlot(s, TUE, d).plan).toBe(s.plan)
+    expect(choose(s, TUE, 'veg')).toBe(s)
+    const locked = reviewReducer(s, { type: 'toggleLock', key: MON })
+    expect(choose(locked, MON, 'veg')).toBe(locked)
+  })
+})
+
+describe('a locked or chosen dish that a re-plan takes away', () => {
+  /** Monday is locked, Tuesday has the peanut noodles, chosen with Swap. */
+  function held(d: ReviewData): ReviewState {
+    const s = planned(d, { startDate: START })
+    const free = s.plan!.slots.map((x) => (x.recipeId === 'peanut' ? { ...x, recipeId: 'veg' } : x))
+    const chosen = reviewReducer({ ...s, plan: { ...s.plan!, slots: free } }, { type: 'choose', key: TUE, recipeId: 'peanut' })
+    return reviewReducer(chosen, { type: 'toggleLock', key: MON })
+  }
+  const replan = (s: ReviewState, d: ReviewData) => {
+    const plan = planWeek(s, d)
+    return reviewReducer(s, { type: 'planned', plan, notice: lostNotice(s, d, plan) })
+  }
+  const at = (s: ReviewState, key: string) => s.plan!.slots.find((x) => slotKey(x.date, x.slot) === key)!.recipeId
+
+  it('ends its lock or choice, and the user is told why', () => {
+    const s = held(data())
+    const next = replan(s, data({}, { dietaryRestrictions: ['nut-free'] }))
+    expect(at(next, TUE)).not.toBe('peanut')
+    expect(next.chosen).toEqual({})
+    expect(next.pinned).toEqual({ [MON]: true })
+    expect(next.notice).toBe('Peanut noodles does not fit your food settings any more. Tue 8 dinner was planned again.')
+    // The dish that came instead is nobody's choice: the next plan does not hold it.
+    expect(fixedMeals(next, data())).toEqual([expect.objectContaining({ date: '2026-12-07' })])
+
+    const both = replan(reviewReducer(s, { type: 'toggleLock', key: TUE }), data({}, { dietaryRestrictions: ['nut-free'] }))
+    expect(both.pinned).toEqual({ [MON]: true })
+  })
+
+  it('counts the foods to leave out as they are stored now', () => {
+    const s = held(data())
+    const live = data({}, { food: { includeTags: [], excludeTags: [], excludeIngredients: ['peanut'] } })
+    expect(planKey(s, live)).not.toBe(planKey(s, data()))
+    expect(constraintsOf(s, live).excludeIngredients).toEqual(['peanut'])
+    const next = replan(s, live)
+    expect(next.plan!.slots.map((x) => x.recipeId)).not.toContain('peanut')
+    expect(next.notice).toContain('does not fit your food settings any more')
+  })
+
+  it('is given up when somebody edits an ingredient that is left out into it', () => {
+    const rules = { dietaryRestrictions: ['nut-free'] }
+    const others = RECIPES.filter((r) => r.id !== 'peanut')
+    const before = data({}, { recipes: [...others, recipe('peanut', 'Noodles', ['8 oz noodles'])], ...rules })
+    const edited = data({}, { recipes: [...others, recipe('peanut', 'Noodles', ['8 oz noodles', '1 cup peanuts'])], ...rules })
+    const s = held(before)
+    expect(planKey(s, edited)).not.toBe(planKey(s, before))
+    expect(at(replan(s, before), TUE)).toBe('peanut')
+    expect(at(replan(s, edited), TUE)).not.toBe('peanut')
+  })
+
+  it('does not blame the food settings for a recipe that is for another meal now', () => {
+    const cake = data({}, { recipes: RECIPES.map((r) => (r.id === 'peanut' ? { ...r, tags: ['Breakfast'] } : r)) })
+    expect(replan(held(data()), cake).notice).toBe('Peanut noodles is not a recipe for dinner any more. Tue 8 dinner was planned again.')
+  })
+
+  it('says when the recipe was deleted, or the check failed', () => {
+    const s = held(data())
+    expect(replan(s, data({}, { recipes: RECIPES.filter((r) => r.id !== 'peanut') })).notice).toBe('The recipe for Tue 8 dinner was deleted. Tue 8 dinner was planned again.')
+    const unreadable = data({}, { recipes: RECIPES.map((r) => (r.id === 'peanut' ? { ...r, get tags(): string[] { throw new Error('unreadable') } } : r)) })
+    expect(fixedMeals(s, unreadable).map((m) => m.date)).toEqual(['2026-12-07'])
+    expect(lostNotice(s, unreadable, planned(data()).plan!)).toBe('Peanut noodles could not be checked against your food settings. Tue 8 dinner was planned again.')
+  })
+
+  it('gives way to a meal that arrives, and is not lost when that meal is the dish itself', () => {
+    const s = held(data())
+    const arrived = data({ [TUE]: { id: 'm', recipeId: 'stew', title: 'Stew' } })
+    expect(fixedMeals(s, arrived).filter((m) => m.date === '2026-12-08')).toEqual([{ date: '2026-12-08', slot: 'dinner', recipeId: 'stew' }])
+    const next = replan(s, arrived)
+    expect(next.notice).toBe('Tue 8 dinner has a meal by now, so Peanut noodles is not in the plan any more.')
+    expect(next.chosen).toEqual({})
+    expect(replan(s, data({ [TUE]: { id: 'm', recipeId: 'peanut', title: 'Peanut noodles' } })).notice).toBeNull()
+  })
+
+  it('names three dishes at most', () => {
+    let s = planned(data())
+    for (const x of s.plan!.slots) s = reviewReducer(s, { type: 'toggleLock', key: slotKey(x.date, x.slot) })
+    const notice = replan(s, data({}, { recipes: [recipe('new', 'New', ['1 cup rice'])] })).notice!
+    expect(notice.match(/was deleted/g)).toHaveLength(3)
+    expect(notice).toMatch(/4 more dishes were planned again\.$/)
+  })
+
+  it('says nothing when all of them stay, and after Shuffle, which lets a choice go', () => {
+    const d = data()
+    const s = held(d)
+    expect(lostNotice(s, d, planWeek(s, d))).toBeNull()
+    const shuffled = reviewReducer(s, { type: 'shuffle' })
+    expect(lostNotice(shuffled, d, planWeek(shuffled, d))).toBeNull()
+  })
+})
+
+describe('a diet or a tag that is stored while the sheet is open', () => {
+  it('counts for this visit, keeps the locks, and can be turned off here', () => {
+    let s = reviewReducer(planned(data()), { type: 'toggleLock', key: MON })
+    s = reviewReducer(s, { type: 'stored', diet: ['vegetarian'], excludeTags: ['spicy'] })
+    expect(s.options).toMatchObject({ diet: ['vegetarian'], excludeTags: ['spicy'] })
+    expect(s).toMatchObject({ busy: true, pinned: { [MON]: true } })
+    expect(reviewReducer(s, { type: 'stored', diet: ['vegetarian'], excludeTags: [] })).toBe(s)
+    expect(reviewReducer(s, { type: 'options', patch: { diet: [] } }).options.diet).toEqual([])
+  })
+})
+
+describe('rows in pieces', () => {
+  const pantry = ['flour', 'eggs', 'lettuce', 'rice', 'onions'].map((name) => ({ name }))
+
+  it('say nothing new until the words are there, then what buildRows says', () => {
+    const kept = keepRowWords()
+    const d = data({}, { pantry, today: START, history: new Map(), rowWords: kept })
+    const s = planned(d)
+    expect(keptRows(s, d, kept)).toMatchObject({ waiting: true, incomplete: true })
+    const steps = rowWordsSteps(s, d, kept)
+    let count = 0
+    while (!steps.next().done) count++
+    expect(count).toBeGreaterThan(20)
+    const { rows, waiting, incomplete } = keptRows(s, d, kept)
+    expect({ waiting, incomplete }).toEqual({ waiting: false, incomplete: false })
+    expect(rows).toEqual(buildRows(s, { ...d, rowWords: undefined }))
+    expect(rows[0].reasons).not.toEqual([])
+  })
+
+  it('keep the old lines while other food settings are worked out, and make new ones then', () => {
+    const kept = keepRowWords()
+    const before = data({}, { recipes: [recipe('salad', 'Salad', ['1 head lettuce', '1 lemon'])], pantry, today: START, history: new Map(), rowWords: kept })
+    const s = planned(before)
+    const lines = buildRows(s, before)[0].reasons
+    expect(lines).toContain('To buy: lemon.')
+    const after = { ...before, pantry: [...pantry, { name: 'lemon' }] }
+    const old = keptRows(s, after, kept)
+    expect(old).toMatchObject({ waiting: true, incomplete: false })
+    expect(old.rows[0].reasons).toEqual(lines)
+    expect(buildRows(s, after)[0].reasons).not.toContain('To buy: lemon.')
+    // An edited recipe is another one, although its id is the same.
+    const edited = { ...after, recipes: [recipe('salad', 'Salad', ['1 head lettuce', '1 lime'])] }
+    expect(keptRows(s, edited, kept).waiting).toBe(true)
+    expect(buildRows(s, edited)[0].reasons).toContain('To buy: lime.')
+  })
+
+  it('miss only the words of a dish that was chosen', () => {
+    const kept = keepRowWords()
+    const d = data({}, { pantry, today: START, rowWords: kept })
+    const s = planned(d)
+    buildRows(s, d)
+    const id = RECIPES.map((r) => r.id).find((x) => !s.plan!.slots.some((e) => e.recipeId === x))!
+    const next = reviewReducer(s, { type: 'choose', key: TUE, recipeId: id })
+    expect(keptRows(next, d, kept).incomplete).toBe(true)
+    expect(keptRows(reviewReducer(s, { type: 'toggleLock', key: MON }), d, kept).waiting).toBe(false)
+  })
+
+  it('do not hold the sheet up when the words of a dish cannot be made', () => {
+    const kept = keepRowWords()
+    const d = data({}, { rowWords: kept })
+    const s = planned(d)
+    const broken = { ...d, history: { get: () => ({ lastDate: null, count: 0, upcoming: { some: () => { throw new Error('unreadable') } } }) } as never }
+    expect(buildRows(s, broken)[0].reasons).toEqual(s.plan!.slots[0].reasons.map((r) => r.text))
+    expect(keptRows(s, broken, kept)).toMatchObject({ waiting: false, incomplete: false })
   })
 })
 
@@ -308,10 +499,91 @@ describe('rows', () => {
     expect(groups[0].day).toBe('Mon 7')
   })
 
-  it('shows pantry coverage', () => {
-    const d = data({}, { pantry: [{ name: 'flour' }, { name: 'eggs' }] })
+  it('says what the suggestions say, and what is to buy', () => {
+    // Five items that are not staples: the pantry is in use. Monday is 7 December, the lettuce is good until the 9th.
+    const pantry = [{ name: 'flour' }, { name: 'eggs' }, { name: 'lettuce', expiresOn: '2026-12-09' }, { name: 'rice' }, { name: 'onions' }]
+    const d = data({}, { recipes: [recipe('pasta', 'Pasta', ['2 cups flour', '3 eggs']), recipe('salad', 'Salad', ['1 head lettuce', '1 lemon'])], pantry, today: START, history: new Map() })
+    const rows = buildRows(planned(d), d)
+    const lines = (title: string) => rows.find((r) => r.title === title)!.reasons
+    expect(lines('Pasta')[0]).toBe('You have everything. Not planned in the last year.')
+    expect(lines('Salad')).toEqual(['You have 1 of 2 ingredients. Use the lettuce by Wednesday.', 'To buy: lemon.'])
+    expect(rowA11ySummary(rows.find((r) => r.title === 'Salad')!)).toContain('Use the lettuce by Wednesday. To buy: lemon.')
+  })
+
+  it('says nothing about the past without a history', () => {
+    const d = data()
+    for (const row of buildRows(planned(d), d)) expect(row.reasons.join(' ')).not.toMatch(/Not planned|Not made|Made |often/)
+  })
+
+  it('keeps the planner\'s words for a dish that it has to repeat', () => {
+    const d = data({}, { recipes: [RECIPES[0]], history: new Map(), today: START })
+    const rows = buildRows(planned(d), d)
+    expect(rows[0].reasons).toEqual(['Not planned in the last year.'])
+    expect(rows[1].reasons).toEqual(['Repeats a recipe from 1 day away because no other recipe was eligible'])
+  })
+
+  it('does not say that a dish rested when it is planned before that day', () => {
+    // Planned today, Monday 30 November; the week that is planned starts a week later.
+    const history = new Map([['veg', { lastDate: '2026-10-01', count: 1, upcoming: ['2026-11-30'] }]])
+    const d = data({}, { recipes: [recipe('veg', 'Veggie bowl', ['1 cup rice'])], history, today: '2026-11-30' })
+    expect(buildRows(planned(d), d)[0].reasons).toEqual([])
+    const rested = data({}, { recipes: d.recipes, history: new Map([['veg', { lastDate: '2026-10-01', count: 1, upcoming: [] }]]), today: '2026-11-30' })
+    expect(buildRows(planned(rested), rested)[0].reasons).toEqual(['Not made for 2 months.'])
+  })
+
+  it('says that a dish rested only for its first use in the plan', () => {
+    const history = new Map(['veg', 'curry'].map((id) => [id, { lastDate: '2026-10-01', count: 1, upcoming: [] }]))
+    // Two recipes for a week without a no-repeat window: each comes again.
+    const d = data({}, { recipes: RECIPES.filter((r) => r.id === 'veg' || r.id === 'curry'), history, today: START, noRepeatDays: 0 })
     const s = planned(d)
-    expect(buildRows(s, d).some((r) => /^Pantry covers \d of \d$/.test(r.coverage ?? ''))).toBe(true)
+    expect(s.plan!.slots.some((x) => x.reasons.some((r) => r.code === 'repeat_fallback'))).toBe(false)
+    const seen = new Set<string>()
+    for (const [i, row] of buildRows(s, d).entries()) {
+      const id = s.plan!.slots[i].recipeId!
+      expect(row.reasons.join(' '), row.day).toBe(seen.has(id) ? '' : 'Not made for 2 months.')
+      seen.add(id)
+    }
+    expect(seen.size).toBe(2)
+  })
+
+  it('does not say that a dish rested when a meal that stays has it earlier in the week', () => {
+    const d = data({ [MON]: { id: 'm', recipeId: 'stew', title: 'Stew, Veggie bowl', linkedRecipeIds: ['stew', 'veg'] } }, { recipes: RECIPES.filter((r) => r.id === 'veg'), history: new Map(), today: START, noRepeatDays: 0 })
+    for (const row of buildRows(planned(d, { slots: ['dinner'] }), d)) expect(row.reasons.join(' ')).not.toContain('Not planned')
+  })
+
+  it('says first when the food rules had no ingredients to look at, and nothing without food rules', () => {
+    const d = data({}, { ingredientsKnown: (id) => id !== 'veg', dietaryRestrictions: ['nut-free'] })
+    const s = planned(d)
+    for (const row of buildRows(s, d)) {
+      const id = s.plan!.slots.find((x) => slotKey(x.date, x.slot) === row.key)!.recipeId
+      expect(row.reasons.indexOf('Ingredients not known.'), row.day).toBe(id === 'veg' ? 0 : -1)
+    }
+    const row = buildRows(s, d).find((r) => r.title === 'Veggie bowl')!
+    expect(rowA11ySummary(row)).toContain('Ingredients not known.')
+    const free = { ...d, dietaryRestrictions: [] }
+    expect(buildRows(s, free).flatMap((r) => r.reasons)).not.toContain('Ingredients not known.')
+  })
+
+  it('hands diets that are no list to the engine, which warns', () => {
+    const broken = data({}, { dietaryRestrictions: { nuts: true } as never })
+    expect(planned(broken).plan!.warnings.map((w) => w.message)).toContainEqual(expect.stringContaining('is not a list'))
+  })
+
+  it('says to use up an item on one row only', () => {
+    const pantry = [{ name: 'lettuce', expiresOn: '2026-12-13' }, ...['flour', 'eggs', 'rice', 'onions'].map((name) => ({ name }))]
+    const recipes = Array.from({ length: 9 }, (_, i) => recipe(`s${i}`, `Salad ${i}`, ['1 head lettuce', `1 cup thing${i}`]))
+    const d = data({}, { recipes, pantry, today: '2026-12-11', history: new Map() })
+    const said = buildRows(planned(d), d).filter((r) => r.reasons.join(' ').includes('Use the lettuce'))
+    expect(said.map((r) => r.day)).toEqual(['Fri 11'])
+  })
+
+  it('says nothing about the pantry or the past for a day that is over', () => {
+    const pantry = ['flour', 'eggs', 'lettuce', 'rice', 'onions', 'beef', 'tortillas', 'stock', 'carrots'].map((name) => ({ name }))
+    const history = new Map(RECIPES.map((r) => [r.id, { lastDate: '2026-10-01', count: 9, upcoming: [] }]))
+    const d = data({}, { pantry, history, today: '2026-12-09' })
+    const rows = buildRows(planned(d, { includePast: true }), d)
+    expect(rows.slice(0, 2).map((r) => r.reasons)).toEqual([[], []])
+    expect(rows[2].reasons).not.toEqual([])
   })
 
   it('returns no rows before the first plan', () => {
@@ -385,13 +657,27 @@ describe('apply options', () => {
     expect(buildApplyOptions(s, plan, d)).toEqual({
       calendar: true,
       groceries: { listId: 'groc', householdSize: 2, includeLocked: false, includeUnchanged: false },
+      food: { includeTags: [], excludeTags: [], excludeIngredients: [], known: { includeTags: [], excludeTags: [] } },
     })
     const off = reviewReducer(s, { type: 'options', patch: { calendar: false, groceries: false, includeExisting: true } })
-    expect(buildApplyOptions(off, plan, d)).toEqual({ calendar: false })
+    expect(buildApplyOptions(off, plan, d)).toMatchObject({ calendar: false })
+    expect(buildApplyOptions(off, plan, d).groceries).toBeUndefined()
     const noList = reviewReducer(s, { type: 'options', patch: { listId: null } })
     expect(buildApplyOptions(noList, plan, d).groceries).toBeUndefined()
     const incl = reviewReducer(s, { type: 'options', patch: { includeExisting: true } })
     expect(buildApplyOptions(incl, plan, d).groceries).toMatchObject({ includeLocked: true, includeUnchanged: true })
+  })
+
+  it('passes the food rules of the visit, and the stored tags that it knew', () => {
+    const d = data({}, { food: { includeTags: ['vegetarian'], excludeTags: ['spicy'], excludeIngredients: ['peanut'] } })
+    // The user turned the vegetarian diet off for this visit and leaves eggs out.
+    const s = planned(d, { diet: [], excludeTags: ['spicy'], excludeIngredients: ['egg'] })
+    expect(buildApplyOptions(s, assemblePlan(s, d)!, d).food).toEqual({
+      includeTags: [],
+      excludeTags: ['spicy'],
+      excludeIngredients: ['egg'],
+      known: { includeTags: ['vegetarian'], excludeTags: ['spicy'] },
+    })
   })
 })
 
@@ -594,13 +880,6 @@ describe('meal preferences (issue #173)', () => {
     expect(plan.excluded.map((e) => e.recipeId).sort()).toEqual(['pasta', 'peanut', 'stew', 'tacos'])
     expect(plan.excluded.find((e) => e.recipeId === 'stew')?.reason).toBe('Not vegetarian')
     expect(excludedLines(plan, RECIPES, 20).lines).toContain('Stew: Not vegetarian')
-    // A swap keeps every restriction too.
-    let s = planned(d)
-    for (const key of [MON, TUE, WED]) {
-      const res = swapSlot(s, key, d)
-      s = reviewReducer(s, { type: 'swapped', key, plan: res.plan, notice: res.notice, avoided: res.avoided })
-      for (const id of eaters(s.plan!)) expect(allowed.has(id as string)).toBe(true)
-    }
   })
 
   it('no restrictions or cuisines leaves the plan exactly as before', () => {

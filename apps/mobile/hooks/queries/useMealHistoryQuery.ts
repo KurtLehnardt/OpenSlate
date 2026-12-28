@@ -12,7 +12,7 @@ import { historyRange, readHistoryRows, sameHistoryRows, type MealHistoryRows } 
  * history it had before. For the same reason each `reader` has rows of its own:
  * the suggestions stay on the screen under the sheet, and would keep the old rows.
  */
-export function useMealHistoryQuery(reader: 'plan' | 'ideas', today: string, through: string, enabled: boolean) {
+export function useMealHistoryQuery(reader: 'plan' | 'ideas' | 'chosen', today: string, through: string, enabled: boolean) {
   const { household } = useHousehold();
   const { to } = historyRange(today, through);
 

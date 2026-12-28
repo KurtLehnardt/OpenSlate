@@ -410,7 +410,7 @@ export async function undoWeekToList(repos: Repos, done: WeekAdded): Promise<{ r
 }
 
 /** The one-line summary for the toast and the sheet: "Added 6 items, updated 1. 3 already in the pantry." */
-export function weekSummary(done: Pick<WeekAdded, 'added' | 'updated'>, preview?: { pantrySkipped: number }): string {
+export function weekSummary(done: Pick<WeekAdded, 'added' | 'updated'>, preview?: { pantrySkipped: number; chosenSkipped?: number }): string {
   const parts: string[] = []
   const a = done.added.length
   const u = done.updated.length
@@ -419,6 +419,8 @@ export function weekSummary(done: Pick<WeekAdded, 'added' | 'updated'>, preview?
   let text = parts.length > 0 ? parts.join(', ') : 'Nothing added'
   const skipped = preview?.pantrySkipped ?? 0
   if (skipped > 0) text += `. ${skipped} already in the pantry`
+  const onHand = preview?.chosenSkipped ?? 0
+  if (onHand > 0) text += `. ${onHand} already on hand`
   return `${text}.`
 }
 

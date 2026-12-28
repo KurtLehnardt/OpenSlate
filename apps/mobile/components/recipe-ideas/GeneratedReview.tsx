@@ -5,68 +5,95 @@ import type { RecipeCheck, RemovedAdvice } from '@skylite/shared';
 import { Text } from '../ui/Text';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings';
-import { CHECK_THESE, CONFIRM_LABEL, COOK_THROUGH, REVIEW_TEXT, REVIEW_TITLE, cannotSaveText, removedText, reviewLine, unconfirmedText } from '../../lib/recipe-ideas/check-text';
+import {
+  CHECK_THESE, CONFIRM_LABEL, CONFIRM_TITLE, COOK_THROUGH, REVIEW_TEXT, REVIEW_TITLE, cannotSaveText, checkForText, notEnforcedText, removedText, reviewLine, unconfirmedText,
+} from '../../lib/recipe-ideas/check-text';
 
-interface GeneratedReviewProps {
-  /** The check of the text that is in the form now. */
-  check: RecipeCheck;
-  removed: readonly RemovedAdvice[];
-  ticked: boolean;
-  onTick: (ticked: boolean) => void;
-}
-
-/** Above the fields of a recipe that an AI wrote: what the check found, and the box a person ticks. */
-export function GeneratedReview({ check, removed, ticked, onTick }: GeneratedReviewProps) {
-  const { accent, colors } = useAppTheme();
+/** Above the fields of a recipe that an AI wrote: what it is, and what OpenSlate did with it. */
+export function GeneratedReview({ check, removed }: { check: RecipeCheck; removed: readonly RemovedAdvice[] }) {
+  const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const lines = [REVIEW_TEXT, ALLERGY_DISCLAIMER, ...removedText(removed), ...(check.ok && check.cookThrough ? [COOK_THROUGH] : [])];
   return (
     <View style={styles.box}>
       <Text style={styles.title} accessibilityRole="header">
         {REVIEW_TITLE}
       </Text>
-      <Text style={styles.text}>{REVIEW_TEXT}</Text>
-      <Text style={styles.text}>{ALLERGY_DISCLAIMER}</Text>
-      {removedText(removed).map((line) => (
+      {lines.map((line) => (
         <Text key={line} style={styles.text}>
           {line}
         </Text>
       ))}
-      {check.ok ? (
-        <>
-          {check.cookThrough ? <Text style={styles.text}>{COOK_THROUGH}</Text> : null}
-          {check.unconfirmed.map((tag) => (
-            <Text key={tag} style={styles.text}>
-              {unconfirmedText(tag)}
-            </Text>
-          ))}
-          {check.review.length > 0 ? (
-            <View style={styles.list}>
-              <Text style={styles.title}>{`${CHECK_THESE} (${check.review.length})`}</Text>
-              {check.review.map((item) => (
-                <Text key={reviewLine(item)} style={styles.line}>
-                  {reviewLine(item)}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-          {check.mustConfirm ? (
-            <TouchableOpacity
-              style={styles.tick}
-              onPress={() => onTick(!ticked)}
-              accessibilityRole="checkbox"
-              accessibilityLabel={CONFIRM_LABEL}
-              accessibilityState={{ checked: ticked }}
-            >
-              <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={24} color={accent} />
-              <Text style={styles.tickText}>{CONFIRM_LABEL}</Text>
-            </TouchableOpacity>
-          ) : null}
-        </>
-      ) : (
+    </View>
+  );
+}
+
+interface GeneratedConfirmProps {
+  /** The check of the text that is in the form now. */
+  check: RecipeCheck;
+  ticked: boolean;
+  onTick: (ticked: boolean) => void;
+}
+
+/**
+ * Right below the ingredients and the steps: the family's rules by name, what the check could not judge, and the
+ * box a person ticks. In a household with food rules it is always there, because no check knows every food.
+ */
+export function GeneratedConfirm({ check, ticked, onTick }: GeneratedConfirmProps) {
+  const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  if (!check.ok) {
+    return (
+      <View style={styles.box}>
         <Text style={styles.warning} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {cannotSaveText(check.problem)}
         </Text>
-      )}
+      </View>
+    );
+  }
+  const { mustConfirm, review } = check;
+  if (!mustConfirm && review.length === 0) return null;
+  return (
+    <View style={styles.box}>
+      {mustConfirm ? (
+        <>
+          <Text style={styles.title} accessibilityRole="header">
+            {CONFIRM_TITLE}
+          </Text>
+          {checkForText(check.rules).map((line) => (
+            <Text key={line} style={styles.line}>
+              {line}
+            </Text>
+          ))}
+          {[...check.notEnforced.map(notEnforcedText), ...check.unconfirmed.map(unconfirmedText)].map((line) => (
+            <Text key={line} style={styles.text}>
+              {line}
+            </Text>
+          ))}
+        </>
+      ) : null}
+      {review.length > 0 ? (
+        <View style={styles.list}>
+          <Text style={styles.title}>{`${CHECK_THESE} (${review.length})`}</Text>
+          {review.map((item) => (
+            <Text key={reviewLine(item)} style={styles.line}>
+              {reviewLine(item)}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+      {mustConfirm ? (
+        <TouchableOpacity
+          style={styles.tick}
+          onPress={() => onTick(!ticked)}
+          accessibilityRole="checkbox"
+          accessibilityLabel={CONFIRM_LABEL}
+          accessibilityState={{ checked: ticked }}
+        >
+          <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={24} color={accent} />
+          <Text style={styles.tickText}>{CONFIRM_LABEL}</Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 }
@@ -85,7 +112,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   text: { fontSize: 14, color: colors.textSecondary },
   list: { gap: 4, marginTop: 6 },
   line: { fontSize: 14, color: colors.textPrimary },
-  warning: { fontSize: 14, fontWeight: '600', color: colors.dangerText, marginTop: 6 },
+  warning: { fontSize: 14, fontWeight: '600', color: colors.dangerText },
   tick: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: MIN_TAP_TARGET },
   tickText: { flex: 1, fontSize: 16, fontWeight: '600', color: colors.textPrimary },
 });

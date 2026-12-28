@@ -6,7 +6,7 @@ import { getDb } from '../lib/db/client'
 import { effectiveDeviceMode } from '../lib/device-mode-store'
 import { hasPinOrUnknown } from '../lib/pin'
 import { requestPin, requireAdminAccess } from '../lib/pin-guard'
-import { requireAiAccess } from '../lib/recipe-ideas/ai-access'
+import { NO_PIN_TEXT, NO_PIN_TITLE, requireAiAccess } from '../lib/recipe-ideas/ai-access'
 import { isPadDevice } from './useDeviceMode'
 
 export interface AiParent {
@@ -17,7 +17,7 @@ export interface AiParent {
   setUp(reason: string): Promise<boolean>
   /** Before something is switched off, withdrawn or removed. It works without a PIN too, for an admin profile. */
   takeBack(reason: string): Promise<boolean>
-  /** Before every single request (`requireAiAccess`). On a shared display it asks for the PIN each time. */
+  /** Before every single request (`requireAiAccess`). On a shared display it asks for the PIN each time, and without a PIN nobody may. */
   request(reason: string): Promise<boolean>
 }
 
@@ -39,19 +39,20 @@ export function useAiParent(): AiParent {
       return ok
     }
     const admin = async (reason: string) => told(await requireAdminAccess(reason, { destructive: { member: member.current } }))
-    const pinFirst = async (next: () => Promise<boolean>) => {
-      if (await hasPinOrUnknown()) return next()
-      Alert.alert('Set a PIN first', 'Set a PIN first, so that only a parent can use this.', [
+    const setPinFirst = () => {
+      Alert.alert(NO_PIN_TITLE, NO_PIN_TEXT, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Open Security PIN', onPress: () => router.push('/settings/security' as never) },
       ])
       return false
     }
     return {
-      setUp: (reason) => pinFirst(() => admin(reason)),
+      setUp: async (reason) => ((await hasPinOrUnknown()) ? admin(reason) : setPinFirst()),
       takeBack: admin,
-      request: async (reason) =>
-        told(await requireAiAccess(member.current, async () => effectiveDeviceMode(await getDb(), { isPad: isPadDevice() }), { ask: () => requestPin(reason) })),
+      request: async (reason) => {
+        const access = await requireAiAccess(member.current, async () => effectiveDeviceMode(await getDb(), { isPad: isPadDevice() }), { ask: () => requestPin(reason) })
+        return access === 'no_pin' ? setPinFirst() : told(access === 'allowed')
+      },
     }
   }, [router])
 }

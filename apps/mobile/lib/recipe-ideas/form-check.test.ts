@@ -3,42 +3,12 @@ import { DIETARY_RESTRICTIONS, type RecipeProblem, type ReviewItem } from '@skyl
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as texts from './check-text'
-import { foodSettings } from './food-settings'
 import { checkForm, decideSave, reviewKey } from './form-check'
 import { GOOD_ANSWER } from './testing/fake-writer'
 
 const form = { title: GOOD_ANSWER.title, description: GOOD_ANSWER.description, ingredients: GOOD_ANSWER.ingredients.join('\n'), instructions: GOOD_ANSWER.steps.join('\n') }
 const home = (settings: unknown) => ({ settings })
 const noPeanut = home({ meal_plan: { exclude_ingredients: ['peanut'] } })
-
-describe('foodSettings', () => {
-  it('collects the diets, the tags and the foods to leave out', () => {
-    expect(foodSettings({ meal_plan: { diet: ['Vegetarian'], exclude_ingredients: ['Peanut'] }, meal_preferences: { dietary_restrictions: ['kosher'] } })).toEqual({
-      includeTags: ['vegetarian', 'Vegetarian'],
-      excludeIngredients: ['peanut', 'Peanut'],
-      dietaryRestrictions: ['kosher'],
-    })
-  })
-
-  it.each([[null], [undefined], [{}], [{ meal_plan: null }], [{ meal_plan: {}, meal_preferences: {} }], [{ meal_plan: { exclude_ingredients: [] } }]])('no rules in %j, so a good recipe passes', (settings) => {
-    expect(checkForm(form, home(settings))).toMatchObject({ ok: true, mustConfirm: false })
-  })
-
-  it.each([
-    ['settings that are a text', 'x'], ['settings that are a list', []], ['a plan that is a text', { meal_plan: 'x' }], ['a list that is a text', { meal_plan: { exclude_ingredients: 'peanut' } }],
-    ['an entry that is no text', { meal_plan: { exclude_ingredients: ['peanut', 7] } }], ['an entry that is null', { meal_plan: { exclude_ingredients: [null] } }], ['a diet that is an object', { meal_preferences: { dietary_restrictions: [{}] } }],
-    ['preferences that are a list', { meal_preferences: ['vegan'] }], ['a tag that is no text', { meal_plan: { diet: [1] } }],
-  ])('damaged settings let nothing pass: %s', (_, settings) => {
-    expect(checkForm(form, home(settings))).toEqual({ ok: false, problem: { code: 'failed' } })
-  })
-
-  it('takes a name that is too long for the settings screen, and more than 100 names', () => {
-    const long = `${'very '.repeat(20)}rare spinach`
-    expect(foodSettings({ meal_plan: { exclude_ingredients: [long] } }).excludeIngredients).toContain(long)
-    const many = [...Array.from({ length: 100 }, (_, i) => `food${i}`), 'spinach']
-    expect(checkForm(form, home({ meal_plan: { exclude_ingredients: many } }))).toMatchObject({ ok: false, problem: { code: 'left_out', what: 'spinach' } })
-  })
-})
 
 describe('checkForm', () => {
   it('without a household nothing passes', () => {
@@ -61,25 +31,47 @@ describe('checkForm', () => {
 })
 
 describe('decideSave', () => {
-  const passed = checkForm({ ...form, ingredients: `${form.ingredients}\n1 tbsp curry paste` }, noPeanut)
+  const pass = (over: Partial<typeof form> = {}, household = noPeanut) => {
+    const check = checkForm({ ...form, ...over }, household)
+    if (!check.ok) throw new Error('must pass')
+    return check
+  }
+  const passed = pass({ ingredients: `${form.ingredients}\n1 tbsp curry paste` })
 
-  it('needs the tick when something is listed, and only for exactly that list', () => {
-    if (!passed.ok) throw new Error('must pass')
-    expect(decideSave(passed, null)).toBe('needs_tick')
-    expect(decideSave(passed, reviewKey(passed.review))).toBe('save')
-    const more = checkForm({ ...form, ingredients: `${form.ingredients}\n1 tbsp curry paste\n1 pinch asafoetida` }, noPeanut)
-    expect(decideSave(more, reviewKey(passed.review))).toBe('needs_tick')
+  it('needs the tick in a household with a food rule, also when there is nothing to look at', () => {
+    for (const settings of [
+      { meal_plan: { exclude_ingredients: ['peanut'] } }, { meal_plan: { exclude_tags: ['spicy'] } }, { meal_plan: { diet: ['vegetarian'] } }, { meal_preferences: { dietary_restrictions: ['nut-free'] } }, { meal_dietary_restrictions: ['nut-free'] },
+    ]) {
+      const check = pass({}, home(settings))
+      expect(check.review).toEqual([])
+      expect(decideSave(check, null)).toBe('needs_tick')
+      expect(decideSave(check, reviewKey(check))).toBe('save')
+    }
+  })
+
+  it('counts a tick only for exactly this text, these rules and these things to look at', () => {
+    const key = reviewKey(passed)
+    expect(decideSave(passed, key)).toBe('save')
+    expect(decideSave(pass({ ingredients: `${form.ingredients}\n1 tbsp curry paste\n1 pinch asafoetida` }), key)).toBe('needs_tick')
+    // Changes that give the check nothing new to say.
+    const ingredients = `${form.ingredients}\n1 tbsp curry paste`
+    expect(decideSave(pass({ ingredients: `${ingredients}\n1 cup rice` }), key)).toBe('needs_tick')
+    expect(decideSave(pass({ ingredients, instructions: `${form.instructions}\nServe warm.` }), key)).toBe('needs_tick')
+    expect(decideSave(pass({ ingredients, title: 'Supper' }), key)).toBe('needs_tick')
+    expect(decideSave(pass({ ingredients, description: 'Quick.' }), key)).toBe('needs_tick')
+    expect(decideSave(pass({ ingredients }, home({ meal_plan: { exclude_ingredients: ['peanut', 'kiwi'] } })), key)).toBe('needs_tick')
+    expect(decideSave(pass({ ingredients }), key)).toBe('save')
   })
 
   it('never saves what the check rejected, ticked or not', () => {
     const rejected = checkForm({ ...form, title: 'Peanut omelette' }, noPeanut)
     expect(decideSave(rejected, null)).toBe('rejected')
-    expect(decideSave(rejected, '[]')).toBe('rejected')
+    expect(decideSave(rejected, reviewKey(passed))).toBe('rejected')
   })
 
-  it('needs no tick when nothing is listed or the family has no rules', () => {
-    expect(decideSave(checkForm(form, noPeanut), null)).toBe('save')
-    expect(decideSave(checkForm({ ...form, ingredients: `${form.ingredients}\n1 tbsp curry paste` }, home({})), null)).toBe('save')
+  it('needs no tick when the family has no food rules', () => {
+    expect(decideSave(pass({}, home({})), null)).toBe('save')
+    expect(decideSave(pass({ ingredients: `${form.ingredients}\n1 tbsp curry paste` }, home({})), null)).toBe('save')
   })
 })
 
@@ -93,11 +85,23 @@ describe('the words', () => {
     { code: 'claim', text: 'Allergy-free soup' },
     { code: 'failed' },
   ]
-  const items: ReviewItem[] = [{ kind: 'label', name: 'curry paste' }, { kind: 'unknown', name: 'asafoetida' }, { kind: 'unlisted', name: 'pepper' }, { kind: 'words', words: ['foo'] }, { kind: 'words', words: ['foo', 'bar'] }]
+  const items: ReviewItem[] = [{ kind: 'label', name: 'curry paste' }, { kind: 'unknown', name: 'asafoetida' }, { kind: 'unlisted', name: 'pepper' }, { kind: 'words', words: ['foo'] }, { kind: 'words', words: ['foo', 'bar'] }, { kind: 'claim', name: 'Gluten-free pancakes' }]
 
   it('say what the specification says', () => {
     expect(texts.thrownAwayText(problems[0])).toBe('The recipe contained peanut, which your family leaves out. OpenSlate threw it away.')
     expect(items.slice(0, 2).map(texts.reviewLine)).toEqual(['"curry paste": read the label.', '"asafoetida": OpenSlate does not know this ingredient.'])
+    expect(items.slice(3).map(texts.reviewLine)).toEqual([
+      'This word can mean a food that is not in the ingredient list: "foo".',
+      'These words can mean a food that is not in the ingredient list: "foo", "bar".',
+      '"Gluten-free pancakes": OpenSlate did not check what this title promises.',
+    ])
+    expect(texts.checkForText({ leaveOut: ['Peanut', 'milk'], diets: ['kosher'] })).toEqual([
+      'OpenSlate cannot recognize every food. Read the ingredients and the steps above.',
+      'Check them for: Peanut, milk.',
+      'Check that they are: kosher.',
+    ])
+    expect(texts.checkForText({ leaveOut: [], diets: [] })).toHaveLength(1)
+    expect(texts.notEnforcedText('blorf')).toBe('"blorf" is not a food this app knows. Only recipes with exactly this name are left out.')
     expect(texts.removedText(['storage'])).toEqual(['OpenSlate removed a storage tip.'])
     expect(texts.unconfirmedText('kosher')).toBe('OpenSlate cannot confirm that this is kosher. Add the tag yourself if it is.')
     expect(texts.REVIEW_TEXT).toContain('check labels')
@@ -114,6 +118,8 @@ describe('the words', () => {
       ...problems.flatMap((p) => [texts.thrownAwayText(p), texts.cannotSaveText(p)]).filter((t) => !t.includes('Allergy-free soup')),
       ...items.map(texts.reviewLine),
       ...texts.removedText(['storage', 'safety']),
+      ...texts.checkForText({ leaveOut: ['x'], diets: ['y'] }),
+      texts.notEnforcedText('x'),
       readFileSync(resolve(import.meta.dirname, '../../components/recipe-ideas/GeneratedReview.tsx'), 'utf8'),
       readFileSync(resolve(import.meta.dirname, '../../components/recipe-ideas/AiMark.tsx'), 'utf8'),
     ]

@@ -62,7 +62,7 @@ A recipe is removed when an excluded term appears as a whole word, singular or p
 
 A term is also expanded through two explicit tables, and nothing else is expanded:
 
-- `ALLERGEN_ALIASES`. The group names are `peanut`, `sesame`, `dairy`, `gluten`, `egg`, `shellfish`, `tree nut`, `fish` and `soy`. `milk` is another name for `dairy`, `wheat` for `gluten`, `nut`, `nuts`, `tree nut` and `tree nuts` for `tree nut`, and `soya` for `soy`. Each group lists the foods that contain the allergen, for example:
+- `ALLERGEN_ALIASES`. The group names are `peanut`, `sesame`, `dairy`, `gluten`, `egg`, `shellfish`, `tree nut`, `fish` and `soy`. `milk` is another name for `dairy`, `wheat` for `gluten`, `nut`, `tree nut` and `tree nuts` for `tree nut`, and `soya` for `soy`. What a family types is read by `food-entries.ts` first: "nuts" asks for tree nuts and for peanuts, and "peanut allergy", "milk products" and "peanuts, eggs" ask for their groups. An entry that names nothing any list knows is only compared as it is, and a warning says so. Each group lists the foods that contain the allergen, for example:
   - `peanut`: groundnut, arachis, satay.
   - `sesame`: tahini, hummus, za'atar, halva, gomasio, sesame oil.
   - `dairy`: milk, butter, cream, cheese, yogurt, ghee, whey, half-and-half, crème fraîche, mascarpone, pecorino, parmesan, ricotta, mozzarella, cheddar, feta, brie, sour cream, custard, ice cream, kefir, paneer, casein, lactose and more cheeses.
@@ -73,7 +73,7 @@ A term is also expanded through two explicit tables, and nothing else is expande
   - `fish`: salmon, tuna, cod, anchovy, sardine, tilapia, halibut, trout, mackerel, haddock, fish sauce, worcestershire.
   - `soy`: soy sauce, tofu, edamame, miso, tempeh, tamari, soybean.
 
-  The exact lists are in `analyze.ts`, and a test excludes every listed alias. The expansion goes one way: excluding `tahini` does not exclude `sesame`, and a term that is not a group name expands nothing. Over-matching is accepted: `gluten` lists flour, beer and soy sauce, so a recipe with "flour or rice flour" is removed.
+  The exact lists are in `analyze.ts`, and a test excludes every listed alias. More names, among them foreign ones, are in `more-names.ts` with exceptions such as "masa harina" for gluten. An exception takes back an added name and never one of the lists in `analyze.ts`. The expansion goes one way: excluding `tahini` does not exclude `sesame`, and a term that is not a group name expands nothing. Over-matching is accepted: `gluten` lists flour, beer and soy sauce, so a recipe with "flour or rice flour" is removed.
 - `EXCLUSION_SYNONYMS`: `coriander` and `cilantro` mean each other (the ingredient module keeps the spice and the herb apart).
 
 For the group terms only, the scan reads the raw line and the title one clause at a time (split at commas, semicolons, brackets, slashes and "or") and skips the safe forms in `ALLERGEN_SAFE_FORMS`, so these stay in:
@@ -149,12 +149,23 @@ A zero-width space, a joiner or a soft hyphen (`pe<U+200B>anuts`) splits a word 
 
 - **It fails closed.** An error, an unknown field, an empty list, a line it cannot read or settings it cannot read reject the recipe.
 - **It is never less strict than the planner.** The title and the ingredients go through `whyLeftOut`. A test compares both on generated households. Then the same rules read the description and every step.
-- **No word is passed over in silence.** Each word is in a list of `foods.ts` or in the lists of the allergens and diets, or it is shown to the person. So a food must never be added to `KITCHEN_WORDS`; a test guards that.
+- **A person always decides.** `mustConfirm` is true for every household with a diet, a tag or a food to leave out, also when `review` is empty. `rules` has the family's rules by name, `notEnforced` the foods that no list knows.
+- **Silence has to be earned.** Outside the ingredient list a word stays silent only when a line of the list explains it, or when it is a harmless word of `KITCHEN_WORDS` that does not stand in the place of a food (`recipe-prose.ts`): "bake until crisp" is silent, "add the crisp" is shown. Every other word is shown. So a food must never be added to `KITCHEN_WORDS`; a test guards that.
 - **A name in a step can mean a line of the list.** "Melt the butter" means the vegan butter of the list, "the pasta" the gluten-free penne. All words of the name must be in the same line, and the last one must be the thing itself: "butter" is not the butter beans.
 
-**What it cannot find.** What "the filling", "the topping" or "the liquid" in a step is, when the list does not say it. What is inside a bought product, a brand or a dish whose name does not tell, traces, and whether a food was near an allergen. Names in other languages are found only when they are in the lists; the other ones are shown as unknown words, and so is a language the app does not know. An English word that is also a food can be overlooked when it stands where a verb stands. Kosher, halal, keto, low-carb and paleo cannot be proven by words, so they are returned in `unconfirmed`. It is a convenience filter, not an allergy guarantee, and every screen that shows a result must say "check labels".
+**What it cannot find.** A food that a step calls "it", "them", "the tin" or "the liquid" without naming it anywhere. What is inside a bought product, a brand or a dish whose name does not tell, traces, and whether a food was near an allergen. Names in other languages are found only when they are in the lists; the other ones are shown as unknown words, and so is a language the app does not know. An English word that is also a food can be overlooked when it stands where a verb stands. Kosher, halal, keto, low-carb and paleo cannot be proven by words, so they are returned in `unconfirmed`. It is a convenience filter, not an allergy guarantee, and every screen that shows a result must say "check labels".
 
-**How well it finds names it was not made for.** `generated-recipe-held-out.ts` has lists of foods that were written before the check was run on them. A blind run put 412 names into 824 places: 653 were rejected, 152 shown and 19 passed in silence, 8 of them for an allergen group. The causes were removed. A new blind list of 187 names in 374 places then had 284 rejected, 90 shown and none silent. These lists have names of foods only: general words in a step ("top with the seeds") passed in silence until mutation testing found it. The lists are from one author, so a real model can still find a gap.
+**How well it finds names it was not made for.** Three lists put foods into titles, ingredients, descriptions and steps. The first run is the honest one, because the gaps it found were closed afterwards:
+
+| List | Placements | Rejected | Shown | Only "cannot confirm" | Silent | Silent today |
+|---|---|---|---|---|---|---|
+| A reviewer's, allergens | 1,679 | 1,239 | 362 | 0 | 78 | 0 |
+| A reviewer's, diets | 381 | 326 | 39 | 4 | 12 | 0 |
+| A second one, allergens | 395 | 313 | 79 | 0 | 3 | 0 |
+| A second one, diets | 86 | 81 | 4 | 1 | 0 | 0 |
+| Steps that name no food | 102 | 10 | 68 | 0 | 24 | 13 |
+
+The second and the third list were written by the author of the fixes, who knew the word lists, so they are kinder than a stranger's. The third has steps such as "Discard any that stay closed." and "Melt some and brush it over.", with the food missing in the list. No word rule can find all of these. This is why a person always confirms, and why the review names the family's rules next to the ingredients and the steps. On 103 ordinary recipes the check lets 102 through and shows 1.5 things on average, 5 at most.
 
 ## Performance
 
