@@ -126,6 +126,23 @@ Each planned or locked slot carries a `RecipeCoverage` computed for its own date
 - **Constraints nobody can satisfy.** The slot is empty, its reason counts what removed each recipe ("3 with an excluded tag, 2 not for snack"), and one `slots_empty` warning is added.
 - **Bad input** (invalid dates, no valid slots, bad household size or weights, duplicate ids, unknown locked recipe, a range over 366 days): warnings, and a partial or empty plan. An `internal_error` warning is a last-resort guard and the tests assert it never appears.
 
+## Invisible characters
+
+A zero-width space, a joiner or a soft hyphen (`pe<U+200B>anuts`) splits a word for the tokeniser. The exclusion scan and the diet scans read such a text twice, as it is and without those characters, and a hit in either counts (`readings` in `analyze.ts`). Removing them alone would hide `wheat<U+200B>flour`. The ingredient keys do not change: they are stored.
+
+## Suggestions for one meal
+
+`suggestMeals(input, cache?)` in `suggest.ts` gives the best recipes for one meal with the reasons in words. The rules, the points and the sentences are in `docs/specs/recipe-ideas.md`, section 4. It has no seed and no draw: the same data gives the same ideas on every device.
+
+- **One rule for food.** What the family may eat is decided in `eligibility.ts`, for the planner and for the suggestions. A test compares both on 300 generated households.
+- **Never throws.** On an error there are no ideas, `empty` is `'error'` and `error` holds the message for the log. `empty` also tells the other empty states of section 4.6 apart.
+- **Time comes in as data.** `today`, `minuteOfDay` and `date` (the day of the meal). `suggestionDay` says whether the suggestion is for today or tomorrow.
+- **Words are for the reader, points are for the meal.** "By tomorrow" and "4 days ago" count from `today`. The points and the no-repeat window count from `date`.
+- **Keep a cache.** `createSuggestCache()` keeps the parsed lines and the result of the food rules, per recipe id, `updatedAt` and food settings. A kept result is used only when the text of the recipe is also the same. The lines and names start new above `MAX_KEPT_LINES` and `MAX_KEPT_NAMES`.
+- **In small pieces.** `startSuggestMeals(input, cache)` returns a job. Call `step()` until it returns false, look at the clock between the calls, then read `result()`. A job keeps the settings it was started with: drop it, and start a new one, when an allergy, a diet or anything else in the input changes.
+- **Unreadable is not on hand.** A line without an ingredient name ("2 cups") costs points like a missing one, and "You have everything." is then never said.
+- **Settings that are not understood** are in `warnings`, as in the planner. `constraints` is required.
+
 ## Performance
 
 Measured on an Apple laptop. Hermes numbers come from the `hermes` CLI of the installed React Native (the same VM the Expo app uses), run by the test suite.
@@ -137,11 +154,26 @@ Measured on an Apple laptop. Hermes numbers come from the `hermes` CLI of the in
 | 200 recipes x 28 slots, cold | 23 to 33 ms | 117 ms (about 220 ms with two excluded ingredients) |
 | 200 recipes x 28 slots, warm parse cache | 4 to 5 ms | 20 ms (about 35 ms with two excluded ingredients) |
 
+`suggestMeals`, 300 recipes of 10 varied lines, 4 staples, 2 excluded allergen groups, in Hermes on the same laptop while it was busy (median of 5 runs, of 10 in the last column):
+
+| Pantry | First time | Parsed lines kept | Results of the food rules kept too |
+|---|---|---|---|
+| 60 items | 509 ms | 75 ms | 23 ms |
+| 150 items | 515 ms | 80 ms | 28 ms |
+| 300 items | 522 ms | 85 ms | 36 ms |
+| 500 items | 537 ms | 95 ms | 46 ms |
+
+The longest single step was 1 to 4 ms (median of the runs).
+
 Most of the cold time is parsing ingredient lines, and in Hermes (an interpreter, no JIT) the first call costs a few times more than in Node. Pass `options.parseCache` (`createParseCache()`) to keep parsed lines between calls: a reroll then skips parsing and takes well under 50 ms. Coverage against the pantry is cached per ingredient name inside a plan, so recipes that share an ingredient share the pantry lookups. Plan the first time while a loading state is showing, and keep one parse cache for the life of the sheet. The test budgets are 100 ms on Node (cold, median of five runs) and 100 ms on Hermes (warm), both multiplied by `PERF_BUDGET_SCALE` (CI sets 4; see `__tests__/README.md`), with 50 ms as the goal for a warm 200 x 28 plan on Hermes.
 
 ## Files
 
 - `planner.ts`: `planMeals`, weights, constraints, selection.
+- `eligibility.ts`: the rules that remove a recipe, for the planner and the suggestions, and their cache.
+- `suggest.ts`: `suggestMeals`, its points and its cache.
+- `reasons.ts`: the sentences under a suggestion.
+- `steps.ts`: running a calculation in pieces.
 - `analyze.ts`: line parsing, pantry index, coverage measures, exclusion scan, tag and perishable lists.
 - `shopping.ts`: `buildShoppingList`.
 - `rng.ts`: FNV-1a hash and mulberry32.
