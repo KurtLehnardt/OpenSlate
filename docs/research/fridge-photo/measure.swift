@@ -38,13 +38,32 @@ func classify(_ image: CGImage) throws -> [[Any]] {
   }
 }
 
+/// Small print is only found when a cut-out is enlarged first: Vision overlooks text that is a few pixels high.
+let textSide = 1024
+
+func enlarged(_ image: CGImage) -> CGImage {
+  let factor = Double(textSide) / Double(min(image.width, image.height))
+  if factor <= 1 { return image }
+  let (width, height) = (Int(Double(image.width) * factor), Int(Double(image.height) * factor))
+  guard let context = CGContext(
+    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+  else { return image }
+  context.interpolationQuality = .high
+  context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+  return context.makeImage() ?? image
+}
+
 func read(_ image: CGImage) throws -> [[Any]] {
   let request = VNRecognizeTextRequest()
+  request.minimumTextHeight = 0
   request.recognitionLevel = .accurate
   request.usesLanguageCorrection = true
   request.revision = VNRecognizeTextRequestRevision3
   request.automaticallyDetectsLanguage = true
-  try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+  let handler = VNImageRequestHandler(cgImage: enlarged(image), options: [:])
+  // The very first run after an update of macOS can fail once, while the system prepares the model.
+  do { try handler.perform([request]) } catch { try handler.perform([request]) }
   return (request.results ?? []).compactMap { line in
     guard let best = line.topCandidates(1).first else { return nil }
     return [best.string, (Double(best.confidence) * 100).rounded() / 100]
@@ -96,9 +115,13 @@ for file in files {
     start = Date()
     var text = ["whole": try read(image)]
     time["text"] = seconds(since: start)
-    start = Date()
-    text["half"] = try cutouts(image, 1.0 / 2).flatMap { rect in try autoreleasepool { try read(image.cropping(to: rect)!) } }
-    time["textHalf"] = seconds(since: start)
+    for level in levels.prefix(2) {
+      start = Date()
+      text[level.name] = try cutouts(image, level.part).flatMap { rect in
+        try autoreleasepool { try read(image.cropping(to: rect)!) }
+      }
+      time["text-" + level.name] = seconds(since: start)
+    }
     out[file.deletingPathExtension().lastPathComponent] = [
       "width": image.width, "height": image.height, "labels": labels, "text": text, "seconds": time,
     ]
