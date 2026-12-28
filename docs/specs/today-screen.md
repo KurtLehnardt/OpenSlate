@@ -306,7 +306,7 @@ Both stop when another tab is in front, when the screensaver or sleep overlay is
 - The clock and "in 48 minutes" are not live regions. Nothing speaks by itself.
 - Every target is at least 44 pt high; on the wall 48 to 60.
 - Colour is never the only sign. A person has an initial, "done" has a check mark, an event has its time and title. The chore bars are decoration for the count beside them, because some member colours have less than 3:1 against the track.
-- Contrast was calculated for all five themes. The lowest value for text is 4.7:1 (white on the Add button in pastel). The dinner label must use `textPrimary`: `textSecondary` on the meal tint has only 4.2:1 in the light theme.
+- Contrast was calculated for all five themes. The lowest value for text is 4.5:1 (the out-of-date weather chip in the light theme; next is 4.6:1 in pastel). The dinner label must use `textPrimary`: `textSecondary` on the meal tint has only 4.2:1 in the light theme.
 - With Reduce Motion the bars jump instead of growing (`ProgressBar` already does this). Nothing else on the screen moves.
 
 ## 12. Where every tile gets its data
