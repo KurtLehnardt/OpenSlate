@@ -12,7 +12,7 @@
  * lib/meal-repeat-flows.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createElement, type ReactNode } from 'react'
+import { createElement, type ContextType, type ReactNode } from 'react'
 import { mount } from '../testing/mount'
 import { layout } from '../testing/rn-dom-mock'
 import { weekDateKeys, weekRangeLabel } from '../../lib/meal-week'
@@ -257,6 +257,15 @@ describe('the whole week on the wall iPad', () => {
     // 748 under the status bar, less the week arrows (53), the member chips (61), the column names (32), the cards (64) and the
     // suggested dinner (53, components/recipe-ideas/recipe-ideas.test.tsx).
     expect(7 * lowest).toBeLessThanOrEqual(748 - 53 - 61 - 32 - 64 - 53)
+  })
+
+  it('roomy spacing pads a cell and leaves its least height, so that six whole days fit below the suggestion', async () => {
+    const { TextSizeContext } = await import('../ui/Text')
+    const value = { textScale: 1, osScale: 1, spacing: 'roomy' } as ContextType<typeof TextSizeContext>
+    const normal = style(emptyCell(mount(createElement(MealsScreen)).host))
+    const roomy = style(emptyCell(mount(createElement(TextSizeContext.Provider, { value }, createElement(MealsScreen))).host))
+    expect(roomy.padding).toBeGreaterThan(normal.padding)
+    expect([normal.minHeight, roomy.minHeight]).toEqual([60, 60])
   })
 
   it('the rows share the height that is left over', () => {
