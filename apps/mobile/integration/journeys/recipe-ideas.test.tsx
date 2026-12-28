@@ -226,7 +226,7 @@ describe('the history of an open or reopened sheet', () => {
     await app.press('Plan week')
     const first = proposals()
     await app.press(first[0])
-    await app.press(/^Use Dish/)
+    await app.press(document.querySelector<HTMLElement>('[aria-label^="Use Dish"]')!)
     const swapped = proposals()
     expect(swapped).not.toEqual(first)
 
