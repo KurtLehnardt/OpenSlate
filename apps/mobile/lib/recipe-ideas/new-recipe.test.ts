@@ -121,6 +121,18 @@ describe('writeNewRecipe', () => {
       expect(await run()).toEqual({ kind: 'cancelled' })
     })
 
+    it('a failure that comes afterwards is no message either', async () => {
+      const cancel = new AbortController()
+      const { run } = request(
+        async () => {
+          cancel.abort()
+          return failed('timeout')
+        },
+        { signal: cancel.signal },
+      )
+      expect(await run()).toEqual({ kind: 'cancelled' })
+    })
+
     it('during the reading of the settings', async () => {
       const cancel = new AbortController()
       const { run } = request(answered(GOOD_ANSWER), {

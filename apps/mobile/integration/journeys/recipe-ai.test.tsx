@@ -60,7 +60,7 @@ describe('journey 11: the review of a generated recipe', () => {
       expect(app.screen.has(text)).toBe(true)
     }
     expect(app.screen.has(/Use a food thermometer/)).toBe(true)
-    expect(app.screen.queryByLabel('Import recipe')).toBeNull()
+    expect(app.screen.queryByLabel('Import a recipe')).toBeNull()
     expect(canSave(app)).toBe(false)
     expect(recipes(app)).toEqual([])
 
@@ -201,6 +201,16 @@ describe('journey 13: the PIN for each request', () => {
       await app.advance(1000)
       return () => result
     }
+    // The admin areas are open, as for a parent who just changed a setting.
+    const { requireAdminAccess } = await import('../../lib/pin-guard')
+    let open: boolean | undefined
+    await act(async () => void requireAdminAccess('Household settings').then((ok) => (open = ok)))
+    await app.advance(1000)
+    for (const digit of PIN) await app.press(digit)
+    await app.press('Unlock')
+    await app.advance(30_000)
+    expect(open).toBe(true)
+
     for (let n = 1; n <= 2; n++) {
       const result = await request()
       expect(app.screen.queryByLabel('Unlock')).not.toBeNull()
@@ -222,6 +232,7 @@ describe('journey 13: the PIN for each request', () => {
 it('a recipe that nobody generated has no mark, and the plain form no AI text', async () => {
   const app = await renderApp({ seed: family(NO_PEANUTS) })
   await app.navigate('/recipe/new')
+  expect(app.screen.queryByLabel('Import a recipe')).not.toBeNull()
   expect(document.body.textContent).not.toMatch(/\bAI\b/)
   await app.type('Recipe title', 'Peanut soup')
   await app.press('Save recipe')

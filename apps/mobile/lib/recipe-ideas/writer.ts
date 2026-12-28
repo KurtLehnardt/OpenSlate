@@ -1,7 +1,8 @@
 /**
  * The part of the AI writer that a new recipe needs. These are copies, word for word, of types in
- * lib/ai/types.ts and lib/ai/errors.ts, which come with the provider core (#511). Once that is on
- * main, this file becomes an import of them. A writer from there already fits `RecipeOnlyWriter`.
+ * lib/ai/types.ts and lib/ai/errors.ts. A guard (lib/no-cloud-code.test.ts) allows no file outside lib/ai to
+ * use lib/ai until the switch and the consent exist. The PR that adds them replaces this file by an import.
+ * Until then writer.test.ts keeps the copies equal, and a writer from lib/ai fits `RecipeOnlyWriter`.
  */
 export type WriterId = 'apple' | 'anthropic' | 'openai' | 'compatible'
 
