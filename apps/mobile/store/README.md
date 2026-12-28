@@ -8,7 +8,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 |---|---|
 | [`app-store-listing.md`](./app-store-listing.md) | Apple App Store metadata: name, subtitle, promo text, description, keywords, categories, age-rating answers, URLs |
 | [`play-store-listing.md`](./play-store-listing.md) | Google Play metadata: app name, short/full description, category, tags, contact details |
-| [`assets-spec.md`](./assets-spec.md) | Exact icon and screenshot requirements, an audit of what is in `assets/images/` today, and the spec for the art that must be supplied |
+| [`assets-spec.md`](./assets-spec.md) | The icon brief for a designer; the screenshot sizes, the list of pictures, the demo household and the script that takes them |
 | [`privacy-policy.md`](./privacy-policy.md) | Pointer to the privacy policy (`PRIVACY.md` at the repository root), written from what the code actually does |
 | [`data-safety.md`](./data-safety.md) | What each feature sends and stores, as evidence for the privacy answers; draft Play Data Safety answers |
 | [`app-privacy.md`](./app-privacy.md) | The App Store Connect App Privacy answers in questionnaire order, with the points the owner must confirm |
@@ -16,7 +16,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`../../../docs/support.md`](../../../docs/support.md) | The App Store support page (Support URL): contact methods and common questions |
 | [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer, and the recorded decision: iOS v1 ships with no premium gating and no purchase surface |
 
-The ordered zero-to-submitted runbook is one level up:
+The one ordered checklist, with what is done and who does what, is one level up:
 [`../SUBMIT.md`](../SUBMIT.md).
 
 ---

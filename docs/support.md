@@ -43,8 +43,8 @@ The maintainer reads every issue and replies there.
   device, under their name > iCloud > storage > OpenSlate. To disconnect
   Kroger, tap Disconnect in More > Tasks & meals > Grocery store. There is no
   account to delete.
-- **Why do Weather, the Kroger cart or AI with your own key send data?** All are
-  off until you turn them on. The [privacy policy](../PRIVACY.md) lists exactly what each
+- **Why do Weather and the Kroger cart send data?** Both are off until you turn them
+  on. The [privacy policy](../PRIVACY.md) lists exactly what each
   one sends and to whom.
 
 ## Privacy
