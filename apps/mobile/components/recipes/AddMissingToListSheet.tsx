@@ -29,7 +29,8 @@ export function AddMissingToListSheet({ visible, onClose, recipeId, chosen, onAd
       onClose={onClose}
       title="Add missing to list"
       subject="the recipe"
-      queryKey={['recipe-groceries', recipeId, chosen]}
+      // `chosen` is not in the key: the preview is read afresh each time the sheet opens.
+      queryKey={['recipe-groceries', recipeId]}
       load={load}
       emptyMessage={(data) =>
         data.stock.lines.size === 0
