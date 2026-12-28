@@ -77,7 +77,7 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Dinner | Label, dish on up to 2 lines, side dishes on one line (two when there are several meals), and below them up to 3 avatars when every meal of the day is for some members only | label 20, dish 30, sides 22 | 15, 22, 17 |
 | Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44. In two columns: name 15, count 18 |
 | Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
-| Countdowns | Up to 2 lines, or 1 with 4 or more people or in the medium form | title 22, days 24, row 48 | 17 and 19, row 44 |
+| Countdowns | Up to 2 lines, or 1 with 4 or more people or in the medium form | title 22, days 24, row 48 (no higher with "roomy": the column has no room for it) | 17 and 19, row 44 |
 
 In the wide form the side padding is 24, the gap between the columns 20 and the gap between tiles 12. The right column is 332 wide, or 400 when the content is at least 1200 wide; the agenda takes the rest. In the medium form the agenda has the full width and the tiles stand below it in two columns: chores on the left; dinner, groceries and one countdown on the right.
 

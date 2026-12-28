@@ -94,7 +94,10 @@ export interface TodayMetrics {
   calm: { padding: number; gap: number; icon: number }
   day: { marginTop: number; marginBottom: number }
   footerHeight: number
-  /** A countdown in its tile: it opens its event, so it is high enough to tap. */
+  /**
+   * A countdown in its tile: it opens its event, so it is high enough to tap. "Roomy" does not raise it: the tiles'
+   * column has no height to spare for that on a 1024 x 768 wall.
+   */
   countdownRow: number
   /** Between the agenda and the tiles, and the width of the tiles' column in the wide form. */
   columnGap: number
@@ -149,10 +152,9 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
         : { paddingVertical: form === 'wide' ? 12 : 14, paddingHorizontal: 16, gap: 6 },
       chore: { minHeight: near ? 44 : 48 },
       chorePair: { minHeight: near ? 44 : 52 },
-      countdown: { minHeight: near ? 44 : 48 },
     },
     spacing,
-    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile', 'chore', 'chorePair', 'countdown']
+    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile', 'chore', 'chorePair']
   )
   const dateSize = size.date * Math.min(factor, MAX_DATE_FACTOR)
   const clockSize = near ? 0 : size.clock * Math.min(factor, MAX_CLOCK_FACTOR)
@@ -179,7 +181,7 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     calm: { ...air.calm, icon: grow(near ? 32 : 48) },
     day: air.day,
     footerHeight: grow(near ? 44 : 46),
-    countdownRow: grow(air.countdown.minHeight),
+    countdownRow: grow(near ? 44 : 48),
     columnGap: 20,
     tileGap: 12,
     tileColumn: width >= 1200 ? 400 : 332,

@@ -64,10 +64,10 @@ describe('todayMetrics', () => {
     const roomy = metrics({ spacing: 'roomy' })
     expect([roomy.gap, roomy.row.minHeight, roomy.row.paddingVertical, roomy.chip.minHeight]).toEqual([12, 72, 9, 53])
   })
-  it('a countdown row is high enough to tap, grows with the text and has more air with "roomy", as a chore row', () => {
+  it('a countdown row is high enough to tap and grows with the text, but not with "roomy"', () => {
     const rows = (over: Partial<MetricsInput>) => [metrics(over).countdownRow, metrics({ ...over, isPad: false }).countdownRow]
     expect(rows({})).toEqual([48, 44])
-    expect(rows({ spacing: 'roomy' })).toEqual([58, 53])
+    expect(rows({ spacing: 'roomy' })).toEqual([48, 44])
     expect(rows({ factor: 1.5 })).toEqual([72, 66])
     expect(rows({ factor: 0.82 })).toEqual([48, 44])
   })
