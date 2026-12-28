@@ -317,7 +317,7 @@ function markWords(p: Piece, startsSentence: boolean, said: readonly string[], c
   w.forEach((x, i) => {
     if (whole[i] || (x === 'spread' && BEFORE_SPREAD.has(w[i - 1]))) marks[i] = 'food'
     else if (MIXTURES.has(x) && explained(x, context)) marks[i] = 'kitchen'
-    else if ((x === 'seed' || x === 'seasoning') && !isThing(p, i, said)) marks[i] = 'kitchen'
+    else if ((x === 'seed' || x === 'seasoning' || x === 'chop') && !isThing(p, i, said)) marks[i] = 'kitchen'
     else if (ACTION_WORDS.has(x)) marks[i] = actionAt(p, i, startsSentence)
     else if (EXPLAINED_BY.has(x) && (marks[i] === 'kitchen' || x === 'white')) {
       const thing = x === 'white' ? p.raw[i] === 'whites' || (ARTICLES.has(w[i - 1]) && (w[i + 1] === undefined || LITTLE.has(w[i + 1]))) : isThing(p, i, [...said, ...w.slice(0, i)])
