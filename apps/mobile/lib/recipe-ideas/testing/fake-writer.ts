@@ -1,5 +1,7 @@
 /** A writer for tests. It answers what it is told to and records what it was asked. It never uses the network. */
-import type { AiErrorCode, Failure, RecipeAnswer, RecipeOnlyWriter, RecipePayload, Result } from '../writer'
+import type { AiErrorCode } from '../../ai/errors'
+import type { Failure, RecipeAnswer, RecipePayload, Result } from '../../ai/types'
+import type { RecipeOnlyWriter } from '../new-recipe'
 
 export const GOOD_ANSWER: RecipeAnswer = {
   title: 'Spinach omelette',

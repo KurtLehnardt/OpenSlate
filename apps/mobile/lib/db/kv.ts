@@ -181,6 +181,8 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
       )
       return false
     }
+    // The key is gone, and only now: a wipe that failed leaves the key where a parent can still find it.
+    if (!inUse) await kvRemove(d, KV_KEYS.aiKeySavedAnthropic)
   } catch (err) {
     logError('kv', err, { op: 'ensureFreshInstallSecureReset' })
     return false

@@ -458,6 +458,7 @@ Build 3 (version 1.0.0) is already on App Store Connect through EAS (`ascAppId` 
 
 - [ ] "Do you or your third-party partners collect data from this app?": **No** (label **Data Not Collected**) only if (a) or (b) above holds; otherwise **Yes**, declared as the rule says.
 - [ ] Weather: keep "Data Not Collected", or declare Coarse Location as the conservative option (`app-privacy.md` point 2).
+- [ ] AI with your own key (Labs): keep "Data Not Collected" while the build only tests the key. If a build sends recipe data or a photo to an AI provider, decide `app-privacy.md` point 4 first and answer the age rating questionnaire again.
 
 **4. Version page (iOS App > 1.0 Prepare for Submission)**
 - [ ] Private vulnerability reporting is on (the docs/support.md security link works). Repository Settings > Code security > Private vulnerability reporting, or `gh api -X PUT repos/KurtLehnardt/OpenSlate/private-vulnerability-reporting`. If you do not want it, delete the security bullet from `docs/support.md` instead.

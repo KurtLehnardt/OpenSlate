@@ -84,7 +84,8 @@ Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 
 The Android copy leaves out what the Android build does not have: the Kroger
 Labs cart (iPad and iPhone only, `krogerSupported`; `lib/grocery/kroger/privacy-docs.test.ts`
-keeps it out of this description), reading recipes and
+keeps it out of this description), AI with your own key (iPad and iPhone only,
+`aiSupported`), reading recipes and
 school letters from a photo or PDF (the text recognition module,
 `modules/openslate-text-recognition`, is Apple-only) and iCloud calendars.
 Everything else matches the iOS description deliberately: divergent store copy
@@ -139,7 +140,7 @@ optional and all of them are easy to forget:
 |---|---|---|
 | **Privacy policy** | URL above | — |
 | **Ads** | **No ads** | No ad SDK anywhere in `apps/mobile`. |
-| **App access** | All functionality is available without special access | There is no sign-in to OpenSlate. The Kroger Labs cart (and its Kroger sign-in) is iPad and iPhone only, so it is not in the Android build. |
+| **App access** | All functionality is available without special access | There is no sign-in to OpenSlate. The Kroger Labs cart (and its Kroger sign-in) and AI with your own key are iPad and iPhone only, so they are not in the Android build. |
 | **Content rating questionnaire** | Complete it | Leaving it unanswered lists the app as "Unrated", which suppresses distribution in several countries. |
 | **Target audience and content** | **Ages 13+**, *not* "designed for families" | See the warning below. |
 | **Data safety** | See [`data-safety.md`](./data-safety.md) | — |

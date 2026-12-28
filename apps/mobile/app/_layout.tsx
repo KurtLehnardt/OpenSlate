@@ -268,6 +268,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/weather" options={{ title: 'Weather' }} />
           <Stack.Screen name="settings/labs" options={{ title: 'Labs' }} />
           <Stack.Screen name="settings/grocery" options={{ title: 'Grocery store' }} />
+          <Stack.Screen name="settings/ai" options={{ title: 'AI with your own key' }} />
           <Stack.Screen name="grocery/kroger-send" options={{ title: 'Send to Kroger' }} />
         </Stack>
         {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}

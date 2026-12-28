@@ -363,13 +363,17 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Never suggested (list, "Suggest again") | kv `ideas.never` | empty | yes | no |
 | Dismissed today | kv `ideas.dismissed` | empty | no | no |
 | Write recipes with: Automatic, Apple Intelligence, your provider, Off | kv `ai.source` | Off | no | no |
-| Provider, model, address, consent version, calls and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl`, `ai.consent`, `ai.usage` | empty | no | no |
+| AI with your own key (Labs switch) | kv `labs.ai` | off | no | no |
+| Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl` (PR 16), `ai.consent`, `ai.usage` | empty | no | no |
+| Whether a key may be saved | kv `ai.keySaved.<provider>` | absent | no | no |
 | API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
 - "Write recipes with" needs a parent (section 7). "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
 - If neither source can exist on the device, the row is replaced by a sentence that is not a button: "This iPad cannot run Apple Intelligence. Recipes written on another device in your household appear here after they are saved."
 - If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to use it here." or "Apple Intelligence is still being prepared on this device."
-- The provider part appears only after "AI with your own key" is turned on in Labs.
+- The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove the key.
+- Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
+- The settings menu does not read the key to decide whether its row is there. It reads the note `ai.keySaved.<provider>`, which is set before a key is saved and removed after one is deleted, so a step that fails can leave a row too many but never a key that nobody sees.
 
 ## 6. What works on which device
 
@@ -518,9 +522,9 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 
 **The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
 
-**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address. A test compares the payload of a household full of such data with the fixed list.
+**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address, and iOS adds two headers to every request: the languages the device is set to (`Accept-Language`) and the name and version of the app and versions of iOS parts (`User-Agent`). A test compares the payload of a household full of such data with the fixed list.
 
-Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the provider's own policy and makes no promise in its place.
+Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the article [S27] and makes no promise in its place. It does not link to Anthropic's general privacy policy, because that says it does not cover what customers of the API send.
 
 ### 9.3 Keys
 
@@ -530,7 +534,7 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 - "Remove key" deletes it at once. Erase and restore delete it, as they do for the PIN.
 - Like the Kroger keys, an AI key must not count as a sign of an earlier install, or it would block setting a PIN.
 - The logger blanks anything that looks like a key or an `Authorization` or `x-api-key` header. A test logs such values.
-- iOS may keep answers to GET requests, together with the headers of the request, in the app's private web cache, and `expo/fetch` has no setting against it. The list of models is the only GET request. It asks for no caching (`cache-control: no-store`). PR 13 looks into the cache file on a device after such a request. If the key is there, the list needs a native request without a cache, or a fixed list of models.
+- iOS may keep answers to GET requests, together with the headers of the request, in the app's private web cache, and `expo/fetch` has no setting against it. The list of models is the only GET request. It asks for no caching (`cache-control: no-store`). A test with `URLSession` on macOS 27 (PR 13, a local server and a made-up key) showed that the system stores such an answer together with the `Authorization` header on disk when the request says nothing, and stores nothing when the request says `no-store`. **Still open:** the same look into the cache file on an iPhone or iPad after a real request. If the key is there, the list needs a native request without a cache, or a fixed list of models.
 - Provider calls refuse redirects and go only to the address of the chosen provider.
 
 ### 9.4 The consent sheet
@@ -538,10 +542,10 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so." [S29]
 
 > **Send recipe data to Anthropic?**\
-> When you ask for it, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude.
+> When you ask for it, OpenSlate sends this from your device straight to Anthropic, the company that runs Claude.
 >
 > **To change your plan:**
-> - titles, main ingredients and general tags of up to 60 of your recipes, and how many of their ingredients you have
+> - titles, main ingredients and general tags of up to 60 of your recipes, each with a number, and how many of their ingredients you have
 > - which weekdays and meals to plan
 > - what you typed as a wish
 >
@@ -552,13 +556,25 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > - **your family's diets and the foods to leave out**, which can say something about allergies or health
 > - what you typed as a wish
 >
-> OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too. A photo is sent only after you see it and agree, each time.
+> **To find the foods in a photo:**
+> - that photo, only after you see it and agree, each time
 >
-> Anthropic bills your account and keeps the data for up to 30 days. OpenSlate's developer receives nothing.\
-> [See exactly what is sent] [Anthropic's privacy policy]\
-> [Not now] [Agree and send]
+> **With every request:**
+> - your API key, so that Anthropic knows whose account it is
+> - the name of the model, and OpenSlate's own instructions, which are the same for every family
+> - what your device adds to every request: the languages it is set to, this app's name and version, and versions of its system
+>
+> Anthropic also sees the internet address (IP address) of your device. To show the models and to test the key, OpenSlate sends only the key, together with what your device adds to every request.
+>
+> OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too.
+>
+> Anthropic bills your account. It says that it deletes what it received within 30 days, and that it can keep it longer in some cases, for example to enforce its rules or when the law asks for it. OpenSlate's developer receives nothing.
+>
+> You can withdraw this consent at any time in the settings.\
+> [See exactly what is sent] [How long Anthropic keeps data]\
+> [Not now] [Agree], or [Agree and send] where a request follows at once
 
-The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
+The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
 ### 9.5 Documents and store answers that change
 
@@ -593,7 +609,7 @@ interface RecipeWriter {
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which comes with PR 13. `lib/no-cloud-code.test.ts` checks this. The guard does not ask for the PIN: the screen does.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`.
 
 One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
@@ -732,7 +748,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 10. The check for generated recipes | `checkGeneratedRecipe`, the review form, the mark, the PIN for every request, a fake writer. Nothing visible in a release | `packages/shared/src/meal-planner/recipe-check.ts`, `app/recipe/new.tsx`, `lib/recipe-import/review.ts`, `components/recipe-ideas/AiMark.tsx`, `lib/pin-guard.ts` | opus | no | no | All allergy traps and broken answers. An error inside the check rejects |
 | 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/ideas.tsx`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
 | 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
-| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
+| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/{consent,settings,setup,providers}.ts`, `hooks/{useAiParent,useAiSettingsRow}.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
 | 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
 | 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |
