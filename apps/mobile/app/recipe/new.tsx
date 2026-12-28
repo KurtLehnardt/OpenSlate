@@ -14,7 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getDb, getRepos } from '../../lib/db/client';
 import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
-import { useAppTheme, type Palette } from '../../theme';
+import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { ChipSelect } from '../../components/ui/ChipSelect';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
@@ -50,9 +50,10 @@ import { pickRecipePhoto } from '../../components/recipes/recipePhoto';
 import type { RecipeIngredient } from '@skylite/shared';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
+import { useAnnounce } from '../../hooks/useAnnounce';
 import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
-import { batchDraft, markSaved, nextInQueue, queuePlace, sameAsDraft } from '../../lib/recipe-import/batch';
+import { batchDraft, markSaved, openBatch, nextInQueue, queuePlace, sameAsDraft } from '../../lib/recipe-import/batch';
 import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
 
 /**
@@ -124,12 +125,20 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
   const [listed] = useState(() => batchDraft(item));
   const place = queuePlace(item);
   const next = nextInQueue(item);
-  const unchanged =
-    listed !== null &&
+  // The import as it came, to tell it from what the user changed.
+  const [received, setReceived] = useState<ImportDraft | null>(null);
+  const source = listed ?? received;
+  const untouched =
+    source !== null &&
     !tagTyped &&
     photoView(photo).kind === 'none' &&
-    sameAsDraft(listed, { title, description, sourceUrl, ingredients, instructions, tags });
-  const guard = imported && !unchanged;
+    sameAsDraft(source, { title, description, sourceUrl, ingredients, instructions, tags });
+  const guard = imported && !(listed !== null && untouched);
+  const several = received?.several ?? null;
+  const severalText = several ? `This text may hold ${several.count} recipes. Show them` : null;
+  useAnnounce(severalText);
+  // Set when the list takes the place of this form, so that nothing asks a second time.
+  const toList = useRef(false);
 
   const dropTempPhoto = () => {
     if (tempPhoto.current) deleteFileQuietly(tempPhoto.current);
@@ -205,6 +214,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
       setUnparsedLines(draft.unparsedLines);
       setTruncated(draft.truncated);
       setNotices(draft.notices ?? []);
+      setReceived(draft);
       setImported(true);
     };
     // Only a screen opened as the review (import=1) takes a waiting draft on
@@ -224,7 +234,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
     if (!guard) return;
     return navigation.addListener('beforeRemove', (e) => {
       guardRemove(
-        { imported: true, saved: savedRef.current },
+        { imported: true, saved: savedRef.current || toList.current },
         e,
         (discard) =>
           Alert.alert(listed ? 'Discard your changes?' : 'Discard this recipe?', listed ? 'The recipe stays in the list as it was in the text.' : 'The imported recipe has not been saved.', [
@@ -235,6 +245,23 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
       );
     });
   }, [guard, listed, navigation]);
+
+  const showSeveral = () => {
+    if (!several || saving || toList.current) return;
+    const go = () => {
+      if (toList.current || !openBatch(several.text)) return;
+      toList.current = true;
+      router.replace({ pathname: '/recipe/import-list', params: { host: 'manager' } });
+    };
+    if (untouched) {
+      go();
+      return;
+    }
+    Alert.alert('Discard your changes?', 'The list shows the recipes as they are in the text.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: go },
+    ]);
+  };
 
   const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
 
@@ -361,6 +388,12 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
           <View style={styles.importRow}>
             <ImportButton host="form" confirmStart={confirmReplace} />
           </View>
+        ) : null}
+
+        {severalText ? (
+          <TouchableOpacity style={styles.several} onPress={showSeveral} accessibilityRole="button" accessibilityHint="Opens a list to choose from">
+            <Text style={[styles.severalText, { color: accent }]}>{severalText}</Text>
+          </TouchableOpacity>
         ) : null}
 
         {imported ? (
@@ -596,6 +629,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     marginTop: 12,
     gap: 4,
   },
+  several: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
+  severalText: { fontSize: 15, fontWeight: '600' },
   noticeTitle: { fontSize: 14, fontWeight: '700', color: colors.textPrimary },
   noticeText: { fontSize: 14, color: colors.textSecondary },
   noticeWarn: { fontSize: 14, fontWeight: '600', color: colors.dangerText },

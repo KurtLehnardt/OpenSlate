@@ -8,9 +8,8 @@ import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useAnnounce } from '../../hooks/useAnnounce'
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery'
-import { closeBatch, getBatch, leaveQuestion, setQueue, subscribeBatch, type BatchItem } from '../../lib/recipe-import/batch'
+import { batchAsOne, closeBatch, getBatch, leaveQuestion, setQueue, subscribeBatch, type BatchItem } from '../../lib/recipe-import/batch'
 import { hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
-import { draftFromText } from '../../lib/recipe-import/review'
 
 const NO_ITEMS: readonly BatchItem[] = []
 const nameKey = (title: string) => title.trim().toLowerCase()
@@ -106,12 +105,28 @@ export default function ImportListScreen() {
 
   // The split can be wrong. The whole text then goes the way of a single recipe.
   const importAsOne = () => {
-    if (!batch || opening.current) return
+    if (opening.current) return
     opening.current = true
-    leaving.current = true
-    setPendingDraft(draftFromText(batch.text))
-    if (host === 'form' && !hasPendingDraft()) router.back()
-    else router.replace('/recipe/new?import=1')
+    const go = () => {
+      const draft = batchAsOne()
+      if (!draft) return
+      leaving.current = true
+      setPendingDraft(draft)
+      if (host === 'form' && !hasPendingDraft()) router.back()
+      else router.replace('/recipe/new?import=1')
+    }
+    if (savedCount === 0) {
+      go()
+      return
+    }
+    Alert.alert(
+      'Open the text as one recipe?',
+      `${savedCount === 1 ? 'The recipe that you saved stays' : `The ${savedCount} recipes that you saved stay`}. The form then holds the whole text.`,
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => (opening.current = false) },
+        { text: 'Open', onPress: go },
+      ]
+    )
   }
 
   const header = (
@@ -119,8 +134,18 @@ export default function ImportListScreen() {
       <Text style={styles.help}>
         {items.length === 0
           ? 'This list is closed. Import the text again to see its recipes.'
-          : `This text holds ${items.length} recipes. Choose the ones that you want and check them one after the other, or tap a name to open only that one. Nothing is saved until you save it on the next screen.`}
+          : `This text ${batch?.certain ? 'holds' : 'may hold'} ${items.length} recipes. Choose the ones that you want and check them one after the other, or tap a name to open only that one. Nothing is saved until you save it on the next screen.`}
       </Text>
+      {batch ? (
+        <TouchableOpacity
+          style={styles.textButton}
+          onPress={importAsOne}
+          accessibilityRole="button"
+          accessibilityHint="Opens the whole text as a single recipe to check"
+        >
+          <Text style={[styles.textButtonText, { color: accent }]}>This is one recipe</Text>
+        </TouchableOpacity>
+      ) : null}
       {progress ? (
         <Text style={styles.progress} accessibilityLiveRegion="polite">
           {progress}
@@ -149,16 +174,6 @@ export default function ImportListScreen() {
             {batch.other}
           </Text>
         </View>
-      ) : null}
-      {batch && savedCount === 0 ? (
-        <TouchableOpacity
-          style={styles.textButton}
-          onPress={importAsOne}
-          accessibilityRole="button"
-          accessibilityHint="Opens the whole text as a single recipe to check"
-        >
-          <Text style={[styles.textButtonText, { color: accent }]}>This is one recipe</Text>
-        </TouchableOpacity>
       ) : null}
     </View>
   )

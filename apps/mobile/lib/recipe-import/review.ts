@@ -29,6 +29,8 @@ export interface ImportDraft {
   notices?: string[]
   /** The page the recipe came from (an http(s) link), saved to recipes.source_url. */
   sourceUrl?: string
+  /** The text looks like several recipes, but that is a guess: the form holds all of it and offers the list. */
+  several?: { text: string; count: number }
 }
 
 /** Short notice shown on the review screen when the parser cut the text. */

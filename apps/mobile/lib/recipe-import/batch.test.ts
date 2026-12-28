@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { batchDraft, closeBatch, getBatch, leaveQuestion, markSaved, nextInQueue, openBatch, queuePlace, sameAsDraft, setQueue, subscribeBatch } from './batch'
+import { batchAsOne, batchDraft, closeBatch, getBatch, leaveQuestion, markSaved, nextInQueue, openBatch, queuePlace, receiveText, sameAsDraft, setQueue, subscribeBatch } from './batch'
 import { draftFromText } from './review'
 
 const recipe = (title: string) => `# ${title}\n## Ingredients\n2 cups flour\n1 egg\n## Method\n1. Mix it all and bake for 20 minutes.\n`
@@ -61,6 +61,35 @@ describe('batch of recipes', () => {
     stop()
     closeBatch()
     expect(seen).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('receiveText', () => {
+  it('reads a guess as one recipe with the whole text and offers the list', () => {
+    const draft = receiveText(THREE)!
+    expect(getBatch()).toBeNull()
+    expect(draft).toEqual({ ...draftFromText(THREE), several: { text: THREE, count: 3 } })
+  })
+
+  it('opens the list only when the text labels its recipes', () => {
+    const labelled = ['Pancakes', 'Waffles'].map((t, i) => `Recipe ${i + 1}: ${t}\nIngredients\n2 cups flour\n1 egg\nMethod\nMix it all.\n`).join('\n')
+    expect(receiveText(labelled)).toBeNull()
+    expect(getBatch()!.certain).toBe(true)
+  })
+
+  it('gives one recipe exactly as before', () => {
+    expect(receiveText(recipe('Pancakes'))).toEqual(draftFromText(recipe('Pancakes')))
+    expect(receiveText('')!.empty).toBe(true)
+  })
+})
+
+describe('batchAsOne', () => {
+  it('gives the whole text, and offers the list only while nothing is saved', () => {
+    expect(batchAsOne()).toBeNull()
+    openBatch(THREE)
+    expect(batchAsOne()!.several).toEqual({ text: THREE, count: 3 })
+    markSaved(ids()[0], 'r1')
+    expect(batchAsOne()).toEqual(draftFromText(THREE))
   })
 })
 

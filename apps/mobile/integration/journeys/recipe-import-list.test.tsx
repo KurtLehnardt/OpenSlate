@@ -21,6 +21,19 @@ async function importFile(text: string, device: 'ipad' | 'iphone' = 'ipad', befo
   return app
 }
 
+const LINE = 'This text may hold 3 recipes. Show them'
+/** A text that only looks like several recipes opens as one, and the line on the form opens the list. */
+async function importList(...args: Parameters<typeof importFile>) {
+  const app = await importFile(...args)
+  expect(app.route().pathname).toBe('/recipe/new')
+  await app.press(LINE)
+  return app
+}
+/** Each recipe has its own label, so the list opens by itself. */
+const LABELLED = ['Pancakes', 'Waffles', 'Crepes']
+  .map((t, i) => `Recipe ${i + 1}: ${t}\n\nIngredients\n${i + 2} cups flour\n2 eggs\n\nMethod\nMix it all and bake it for 20 minutes.\n`)
+  .join('\n')
+
 /** A person reads the next recipe first. A minute also ends the timers of the calendar tab underneath. */
 const READING_MS = 60_000
 /** Saves, and lets the moment pass in which Save on the next recipe counts as a double tap. */
@@ -41,7 +54,7 @@ const saved = (app: App) => app.db.all<{ title: string }>('SELECT title FROM rec
 const ticked = (app: App) => app.screen.getAllByLabel(/^Choose (Pancakes|Waffles|Crepes)$/).map((e) => [e.getAttribute('aria-label')!.slice(7), e.getAttribute('aria-checked')])
 
 it.each(['ipad', 'iphone'] as const)('a file with three recipes: two are saved one after the other, and the third is named on the way out (%s)', async (device) => {
-  const app = await importFile(THREE, device)
+  const app = await importList(THREE, device)
   expect(app.route().pathname).toBe('/recipe/import-list')
   expect(ticked(app)).toEqual([['Pancakes', 'true'], ['Waffles', 'true'], ['Crepes', 'true']])
   // What belongs to no recipe is shown, not dropped in silence.
@@ -88,7 +101,7 @@ it.each(['ipad', 'iphone'] as const)('a file with three recipes: two are saved o
 })
 
 it('all chosen recipes are saved: the list says so and closes without a question', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await app.press('Choose Waffles')
   await app.press('Check 2 recipes')
   await saveAndNext(app)
@@ -103,7 +116,7 @@ it('all chosen recipes are saved: the list says so and closes without a question
 })
 
 it('a tap on a name opens that recipe alone; a saved one opens the recipe itself', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await app.press('Check Waffles')
   expect(field(app, 'Recipe title')).toBe('Waffles')
   expect(app.screen.text()).not.toContain('Recipe 1 of')
@@ -118,7 +131,7 @@ it('a tap on a name opens that recipe alone; a saved one opens the recipe itself
 })
 
 it('changes to a listed recipe are not thrown away without a question', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await app.press('Check Waffles')
   await app.type('Recipe title', 'Belgian waffles')
   await app.press('Back to the list without saving')
@@ -132,7 +145,7 @@ it('changes to a listed recipe are not thrown away without a question', async ()
 })
 
 it('the same file a second time: a recipe with a known name is marked and not chosen', async () => {
-  const app = await importFile(THREE, 'ipad', async (a) => {
+  const app = await importList(THREE, 'ipad', async (a) => {
     const household = a.db.get<{ id: string }>('SELECT id FROM households')!.id
     await (await a.repos()).recipes.create({ household_id: household, title: 'pancakes', ingredients: [], instructions: [], tags: [], source: 'manual' } as never)
     await a.waitForIdle()
@@ -147,7 +160,7 @@ it('the same file a second time: a recipe with a known name is marked and not ch
 })
 
 it('a recipe that was just saved under the name of another one does not mark that one as known', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await app.press('Check Waffles')
   await app.type('Recipe title', 'Crepes')
   await app.press('Save recipe')
@@ -156,19 +169,74 @@ it('a recipe that was just saved under the name of another one does not mark tha
   expect(ticked(app)).toEqual([['Pancakes', 'true'], ['Crepes', 'true']])
 })
 
-it('a person can say that it is one recipe after all', async () => {
+it('a text that only looks like several recipes opens as one, with a line that opens the list', async () => {
   const app = await importFile(THREE)
+  expect(app.route().pathname).toBe('/recipe/new')
+  expect(field(app, 'Ingredients, one per line')).toBe('2 cups flour\n2 eggs\n3 cups flour\n2 eggs\n4 cups flour\n2 eggs')
+  expect(app.screen.text()).toContain(LINE)
+  expect(app.natives.announcements).toContain(LINE)
+
+  // Nothing was changed, so nothing is asked.
+  await twice(app, LINE)
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  expect(app.screen.text()).toContain('This text may hold 3 recipes.')
+
+  // And back: the same form, with the line again.
   await app.press('This is one recipe')
   expect(app.route().pathname).toBe('/recipe/new')
   expect(field(app, 'Ingredients, one per line')).toContain('4 cups flour')
-  expect(field(app, 'Ingredients, one per line')).toContain('2 cups flour')
+  await app.press(LINE)
+  await app.press('This is one recipe')
   await app.press('Save recipe')
   expect(app.route().pathname).toBe('/recipe')
+  expect(saved(app)).toHaveLength(1)
+})
+
+it('the line asks before it throws changes away', async () => {
+  const app = await importFile(THREE)
+  await app.type('Recipe title', 'Summer pancakes')
+  await app.press(LINE)
+  expect(app.natives.alerts.find((a) => a.open)!.title).toBe('Discard your changes?')
+  await app.answerAlert('Keep editing')
+  expect(app.route().pathname).toBe('/recipe/new')
+  expect(field(app, 'Recipe title')).toBe('Summer pancakes')
+  await app.press(LINE)
+  await app.answerAlert('Discard')
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  expect(app.natives.alerts.filter((a) => a.open)).toEqual([])
+})
+
+it('"This is one recipe" also works after a recipe was saved, and says that it stays', async () => {
+  const app = await importList(THREE)
+  await app.press('Check Waffles')
+  await app.press('Save recipe')
+  await app.press('This is one recipe')
+  expect(app.natives.alerts.find((a) => a.open)!.message).toBe('The recipe that you saved stays. The form then holds the whole text.')
+  await app.answerAlert('Cancel')
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  await app.press('This is one recipe')
+  await app.answerAlert('Open')
+  expect(app.route().pathname).toBe('/recipe/new')
+  expect(field(app, 'Ingredients, one per line')).toContain('4 cups flour')
+  // The list would no longer know what was saved, so the form does not offer it again.
+  expect(app.screen.text()).not.toContain(LINE)
+  expect(saved(app)).toEqual(['Waffles'])
+})
+
+it('a text that labels its recipes opens the list by itself', async () => {
+  const app = await importFile(LABELLED)
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  expect(app.screen.text()).toContain('This text holds 3 recipes.')
+  await app.press('This is one recipe')
+  expect(app.route().pathname).toBe('/recipe/new')
+  await app.press(LINE)
+  expect(app.route().pathname).toBe('/recipe/import-list')
 })
 
 it('a file with one recipe opens the review form as before', async () => {
   const app = await importFile(recipe('Pancakes', '2 cups flour'))
   expect(app.route().pathname).toBe('/recipe/new')
+  expect(app.screen.text()).not.toContain('Show them')
   expect(field(app, 'Recipe title')).toBe('Pancakes')
   expect(app.screen.text()).toContain('Nothing is saved until you tap Save Recipe; Cancel discards it.')
   await app.press('Cancel import and discard')
@@ -177,14 +245,21 @@ it('a file with one recipe opens the review form as before', async () => {
   expect(saved(app)).toEqual([])
 })
 
-it('pasted text with several recipes gives the same list, also from the New Recipe form', async () => {
+it.each([
+  ['labelled', true],
+  ['a guess', false],
+] as const)('pasted text gives the same, also from the New Recipe form (%s)', async (_, labelled) => {
   const app = await renderApp()
   await app.navigate('/recipe')
   await app.press('Create a new recipe')
   await app.press('Import a recipe')
   await app.press('Paste text')
-  await app.type('Recipe text to import', THREE)
+  await app.type('Recipe text to import', labelled ? LABELLED : THREE)
   await app.press('Continue to review')
+  if (!labelled) {
+    expect(app.route().pathname).toBe('/recipe/new')
+    await app.press(LINE)
+  }
   expect(app.route().pathname).toBe('/recipe/import-list')
   await app.press('Check 3 recipes')
   await saveAndNext(app)
@@ -196,7 +271,7 @@ it('pasted text with several recipes gives the same list, also from the New Reci
 })
 
 it('a double tap opens one form and saves one recipe', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await twice(app, 'Check 3 recipes')
   await twice(app, 'Save recipe and show the next one')
   expect(field(app, 'Recipe title')).toBe('Waffles')
@@ -214,7 +289,7 @@ it('a double tap opens one form and saves one recipe', async () => {
 })
 
 it('a double tap on a name, a saved recipe or "This is one recipe" opens one screen', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await twice(app, 'Check Waffles')
   await app.press('Save recipe')
   expect(app.route().pathname).toBe('/recipe/import-list')
@@ -226,6 +301,7 @@ it('a double tap on a name, a saved recipe or "This is one recipe" opens one scr
   app.natives.pickers.documents.push({ name: 'recipes.md', text: THREE })
   await app.press('Import a recipe')
   await app.press('From a file')
+  await app.press(LINE)
   await twice(app, 'This is one recipe')
   await app.press('Save recipe')
   expect(app.route().pathname).toBe('/recipe')
@@ -233,7 +309,7 @@ it('a double tap on a name, a saved recipe or "This is one recipe" opens one scr
 })
 
 it('a tag that is typed but not added counts as a change', async () => {
-  const app = await importFile(THREE)
+  const app = await importList(THREE)
   await app.press('Check Waffles')
   await app.press('Add tag')
   await app.type('Add tag', 'Brunch special')

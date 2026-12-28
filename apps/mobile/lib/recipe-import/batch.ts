@@ -3,7 +3,7 @@
  * the review form. In memory only, like the single draft (draft.ts): nothing is
  * written anywhere until the user saves a recipe on the form.
  */
-import { splitRecipeAsText, splitRecipeText } from '@skylite/shared'
+import { splitRecipeAsText, splitRecipeText, type RecipeSplit } from '@skylite/shared'
 import { draftFromText, type ImportDraft } from './review'
 
 export interface BatchItem {
@@ -20,6 +20,8 @@ export interface RecipeBatch {
   items: readonly BatchItem[]
   /** Text that belongs to no recipe, or ''. */
   other: string
+  /** The text itself labels its recipes. False: the split is a guess that the person asked to see. */
+  certain: boolean
   /** The recipes that the form opens one after the other. */
   queue: readonly string[]
 }
@@ -43,19 +45,37 @@ export function subscribeBatch(listener: () => void): () => void {
   return () => void listeners.delete(listener)
 }
 
-/** Takes a text that clearly holds several recipes. False, and nothing kept, when it is to be read as one. */
+/**
+ * Pasted or file text -> what the person sees first. Null: the text itself labels several recipes, and the list is
+ * open. Otherwise the draft of one recipe with the whole text. A wrong guess then costs nothing: when the text looks
+ * like several recipes, the draft says so and the form offers the list.
+ */
+export function receiveText(text: string): ImportDraft | null {
+  const split = splitRecipeText(text)
+  if (split?.certain) {
+    open(text, split)
+    return null
+  }
+  return { ...draftFromText(text), ...(split ? { several: { text, count: split.recipes.length } } : {}) }
+}
+
+/** Opens the list for a text that may hold several recipes. False, and nothing kept, when it can only be read as one. */
 export function openBatch(text: string): boolean {
   const split = splitRecipeText(text)
-  if (!split) return false
+  if (split) open(text, split)
+  return split !== null
+}
+
+function open(text: string, split: RecipeSplit): void {
   // Ids are new for every text, so a form that is still open for an earlier text finds nothing here.
   count++
   set({
     text,
     items: split.recipes.map((r, i) => ({ id: `${count}-${i + 1}`, title: r.title, body: r.body, savedId: null })),
     other: split.other,
+    certain: split.certain,
     queue: [],
   })
-  return true
 }
 
 export function closeBatch(): void {
@@ -114,6 +134,14 @@ const quoted = (titles: readonly string[]): string => {
   const rest = titles.length - shown.length
   if (rest > 0) return `${shown.join(', ')} and ${rest} more`
   return shown.join(' and ')
+}
+
+/** The whole text as one recipe, for a person who says so. With nothing saved yet, the form offers the way back to the list. */
+export function batchAsOne(): ImportDraft | null {
+  if (!batch) return null
+  const draft = draftFromText(batch.text)
+  const untouched = batch.items.every((i) => i.savedId === null)
+  return untouched ? { ...draft, several: { text: batch.text, count: batch.items.length } } : draft
 }
 
 /** The question before the list closes: what is lost, by name, and what is already saved. */
