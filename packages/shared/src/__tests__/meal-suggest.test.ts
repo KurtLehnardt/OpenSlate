@@ -255,10 +255,19 @@ describe('the list', () => {
     expect(s.ideas.map((i) => [i.recipeId, i.score, i.listPenalty])).toEqual([['a', 1.7, 0], ['c', 1.7, -1], ['d', 0.7, 0], ['e', 0.7, 0], ['b', 1.7, -1.5]])
   })
 
-  it('a penalty counts for the best one so far too', () => {
+  it('a penalty counts for the best one so far and for the next one', () => {
     // After a, b has 1.7 - 1.5 = 0.2, and c, which comes later, has 0.7.
     const s = run([dish('a', [], ['1 lb beef'], { favorite: true }), dish('b', [], ['1 lb beef'], { favorite: true }), dish('c')])
     expect(ids(s)).toEqual(['a', 'c', 'b'])
+    const t = run([dish('a', [], ['1 lb beef'], { favorite: true }), dish('b'), dish('c', [], ['1 lb beef'], { favorite: true })])
+    expect(ids(t)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a tie is a tie, although 2.45 - 1.5 is not exactly 0.95 for a computer', () => {
+    const liked = (id: string, title: string) => r(id, title, ['Thai'], ['1 lb beef'], { favorite: true })
+    const go = (like: VersionedRecipe, plain: VersionedRecipe) => ids(run([liked('a', 'A'), like, plain], { preferredCuisines: ['Thai'], history: past({ [plain.id]: { count: 2 } }) }))
+    expect(go(liked('c', 'Z'), r('b', 'M', [], ['1 lb cod']))).toEqual(['a', 'b', 'c'])
+    expect(go(liked('b', 'Z'), r('c', 'M', [], ['1 lb cod']))).toEqual(['a', 'c', 'b'])
   })
 
   it('the wording does not depend on the order of tags or cuisines', () => {
@@ -587,6 +596,7 @@ describe('generated households', () => {
       const input = { ...suggestInput(n), limit: 1000 }
       const s = suggestMeals(input)
       expect([...ids(s), ...s.leftOut.map((l) => l.recipeId)].sort()).toEqual([...new Set(input.recipes.map((x) => x.id))].sort())
+      for (const i of s.ideas) expect(i.score).toBe(Math.round(i.score * 1e6) / 1e6)
       if (s.ideas.length > 0 || s.leftOut.length > 0) expect(s.empty === null).toBe(s.ideas.length > 0)
     }
   })
