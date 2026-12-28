@@ -129,11 +129,18 @@ describe('journey 7: what can I make', () => {
   })
 
   it('writes to the pantry only when asked', async () => {
-    const app = await renderApp({ seed: seed(STOCKED), now: NOW })
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seed(STOCKED)(ctx)
+        // A staple of the meal settings is always on hand, so it is not offered to the pantry.
+        await ctx.driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_plan: { staples: ['salt'] } })])
+      },
+      now: NOW,
+    })
     await app.navigate('/pantry')
     await app.press('What can I make?')
     await app.press('Type')
-    await app.type('Add an ingredient', 'leeks, eggs')
+    await app.type('Add an ingredient', 'leeks, eggs, salt')
     await app.submit('Add an ingredient')
     // Below the list, so not before there is one.
     expect(app.screen.queryByLabel('Add these to the pantry')).toBeNull()

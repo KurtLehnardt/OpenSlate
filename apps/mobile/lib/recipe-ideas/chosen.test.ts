@@ -234,10 +234,13 @@ describe('the ideas', () => {
     expect(kept({ away: ['a'] })).toEqual(['b']) // "Never suggest" or "Not tonight"
   })
 
-  it('pass on a diet that is stored as bare text, so that the engine says that nothing is enforced for it', () => {
-    const { constraints } = foodSettings({ meal_preferences: { dietary_restrictions: 'no-sugar' } })
-    const result = suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints })
-    expect(result.warnings.map((w) => w.message).join(' ')).toContain('no-sugar')
+  it('pass on a diet that is stored as bare text or as no list, so that the engine says that nothing is enforced for it', () => {
+    const warnings = (stored: unknown) => {
+      const { constraints } = foodSettings({ meal_preferences: { dietary_restrictions: stored } })
+      return suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints }).warnings.map((w) => w.message)
+    }
+    expect(warnings('no-sugar').join(' ')).toContain('no-sugar')
+    expect(warnings({ vegan: true })).not.toEqual([])
   })
 
   it('say why nothing is listed, and never that a recipe was ruled out by something else', () => {
