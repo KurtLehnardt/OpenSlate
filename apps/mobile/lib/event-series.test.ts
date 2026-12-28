@@ -147,6 +147,21 @@ describe("updateEvent 'thisAndFollowing'", () => {
     ])
   })
 
+  it('gives the new series an id that says which series and which day it came from, also when it is split again (spec 8.11)', async () => {
+    const id = await dailySeries()
+    const split = async (series: string, slot: string, fields: Parameters<typeof updateEvent>[1]['fields']) =>
+      (await updateEvent(repos, { id: `${series}~${slot}`, editMode: 'thisAndFollowing', fields })).id.split('~')[0]
+    const second = await split(id, '20260105T090000', { title: 'Two days later', start_time: '2026-01-07T09:00:00' })
+    expect(second).toBe(`${id}.20260105`)
+    // Counted as the first series does: its 8th is the new one's 10th.
+    expect(await split(second, '20260110T090000', { title: 'Third' })).toBe(`${id}.20260108`)
+    // The place is taken: another id.
+    await updateEvent(repos, { id, editMode: 'all', fields: { recurrence_rule: 'RRULE:FREQ=DAILY' } })
+    const other = await split(id, '20260105T090000', { title: 'Again' })
+    expect(other).not.toContain(id)
+    expect((await repos.events.get(second))?.title).toBe('Two days later')
+  })
+
   it('from the first occurrence edits the whole series', async () => {
     const id = await dailySeries()
     const res = await updateEvent(repos, { id: `${id}~20260101T090000`, editMode: 'thisAndFollowing', fields: { title: 'Renamed' } })
@@ -245,6 +260,8 @@ describe('deleteEvent', () => {
       '2026-01-03T09:00:00',
     ])
     expect(await repos.events.listSeriesOverrides(id)).toEqual([])
+    // Other devices tell it from the end of a split by this mark (spec 8.11).
+    expect((await repos.events.get(id))?.exdates).toEqual(['2026-01-03T23:59:59'])
   })
 
   it("'all' deletes the series and its exceptions", async () => {

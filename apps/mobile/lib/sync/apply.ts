@@ -21,7 +21,7 @@ import type { Driver, SqlValue } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { byAge, foldDuplicates, type PantryFields } from '../db/pantry-keys'
 import { BackupError, columnsOf, validateRow, type BackupRow, type ColumnInfo } from '../db/row-validator'
-import { isSeriesOccurrence } from '../recurrence'
+import { isSeriesOccurrence, seriesLineage } from '../recurrence'
 import { toWallClock } from '../wallclock'
 import {
   isSyncTable,
@@ -34,17 +34,20 @@ import {
   type SyncCodec,
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
-import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
+import { mergeSeries, noSeriesChanges, seriesVersion, settleSeries, type SeriesRest, type SeriesVersion } from './series'
+import { addMs, isStamp, makeStamp, maxIso, stampDevice, stampTime } from './stamps'
 import {
   decidedByPerson,
   deleteLogEntries,
   kvDelete,
   kvReadJson,
   kvWriteJson,
+  noteSeriesBase,
   readFollowedDeletions,
   readInflight,
   readKeptBack,
   readReplaceLeft,
+  readSeriesBase,
   settleDecidedByPerson,
   waitsForReplace,
   writeFollowedDeletions,
@@ -85,6 +88,8 @@ export interface ApplyInput {
   dropUpTo?: number
   /** join: the households record Meta names; any other households record is quarantined. */
   joinHouseholdId?: string
+  /** The first look at the zone after this device's own upload: what it brings can be older than what this device sent (8.11). */
+  afterUpload?: boolean
   /** reconcile: every record name in the zone. */
   zoneNames?: ReadonlySet<string>
   /** Records quarantined from the start (a retry after a failed foreign_key_check). */
@@ -415,6 +420,32 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const pushLocal: string[] = []
   /** Events versions that lost to a pending local edit (8.3 rule 4): their master can still move the row (#288). */
   const losing: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
+  // Repeating events that changed here and on another device (8.11).
+  const seriesBase = await readSeriesBase(t)
+  const seriesChanges = noSeriesChanges()
+  /** Received versions that a merge changed: sent, also when the row here had that content already. */
+  const mergedHere = new Set<string>()
+  /**
+   * Merge the deleted days and the end of a series that changed on two devices (8.11 rule 1): the columns of the winner that
+   * change with it, or null. A version this device sent itself and edited since is no other person's.
+   */
+  const mergeOf = (id: string, won: BackupRow, lost: BackupRow): { patch: { recurrence_rule: string; exdates: string } | null; rest: SeriesRest | null } | null => {
+    const [w, l] = [seriesVersion(won), seriesVersion(lost)]
+    if (!w || !l) return null
+    const { rule, exdates, rest } = mergeSeries(seriesBase[id] ?? null, w, l)
+    const same = rule === w.rule && exdates.length === w.exdates.length && exdates.every((x) => w.exdates.includes(x))
+    return { patch: same ? null : { recurrence_rule: rule, exdates: JSON.stringify(exdates) }, rest }
+  }
+  /** A series that is deleted on one side, and was changed on the other. */
+  const deletedSeries = (id: string, version: SeriesVersion | null, here: boolean) => {
+    if (version && seriesBase[id]) seriesChanges.deleted.set(id, { base: seriesBase[id], version, here })
+  }
+  /** Change columns of an events row and keep its updated_at (the touch trigger would replace an unchanged one). */
+  const patchEvent = async (id: string, patch: { recurrence_rule: string; exdates: string }, updatedAt: unknown) => {
+    await t.run(`UPDATE events SET recurrence_rule = ?, exdates = ?, updated_at = '#' WHERE id = ?`, [patch.recurrence_rule, patch.exdates, id])
+    await t.run('UPDATE events SET updated_at = ? WHERE id = ?', [updatedAt as SqlValue, id])
+  }
+
   /** Change tags of the quarantine entries this batch started with. */
   const quarantinedAtStart = new Map<string, string>()
 
@@ -489,6 +520,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       if (!pending.has(name)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [table, row.id as SqlValue])
     }
   }
+  // The deletion is known here, and a person has made the row again since (a split on the same day, 8.11 rule 2): no news.
+  for (const name of input.deletions) if (known.get(name)?.deleted === true && pending.has(name) && pending.get(name) !== 'D') deletionNames.delete(name)
   const candidates: Candidate[] = input.records.map((rec) => ({ rec, firstSeenAt: null }))
   for (const e of quarantineAtStart) {
     quarantinedAtStart.set(e.record_name, e.change_tag)
@@ -703,6 +736,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       ownSend: inflight[rec.name]?.includes(stamp) ?? false,
     })
     if (decision === 'own' || decision === 'local_delete') {
+      if (decision === 'local_delete' && table === 'events' && isPlainObject(decoded.data)) deletedSeries(rowId, seriesVersion(decoded.data), false)
       release(rec.name)
       continue
     }
@@ -787,6 +821,16 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // Sticky removal (8.4): the local version wins and R was removed.
         await t.run('UPDATE members SET deleted_at = ? WHERE id = ?', [row.deleted_at, rowId])
       }
+      if (table === 'events' && local) {
+        seriesChanges.received.set(rowId, seriesVersion(row))
+        const ownSend = (inflight[rec.name]?.includes(stamp) ?? false) && stampDevice(stamp) === env.deviceId
+        const merge = ownSend ? null : mergeOf(rowId, local, row)
+        if (merge) {
+          seriesChanges.before.set(rowId, seriesVersion(local)!)
+          if (merge.rest) seriesChanges.merged.set(rowId, { rest: merge.rest, wonHere: true })
+          if (merge.patch) await patchEvent(rowId, merge.patch, local.updated_at)
+        }
+      }
       continue
     }
 
@@ -798,6 +842,14 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // merged row gets a new stamp and is pushed.
         row.deleted_at = local.deleted_at
         row.updated_at = maxIso(nowIso, addMs(stampTime(stamp), 1))
+      }
+      if (table === 'events' && local) {
+        const merge = mergeOf(rowId, row, local)
+        if (merge?.patch) {
+          Object.assign(row, merge.patch)
+          mergedHere.add(rowId)
+        }
+        if (merge?.rest) seriesChanges.merged.set(rowId, { rest: merge.rest, wonHere: false })
       }
     }
     toWrite.set(rec.name, { name: rec.name, table, id: rowId, row, received, before: local, rec, stamp, decision, firstSeenAt: c.firstSeenAt })
@@ -949,6 +1001,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
 
   for (const { name, p } of deletions) {
+    if (p.table === 'events' && pending.has(name)) deletedSeries(p.rowId, seriesVersion(await localRow('events', p.rowId)), true)
     await t.run(`DELETE FROM ${q(p.table)} WHERE id = ?`, [p.rowId])
     await t.run(
       `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
@@ -1530,6 +1583,50 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     else await kvWriteJson(t, KV_KEYS.syncOtherMasters, otherMasters)
   }
 
+  // --- repeating events (8.11 rules 3 to 7), after writing -----------------------
+  for (const w of written) {
+    if (w.table !== 'events') continue
+    seriesChanges.received.set(w.id, seriesVersion(w.received))
+    if (mergedHere.has(w.id)) pushLocal.push(w.id)
+    const was = seriesVersion(w.before)
+    // Also one that does not repeat: a split can make that.
+    if (!w.before && seriesLineage(w.id).day !== null) seriesChanges.arrived.add(w.id)
+    if (seriesVersion(w.row)) {
+      if (was) seriesChanges.before.set(w.id, was)
+    } else if (w.row.recurrence_parent_id !== null && (w.before?.recurrence_parent_id !== w.row.recurrence_parent_id || w.before?.original_start !== w.row.original_start)) {
+      seriesChanges.placed.add(w.id)
+    }
+  }
+  const waits = (id: string) => !writtenNow.has(recordName('events', id)) && waiting(recordName('events', id))
+  // A split that is sent in two requests: its new series is here, the end of the old one is still to come. What this
+  // device did to the old one meanwhile is merged with the version that the split was made from.
+  const splitHere = new Set([...seriesChanges.arrived].map((id) => seriesLineage(id).root))
+  for (const [name, op] of pending) {
+    const p = parseRecordName(name)
+    if (p?.table !== 'events' || op === 'D' || seriesChanges.received.has(p.rowId) || !splitHere.has(seriesLineage(p.rowId).root)) continue
+    const [mine, base] = [seriesVersion(await localRow('events', p.rowId)), seriesBase[p.rowId]]
+    const rest = mine && base ? mergeSeries(base, mine, base).rest : null
+    if (rest) seriesChanges.merged.set(p.rowId, { rest, wonHere: true })
+  }
+  for (const id of [...seriesChanges.merged.keys()]) if (waits(id)) seriesChanges.merged.delete(id)
+  // The events that iCloud had before this batch, with the device that sent them.
+  const sentBy = new Map(
+    seriesChanges.arrived.size + seriesChanges.merged.size + seriesChanges.deleted.size === 0
+      ? []
+      : (await t.all<{ row_id: string; stamp: string }>(`SELECT row_id, stamp FROM sync_records WHERE table_name = 'events' AND deleted = 0`)).map((r) => [r.row_id, stampDevice(r.stamp)] as const)
+  )
+  await settleSeries(t, seriesChanges, {
+    waiting: waits,
+    contenders: (rows) => contenders('events', rows),
+    known: (id) => id in seriesBase || sentBy.has(id),
+    late: (id) => input.afterUpload === true || quarantinedAtStart.has(recordName('events', id)),
+    own: (id) => pending.has(recordName('events', id)) || sentBy.get(id) === env.deviceId,
+    removed: (id, winner) => {
+      lost.add(recordName('events', id))
+      if (winner !== undefined) folds.push({ table: 'events', loser: id, winner })
+    },
+  })
+
   // --- foreign_key_check must be empty -----------------------------------------
   const broken = await t.all<{ table: string; rowid: number | null }>('PRAGMA foreign_key_check')
   if (broken.length > 0) {
@@ -1695,6 +1792,8 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       [e.name, e.table, e.rowId, e.reason, e.detail, e.shape, e.stamp, e.changeTag, e.systemFields, e.data, e.firstSeenAt ?? nowIso]
     )
   }
+
+  await noteSeriesBase(t, seriesChanges.received)
 
   return {
     paused: null,

@@ -83,6 +83,46 @@ export function parseOccurrenceId(id: string): { seriesId: string; occurrenceSta
 }
 
 // ---------------------------------------------------------------------------
+// Series that came from one by splits, and days deleted with "this and following"
+// (docs/specs/household-sync.md 8.11)
+// ---------------------------------------------------------------------------
+
+const SPLIT_RE = /^(.+)\.(\d{4})(\d{2})(\d{2})$/
+
+/**
+ * The first of the series that splits made of one, and the day of the split that made this one as the first series counts
+ * its days (null: `id` is the first, or its split was made by an app version from before these ids).
+ */
+export function seriesLineage(id: string): { root: string; day: string | null } {
+  const m = SPLIT_RE.exec(id)
+  const day = m ? `${m[2]}-${m[3]}-${m[4]}` : null
+  return m && isWallClock(`${day}T00:00:00`) ? { root: m[1], day } : { root: id, day: null }
+}
+
+/**
+ * The id of the series that a split of `series` at the slot `occStart` makes: `${first series}.${yyyymmdd}`. Two devices
+ * that make the same split make the same row, and every device can tell which series came from which.
+ */
+export function splitSeriesId(series: { id: string; start_time: string }, occStart: string): string {
+  const { root, day } = seriesLineage(series.id)
+  // A series that was moved to other days since its split counts them from there.
+  const at = day === null ? occStart : shiftWallClock(occStart, wallClockDiffMs(`${day}T00:00:00`, `${series.start_time.slice(0, 10)}T00:00:00`))
+  return `${root}.${at.slice(0, 10).replace(/-/g, '')}`
+}
+
+/**
+ * The entry of `exdates` that says "this and following" was deleted at the slot `occStart`: the last second of the day
+ * before it. No event starts at second 59, so it hides nothing by itself. It moves with the other entries.
+ */
+export const deletedFromMark = (occStart: string): string => `${fromFloating(new Date(floating(occStart).getTime() - DAY_MS)).slice(0, 10)}T23:59:59`
+
+export const isDeletedFromMark = (exdate: string): boolean => exdate.endsWith(':59')
+
+/** Whether a slot of a series was deleted, on its own or with "this and following". */
+export const isDeletedSlot = (exdates: readonly string[], slot: string): boolean =>
+  exdates.some((x) => x === slot || (isDeletedFromMark(x) && x < slot))
+
+// ---------------------------------------------------------------------------
 // Expansion
 // ---------------------------------------------------------------------------
 
@@ -247,6 +287,16 @@ export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'rec
     return rule.between(at, at, true).length > 0
   } catch {
     return false
+  }
+}
+
+/** The first occurrence of a series after a time (exdates and overrides aside), or null when there is none. */
+export function nextOccurrence(rule: string, seriesStart: string, after: string): string | null {
+  try {
+    const next = new RRule({ ...RRule.fromString(rule).origOptions, dtstart: floating(seriesStart) }).after(floating(after))
+    return next ? fromFloating(next) : null
+  } catch {
+    return null
   }
 }
 
