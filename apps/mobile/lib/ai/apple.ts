@@ -58,7 +58,7 @@ export interface KitchenNotes {
 export const APPLE_INSTRUCTIONS = [
   'You are an experienced home cook who writes one complete recipe that a family can follow without other help. You MUST respond in U.S. English.',
   'Use the foods the family has. Add the oil, salt, spices and few common foods that make the dish taste good.',
-  'Give amounts that are enough for all servings, such as 1 1/2 pounds of meat or 2 cups of dry rice for 4 people.',
+  'Give amounts that are enough for all servings.',
   'Write 5 to 8 steps. Each step is one or two full sentences that say how to cut the food, how hot the pan or oven is, how many minutes it takes and how to see that it is done.',
   'NEVER use a food the family leaves out: not in the title, the ingredients or a step, not as a topping, and not as a word such as "nut-free".',
   'Every food in a step MUST be in the ingredients. Name each food in the same words everywhere.',
@@ -86,19 +86,23 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const NOTHING = /^(?:none|null|n\/?a|empty|-+|0|units?|pieces?|items?|whole)?$/i
 const part = (v: string): string => (NOTHING.test(v.trim()) ? '' : v.trim())
 const words = (text: string): string[] => text.toLowerCase().split(/\s+/).map((w) => w.replace(/s$/, ''))
+/** Measures only, without a plural s. Nothing on this list can be a food. */
+const MEASURES = new Set('cup tbsp tablespoon tsp teaspoon pound lb ounce oz g gram kg ml l liter pint quart can clove slice pinch handful bunch head large medium small'.split(' '))
 
 /**
- * One ingredient as a line. The model likes to say things twice ("2", "eggs", "eggs" or "2", "cup", "2 cups flour"),
- * so a unit that is in the amount or the food, and an amount that is in the food, is written once. No food is ever dropped.
+ * One ingredient as a line. The model likes to say things twice ("2", "eggs", "eggs", or "1 tsp", "tablespoon", "salt").
+ * A unit is dropped only when its words are in the amount or the food already, or when it is a plain measure and the
+ * amount has one. The model also puts foods there ("dried oregano"), and the check has to see every one of them.
  */
 export function ingredientLine(amount: string, unit: string, item: string): string {
   const food = item.trim()
   const number = part(amount)
   const measure = part(unit)
-  const inFood = words(food)
-  if (number !== '' && food.toLowerCase().startsWith(`${number.toLowerCase()} `)) return food
-  const twice = measure !== '' && [inFood, words(number)].some((all) => words(measure).every((w) => all.includes(w)))
-  return [number, twice ? '' : measure, food].filter((p) => p !== '').join(' ')
+  if (number !== '' && measure === '' && food.toLowerCase().startsWith(`${number.toLowerCase()} `)) return food
+  const [inNumber, inMeasure, inFood] = [number, measure, food].map(words)
+  const said = [inFood, inNumber].some((all) => inMeasure.every((w) => all.includes(w)))
+  const second = inMeasure.every((w) => MEASURES.has(w)) && inNumber.some((w) => MEASURES.has(w))
+  return [number, said || second ? '' : measure, food].filter((p) => p !== '').join(' ')
 }
 
 /** The answer in the form every writer has, or undefined when it is not exactly what was asked for. */
