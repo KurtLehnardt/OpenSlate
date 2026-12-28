@@ -2,7 +2,7 @@ import React from 'react'
 import { Redirect } from 'expo-router'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { TodayView } from '../../../components/today/TodayView'
-import { useTodaySettings } from '../../../hooks/useTodaySettings'
+import { useTodaySettings, useTodayTiles } from '../../../hooks/useTodaySettings'
 import { HOME_PATH } from '../../../lib/shell/route'
 import { useAppTheme } from '../../../theme'
 
@@ -10,10 +10,11 @@ import { useAppTheme } from '../../../theme'
 export default function TodayScreen() {
   const { colors } = useAppTheme()
   const { show, loading } = useTodaySettings()
+  const tiles = useTodayTiles(show)
   if (!show && !loading) return <Redirect href={HOME_PATH as never} />
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      {show ? <TodayView /> : null}
+      {show && tiles ? <TodayView tileSettings={tiles} /> : null}
     </SafeAreaView>
   )
 }

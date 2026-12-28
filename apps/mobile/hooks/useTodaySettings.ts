@@ -3,8 +3,8 @@ import { Alert } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
-import { showsToday, TODAY_DEFAULTS } from '../lib/today/settings'
-import { loadTodaySettings, saveTodaySettings } from '../lib/today/store'
+import { showsToday, TODAY_DEFAULTS, type TileName, type TodayTileSettings } from '../lib/today/settings'
+import { loadTodaySettings, loadTodayTiles, saveTodaySettings, saveTodayTile } from '../lib/today/store'
 import { isPadDevice } from './useDeviceMode'
 
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
@@ -44,6 +44,43 @@ export function useSetShowToday(): (show: boolean) => Promise<void> {
       } catch (err) {
         logError('today', err, { op: 'save' })
         await queryClient.invalidateQueries({ queryKey: TODAY_DEVICE_KEY })
+        Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
+      }
+    },
+    [queryClient]
+  )
+}
+
+/** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
+export const TODAY_TILES_KEY = ['today-tiles'] as const
+
+const EVERY_TILE: TodayTileSettings = {}
+
+/**
+ * Which tiles the Today screen shows (kv; carried by backups); undefined until read, so that a tile that is switched
+ * off is never read. A read that failed shows every tile rather than an empty screen.
+ */
+export function useTodayTiles(enabled: boolean): TodayTileSettings | undefined {
+  const { data, isError } = useQuery({
+    queryKey: TODAY_TILES_KEY,
+    queryFn: async () => loadTodayTiles(await getDb()),
+    enabled,
+  })
+  return data ?? (isError ? EVERY_TILE : undefined)
+}
+
+/** Turns one tile of the Today screen on or off. */
+export function useSetTodayTile(): (name: TileName, on: boolean) => Promise<void> {
+  const queryClient = useQueryClient()
+  return useCallback(
+    async (name: TileName, on: boolean) => {
+      // Show it at once; the write follows and the bus confirms it.
+      queryClient.setQueryData<TodayTileSettings>(TODAY_TILES_KEY, (was) => ({ ...was, [name]: on }))
+      try {
+        await saveTodayTile(await getDb(), name, on)
+      } catch (err) {
+        logError('today', err, { op: 'save-tile' })
+        await queryClient.invalidateQueries({ queryKey: TODAY_TILES_KEY })
         Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
       }
     },

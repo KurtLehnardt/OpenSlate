@@ -55,7 +55,8 @@
  *     routine blocks start, and weather.settings, the weather switch, place and unit,
  *     and countdowns.always, whether countdowns show on the wall display and the screensaver too,
  *     calendar.display, the week start day, Dim past events and Shade weekends,
- *     and display.textSize, the text size and spacing) are
+ *     display.textSize, the text size and spacing,
+ *     and today.tiles, which tiles the Today screen shows) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up), backgrounded_at
@@ -136,6 +137,7 @@ export const BACKUP_KV_KEYS = [
   KV_KEYS.taskTimeBlocks,
   KV_KEYS.weatherSettings,
   KV_KEYS.countdownsAlways,
+  KV_KEYS.todayTiles,
   KV_KEYS.calendarDisplay,
   KV_KEYS.textDisplay,
 ] as const

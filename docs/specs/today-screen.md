@@ -74,9 +74,9 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Later | One row per event: start, colour bar, title on up to 2 lines, up to 3 avatars | time 24, title 28, avatars 36, row at least 60 high | 17, 20, 28, row 52 |
 | Next days | "Tomorrow", then dates, only while there is room | heading 22, rows as above | heading 17 |
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
-| Dinner | Label, dish on up to 2 lines, side dishes on one line | label 20, dish 30, sides 22 | 15, 22, 17 |
+| Dinner | Label, dish on up to 2 lines, side dishes on one line (two when there are several meals), and below them up to 3 avatars when every meal of the day is for some members only | label 20, dish 30, sides 22 | 15, 22, 17 |
 | Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44 |
-| Groceries | "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
+| Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with more than 4 people or in the medium form | title 22, days 24, row 40 | 17 and 19 |
 
 In the wide form the side padding is 24, the gap between the columns 20 and the gap between tiles 12. The right column is 332 wide, or 400 when the content is at least 1200 wide; the agenda takes the rest. In the medium form the agenda has the full width and the tiles stand below it in two columns: chores on the left; dinner, groceries and one countdown on the right.
@@ -92,7 +92,8 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 - **Over means gone.** An ended event leaves the list and is counted in the footer. The rule for "ended" is the one of the calendar (`lib/past-events.ts`: an event without an end lasts one hour).
 - **Only whole rows.** Rows are measured (`onLayout`), and a row that does not fit completely is not shown and is hidden from VoiceOver. The pure function `fitRows(bottoms, available)` counts them, and the footer says how many are missing. Nothing is cut without a word. Where the whole page scrolls, there is nothing to measure: at most 3 later events are shown, so that dinner stays near the top, and the footer counts the rest.
 - **Several days.** An event that covers the whole household day, all-day or timed, becomes a chip. Its title takes one line, and "day 2 of 4" stands on a line of its own below, so a long title never hides it. A timed event that starts or ends today is a normal row.
-- **Dinner once.** A meal event of the dinner category is left out of the agenda while the dinner tile is on. Other meal events stay, under the calendar's rule for hidden categories (`withoutHiddenMealEvents`).
+- **Several meals.** A planned meal and repeating meals of the day are one tile. "with" names the side dishes of the first meal; the dishes of the others are "also".
+- **Dinner once.** A meal event of the dinner category is left out of the agenda while the dinner tile is on and the event says no more than the meal: it stands on the meal's day at the dinner time, its title is made of the meal's dishes and it has no place or note. One that was moved, renamed or given a place or a note is listed like any other event, because the tile shows none of that. Events planned before the dinner time was changed in settings keep their time and are listed too. Other meal events stay, under the calendar's rule for hidden categories (`withoutHiddenMealEvents`).
 
 ### 3.5 States
 
@@ -106,7 +107,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | Dinner category hidden in settings | No dinner tile |
 | No chores today | "No chores today" on one line |
 | The household has no chores at all | No chore tile |
-| No shopping list | The grocery tile stays with "Nothing to buy"; Add creates the list |
+| No shopping list | The grocery tile stays, headed "Groceries", with "Nothing to buy"; Add creates the list |
 | All chores done | A check mark with the number, in `successText` |
 | Members without chores today | Not listed |
 | Chores for nobody in particular | A row "Anyone", as on the chore wall |
@@ -115,7 +116,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | Weather off or no forecast | No chip; the date gets the space |
 | Weather out of date | The chip is muted, as on the calendar |
 | Loading | The header is drawn at once. Regions stay empty for up to 300 ms and then show their quiet placeholder. "Nothing planned today", "Nothing else today" and "Nothing more today" appear only when every source has answered for today, and no answer that is being read again is out of date: older than 15 minutes while external calendars are polled, or from before a calendar was turned on or off on this device. Without an external calendar nothing is polled and an answer does not age. Events that are known may show while the rest is read |
-| A query fails | The region says "Could not load the calendar" with a Try again button. The other regions keep working |
+| A query fails | The region says "Could not load the calendar" with a Try again button. The other regions keep working. A tile says so for itself ("Could not load dinner", "Could not load the list") and is also read again every 5 minutes and when the app comes back, until it answers |
 | Some calendars could not be read: a failed or hanging one, a subscription never fetched on this device or left out for lack of time | The events that are known stay, with one line above the footer, "Some calendars could not be loaded", and Try again. Where the card would say that nothing is planned, it says "Could not load the calendar" with Try again instead. Both stay until the calendar answers, also while it is polled, and the button stays in its place while it reads. What could not be read is tried again every 5 minutes, also when no external calendar is followed. Try again also downloads the subscriptions that have no saved copy yet. A subscription with an older saved copy counts as read, and so does a calendar whose polls fail while its last answer is at most 15 minutes old, checked each minute |
 | No calendar permission | Nothing on Today. The Calendar settings already explain it |
 
@@ -291,8 +292,8 @@ Both stop when another tab is in front, when the screensaver or sleep overlay is
 ## 11. Accessibility
 
 - **Order for VoiceOver.** Date and time as one element ("Thursday, May 13, 3:12 PM"), More button (iPhone), weather, all-day events, now, next, later, next days, footer, dinner, chores by person, groceries, Add, countdowns.
-- **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: "Groceries, 7 to buy", and "Add to Groceries" for the button. The rows reuse the label of `ScheduleView`.
-- "Today", "Dinner", "Chores", "Groceries" and the day headings have the role header, so the rotor can jump.
+- **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: the list's name, as in "Costco, 7 to buy", and "Add to Costco" for the button. The rows reuse the label of `ScheduleView`.
+- "Today", "Dinner", "Chores", the grocery list's name and the day headings have the role header, so the rotor can jump.
 - The clock and "in 48 minutes" are not live regions. Nothing speaks by itself.
 - Every target is at least 44 pt high; on the wall 48 to 60.
 - Colour is never the only sign. A person has an initial, "done" has a check mark, an event has its time and title. The chore bars are decoration for the count beside them, because some member colours have less than 3:1 against the track.

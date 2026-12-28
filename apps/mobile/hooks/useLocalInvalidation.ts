@@ -79,6 +79,7 @@ export function invalidatePlan(queryClient: QueryClient, plan: InvalidationPlan)
  *   ['text-display']                      (kv: hooks/useTextDisplay.ts, text size and spacing, #255)
  *   ['keep-screen-on']                    (kv: hooks/useKeepScreenOn.ts, the wall display switch, #180)
  *   ['today-device']                      (kv: hooks/useTodaySettings.ts, whether this device shows Today, #367)
+ *   ['today-tiles']                       (kv: hooks/useTodaySettings.ts, the tiles Today shows, #256)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -93,7 +94,7 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   members: ['events', 'event', 'tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
   // kv also feeds HouseholdContext (HOUSEHOLD_CONTEXT_TABLES); this key is the screensaver settings (device-local).
-  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always', 'calendar-display', 'text-display', 'keep-screen-on', 'today-device'],
+  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always', 'calendar-display', 'text-display', 'keep-screen-on', 'today-device', 'today-tiles'],
   pantry_items: ['pantry'],
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],
