@@ -449,7 +449,7 @@ An edit in the form runs the check again, and Save checks the stored text once m
 
 Today's `recipeDietProblem` answers "no problem" when it fails, which is acceptable for a warning on the family's own recipe. It must not be used for generated ones. A test forces an error inside the check and expects a rejection.
 
-**What a family typed.** "Nuts" means tree nuts and peanuts, here and in the planner. "Peanut allergy", "milk products", "peanuts, eggs" and a foreign word such as "Erdnüsse" are understood. An entry that no list knows ("blorf", "meat") is compared as it is and named as not enforced: in the settings, above the suggestions, in Plan my week and on the review. Coconut is no tree nut here, as in the FDA's guidance of January 2025. A family that avoids it adds it by name.
+**What a family typed.** "Nuts" means tree nuts and peanuts, here and in the planner. "Peanut allergy", "milk products", "peanuts, eggs" and a foreign word such as "Erdnüsse" are understood. An entry that no list knows ("blorf", "meat") is compared as it is and named as not enforced: in the settings, above the suggestions, in Plan my week and on the review. Coconut is no tree nut here, as in the FDA's guidance of January 2025. A family that avoids it adds it by name. In a generated recipe it is shown to a family that leaves out tree nuts.
 
 The check is a convenience filter, not an allergy guarantee, and the app's existing sentence (`ALLERGY_DISCLAIMER`) is shown on the review form. The words "safe", "allergy-free" and "guaranteed" are not used anywhere in this feature.
 

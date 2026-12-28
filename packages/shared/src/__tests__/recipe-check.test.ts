@@ -492,6 +492,18 @@ describe('advice that a model must not give', () => {
     expect(got.ok && got.recipe.ingredients[3]).toBe(want)
   })
 
+  it('shows coconut and a bare butternut to a family that leaves out tree nuts, and to no other', () => {
+    const items = (line: string, food: string) => {
+      const got = checkGeneratedRecipe(recipe({ ingredients: [...PLAIN.ingredients, line] }), { excludeIngredients: [food] })
+      return got.ok && got.review
+    }
+    for (const name of ['coconut', 'coconut milk', 'desiccated coconut', 'butternuts']) {
+      expect(items(`1 cup ${name}`, 'tree nut')).toEqual([{ kind: 'label', name }])
+      expect(items(`1 cup ${name}`, 'peanut')).toEqual([])
+    }
+    expect(items('1 butternut squash', 'tree nut')).toEqual([])
+  })
+
   it('does not repeat it in the things to look at', () => {
     const items = (line: string) => {
       const got = checkGeneratedRecipe(recipe({ ingredients: [...PLAIN.ingredients, line] }), { excludeIngredients: ['peanut'] })

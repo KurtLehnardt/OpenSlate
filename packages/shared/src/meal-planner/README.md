@@ -159,7 +159,7 @@ A zero-width space, a joiner or a soft hyphen (`pe<U+200B>anuts`) splits a word 
 
 | List | Placements | Rejected | Shown | Only "cannot confirm" | Silent | Silent today |
 |---|---|---|---|---|---|---|
-| A reviewer's, allergens | 1,679 | 1,239 | 362 | 0 | 78 | 4 (coconut and butternuts for tree nuts, intended) |
+| A reviewer's, allergens | 1,679 | 1,239 | 362 | 0 | 78 | 0 |
 | A reviewer's, diets | 381 | 326 | 39 | 4 | 12 | 0 |
 | A second one, allergens | 395 | 313 | 79 | 0 | 3 | 0 |
 | A second one, diets | 86 | 81 | 4 | 1 | 0 | 0 |

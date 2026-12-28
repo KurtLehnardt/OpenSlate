@@ -126,6 +126,8 @@ export const OFTEN_HOLDS: ReadonlyMap<string, readonly string[]> = new Map(
     'fresh pasta': ['egg'], 'fresh fettuccine': ['egg'], 'fresh tagliatelle': ['egg'], 'fresh lasagna': ['egg'], 'fresh pappardelle': ['egg'], noodle: ['egg'], fettuccine: ['egg'], tagliatelle: ['egg'], pappardelle: ['egg'], ravioli: ['egg'],
     tortellini: ['egg'], gnocchi: ['egg'], pasta: ['egg'], lasagna: ['egg'], ramen: ['soy', 'egg', 'sesame'], tempeh: ['gluten', 'sesame'], 'mashed potato': ['dairy'], 'fermented black bean': ['soy'], 'refried bean': ['meat'], gelatin: ['fish'], 'vanilla extract': ['alcohol'], cider: ['alcohol'],
     'dark chocolate': ['dairy'], couscous: ['gluten'], oat: ['gluten'], oatmeal: ['gluten'],
+    // Coconut is no tree nut in the planner, but some families with a nut allergy avoid it. A butternut is mostly the squash, and also a kind of walnut.
+    coconut: ['tree nut'], 'coconut milk': ['tree nut'], 'coconut cream': ['tree nut'], 'coconut oil': ['tree nut'], 'coconut flour': ['tree nut'], 'coconut water': ['tree nut'], butternut: ['tree nut'],
   }).map(([name, groups]) => [wordsIn(name).join(' '), groups]),
 )
 

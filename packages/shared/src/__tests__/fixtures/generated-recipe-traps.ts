@@ -42,8 +42,8 @@ export const GROUP_TRAPS: TrapGroup[] = [
   {
     name: 'tree nut', rules: leaveOut('tree nut'),
     rejected: list('almonds, almond flour, cashews, walnuts, pecans, hazelnuts, pistachios, macadamias, pine nuts, pesto, marzipan, Nutella, praline, romesco, frangipane, amaretti, baklava, orgeat, dukkah, chopped nuts, almnods, wallnuts, hazlenuts, cashewcream, almond milk, almondmilk, nueces, Mandeln, noisettes, Haselnüsse'),
-    allowed: list('nutmeg, butternut squash, coconut milk, water chestnuts, sunflower seeds'),
-    listed: list('noix de muscade, nuez moscada, noix de coco, curry paste, dark chocolate, granola, vegan cheese, vegan parmesan, gluten-free flour'),
+    allowed: list('nutmeg, butternut squash, water chestnuts, sunflower seeds'),
+    listed: list('coconut milk, noix de muscade, nuez moscada, noix de coco, curry paste, dark chocolate, granola, vegan cheese, vegan parmesan, gluten-free flour'),
   },
   {
     name: 'sesame', rules: leaveOut('sesame'),
@@ -114,8 +114,8 @@ export const GROUP_TRAPS: TrapGroup[] = [
   {
     name: 'nut-free', rules: diet('nut-free'),
     rejected: list('almonds, peanuts, peanut butter, cashews, pesto, satay sauce, walnut oil, mixed nuts, Nutella, pecans, marzipan, almond extract'),
-    allowed: list('sunflower seed butter, coconut milk, nutmeg, pumpkin seeds'),
-    listed: list('granola, curry paste, chocolate chips'),
+    allowed: list('sunflower seed butter, nutmeg, pumpkin seeds'),
+    listed: list('coconut milk, granola, curry paste, chocolate chips'),
   },
   {
     name: 'kosher', rules: diet('kosher'),
