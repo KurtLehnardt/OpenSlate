@@ -4,6 +4,7 @@
  *
  * Development builds only: lib/demo/not-in-release.test.ts. It never reaches iCloud: ./guard.ts.
  */
+import type { Json } from '@skylite/shared'
 import { mergeOptions, DEFAULT_RECIPE_TAGS } from '../chips'
 import type { Driver } from '../db/driver'
 import { KV_KEYS, kvSet } from '../db/kv'
@@ -101,7 +102,10 @@ export async function createDemoHousehold(d: Driver, repos: Repos, { now, timezo
 
     const tagOptions = mergeOptions(DEFAULT_RECIPE_TAGS, [])
     const recipes = new Map<string, string>()
-    for (const s of STARTER_RECIPES) recipes.set(s.title, (await r.recipes.create({ household_id, ...starterInput(s, tagOptions) })).id)
+    for (const s of STARTER_RECIPES) {
+      const input = starterInput(s, tagOptions)
+      recipes.set(s.title, (await r.recipes.create({ household_id, ...input, ingredients: input.ingredients as unknown as Json })).id)
+    }
     for (const m of DEMO_MEALS) {
       const recipe_id = m.recipe ? recipes.get(m.recipe) : null
       if (recipe_id === undefined) throw new Error(`demo: there is no starter recipe "${m.recipe}"`)
