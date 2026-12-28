@@ -118,7 +118,7 @@ describe('the word lists', () => {
   })
 
   it('has no phrase for a tool that is also a food', () => {
-    expect(NOT_FOOD_PHRASES.map((p) => p.join(' ')).filter((p) => allergens.has(p) || diets.has(p) || FOODS.has(p) || MIXED_PRODUCTS.has(p))).toEqual([])
+    expect([...NOT_FOOD_PHRASES].map((p) => p.join(' ')).filter((p) => allergens.has(p) || diets.has(p) || FOODS.has(p) || MIXED_PRODUCTS.has(p))).toEqual([])
   })
 
   it('has its words in the form that texts are compared in', () => {

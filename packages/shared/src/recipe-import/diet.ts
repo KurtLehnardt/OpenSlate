@@ -14,6 +14,7 @@
  */
 
 import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner/analyze'
+import { lazySet, once, type WordSet } from '../meal-planner/lazy'
 import { MORE_MEAT, MORE_NAMES, STAND_INS } from '../meal-planner/more-names'
 
 /** Most characters scanned; more than this and the answer is "unknown". */
@@ -104,18 +105,18 @@ const NOT_PATE = ['pate brisee', 'pate sucree', 'pate sablee', 'pate a choux', '
 const SAFE = wordSet([...ALLERGEN_SAFE_FORMS.dairy.phrases, ...NOT_PATE])
 
 // The added names (`more-names.ts`) and what they do not mean. An exception takes back an added name only, and never one of the names above.
-const MORE_BOTH = wordSet([MORE_MEAT, MORE_NAMES.fish, MORE_NAMES.shellfish].flatMap((m) => m.names))
-const MORE_VEGAN = wordSet([MORE_NAMES.dairy, MORE_NAMES.egg].flatMap((m) => m.names))
-const EXCEPT = [MORE_MEAT, MORE_NAMES.fish, MORE_NAMES.shellfish, MORE_NAMES.dairy, MORE_NAMES.egg].flatMap((m) => [...wordSet(m.except)]).map((e) => e.split(' '))
+const MORE_BOTH: WordSet = lazySet(() => wordSet([MORE_MEAT, MORE_NAMES.fish, MORE_NAMES.shellfish].flatMap((m) => m.names)))
+const MORE_VEGAN: WordSet = lazySet(() => wordSet([MORE_NAMES.dairy, MORE_NAMES.egg].flatMap((m) => m.names)))
+const exceptions = once(() => [MORE_MEAT, MORE_NAMES.fish, MORE_NAMES.shellfish, MORE_NAMES.dairy, MORE_NAMES.egg].flatMap((m) => [...wordSet(m.except)]).map((e) => e.split(' ')))
 
-const EVERY_BOTH: ReadonlySet<string> = new Set([...BOTH, ...MORE_BOTH])
-const EVERY_VEGAN: ReadonlySet<string> = new Set([...EVERY_BOTH, ...VEGAN_ONLY, ...MORE_VEGAN])
+const EVERY_BOTH: WordSet = lazySet(() => [...BOTH, ...MORE_BOTH])
+const EVERY_VEGAN: WordSet = lazySet(() => [...EVERY_BOTH, ...VEGAN_ONLY, ...MORE_VEGAN])
 /** The words and phrases that make a text not vegetarian, or not vegan. For `recipe-check.ts`, which also looks for them misspelled. */
-export const animalWords = (mode: 'vegetarian' | 'vegan'): ReadonlySet<string> => (mode === 'vegetarian' ? EVERY_BOTH : EVERY_VEGAN)
+export const animalWords = (mode: 'vegetarian' | 'vegan'): WordSet => (mode === 'vegetarian' ? EVERY_BOTH : EVERY_VEGAN)
 
 /** Whether a word of a text belongs to an exception ("sin carne", "leche de coco"). */
 const isExcepted = (t: readonly string[], i: number): boolean =>
-  EXCEPT.some((e) => e.some((_, k) => k <= i && e.every((w, j) => t[i - k + j] === w)))
+  exceptions().some((e) => e.some((_, k) => k <= i && e.every((w, j) => t[i - k + j] === w)))
 
 /** Whether an added name starts at a word, and which diets it breaks. `names` are the one, two and three words from there on. */
 function addedNameAt(t: readonly string[], i: number, names: readonly string[]): 'both' | 'vegan' | null {

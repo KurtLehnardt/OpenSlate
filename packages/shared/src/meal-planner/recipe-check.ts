@@ -28,7 +28,7 @@ import { foodRules, whyLeftOut, type FoodConstraints, type FoodRules } from './e
 import { ACTION_WORDS, BASICS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, IMITATIONS, MIXED_PRODUCTS, OFTEN_HOLDS, PARTS, PRODUCT_SHAPES, SILENT_PARTS, TASTES } from './foods'
 import { titlePromises, withoutAdvice, withoutClaims, withoutFreeFrom, type RemovedAdvice, type Stripped } from './recipe-advice'
 import {
-  contextOf, covered, explained, fold, isNamed, isProduct, isRuleName, KNOWN, namesIn, namesInNotes, piecesOf, readLine, readProse, SCANS_OF, strangersIn, TRADE_MARKS, type Context, type Line,
+  contextOf, covered, explained, fold, isNamed, isProduct, isKnownWord, isRuleName, namesIn, namesInNotes, piecesOf, readLine, readProse, SCANS_OF, strangersIn, TRADE_MARKS, type Context, type Line,
 } from './recipe-prose'
 
 /** A recipe as a model writes it: these four fields and no other. */
@@ -308,7 +308,7 @@ function disguised(w: readonly string[], watch: Watch): boolean {
       if (watch.single.has(text) && text.length >= 5) return true
     }
     const word = w[i]
-    if (KNOWN.has(word) || word.length < 5) continue
+    if (isKnownWord(word) || word.length < 5) continue
     for (const name of watch.single) {
       if (name.length >= 4 && word.length > name.length && (word.startsWith(name) || word.endsWith(name))) return true
       const most = name.length >= 8 && word.length >= 8 ? 2 : 1
@@ -432,7 +432,7 @@ function usedInStep(run: readonly string[], step: string, context: Context, revi
     // A sauce or a stew can be what the recipe itself makes, and "coconut cream" can be the top of the listed coconut milk. They are shown and not rejected.
     if (BASICS.has(name) || (definite && words.length > 1 && listed.has(words[0]))) review.unlisted(name)
     else if (definite) reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
-    else if (isNamed(name) || EXPLAINED_BY.has(name) || ACTION_WORDS.has(name) || Object.prototype.hasOwnProperty.call(GENERAL_NAMES, name)) review.unlisted(name)
+    else if (isNamed(name) || EXPLAINED_BY.has(name) || ACTION_WORDS.has(name) || GENERAL_NAMES.has(name)) review.unlisted(name)
   }
   // "Chicken broth" in a step, with chicken and vegetable broth in the list: each word is listed, the product is not.
   for (let i = 1; i < run.length; i++) {
@@ -483,7 +483,7 @@ function createReview(context: Context): Review {
         return
       }
       const names = namesIn(line.itemWords)
-      const isFood = names.some((n) => isNamed(n) || n === 'water' || n === 'ice' || Object.prototype.hasOwnProperty.call(GENERAL_NAMES, n))
+      const isFood = names.some((n) => isNamed(n) || n === 'water' || n === 'ice' || GENERAL_NAMES.has(n))
       if (!isFood || strangersIn(line.itemWords).length > 0) return add({ kind: 'unknown', name: line.item })
       const free = (list: readonly string[], i: number) => list[i + 1] === 'free'
       if (names.some((n, i) => !free(names, i) && isProduct(n)) || isImitation(line.itemWords, names, family.watches)) return add({ kind: 'label', name: line.item })

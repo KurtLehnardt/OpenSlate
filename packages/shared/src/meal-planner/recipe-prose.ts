@@ -15,6 +15,7 @@ import { scanWords, type GeneratedScan } from './dietary'
 import {
   ACTION_WORDS, CONTAINERS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, KITCHEN_ENDS, KITCHEN_THINGS, KITCHEN_WORDS, MIXED_PRODUCTS, MOSTLY_ACTIONS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, TITLE_WORDS, VAGUE_PARTS, wordsIn,
 } from './foods'
+import { lazySet, once, type WordSet } from './lazy'
 import { MORE_NAMES } from './more-names'
 
 // --- letters ----------------------------------------------------------------------------------------------------
@@ -34,10 +35,10 @@ export const fold = (text: string): string =>
 export const SCANS_OF: Readonly<Record<string, readonly GeneratedScan[]>> = { halal: ['halal'], kosher: ['kosher'], keto: ['keto', 'keto-more'], 'low-carb': ['low-carb'], paleo: ['paleo'] }
 
 /** The diet lists have made-up plurals too ("camarones" beside "camaron"): only a name whose singular is in the list is a name. */
-const ANIMAL_NAMES = [...animalWords('vegan')].map((n) => wordsIn(n).join(' ')).filter((n) => animalWords('vegan').has(n))
+const animalNames = (): string[] => [...animalWords('vegan')].map((n) => wordsIn(n).join(' ')).filter((n) => animalWords('vegan').has(n))
 /** All names of the allergen and diet lists: known foods, although a household without that rule may have them. */
-const RULE_NAMES: ReadonlySet<string> = new Set(
-  [...Object.values(ALLERGEN_ALIASES).flat(), ...Object.keys(ALLERGEN_ALIASES), ...Object.values(MORE_NAMES).flatMap((m) => m.names), ...ANIMAL_NAMES, ...Object.values(SCANS_OF).flat().flatMap((s) => [...scanWords(s)])]
+const RULE_NAMES: WordSet = lazySet(() =>
+  [...Object.values(ALLERGEN_ALIASES).flat(), ...Object.keys(ALLERGEN_ALIASES), ...Object.values(MORE_NAMES).flatMap((m) => m.names), ...animalNames(), ...Object.values(SCANS_OF).flat().flatMap((s) => [...scanWords(s)])]
     .map((n) => wordsIn(n).join(' ')),
 )
 export const isRuleName = (name: string): boolean => RULE_NAMES.has(name)
@@ -45,11 +46,11 @@ export const isRuleName = (name: string): boolean => RULE_NAMES.has(name)
 export const isNamed = (name: string): boolean => FOODS.has(name) || MIXED_PRODUCTS.has(name) || DISHES.has(name) || PARTS.has(name) || isRuleName(name)
 
 /** Animals. The names of the fish and shellfish groups are animals too, except those of something made of them. */
-const MADE_OF_FISH = new Set(
+const MADE_OF_FISH: WordSet = lazySet(() =>
   ['fish sauce', 'worcestershire', 'surimi', 'bonito', 'dashi', 'katsuobushi', 'garum', 'colatura', 'nam pla', 'nuoc mam', 'nuoc cham', 'patis', 'bouillabaisse', 'cioppino', 'caesar dressing', 'taramasalata', 'bagna cauda', 'xo sauce', 'belacan',
     'bagoong', 'crabstick', 'sashimi', 'rollmop', 'seafood', 'isinglass'].map((n) => wordsIn(n).join(' ')),
 )
-const ANIMALS: ReadonlySet<string> = new Set([
+const ANIMALS: WordSet = lazySet(() => [
   ...['fish', 'shellfish'].flatMap((g) => [...ALLERGEN_ALIASES[g], ...MORE_NAMES[g].names]).map((n) => wordsIn(n).join(' ')).filter((n) => !MADE_OF_FISH.has(n)),
   ...wordsIn('quail pheasant mutton goat capon hen poussin pigeon squab partridge ostrich emu kangaroo alligator frog boar elk moose reindeer oxtail tripe giblet gizzard suet tallow schmaltz hare'),
 ])
@@ -60,21 +61,35 @@ const ANIMALS: ReadonlySet<string> = new Set([
 export const isProduct = (name: string): boolean =>
   MIXED_PRODUCTS.has(name) || VAGUE_PARTS.has(name) || (!FOODS.has(name) && (DISHES.has(name) || (RULE_NAMES.has(name) && !ANIMALS.has(name) && !QUALIFIERS.has(name) && !KITCHEN_WORDS.has(name))))
 
-/** Names of two to four words that must be read as one ("ice cream", "trail mix"), by their first word. */
-const PHRASES = new Map<string, string[][]>()
-/** Every single word any list knows. */
-export const KNOWN = new Set<string>([...KITCHEN_WORDS, ...QUALIFIERS, ...ACTION_WORDS, ...Object.keys(GENERAL_NAMES), 'water', 'ice'])
-/** Those that say something without the rest of their name. "Manis" is known in "kecap manis", and alone it is a word nobody knows. */
-const KNOWN_ALONE = new Set<string>([...KNOWN, ...Object.values(GENERAL_NAMES).flatMap((names) => [...names])])
-for (const list of [FOODS, MIXED_PRODUCTS, DISHES, PARTS, RULE_NAMES, EXPLAINED_BY.keys()]) {
-  for (const name of list) {
-    const w = name.split(' ')
-    for (const one of w) KNOWN.add(one)
-    if (w.length === 1) KNOWN_ALONE.add(w[0])
-    else PHRASES.set(w[0], [...(PHRASES.get(w[0]) ?? []), w])
-  }
+interface Known {
+  words: ReadonlySet<string>
+  /** Those that say something without the rest of their name. "Manis" is known in "kecap manis", and alone it is a word nobody knows. */
+  alone: ReadonlySet<string>
+  phrases: ReadonlyMap<string, readonly string[][]>
 }
-for (const p of NOT_FOOD_PHRASES) for (const one of p) KNOWN.add(one)
+
+const known = once((): Known => {
+  const general = [...GENERAL_NAMES]
+  const all = new Set<string>([...KITCHEN_WORDS, ...QUALIFIERS, ...ACTION_WORDS, ...general.map(([name]) => name), 'water', 'ice'])
+  const alone = new Set<string>([...all, ...general.flatMap(([, names]) => [...names])])
+  const phrases = new Map<string, string[][]>()
+  for (const name of [...FOODS, ...MIXED_PRODUCTS, ...DISHES, ...PARTS, ...RULE_NAMES, ...[...EXPLAINED_BY].map(([word]) => word)]) {
+    const w = name.split(' ')
+    for (const one of w) all.add(one)
+    if (w.length === 1) alone.add(w[0])
+    else {
+      const same = phrases.get(w[0])
+      if (same) same.push(w)
+      else phrases.set(w[0], [w])
+    }
+  }
+  for (const p of NOT_FOOD_PHRASES) for (const one of p) all.add(one)
+  return { words: all, alone, phrases }
+})
+/** True for every single word any list has. */
+export const isKnownWord = (word: string): boolean => known().words.has(word)
+/** Names of two to four words that must be read as one ("ice cream", "trail mix") and begin with this word. */
+const phrasesFrom = (word: string): readonly string[][] => known().phrases.get(word) ?? []
 
 const phraseAt = (w: readonly string[], i: number, phrase: readonly string[]): boolean => i + phrase.length <= w.length && phrase.every((p, j) => w[i + j] === p)
 
@@ -82,9 +97,9 @@ const phraseAt = (w: readonly string[], i: number, phrase: readonly string[]): b
 export function strangersIn(w: readonly string[]): string[] {
   const inName = new Array<boolean>(w.length).fill(false)
   for (let i = 0; i < w.length; i++) {
-    for (const p of [...(PHRASES.get(w[i]) ?? []), ...NOT_FOOD_PHRASES]) if (phraseAt(w, i, p)) inName.fill(true, i, i + p.length)
+    for (const p of [...phrasesFrom(w[i]), ...NOT_FOOD_PHRASES]) if (phraseAt(w, i, p)) inName.fill(true, i, i + p.length)
   }
-  return w.filter((x, i) => !inName[i] && !KNOWN_ALONE.has(x))
+  return w.filter((x, i) => !inName[i] && !known().alone.has(x))
 }
 
 /** The names in a run of words, the longest first at each place, and the single words between them. */
@@ -92,7 +107,7 @@ export function namesIn(run: readonly string[]): string[] {
   const out: string[] = []
   for (let i = 0; i < run.length; ) {
     let best: readonly string[] = [run[i]]
-    for (const p of PHRASES.get(run[i]) ?? []) if (p.length > best.length && phraseAt(run, i, p)) best = p
+    for (const p of phrasesFrom(run[i])) if (p.length > best.length && phraseAt(run, i, p)) best = p
     out.push(best.join(' '))
     i += best.length
   }
@@ -200,7 +215,7 @@ const NO_BUTTER = new Set('peanut almond cashew hazelnut pecan walnut pistachio 
 function meansListed(run: readonly string[], line: ReadonlyArray<readonly string[]>): boolean {
   const all = line.flat()
   const last = run[run.length - 1]
-  const general = run.length === 1 ? own(GENERAL_NAMES, last) : undefined
+  const general = run.length === 1 ? GENERAL_NAMES.get(last) : undefined
   if (general === undefined && !run.every((x) => all.includes(x))) return false
   return line.some((w) =>
     w.some((x, i) => {
@@ -212,14 +227,12 @@ function meansListed(run: readonly string[], line: ReadonlyArray<readonly string
   )
 }
 
-const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined)
-
 /** True when a line of the list has the name, as itself or as another word for it. */
 export function covered(name: string, lines: readonly Line[]): boolean {
   const words = name.split(' ')
   const key = ingredientStorageKey(name).split(' ')
   const head = words[words.length - 1]
-  const general = words.length === 1 ? own(GENERAL_NAMES, name) : undefined
+  const general = words.length === 1 ? GENERAL_NAMES.get(name) : undefined
   return lines.some(
     (l) =>
       words.every((w) => l.set.has(w)) ||
@@ -276,7 +289,7 @@ function actionAt(p: Piece, i: number, startsSentence: boolean): Mark {
   if (i === 0 && startsSentence) {
     if (timed || FOODS.has(next)) return 'kitchen'
     if (next === 'for') return 'food'
-    if (mostly && (KITCHEN_WORDS.has(next) || KNOWN.has(next))) return 'kitchen'
+    if (mostly && (KITCHEN_WORDS.has(next) || isKnownWord(next))) return 'kitchen'
   }
   if (next === 'for' && !timed) return 'food'
   if (mostly && (timed || LITTLE.has(next) || next === 'up' || next === 'out' || KITCHEN_WORDS.has(next))) return 'kitchen'
@@ -372,7 +385,7 @@ function markWords(p: Piece, startsSentence: boolean, said: readonly string[], c
   const marks: Mark[] = w.map((x) => (KITCHEN_WORDS.has(x) && !QUALIFIERS.has(x) ? 'kitchen' : 'food'))
   const whole = new Array<boolean>(w.length).fill(false)
   for (let i = 0; i < w.length; i++) {
-    for (const phrase of PHRASES.get(w[i]) ?? []) if (phraseAt(w, i, phrase)) whole.fill(true, i, i + phrase.length)
+    for (const phrase of phrasesFrom(w[i])) if (phraseAt(w, i, phrase)) whole.fill(true, i, i + phrase.length)
   }
   w.forEach((x, i) => {
     if (whole[i]) marks[i] = 'food'

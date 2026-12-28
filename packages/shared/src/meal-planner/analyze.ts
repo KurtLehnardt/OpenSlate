@@ -370,15 +370,23 @@ const phrasesOf = (list: string[][]): Phrases => ({ list, names: byFirstWord(lis
 const NO_PHRASES = phrasesOf([])
 const NOTHING: ReadonlySet<string> = new Set()
 
-const SAFE_COMPILED = new Map<string, { free: ReadonlySet<string>; phrases: Phrases }>()
-for (const [group, forms] of Object.entries(ALLERGEN_SAFE_FORMS)) {
-  SAFE_COMPILED.set(group, { free: new Set(forms.free), phrases: phrasesOf(forms.phrases.map(wordsOf).filter((w) => w.length > 0)) })
+interface CompiledForms {
+  free: ReadonlySet<string>
+  phrases: Phrases
+  /** The exceptions of the added names, the longest first: "soy milk latte" before "soy milk". */
+  except: Phrases
 }
-
-// The exceptions of the added names, the longest first: "soy milk latte" before "soy milk".
-const EXCEPT_COMPILED = new Map<string, Phrases>()
-for (const group of [...Object.values(GROUP_OF), ...Object.keys(KINDS_OF)]) {
-  EXCEPT_COMPILED.set(group, phrasesOf((moreNamesOf(group)?.except ?? []).map(wordsOf).filter((w) => w.length > 0).sort((a, b) => b.length - a.length)))
+const compiledForms = new Map<string, CompiledForms>()
+/** Compiled when a rule first asks for the group, and not when the app starts. */
+function formsOf(food: string): CompiledForms {
+  let forms = compiledForms.get(food)
+  if (forms === undefined) {
+    const safe = own(ALLERGEN_SAFE_FORMS, food)
+    const listOf = (names: readonly string[] = []) => names.map(wordsOf).filter((w) => w.length > 0)
+    forms = { free: new Set(safe?.free), phrases: phrasesOf(listOf(safe?.phrases)), except: phrasesOf(listOf(moreNamesOf(food)?.except).sort((a, b) => b.length - a.length)) }
+    compiledForms.set(food, forms)
+  }
+  return forms
 }
 /** Words in front of an added name that say it is a stand-in without the food. */
 const STAND_IN_OF: Readonly<Record<string, StandIns>> = {
@@ -427,7 +435,7 @@ function blankOut(w: string[], { list, names }: Phrases): void {
 
 /** Clauses with the safe forms of a group blanked out (blank words match nothing), and before them the phrases in `first`. */
 function maskedClauses(clauses: readonly Clause[], group: string, first: Phrases = NO_PHRASES): string[][] {
-  const forms = SAFE_COMPILED.get(group) ?? { free: new Set<string>(), phrases: NO_PHRASES }
+  const forms = formsOf(group)
   // "Butter, lactose-free or regular" can be the regular one. Before lactose was a group, an entry "lactose" left out every
   // line with that word, so a line with a choice stays left out. The other groups have always read such a line as free of them.
   const free = group === 'lactose' && clauses.some((c) => c.viaOr) ? NOTHING : forms.free
@@ -519,7 +527,7 @@ interface GroupClauses {
 }
 
 function groupClauses(text: string, group: string): GroupClauses {
-  const except = EXCEPT_COMPILED.get(group) ?? NO_PHRASES
+  const { except } = formsOf(group)
   const out: GroupClauses = { first: [], more: [] }
   for (const reading of readings(text)) {
     const clauses = clausesOf(reading)

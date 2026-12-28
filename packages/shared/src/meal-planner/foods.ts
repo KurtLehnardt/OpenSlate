@@ -20,6 +20,7 @@
  */
 import { nameWords } from '../ingredients/normalize'
 import { singularizeWord } from '../ingredients'
+import { lazyList, lazyMap, lazySet, type WordMap, type WordSet } from './lazy'
 
 /** The words of a text in the form all lists here are compared in: no accents, lower case, singular. */
 export const wordsIn = (text: string): string[] => nameWords(text).map(singularizeWord)
@@ -28,7 +29,7 @@ const phrases = (text: string): string[] => text.split(',').map((p) => wordsIn(p
 // Word by word: `nameWords` reads the first 1000 characters of a text only.
 const words = (text: string): string[] => text.split(/\s+/).flatMap(wordsIn)
 
-export const FOODS: ReadonlySet<string> = new Set(phrases(`
+export const FOODS: WordSet = lazySet(() => phrases(`
   artichoke, arugula, asparagus, aubergine, avocado, bamboo shoot, bean, bean sprout, beet, beetroot, bell pepper, bok choy, pak choi, broccoli, broccolini,
   brussels sprout, sprout, cabbage, capsicum, carrot, cassava, cauliflower, celeriac, celery, chard, chayote, chicory, chili, collard, collard green, corn, sweetcorn, courgette,
   cress, cucumber, daikon, eggplant, endive, escarole, fennel, garlic, ginger, green bean, green onion, horseradish, jalapeno, habanero, serrano, poblano, jicama, kale,
@@ -60,10 +61,10 @@ export const FOODS: ReadonlySet<string> = new Set(phrases(`
 `))
 
 /** Foods anybody has, and that hold nothing a diet or an allergen group is about. A step may use them unlisted: it is shown, not rejected. */
-export const BASICS: ReadonlySet<string> = new Set(phrases('salt, pepper, black pepper, white pepper, peppercorn'))
+export const BASICS: WordSet = lazySet(() => phrases('salt, pepper, black pepper, white pepper, peppercorn'))
 
 /** Mixtures from a shop, or kinds of food so wide that only the label tells. */
-export const MIXED_PRODUCTS: ReadonlySet<string> = new Set(phrases(`
+export const MIXED_PRODUCTS: WordSet = lazySet(() => phrases(`
   sauce, paste, stock, broth, bouillon, stock cube, bouillon cube, consomme, gravy, breadcrumb, bread crumb, panko, crouton, stuffing, stuffing mix, spice mix, spice blend, seasoning, seasoning mix, taco seasoning,
   italian seasoning, curry powder, garam masala, chili powder, five spice, old bay, cajun, jerk, ras el hanout, zaatar, dukkah, furikake, adobo, sazon, spice rub, chocolate, chocolate chip, cocoa mix, sausage, chorizo, hot dog, frankfurter, salami,
   pepperoni, deli meat, lunch meat, meatball, burger, burger patty, nugget, fish stick, surimi, dressing, vinaigrette, marinade, mayonnaise, mayo, aioli, ketchup, mustard, hot sauce, salsa, guacamole, hummus, pesto, tapenade, relish, chutney, jam, jelly, marmalade,
@@ -76,19 +77,19 @@ export const MIXED_PRODUCTS: ReadonlySet<string> = new Set(phrases(`
 `))
 
 /** Finished dishes. One that a step serves, and that neither the title nor the list names, is shown to the person. */
-export const DISHES: ReadonlySet<string> = new Set(phrases(`
+export const DISHES: WordSet = lazySet(() => phrases(`
   soup, stew, salad, sandwich, taco, burrito, quesadilla, enchilada, fajita, curry, chili, casserole, stir fry, pilaf, risotto, paella, omelette, omelet, frittata, fritter, meatloaf, burger, kebab, pizza, pie, tart, quiche, cake, cupcake, muffin, pancake, waffle, crepe, cookie, brownie, scone, biscuit, dumpling, pudding, custard, mousse,
   crumble, cobbler, smoothie, slaw, coleslaw, wrap, slider, gravy, sauce, dressing, vinaigrette, marinade, roux, broth, stock, ragout, goulash, gumbo, jambalaya, stroganoff, parfait, porridge, congee, chowder, bisque, gazpacho, minestrone, ratatouille, lasagna, salsa, guacamole, pesto, hummus, tabbouleh, bruschetta, toast, dip
 `))
 
 /** Parts, shapes and kinds of food: "form four patties", "add the vegetables". Known words that name no product. */
-export const PARTS: ReadonlySet<string> = new Set(phrases(`
+export const PARTS: WordSet = lazySet(() => phrases(`
   bake, skillet, scramble, hash, patty, meatball, skewer, bowl, bar, loaf, roll, crisp, shake, spread, glaze, filling, topping, frosting, icing, batter, dough, crust, mash, puree, medley, dish, meal, dinner, lunch, breakfast, brunch, snack, supper, dessert, side,
   vegetable, veggie, veg, fruit, herb, spice, meat, protein, poultry, green, grain, legume, seed, nut, seasoning, aromatic, dairy, citrus, liquid, ingredient, mixture, food
 `))
 
 /** Words that tell apart two products with the same name. "The whole milk" is not "the oat milk" of the list. */
-export const QUALIFIERS: ReadonlySet<string> = new Set(words(`
+export const QUALIFIERS: WordSet = lazySet(() => words(`
   whole skim skimmed semi low reduced fat free nonfat lowfat full heavy double single light sour sweet unsweetened sweetened salted unsalted plain regular real natural organic white dark milk black red green yellow brown blue purple orange pink golden
   all purpose self rising strong instant quick rapid smoked dried canned tinned jarred bottled frozen ground wild ripe unripe raw virgin light sodium vegan vegetarian plant based dairy gluten nut egg soy meat meatless eggless lean
   greek italian french mexican thai indian japanese korean chinese spanish moroccan mediterranean asian american english scottish turkish lebanese vietnamese cajun creole southern hungarian swiss danish belgian canadian
@@ -99,28 +100,28 @@ export const QUALIFIERS: ReadonlySet<string> = new Set(words(`
 `))
 
 /** Kitchen things whose name holds a food ("muffin tin"), and sizes and looks ("walnut-sized", "honey-colored"). */
-export const NOT_FOOD_PHRASES: readonly (readonly string[])[] = phrases(`
+export const NOT_FOOD_PHRASES: Iterable<readonly string[]> = lazyList(() => phrases(`
   muffin tin, muffin pan, muffin cup, muffin liner, muffin tray, cupcake liner, cupcake case, cake pan, cake tin, cake stand, cookie sheet, cookie cutter, cookie scoop, pizza stone, pizza cutter, pizza wheel, pizza peel, pie dish, pie plate, pie pan, pie tin, pie weight, tart pan, tart tin, loaf pan, loaf tin, bread knife, bread machine, bread pan, bread maker,
   waffle iron, waffle maker, crepe pan, pancake turner, rice cooker, garlic press, potato masher, potato ricer, egg timer, egg slicer, butter knife, butter dish, salad bowl, salad spinner, soup pot, soup bowl, soup ladle, soup spoon, fish spatula, fish kettle, lemon squeezer, lemon juicer, pepper mill, salt shaker, pasta machine, pasta pot, noodle maker, pastry brush, pastry cutter, pastry blender, pastry bag, dough hook, dough scraper, nut milk bag, wine glass, beer mug, coffee mug, coffee grinder, coffee cup, tea towel, tea strainer, tea cup, meat mallet, meat tenderizer, meat grinder, apple corer, cherry pitter, sauce pan, stock pot, roll out, rolling pin, spice grinder,
   against the grain, pea size, pea sized, walnut size, walnut sized, egg size, egg sized, golf ball size, honey colored, honey coloured, caramel colored, biscuit cutter, egg shape, egg shaped
-`).map((p) => p.split(' '))
+`).map((p) => p.split(' ')))
 
 /** Parts and kinds that no allergy or diet of the app is about, or that say nothing about what is in them. They stay silent. */
-export const SILENT_PARTS: ReadonlySet<string> = new Set(phrases(
+export const SILENT_PARTS: WordSet = lazySet(() => phrases(
   'bake, skillet, bowl, medley, dish, meal, dinner, lunch, breakfast, brunch, snack, supper, dessert, side, vegetable, veggie, veg, fruit, herb, green, aromatic, citrus, liquid, ingredient, mixture, food',
 ))
 
 /** Parts and kinds that are bought ready made or that say too little: as an ingredient, only the label or the person knows what they are. */
-export const VAGUE_PARTS: ReadonlySet<string> = new Set(phrases('patty, meatball, skewer, bar, loaf, roll, crisp, shake, spread, glaze, filling, topping, frosting, icing, batter, dough, crust, medley, meat, protein, dairy, seed, nut, seasoning'))
+export const VAGUE_PARTS: WordSet = lazySet(() => phrases('patty, meatball, skewer, bar, loaf, roll, crisp, shake, spread, glaze, filling, topping, frosting, icing, batter, dough, crust, medley, meat, protein, dairy, seed, nut, seasoning'))
 
 /** A food in one of these shapes is a product: "fish fingers", "cheese puffs". */
-export const PRODUCT_SHAPES: ReadonlySet<string> = new Set(phrases('finger, ball, puff, ring, stick, bite, pop, pocket'))
+export const PRODUCT_SHAPES: WordSet = lazySet(() => phrases('finger, ball, puff, ring, stick, bite, pop, pocket'))
 
 /** Said in front of a food, these name an imitation of it: "vegan parmesan" can be cashews, "meatless mince" soy or wheat. */
-export const IMITATIONS: ReadonlySet<string> = new Set(words('vegan vegetarian veggie plant meatless eggless dairyless mock faux imitation'))
+export const IMITATIONS: WordSet = lazySet(() => words('vegan vegetarian veggie plant meatless eggless dairyless mock faux imitation'))
 
 /** Foods that often hold something their name does not say, with the group. They are shown to a family that leaves the group out. */
-export const OFTEN_HOLDS: ReadonlyMap<string, readonly string[]> = new Map(
+export const OFTEN_HOLDS: WordMap<readonly string[]> = lazyMap(() =>
   Object.entries({
     'vegetable oil': ['soy'], 'cooking spray': ['soy'], shortening: ['soy'], margarine: ['soy', 'dairy'],
     'fresh pasta': ['egg'], 'fresh fettuccine': ['egg'], 'fresh tagliatelle': ['egg'], 'fresh lasagna': ['egg'], 'fresh pappardelle': ['egg'], noodle: ['egg'], fettuccine: ['egg'], tagliatelle: ['egg'], pappardelle: ['egg'], ravioli: ['egg'],
@@ -128,19 +129,19 @@ export const OFTEN_HOLDS: ReadonlyMap<string, readonly string[]> = new Map(
     'dark chocolate': ['dairy'], couscous: ['gluten'], oat: ['gluten'], oatmeal: ['gluten'],
     // Coconut is no tree nut in the planner, but some families with a nut allergy avoid it. A butternut is mostly the squash, and also a kind of walnut.
     coconut: ['tree nut'], 'coconut milk': ['tree nut'], 'coconut cream': ['tree nut'], 'coconut oil': ['tree nut'], 'coconut flour': ['tree nut'], 'coconut water': ['tree nut'], butternut: ['tree nut'],
-  }).map(([name, groups]) => [wordsIn(name).join(' '), groups]),
+  }).map(([name, groups]): [string, readonly string[]] => [wordsIn(name).join(' '), groups]),
 )
 
 /** Words that describe a taste with the name of a food. They are known only when that food, or a kind of it, is in the list. */
 export const TASTES: Readonly<Record<string, string>> = { buttery: 'butter', nutty: 'nut', cheesy: 'cheese', eggy: 'egg', milky: 'milk', meaty: 'meat', gingery: 'ginger', cinnamony: 'cinnamon', citrusy: 'citrus', honeyed: 'honey', herbed: 'herb' }
 
 /** Actions that share their name with a food or a dish. They are actions only where a verb can stand (see `recipe-prose.ts`). */
-export const ACTION_WORDS: ReadonlySet<string> = new Set(words('toast roll crumble mince cream batter bread crust stuffing perch skate pike char sprinkle dip wrap seed'))
+export const ACTION_WORDS: WordSet = lazySet(() => words('toast roll crumble mince cream batter bread crust stuffing perch skate pike char sprinkle dip wrap seed'))
 /** Those of them that a recipe mostly means as an action. */
-export const MOSTLY_ACTIONS: ReadonlySet<string> = new Set(words('toast roll crumble sprinkle dip wrap char seed'))
+export const MOSTLY_ACTIONS: WordSet = lazySet(() => words('toast roll crumble sprinkle dip wrap char seed'))
 
 /** General names and the listed foods they can mean: "the cheese" is the cheddar, "the pasta" is the penne. */
-export const GENERAL_NAMES: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
+export const GENERAL_NAMES: WordMap<ReadonlySet<string>> = lazyMap(() =>
   Object.entries({
     nut: 'almond, walnut, pecan, cashew, pistachio, hazelnut, macadamia, peanut, chestnut',
     seed: 'sesame, sunflower, pumpkin, pepita, poppy, chia, flax, hemp, cumin, fennel, mustard, caraway, coriander, celery',
@@ -173,11 +174,11 @@ export const GENERAL_NAMES: Readonly<Record<string, ReadonlySet<string>>> = Obje
     sugar: 'sweetener', syrup: 'maple, agave', honey: 'syrup', wine: 'sherry, vermouth, marsala, mirin', cornstarch: 'cornflour, starch', starch: 'cornstarch, arrowroot, tapioca, cornflour',
     oat: 'oatmeal, porridge', oatmeal: 'oat', cocoa: 'cacao', cacao: 'cocoa', cilantro: 'coriander', coriander: 'cilantro', broth: 'stock, bouillon', stock: 'broth, bouillon', flax: 'flaxseed', flaxseed: 'flax', juice: 'lemon, lime, orange, apple',
     seaweed: 'nori, kelp, kombu, wakame', coffee: 'espresso', espresso: 'coffee', chard: 'green', kale: 'green', polenta: 'cornmeal', cornmeal: 'polenta', corn: 'sweetcorn', beet: 'beetroot',
-  }).map(([name, members]) => [singularizeWord(name), new Set(phrases(members).flatMap((p) => p.split(' ')))]),
+  }).map(([name, members]): [string, ReadonlySet<string>] => [singularizeWord(name), new Set(phrases(members).flatMap((p) => p.split(' ')))]),
 )
 
 /** What a recipe says beside its foods. Some of them can be a food after all: those are in EXPLAINED_BY too, and are read by their place. */
-const EVERYDAY_WORDS: readonly string[] = words(`
+const EVERYDAY_WORDS = `
   a an the this that these those it its they them their there here you your we our i my he she one two three four five six seven eight nine ten eleven twelve dozen both each every any some all other another others rest remaining remainder more most less least few many much several enough half third quarter thirds quarters whole
   and or nor but if so then than as at by for from in into inside on onto of off out over under up down with within without to toward towards through throughout until till while when where which who whose what how why because since during before after between among around about across against along above below beneath beside behind near next per via plus also too very just only even still yet again already always never not no yes else instead rather either neither
   be is are was were been being am do does did done doing have has had having can could may might must should will would shall need needs want let lets make makes making made get gets getting got go goes going keep keeps keeping put puts putting take takes taking taken give gives giving given come comes coming use uses using used add adds adding added like likes love loves loved enjoy enjoys try tries feel see look looks looking
@@ -218,7 +219,7 @@ const EVERYDAY_WORDS: readonly string[] = words(`
   warmly coolly neat neatly tidy orderly careful caution avoiding attention slippery sharpness opening openings halfway lengths widths wise size sizes thinnest thickest biggest smallest largest fewer fewest exactly precisely nearly barely hardly merely slightest somewhat rather fairly really absolutely definitely certainly probably maybe perhaps likely possibly
   bonus benefit benefits boost boosts bursts packs brings turns transforms transform transformed transforming transformation melds meld melding mingle mingling marry steal steals sing sings highlight highlights highlighted feature features featuring starring showcase showcases complements accompany accompanies accompanied alongside balanced round rounded 
   lifted tilted angled slant slanted bias diagonal crisscross crosshatch hatch hatched grid pattern circles spirals zigzags thickly sparse sparsely loosely compact compacted dense densely airy airier plush pillowy billowy cloudlike tenderest juiciest crispiest crunchiest creamiest silkiest smoothest fluffiest flakiest tastiest freshest simplest quickest
-`)
+`
 
 const MEATS = 'beef chicken pork lamb turkey veal duck goose steak sausage bacon ham venison bison brisket sirloin goat mince rabbit meat poultry'
 const FISHES = 'fish salmon tuna cod tilapia halibut trout mackerel haddock sardine anchovy bass snapper catfish sole flounder mahi'
@@ -328,7 +329,7 @@ interface Explanation {
   done: ReadonlySet<string>
 }
 
-export const EXPLAINED_BY: ReadonlyMap<string, Explanation> = new Map(
+export const EXPLAINED_BY: WordMap<Explanation> = lazyMap(() =>
   EXPLANATIONS.trim().split('\n').flatMap((line) => {
     const [names, by] = line.split(':')
     const [listed, done] = by.split('|')
@@ -338,7 +339,7 @@ export const EXPLAINED_BY: ReadonlyMap<string, Explanation> = new Map(
 )
 
 /** Everything else a recipe says. Never a food by its own name. */
-export const KITCHEN_WORDS: ReadonlySet<string> = new Set(EVERYDAY_WORDS)
+export const KITCHEN_WORDS: WordSet = lazySet(() => words(EVERYDAY_WORDS))
 
 /**
  * The kitchen words that are harmless when they stand as a thing: "in the pan", "for the rest". Any other one can
@@ -346,7 +347,7 @@ export const KITCHEN_WORDS: ReadonlySet<string> = new Set(EVERYDAY_WORDS)
  * those are shown, unless the ingredient list explains them. This is a list of tools, places, times, sizes and
  * people, and never of something that is eaten.
  */
-export const KITCHEN_THINGS: ReadonlySet<string> = new Set(words(`
+export const KITCHEN_THINGS: WordSet = lazySet(() => words(`
   pan pot skillet saucepan wok griddle grill oven broiler stove stovetop burner flame microwave fryer cooker multicooker airfryer processor blender mixer grinder grater zester peeler microplane spiralizer mandoline sieve colander strainer
   funnel knife fork spoon tablespoon teaspoon ladle spatula skimmer whisk tong paddle brush board tray rack ramekin dish plate platter bowl cup mug glass lid foil paper parchment film towel twine toothpick thermometer timer basket mold
   mould liner vessel mortar pestle press rim attachment function setting steamer stirrer sheet skewer tent
@@ -363,12 +364,12 @@ export const KITCHEN_THINGS: ReadonlySet<string> = new Set(words(`
   noon midnight today tonight tomorrow yesterday mealtime lunchtime dinnertime bedtime
 `))
 /** Describing words that end a sentence by themselves: "over low", "pat dry", "the other". Before another word they describe it ("the dry mix"). */
-export const KITCHEN_ENDS: ReadonlySet<string> = new Set(words('section half quarter third whole remaining other another last first second next one two three four five six seven eight nine ten twelve dozen more most less low medium high maximum minimum favorite favourite classic silicone wire rubber bamboo metal iron cast plastic full clean wet dry well minimal al dente else already'))
+export const KITCHEN_ENDS: WordSet = lazySet(() => words('section half quarter third whole remaining other another last first second next one two three four five six seven eight nine ten twelve dozen more most less low medium high maximum minimum favorite favourite classic silicone wire rubber bamboo metal iron cast plastic full clean wet dry well minimal al dente else already'))
 
 /** A thing that food is bought in. "Add the packet" adds what is in it, "shake the bag" does not. */
-export const CONTAINERS: ReadonlySet<string> = new Set(words('jar bottle bag box container carton can tin packet pack package'))
+export const CONTAINERS: WordSet = lazySet(() => words('jar bottle bag box container carton can tin packet pack package'))
 
 /** Words of a title that say what a dish is made of, although a step means nothing by them ("bring to a boil"), and the listed foods that explain them. */
-export const TITLE_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entries({
+export const TITLE_WORDS: WordMap<ReadonlySet<string>> = lazyMap(() => Object.entries({
   boil: `${SHELLED} sausage potato`, seeded: 'seed sesame poppy sunflower pumpkin flax chia', loaded: 'cheese cheddar bacon cream',
-}).map(([name, by]) => [name, new Set(words(by))]))
+}).map(([name, by]): [string, ReadonlySet<string>] => [name, new Set(words(by))]))

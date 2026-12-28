@@ -11,6 +11,7 @@
 import { animalWords } from '../recipe-import/diet'
 import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS, allergenGroup } from './analyze'
 import { DISHES, FOODS, MIXED_PRODUCTS, wordsIn } from './foods'
+import { lazyMap, lazySet, type WordMap, type WordSet } from './lazy'
 import { KINDS_OF, MORE_NAMES } from './more-names'
 
 /** A name to look for, and the word for it in a message to the family. */
@@ -25,7 +26,7 @@ export interface FoodEntry {
   unknown: string[]
 }
 
-const setOf = (text: string): ReadonlySet<string> => new Set(wordsIn(text))
+const setOf = (text: string): WordSet => lazySet(() => wordsIn(text))
 const each = (first: string, second: readonly string[], group: string): Array<[string, readonly string[]]> => wordsIn(first).flatMap((a) => second.map((b): [string, readonly string[]] => [`${a} ${b}`, [group]]))
 
 /** Words around the food: "allergic to", "no", "products", "anything with". */
@@ -49,7 +50,7 @@ const MADE_WITH = setOf('broth stock bouillon gravy sauce soup stew juice oil fl
 
 const groups = (names: string, ...meant: string[]): Array<[string, readonly string[]]> => names.split(',').map((name) => [wordsIn(name).join(' '), meant])
 /** Other words for a group, and names that mean more than one. "Nuts" in a family's settings are peanuts too: most people do not keep them apart. */
-const MEANS: ReadonlyMap<string, readonly string[]> = new Map([
+const MEANS: WordMap<readonly string[]> = lazyMap(() => [
   ...groups('nut, mixed nut, ground nut, nuss, nüsse', 'tree nut', 'peanut'),
   ...groups('treenut, nuez, nueces, noix, noci', 'tree nut'),
   ...groups('groundnut, Erdnuss, Erdnüsse, cacahuete, cacahuate, cacahouete, maní, amendoim, arachide, arachidi', 'peanut'),
@@ -71,7 +72,7 @@ const MEANS: ReadonlyMap<string, readonly string[]> = new Map([
 const PICTURES: Readonly<Record<string, string>> = { '🥜': 'peanut', '🌰': 'tree nut', '🥛': 'milk', '🥚': 'egg', '🍳': 'egg', '🐟': 'fish', '🐠': 'fish', '🦐': 'shellfish', '🦀': 'shellfish', '🦞': 'shellfish', '🦑': 'shellfish', '🦪': 'shellfish', '🌾': 'gluten' }
 const PICTURE = /\p{Extended_Pictographic}\ufe0f?/gu
 
-const KNOWN_FOODS: ReadonlySet<string> = new Set([
+const KNOWN_FOODS: WordSet = lazySet(() => [
   ...FOODS, ...MIXED_PRODUCTS, ...DISHES,
   ...[
     Object.values(ALLERGEN_ALIASES), Object.values(MORE_NAMES).map((m) => m.names), Object.values(KINDS_OF).map((m) => m.names), Object.values(ALLERGEN_SAFE_FORMS).map((m) => m.phrases),
@@ -94,7 +95,7 @@ const own = <T>(obj: Readonly<Record<string, T>>, key: string): T | undefined =>
 
 const foodWords = (text: string): string[] => wordsIn(text).filter((w) => !AROUND.has(w) && !/^\d+$/.test(w))
 const cut = (text: string, at: RegExp): string[] => text.split(at).filter((p) => foodWords(p).length > 0)
-const without = (words: readonly string[], ...sets: ReadonlyArray<ReadonlySet<string>>): string[] => words.filter((w) => !sets.some((s) => s.has(w)))
+const without = (words: readonly string[], ...sets: ReadonlyArray<WordSet>): string[] => words.filter((w) => !sets.some((s) => s.has(w)))
 const isFood = (name: string): boolean => KNOWN_FOODS.has(name) && !KINDS.has(name)
 
 /** The groups that these words name and nothing else, or undefined. */
@@ -110,8 +111,7 @@ function groupsOf(words: readonly string[]): readonly string[] | undefined {
 }
 
 /** Foods whose name alone is an allergen, but for wheat and milk: too many dishes are named after bread and cheese. */
-const isAllergenFood = (name: string): boolean =>
-  ['peanut', 'tree nut', 'sesame', 'egg', 'fish', 'shellfish', 'soy'].some((g) => [...ALLERGEN_ALIASES[g], ...MORE_NAMES[g].names].some((n) => wordsIn(n).join(' ') === name))
+const ALLERGEN_FOODS: WordSet = lazySet(() => ['peanut', 'tree nut', 'sesame', 'egg', 'fish', 'shellfish', 'soy'].flatMap((g) => [...ALLERGEN_ALIASES[g], ...MORE_NAMES[g].names]).map((n) => wordsIn(n).join(' ')))
 
 /** The groups or the food that these words name, or null. */
 function named(words: readonly string[]): string[] | null {
@@ -131,11 +131,11 @@ function named(words: readonly string[]): string[] | null {
   if (madeOf !== undefined) return [...madeOf]
   // "Butter milk", "cat fish". But a white fish is cod or tilapia, and not only the whitefish.
   if (isFood(words.join('')) && !(VARIETY.has(words[0]) && groupsOf(words.slice(-1)) !== undefined)) return [words.join('')]
-  if (barest.length < words.length && isAllergenFood(barest.join(' '))) return [barest.join(' ')]
+  if (barest.length < words.length && ALLERGEN_FOODS.has(barest.join(' '))) return [barest.join(' ')]
   if (bare.length < words.length) return named(bare)
   // "Wild salmon" and "baby shrimp": the recipe says "1 lb salmon". Smoked salmon is another product, and a recipe says that it is smoked.
   const plain = without(words, VARIETY)
-  if (plain.length < words.length && !words.includes('smoked') && isAllergenFood(plain.join(' '))) return [plain.join(' ')]
+  if (plain.length < words.length && !words.includes('smoked') && ALLERGEN_FOODS.has(plain.join(' '))) return [plain.join(' ')]
   return kindOf(words) ?? (recipesSay(words) ? [name] : null)
 }
 
@@ -184,7 +184,7 @@ function meaning(part: string): FoodTerm[] | null {
   if (both.length < 2) return (named(words) ?? listOf(without(words, STATE)))?.map((n) => ({ name: n, shown: shownAs(words, n) })) ?? null
   // "Eggs and milk" is a list, but "fish and chips" is a dish, and leaving out all fish would be wrong. So all parts must be allergens.
   const terms = both.flatMap((p) => meaning(p) ?? [{ name: '', shown: name }])
-  return terms.every((t) => allergenGroup(t.name) !== undefined || t.name === 'seed' || isAllergenFood(t.name)) ? terms : null
+  return terms.every((t) => allergenGroup(t.name) !== undefined || t.name === 'seed' || ALLERGEN_FOODS.has(t.name)) ? terms : null
 }
 
 /** The family's own word for a group ("nut"), when the group is all that these words name. */
