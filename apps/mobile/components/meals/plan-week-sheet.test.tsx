@@ -22,6 +22,9 @@ vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ timez
 vi.mock('../../hooks/mutations/useMealPlan', () => ({ useApplyMealPlan: () => ({ isPending: false }) }))
 vi.mock('./PlanOptionsPanel', () => ({ PlanOptionsPanel: () => null }))
 vi.mock('./PlanShoppingSummary', () => ({ PlanShoppingSummary: () => null }))
+const AI_OFF = { available: false, provider: 'anthropic', aside: false, onDismiss: () => {}, asking: false, message: null, canUndo: false }
+vi.mock('../../hooks/useAiPlan', () => ({ useAiPlan: () => AI_OFF }))
+vi.mock('./PlanAiPanel', () => ({ PlanAiPanel: () => null }))
 vi.mock('./PlanResultView', () => ({ PlanResultView: () => null }))
 vi.mock('./PlanSwapSheet', () => ({
   PlanSwapSheet: (props: { slot: string; minuteOfDay: number }) => {

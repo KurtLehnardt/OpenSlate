@@ -55,7 +55,7 @@ describe('AI recipes in a release', () => {
     // The guard gives a writer to whoever asks for one. Only the plan does, and it has no other task.
     expect(using(/\.writer\s*(?:\?\.)?\(|\bwriteNewRecipe\b/)).toEqual(['hooks/useAiPlan.ts', 'lib/recipe-ideas/new-recipe.ts'])
     expect(using(/generateJson\(\s*['"`]recipe/)).toEqual(['lib/recipe-ideas/new-recipe.ts'])
-    expect(using(/\breadPhoto\s*\(/)).toEqual([])
+    expect(using(/\.readPhoto\s*(?:\?\.)?\(/)).toEqual([])
     // The walk works: it finds the form, what the form imports, and most of the app.
     expect(files).toEqual(expect.arrayContaining(['app/recipe/new.tsx', 'lib/recipe-ideas/form-check.ts', 'components/recipe-ideas/AiMark.tsx', 'lib/db/client.ts']))
     expect(files.length).toBeGreaterThan(300)
