@@ -11,7 +11,7 @@ import { markRecipeStock } from './recipe-stock'
 const TODAY = '2026-10-14'
 const FOODS = [
   'chicken thighs', 'rice', 'onion', 'garlic', 'carrots', 'spinach', 'lemon', 'salt', 'black pepper', 'olive oil', 'butter', 'eggs', 'milk', 'cheddar cheese', 'ground cumin',
-  'fresh parsley', 'kosher salt', 'diced tomatoes', 'tomatoes', 'large eggs', 'water', 'scallions', 'brown sugar', 'salt and pepper', 'half and half', 'soy sauce',
+  'fresh parsley', 'kosher salt', 'diced tomatoes', 'tomatoes', 'large eggs', 'water', 'scallions', 'brown sugar', 'half and half', 'soy sauce',
 ]
 const FORMS = [(f: string) => `2 cups ${f}`, (f: string) => `1 lb ${f}, chopped`, (f: string) => f, (f: string) => `${f}, optional`, (f: string) => `1 tbsp ${f} or margarine`, (f: string) => `3 large ${f}`]
 const ODD = ['For the sauce:', '!!!', '', 'to taste']
@@ -42,11 +42,20 @@ describe('the counts of a suggestion', () => {
       ]
       const staples = FOODS.filter(() => chance(0.2))
       const screen = markRecipeStock({ recipe, pantry, staples, date: TODAY })
-      const [idea] = suggestMeals({ today: TODAY, recipes: [toPlannerRecipe(recipe)], pantry, staples }).ideas
+      const [idea] = suggestMeals({ today: TODAY, recipes: [toPlannerRecipe(recipe)], pantry, staples, constraints: {} }).ideas
       const total = screen.inPantry + screen.missing
       expect(idea.stock, JSON.stringify({ stored, pantry, staples })).toEqual(total === 0 ? null : { have: screen.inPantry, total })
       if (total > 0 && screen.missing > 0 && screen.inPantry > 0) different++
     }
     expect(different).toBeGreaterThan(200)
+  })
+
+  it('differ in one line: "salt and pepper" with both on hand, which the recipe screen calls missing', () => {
+    const recipe = { id: 'r', title: 'Dish', tags: [], ingredients: ['salt and pepper', '1 lb beef'] as unknown as RecipeRecord['ingredients'] }
+    const pantry = ['beef', 'one', 'two', 'three', 'four'].map((name) => ({ name, expiresOn: null }))
+    const staples = ['salt', 'black pepper']
+    const { inPantry, missing } = markRecipeStock({ recipe, pantry, staples, date: TODAY })
+    const [idea] = suggestMeals({ today: TODAY, recipes: [toPlannerRecipe(recipe)], pantry, staples, constraints: {} }).ideas
+    expect([inPantry, missing, idea.stock]).toEqual([1, 1, { have: 2, total: 2 }])
   })
 })

@@ -8,6 +8,8 @@ export {
   startSuggestMeals,
   suggestionDay,
   suggestMeals,
+  MAX_KEPT_LINES,
+  MAX_KEPT_NAMES,
   MIN_IDEAS,
   MIN_PANTRY_ITEMS,
   SUGGEST_POINTS,

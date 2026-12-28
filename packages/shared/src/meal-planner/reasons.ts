@@ -17,12 +17,12 @@ export const MAX_TO_BUY = 3
 export interface ReasonFacts {
   /** The day the text is read, as a day number. */
   today: number
-  /** What is on hand, counted as the recipe screen counts it. Null when the pantry is not in use or the recipe has no readable ingredient. */
-  stock: { have: number; total: number } | null
+  /** What is on hand, counted as the recipe screen counts it, and the lines that could not be read. Null when the pantry is not in use or the recipe has no readable ingredient. */
+  stock: { have: number; total: number; unreadable: number } | null
   /** The pantry item to use first, when one expires soon enough. */
   expiring: { name: string; day: number } | null
   favorite: boolean
-  /** The day it was last made, or null for never. */
+  /** The day it was last made, or null when the history of a year does not have it. */
   lastMadeDay: number | null
   /** It was made inside the no-repeat window, and the text must say so. */
   insideWindow: boolean
@@ -61,18 +61,31 @@ function inSentence(name: string): string {
     .join(' ')
 }
 
-/** 'middle-eastern' as "Middle Eastern". */
-function cuisineName(tag: string): string {
-  return tag
+/** What a line can leave behind as its name without being a food. */
+const NO_FOOD: ReadonlySet<string> = new Set(['to taste', 'as needed', 'as desired', 'if desired', 'see note', 'see notes'])
+
+/** False for "½", "1/2" and "to taste": nobody can buy them. */
+export function isFoodName(name: string): boolean {
+  return /\p{L}/u.test(name) && !NO_FOOD.has(name.trim().toLowerCase())
+}
+
+/** Cuisines that are not written as words with a capital. */
+const CUISINE_NAMES: ReadonlyMap<string, string> = new Map([['bbq', 'BBQ'], ['tex-mex', 'Tex-Mex']])
+
+/** 'middle-eastern' as "Middle Eastern food", 'soul-food' as "Soul Food". */
+function cuisineFood(tag: string): string {
+  const name = CUISINE_NAMES.get(tag) ?? tag
     .split('-')
     .filter(Boolean)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ')
+  return /food$/i.test(name) ? name : `${name} food`
 }
 
-function stockText({ have, total }: { have: number; total: number }): string | null {
+function stockText({ have, total, unreadable }: NonNullable<ReasonFacts['stock']>): string | null {
   if (total <= 0) return null
-  if (have >= total) return 'You have everything.'
+  // With a line that nobody could read, "everything" would be a guess.
+  if (have >= total) return unreadable > 0 ? null : 'You have everything.'
   return have * 2 >= total ? `You have ${have} of ${total} ingredients.` : null
 }
 
@@ -99,14 +112,14 @@ export function ideaSentences(facts: ReasonFacts): Sentence[] {
   if (facts.stock !== null) add('stock', stockText(facts.stock))
   if (facts.expiring !== null) add('expiring', `Use the ${inSentence(facts.expiring.name)} ${byDay(facts.expiring.day, facts.today)}.`)
   if (facts.favorite) add('favorite', 'A favorite.')
-  if (facts.lastMadeDay === null) add('never_made', 'Not planned before.')
+  if (facts.lastMadeDay === null) add('never_made', 'Not planned in the last year.')
   else {
     const days = facts.today - facts.lastMadeDay
     if (facts.insideWindow) add('made', madeText(days))
     else add('rested', restText(days))
   }
   if (facts.timesMade >= OFTEN_TIMES) add('often', 'You make this often.')
-  if (facts.cuisine !== null) add('cuisine', `You like ${cuisineName(facts.cuisine)} food.`)
+  if (facts.cuisine !== null) add('cuisine', `You like ${cuisineFood(facts.cuisine)}.`)
   const made = all.findIndex((s) => s.code === 'made')
   if (made >= MAX_SENTENCES) return [...all.slice(0, MAX_SENTENCES - 1), all[made]]
   return all.slice(0, MAX_SENTENCES)

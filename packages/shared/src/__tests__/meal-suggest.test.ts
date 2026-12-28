@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   createSuggestCache,
+  MAX_KEPT_LINES,
+  MAX_KEPT_NAMES,
   dayNumber,
   dayToDate,
   ideaSentences,
@@ -10,12 +12,15 @@ import {
   suggestMeals,
   toBuyText,
   type LeftOutRecipe,
+  type PlanInput,
   type ReasonFacts,
   type RecipeUse,
   type SuggestInput,
   type SuggestResult,
   type VersionedRecipe,
 } from '../meal-planner'
+import { pantryCoversIngredient } from '../ingredients'
+import { createAnalyzer } from '../meal-planner/analyze'
 import { findHermes, runBodyInHermes, srcPath } from './fixtures/hermes-harness'
 import { household, lcg, shuffled } from './fixtures/households'
 
@@ -120,7 +125,7 @@ function allWords(chosen: string, ingredient: string): boolean {
 
 /** One plain recipe per id. No pantry, so only the parts under test give points. */
 const dish = (id: string, tags: string[] = [], ingredients: string[] = [`1 lb ${id}`], more: Partial<VersionedRecipe> = {}) => r(id, `Dish ${id}`, tags, ingredients, more)
-const run = (recipes: VersionedRecipe[], over: Partial<SuggestInput> = {}) => suggestMeals({ today: TODAY, recipes, pantry: [], ...over })
+const run = (recipes: VersionedRecipe[], over: Partial<SuggestInput> = {}) => suggestMeals({ today: TODAY, recipes, pantry: [], constraints: {}, ...over })
 const one = (recipe: VersionedRecipe, over: Partial<SuggestInput> = {}) => {
   const s = run([recipe], over)
   expect(s.error).toBeUndefined()
@@ -245,6 +250,42 @@ describe('the parts of the score (section 4.3)', () => {
   })
 })
 
+describe('lines that nobody can read, or buy', () => {
+  const beef = { pantry: [...PANTRY, { name: 'beef' }] }
+  it('never "You have everything.", and no full points for stock, while a line is unreadable', () => {
+    const idea = one(dish('x', [], ['1 lb beef', '2 cups', '1 tbsp']), beef)
+    expect([idea.stock, idea.unreadable, idea.parts.stock, idea.toBuy]).toEqual([{ have: 1, total: 1 }, 2, 1, null])
+    expect(idea.sentences.map((s) => s.code)).toEqual(['never_made'])
+    for (const line of ['!!!', '1 1/2 lb', '2 x 400g', '1 cup']) {
+      const { unreadable, parts, sentences } = one(dish('x', [], ['1 lb beef', line]), beef)
+      expect([unreadable, parts.stock, sentences.map((s) => s.code)], line).toEqual([1, 1.5, ['never_made']])
+    }
+    const whole = one(dish('x', [], ['For the sauce:', '1 lb beef', '']), beef)
+    expect([whole.unreadable, whole.parts.stock, whole.sentences[0].text]).toEqual([0, 3, 'You have everything.'])
+    // What is known to be missing is still named.
+    const half = one(dish('x', [], ['1 lb beef', '1 lemon', '2 cups']), beef)
+    expect([half.sentences[0].text, half.parts.stock, half.toBuy]).toEqual(['You have 1 of 2 ingredients.', 1, 'To buy: lemon.'])
+  })
+
+  it('"to taste" and "½" are counted as on the recipe screen, but are not to buy', () => {
+    for (const line of ['to taste', '½', '1/2', '(see note)', 'as needed']) {
+      const idea = one(dish('x', [], ['1 lb beef', line]), beef)
+      expect([idea.stock, idea.missing, idea.toBuy, idea.parts.stock], line).toEqual([{ have: 1, total: 2 }, [], null, 1.5])
+    }
+    expect(one(dish('x', [], ['1 lb beef', '200 г курицы']), beef).missing).toEqual(['г курицы'])
+  })
+
+  it('"salt and pepper" is on hand when both are, and only then', () => {
+    const line = (text: string, staples: string[], pantry: SuggestInput['pantry'] = []) => one(dish('x', [], [text]), { pantry: [...PANTRY, ...pantry], staples }).stock!.have
+    for (const text of ['salt and pepper', 'Salt & pepper to taste', 'kosher salt and freshly ground black pepper']) {
+      expect([line(text, ['salt', 'pepper']), line(text, ['Salt', 'black pepper']), line(text, ['salt'], [{ name: 'Black pepper' }])], text).toEqual([1, 1, 1])
+      expect([line(text, ['salt']), line(text, ['black pepper']), line(text, ['salt'], [{ name: 'pepper', expiresOn: daysBefore(1) }])], text).toEqual([0, 0, 0])
+    }
+    expect([line('salt and pepper shrimp', ['salt', 'pepper']), line('pepper jack', ['salt', 'pepper'])]).toEqual([0, 0])
+    expect(one(dish('x', [], ['salt and pepper']), { pantry: PANTRY, staples: ['salt', 'pepper'] })).toMatchObject({ missing: [], toBuy: null, parts: { stock: 3, expiring: 0 } })
+  })
+})
+
 describe('the list', () => {
   it('three ideas are three different dinners: a recipe like one above it moves down', () => {
     const s = run([
@@ -273,7 +314,7 @@ describe('the list', () => {
   it('the wording does not depend on the order of tags or cuisines', () => {
     for (const mix of [(l: string[]) => l, (l: string[]) => [...l].reverse()]) {
       const s = run([dish('x', mix(['Thai', 'Greek'])), dish('y', mix(['Spicy', 'Old']))], { preferredCuisines: mix(['Thai', 'Greek']), constraints: { excludeTags: mix(['Spicy', 'Old']) } })
-      expect([text(s, 'x'), s.leftOut[0].reason]).toEqual(['Not planned before. You like Greek food.', 'Has the excluded tag "old"'])
+      expect([text(s, 'x'), s.leftOut[0].reason]).toEqual(['Not planned in the last year. You like Greek food.', 'Has the excluded tag "old"'])
     }
   })
 
@@ -328,6 +369,9 @@ describe('what is removed (section 4.2)', () => {
     // For a meal on Saturday, what is planned on Thursday counts too.
     expect(planned(1, { date: '2026-10-17' })).toBe('planned')
     expect(planned(10, { date: '2026-10-17' })).toBe('planned')
+    // A longer no-repeat window looks as far ahead as it looks back.
+    expect([13, 14].map((d) => planned(d, { constraints: { noRepeatDays: 14 } }))).toEqual(['planned', undefined])
+    expect([7, 8].map((d) => planned(d, { constraints: { noRepeatDays: 0 } }))).toEqual(['planned', undefined])
   })
 
   it('the no-repeat window, which is the planner\'s: 7 days apart is allowed', () => {
@@ -376,7 +420,7 @@ describe('what is removed (section 4.2)', () => {
 describe('empty and small cases (section 4.6)', () => {
   const nuts = [dish('n1', [], ['1 cup almonds']), dish('n2', [], ['1 cup walnuts'])]
   it('no recipes', () => {
-    expect(run([])).toEqual({ ideas: [], leftOut: [], relaxed: false, empty: 'no_recipes', pantryInUse: false })
+    expect(run([])).toEqual({ ideas: [], leftOut: [], relaxed: false, empty: 'no_recipes', pantryInUse: false, warnings: [] })
   })
   it('1 to 3 recipes: all that are allowed, the ones not made lately first', () => {
     const s = run([dish('a'), dish('b'), nuts[0]], { history: past({ a: { lastDate: daysBefore(3) } }), constraints: { excludeIngredients: ['nut'] } })
@@ -432,12 +476,14 @@ describe('bad input gives an empty result with an error, never an exception', ()
     ['nothing', undefined],
     ['a date that does not exist', { ...EXAMPLE, today: '2026-02-30' }],
     ['a meal date that does not exist', { ...EXAMPLE, date: 'Friday' }],
+    ['a meal date before today', { ...EXAMPLE, date: '2026-10-13' }],
+    ['no food settings', { ...EXAMPLE, constraints: undefined }],
     ['an unknown meal', { ...EXAMPLE, slot: 'brunch' }],
     ['tags that are no list', { ...EXAMPLE, constraints: { includeTags: 'vegetarian' } }],
     ['ingredients to leave out that are no list', { ...EXAMPLE, constraints: { excludeIngredients: 5 } }],
     ['a close match that throws', { ...EXAMPLE, chosen: ['x'], closeMatch: () => { throw new Error('no') } }],
   ])('%s', (_name, input) => {
-    expect(suggestMeals(input as SuggestInput)).toEqual({ ideas: [], leftOut: [], relaxed: false, empty: 'error', pantryInUse: false, error: expect.stringMatching(/./) })
+    expect(suggestMeals(input as SuggestInput)).toEqual({ ideas: [], leftOut: [], relaxed: false, empty: 'error', pantryInUse: false, warnings: [], error: expect.stringMatching(/./) })
   })
 
   it('the error is the message, also of something thrown that is no Error', () => {
@@ -450,6 +496,31 @@ describe('bad input gives an empty result with an error, never an exception', ()
       expect(ids(suggestMeals(example({ limit: bad })))).toHaveLength(3)
       expect(codeOf(suggestMeals(example({ constraints: { noRepeatDays: bad } })), 'tacos')).toBe('repeat')
     }
+  })
+
+  it('one ingredient to leave out that is bare text and not a list still counts, for the planner too', () => {
+    const recipes = [dish('nutty', [], ['1 cup peanut butter']), dish('beef')]
+    const constraints = { excludeIngredients: 'peanut' as unknown as string[] }
+    expect(run(recipes, { constraints }).leftOut.map((l) => [l.recipeId, l.reason])).toEqual([['nutty', 'Possibly contains peanut ("1 cup peanut butter")']])
+    const plan = planMeals({ recipes, pantry: [], startDate: TODAY, endDate: TODAY, slots: ['dinner'], householdSize: 1, seed: 1, constraints })
+    expect(plan.excluded.map((l) => l.recipeId)).toEqual(['nutty'])
+  })
+
+  it('a diet that is not known gives the warning of the planner, also from a kept cache', () => {
+    const cache = createSuggestCache()
+    const go = (dietaryRestrictions: unknown) => {
+      const constraints = { dietaryRestrictions: dietaryRestrictions as string[] }
+      const plan = planMeals({ recipes: [dish('tofu')], pantry: [], startDate: TODAY, endDate: TODAY, slots: ['dinner'], householdSize: 1, seed: 1, constraints })
+      const { warnings } = suggestMeals({ today: TODAY, pantry: [], recipes: [dish('tofu')], constraints }, cache)
+      expect(warnings).toEqual(plan.warnings)
+      return warnings.map((w) => w.message)
+    }
+    expect(go([])).toEqual([])
+    expect(go(['peanut allergy', 'vegan'])).toEqual(['Unknown dietary restriction "peanut allergy" ignored.'])
+    expect(go(['vegan'])).toEqual([])
+    expect(go(['fish allergy', 'vegan'])).toEqual(['Unknown dietary restriction "fish allergy" ignored.'])
+    expect(go('nut-free')).toEqual(['constraints.dietaryRestrictions is not a list. It was read as one restriction.'])
+    expect(go({ a: 1 })).toEqual(['constraints.dietaryRestrictions is not a list. It was ignored.'])
   })
 
   it('empty and odd food settings remove nothing, and the others still count', () => {
@@ -482,11 +553,11 @@ describe('the sentences (section 4.5)', () => {
     expect([13, 14, 27, 28, 59, 60, 300].map(rest)).toEqual([
       [], ['Not made for 2 weeks.'], ['Not made for 2 weeks.'], ['Not made for a month.'], ['Not made for a month.'], ['Not made for 2 months.'], ['Not made for 2 months.'],
     ])
-    expect(say({ lastMadeDay: null })).toEqual(['Not planned before.'])
+    expect(say({ lastMadeDay: null })).toEqual(['Not planned in the last year.'])
   })
 
   it('stock: everything, from half on, and nothing below half', () => {
-    const stock = (have: number, total: number) => say({ stock: { have, total } })
+    const stock = (have: number, total: number) => say({ stock: { have, total, unreadable: 0 } })
     expect([stock(9, 9), stock(8, 9), stock(4, 8), stock(5, 9), stock(4, 9), stock(0, 0), stock(0, 1)]).toEqual([
       ['You have everything.'], ['You have 8 of 9 ingredients.'], ['You have 4 of 8 ingredients.'], ['You have 5 of 9 ingredients.'], [], [], [],
     ])
@@ -510,24 +581,33 @@ describe('the sentences (section 4.5)', () => {
     expect(said([4], { date: '2026-10-15' })).toBe('Use the food0 by Sunday.')
   })
 
+  it('a cuisine reads as people write it', () => {
+    const like = (cuisine: string) => say({ cuisine })[0]
+    expect(['bbq', 'soul-food', 'seafood', 'tex-mex', 'thai'].map(like)).toEqual(['You like BBQ food.', 'You like Soul Food.', 'You like Seafood.', 'You like Tex-Mex food.', 'You like Thai food.'])
+  })
+
+  it('never says "everything" while a line is unreadable', () => {
+    expect([say({ stock: { have: 2, total: 2, unreadable: 1 } }), say({ stock: { have: 1, total: 2, unreadable: 1 } })]).toEqual([[], ['You have 1 of 2 ingredients.']])
+  })
+
   it('favorite, often from 4 times, cuisine', () => {
     expect(say({ favorite: true, timesMade: 4, cuisine: 'mexican' })).toEqual(['A favorite.', 'You make this often.'])
     expect(say({ timesMade: 3, cuisine: 'middle-eastern' })).toEqual(['You like Middle Eastern food.'])
   })
 
   it('at most two, in the order of the spec', () => {
-    const all: Partial<ReasonFacts> = { stock: { have: 1, total: 1 }, expiring: { name: 'milk', day: FACTS.today }, favorite: true, lastMadeDay: null, timesMade: 9, cuisine: 'thai' }
+    const all: Partial<ReasonFacts> = { stock: { have: 1, total: 1, unreadable: 0 }, expiring: { name: 'milk', day: FACTS.today }, favorite: true, lastMadeDay: null, timesMade: 9, cuisine: 'thai' }
     expect(say(all)).toEqual(['You have everything.', 'Use the milk today.'])
     expect(say({ ...all, stock: null })).toEqual(['Use the milk today.', 'A favorite.'])
-    expect(say({ ...all, stock: null, expiring: null })).toEqual(['A favorite.', 'Not planned before.'])
-    expect(say({ ...all, stock: null, expiring: null, favorite: false })).toEqual(['Not planned before.', 'You make this often.'])
+    expect(say({ ...all, stock: null, expiring: null })).toEqual(['A favorite.', 'Not planned in the last year.'])
+    expect(say({ ...all, stock: null, expiring: null, favorite: false })).toEqual(['Not planned in the last year.', 'You make this often.'])
   })
 
   it('a recipe from inside the window always says when it was made', () => {
     const made = (days: number, over: Partial<ReasonFacts> = {}) => say({ insideWindow: true, lastMadeDay: FACTS.today - days, ...over })
     expect([made(0), made(1), made(2)]).toEqual([['Made today.'], ['Made yesterday.'], ['Made 2 days ago.']])
-    expect(made(4, { stock: { have: 1, total: 1 }, expiring: { name: 'milk', day: FACTS.today }, favorite: true })).toEqual(['You have everything.', 'Made 4 days ago.'])
-    expect(made(4, { stock: { have: 1, total: 1 }, expiring: { name: 'milk', day: FACTS.today } })).toEqual(['You have everything.', 'Made 4 days ago.'])
+    expect(made(4, { stock: { have: 1, total: 1, unreadable: 0 }, expiring: { name: 'milk', day: FACTS.today }, favorite: true })).toEqual(['You have everything.', 'Made 4 days ago.'])
+    expect(made(4, { stock: { have: 1, total: 1, unreadable: 0 }, expiring: { name: 'milk', day: FACTS.today } })).toEqual(['You have everything.', 'Made 4 days ago.'])
     expect(made(20)).toEqual(['Made 20 days ago.'])
   })
 
@@ -640,6 +720,72 @@ describe('generated households', () => {
   })
 })
 
+describe('invisible characters hide nothing from the food rules', () => {
+  const plan = (recipe: VersionedRecipe, constraints: SuggestInput['constraints']) =>
+    planMeals({ recipes: [recipe], pantry: [], startDate: TODAY, endDate: TODAY, slots: ['dinner'], householdSize: 1, seed: 1, constraints }).excluded.map((e) => e.code)
+  it.each<[string, VersionedRecipe, SuggestInput['constraints']]>([
+    ['a zero-width space in an allergen', dish('x', [], ['1 cup pe\u200banuts']), { excludeIngredients: ['peanut'] }],
+    ['a soft hyphen', dish('x', [], ['1 cup pea\u00adnuts']), { excludeIngredients: ['peanut'] }],
+    ['a word joiner, for a term that is no group', dish('x', [], ['1 cup mush\u2060rooms']), { excludeIngredients: ['mushroom'] }],
+    ['a zero-width space that stands between two words', dish('x', [], ['1 cup wheat\u200bflour']), { excludeIngredients: ['gluten'] }],
+    ['the title', { ...dish('x', [], ['1 egg']), title: 'Pe\u200banut stew' }, { excludeIngredients: ['peanut'] }],
+    ['the title, for a term that is no group', { ...dish('x', [], ['1 egg']), title: 'Mush\u200broom stew' }, { excludeIngredients: ['mushroom'] }],
+    ['a heading', dish('x', [], ['For the pe\u200banut sauce:', '1 egg']), { excludeIngredients: ['peanut'] }],
+    ['the ingredient to leave out', dish('x', [], ['1 cup satay']), { excludeIngredients: ['pea\u200bnut'] }],
+    ['a group of two words', dish('x', [], ['1 cup almonds']), { excludeIngredients: ['tree\u200bnut'] }],
+    ['a diet', dish('x', [], ['1 lb be\u200bef']), { dietaryRestrictions: ['vegetarian'] }],
+    ['the title, for a diet', { ...dish('x', [], ['1 egg']), title: 'Be\u200bef stew' }, { dietaryRestrictions: ['vegetarian'] }],
+    ['a diet of words', dish('x', ['Halal'], ['4 slices ba\u200bcon']), { dietaryRestrictions: ['halal'] }],
+  ])('%s', (_name, recipe, constraints) => {
+    const codes = plan(recipe, constraints)
+    expect(codes).toHaveLength(1)
+    expect(run([recipe], { constraints }).leftOut.map((l) => l.code)).toEqual(codes)
+  })
+
+  it('and remove no recipe that is fine: a vegan title may name what it replaces', () => {
+    expect(plan({ ...dish('x', [], ['1 cup to\u00adfu']), title: 'No-egg\u200b salad' }, { dietaryRestrictions: ['vegan'] })).toEqual([])
+    expect(plan(dish('x', [], ['1 cup gluten\u200b-free flour']), { excludeIngredients: ['gluten'] })).toEqual([])
+  })
+})
+
+describe('the parts of the planner that the suggestions share', () => {
+  const plan = (recipes: VersionedRecipe[], over: Partial<PlanInput> = {}, days = 2) =>
+    planMeals({ recipes, pantry: [], startDate: TODAY, endDate: daysBefore(1 - days), slots: ['dinner'], householdSize: 1, seed: 1, options: { weights: { jitter: 0, topPicks: 1 } }, ...over })
+
+  it('the main ingredient is never an optional one', () => {
+    const recipes = [dish('a', [], ['beef, optional', '1 lb pork']), dish('b', [], ['1 lb beef'])]
+    expect(plan(recipes).slots[1].score!.mainRepeat).toBe(0)
+    expect(run(recipes).ideas.map((i) => i.listPenalty)).toEqual([0, 0])
+  })
+
+  it('an item that expires on the last day of the horizon still counts', () => {
+    const expiring = (days: number) => plan([dish('a', [], ['1 lb beef'])], { pantry: [{ name: 'beef', expiresOn: daysBefore(-days) }] }, 1).slots[0].score!.expiring
+    expect([expiring(5) > 0, expiring(6)]).toEqual([true, 0])
+  })
+
+  it('a preferred cuisine and a required tag are no repeat', () => {
+    const recipes = [dish('a', ['Thai']), dish('b', ['Thai'])]
+    const second = (over: Partial<PlanInput>) => plan(recipes, over).slots[1].score!.tagRepeat
+    expect([second({}), second({ preferredCuisines: ['Thai'] }), second({ constraints: { includeTags: ['thai'] } })]).toEqual([-1, 0, 0])
+  })
+
+  it('every line has the pantry items that `pantryCoversIngredient` gives it', () => {
+    const words = ['ground', 'fresh', 'large', 'kosher', 'black', 'cumin', 'parsley', 'salt', 'pepper', 'egg', 'tomatoes', 'diced', 'chicken', 'breast', 'light', 'brown', 'sugar']
+    const rnd = lcg(11)
+    const name = () => Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => words[Math.floor(rnd() * words.length)]).join(' ')
+    const pantry = Array.from({ length: 150 }, () => ({ name: name() }))
+    const analyzer = createAnalyzer(pantry)
+    let covered = 0
+    for (let i = 0; i < 400; i++) {
+      const line = `2 cups ${name()}, chopped`
+      const found = analyzer.analyzeLine(line)!.coverers.map(analyzer.nameOf)
+      expect(found.sort(), line).toEqual(pantry.map((p) => p.name).filter((p) => pantryCoversIngredient(p, line)).sort())
+      if (found.length > 0) covered++
+    }
+    expect(covered).toBeGreaterThan(100)
+  })
+})
+
 describe('no clock and no random number', () => {
   it('works when both throw', () => {
     const fail = () => { throw new Error('used') }
@@ -684,7 +830,7 @@ describe('the cache of the food rules', () => {
   it('scans again when the time of the last change is another one', () => {
     const cache = createSuggestCache()
     const kept = (updatedAt: string) => {
-      suggestMeals({ today: TODAY, pantry: [], recipes: [{ ...safe, updatedAt }] }, cache)
+      suggestMeals({ today: TODAY, pantry: [], recipes: [{ ...safe, updatedAt }], constraints: {} }, cache)
       return cache.food.results.get('x')!
     }
     const first = kept('1')
@@ -692,16 +838,30 @@ describe('the cache of the food rules', () => {
     expect(kept('2')).not.toBe(first)
   })
 
+  it('starts the kept lines and names new above their limits, and gives the same result', () => {
+    const cache = createSuggestCache()
+    const first = suggestMeals(EXAMPLE, cache)
+    const { lines, names } = cache
+    for (let i = lines.size; i < MAX_KEPT_LINES; i++) lines.set(`old ${i}`, null)
+    for (let i = names.size; i < MAX_KEPT_NAMES; i++) names.set(`old ${i}`, names.get('eggs')!)
+    suggestMeals(EXAMPLE, cache)
+    expect([cache.lines === lines, cache.names === names]).toEqual([true, true])
+    lines.set('one more', null)
+    names.set('one more', names.get('eggs')!)
+    expect(suggestMeals(EXAMPLE, cache)).toEqual(first)
+    expect([cache.lines.size < 100, cache.names.size < 100]).toEqual([true, true])
+  })
+
   it('forgets recipes that are gone', () => {
     const cache = createSuggestCache()
-    suggestMeals({ today: TODAY, pantry: [], recipes: [safe, dish('y')] }, cache)
-    suggestMeals({ today: TODAY, pantry: [], recipes: [safe] }, cache)
+    suggestMeals({ today: TODAY, pantry: [], recipes: [safe, dish('y')], constraints: {} }, cache)
+    suggestMeals({ today: TODAY, pantry: [], recipes: [safe], constraints: {} }, cache)
     expect([...cache.food.results.keys()]).toEqual(['x'])
   })
 
   it('a calculation that is overtaken by one with other settings does not spoil its results', () => {
     const cache = createSuggestCache()
-    const input = { today: TODAY, pantry: [], recipes: [nutty, dish('y'), dish('z')] }
+    const input = { today: TODAY, pantry: [], recipes: [nutty, dish('y'), dish('z')], constraints: {} }
     const slow = startSuggestMeals(input, cache)
     for (let i = 0; i < 3; i++) slow.step()
     expect(slow.result()).toBeNull()
@@ -715,6 +875,15 @@ describe('the cache of the food rules', () => {
 })
 
 describe('in small pieces', () => {
+  it('a job keeps the settings it was started with', () => {
+    const input = { today: TODAY, pantry: [], recipes: [dish('x', [], ['1 cup peanuts'])], constraints: {} }
+    const job = startSuggestMeals(input)
+    job.step()
+    expect(run(input.recipes, { constraints: { excludeIngredients: ['peanut'] } }).ideas).toEqual([])
+    while (job.step());
+    expect(ids(job.result()!)).toEqual(['x'])
+  })
+
   it('gives the same result, and has a stop for every recipe and every second new line', () => {
     const input = suggestInput(1)
     const lines = new Set(input.recipes.flatMap((x) => x.ingredients)).size
@@ -732,7 +901,7 @@ describe('in small pieces', () => {
 
   it('one piece reads at most two new lines, four known ones, or 16 pantry names', () => {
     const lines = Array.from({ length: 40 }, (_, i) => `1 lb food${i}`)
-    const input = { today: TODAY, recipes: [dish('x', [], lines)], pantry: Array.from({ length: 80 }, (_, i) => ({ name: `item ${i}` })) }
+    const input = { today: TODAY, recipes: [dish('x', [], lines)], pantry: Array.from({ length: 80 }, (_, i) => ({ name: `item ${i}` })), constraints: {} }
     const cache = createSuggestCache()
     const go = (i: SuggestInput) => {
       const job = startSuggestMeals(i, cache)
@@ -767,7 +936,9 @@ const hermes = findHermes()
 if (!hermes) console.warn('[meal-suggest] SKIPPED: the Hermes tests need the `hermes` CLI of react-native, which it ships for macOS only.')
 describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
   it('gives the same output as Node for the example and 60 households', () => {
-    const inputs = [EXAMPLE, ...SOME.slice(0, 60).map(suggestInput)]
+    const hidden = example({ recipes: [dish('x', [], ['1 cup pe\u200banuts']), dish('y', [], ['1 cup pea\u00adnuts'])], constraints: { excludeIngredients: ['peanut'] } })
+    expect(suggestMeals(hidden).empty).toBe('food_settings')
+    const inputs = [EXAMPLE, hidden, ...SOME.slice(0, 60).map(suggestInput)]
     const json = JSON.stringify(inputs.map((i) => ({ ...i, history: [...i.history!] })))
     const lines = runBodyInHermes(hermes!, srcPath('meal-planner/index.ts'), `${json}.forEach(function (i) { i.history = new Map(i.history); print(JSON.stringify(__entry.suggestMeals(i))) })`)
     expect(lines).toEqual(inputs.map((i) => JSON.stringify(suggestMeals(i))))

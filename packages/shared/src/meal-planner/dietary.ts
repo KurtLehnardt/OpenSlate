@@ -1,6 +1,6 @@
 import { singularizeWord } from '../ingredients'
 import { scanDiet } from '../recipe-import/diet'
-import { PASTA_SHAPES, normalizeTag } from './analyze'
+import { PASTA_SHAPES, normalizeTag, readings } from './analyze'
 
 /**
  * Household dietary restrictions (meal preferences, issue #173) as filters for
@@ -92,7 +92,8 @@ export function dietaryRules(input: unknown): DietaryRules {
 
 /** True when the recipe text shows meat or fish (vegetarian), or any animal product (vegan), or could not be read completely. */
 export function breaksVegDiet(mode: 'vegan' | 'vegetarian', title: string, ingredients: readonly string[]): boolean {
-  const evidence = scanDiet([title, ...ingredients])
+  const titles = readings(title)
+  const evidence = scanDiet([...titles, ...ingredients.flatMap(readings)], titles.length)
   return evidence.overBudget || (mode === 'vegan' ? evidence.blocksVegan : evidence.blocksVegetarian)
 }
 
@@ -146,7 +147,7 @@ function tokensOf(text: string): string[] {
 /** The first word of the kind a recipe's title or ingredient lines show (a recipe that fits has none), or null. Safe phrases are skipped. */
 export function dietBreaker(kind: WordScan, title: string, ingredients: readonly string[]): string | null {
   const rule = SCANS[kind]
-  for (const text of [title, ...ingredients]) {
+  for (const text of [title, ...ingredients].flatMap(readings)) {
     const t = tokensOf(text)
     const skip = new Array<boolean>(t.length).fill(false)
     for (const phrase of rule.safe) {

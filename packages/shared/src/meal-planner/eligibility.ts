@@ -1,7 +1,7 @@
 import { exclusionTermSteps, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type Analyzer, type ExclusionTerm } from './analyze'
 import { breaksVegDiet, dietaryRules, dietBreaker, type DietaryRules } from './dietary'
 import { finish, type Steps } from './steps'
-import { PLAN_SLOTS, type ExcludedRecipe, type PlannerConstraints, type PlannerRecipe, type PlanSlot } from './types'
+import { PLAN_SLOTS, type ExcludedRecipe, type PlannerConstraints, type PlanWarning, type PlannerRecipe, type PlanSlot } from './types'
 
 /**
  * The rules that remove a recipe: ids the family never wants, diets, excluded tags and
@@ -43,7 +43,8 @@ function ruleLists(constraints: FoodConstraints): RuleLists {
     includeTags: [...new Set([...(constraints.includeTags ?? []).map(normalizeTag).filter(Boolean), ...diet.includeTags])],
     excludeTags: new Set((constraints.excludeTags ?? []).map(normalizeTag).filter(Boolean)),
     excludeIds: new Set(constraints.excludeRecipeIds ?? []),
-    terms: [...(constraints.excludeIngredients ?? []), ...diet.excludeTerms].filter((t): t is string => typeof t === 'string'),
+    // "peanut" that arrived as bare text is a list of one, not of six letters.
+    terms: [...(typeof constraints.excludeIngredients === 'string' ? [constraints.excludeIngredients] : (constraints.excludeIngredients ?? [])), ...diet.excludeTerms].filter((t): t is string => typeof t === 'string'),
   }
 }
 
@@ -59,6 +60,13 @@ function* compileFoodRules({ terms, ...lists }: RuleLists): Steps<FoodRules> {
 
 export function foodRules(constraints: FoodConstraints): FoodRules {
   return finish(compileFoodRules(ruleLists(constraints)))
+}
+
+/** What was not understood in the household's diets. Nothing is enforced for it, so somebody must be told. */
+export function dietWarnings(given: unknown, diet: DietaryRules): PlanWarning[] {
+  const messages = diet.unknown.map((name) => `Unknown dietary restriction "${name}" ignored.`)
+  if (diet.notAList) messages.unshift('constraints.dietaryRestrictions is not a list.' + (typeof given === 'string' ? ' It was read as one restriction.' : ' It was ignored.'))
+  return messages.map((message) => ({ code: 'invalid_input', message }))
 }
 
 /** The ingredient lines of a recipe that are text. */
@@ -119,7 +127,7 @@ export function createFoodRuleCache(): FoodRuleCache {
 export function* cachedFoodRules(constraints: FoodConstraints, cache: FoodRuleCache): Steps<FoodRules> {
   const lists = ruleLists(constraints)
   const settings = JSON.stringify([lists.diet.restrictions, lists.includeTags, [...lists.excludeTags], lists.terms])
-  if (cache.settings === settings && cache.rules !== null) return { ...cache.rules, excludeIds: lists.excludeIds }
+  if (cache.settings === settings && cache.rules !== null) return { ...cache.rules, diet: lists.diet, excludeIds: lists.excludeIds }
   const rules = yield* compileFoodRules(lists)
   cache.settings = settings
   cache.rules = rules

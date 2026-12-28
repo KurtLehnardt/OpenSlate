@@ -848,17 +848,37 @@ export const ingredientKey = ingredientMatchKey
  *   pantryCoversIngredient('Tomatoes', '1 can diced tomatoes') === false
  */
 export function pantryCoversIngredient(pantryName: string, recipe: IngredientInput | string | null | undefined): boolean {
-  const item = parseRecipeIngredient(recipe).item
-  const pantryStorage = ingredientStorageKey(pantryName)
-  const recipeStorage = ingredientStorageKey(item)
+  return keysCover(ingredientKeys(pantryName), ingredientKeys(parseRecipeIngredient(recipe).item))
+}
+
+/** The two keys of one name. */
+export interface IngredientKeys {
+  readonly storage: string
+  /** Worked out when it is first read: most comparisons end before it is needed. */
+  readonly match: string
+}
+
+export function ingredientKeys(name: string): IngredientKeys {
+  let match: string | undefined
+  return {
+    storage: ingredientStorageKey(name),
+    get match() {
+      return (match ??= normalizeIngredientName(name))
+    },
+  }
+}
+
+/** `pantryCoversIngredient` on keys that the caller keeps, for comparing many pantry items with many lines. */
+export function keysCover(pantry: IngredientKeys, recipe: IngredientKeys): boolean {
+  const pantryStorage = pantry.storage
+  const recipeStorage = recipe.storage
   if (!pantryStorage || !recipeStorage) return false
   if (pantryStorage === recipeStorage) return true
   // Safe direction: a bare spice covers its ground form, a bare herb its fresh form.
   if (GROUND_DEFAULT_SPICES.has(pantryStorage) && recipeStorage === `ground ${pantryStorage}`) return true
   if (FRESH_HERBS.has(pantryStorage) && recipeStorage === `fresh ${pantryStorage}`) return true
-  if (normalizeIngredientName(pantryName) !== normalizeIngredientName(item)) return false
-  const pantryWords = new Set(pantryStorage.split(' '))
-  return recipeStorage.split(' ').every((w) => pantryWords.has(w))
+  const pantryWords = ` ${pantryStorage} `
+  return recipeStorage.split(' ').every((w) => pantryWords.includes(` ${w} `)) && pantry.match === recipe.match
 }
 
 /**

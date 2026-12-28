@@ -1,10 +1,12 @@
-import { ingredientStorageKey, normalizeIngredientName } from '../ingredients'
+import { normalizeIngredientName } from '../ingredients'
+import { ingredientKeys, type IngredientKeys } from '../ingredients/parse'
 import { createAnalyzer, createParseCache, normalizeTag, type AnalyzedRecipe, type Analyzer, type ParseCache } from './analyze'
 import { dayNumber, dayToDate, isWeekday } from './dates'
 import {
   cachedFoodRules,
   cachedWhyLeftOut,
   createFoodRuleCache,
+  dietWarnings,
   fitsSlots,
   recipeLines,
   recipesById,
@@ -14,9 +16,9 @@ import {
   type VersionedRecipe,
 } from './eligibility'
 import { NON_VARIETY_TAGS } from './planner'
-import { EXPIRY_SENTENCE_DAYS, ideaSentences, OFTEN_TIMES, toBuyText, type Sentence } from './reasons'
+import { EXPIRY_SENTENCE_DAYS, ideaSentences, isFoodName, OFTEN_TIMES, toBuyText, type Sentence } from './reasons'
 import type { Steps } from './steps'
-import { PLAN_SLOTS, type DateString, type ExcludedRecipe, type PlannerConstraints, type PlannerPantryItem, type PlanSlot } from './types'
+import { PLAN_SLOTS, type DateString, type ExcludedRecipe, type PlannerConstraints, type PlannerPantryItem, type PlanSlot, type PlanWarning } from './types'
 
 /**
  * Recipe suggestions from the family's own data (docs/specs/recipe-ideas.md, section 4).
@@ -32,7 +34,7 @@ export const SUGGEST_POINTS = Object.freeze({
   expiring: 1.5,
   /** For not having been made for `RESTED_DAYS`. */
   rested: 1,
-  /** Instead of `rested` for a recipe that was never made: below a proven one that rested, above one made two weeks ago. */
+  /** Instead of `rested` for a recipe without a last time in the history: below a proven one that rested, above one made two weeks ago. */
   neverMade: 0.7,
   favorite: 1,
   /** Instead of `favorite`, for a recipe made `OFTEN_TIMES` times in 180 days. */
@@ -57,8 +59,11 @@ export const MIN_PANTRY_ITEMS = 5
 export const MIN_IDEAS = 3
 /** Ideas for "What can I make?" when no limit is given. */
 const CHOSEN_LIMIT = 10
-/** A recipe planned this many days ahead is not suggested. */
+/** A recipe planned this many days after the meal is not suggested. A longer no-repeat window looks further ahead. */
 const PLANNED_DAYS = 7
+/** A cache with more parsed lines or names than this starts new: edited lines and renamed items would stay for good. 20,000 lines are 2,000 recipes of 10. */
+export const MAX_KEPT_LINES = 20_000
+export const MAX_KEPT_NAMES = 5_000
 /** 14:00: from here on it is too late for the slow cooker tonight. */
 export const TOO_LATE_MINUTE = 14 * 60
 /** 20:00: from here on the suggestion is for tomorrow. */
@@ -74,11 +79,15 @@ const BASIC_INGREDIENTS: ReadonlySet<string> = new Set(
   ].map((n) => normalizeIngredientName(n)),
 )
 
+/** The words of "salt and pepper", "salt & pepper" and "salt and ground black pepper", as match keys have them. */
+const SALT_AND_PEPPER_WORDS: ReadonlySet<string> = new Set(['salt', 'and', 'pepper', 'black', 'ground', 'cracked'])
+const PEPPERS = ['pepper', 'black pepper', 'ground pepper', 'ground black pepper']
+
 // --- the interface ----------------------------------------------------------------------------------------------
 
 /** When one recipe was on the table, as the meal history of the app gives it. A planned meal counts as made. */
 export interface RecipeUse {
-  /** The last day before today, or null. */
+  /** The last day before today, or null when the history, which goes back a year, has none. */
   lastDate: DateString | null
   /** Meals in the last 180 days. */
   count: number
@@ -96,14 +105,14 @@ export interface SuggestInput {
   today: DateString
   /** Minutes since midnight, 0 to 1439. Without it, no time of day matters. */
   minuteOfDay?: number | null
-  /** The day of the meal. Default: today. */
+  /** The day of the meal, today or later. Default: today. */
   date?: DateString
   /** Default: dinner. */
   slot?: PlanSlot
-  /** By recipe id. A recipe without an entry was never made. */
+  /** By recipe id. A recipe without an entry was not made in the time the history covers. */
   history?: ReadonlyMap<string, RecipeUse>
-  /** The same constraints the planner gets. */
-  constraints?: FoodConstraints & Pick<PlannerConstraints, 'noRepeatDays'>
+  /** The same constraints the planner gets. Required, so that nobody forgets an allergy: a household without any gives `{}`. */
+  constraints: FoodConstraints & Pick<PlannerConstraints, 'noRepeatDays'>
   preferredCuisines?: readonly string[]
   /** "Not tonight": gone until tomorrow. */
   dismissedRecipeIds?: readonly string[]
@@ -146,6 +155,8 @@ export interface Suggestion {
   listPenalty: number
   /** On hand and needed, counted as the recipe screen does (`markRecipeStock`). Null when the pantry is not in use or no ingredient is readable. */
   stock: { have: number; total: number } | null
+  /** Lines that could not be read ("2 cups"). They are not in `stock`, cost points like a missing ingredient, and with one the text never says that everything is there. */
+  unreadable: number
   /** Names of the ingredients to buy, each once. Empty when `stock` is null. */
   missing: string[]
   /** At most two sentences. */
@@ -179,6 +190,8 @@ export interface SuggestResult {
   empty: EmptyReason | null
   /** False when the pantry is not in use: stock and expiry then count for nothing and are not mentioned. */
   pantryInUse: boolean
+  /** Food settings that were not understood, so nothing is enforced for them. The planner's warnings. */
+  warnings: PlanWarning[]
   /** What went wrong, for the log. There are no ideas then. */
   error?: string
 }
@@ -190,7 +203,7 @@ export interface SuggestResult {
 export interface SuggestCache {
   lines: ParseCache
   food: FoodRuleCache
-  names: Map<string, string>
+  names: Map<string, IngredientKeys>
 }
 
 export function createSuggestCache(): SuggestCache {
@@ -215,7 +228,14 @@ export function suggestMeals(input: SuggestInput, cache?: SuggestCache): Suggest
   return job.result()!
 }
 
-/** `suggestMeals` in small pieces: call `step` until it returns false, and look at the clock between the calls. */
+/**
+ * `suggestMeals` in small pieces: call `step` until it returns false, and look at the clock between the calls.
+ *
+ * A job keeps the settings it was started with. When an allergy, a diet or any other part of the
+ * input changes while it runs, the caller must drop the job and start a new one: its result would
+ * follow the old settings. The same goes for a result that is already shown. Do not change the
+ * input object in place.
+ */
 export function startSuggestMeals(input: SuggestInput, cache: SuggestCache = createSuggestCache()): SuggestJob {
   const steps = suggest(input, cache)
   let result: SuggestResult | null = null
@@ -227,7 +247,7 @@ export function startSuggestMeals(input: SuggestInput, cache: SuggestCache = cre
         if (!step.done) return true
         result = step.value
       } catch (error) {
-        result = { ideas: [], leftOut: [], relaxed: false, empty: 'error', pantryInUse: false, error: error instanceof Error ? error.message : String(error) }
+        result = { ideas: [], leftOut: [], relaxed: false, empty: 'error', pantryInUse: false, warnings: [], error: error instanceof Error ? error.message : String(error) }
       }
       return false
     },
@@ -289,24 +309,33 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const today = dayNumber(input.today)
   const day = input.date === undefined ? today : dayNumber(input.date)
   if (today === null || day === null) throw new Error('today and date must be real YYYY-MM-DD dates')
+  if (day < today) throw new Error('date must not be before today')
   const slot = input.slot ?? 'dinner'
   if (!(PLAN_SLOTS as readonly string[]).includes(slot)) throw new Error(`unknown meal "${String(slot)}"`)
-  const constraints = input.constraints ?? {}
+  const { constraints } = input
+  // Without the food settings nobody knows what the family may eat.
+  if (!constraints || typeof constraints !== 'object') throw new Error('constraints are missing')
   const noRepeat = resolveNoRepeatDays(constraints.noRepeatDays)
+
+  if (cache.lines.size > MAX_KEPT_LINES) cache.lines = createParseCache()
+  if (cache.names.size > MAX_KEPT_NAMES) cache.names = new Map()
+  // A job that is overtaken by another one keeps the maps it started with.
+  const { lines: keptLines, names: keptNames } = cache
 
   // The lists are sorted, so that not even the wording of a reason depends on their order.
   const rules = yield* cachedFoodRules(
-    { ...constraints, includeTags: sorted(constraints.includeTags), excludeTags: sorted(constraints.excludeTags), excludeIngredients: sorted(constraints.excludeIngredients) },
+    { ...constraints, includeTags: sorted(constraints.includeTags), excludeTags: sorted(constraints.excludeTags), excludeIngredients: sorted(constraints.excludeIngredients), dietaryRestrictions: sorted(constraints.dietaryRestrictions) },
     cache.food,
   )
   const foodResults = cache.food.results
 
   // --- what is on hand. Staples and chosen ingredients go into the analyzer as pantry items: comparing them with every line takes seconds for 300 recipes.
-  const key = (name: string): string => {
-    let k = cache.names.get(name)
-    if (k === undefined) cache.names.set(name, (k = ingredientStorageKey(name)))
+  const keysOf = (name: string): IngredientKeys => {
+    let k = keptNames.get(name)
+    if (k === undefined) keptNames.set(name, (k = ingredientKeys(name)))
     return k
   }
+  const key = (name: string): string => keysOf(name).storage
   const pantry = (input.pantry ?? []).filter((p) => p && typeof p.name === 'string')
   const staples = names(input.staples)
   const chosen: string[] = []
@@ -321,10 +350,12 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const good = pantry.filter((p) => key(p.name) !== '' && (dayNumber(p.expiresOn) ?? day) >= day)
   const counted = good.filter((p) => !stapleKeys.has(key(p.name))).length
   const pantryInUse = counted >= MIN_PANTRY_ITEMS || chosen.length > 0
-  const analyzer = createAnalyzer(pantryInUse ? [...pantry, ...always.map((name) => ({ name }))] : [], cache.lines, key)
+  const analyzer = createAnalyzer(pantryInUse ? [...pantry, ...always.map((name) => ({ name }))] : [], keptLines, keysOf)
   const notOnlyStaples = new Set([...good.map((p) => p.name), ...chosen])
+  const onHand = (name: string) => analyzer.usableCoverer(analyzer.analyzeLine(name)!, day) >= 0
+  const saltAndPepper = onHand('salt') && PEPPERS.some(onHand)
   yield
-  const chosenAnalyzer = chosen.length > 0 ? createAnalyzer(chosen.map((name) => ({ name })), cache.lines, key) : null
+  const chosenAnalyzer = chosen.length > 0 ? createAnalyzer(chosen.map((name) => ({ name })), keptLines, keysOf) : null
 
   // --- read every recipe. All of them, because one that is left out may be yesterday's dinner.
   const { byId } = recipesById(input.recipes)
@@ -332,6 +363,8 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
   const neutral = new Set([...NON_VARIETY_TAGS, 'favorite', ...rules.includeTags, ...cuisines])
   const kindsOf = (a: AnalyzedRecipe) => [...a.tags].filter((t) => !neutral.has(t))
   const dismissed = new Set(input.dismissedRecipeIds ?? [])
+  // As far ahead as the planner looks: it would not plan the recipe twice inside the window either.
+  const plannedUntil = day + Math.max(PLANNED_DAYS, noRepeat - 1)
   const leftOut: LeftOutRecipe[] = []
   const nearby: Array<Pick<Candidate, 'a' | 'kinds'>> = []
   const passed: Array<Pick<Candidate, 'id' | 'recipe' | 'a' | 'past' | 'gap'>> = []
@@ -342,7 +375,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
     // A stop after two new lines, or four that were parsed before: those still have to be looked up in the pantry.
     let work = 0
     for (const line of recipeLines(recipe)) {
-      work += cache.lines.has(line) ? 1 : 2
+      work += keptLines.has(line) ? 1 : 2
       analyzer.analyzeLine(line)
       if (work < 4) continue
       work = 0
@@ -356,7 +389,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
     const food = cachedWhyLeftOut(id, recipe, a, rules, analyzer, foodResults)
     if (food !== null) leftOut.push(food)
     else if (!fitsSlots(a.tags)[slot]) leftOut.push({ recipeId: id, code: 'slot_fit', reason: `Not for ${slot}` })
-    else if (past.upcoming.some((d) => d >= today && d <= day + PLANNED_DAYS)) leftOut.push({ recipeId: id, code: 'planned', reason: 'Planned already' })
+    else if (past.upcoming.some((d) => d >= today && d <= plannedUntil)) leftOut.push({ recipeId: id, code: 'planned', reason: 'Planned already' })
     else if (dismissed.has(id)) leftOut.push({ recipeId: id, code: 'dismissed', reason: 'Dismissed today' })
     else passed.push({ id, recipe, a, past, gap: past.lastMade === null ? null : Math.max(0, day - past.lastMade) })
     yield
@@ -373,7 +406,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
       leftOut.push({ recipeId: id, code: 'not_chosen', reason: 'Uses none of the chosen ingredients' })
       continue
     }
-    const stock = stockOf(a, day, analyzer, notOnlyStaples)
+    const stock = stockOf(a, day, analyzer, notOnlyStaples, saltAndPepper)
     const kinds = kindsOf(a)
     const cuisine = cuisines.find((c) => a.tags.has(c)) ?? null
     const parts: SuggestParts = {
@@ -432,10 +465,11 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
       parts: c.parts,
       listPenalty,
       stock,
+      unreadable: c.stock.unreadable,
       missing,
       sentences: ideaSentences({
         today,
-        stock,
+        stock: stock && { ...stock, unreadable: c.stock.unreadable },
         expiring: c.stock.expiring,
         favorite: isFavorite(c.recipe, c.a),
         lastMadeDay: c.past.lastMade,
@@ -448,7 +482,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
       relaxed,
     }
   })
-  return { ideas, leftOut, relaxed: ideas.some((i) => i.relaxed), empty: ideas.length > 0 ? null : emptyReason(ids.length, leftOut), pantryInUse }
+  return { ideas, leftOut, relaxed: ideas.some((i) => i.relaxed), empty: ideas.length > 0 ? null : emptyReason(ids.length, leftOut), pantryInUse, warnings: dietWarnings(constraints.dietaryRestrictions, rules.diet) }
 }
 
 /** A copy in one fixed order. What is not a list is passed on as it is: the food rules must see it, not lose it. */
@@ -479,10 +513,15 @@ function pastOf(use: RecipeUse | undefined): Past {
 }
 
 interface Stock {
-  /** As the recipe screen counts (`markRecipeStock`): an optional line only when the pantry has it. A staple is not enough, and a missing one is not to buy. */
+  /**
+   * As the recipe screen counts (`markRecipeStock`): an optional line only when the pantry has it. A staple is not enough, and a missing one is not to buy.
+   * One difference: "salt and pepper" is on hand when salt and pepper are, which the screen calls missing.
+   */
   have: number
   total: number
+  unreadable: number
   missing: string[]
+  /** Of the readable lines and the unreadable ones: an ingredient nobody can name may be missing, so the points are never full with one. */
   weight: number
   weightOnHand: number
   urgency: number
@@ -490,9 +529,12 @@ interface Stock {
   expiring: { name: string; day: number } | null
 }
 
-/** `notOnlyStaples`: the names of the pantry items that are still good, and the chosen ingredients. */
-function stockOf(a: AnalyzedRecipe, day: number, analyzer: Analyzer, notOnlyStaples: ReadonlySet<string>): Stock {
-  const out: Stock = { have: 0, total: 0, missing: [], weight: 0, weightOnHand: 0, urgency: 0, expiring: null }
+const isSaltAndPepper = (words: readonly string[]): boolean => words.includes('salt') && words.includes('pepper') && words.every((w) => SALT_AND_PEPPER_WORDS.has(w))
+
+/** `notOnlyStaples`: the names of the pantry items that are still good, and the chosen ingredients. `saltAndPepper`: both are on hand. */
+function stockOf(a: AnalyzedRecipe, day: number, analyzer: Analyzer, notOnlyStaples: ReadonlySet<string>, saltAndPepper: boolean): Stock {
+  const unreadable = a.unparseable.length
+  const out: Stock = { have: 0, total: 0, unreadable, missing: [], weight: unreadable, weightOnHand: 0, urgency: 0, expiring: null }
   const missingKeys = new Set<string>()
   const used = new Set<number>()
   for (const line of a.lines) {
@@ -508,13 +550,15 @@ function stockOf(a: AnalyzedRecipe, day: number, analyzer: Analyzer, notOnlyStap
     const weight = BASIC_INGREDIENTS.has(line.key) ? BASIC_WEIGHT : 1
     out.total++
     out.weight += weight
-    if (item < 0) {
-      if (!missingKeys.has(line.key)) out.missing.push(line.parsed.item)
+    if (item < 0 && !(saltAndPepper && isSaltAndPepper(line.keyWords))) {
+      // "to taste" and "½" count as missing on the recipe screen, but nobody can buy them.
+      if (!missingKeys.has(line.key) && isFoodName(line.parsed.item)) out.missing.push(line.parsed.item)
       missingKeys.add(line.key)
       continue
     }
     out.have++
     out.weightOnHand += weight
+    if (item < 0) continue
     const expires = analyzer.expiresDayOf(item)
     if (expires === null || expires - day > EXPIRY_DAYS || used.has(item)) continue
     used.add(item)

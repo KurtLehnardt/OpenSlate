@@ -1,6 +1,6 @@
 import { createAnalyzer, normalizeTag, type AnalyzedRecipe } from './analyze'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
-import { fitsSlots, foodRules, recipesById, resolveNoRepeatDays, whyLeftOut } from './eligibility'
+import { dietWarnings, fitsSlots, foodRules, recipesById, resolveNoRepeatDays, whyLeftOut } from './eligibility'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
 import {
@@ -219,8 +219,7 @@ function plan(input: PlanInput): MealPlan {
 
   const rules = foodRules(constraints)
   const { diet, includeTags } = rules
-  if (diet.notAList) warn({ code: 'invalid_input', message: 'constraints.dietaryRestrictions is not a list.' + (typeof constraints.dietaryRestrictions === 'string' ? ' It was read as one restriction.' : ' It was ignored.') })
-  for (const name of diet.unknown) warn({ code: 'invalid_input', message: `Unknown dietary restriction "${name}" ignored.` })
+  for (const w of dietWarnings(constraints.dietaryRestrictions, diet)) warn(w)
   const preferredCuisines = [...new Set((Array.isArray(input.preferredCuisines) ? input.preferredCuisines : []).map(normalizeTag).filter(Boolean))].sort()
   const maxPrep =
     typeof constraints.maxWeekdayPrepMinutes === 'number' && Number.isFinite(constraints.maxWeekdayPrepMinutes)
