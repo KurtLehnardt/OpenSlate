@@ -1,4 +1,4 @@
-import type { RecipeIngredient } from '@skylite/shared'
+import { canonicalUnit, type RecipeIngredient } from '@skylite/shared'
 import { recipeImageFileNameOf } from './recipe-image'
 
 /** One entry per non-empty line; surrounding whitespace trimmed. */
@@ -35,6 +35,11 @@ export interface StoredIngredient {
   /** Text elsewhere in the entry. The food rules must see it. It is no ingredient to buy. */
   unreadText: readonly string[]
   /**
+   * A quantity or unit with words that are no unit. It is in the line too, but the food rules must also see it by itself:
+   * the unit "peanut" before "free range eggs" would read as "peanut free".
+   */
+  amountWords: readonly string[]
+  /**
    * False when the entry has no text where the ingredient belongs, or holds more than texts: in `{ allergens: { peanut:
    * true } }` the food is the name of a field. What was found is not all that the entry says, so a person must look.
    */
@@ -60,22 +65,31 @@ function textsIn(value: unknown): string[] {
 
 const amountText = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && v !== 0 ? String(v) : '')
 
+/** True for "2", "1/2", "cups" and "8 fl oz", and false for "large" and "peanut". */
+const isAmount = (text: string): boolean => {
+  if (!/\p{L}/u.test(text)) return true
+  return canonicalUnit(text) !== null || canonicalUnit(text.replace(/^[^\p{L}]+/u, '')) !== null
+}
+
 function readEntry(entry: unknown): StoredIngredient {
-  if (typeof entry === 'string') return { entry, lines: isText(entry) ? [entry] : [], unreadText: NONE, readable: isText(entry) }
+  if (typeof entry === 'string') return { entry, lines: isText(entry) ? [entry] : [], unreadText: NONE, amountWords: NONE, readable: isText(entry) }
   const fields = (entry ?? {}) as Record<string, unknown>
   const { item } = fields
-  if (typeof item !== 'string') return { entry, lines: [], unreadText: textsIn(entry), readable: false }
+  if (typeof item !== 'string') return { entry, lines: [], unreadText: textsIn(entry), amountWords: NONE, readable: false }
   const text = ingredientsToText([{ item, quantity: amountText(fields.quantity), unit: amountText(fields.unit) }])
   // Every ingredient of every recipe comes by here for each calculation, so a healthy one makes no lists that stay empty.
   let unreadText = NONE
+  let amountWords = NONE
   let readable = isText(item)
   for (const key in fields) {
-    const isAmount = key === 'quantity' || key === 'unit'
-    const type = typeof fields[key]
-    if (type !== 'string' && fields[key] != null && !(isAmount && type === 'number')) readable = false
-    if (key !== 'item' && !(isAmount && type === 'string')) unreadText = [...unreadText, ...textsIn(fields[key])]
+    if (key === 'item') continue
+    const value = fields[key]
+    const ofAmount = key === 'quantity' || key === 'unit'
+    if (typeof value !== 'string' && value != null && !(ofAmount && typeof value === 'number')) readable = false
+    if (!ofAmount || typeof value !== 'string') unreadText = [...unreadText, ...textsIn(value)]
+    else if (!isAmount(value)) amountWords = [...amountWords, ...splitLines(value)]
   }
-  return { entry, lines: isText(item) && !text.includes('\n') ? [text] : text.split('\n').filter(isText), unreadText, readable }
+  return { entry, lines: isText(item) && !text.includes('\n') ? [text] : text.split('\n').filter(isText), unreadText, amountWords, readable }
 }
 
 /**
@@ -84,7 +98,7 @@ function readEntry(entry: unknown): StoredIngredient {
  * cannot be read.
  */
 export function readIngredients(stored: unknown): StoredIngredient[] {
-  return Array.isArray(stored) ? Array.from(stored as unknown[], readEntry) : [{ entry: stored, lines: [], unreadText: textsIn(stored), readable: false }]
+  return Array.isArray(stored) ? Array.from(stored as unknown[], readEntry) : [{ entry: stored, lines: [], unreadText: textsIn(stored), amountWords: NONE, readable: false }]
 }
 
 /** How many entries cannot be read. */
@@ -114,7 +128,7 @@ export interface KeptIngredient {
 export function ingredientsToForm(stored: unknown): { text: string; kept: KeptIngredient[] } {
   const kept: KeptIngredient[] = []
   const lines = readIngredients(stored).flatMap((e) => {
-    if (e.readable && e.unreadText.length === 0) return e.lines
+    if (e.readable && e.unreadText.length === 0 && (e.amountWords.length === 0 || e.lines.length !== 1)) return e.lines
     const line = e.readable && e.lines.length === 1 ? shownIngredient(e).trim() : `Could not be read: ${JSON.stringify(e.entry)}`
     kept.push({ line, entry: e.entry })
     return [line]

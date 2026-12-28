@@ -101,6 +101,8 @@ const WITH_TEXT: [string, unknown][] = [
   ['an amount that is not text', { item: 'sauce', quantity: { text: '1 cup peanut butter' }, unit: '' }],
   // "Peanut" and "free range eggs" are two texts. Joined they would read as "peanut free".
   ['texts that are not one sentence', { item: ['peanut', 'free range eggs'] }],
+  ['a food for a unit', { item: 'free range eggs', quantity: '1', unit: 'peanut' }],
+  ['a food in the quantity', { item: 'free range eggs', quantity: '2 peanut', unit: '' }],
   ['plain text', '2 tbsp peanut butter'],
 ]
 const WITHOUT_TEXT: [string, unknown][] = [
@@ -177,6 +179,13 @@ describe('an entry whose line is changed in the form', () => {
       expect(recipeDietProblem(recipe('a', ingredients), NUT_FREE)).toContain('Possibly contains')
       expect(checkRecipe(toPlannerRecipe(recipe('a', ingredients)), 'dinner', TODAY, storedFoodRules(NUT_FREE)).refused).toBe('unsuitable')
     }
+  })
+})
+
+describe('an entry whose line stays as it is in the form', () => {
+  it.each(WITH_TEXT)('is still held against the food rules: %s', (_what, entry) => {
+    const { text, kept } = ingredientsToForm([RICE, entry])
+    for (const [place, says] of Object.entries(PLACES)) expect(says(ingredientsFromForm(text, kept), NUT_FREE), place).toBeNull()
   })
 })
 

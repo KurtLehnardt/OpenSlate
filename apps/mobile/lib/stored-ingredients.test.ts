@@ -51,6 +51,18 @@ describe('readIngredients', () => {
     ])
   })
 
+  it('gives the rules the words of an amount that are no unit, and changes nothing else for them', () => {
+    const amounts = [['2', 'cups'], ['1 1/2', 'Tbsp.'], ['8 fl oz', ''], ['', ''], ['½', 'T'], ['2', 'large'], ['1 dozen', '']]
+    const stored = amounts.map(([quantity, unit]) => ({ item: 'free range eggs', quantity, unit }))
+    expect(readIngredients(stored).map((e) => e.amountWords)).toEqual([[], [], [], [], [], ['large'], ['1 dozen']])
+    expect(readIngredients(stored).every((e) => e.readable && e.unreadText.length === 0)).toBe(true)
+    expect(readIngredients(stored).map(shownIngredient)).toEqual(stored.map((i) => ingredientsToText([i])))
+    expect(ingredientsToForm(stored).text).toBe(ingredientsToText(stored))
+    expect(toPlannerRecipe({ id: 'a', title: 'Eggs', tags: [], ingredients: stored.slice(0, 5) })).not.toHaveProperty('unreadText')
+    // An item of two lines stays two lines in the form.
+    expect(ingredientsToForm([{ item: 'eggs\nmilk', quantity: '2', unit: 'large' }])).toEqual({ text: '2 large eggs\nmilk', kept: [] })
+  })
+
   it('reads an entry with very many values', () => {
     const many = Array.from({ length: 300_000 }, () => 'rice')
     for (const names of [many, [many.join('\n')]]) {
