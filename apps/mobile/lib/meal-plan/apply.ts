@@ -73,6 +73,7 @@ import {
 import { mealCalendarEvent, type HouseholdSettings } from './calendar'
 import { linkedRecipeIds } from '../meal-dishes'
 import { seriesOccurrences } from '../meal-series'
+import { isFavorite } from '../recipe-ideas/favorite'
 
 /** A slot of the plan: `YYYY-MM-DD` plus meal slot. */
 export interface SlotRef {
@@ -200,7 +201,8 @@ export function toPlannerRecipe(r: Pick<RecipeRecord, 'id' | 'title' | 'ingredie
     }
     return []
   })
-  return { id: r.id, title: r.title, ingredients: lines, tags: Array.isArray(r.tags) ? r.tags : [] }
+  const tags = Array.isArray(r.tags) ? r.tags : []
+  return { id: r.id, title: r.title, ingredients: lines, tags, ...(isFavorite(tags) ? { favorite: true } : {}) }
 }
 
 /** Thrown inside the transaction for an expected problem: rolls back, then is returned as `{ ok: false }`. */
