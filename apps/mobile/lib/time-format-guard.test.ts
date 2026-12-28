@@ -64,7 +64,13 @@ const RULES: Rule[] = [
       'lib/screensaver/clock.ts': 'the date line (weekday, month, day); the time goes through formatTime',
     },
   },
-  { name: 'AM / PM / am / pm text', pattern: /\b(?:AM|PM|am|pm|a\.m\.|p\.m\.)(?![\w-])/ },
+  {
+    name: 'AM / PM / am / pm text',
+    pattern: /\b(?:AM|PM|am|pm|a\.m\.|p\.m\.)(?![\w-])/,
+    allow: {
+      'lib/recipe-ideas/spoken.ts': 'the verb in "I am out of milk", read from speech; no time',
+    },
+  },
   { name: 'hand-made 12-hour conversion of getHours()', pattern: /getHours\(\)[^\n;]*(?:%\s*12|[<>]=?\s*12)/ },
   { name: 'hand-made 12-hour conversion (h % 12 / h > 12)', pattern: /\b(?:h|hour|hours)\s*(?:%\s*12\b|[<>]=?\s*12\b)/ },
   {

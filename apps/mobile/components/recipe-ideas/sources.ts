@@ -1,17 +1,29 @@
 /**
  * The other ways to add ingredients, and a new recipe from them (docs/specs/recipe-ideas.md 5.2).
  * "What can I make?" shows one only where `ideaCapabilities` says 'show' and a component is here.
- * PR 8 adds `speak`, PR 9 `photo`, PR 11 `newRecipe`.
+ * PR 9 adds `photo`, PR 11 `newRecipe`.
  */
 import type { ComponentType } from 'react';
+import type { KnownNames } from '../../lib/recipe-ideas/chosen';
+import { SpeakSource } from './SpeakSource';
 
 export interface IngredientSourceProps {
   /** Add ingredient names to the chosen chips. */
   onAdd: (names: readonly string[]) => void;
 }
 
+export interface SpeakSourceProps extends IngredientSourceProps {
+  /** Names somebody said they don't have. They count for this search only. */
+  onMissing: (names: readonly string[]) => void;
+  /** The family's own ingredient names. */
+  known: KnownNames;
+  /** Whether this is the source in use. When another one is chosen, the microphone goes off. */
+  selected: boolean;
+  onSelect: () => void;
+}
+
 export const LATER_SOURCES: {
-  speak?: ComponentType<IngredientSourceProps>;
+  speak?: ComponentType<SpeakSourceProps>;
   photo?: ComponentType<IngredientSourceProps>;
   newRecipe?: ComponentType<{ chosen: readonly string[] }>;
-} = {};
+} = { speak: SpeakSource };

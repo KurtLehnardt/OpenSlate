@@ -16,6 +16,7 @@ import {
   isChosen,
   keepChosen,
   keptChosen,
+  keptMissing,
   knownNameSteps,
   MAX_NAME_SUGGESTIONS,
   pantryInUse,
@@ -259,5 +260,12 @@ describe('the ideas', () => {
     keepChosen(list)
     list.push('rice')
     expect(keptChosen()).toEqual(['eggs'])
+  })
+
+  it('and what they said they do not have, of the last time only', () => {
+    keepChosen(['eggs'], ['milk'])
+    expect(keptMissing()).toEqual(['milk'])
+    keepChosen(['eggs'])
+    expect(keptMissing()).toEqual([])
   })
 })
