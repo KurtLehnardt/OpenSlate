@@ -1,4 +1,5 @@
 /** Import from a file or pasted text that holds several recipes. */
+import { act } from 'react'
 import { expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { fakeFs } from '../harness/files'
@@ -20,6 +21,21 @@ async function importFile(text: string, device: 'ipad' | 'iphone' = 'ipad', befo
   return app
 }
 
+/** A person reads the next recipe first. A minute also ends the timers of the calendar tab underneath. */
+const READING_MS = 60_000
+/** Saves, and lets the moment pass in which Save on the next recipe counts as a double tap. */
+async function saveAndNext(app: App) {
+  await app.press('Save recipe and show the next one')
+  await app.advance(READING_MS)
+}
+async function twice(app: App, button: string) {
+  const el = app.screen.getAllPressable(button)[0]
+  await act(async () => {
+    el.click()
+    el.click()
+  })
+  await app.waitForIdle()
+}
 const field = (app: App, label: string) => app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
 const saved = (app: App) => app.db.all<{ title: string }>('SELECT title FROM recipes ORDER BY created_at, rowid').map((r) => r.title)
 const ticked = (app: App) => app.screen.getAllByLabel(/^Choose (Pancakes|Waffles|Crepes)$/).map((e) => [e.getAttribute('aria-label')!.slice(7), e.getAttribute('aria-checked')])
@@ -38,20 +54,21 @@ it.each(['ipad', 'iphone'] as const)('a file with three recipes: two are saved o
   expect(field(app, 'Ingredients, one per line')).toBe('2 cups flour\n2 eggs')
   expect(saved(app)).toEqual([])
 
-  await app.press('Save recipe and show the next one')
+  await saveAndNext(app)
   expect(field(app, 'Recipe title')).toBe('Waffles')
   expect(field(app, 'Ingredients, one per line')).toBe('3 cups flour\n2 eggs')
   expect(app.screen.text()).toContain('Recipe 2 of 3')
   expect(app.natives.announcements).toContain('Pancakes saved. Here is the next recipe.')
   expect(saved(app)).toEqual(['Pancakes'])
   await app.type('Recipe title', 'Belgian waffles')
-  await app.press('Save recipe and show the next one')
+  await saveAndNext(app)
 
   // Unchanged, so going back asks nothing: the recipe is still in the list.
   expect(field(app, 'Recipe title')).toBe('Crepes')
   await app.press('Back to the list without saving')
   expect(app.route().pathname).toBe('/recipe/import-list')
   expect(app.screen.text()).toContain('2 of 3 saved')
+  expect(app.natives.announcements).toContain('2 of 3 saved')
   expect(app.screen.getByLabel('Open Pancakes, Saved')).toBeTruthy()
   expect(app.screen.getByLabel('Open Waffles, Saved')).toBeTruthy()
 
@@ -74,7 +91,7 @@ it('all chosen recipes are saved: the list says so and closes without a question
   const app = await importFile(THREE)
   await app.press('Choose Waffles')
   await app.press('Check 2 recipes')
-  await app.press('Save recipe and show the next one')
+  await saveAndNext(app)
   expect(field(app, 'Recipe title')).toBe('Crepes')
   await app.press('Save recipe')
   expect(app.route().pathname).toBe('/recipe/import-list')
@@ -129,14 +146,14 @@ it('the same file a second time: a recipe with a known name is marked and not ch
   expect(app.route().pathname).toBe('/recipe')
 })
 
-it('two recipes with the same name in one file: saving one does not mark the other as known', async () => {
-  const app = await importFile(`${recipe('Pancakes', '2 cups flour')}\n${recipe('Pancakes', '5 cups flour')}`)
-  expect(ticked(app)).toEqual([['Pancakes', 'true'], ['Pancakes', 'true']])
-  await app.press(app.screen.getAllByLabel('Check Pancakes')[0])
+it('a recipe that was just saved under the name of another one does not mark that one as known', async () => {
+  const app = await importFile(THREE)
+  await app.press('Check Waffles')
+  await app.type('Recipe title', 'Crepes')
   await app.press('Save recipe')
-  expect(app.screen.getByLabel('Open Pancakes, Saved')).toBeTruthy()
-  expect(app.screen.getByLabel('Check Pancakes')).toBeTruthy()
-  expect(ticked(app)).toEqual([['Pancakes', 'true']])
+  expect(app.screen.getByLabel('Open Waffles, Saved')).toBeTruthy()
+  expect(app.screen.getByLabel('Check Crepes')).toBeTruthy()
+  expect(ticked(app)).toEqual([['Pancakes', 'true'], ['Crepes', 'true']])
 })
 
 it('a person can say that it is one recipe after all', async () => {
@@ -170,10 +187,58 @@ it('pasted text with several recipes gives the same list, also from the New Reci
   await app.press('Continue to review')
   expect(app.route().pathname).toBe('/recipe/import-list')
   await app.press('Check 3 recipes')
-  await app.press('Save recipe and show the next one')
-  await app.press('Save recipe and show the next one')
+  await saveAndNext(app)
+  await saveAndNext(app)
   await app.press('Save recipe')
   expect(saved(app)).toEqual(['Pancakes', 'Waffles', 'Crepes'])
   await app.press('Done')
   expect(app.route().pathname).toBe('/recipe')
+})
+
+it('a double tap opens one form and saves one recipe', async () => {
+  const app = await importFile(THREE)
+  await twice(app, 'Check 3 recipes')
+  await twice(app, 'Save recipe and show the next one')
+  expect(field(app, 'Recipe title')).toBe('Waffles')
+  // The second half of a double tap can land on Save of the next recipe, which nobody has checked yet.
+  await app.press('Save recipe and show the next one')
+  expect(saved(app)).toEqual(['Pancakes'])
+  await app.advance(READING_MS)
+  await saveAndNext(app)
+  await twice(app, 'Save recipe')
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  expect(saved(app)).toEqual(['Pancakes', 'Waffles', 'Crepes'])
+  expect(ticked(app)).toEqual([])
+  await twice(app, 'Done')
+  expect(app.route().pathname).toBe('/recipe')
+})
+
+it('a double tap on a name, a saved recipe or "This is one recipe" opens one screen', async () => {
+  const app = await importFile(THREE)
+  await twice(app, 'Check Waffles')
+  await app.press('Save recipe')
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  await twice(app, 'Open Waffles, Saved')
+  await app.press('Back')
+  expect(app.route().pathname).toBe('/recipe/import-list')
+  await app.press('Back')
+  await app.answerAlert('Leave')
+  app.natives.pickers.documents.push({ name: 'recipes.md', text: THREE })
+  await app.press('Import a recipe')
+  await app.press('From a file')
+  await twice(app, 'This is one recipe')
+  await app.press('Save recipe')
+  expect(app.route().pathname).toBe('/recipe')
+  expect(saved(app)).toHaveLength(2)
+})
+
+it('a tag that is typed but not added counts as a change', async () => {
+  const app = await importFile(THREE)
+  await app.press('Check Waffles')
+  await app.press('Add tag')
+  await app.type('Add tag', 'Brunch special')
+  await app.press('Back to the list without saving')
+  expect(app.natives.alerts.find((a) => a.open)!.title).toBe('Discard your changes?')
+  await app.answerAlert('Discard')
+  expect(app.route().pathname).toBe('/recipe/import-list')
 })

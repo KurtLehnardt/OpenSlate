@@ -85,6 +85,12 @@ describe('joinRecipePages', () => {
     expect(joinRecipePages([page(1), page(2)]).dropped).toEqual([])
   })
 
+  it('keeps "Serves 12" when a page number follows it', () => {
+    const joined = joinRecipePages(['Tomato soup\nServes 12\nIngredients\n1 onion\n2 tomatoes', 'Method\n1. Cook the onion.\n2. Blend it.\n13'])
+    expect(joined.pages[0]).toContain('Serves 12')
+    expect(joinRecipePages(['Muffins\nMakes 12\nIngredients\n1 egg\n200 g flour', '14\nMethod\n1. Mix it.\n2. Bake it.']).pages[0]).toContain('Makes 12')
+  })
+
   it('keeps lines with following numbers and different words', () => {
     expect(joinRecipePages([`${LEFT}\nCarrot Soup 58`, `Bread Rolls 59\n${RIGHT}`]).dropped).toEqual([])
   })

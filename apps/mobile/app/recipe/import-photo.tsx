@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, ScrollView, StyleSheet, TouchableOpacity, Vie
 import { Text, TextInput } from '../../components/ui/Text'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
+import { useAnnounce } from '../../hooks/useAnnounce'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { discardPagePhotos, openAppSettings, openPhotoPages, pickPagePhotos } from '../../components/recipes/importPhoto'
 import { PageStrip } from '../../components/recipes/PageStrip'
@@ -19,9 +20,10 @@ import {
 } from '../../lib/recipe-import/photo-pages'
 
 /**
- * Import from photos of one recipe. The user picks or takes a picture of each
- * page; the iPad reads the text with Apple Vision, on the device, one page
- * after the other, and shows it in a box to correct. Continue parses the text
+ * Import from photos of one recipe. A single first photo is read at once. With
+ * more pages, the user picks or takes them, puts them right and taps Read; the
+ * device reads the text with Apple Vision, one page after the other, and shows
+ * it in a box to correct. Continue parses the text
  * (OCR repairs on) and opens the recipe form filled in. Each photo is deleted
  * as soon as it is read, and all of them when this screen closes; nothing is
  * saved here and nothing is sent anywhere.
@@ -55,6 +57,16 @@ export default function ImportPhotoScreen() {
   const room = MAX_PHOTO_PAGES - pages.length
   const replacingNumber = pages.findIndex((p) => p.id === replacing) + 1
 
+  const readingText =
+    readingPage === 0
+      ? null
+      : pages.length > 1
+        ? `Reading page ${readingPage} of ${pages.length} on this device...`
+        : 'Reading the photo on this device...'
+  useAnnounce(readingText)
+  useAnnounce(message)
+  useAnnounce(replacingNumber > 0 ? `New photo for page ${replacingNumber}` : null)
+
   useEffect(
     () => () => {
       mounted.current = false
@@ -80,10 +92,16 @@ export default function ImportPhotoScreen() {
           session.replace(replacing, result.uris[0])
           discardPagePhotos(result.uris.slice(1))
         } else {
+          const single = pages.length === 0 && result.uris.length === 1
           const left = session.add(result.uris)
           if (left > 0) setMessage(`A recipe can have up to ${MAX_PHOTO_PAGES} pages. ${left === 1 ? '1 photo was' : `${left} photos were`} left out.`)
+          // One photo is the usual case: its text comes without another tap, and further pages can follow.
+          if (single) {
+            await session.readWaiting()
+            if (mounted.current) updateBox()
+          }
         }
-        setReplacing(null)
+        if (mounted.current) setReplacing(null)
       } else if (result.kind !== 'cancelled') {
         setMessage(result.message)
         setCameraDenied(result.kind === 'denied')
@@ -278,12 +296,10 @@ export default function ImportPhotoScreen() {
             <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>{unread === 1 ? 'Read the page' : `Read ${unread} pages`}</Text>
           </TouchableOpacity>
         ) : null}
-        {readingPage > 0 ? (
+        {readingText ? (
           <View style={styles.busyRow} accessibilityLiveRegion="polite">
             <ActivityIndicator color={accent} />
-            <Text style={styles.busyText}>
-              {pages.length > 1 ? `Reading page ${readingPage} of ${pages.length} on this device...` : 'Reading the photo on this device...'}
-            </Text>
+            <Text style={styles.busyText}>{readingText}</Text>
           </View>
         ) : null}
         {message ? (

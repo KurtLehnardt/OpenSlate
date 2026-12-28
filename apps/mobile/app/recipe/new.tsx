@@ -62,14 +62,17 @@ import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-ur
 export default function RecipeFormRoute() {
   const { item } = useLocalSearchParams<{ item?: string }>();
   const [current, setCurrent] = useState(item);
-  return <RecipeFormScreen key={current ?? 'form'} item={current} onNext={setCurrent} />;
+  return <RecipeFormScreen key={current ?? 'form'} item={current} follows={current !== item} onNext={setCurrent} />;
 }
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
  * existing recipe (reached from the Edit button on the recipe screen).
  */
-function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: string) => void }) {
+/** A tap on Save this soon after the next recipe appeared is the second half of a double tap. */
+const DOUBLE_TAP_MS = 600;
+
+function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: boolean; onNext: (item: string) => void }) {
   const { edit, import: importParam } = useLocalSearchParams<{ edit?: string; import?: string }>();
   const router = useRouter();
   const { accent, colors } = useAppTheme();
@@ -103,8 +106,12 @@ function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: stri
   const tempPhoto = useRef<string | null>(null);
   // Text still sitting in the tag '+' input; committed on Save.
   const tagDraft = useRef('');
+  const [tagTyped, setTagTyped] = useState(false);
   const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
+  // Set at once, before React renders again, so a double tap saves one recipe.
+  const savingNow = useRef(false);
+  const [openedAt] = useState(() => Date.now());
   const [loaded, setLoaded] = useState(false);
   // Import review: the form holds an imported draft that is not saved yet.
   const navigation = useNavigation();
@@ -119,6 +126,7 @@ function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: stri
   const next = nextInQueue(item);
   const unchanged =
     listed !== null &&
+    !tagTyped &&
     photoView(photo).kind === 'none' &&
     sameAsDraft(listed, { title, description, sourceUrl, ingredients, instructions, tags });
   const guard = imported && !unchanged;
@@ -263,7 +271,8 @@ function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: stri
   const canSave = title.trim().length > 0 && !saving && !pickRequested;
 
   const handleSave = async () => {
-    if (!canSave) return;
+    if (!canSave || savingNow.current) return;
+    if (follows && Date.now() - openedAt < DOUBLE_TAP_MS) return;
     const link = checkSourceUrl(sourceUrl);
     if (!link.ok) {
       setSourceUrlError(link.message);
@@ -281,6 +290,7 @@ function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: stri
       finalTags = commit.selected;
     }
 
+    savingNow.current = true;
     setSaving(true);
     let storedName: string | null = null;
     const plan = planPhotoSave(photo);
@@ -325,6 +335,7 @@ function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: stri
       if (storedName) deleteRecipeImageFile(storedName);
       Alert.alert('Could not save recipe', err instanceof Error ? err.message : 'Please try again.');
     } finally {
+      savingNow.current = savedRef.current;
       setSaving(false);
     }
   };
@@ -497,6 +508,7 @@ function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: stri
           onChange={setTags}
           onDraftChange={(draft) => {
             tagDraft.current = draft;
+            setTagTyped(draft.trim() !== '');
           }}
           addLabel="Add tag"
           groupLabel="Tag"

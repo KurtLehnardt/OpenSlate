@@ -10,6 +10,7 @@
  * the screen can say so.
  */
 import {
+  LABEL_START_RE,
   cleanLine,
   cleanTitle,
   endsTerminal,
@@ -82,6 +83,8 @@ function edgesOf(page: number, lines: readonly string[]): EdgeLine[] {
 /** The numbers of two lines are page numbers: as far apart as the pages (or twice, for photos of double pages). */
 function numbersMatch(a: EdgeLine, b: EdgeLine): boolean {
   if (a.number === null || b.number === null) return false
+  // "Serves 12" and "Bake time 40" end in a number of the recipe.
+  if (LABEL_START_RE.test(a.words) || LABEL_START_RE.test(b.words)) return false
   if (Math.min(a.number, b.number) < SMALLEST_PAGE_NUMBER) return false
   const pages = b.page - a.page
   const apart = b.number - a.number

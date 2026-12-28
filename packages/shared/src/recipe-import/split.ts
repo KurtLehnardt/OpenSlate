@@ -141,9 +141,19 @@ function nameOf(text: string): string {
 
 /** Words that name a piece of a dish and never a dish. */
 const PIECE = 'sauce|dressing|dough|crust|pastry|batter|filling|toppings?|frosting|icing|glaze|marinade|rub|garnish|stuffing|base|assembly'
+/** The same in the other languages whose section headings are read. Compared as a whole name only. */
+const FOREIGN_PIECE =
+  '(?:der |die |das )?(?:so(?:\u00DF|ss)e|(?:hefe|m\u00FCrbe)?teig|boden|f\u00FCllung|belag|glasur|guss|streusel)|' +
+  '(?:la |le |les )?(?:p\u00E2te|garniture|cr\u00E8me|gla\u00E7age|farce|nappage|montage)|' +
+  '(?:la |el )?(?:masa|relleno|cobertura|glaseado|aderezo)|(?:il |la |l[\'\u2019])?(?:impasto|ripieno|sugo|condimento|glassa|farcitura)|' +
+  '(?:het |de )?(?:deeg|vulling|saus|bodem|beslag|glazuur)|(?:a |o )?(?:massa|recheio|molho)'
+/** "Für die Soße", "Pour la pâte", but not "Pour over coffee". */
+const FOREIGN_FOR = '(?:f\u00FCr|fuer|pour(?![\\s-]+over\\b)|para|per|voor)\\s.*'
 /** Always a piece of the recipe before it. */
 const PIECE_ONLY = new RegExp(
-  `^(?:for\\b.*|to (?:make|assemble|serve|finish|prepare|decorate)\\b.*|assembl(?:e|ing)\\b.*|(?:the\\s+)?(?:${PIECE})|` +
+  `^(?:for\\b.*|${FOREIGN_FOR}|${FOREIGN_PIECE}|(?:variation|variant)s?\\b.*|.*\\(optional\\)|` +
+    '(?:the )?(?:night|day|evening|morning) before|(?:the )?(?:baking|next|following|same) (?:day|morning)|' +
+    `to (?:make|assemble|serve|finish|prepare|decorate)\\b.*|assembl(?:e|ing)\\b.*|(?:the\\s+)?(?:${PIECE})|` +
     '(?:step|part|day|stage|phase)\\s*(?:\\d+|one|two|three|four)\\b.*|.*\\b(?:variations?|variants?|version|options?|alternatives?))$',
   'i'
 )
@@ -168,6 +178,33 @@ function nameWords(name: string): string[] {
     .map((w) => w.replace(/e?s$/, ''))
 }
 
+/** Words of a title that do not tell one dish from another. */
+const FILLER = new Set(
+  'a an the my our your and with from in for of recipe card printable easy best quick simple homemade style perfect ultimate favorite favourite delicious amazing foolproof weeknight ever'.split(' ')
+)
+
+/** The words of a name in one order: the same for "Chicken Curry" and "The Best Chicken Curry Recipe". */
+function dishKey(name: string): string {
+  const words = name
+    .toLowerCase()
+    .replace(/\b\d{1,3}[\s-]*min(?:ute)?s?\b/g, ' ')
+    .split(/[^a-z0-9\u00C0-\uFFFF]+/)
+    .filter((w) => w !== '' && !FILLER.has(w))
+    .map((w) => (w.length >= 4 ? w.replace(/e?s$/, '') : w))
+  return [...new Set(words)].sort().join(' ')
+}
+
+/** Two parts for the same dish: a blog post and its recipe card, or "Pancakes" and "Pancakes (large batch)". */
+function sameDishTwice(titles: readonly string[]): boolean {
+  const keys = titles.map(dishKey).filter((k) => k !== '')
+  const seen = new Set(keys)
+  if (seen.size < keys.length) return true
+  return titles.some((t) => {
+    const plain = t.replace(/\s*\([^()]*\)\s*$/, '')
+    return plain !== t && dishKey(plain) !== dishKey(t) && seen.has(dishKey(plain))
+  })
+}
+
 function shareAWord(a: string, b: string): boolean {
   const words = new Set(nameWords(a))
   return nameWords(b).some((w) => words.has(w))
@@ -184,9 +221,13 @@ interface Evidence {
   headed: boolean
   /** The steps stand under their own heading. A sentence alone can also be an introduction. */
   method: boolean
+  /** An ingredient has an amount. A blog post often lists its ingredients without any. */
+  amounts: boolean
   /** A servings or time line. */
   meta: boolean
 }
+
+const AMOUNT = /[\d\u00BC-\u00BE\u2150-\u215E]|^(?:an?|one|two|three|four|half)\s/i
 
 function evidenceOf(rows: readonly Row[]): Evidence {
   let section: Heading | 'pre' = 'pre'
@@ -194,10 +235,12 @@ function evidenceOf(rows: readonly Row[]): Evidence {
   let headedSteps = 0
   let looseIngredients = 0
   let looseSteps = 0
+  let amounts = false
   let meta = false
   for (const row of rows) {
     if (row.section) {
       section = row.section
+      if (section === 'ingredients' && AMOUNT.test(row.text)) amounts = true
       if (row.inline && section === 'ingredients') headedIngredients++
       if (row.inline && section === 'steps') headedSteps++
       continue
@@ -210,6 +253,7 @@ function evidenceOf(rows: readonly Row[]): Evidence {
     }
     const ingredient = looksLikeIngredient(text)
     const step = !ingredient && isStep(text)
+    if ((ingredient && section !== 'steps') || section === 'ingredients') amounts = amounts || AMOUNT.test(text)
     if (section === 'steps') headedSteps++
     else if (step) looseSteps++
     else if (section === 'ingredients') headedIngredients++
@@ -220,6 +264,7 @@ function evidenceOf(rows: readonly Row[]): Evidence {
     steps: headedSteps > 0 || looseSteps > 0,
     headed: headedIngredients > 0,
     method: headedSteps > 0,
+    amounts,
     meta,
   }
 }
@@ -248,10 +293,20 @@ interface Part {
 /** `none`: this way of splitting does not apply. `doubt`: it does, but the text may be one recipe. */
 type Outcome = 'none' | 'doubt' | { parts: Part[]; other: Row[] }
 
+/** A blog post without amounts in front of its recipe card: the post has every word of the card's title. */
+function isPostOf(post: Part, card: Part): boolean {
+  if (evidenceOf(post.rows).amounts || !evidenceOf(card.rows).amounts) return false
+  const title = nameWords(card.title)
+  const words = new Set(nameWords(post.rows.map((r) => r.text).join(' ')))
+  return title.length > 0 && title.every((w) => words.has(w))
+}
+
 /** The last check of every way to split: enough whole recipes that are not pieces of one dish. */
 function decide(parts: Part[], other: Row[]): Outcome {
   const complete = parts.filter((p) => isComplete(evidenceOf(p.rows)))
   if (complete.length < 2) return 'none'
+  if (sameDishTwice(complete.map((p) => p.title))) return 'doubt'
+  if (complete.some((p, i) => i > 0 && isPostOf(complete[i - 1], p))) return 'doubt'
   const dishes = complete.filter((p) => !PIECE_MAYBE.test(p.title))
   return dishes.length >= 2 && complete.length * 2 >= parts.length ? { parts, other } : 'doubt'
 }
@@ -446,6 +501,7 @@ function bySeparator(rows: Row[], style: string): Outcome {
   const other: Row[] = []
   // A chunk that is only a title ("=== / Pancakes / ===") belongs to the chunk below it.
   let carried: Row[] = []
+  let doubleNames = 0
   for (const chunk of chunks) {
     if (!hasText(chunk)) continue
     const texts = chunk.filter((r) => r.text !== '')
@@ -454,6 +510,7 @@ function bySeparator(rows: Row[], style: string): Outcome {
       continue
     }
     const own = [...carried, ...chunk]
+    const double = hasText(carried) && titleRowOf(chunk) >= 0 && titleRowOf(own) < carried.length
     carried = []
     const e = evidenceOf(own)
     const at = titleRowOf(own)
@@ -467,11 +524,14 @@ function bySeparator(rows: Row[], style: string): Outcome {
     } else if (e.ingredients && !own.some((r) => CONTENTS.test(r.text))) {
       other.push(...own.slice(0, at))
       parts.push({ title, titleRow: own[at], rows: own.slice(at) })
+      if (double) doubleNames++
     } else {
       other.push(...own)
     }
   }
   other.push(...carried)
+  // The name of a dish stands above the name of its first part, unless every recipe has a second line.
+  if (doubleNames > 0 && doubleNames < parts.length) return 'doubt'
   return decide(parts, other)
 }
 
@@ -488,9 +548,12 @@ function byIngredientHeadings(rows: Row[]): Outcome {
   const canStart = (i: number) => (i === 0 || !rows[i - 1].text) && isTitleRow(rows[i]) && !startsLikeStep(rows[i].text)
 
   const starts: number[] = []
+  /** How many separate title lines stand above each list. */
+  const names: number[] = []
   lists.forEach((list, n) => {
     const floor = n === 0 ? 0 : lists[n - 1] + 1
     let found = -1
+    let titles = 0
     for (let i = list - 1; i >= floor; i--) {
       const row = rows[i]
       if (!row.text) continue
@@ -499,12 +562,18 @@ function byIngredientHeadings(rows: Row[]): Outcome {
         // The topmost of several short lines in a row is the title; the others describe the dish.
         if (found >= 0 && COLLECTION.test(row.text)) break
         found = i
+        titles++
       } else if (found >= 0) break
     }
-    if (found >= 0) starts.push(found)
+    if (found < 0) return
+    starts.push(found)
+    names.push(titles)
   })
   // The first recipe must have a name too, and a list without one belongs to the recipe before it.
   if (starts.length < 2 || starts[0] > lists[0]) return 'none'
+  // "The Ultimate Burger / Burger Patties / Ingredients": the first name is the dish and the others are its parts.
+  // Where every recipe has a second line, that line only describes it.
+  if (names.some((count) => count < names[0])) return 'doubt'
 
   const parts: Part[] = []
   starts.forEach((start, n) => {

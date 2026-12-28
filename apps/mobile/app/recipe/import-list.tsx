@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Alert, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
+import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Text } from '../../components/ui/Text'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useAnnounce } from '../../hooks/useAnnounce'
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery'
 import { closeBatch, getBatch, leaveQuestion, setQueue, subscribeBatch, type BatchItem } from '../../lib/recipe-import/batch'
 import { hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
@@ -33,6 +34,16 @@ export default function ImportListScreen() {
   // What the user ticked or unticked; every other recipe has its default.
   const [ticks, setTicks] = useState<Readonly<Record<string, boolean>>>({})
   const leaving = useRef(false)
+  // Set at once on the first tap, so a double tap does not open two forms for one recipe.
+  const opening = useRef(false)
+  const [focused, setFocused] = useState(false)
+  useFocusEffect(
+    useCallback(() => {
+      opening.current = false
+      setFocused(true)
+      return () => setFocused(false)
+    }, [])
+  )
 
   const items = batch?.items ?? NO_ITEMS
   // Names of recipes that were there before this list: probably imported earlier, so not chosen by default.
@@ -44,6 +55,9 @@ export default function ImportListScreen() {
   const open = items.filter((i) => i.savedId === null)
   const chosen = items.filter(isChosen)
   const savedCount = items.length - open.length
+  const progress = savedCount > 0 ? `${savedCount} of ${items.length} saved` : null
+  // Read out when the list is shown again. While a form is open, the form speaks.
+  useAnnounce(focused ? progress : null)
   const allChosen = open.length > 0 && chosen.length === open.length
 
   useEffect(() => () => closeBatch(), [])
@@ -64,18 +78,27 @@ export default function ImportListScreen() {
   })
 
   const review = (ids: readonly string[]) => {
+    if (opening.current) return
+    opening.current = true
     setQueue(ids)
     router.push({ pathname: '/recipe/new', params: { import: '1', item: ids[0] } })
   }
 
   const openItem = (i: BatchItem) => {
-    if (i.savedId !== null) router.push(`/recipe/${i.savedId}`)
-    else review([i.id])
+    if (i.savedId === null) {
+      review([i.id])
+      return
+    }
+    if (opening.current) return
+    opening.current = true
+    router.push(`/recipe/${i.savedId}`)
   }
 
   const tickAll = (on: boolean) => setTicks(Object.fromEntries(open.map((i) => [i.id, on])))
 
   const done = () => {
+    if (opening.current) return
+    opening.current = true
     // Opened from the New Recipe form: that form was only the way here.
     if (host === 'form' && savedCount > 0) router.dismiss(2)
     else router.back()
@@ -83,7 +106,8 @@ export default function ImportListScreen() {
 
   // The split can be wrong. The whole text then goes the way of a single recipe.
   const importAsOne = () => {
-    if (!batch) return
+    if (!batch || opening.current) return
+    opening.current = true
     leaving.current = true
     setPendingDraft(draftFromText(batch.text))
     if (host === 'form' && !hasPendingDraft()) router.back()
@@ -97,9 +121,9 @@ export default function ImportListScreen() {
           ? 'This list is closed. Import the text again to see its recipes.'
           : `This text holds ${items.length} recipes. Choose the ones that you want and check them one after the other, or tap a name to open only that one. Nothing is saved until you save it on the next screen.`}
       </Text>
-      {savedCount > 0 ? (
+      {progress ? (
         <Text style={styles.progress} accessibilityLiveRegion="polite">
-          {`${savedCount} of ${items.length} saved`}
+          {progress}
         </Text>
       ) : null}
       {open.length > 1 ? (

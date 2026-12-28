@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_SPLIT_CHARS, parseRecipeText, splitRecipeAsText, splitRecipeText } from '../recipe-import'
 import { SPLIT_FIXTURES } from './fixtures/recipe-split'
+import { SEVERAL_TEXTS } from './fixtures/recipe-split-several'
+import { BLOG_TEXTS, SINGLE_TEXTS } from './fixtures/recipe-split-single'
 import { RECIPE_FIXTURES } from './fixtures/recipe-text'
 import { EXTRA_FIXTURES } from './fixtures/recipe-text-extra'
 import { perfBudget, timeMedian } from './perf-budget'
@@ -55,6 +57,17 @@ describe('splitRecipeText: files', () => {
 
   it('leaves every single recipe of the parser fixtures alone', () => {
     for (const f of [...RECIPE_FIXTURES, ...EXTRA_FIXTURES]) expect([f.name, titles(f.text)]).toEqual([f.name, null])
+  })
+})
+
+describe('splitRecipeText: more files', () => {
+  it.each(Object.entries(SINGLE_TEXTS))('one recipe: %s', (_, text) => expect(titles(text)).toBeNull())
+  it.each(Object.entries(BLOG_TEXTS))('one recipe from a blog: %s', (_, text) => expect(titles(text)).toBeNull())
+  it.each(Object.entries(SEVERAL_TEXTS))('several recipes: %s', (_, [count, text]) => {
+    const split = splitRecipeText(text)!
+    expect(split.recipes).toHaveLength(count)
+    const out = [split.other, ...split.recipes.flatMap((r) => [r.title, r.body])].join('\n').toLowerCase()
+    for (const word of text.toLowerCase().replace(/^recipe \d+:/gm, '').match(/[\p{L}\d]+/gu) ?? []) expect(out).toContain(word)
   })
 })
 
@@ -151,8 +164,14 @@ describe('splitRecipeText: what goes where', () => {
     expect(titles(`Pancakes\n\nIngredients\n2 cups flour\n1 egg\n\n${more}\n${recipe('Waffles')}`)).toEqual(['Pancakes', 'Waffles'])
   })
 
-  it('keeps two recipes with the same name apart', () => {
-    expect(titles([recipe('Pancakes', '# '), recipe('Pancakes', '# ')].join('\n'))).toEqual(['Pancakes', 'Pancakes'])
+  it('tells short and similar names apart', () => {
+    expect(titles([recipe('Egg Pie'), recipe('Ham Pie'), recipe('Ham Pie 2')].join('\n'))).toEqual(['Egg Pie', 'Ham Pie', 'Ham Pie 2'])
+  })
+
+  it('keeps a title after the last separator as text outside the recipes', () => {
+    const split = splitRecipeText(`${recipe('Pancakes')}\n***\n${recipe('Waffles')}\n***\nBean Stew\n`)!
+    expect(split.recipes.map((r) => r.title)).toEqual(['Pancakes', 'Waffles'])
+    expect(split.other).toBe('Bean Stew')
   })
 })
 
@@ -223,6 +242,15 @@ describe('splitRecipeText: doubt gives one recipe', () => {
     expect(titles('Stew\n\nIngredients\n1 lb beef\n\nMethod\nBrown the beef.\n\nserve with bread\n\nIngredients\n2 carrots\n\nMethod\nAdd the carrots and wait.\n')).toBeNull()
   })
 
+  it('for two whole recipes of the same dish', () => {
+    expect(titles([recipe('Pancakes', '# '), recipe('Pancakes', '# ')].join('\n'))).toBeNull()
+    expect(titles([recipe('Pho'), recipe('Pho')].join('\n'))).toBeNull()
+  })
+
+  it('for a step of two words in front of a second Ingredients heading', () => {
+    expect(titles('Beef Stew\n\nIngredients\n1 lb beef\n1 onion\n\nMethod\nBrown the beef in a wide pan.\n\nStir again\n\nIngredients\n2 carrots\n1 leek\n\nMethod\nAdd the carrots and wait.\n')).toBeNull()
+  })
+
   it('for a short step in front of a second Ingredients heading', () => {
     expect(titles('Beef Stew\n\nIngredients\n1 lb beef\n1 onion\n\nMethod\nBrown the beef in a wide pan.\n\nServe warm\n\nIngredients\n2 carrots\n1 leek\n\nMethod\nAdd the carrots and wait.\n')).toBeNull()
   })
@@ -249,6 +277,8 @@ describe('splitRecipeText: time', () => {
     'one long line of brackets': fill('['),
     'labels': fill('Recipe: a\n'),
     'letters': fill('a'),
+    'recipes with different names': Array.from({ length: 3000 }, (_, i) => recipe(`Soup ${i}`, '# ')).join('\n').slice(0, MAX_SPLIT_CHARS),
+    'open brackets in names': fill('# Cake ((((((((\n1 egg\n2 cups milk\nMix it all well.\n'),
   }
   for (const [name, text] of Object.entries(shapes)) {
     it(`reads 256 KB quickly: ${name}`, () => {

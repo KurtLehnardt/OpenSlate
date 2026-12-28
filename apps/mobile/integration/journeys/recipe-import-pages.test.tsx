@@ -1,7 +1,9 @@
 /** Import from photos: several pages become one recipe, and no picture stays behind. */
+import { act } from 'react'
 import { expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { fakeFs } from '../harness/files'
+import { imagePicker } from '../harness/natives'
 
 const LEFT = ['58 OLD SOUPS', 'Tomato soup', 'Ingredients', '2 lb tomatoes', '1 onion, chopped', '1 tsp salt']
 const RIGHT = ['OLD SOUPS 59', 'Method', '1. Soften the onion in a wide pan.', '2. Add the tomatoes and simmer for 20 minutes.']
@@ -61,14 +63,17 @@ it.each(['ipad', 'iphone'] as const)('two pages become one review form with the 
   const { app, vision } = await openPhotoImport(device)
   app.natives.pickers.photos.push(['left.jpg'], ['right.jpg'])
   await app.press('Choose photos from your library')
-  expect(app.screen.getByLabel('Page 1, Not read yet')).toBeTruthy()
+  // The first photo is read at once.
+  expect(vision.reads).toEqual(['left.jpg'])
+  expect(pictures()).toEqual([])
+  expect(app.screen.getByLabel('Page 1, Read')).toBeTruthy()
   await app.press('Add another page with the camera')
   expect(app.screen.getByLabel('Page 2, Not read yet')).toBeTruthy()
   expect(app.natives.pickers.opened.map((o) => [o.from, o.options.selectionLimit])).toEqual([['library', 6], ['camera', undefined]])
-  expect(vision.reads).toEqual([])
-  expect(pictures()).toHaveLength(2)
+  expect(vision.reads).toEqual(['left.jpg'])
+  expect(pictures()).toHaveLength(1)
 
-  await app.press('Read 2 pages')
+  await app.press('Read the page')
   expect(vision.reads).toEqual(['left.jpg', 'right.jpg'])
   expect(vision.most).toBe(1)
   expect(pictures()).toEqual([])
@@ -123,11 +128,11 @@ it('a page that cannot be read is named, the others stay, and a new photo takes 
   expect(pictures()).toEqual([])
 })
 
-it('one photo gives the text for one page', async () => {
+it('one photo is read at once and gives the text for one page', async () => {
   const { app } = await openPhotoImport()
   app.natives.pickers.photos.push(['left.jpg'])
   await app.press('Take a photo of the recipe')
-  await app.press('Read the page')
+  expect(app.screen.buttons()).not.toContain('Read the page')
   expect(boxText(app)).toContain('58 OLD SOUPS')
   expect(app.screen.text()).toContain('Check the text below against your photo and fix any mistakes')
   expect(pictures()).toEqual([])
@@ -137,8 +142,9 @@ it('a photo without text says so and leaves nothing behind', async () => {
   const { app } = await openPhotoImport()
   app.natives.pickers.photos.push(['blank.jpg'])
   await app.press('Take a photo of the recipe')
-  await app.press('Read the page')
   expect(app.screen.text()).toContain('No text was found in that photo.')
+  // VoiceOver on iOS does not read a live region, so the message is spoken.
+  expect(app.natives.announcements.join('\n')).toContain('No text was found in that photo.')
   expect(pictures()).toEqual([])
 })
 
@@ -173,11 +179,11 @@ it('leaving while a page is read deletes every picture, and the rest is not read
 
 it('a picker that fails leaves the pages that are there', async () => {
   const { app } = await openPhotoImport()
-  app.natives.pickers.photos.push(['left.jpg'], new Error('no copy'))
+  app.natives.pickers.photos.push(['left.jpg', 'right.jpg'], new Error('no copy'))
   await app.press('Choose photos from your library')
   await app.press('Add another page from your library')
   expect(app.screen.text()).toContain('Could not read text from that photo.')
-  expect(pictures()).toEqual(['/cache/ImagePicker/left.jpg'])
+  expect(pictures()).toEqual(['/cache/ImagePicker/left.jpg', '/cache/ImagePicker/right.jpg'])
   await app.press('Back')
   expect(pictures()).toEqual([])
 })
@@ -186,7 +192,6 @@ it('corrected text is kept when a page is added, and replaced only after a quest
   const { app } = await openPhotoImport()
   app.natives.pickers.photos.push(['left.jpg'], ['right.jpg'])
   await app.press('Choose photos from your library')
-  await app.press('Read the page')
   await app.type('Recipe text read from the photo', boxText(app).replace('2 lb', '3 lb'))
   await app.press('Add another page from your library')
 
@@ -216,4 +221,41 @@ it('six pages are the most', async () => {
   expect(app.screen.text()).toContain('6 pages is the most for one recipe.')
   expect(app.screen.buttons()).not.toContain('Add another page from your library')
   expect(pictures()).toHaveLength(6)
+})
+
+it('a page added after corrections goes below them, also when it is read before the others', async () => {
+  const { app, vision } = await openPhotoImport()
+  app.natives.pickers.photos.push(['left.jpg'], ['right.jpg'], ['third.jpg'])
+  await app.press('Take a photo of the recipe')
+  await app.type('Recipe text read from the photo', `${boxText(app)}\n1 basil leaf`)
+  await app.press('Add another page with the camera')
+  await app.press('Add another page with the camera')
+  await app.press('Read 2 pages')
+  expect(vision.reads).toEqual(['left.jpg', 'right.jpg', 'third.jpg'])
+  const at = ['Tomato soup', '1 basil leaf', 'Soften the onion', 'Blend it until smooth'].map((t) => boxText(app).indexOf(t))
+  expect(at.every((x) => x >= 0)).toBe(true)
+  expect([...at].sort((a, b) => a - b)).toEqual(at)
+})
+
+it('pictures that arrive after the screen is closed are deleted', async () => {
+  const { app, vision } = await openPhotoImport()
+  let go = () => {}
+  const wait = new Promise<void>((resolve) => (go = resolve))
+  const real = imagePicker.launchImageLibraryAsync
+  imagePicker.launchImageLibraryAsync = async (options) => {
+    await wait
+    return real(options)
+  }
+  try {
+    app.natives.pickers.photos.push(['left.jpg', 'right.jpg'])
+    await app.press('Choose photos from your library')
+    await app.press('Back')
+    await act(async () => go())
+    await app.waitForIdle()
+    expect(app.natives.pickers.photos).toEqual([])
+    expect(pictures()).toEqual([])
+    expect(vision.reads).toEqual([])
+  } finally {
+    imagePicker.launchImageLibraryAsync = real
+  }
 })
