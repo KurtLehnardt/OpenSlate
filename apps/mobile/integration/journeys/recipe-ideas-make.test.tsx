@@ -118,7 +118,11 @@ describe('journey 7: what can I make', () => {
     expect(app.screen.getByText('2 on hand, 1 missing')).toBeTruthy()
     expect(app.screen.getByLabel('2 eggs, you have')).toBeTruthy()
     await app.press('Add missing ingredients to list')
+    // What was typed is not in the pantry, and is not called that.
+    expect(app.screen.getByText('Left out: 2 on hand.')).toBeTruthy()
     await app.press(/^Add 1 item/)
+    expect(app.screen.text()).toContain('Added 1 item. 2 already on hand.')
+    expect(app.screen.text()).not.toContain('in the pantry')
     expect(app.db.all<{ text: string }>('SELECT text FROM list_items').map((r) => r.text)).toEqual(['50 g cheddar cheese'])
     expect(pantryNames(app)).toEqual([])
   })

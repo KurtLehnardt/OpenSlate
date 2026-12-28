@@ -35,7 +35,7 @@ export function AddMissingToListSheet({ visible, onClose, recipeId, chosen, onAd
       emptyMessage={(data) =>
         data.stock.lines.size === 0
           ? 'This recipe has no ingredients, so there is nothing to add.'
-          : 'Nothing to add. Everything is in the pantry, covered by staples, or already on the list.'
+          : `Nothing to add. Everything is ${data.chosenSkipped > 0 ? 'on hand' : 'in the pantry'}, covered by staples, or already on the list.`
       }
       onAdded={onAdded}
     />

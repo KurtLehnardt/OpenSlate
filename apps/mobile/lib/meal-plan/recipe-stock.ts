@@ -110,7 +110,14 @@ export function stockLabel(mark: Pick<LineStock, 'status' | 'via'>): 'in pantry'
 
 export type RecipeGroceriesError = WeekGroceriesError | { code: 'household_missing' | 'recipe_missing'; message: string }
 
-export type RecipePreview = (Extract<WeekGroceries, { ok: true }> & { recipeTitle: string; stock: RecipeStock }) | { ok: false; error: RecipeGroceriesError }
+export type RecipePreview =
+  | (Extract<WeekGroceries, { ok: true }> & {
+      recipeTitle: string
+      stock: RecipeStock
+      /** Left out only because somebody said they have it: not in `pantrySkipped`, which is the pantry's. */
+      chosenSkipped: number
+    })
+  | { ok: false; error: RecipeGroceriesError }
 
 export interface RecipeOptions {
   repos: Repos
@@ -140,13 +147,18 @@ export async function loadRecipeGroceries(options: RecipeOptions): Promise<Recip
   const list = found && found.household_id === household.id ? found : null
   const items = list ? await repos.listItems.list(list.id) : []
 
-  const built = buildWeekGroceries({
-    meals: [{ recipe: toPlannerRecipe(recipe), date: options.date ?? null }],
-    pantry: [...pantry, ...(options.chosen ?? []).map((name) => ({ name }))],
-    staples,
-    list,
-    items,
-  })
+  const request = { meals: [{ recipe: toPlannerRecipe(recipe), date: options.date ?? null }], staples, list, items }
+  const chosen = (options.chosen ?? []).map((name) => ({ name }))
+  const built = buildWeekGroceries({ ...request, pantry: [...pantry, ...chosen] })
   if (!built.ok) return built
-  return { ...built, recipeTitle: recipe.title, stock: markRecipeStock({ recipe, pantry, staples, chosen: options.chosen, date: options.date }) }
+  // Worked out again without what was chosen, so that the two are counted apart.
+  const stored = chosen.length > 0 ? buildWeekGroceries({ ...request, pantry }) : built
+  const pantrySkipped = stored.ok ? stored.pantrySkipped : built.pantrySkipped
+  return {
+    ...built,
+    pantrySkipped,
+    chosenSkipped: built.pantrySkipped - pantrySkipped,
+    recipeTitle: recipe.title,
+    stock: markRecipeStock({ recipe, pantry, staples, chosen: options.chosen, date: options.date }),
+  }
 }
