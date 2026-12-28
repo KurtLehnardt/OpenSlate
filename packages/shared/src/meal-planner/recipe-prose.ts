@@ -13,7 +13,7 @@ import { animalWords } from '../recipe-import/diet'
 import { ALLERGEN_ALIASES } from './analyze'
 import { scanWords, type GeneratedScan } from './dietary'
 import {
-  ACTION_WORDS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, KITCHEN_WORDS, MIXED_PRODUCTS, MOSTLY_ACTIONS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, VAGUE_PARTS, wordsIn,
+  ACTION_WORDS, CONTAINERS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, KITCHEN_THINGS, KITCHEN_WORDS, MIXED_PRODUCTS, MOSTLY_ACTIONS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, TITLE_WORDS, VAGUE_PARTS, wordsIn,
 } from './foods'
 import { MORE_NAMES } from './more-names'
 
@@ -182,7 +182,7 @@ export function contextOf(all: readonly Line[], steps: readonly string[]): Conte
   const done = new Set(all.flatMap((l) => piecesOf(fold(l.text)).flatMap((p) => p.raw)))
   for (const step of steps) {
     // "Add the slices" slices nothing: a word after an article, and a plural, is a thing.
-    for (const p of piecesOf(fold(step))) p.raw.forEach((x, i) => (x === p.words[i] && !ARTICLES.has(p.raw[i - 1]) ? done.add(x) : undefined))
+    for (const p of piecesOf(fold(step))) p.raw.forEach((x, i) => (x === p.words[i] && !ARTICLES.has(p.raw[i - 1]) && !standsAsThing(p, i) ? done.add(x) : undefined))
   }
   const made = new Set(all.flatMap((l, i) => (l.item === '' && all[i + 1] !== undefined && all[i + 1].item !== '' ? l.words : [])))
   return { lines, listed: new Set(lines.flatMap((l) => l.words)), done, made }
@@ -251,8 +251,8 @@ const BEFORE_VERB = new Set([...JOINS, ...'gently lightly finely now just carefu
 /** Little words. A noun can stand before one of them; before another word a singular is a verb or a kind ("sheet pan"). */
 const LITTLE = new Set('and or but to in on with for until till over from into onto at is are was then so that it by as before after while when under aside together'.split(' '))
 const SUBJECTS = new Set('it that which they'.split(' '))
-/** "Top with the spread" is a food, "spread the batter" is not. The word is an action nearly everywhere, so it is a food only here. */
-const BEFORE_SPREAD = new Set('the a your this with of'.split(' '))
+/** A thing follows these: "over mash", "with the spread". */
+const PLACES = new Set('with of over on onto into in under between alongside'.split(' '))
 /** What a flour or a starch makes. In the steps these mean the mixture. */
 const MIXTURES = new Set(['batter', 'dough', 'crust'])
 
@@ -269,7 +269,7 @@ function actionAt(p: Piece, i: number, startsSentence: boolean): Mark {
   const starts = i === 0 || BEFORE_VERB.has(before)
   if (!starts) return 'food'
   if (next === undefined) return p.number && mostly ? 'kitchen' : before === 'to' && mostly ? 'kitchen' : 'food'
-  if (DETERMINERS.has(next) || (QUANTIFIERS.has(next) && afterNext !== undefined && !LITTLE.has(afterNext))) return 'kitchen'
+  if (DETERMINERS.has(next) || (QUANTIFIERS.has(next) && afterNext !== undefined && (DETERMINERS.has(afterNext) || (mostly && !LITTLE.has(afterNext))))) return 'kitchen'
   const timed = next === 'for' && ((p.number && i + 2 === w.length) || w.includes('minute') || w.includes('second') || w.includes('hour'))
   if (i === 0 && startsSentence) {
     if (timed || FOODS.has(next)) return 'kitchen'
@@ -279,6 +279,34 @@ function actionAt(p: Piece, i: number, startsSentence: boolean): Mark {
   if (next === 'for' && !timed) return 'food'
   if (mostly && (timed || LITTLE.has(next) || next === 'up' || next === 'out' || KITCHEN_WORDS.has(next))) return 'kitchen'
   return i === 0 && !startsSentence && !LITTLE.has(next) ? 'food' : 'show'
+}
+
+/**
+ * Whether a word stands as a thing: at the end of its group, after an article or a preposition, with nothing but
+ * describing words between: "a mixed seed", "the shredded blend", "over mash".
+ */
+function standsAsThing(p: Piece, i: number): boolean {
+  const w = p.words
+  const next = w[i + 1]
+  if (LITTLE.has(w[i]) || (next !== undefined && !LITTLE.has(next))) return false
+  // "The crunchy and sweet carrots": before "and" only a plural is surely a thing.
+  if ((next === 'and' || next === 'or') && p.raw[i] === w[i] && !EXPLAINED_BY.has(w[i])) return false
+  let j = i - 1
+  const describes = (x: string) => KITCHEN_WORDS.has(x) && !LITTLE.has(x) && !ARTICLES.has(x) && !PLACES.has(x)
+  while (j > i - 4 && j >= 0 && describes(w[j])) j--
+  return j >= 0 && (ARTICLES.has(w[j]) || PLACES.has(w[j]))
+}
+
+const CUT_INTO = /\b(?:slic|cut|carv)\w*\b/
+const ADDED = /^(?:add|stir|mix|pour|empty|dump|tip|whisk|beat|fold|sprinkle|use)/
+
+/** A kitchen word that can be a food nobody named, where it stands: "add a knob", "melt the crunchy spread". */
+function hidesFood(p: Piece, i: number): boolean {
+  const x = p.words[i]
+  if (KITCHEN_THINGS.has(x) || x.length < 3 || /ed$/.test(x) || (/ing$/.test(x) && !EXPLAINED_BY.has(x)) || !standsAsThing(p, i)) return false
+  if (!CONTAINERS.has(x)) return true
+  // "Pour in the packet" adds what is in it. "Pour into the jar", "seal the bag" and "store in a box" do not.
+  return p.raw.slice(0, i).some((r) => ADDED.test(r)) && !p.words.slice(0, i).some((r) => r === 'into' || r === 'to')
 }
 
 /** Seeds that are taken out, seasoning that is tasted: the action stands next to the word. */
@@ -292,8 +320,13 @@ function isThing(p: Piece, i: number, said: readonly string[]): boolean {
   const [before, next] = [w[i - 1], w[i + 1]]
   const plural = p.raw[i] !== x
   const near = (re: RegExp) => p.raw.some((r, j) => re.test(r) && j !== i && j >= i - 4 && j <= i + 3)
-  if (x === 'seed') return (plural || ARTICLES.has(before)) && !near(TAKEN_OUT)
+  // "Halve, seed and slice" seeds something, "toasted seed" and "a mixed seed topping" are seeds.
+  if (x === 'seed') return (plural || !(i === 0 || BEFORE_VERB.has(before))) && !near(TAKEN_OUT)
   if (x === 'seasoning') return !near(TASTED)
+  // What stands on a sheet, or lines it, is no sheet of pasta.
+  if (x === 'sheet' && (near(/^(?:bak|lin|rim|greas)/) || w.slice(0, i).some((b) => b === 'on' || b === 'onto'))) return false
+  // "Discard any that do not open" is about mussels.
+  if (x === 'open') return before === 'not' || before === 'they' || before === 'shell'
   // "Two slices of ...": what follows is read by itself.
   if (next === 'of' && w[i + 2] !== undefined && !DETERMINERS.has(w[i + 2])) return false
   if (!KITCHEN_WORDS.has(x)) return true
@@ -303,11 +336,11 @@ function isThing(p: Piece, i: number, said: readonly string[]): boolean {
     return !said.includes('into') || said.includes('add')
   }
   // "Crack two into the pan": these actions tell what they are done to.
-  if ((x === 'crack' || x === 'dredge' || x === 'knead' || x === 'scramble') && (i === 0 || BEFORE_VERB.has(before))) return true
-  return ARTICLES.has(before) && before !== 'one' && (next === undefined || LITTLE.has(next))
+  if ((x === 'crack' || x === 'dredge' || x === 'knead' || x === 'scramble' || x === 'poach') && (i === 0 || BEFORE_VERB.has(before))) return true
+  return before !== 'one' && standsAsThing(p, i)
 }
 
-function markWords(p: Piece, startsSentence: boolean, said: readonly string[], context: Context): Mark[] {
+function markWords(p: Piece, startsSentence: boolean, said: readonly string[], context: Context, inTitle: boolean): Mark[] {
   const w = p.words
   const marks: Mark[] = w.map((x) => (KITCHEN_WORDS.has(x) && !QUALIFIERS.has(x) ? 'kitchen' : 'food'))
   const whole = new Array<boolean>(w.length).fill(false)
@@ -315,14 +348,17 @@ function markWords(p: Piece, startsSentence: boolean, said: readonly string[], c
     for (const phrase of PHRASES.get(w[i]) ?? []) if (phraseAt(w, i, phrase)) whole.fill(true, i, i + phrase.length)
   }
   w.forEach((x, i) => {
-    if (whole[i] || (x === 'spread' && BEFORE_SPREAD.has(w[i - 1]))) marks[i] = 'food'
+    if (whole[i]) marks[i] = 'food'
+    else if (inTitle && TITLE_WORDS.has(x)) marks[i] = [...TITLE_WORDS.get(x)!].some((by) => context.listed.has(by)) ? 'kitchen' : 'show'
     else if (MIXTURES.has(x) && explained(x, context)) marks[i] = 'kitchen'
+    // "Slice the cauliflower into thick steaks" names a shape.
+    else if (x === 'steak' && w.slice(0, i).includes('into') && CUT_INTO.test(p.raw.join(' '))) marks[i] = 'show'
     else if ((x === 'seed' || x === 'seasoning' || x === 'chop') && !isThing(p, i, said)) marks[i] = 'kitchen'
     else if (ACTION_WORDS.has(x)) marks[i] = actionAt(p, i, startsSentence)
     else if (EXPLAINED_BY.has(x) && (marks[i] === 'kitchen' || x === 'white')) {
       const thing = x === 'white' ? p.raw[i] === 'whites' || (ARTICLES.has(w[i - 1]) && (w[i + 1] === undefined || LITTLE.has(w[i + 1]))) : isThing(p, i, [...said, ...w.slice(0, i)])
       if (thing && !explained(x, context)) marks[i] = 'show'
-    }
+    } else if ((marks[i] === 'kitchen' || (QUALIFIERS.has(x) && !isNamed(x))) && !explained(x, context) && hidesFood(p, i)) marks[i] = 'show'
   })
   for (const phrase of NOT_FOOD_PHRASES) {
     for (let i = 0; i < w.length; i++) if (phraseAt(w, i, phrase)) marks.fill('kitchen', i, i + phrase.length)
@@ -352,13 +388,13 @@ export interface Prose {
  * `dishes` are the words of a title that has passed the food rules. "Flip the pancakes" means the pancakes
  * of "Gluten-Free Pancakes", but only when the list has something that makes one.
  */
-export function readProse(folded: string, context: Context, dishes: ReadonlySet<string>): Prose {
+export function readProse(folded: string, context: Context, dishes: ReadonlySet<string>, inTitle = false): Prose {
   const out: Prose = { texts: [], runs: [], show: [], pieces: [] }
   let text = ''
   let said: string[] = []
   for (const piece of piecesOf(folded)) {
     const w = piece.words
-    const marks = markWords(piece, said.length === 0, said, context)
+    const marks = markWords(piece, said.length === 0, said, context, inTitle)
     out.pieces.push(w)
     out.show.push(...piece.raw.filter((_, i) => marks[i] === 'show'))
     for (let i = 0; i < w.length; ) {

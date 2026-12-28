@@ -21,10 +21,11 @@
  * convenience filter, not an allergy guarantee.
  */
 import { allergenGroup, createAnalyzer, normalizeTag, readings, type Analyzer, type ExclusionTerm } from './analyze'
+import { singularizeWord } from '../ingredients'
 import { animalWords } from '../recipe-import/diet'
-import { breaksVegDiet, dietaryRules, dietBreaker, isDietaryRestriction, scanWords, type DietaryRestriction } from './dietary'
+import { breaksVegDiet, dietaryRules, dietBreaker, isDietaryRestriction, scanWords, type DietaryRestriction, type GeneratedScan } from './dietary'
 import { foodRules, whyLeftOut, type FoodConstraints, type FoodRules } from './eligibility'
-import { BASICS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, IMITATIONS, MIXED_PRODUCTS, OFTEN_HOLDS, PARTS, PRODUCT_SHAPES, SILENT_PARTS, TASTES } from './foods'
+import { ACTION_WORDS, BASICS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, IMITATIONS, MIXED_PRODUCTS, OFTEN_HOLDS, PARTS, PRODUCT_SHAPES, SILENT_PARTS, TASTES } from './foods'
 import { withoutAdvice, withoutClaims, withoutFreeFrom, type RemovedAdvice, type Stripped } from './recipe-advice'
 import {
   contextOf, covered, explained, fold, isNamed, isProduct, isRuleName, KNOWN, namesIn, namesInNotes, piecesOf, readLine, readProse, SCANS_OF, strangersIn, TRADE_MARKS, type Context, type Line,
@@ -209,10 +210,14 @@ function compileRules(wantedTags: string[], givenDiets: string[], leaveOut: stri
       if (term.group !== undefined) about.add(term.group === 'lactose' ? 'dairy' : term.group)
     }
   }
+  // The tests of a watch are made by functions and not in a loop: Hermes has one variable for all rounds of a
+  // loop, so a test made there would ask about the last diet only. Babel hides that today, and a test looks for it.
+  const vegHit = (mode: 'vegan' | 'vegetarian') => (line: string) => breaksVegDiet(mode, '', [line])
+  const scanHit = (scan: GeneratedScan) => (line: string) => dietBreaker(scan, '', [line]) !== null
   for (const name of leaveOut) watchFood('left_out', name)
   for (const name of diet.restrictions) {
-    if (name === 'vegan' || name === 'vegetarian') watch('diet', name, (line) => breaksVegDiet(name, '', [line]), animalWords(name))
-    for (const scan of SCANS_OF[name] ?? []) watch('diet', name, (line) => dietBreaker(scan, '', [line]) !== null, scanWords(scan))
+    if (name === 'vegan' || name === 'vegetarian') watch('diet', name, vegHit(name), animalWords(name))
+    for (const scan of SCANS_OF[name] ?? []) watch('diet', name, scanHit(scan), scanWords(scan))
     for (const group of ALLERGEN_DIETS[name] ?? []) watchFood('diet', group, name)
   }
   const proven = new Set<string>(['vegetarian', 'vegan', 'dairy-free', 'nut-free', 'gluten-free'])
@@ -366,7 +371,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
   lookAtProse(given.description, description, false)
   given.steps.forEach((s, i) => lookAtProse(s, steps[i], true))
   // The food rules have read the title above, with its "gluten-free". Here it is only read for names that nothing explains.
-  const inTitle = readProse(fold(title), context, dishes)
+  const inTitle = readProse(fold(title), context, dishes, true)
   inTitle.runs.forEach((run) => review.mentioned(namesIn(run)))
   review.words(inTitle.show)
   review.strangers(inTitle.pieces, context.listed)
@@ -426,7 +431,7 @@ function usedInStep(run: readonly string[], step: string, context: Context, revi
     // A sauce or a stew can be what the recipe itself makes, and "coconut cream" can be the top of the listed coconut milk. They are shown and not rejected.
     if (BASICS.has(name) || (definite && words.length > 1 && listed.has(words[0]))) review.unlisted(name)
     else if (definite) reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
-    else if (isNamed(name) || EXPLAINED_BY.has(name) || Object.prototype.hasOwnProperty.call(GENERAL_NAMES, name)) review.unlisted(name)
+    else if (isNamed(name) || EXPLAINED_BY.has(name) || ACTION_WORDS.has(name) || Object.prototype.hasOwnProperty.call(GENERAL_NAMES, name)) review.unlisted(name)
   }
   // "Chicken broth" in a step, with chicken and vegetable broth in the list: each word is listed, the product is not.
   for (let i = 1; i < run.length; i++) {
@@ -453,7 +458,9 @@ interface Review {
 
 function createReview(context: Context): Review {
   const found = new Map<string, ReviewItem>()
-  const words = new Set<string>()
+  /** By the singular, so that "steaks" and "steak" are one thing to look at. */
+  const words = new Map<string, string>()
+  const addWord = (w: string) => words.set(singularizeWord(w), words.get(singularizeWord(w)) ?? w)
   const add = (item: Exclude<ReviewItem, { kind: 'words' }>): void => {
     const key = item.name.toLowerCase()
     if (!found.has(key)) found.set(key, item)
@@ -461,7 +468,7 @@ function createReview(context: Context): Review {
   const strangers: Review['strangers'] = (pieces, except) => {
     for (const w of pieces.flatMap(strangersIn)) {
       const taste = Object.prototype.hasOwnProperty.call(TASTES, w) ? TASTES[w] : undefined
-      if (!except.has(w) && !(taste !== undefined && covered(taste, context.lines))) words.add(w)
+      if (!except.has(w) && !(taste !== undefined && covered(taste, context.lines))) addWord(w)
     }
   }
   return {
@@ -485,17 +492,18 @@ function createReview(context: Context): Review {
       add({ kind: 'unlisted', name })
     },
     mentioned(names) {
-      for (const n of names) if ((isNamed(n) || EXPLAINED_BY.has(n)) && !SILENT_PARTS.has(n) && !BASICS.has(n) && !covered(n, context.lines) && !explained(n, context)) words.add(n)
+      for (const n of names) if ((isNamed(n) || EXPLAINED_BY.has(n) || ACTION_WORDS.has(n)) && !SILENT_PARTS.has(n) && !BASICS.has(n) && !covered(n, context.lines) && !explained(n, context)) addWord(n)
     },
     words(list) {
-      for (const w of list) words.add(w)
+      list.forEach(addWord)
     },
     strangers,
     claim(title) {
       add({ kind: 'claim', name: title })
     },
     items() {
-      return words.size > 0 ? [...found.values(), { kind: 'words', words: [...words] }] : [...found.values()]
+      const left = [...words].filter(([key]) => !found.has(key)).map(([, shown]) => shown)
+      return left.length > 0 ? [...found.values(), { kind: 'words', words: left }] : [...found.values()]
     },
   }
 }

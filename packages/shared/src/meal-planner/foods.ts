@@ -102,7 +102,7 @@ export const QUALIFIERS: ReadonlySet<string> = new Set(words(`
 export const NOT_FOOD_PHRASES: readonly (readonly string[])[] = phrases(`
   muffin tin, muffin pan, muffin cup, muffin liner, muffin tray, cupcake liner, cupcake case, cake pan, cake tin, cake stand, cookie sheet, cookie cutter, cookie scoop, pizza stone, pizza cutter, pizza wheel, pizza peel, pie dish, pie plate, pie pan, pie tin, pie weight, tart pan, tart tin, loaf pan, loaf tin, bread knife, bread machine, bread pan, bread maker,
   waffle iron, waffle maker, crepe pan, pancake turner, rice cooker, garlic press, potato masher, potato ricer, egg timer, egg slicer, butter knife, butter dish, salad bowl, salad spinner, soup pot, soup bowl, soup ladle, soup spoon, fish spatula, fish kettle, lemon squeezer, lemon juicer, pepper mill, salt shaker, pasta machine, pasta pot, noodle maker, pastry brush, pastry cutter, pastry blender, pastry bag, dough hook, dough scraper, nut milk bag, wine glass, beer mug, coffee mug, coffee grinder, coffee cup, tea towel, tea strainer, tea cup, meat mallet, meat tenderizer, meat grinder, apple corer, cherry pitter, sauce pan, stock pot, roll out, rolling pin, spice grinder,
-  pea size, pea sized, walnut size, walnut sized, egg size, egg sized, golf ball size, honey colored, honey coloured, caramel colored, biscuit cutter, egg shape, egg shaped
+  against the grain, pea size, pea sized, walnut size, walnut sized, egg size, egg sized, golf ball size, honey colored, honey coloured, caramel colored, biscuit cutter, egg shape, egg shaped
 `).map((p) => p.split(' '))
 
 /** Parts and kinds that no allergy or diet of the app is about, or that say nothing about what is in them. They stay silent. */
@@ -124,13 +124,13 @@ export const OFTEN_HOLDS: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries({
     'vegetable oil': ['soy'], 'cooking spray': ['soy'], shortening: ['soy'], margarine: ['soy', 'dairy'],
     'fresh pasta': ['egg'], 'fresh fettuccine': ['egg'], 'fresh tagliatelle': ['egg'], 'fresh lasagna': ['egg'], 'fresh pappardelle': ['egg'], noodle: ['egg'], fettuccine: ['egg'], tagliatelle: ['egg'], pappardelle: ['egg'], ravioli: ['egg'],
-    tortellini: ['egg'], gnocchi: ['egg'], ramen: ['soy', 'egg'], 'mashed potato': ['dairy'], 'fermented black bean': ['soy'], 'refried bean': ['meat'], gelatin: ['fish'], 'vanilla extract': ['alcohol'], cider: ['alcohol'],
+    tortellini: ['egg'], gnocchi: ['egg'], pasta: ['egg'], lasagna: ['egg'], ramen: ['soy', 'egg', 'sesame'], tempeh: ['gluten', 'sesame'], 'mashed potato': ['dairy'], 'fermented black bean': ['soy'], 'refried bean': ['meat'], gelatin: ['fish'], 'vanilla extract': ['alcohol'], cider: ['alcohol'],
     'dark chocolate': ['dairy'], couscous: ['gluten'], oat: ['gluten'], oatmeal: ['gluten'],
   }).map(([name, groups]) => [wordsIn(name).join(' '), groups]),
 )
 
 /** Words that describe a taste with the name of a food. They are known only when that food, or a kind of it, is in the list. */
-export const TASTES: Readonly<Record<string, string>> = { buttery: 'butter', nutty: 'nut', cheesy: 'cheese', eggy: 'egg', milky: 'milk', meaty: 'meat' }
+export const TASTES: Readonly<Record<string, string>> = { buttery: 'butter', nutty: 'nut', cheesy: 'cheese', eggy: 'egg', milky: 'milk', meaty: 'meat', gingery: 'ginger', cinnamony: 'cinnamon', citrusy: 'citrus', honeyed: 'honey', herbed: 'herb' }
 
 /** Actions that share their name with a food or a dish. They are actions only where a verb can stand (see `recipe-prose.ts`). */
 export const ACTION_WORDS: ReadonlySet<string> = new Set(words('toast roll crumble mince cream batter bread crust stuffing perch skate pike char sprinkle dip wrap seed'))
@@ -203,6 +203,19 @@ const EVERYDAY_WORDS: readonly string[] = words(`
   safe thanks thank perfect perfectly ideal ideally wonderful fantastic favorite favourite favorites favourites beloved popular traditional authentic modern contemporary twist spin version take riff inspired reminiscent nostalgic elegant impressive stunning gorgeous pretty rustic humble everyday special occasion occasions memorable irresistible addictive crave craving cravings craveable delight delights treat treats winner keeper staple staples standby lifesaver rotation repertoire
   toothpick skewered bamboo wooden metal glass ceramic enamel enameled iron cast carbon rimmed straight deep shallow wide narrow tall heavy bottomed ovenproof flameproof lidded squares square triangle triangles rectangle rectangles oval circle circles circular round rounds strip strips matchstick matchsticks batons cube cubes cubed crosswise lengthwise widthwise horizontally vertically diagonally evenly
   refried caster castor raising selfraising leftover bit bits everyone everybody anyone nobody whoever table tables plate platter eat eating eaten eats hungry savor savour sip sips tuck tucked wow yum yummy lots tons bunch load loads idea ideas option options choice choose chosen alternative alternatively substitute swap version versions type types kind kinds sort assorted various served serves crowds potluck picnic brunchy style inspired inspiration touch depth body finish aftertaste blend blends contrast contrasting balance balances balancing complement complements pair pairs pairing paired combination combo marries meets meet hug hugging glow glowing sunshine rainbow garden farmhouse country rural city street market kitchen stovetops oven ovens countertops boiled hard set wobble wobbly jiggle jiggly
+  aside except outside comfort comforts pliable silky chewy chewiness satiny glassy crusty softer smoother creamier sweeter saltier spicier hotter colder warmer wider bigger biggest richer darker darken darkens deepen deepens crispier crunchier deveined destem destemmed hulled pith seam seams row rows cap caps closed closes opened opens opening
+  back backs front fronts corner corners underside upright flatter parboil parboiled steams steamy stewed stewing smoking bakery store stores bought purchased available online supermarket grocery groceries shop shopping brand label labels labeled labelled read reading check checking checked people person friend friends neighbor neighbors husband wife champion hero star
+  stars showstopper standout signature secret trick tricks magic trust promise portable packable handheld grab grabs prepares carving numbers whether therefore thus hence remain remains stands stood began brings brought call calls called capture captures carry carries celebrate celebration cooler crank cradle dance deserve deserves difference dive doubled
+  doubles doubling dreamy easier easiest main mains grinder mug january quantity quantities help helps elevate elevates elevated energizing enhance enhances enhanced feed feeds feeding fix fixed foolproof foundation fuel gem glisten glistening glistens guide happy happily heavenly hit hits honest incredible incredibly introduce irresistibly join joins know known knows learn letting luscious luxurious lush master mind miss mouthwatering
+  needed needing nothing nearby order patience patient pay perfection pick picks picking piled piles piling play plays playful pleasant pulls quality realize refresh reliable remind reminds remember require required requires resulting results reward rewarding robust romantic same satisfy satisfies say says sense serious seriously share shared sharing shareable shine shines show shows shower
+  sight skip skipping sleepy slip slips slipping snappy soothe soothing sophisticated speedy spots spotted stash steady stress stressful sturdy subtle subtly sure surprise surprising surprisingly switch think throw throws throwing tied ties true truly unbelievably unforgettable unlike unique usual usually watch watching welcome wonder worth yourself yourselves itself themselves himself
+  braid braided caramelise caramelised caramelising crimp crimped crimping curled curling dent dimple dimples drape draped draping drip drips dripped emulsify emulsifies emulsifying emulsion enclose enclosed encase encased gather gathered glide gutted hang hanging invert inverted inverting leak leaking leaks loop maintain maintaining manageable mark marks marked mound mounds mounded
+  mounding moisture moistened notch opposite parallel pause peek pinched pinching pinwheel pinwheels plunge poked poking position positioned protect rake rearrange reaching refill reform remelt reshape ripple ripples scoot scrunch scrunched secure secured securing settle settles settled shield slash slashes slashed slather slathered slosh smear smeared smearing splatter spatter splattering squish stagger
+  staggered support swish taut thread threads threaded tighten tightened tightening trace trickle twirl twirled unmold unmolded unmould unstick untouched vent vented venting wiggle wriggle breathe hug tuck nudge nestle scatters stirs whisks tops adds cooks tastes bakes turning blends simmers roasts
+  centimeter centimeters centimetre centimetres millimeter millimeters millimetre millimetres kilo kilos percent mark tb tbs tsps tbsps tonight today tomorrow yesterday noon midnight lunchtime dinnertime mealtime mealtimes bedtime weeks days amber bronze bronzed pinkish reddish rosy ruby emerald jade ivory blackened blond blonde earthy woody grassy floral pungent bitter tartness umami briny
+  warmly coolly neat neatly tidy orderly careful caution avoiding attention slippery sharpness opening openings halfway lengths widths wise size sizes thinnest thickest biggest smallest largest fewer fewest exactly precisely nearly barely hardly merely slightest somewhat rather fairly really absolutely definitely certainly probably maybe perhaps likely possibly
+  bonus benefit benefits boost boosts bursts packs brings turns transforms transform transformed transforming transformation melds meld melding mingle mingling marry steal steals sing sings highlight highlights highlighted feature features featuring starring showcase showcases complements accompany accompanies accompanied alongside balanced round rounded 
+  lifted tilted angled slant slanted bias diagonal crisscross crosshatch hatch hatched grid pattern circles spirals zigzags thickly sparse sparsely loosely compact compacted dense densely airy airier plush pillowy billowy cloudlike tenderest juiciest crispiest crunchiest creamiest silkiest smoothest fluffiest flakiest tastiest freshest simplest quickest
 `)
 
 const MEATS = 'beef chicken pork lamb turkey veal duck goose steak sausage bacon ham venison bison brisket sirloin goat mince rabbit meat poultry'
@@ -218,12 +231,15 @@ const CUT = 'cut cutting chop chopped slice sliced slicing thinly dice diced cub
 const EXPLANATIONS = `
 crumb: breadcrumb cracker graham cookie biscuit panko cornflake streusel ${BAKING} | crumble crumbled crush crushed toothpick tester resemble
 shell: pasta taco egg pea edamame pistachio walnut pecan pastry dough crust flour ${SHELLED}
-white: egg onion scallion leek
+white: egg
+open: ${SHELLED}
+poach: egg ${FISHES} chicken pear apple peach plum
 half: | cut halve halved half lengthwise
 fillet: ${FISHES} ${MEATS}
 sheet: pasta lasagna noodle nori seaweed pastry phyllo dough paper flour | baking parchment pan tray foil paper
 slice: | slice sliced slicing cut cutting carve carved thinly
-stick: cinnamon butter celery carrot lemongrass | cut skewer
+stick: cinnamon butter lemongrass | cut skewer
+knob: butter ginger
 strip, wedge, cube, chunk, piece, round, ribbon, matchstick, coin, segment, square, triangle, disc, disk, ball, portion, slab, block, spear, bite, finger: | ${CUT}
 flake: coconut chili pepper oat almond ${FISHES} | flake flaked flaky
 kernel: corn popcorn sweetcorn | cob
@@ -233,6 +249,7 @@ packet: yeast ramen | foil parchment fold
 tail: ${SHELLED}
 skin: ${MEATS} ${FISHES} potato tomato pepper garlic squash peach eggplant ginger chickpea hazelnut almond lemon orange mango avocado beet cucumber apple
 bone: ${MEATS} ${FISHES} | bone
+fat: ${MEATS}
 thigh, breast, drumstick, wing: chicken turkey duck poultry
 tenderloin, loin, shoulder, shank, rump, chop, rib, cutlet: celery ${MEATS}
 juice: lemon lime orange tomato apple grapefruit cranberry pineapple berry strawberry cherry ${MEATS} ${FISHES} | squeeze squeezed
@@ -286,8 +303,10 @@ sauce: ${SAUCES}
 dressing, vinaigrette, marinade, dip: vinegar lemon lime mayonnaise mayo yogurt buttermilk mustard soy tamari tahini cream avocado bean chickpea cheese wine
 glaze, syrup: sugar honey syrup maple agave jam soy vinegar mustard molasses
 frosting, icing: sugar cream butter
+filling, topping: | whisk mix combine mash blend
+blend, mix: spice | whisk combine blend
 spread: cheese mayonnaise mayo yogurt avocado butter cream bean chickpea hummus jam
-filling, topping: | whisk mix combine stir mash blend toss fill
+coating: flour starch cornstarch crumb breadcrumb panko cornmeal
 puree, paste: | puree blend mash process grind mortar crush
 salsa: tomato tomatillo mango pineapple corn
 guacamole: avocado
@@ -316,5 +335,35 @@ export const EXPLAINED_BY: ReadonlyMap<string, Explanation> = new Map(
   }),
 )
 
-/** Everything else a recipe says. Never a food. */
+/** Everything else a recipe says. Never a food by its own name. */
 export const KITCHEN_WORDS: ReadonlySet<string> = new Set(EVERYDAY_WORDS)
+
+/**
+ * The kitchen words that are harmless when they stand as a thing: "in the pan", "for the rest". Any other one can
+ * be a food there that nobody named: "melt the crunchy spread", "cover with the shredded blend", "add a knob". So
+ * those are shown, unless the ingredient list explains them. This is a list of tools, places, times, sizes and
+ * people, and never of something that is eaten.
+ */
+export const KITCHEN_THINGS: ReadonlySet<string> = new Set(words(`
+  pan pot skillet saucepan wok griddle grill oven broiler stove stovetop burner flame microwave fryer cooker multicooker airfryer processor blender mixer grinder grater zester peeler microplane spiralizer mandoline sieve colander strainer
+  funnel knife fork spoon tablespoon teaspoon ladle spatula skimmer whisk tong paddle brush board tray rack ramekin dish plate platter bowl cup mug glass lid foil paper parchment film plastic towel twine toothpick thermometer timer basket mold
+  mould liner vessel mortar pestle press rim silicone wire rubber bamboo metal iron cast attachment function setting steamer stirrer sheet skewer tent
+  top bottom side edge center centre middle end surface inside outside cavity room counter countertop table kitchen fridge refrigerator pantry garden market street city country farmhouse home restaurant bistro cafe diner school lunchbox
+  hole line layer point tip slit fold indent pocket pile batch section half quarter third whole rest remainder remaining other another last first second next one two three four five six seven eight nine ten twelve dozen more most less
+  time minute second hour day night week weekend weeknight weekday evening morning month year season spring summer autumn fall winter holiday birthday party picnic potluck company gathering occasion start finish schedule advance
+  monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october november december christmas thanksgiving easter halloween
+  heat temperature speed degree inch cm mm size length thickness amount quantity number level low medium high maximum minimum boil simmer bubble steam hiss sizzle texture consistency color colour flavor flavour aroma taste fragrance richness
+  acidity sweetness warmth tang zing kick depth body balance contrast finish touch hint twist spin version variation riff way style idea option choice note recipe result step direction list fuss mess effort cleanup budget crowd family guest
+  kid child children adult parent toddler teen eater cook chef grandma grandpa mom mum dad nonna everyone everybody anyone someone favorite favourite classic staple winner keeper standby pleaser crowd hug delight inspiration repertoire rotation
+  hand skin stem leaf flesh rind clean full wet dry well minimal al dente else already turn stir toss try look wait work use ingredient mixture water ice combination combo contrast sunshine rainbow glow place function total ounce pound gram shape sort type kind lot ton load help
+  back front corner underside seam row cap grid pattern mound ripple loop notch thread store shop supermarket bakery grocery brand label people person friend neighbor husband wife champion hero star trick secret magic promise surprise bonus benefit
+  noon midnight today tonight tomorrow yesterday mealtime lunchtime dinnertime bedtime
+`))
+
+/** A thing that food is bought in. "Add the packet" adds what is in it, "shake the bag" does not. */
+export const CONTAINERS: ReadonlySet<string> = new Set(words('jar bottle bag box container carton can tin packet pack package'))
+
+/** Words of a title that say what a dish is made of, although a step means nothing by them ("bring to a boil"), and the listed foods that explain them. */
+export const TITLE_WORDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entries({
+  boil: `${SHELLED} sausage potato`, seeded: 'seed sesame poppy sunflower pumpkin flax chia', loaded: 'cheese cheddar bacon cream',
+}).map(([name, by]) => [name, new Set(words(by))]))
