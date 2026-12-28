@@ -42,10 +42,11 @@ describe('R18 privacy documents cover the weather feature', () => {
     )
   })
 
-  it('numbers the network list 1 to 9 once each, and the checklist points at the right items', () => {
+  it('numbers the network list 1 to 10 once each, and the checklist points at the right items', () => {
     const list = policy.slice(policy.indexOf('### What the app sends over the network'), policy.indexOf('That is the complete list.'))
     const nums = [...list.matchAll(/^(\d+)\. \*\*/gm)].map((m) => Number(m[1]))
-    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    expect(list).toMatch(/^10\. \*\*AI with your own key/m)
     expect(list).toMatch(/^9\. \*\*Household sharing/m)
     expect(list).toMatch(/^6\. \*\*Subscribe to a calendar/m)
     expect(list).toMatch(/^7\. \*\*Kroger/m)

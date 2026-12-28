@@ -112,6 +112,11 @@ Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 > section back and update the promotional text, which can change without a
 > new build.
 >
+> **AI with your own key is not in the description on purpose.** It is in Labs,
+> off by default, and in this version it only stores and tests a key. Do not
+> name AI in the description, the keywords or the screenshots until a build has
+> a feature that uses it. The review notes and the privacy answers do name it.
+>
 > **No Terms of service line.** `https://skylite.app/terms` did not resolve when
 > checked on 2026-12-22, and a dead link in the description invites a
 > Guideline 2.1 rejection. Without a custom licence agreement, Apple's standard
@@ -205,8 +210,8 @@ is browsing "within the app", so the honest answer was Yes and the rating 16+.
 Since #216 every web link opens **outside** the app with `Linking.openURL`
 (Safari or the user's default browser): the recipe source link
 (`lib/open-source-url.ts`), Report an issue (`lib/open-issue.ts`), the privacy
-policy, the Kroger cart page, the Kroger developer site, the weather credit
-links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
+policy, the Kroger cart page, the Kroger developer site, the Anthropic pages
+for keys, prices and stored data, the weather credit links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
 in-app browser or a web view comes back. The remaining web surfaces are not
 browsing:
 
@@ -242,7 +247,9 @@ rating 16+.
 ### Mature Themes / Medical or Wellness / Sexuality or Nudity / Violence / Chance-Based Activities
 All **None** or **No**. The app ships no editorial content of any kind: every
 word on screen is either interface text or something a household member
-typed. There is no AI or generative feature. Stars and rewards are a chore
+typed. No AI writes or shows anything in this version: AI with your own key
+(Labs, off by default) only stores and tests a key. **Answer the questionnaire
+again before the first build in which an AI model writes something.** Stars and rewards are a chore
 chart, not a contest, gambling or loot box: nothing is random and nothing is
 bought.
 
@@ -265,8 +272,8 @@ Paste from [`review-notes.md`](./review-notes.md). In short:
 - **Sign-in required:** No. There is no OpenSlate account, so leave the demo
   account fields empty.
 - **Notes:** the text in `review-notes.md` (what the app does, how to reach
-  each feature, that Weather and Kroger Labs are off by default, and that
-  the Kroger feature needs the reviewer's own Kroger account and can be
-  skipped).
+  each feature, that Weather and the two Labs features are off by default, and
+  that the Kroger feature needs the reviewer's own Kroger account and AI with
+  your own key an Anthropic key, so both can be skipped).
 - **Contact:** a phone number and email that a human answers. These are
   private to Apple; do not put them in this repository.

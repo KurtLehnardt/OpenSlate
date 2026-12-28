@@ -29,8 +29,8 @@ The maintainer reads every issue and replies there.
   device. Turn on Include photos to bring photos along.
 - **How do I delete my data?** More > Security & data > Backup & Restore >
   Erase all data. There is no account to delete.
-- **Why does Weather or the Kroger cart send data?** Both are off until you
-  turn them on. The [privacy policy](../PRIVACY.md) lists exactly what each
+- **Why do Weather, the Kroger cart or AI with your own key send data?** All are
+  off until you turn them on. The [privacy policy](../PRIVACY.md) lists exactly what each
   one sends and to whom.
 
 ## Privacy
