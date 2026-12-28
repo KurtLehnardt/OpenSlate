@@ -59,17 +59,32 @@ describe('page session', () => {
 
   it('does not start a second reader', async () => {
     const { session, reads, endRead } = makeSession()
-    session.add(['a'])
+    session.add(['a', 'b'])
     const first = session.readWaiting()
-    await session.readWaiting()
-    expect(reads).toHaveLength(1)
+    const second = session.readWaiting()
+    expect(reads.map((r) => r.uri)).toEqual(['a'])
+    await second
+    await endRead()
     await endRead()
     await first
-    session.add(['b'])
+    session.add(['c'])
     const again = session.readWaiting()
-    expect(reads.map((r) => r.uri)).toEqual(['a', 'b'])
+    expect(reads.map((r) => r.uri)).toEqual(['a', 'b', 'c'])
     await endRead()
     await again
+  })
+
+  it('goes on with the next page when the one being read is taken out', async () => {
+    const { session, reads, endRead, discarded } = makeSession()
+    session.add(['a', 'b'])
+    const all = session.readWaiting()
+    session.remove(session.get()[0].id)
+    await endRead()
+    expect(reads.map((r) => r.uri)).toEqual(['a', 'b'])
+    await endRead()
+    await all
+    expect(session.get().map((p) => p.text)).toEqual(['text of b'])
+    expect(discarded).toEqual(['a', 'b'])
   })
 
   it('keeps the other pages when one cannot be read, and removes its picture too', async () => {

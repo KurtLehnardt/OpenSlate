@@ -121,6 +121,36 @@ describe('splitRecipeText: what goes where', () => {
     expect(titles([recipe('Recipe 1: Pancakes'), recipe('Recipe 2: Waffles')].join('\n'))).toEqual(['Pancakes', 'Waffles'])
   })
 
+  it('goes on to the next sign when only one recipe has a heading', () => {
+    expect(titles(`${recipe('Pancakes', '# ')}\n***\n${recipe('Waffles')}`)).toEqual(['Pancakes', 'Waffles'])
+  })
+
+  it('reads a name between two separators, without section headings', () => {
+    const plain = (title: string) => `***\n${title}\n***\n2 cups flour\n1 egg\nMix it all and bake for 20 minutes.\n`
+    expect(titles(`${plain('Pancakes')}${plain('Waffles')}`)).toEqual(['Pancakes', 'Waffles'])
+  })
+
+  it('reads underlined names, without section headings', () => {
+    const plain = (title: string, line: string) => `${title}\n${line}\n2 cups flour\n1 egg\n\nMix it all and bake for 20 minutes.\n\n`
+    expect(titles(plain('Pancakes', '===') + plain('Waffles', '==='))).toEqual(['Pancakes', 'Waffles'])
+    expect(titles(plain('Pancakes', '---') + plain('Waffles', '---'))).toEqual(['Pancakes', 'Waffles'])
+  })
+
+  it('reads every kind of line end, and gives back plain ones', () => {
+    const text = `${recipe('Pancakes', '# ')}\n${recipe('Waffles', '# ')}`
+    for (const end of ['\r\n', '\r']) expect(splitRecipeText(text.replace(/\n/g, end))).toEqual(splitRecipeText(text))
+  })
+
+  it('does not list a label without a recipe', () => {
+    const split = splitRecipeText(`Title: Family recipes\n\n${recipe('Recipe: Pancakes')}\n${recipe('Recipe: Waffles')}`)
+    expect(split?.recipes.map((r) => r.title) ?? []).not.toContain('Family recipes')
+  })
+
+  it('keeps a second list without a name with the recipe above it', () => {
+    const more = 'Something Green\n\nMethod\n1. Mix it all and bake for 20 minutes.\n\nIngredients\n1 lemon\n2 tbsp sugar\n'
+    expect(titles(`Pancakes\n\nIngredients\n2 cups flour\n1 egg\n\n${more}\n${recipe('Waffles')}`)).toEqual(['Pancakes', 'Waffles'])
+  })
+
   it('keeps two recipes with the same name apart', () => {
     expect(titles([recipe('Pancakes', '# '), recipe('Pancakes', '# ')].join('\n'))).toEqual(['Pancakes', 'Pancakes'])
   })
@@ -129,6 +159,23 @@ describe('splitRecipeText: what goes where', () => {
 describe('splitRecipeText: doubt gives one recipe', () => {
   it('for a dish with a heading above parts that are not whole recipes', () => {
     expect(titles(`# Sunday roast\n\n${recipe('Chicken with herbs', '## ')}\n${recipe('Potatoes', '## ')}\n## Plating\n1. Put it all on a warm dish and serve it.\n`)).toBeNull()
+  })
+
+  it('when most parts are no whole recipes', () => {
+    const list = (title: string) => `# ${title}\nIngredients\n1 tbsp paprika\n1 tsp salt\n\n`
+    const two = `${recipe('Pancakes', '# ')}\n${recipe('Waffles', '# ')}\n`
+    expect(titles(two + list('Monday') + list('Tuesday'))).toEqual(['Pancakes', 'Waffles', 'Monday', 'Tuesday'])
+    expect(titles(two + list('Monday') + list('Tuesday') + list('Friday'))).toBeNull()
+  })
+
+  it('for a dish with its own ingredients, or with a named piece, among the parts', () => {
+    const parts = `${recipe('Chicken with herbs', '## ')}\n${recipe('Potatoes', '## ')}`
+    expect(titles(`# Sunday roast\n2 cups gravy\n1 tbsp butter\n\n${parts}`)).toBeNull()
+    expect(titles(`# Sunday roast\n\n${parts}\n${recipe('For the gravy', '## ')}`)).toBeNull()
+  })
+
+  it('for a list without steps between titles that have no heading', () => {
+    expect(titles(`${recipe('Pancakes')}\nSpice Mix\n\nIngredients\n1 tbsp paprika\n1 tsp salt\n\n${recipe('Waffles')}`)).toBeNull()
   })
 
   it('for a dish with its servings above the parts', () => {
@@ -160,6 +207,10 @@ describe('splitRecipeText: doubt gives one recipe', () => {
     expect(titles(grouped('Breakfast burritos'))).toBeNull()
     expect(titles(grouped('Burritos'))).toBeNull()
     expect(titles(`${grouped('Breakfast burritos')}\n${grouped('Tacos')}`)).toEqual(['Breakfast burritos', 'Tacos'])
+    // The method is not grouped: it belongs to the whole dish and not to the salsa above it.
+    const half = (title: string) =>
+      `# ${title}\n## Ingredients\n### Eggs\n4 eggs\n1 tbsp milk\n### Salsa\n2 tomatoes\n1 onion\n## Method\n1. Scramble the eggs in a hot pan.\n`
+    expect(titles(`${half('Breakfast burritos')}\n${recipe('Tacos', '# ')}`)).toEqual(['Breakfast burritos', 'Tacos'])
     const split = splitRecipeText(`# Dinner\n${recipe('Pancakes', '### ')}\n${recipe('Waffles', '### ')}\n## Tips\nUse old eggs.\n`)
     expect(split === null || contentLines([split.other, ...split.recipes.map((r) => r.body)].join('\n')).includes('use old eggs.')).toBe(true)
   })
@@ -170,6 +221,10 @@ describe('splitRecipeText: doubt gives one recipe', () => {
 
   it('for a step in front of a second Ingredients heading', () => {
     expect(titles('Stew\n\nIngredients\n1 lb beef\n\nMethod\nBrown the beef.\n\nserve with bread\n\nIngredients\n2 carrots\n\nMethod\nAdd the carrots and wait.\n')).toBeNull()
+  })
+
+  it('for a short step in front of a second Ingredients heading', () => {
+    expect(titles('Beef Stew\n\nIngredients\n1 lb beef\n1 onion\n\nMethod\nBrown the beef in a wide pan.\n\nServe warm\n\nIngredients\n2 carrots\n1 leek\n\nMethod\nAdd the carrots and wait.\n')).toBeNull()
   })
 
   it('for empty, very long and wrong input', () => {

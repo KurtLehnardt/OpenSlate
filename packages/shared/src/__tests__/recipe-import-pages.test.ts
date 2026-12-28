@@ -80,6 +80,15 @@ describe('joinRecipePages', () => {
     expect(joinRecipePages([a, b]).dropped).toEqual([])
   })
 
+  it('keeps a repeated title in the middle of long pages', () => {
+    const page = (n: number) => `Page of notes ${n === 1 ? 'one' : 'two'}\n${n} cups flour\n${n} eggs\nOld Fashioned Bread\n${n} tsp salt\n${n} tbsp oil\n${n} lemons\n${n} cups milk\n${n} onions\n${n} leeks`
+    expect(joinRecipePages([page(1), page(2)]).dropped).toEqual([])
+  })
+
+  it('keeps lines with following numbers and different words', () => {
+    expect(joinRecipePages([`${LEFT}\nCarrot Soup 58`, `Bread Rolls 59\n${RIGHT}`]).dropped).toEqual([])
+  })
+
   it('keeps the name of the recipe when the head of the first page is the only place that has it', () => {
     const a = 'TOMATO SOUP 58\n\nIngredients\n2 lb tomatoes\n1 onion, chopped'
     const { pages, dropped } = joinRecipePages([a, `TOMATO SOUP 59\n${RIGHT}`])

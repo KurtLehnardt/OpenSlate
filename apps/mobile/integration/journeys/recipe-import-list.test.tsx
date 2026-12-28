@@ -129,6 +129,16 @@ it('the same file a second time: a recipe with a known name is marked and not ch
   expect(app.route().pathname).toBe('/recipe')
 })
 
+it('two recipes with the same name in one file: saving one does not mark the other as known', async () => {
+  const app = await importFile(`${recipe('Pancakes', '2 cups flour')}\n${recipe('Pancakes', '5 cups flour')}`)
+  expect(ticked(app)).toEqual([['Pancakes', 'true'], ['Pancakes', 'true']])
+  await app.press(app.screen.getAllByLabel('Check Pancakes')[0])
+  await app.press('Save recipe')
+  expect(app.screen.getByLabel('Open Pancakes, Saved')).toBeTruthy()
+  expect(app.screen.getByLabel('Check Pancakes')).toBeTruthy()
+  expect(ticked(app)).toEqual([['Pancakes', 'true']])
+})
+
 it('a person can say that it is one recipe after all', async () => {
   const app = await importFile(THREE)
   await app.press('This is one recipe')

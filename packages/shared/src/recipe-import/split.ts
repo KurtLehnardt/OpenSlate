@@ -525,7 +525,7 @@ function byIngredientHeadings(rows: Row[]): Outcome {
 
 /**
  * The recipes in a text that clearly holds several, or null when it holds one, or when that is not
- * clear. Read each one with `parseSplitRecipe`. Never throws.
+ * clear. Read each one with `parseRecipeText(splitRecipeAsText(recipe))`. Never throws.
  */
 export function splitRecipeText(text: string): RecipeSplit | null {
   if (typeof text !== 'string' || text.length > MAX_SPLIT_CHARS) return null
