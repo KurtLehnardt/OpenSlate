@@ -2,6 +2,7 @@
  * Reasons and Swap in Plan my week (docs/specs/recipe-ideas.md 5.1, and journey 3 for Swap).
  * The clock is Tuesday 1 December 2026; the week on screen starts on Monday 30 November.
  */
+import { DatabaseSync } from 'node:sqlite'
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
@@ -50,6 +51,43 @@ const openPlan = async (app: App) => {
 }
 
 const useFirst = (app: App) => app.press(document.querySelector<HTMLElement>('[aria-label^="Use "]')!)
+
+/** A change that household sync, or another screen, brings while the sheet is open. */
+const arrives = async (app: App, write: (repos: Awaited<ReturnType<App['repos']>>) => Promise<unknown>) => {
+  const repos = await app.repos()
+  await act(async () => void (await write(repos)))
+}
+/** The change is drawn, then the re-plan waits for more changes, then the words under the rows are made. */
+const replanned = async (app: App) => {
+  for (let i = 0; i < 3; i++) await app.advance(500)
+}
+const PEANUTS = { ingredients: [{ item: 'peanuts', quantity: '1', unit: 'cup' }] }
+const idOf = (title: string) => `dish-${Number(title.slice(5))}`
+
+describe('what is planned around the week', () => {
+  it('counts as far as the no-repeat window reaches, and the sheet does not say that nothing fits', async () => {
+    const app = await renderApp({
+      seed: seed(dishes(7), async ({ repos }) => void (await repos.households.patchSettings({ meal_plan: { no_repeat_days: 14 } }))),
+    })
+    await openPlan(app)
+    // The one dish that the plan has no day for is planned 11 days after the week ends.
+    const left = dishes(7).find((d) => !planOf().includes(d.title))!.title
+    await arrives(app, async ({ households, meals }) =>
+      meals.upsertSlot({ household_id: (await households.get())!.id, date: '2026-12-17', meal_type: 'dinner', title: left, recipe_id: idOf(left) }),
+    )
+    await replanned(app)
+    expect(planOf()).not.toContain(left)
+    await app.press(swaps().at(-1)!)
+    const text = 'The other recipes that fit Sun 6 Dinner are planned for another day already. You can still choose one.'
+    expect(app.screen.getByText(text)).toBeTruthy()
+    expect(app.natives.announcements.at(-1)).toBe(text)
+    await app.press('Choose a recipe')
+    expect(choices()).toEqual([left])
+    await app.press('Back to the ideas')
+    await app.press('Close the ideas')
+    await app.advance(11_000)
+  })
+})
 
 describe('Swap', () => {
   it('offers three other dishes with reasons, changes only the proposal, and Apply writes it', async () => {
@@ -162,11 +200,94 @@ describe('Swap', () => {
     await app.press(swaps().at(-1)!) // Sunday the 6th
     expect(ideaTitles()).not.toContain('Dish 07')
     expect(ideas()).toHaveLength(1)
+    expect(app.natives.announcements.slice(-2)).toEqual(['Looking for recipes...', '1 other idea.'])
     // By name it can still be chosen: the family asked, and it is not in this week.
     await app.press('Choose a recipe')
     expect(choices()).toContain('Dish 07')
     await app.press('Back to the ideas')
     await app.press('Close the ideas')
+    await app.advance(11_000)
+  })
+})
+
+describe('a change that arrives while the sheet is open', () => {
+  const satays = Array.from({ length: 8 }, (_, i): Dish => ({ title: `Satay ${i}`, ingredients: ['peanut butter'] }))
+
+  it('a food to leave out counts in the plan, in both lists of Swap, and in Apply', async () => {
+    const app = await renderApp({ seed: seed([...dishes(12), ...satays]) })
+    await openPlan(app)
+    await arrives(app, ({ households }) => households.patchSettings({ meal_plan: { exclude_ingredients: ['peanut'] } }))
+    await replanned(app)
+    expect(planOf().filter((t) => t.startsWith('Satay'))).toEqual([])
+    await app.press(swaps()[0])
+    expect(ideaTitles().filter((t) => t.startsWith('Satay'))).toEqual([])
+    await app.press('Choose a recipe')
+    expect(choices().filter((t) => t.startsWith('Satay'))).toEqual([])
+    expect(app.screen.getByText('8 recipes are not listed because of your food settings.')).toBeTruthy()
+    await app.press('Back to the ideas')
+    await app.press('Close the ideas')
+    await app.press('Apply plan, 6 meals')
+    expect(stored(app)).toHaveLength(6)
+    expect(stored(app).filter((m) => m.title.startsWith('Satay'))).toEqual([])
+    await app.advance(11_000)
+  })
+
+  it.each([
+    ['a proposal', false],
+    ['a chosen dish', true],
+  ])('%s that is edited to contain peanuts gives way, and is not written', async (_what, chosen) => {
+    const app = await renderApp({
+      seed: seed(dishes(14), async ({ repos }) => void (await repos.households.patchSettings({ meal_preferences: { dietary_restrictions: ['nut-free'] } }))),
+    })
+    await openPlan(app)
+    if (chosen) {
+      await app.press(swaps()[0])
+      await app.press('Choose a recipe')
+      await app.press(`Choose ${choices()[0]}`)
+    }
+    const title = planOf()[0]
+    await arrives(app, ({ recipes }) => recipes.update(idOf(title), PEANUTS))
+    await replanned(app)
+    expect(planOf()).toHaveLength(6)
+    expect(planOf()).not.toContain(title)
+    const told = `${title} does not fit your food settings any more. Tue 1 Dinner was planned again.`
+    expect(app.screen.queryByText(told) !== null).toBe(chosen)
+    // Android has the live region; VoiceOver is told.
+    expect(app.natives.announcements.filter((t) => t === told)).toHaveLength(chosen ? 1 : 0)
+    await app.press('Apply plan, 6 meals')
+    expect(stored(app)).toHaveLength(6)
+    expect(stored(app).map((m) => m.title)).not.toContain(title)
+    await app.advance(11_000)
+  })
+
+  it('a locked dish that a new diet leaves out loses its lock, and the sheet says so', async () => {
+    const app = await renderApp({ seed: seed([...dishes(5), { title: 'Roast', ingredients: ['beef'] }]) })
+    await openPlan(app)
+    await app.press(document.querySelector<HTMLElement>('[aria-label^="Lock "][aria-label$=", Roast"]')!)
+    expect(labels().filter((l) => /: Roast, locked/.test(l))).toHaveLength(1)
+    await arrives(app, ({ households }) => households.patchSettings({ meal_preferences: { dietary_restrictions: ['vegetarian'] } }))
+    await replanned(app)
+    expect(planOf()).not.toContain('Roast')
+    expect(app.screen.getByText(/^Roast does not fit your food settings any more\./)).toBeTruthy()
+    expect(labels().filter((l) => /, locked/.test(l))).toEqual([])
+    await app.advance(11_000)
+  })
+
+  it('a setting that is stored just before Apply is told in the result', async () => {
+    const app = await renderApp({ seed: seed([...dishes(12), ...satays]) })
+    await openPlan(app)
+    await app.press(swaps()[0])
+    await app.press('Choose a recipe')
+    const satay = choices().find((t) => t.startsWith('Satay'))!
+    await app.press(`Choose ${satay}`)
+    await app.advance(500)
+    // Another connection writes it, and the app does not hear of it.
+    const other = new DatabaseSync(app.natives.dbPath)
+    other.prepare('UPDATE households SET settings = ?').run(JSON.stringify({ meal_plan: { exclude_ingredients: ['peanut'] } }))
+    other.close()
+    await app.press(/^Apply plan/)
+    expect(stored(app).map((m) => m.title)).not.toContain(satay)
+    expect(app.screen.getByText(`Tue 1 Dinner: not added, does not fit your food settings any more (${satay})`)).toBeTruthy()
     await app.advance(11_000)
   })
 })
