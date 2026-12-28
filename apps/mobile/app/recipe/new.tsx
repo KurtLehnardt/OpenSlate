@@ -112,6 +112,8 @@ export default function RecipeFormScreen() {
   const formText = useDeferredValue(useMemo(() => ({ title, description, ingredients, instructions }), [title, description, ingredients, instructions]));
   const check = useMemo(() => (generated ? checkForm(formText, household) : null), [generated, formText, household]);
   const savedRef = useRef(false);
+  // `saving` reaches the button with the next render. A second tap before that must not store a second recipe.
+  const savingRef = useRef(false);
   const guard = imported;
 
   const dropTempPhoto = () => {
@@ -259,7 +261,7 @@ export default function RecipeFormScreen() {
   const canSave = title.trim().length > 0 && !saving && !pickRequested && mayBeSaved;
 
   const handleSave = async () => {
-    if (!canSave) return;
+    if (!canSave || savingRef.current || savedRef.current) return;
     const link = checkSourceUrl(sourceUrl);
     if (!link.ok) {
       setSourceUrlError(link.message);
@@ -277,6 +279,7 @@ export default function RecipeFormScreen() {
       finalTags = commit.selected;
     }
 
+    savingRef.current = true;
     setSaving(true);
     let storedName: string | null = null;
     const plan = planPhotoSave(photo);
@@ -324,6 +327,7 @@ export default function RecipeFormScreen() {
       if (storedName) deleteRecipeImageFile(storedName);
       Alert.alert('Could not save recipe', err instanceof Error ? err.message : 'Please try again.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

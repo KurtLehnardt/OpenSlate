@@ -3,7 +3,7 @@ import { DIETARY_RESTRICTIONS, type RecipeProblem, type ReviewItem } from '@skyl
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as texts from './check-text'
-import { checkForm, decideSave, reviewKey } from './form-check'
+import { checkForm, decideSave, reviewKey, type PassedCheck } from './form-check'
 import { GOOD_ANSWER } from './testing/fake-writer'
 
 const form = { title: GOOD_ANSWER.title, description: GOOD_ANSWER.description, ingredients: GOOD_ANSWER.ingredients.join('\n'), instructions: GOOD_ANSWER.steps.join('\n') }
@@ -61,6 +61,16 @@ describe('decideSave', () => {
     expect(decideSave(pass({ ingredients, description: 'Quick.' }), key)).toBe('needs_tick')
     expect(decideSave(pass({ ingredients }, home({ meal_plan: { exclude_ingredients: ['peanut', 'kiwi'] } })), key)).toBe('needs_tick')
     expect(decideSave(pass({ ingredients }), key)).toBe('save')
+  })
+
+  it('counts a tick only for what the screen showed: every part of it that the person reads is in the key', () => {
+    const key = reviewKey(passed)
+    const others: Partial<PassedCheck>[] = [
+      { unconfirmed: ['kosher'] }, { notEnforced: ['blorf'] }, { review: [] }, { review: [...passed.review, { kind: 'unknown', name: 'asafoetida' }] },
+      { rules: { ...passed.rules, diets: ['kosher'] } }, { rules: { ...passed.rules, leaveOut: [] } }, { recipe: { ...passed.recipe, title: 'Supper' } },
+    ]
+    for (const other of others) expect([other, decideSave({ ...passed, ...other }, key)]).toEqual([other, 'needs_tick'])
+    expect(decideSave({ ...passed }, key)).toBe('save')
   })
 
   it('never saves what the check rejected, ticked or not', () => {

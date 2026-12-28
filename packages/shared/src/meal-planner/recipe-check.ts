@@ -298,6 +298,19 @@ function changes(a: string, b: string): number {
   return Math.min(3, last[b.length])
 }
 
+/**
+ * True when an unknown word is a form of a longer food that begins with a name of the watch and is not that
+ * food: "brothy" is said of a broth, and "Brot" is bread. The ending must be a short one, so that no other
+ * name can hide behind the food.
+ */
+const isFormOfAnother = (word: string, name: string, watch: Watch): boolean => {
+  for (let end = Math.max(name.length + 1, word.length - 3); end < word.length; end++) {
+    const food = word.slice(0, end)
+    if (isNamed(food) && !watch.single.has(food)) return true
+  }
+  return false
+}
+
 /** A name of the watch that is written wrongly ("penut"), run together ("almondbutter") or apart ("pea nut"). */
 function disguised(w: readonly string[], watch: Watch): boolean {
   for (let i = 0; i < w.length; i++) {
@@ -310,7 +323,7 @@ function disguised(w: readonly string[], watch: Watch): boolean {
     const word = w[i]
     if (isKnownWord(word) || word.length < 5) continue
     for (const name of watch.single) {
-      if (name.length >= 4 && word.length > name.length && (word.startsWith(name) || word.endsWith(name))) return true
+      if (name.length >= 4 && word.length > name.length && ((word.startsWith(name) && !isFormOfAnother(word, name, watch)) || word.endsWith(name))) return true
       const most = name.length >= 8 && word.length >= 8 ? 2 : 1
       // "Peantus" keeps its s, because words in -us are no plurals.
       if (name.length >= 5 && (changes(word, name) <= most || (word.endsWith('s') && changes(word.slice(0, -1), name) <= most))) return true

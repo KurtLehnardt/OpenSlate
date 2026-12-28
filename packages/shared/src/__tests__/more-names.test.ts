@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { ALLERGEN_ALIASES, createAnalyzer } from '../meal-planner/analyze'
+import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS, createAnalyzer } from '../meal-planner/analyze'
 import { foodRules, whyLeftOut, type FoodConstraints } from '../meal-planner/eligibility'
 import { wordsIn } from '../meal-planner/foods'
-import { MORE_MEAT, MORE_NAMES } from '../meal-planner/more-names'
+import { MORE_MEAT, MORE_NAMES, STAND_INS } from '../meal-planner/more-names'
 import { scanDiet } from '../recipe-import/diet'
 
 const analyzer = createAnalyzer([])
@@ -32,6 +32,20 @@ describe('added names of the allergen groups, in the planner', () => {
     expect(wrong(without(group), beside, true)).toEqual([])
   })
 
+  it('neither an exception nor "vegan" allows a name of the first lists', () => {
+    // As before the added names: only the safe forms of the group ("vegan cheese", "oat milk") are taken back.
+    const safe = (group: string, line: string) => ALLERGEN_SAFE_FORMS[group].phrases.some((p) => ` ${wordsIn(line).join(' ')} `.includes(` ${wordsIn(p).join(' ')} `))
+    for (const [group, { except }] of Object.entries(MORE_NAMES)) {
+      const first = ALLERGEN_ALIASES[group].map((n) => ` ${wordsIn(n).join(' ')} `)
+      const standIns = [...STAND_INS.plants, ...STAND_INS.noMeat].flatMap((w) => ALLERGEN_ALIASES[group].map((n) => `${w} ${n}`))
+      const held = [...standIns, ...except.filter((e) => first.some((n) => ` ${wordsIn(e).join(' ')} `.includes(n)))].filter((l) => !safe(group, l))
+      expect(held.length).toBeGreaterThan(10)
+      expect([group, wrong(without(group), held.map((n) => `1 cup ${n}`), true)]).toEqual([group, []])
+    }
+    expect(wrong(without('milk'), ['1 plant milk latte', '1 cup vegan parmesan', '1 cup vegan ice cream', '1 slice vegan cheesecake'], true)).toEqual([])
+    expect(wrong(without('fish'), ['1 lb vegan salmon', '1 can vegetarian tuna'], true)).toEqual([])
+  })
+
   it('has no exception without a name of its list in it, which would do nothing', () => {
     const idle = [...Object.values(MORE_NAMES), MORE_MEAT].flatMap(({ names, except }) => except.filter((e) => !names.some((n) => ` ${wordsIn(e).join(' ')} `.includes(` ${wordsIn(n).join(' ')} `))))
     expect(idle).toEqual([])
@@ -39,6 +53,11 @@ describe('added names of the allergen groups, in the planner', () => {
 })
 
 describe('good recipes that a family must not lose', () => {
+  it('a title with a name that means something else there', () => {
+    const titles: [string, string, string][] = [['shellfish', 'Uni Student Pasta', 'Uni Pasta'], ['fish', 'Sole Survivor Chili', 'Sole with Lemon'], ['fish', 'Pike Street Beans', 'Baked Pike'], ['milk', 'Latte Art Cookies', 'Iced Latte']]
+    for (const [group, kept, out] of titles) expect([kept, leftOut(without(group), '1 onion', kept), leftOut(without(group), '1 onion', out), leftOut(without(group), '1 onion', `${kept} and ${out}`)]).toEqual([kept, false, true, true])
+  })
+
   it('half of something is not half and half', () => {
     const lines = ['1 cup pecan halves', 'Juice of half a lemon', '1 cucumber, cut in half', '2 chicken breast halves', '1/2 onion, halved', '1 half onion']
     expect(wrong(without('dairy'), lines, false)).toEqual([])

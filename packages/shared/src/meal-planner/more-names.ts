@@ -47,7 +47,7 @@ export const MORE_NAMES: Readonly<Record<string, MoreNames>> = Object.freeze({
       'leche', 'lait', 'milch', 'leite', 'mantequilla', 'manteiga', 'formaggio', 'queijo', 'kase', 'kaese', 'sahne', 'yaourt', 'joghurt',
     ],
     except: [
-      ...each(PLANT_COFFEE, ['latte', 'cappuccino']), 'toffee apple', 'toffee flavoring', 'toffee flavouring', 'toffee extract',
+      ...each(PLANT_COFFEE, ['latte', 'cappuccino']), 'latte art', 'toffee apple', 'toffee flavoring', 'toffee flavouring', 'toffee extract',
       ...each(['leche', 'lait', 'leite', 'yaourt'], PLANT_MILKS), 'coconut leche', 'leche de tigre', 'kokos milch',
       ...each(['mantequilla', 'manteiga'], ['de mani', 'de cacahuate', 'de cacahuete', 'de amendoim', 'de almendra', 'de almendras', 'de coco', 'de cacao', 'de cacau', 'de karite']),
     ],
@@ -77,7 +77,7 @@ export const MORE_NAMES: Readonly<Record<string, MoreNames>> = Object.freeze({
       'sea urchin', 'uni', 'sea cucumber',
       'snail', 'escargot', 'periwinkle', 'crawdad', 'barnacle', 'scungilli',
     ],
-    except: ['conch shell pasta', 'conch pasta', 'cinnamon snail', 'snail roll', 'snail bread', 'snail bun', 'pastry snail', 'moule a cake', 'moule a tarte'],
+    except: ['uni student', 'conch shell pasta', 'conch pasta', 'cinnamon snail', 'snail roll', 'snail bread', 'snail bun', 'pastry snail', 'moule a cake', 'moule a tarte'],
   },
   'tree nut': {
     names: [
@@ -97,7 +97,7 @@ export const MORE_NAMES: Readonly<Record<string, MoreNames>> = Object.freeze({
       'pescado', 'pesce', 'fisch', 'lachs', 'pike', 'skate wing', 'arctic char', 'orange roughy', 'swai', 'basa', 'wahoo', 'escolar', 'lutefisk', 'taramasalata', 'john dory', 'rollmop', 'whitebait', 'bluefin', 'sashimi', 'bagna cauda',
       'nuoc cham', 'saumon', 'thon', 'atun', 'tonno', 'merluza', 'anchoa', 'anchois', 'acciuga', 'shark', 'isinglass',
     ],
-    except: ['pike place', 'carrot lox', 'basa gede', 'tofu sashimi'],
+    except: ['pike place', 'pike street', 'sole survivor', 'carrot lox', 'basa gede', 'tofu sashimi'],
   },
   soy: {
     names: [

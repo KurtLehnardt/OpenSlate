@@ -295,6 +295,14 @@ describe('how a text is read', () => {
 })
 
 describe('a word that nothing explains is never passed over', () => {
+  it('a form of a food is not a longer name of another one', () => {
+    // "Brot" is bread, and a broth is none. The word is shown, because no list has it.
+    const wheat = { excludeIngredients: ['wheat'] }
+    expect(names(reviewOf(checkGeneratedRecipe(recipe({ description: 'Light and brothy.' }), wheat)))).toEqual(['brothy'])
+    for (const description of ['With brotmix.', 'With a doughbroth.', 'Light and brothybrot.']) expect([description, code(checkGeneratedRecipe(recipe({ description }), wheat))]).toEqual([description, 'left_out'])
+    for (const description of ['A buttermilky sauce.', 'With butternutcreampie.']) expect([description, code(checkGeneratedRecipe(recipe({ description }), { excludeIngredients: ['milk'] }))]).toEqual([description, 'left_out'])
+  })
+
   const withStep = (step: string, ...more: string[]) => recipe({ ingredients: [...PLAIN.ingredients, '1 onion', ...more], steps: [...PLAIN.steps, step] })
   const seen = (r: AiRecipe, rules: FoodConstraints) => {
     const got = checkGeneratedRecipe(r, rules)
@@ -405,6 +413,22 @@ describe('what a person gets to see', () => {
       expect(checkGeneratedRecipe(given, { excludeTags: ['contains nuts'] })).toMatchObject({ mustConfirm: true, rules: { leaveOut: ['contains nuts'] } })
       expect(checkGeneratedRecipe(given, { includeTags: ['quick'] })).toMatchObject({ mustConfirm: true, unconfirmed: ['quick'] })
     }
+  })
+
+  it('answers for the rules it was given, and not for those of the check before', () => {
+    // The compiled rules are kept, so every kind of rule must be told apart: each of these comes after the same check without it.
+    const asked: [FoodConstraints, unknown][] = [
+      [{ excludeTags: ['spicy'] }, { mustConfirm: true, rules: { leaveOut: ['spicy'] } }],
+      [{ excludeTags: ['sweet'] }, { mustConfirm: true, rules: { leaveOut: ['sweet'] } }],
+      [{ includeTags: ['quick'] }, { mustConfirm: true, unconfirmed: ['quick'] }],
+      [{ dietaryRestrictions: ['kosher'] }, { mustConfirm: true, unconfirmed: ['kosher'], rules: { diets: ['kosher'] } }],
+      [{ excludeIngredients: ['blorf'] }, { mustConfirm: true, notEnforced: ['blorf'] }],
+    ]
+    for (const [rules, want] of asked) {
+      expect(checkGeneratedRecipe(PLAIN, {})).toMatchObject({ mustConfirm: false, rules: { leaveOut: [], diets: [] }, unconfirmed: [], notEnforced: [] })
+      expect(checkGeneratedRecipe(PLAIN, rules)).toMatchObject(want as object)
+    }
+    expect(checkGeneratedRecipe(PLAIN, { excludeTags: ['spicy'] })).toMatchObject({ rules: { leaveOut: ['spicy'] } })
   })
 
   it('names each thing once', () => {
