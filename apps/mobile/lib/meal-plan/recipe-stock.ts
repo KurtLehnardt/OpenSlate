@@ -26,8 +26,8 @@ export interface LineStock {
   /** The ingredient line as the planner reads it ("2 cups flour"). */
   line: string
   status: StockStatus
-  /** Why it is in stock: a pantry item, or a staple (staples are always on hand). */
-  via?: 'pantry' | 'staple'
+  /** Why it is in stock: a pantry item, a staple (staples are always on hand), or something somebody chose in "What can I make?". */
+  via?: 'pantry' | 'staple' | 'chosen'
 }
 
 export interface RecipeStock {
@@ -54,12 +54,14 @@ export function ingredientLines(entry: unknown): readonly string[] {
  * nothing counts as expired. A staple covers a line the pantry does not.
  * Optional lines count only when covered (a missing optional line is never
  * bought, so it is not called missing); headings and unreadable lines get no
- * mark.
+ * mark. `chosen` are ingredients somebody said they have: they cover what the
+ * pantry and the staples do not, as `suggestMeals` counts them.
  */
 export function markRecipeStock(input: {
   recipe: StockRecipe
   pantry: readonly PlannerPantryItem[]
   staples?: readonly string[]
+  chosen?: readonly string[]
   date?: string | null
 }): RecipeStock {
   const staples = (input.staples ?? []).filter((s): s is string => typeof s === 'string' && s.trim() !== '')
@@ -69,10 +71,14 @@ export function markRecipeStock(input: {
   const { covered, missing, optional } = source.coverage
   for (const c of covered) lines.set(c.line, { line: c.line, status: 'in_pantry', via: 'pantry' })
   for (const o of optional) if (o.covered && !lines.has(o.line)) lines.set(o.line, { line: o.line, status: 'in_pantry', via: 'pantry' })
+  const chosen = (line: string) => (input.chosen ?? []).some((c) => pantryCoversIngredient(c, line))
+  for (const o of optional) if (!lines.has(o.line) && chosen(o.line)) lines.set(o.line, { line: o.line, status: 'in_pantry', via: 'chosen' })
   for (const m of missing) {
     if (lines.has(m.line)) continue
     const staple = staples.some((s) => pantryCoversIngredient(s, m.line))
-    lines.set(m.line, staple ? { line: m.line, status: 'in_pantry', via: 'staple' } : { line: m.line, status: 'missing' })
+    if (staple) lines.set(m.line, { line: m.line, status: 'in_pantry', via: 'staple' })
+    else if (chosen(m.line)) lines.set(m.line, { line: m.line, status: 'in_pantry', via: 'chosen' })
+    else lines.set(m.line, { line: m.line, status: 'missing' })
   }
   // Count per ingredient ENTRY, not per distinct text: two "2 eggs" lines are two ingredients.
   const stock: RecipeStock = { lines, inPantry: 0, missing: 0 }
@@ -96,14 +102,22 @@ export function stockOfIngredient(stock: RecipeStock, entry: unknown): LineStock
 }
 
 /** The word for a mark, for the screen reader and the screen: never colour alone. A staple is called a staple. */
-export function stockLabel(mark: Pick<LineStock, 'status' | 'via'>): 'in pantry' | 'missing' | 'staple' {
+export function stockLabel(mark: Pick<LineStock, 'status' | 'via'>): 'in pantry' | 'missing' | 'staple' | 'you have' {
   if (mark.status === 'missing') return 'missing'
+  if (mark.via === 'chosen') return 'you have'
   return mark.via === 'staple' ? 'staple' : 'in pantry'
 }
 
 export type RecipeGroceriesError = WeekGroceriesError | { code: 'household_missing' | 'recipe_missing'; message: string }
 
-export type RecipePreview = (Extract<WeekGroceries, { ok: true }> & { recipeTitle: string; stock: RecipeStock }) | { ok: false; error: RecipeGroceriesError }
+export type RecipePreview =
+  | (Extract<WeekGroceries, { ok: true }> & {
+      recipeTitle: string
+      stock: RecipeStock
+      /** Left out only because somebody said they have it: not in `pantrySkipped`, which is the pantry's. */
+      chosenSkipped: number
+    })
+  | { ok: false; error: RecipeGroceriesError }
 
 export interface RecipeOptions {
   repos: Repos
@@ -111,6 +125,8 @@ export interface RecipeOptions {
   listId: string
   /** Today, `YYYY-MM-DD`, for expiry. */
   date?: string | null
+  /** Ingredients somebody said they have ("What can I make?"): not to buy. */
+  chosen?: readonly string[]
 }
 
 /** Read the recipe, the pantry, the staples and the list, and build the preview of the missing ingredients. Writes nothing. */
@@ -131,13 +147,18 @@ export async function loadRecipeGroceries(options: RecipeOptions): Promise<Recip
   const list = found && found.household_id === household.id ? found : null
   const items = list ? await repos.listItems.list(list.id) : []
 
-  const built = buildWeekGroceries({
-    meals: [{ recipe: toPlannerRecipe(recipe), date: options.date ?? null }],
-    pantry,
-    staples,
-    list,
-    items,
-  })
+  const request = { meals: [{ recipe: toPlannerRecipe(recipe), date: options.date ?? null }], staples, list, items }
+  const chosen = (options.chosen ?? []).map((name) => ({ name }))
+  const built = buildWeekGroceries({ ...request, pantry: [...pantry, ...chosen] })
   if (!built.ok) return built
-  return { ...built, recipeTitle: recipe.title, stock: markRecipeStock({ recipe, pantry, staples, date: options.date }) }
+  // Worked out again without what was chosen, so that the two are counted apart.
+  const stored = chosen.length > 0 ? buildWeekGroceries({ ...request, pantry }) : built
+  const pantrySkipped = stored.ok ? stored.pantrySkipped : built.pantrySkipped
+  return {
+    ...built,
+    pantrySkipped,
+    chosenSkipped: built.pantrySkipped - pantrySkipped,
+    recipeTitle: recipe.title,
+    stock: markRecipeStock({ recipe, pantry, staples, chosen: options.chosen, date: options.date }),
+  }
 }

@@ -1,6 +1,6 @@
 import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useState } from 'react'
-import { Alert, Modal, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Alert, Modal, Pressable, StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native'
 import { Text } from '../ui/Text'
 import { useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
@@ -17,10 +17,14 @@ interface ImportButtonProps {
   host: 'form' | 'manager'
   /** Called before an import starts; return false to stop (for example, the form has typing in it). */
   confirmStart?: () => Promise<boolean>
+  /** What the button says. */
+  text?: string
+  /** Added to the button's own style. */
+  style?: StyleProp<ViewStyle>
 }
 
 /** Import button with a menu of the import choices that are switched on. */
-export function ImportButton({ host, confirmStart }: ImportButtonProps) {
+export function ImportButton({ host, confirmStart, text = 'Import', style }: ImportButtonProps) {
   const router = useRouter()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -67,13 +71,13 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
   return (
     <>
       <TouchableOpacity
-        style={[styles.button, { borderColor: accent }]}
+        style={[styles.button, { borderColor: accent }, style]}
         onPress={() => void openMenu()}
         accessibilityRole="button"
         accessibilityLabel="Import a recipe"
         accessibilityHint="Choose how to import"
       >
-        <Text style={[styles.buttonText, { color: accent }]}>Import</Text>
+        <Text style={[styles.buttonText, { color: accent }]}>{text}</Text>
       </TouchableOpacity>
       <Modal
         visible={modalVisible}

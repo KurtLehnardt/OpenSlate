@@ -25,6 +25,7 @@ export {
   type SuggestResult,
   type Suggestion,
 } from './suggest'
+export { createCloseMatch, isCloseMatch } from './close-match'
 export { ideaSentences, toBuyText, type ReasonFacts, type Sentence, type SentenceCode } from './reasons'
 export { type FoodConstraints, type VersionedRecipe } from './eligibility'
 export { DIETARY_RESTRICTIONS, dietaryRules, dietBreaker, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
@@ -44,6 +45,7 @@ export {
   NOT_FRESH_WORDS,
   PERISHABLE_CATEGORIES,
   TAG_IMPLICATIONS,
+  createAnalyzer,
   createParseCache,
   normalizeTag,
   type ParseCache,

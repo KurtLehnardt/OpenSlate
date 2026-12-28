@@ -20,7 +20,7 @@ import { weekSummary, type WeekAdded, type WeekRow } from '../../lib/meal-plan/w
 
 /** What every preview has, whatever it was built from (a week, a recipe). */
 export type ListPreview =
-  | { ok: true; rows: WeekRow[]; pantrySkipped: number; stapleSkipped: number; onListSkipped: number }
+  | { ok: true; rows: WeekRow[]; pantrySkipped: number; chosenSkipped?: number; stapleSkipped: number; onListSkipped: number }
   | { ok: false; error: { message: string } };
 type Ready<T extends ListPreview> = Extract<T, { ok: true }>;
 
@@ -146,6 +146,7 @@ export function AddToListSheet<T extends ListPreview>({ visible, onClose, title,
   const skippedNote = data
     ? [
         data.pantrySkipped > 0 ? `${data.pantrySkipped} in the pantry` : null,
+        data.chosenSkipped ? `${data.chosenSkipped} on hand` : null,
         data.stapleSkipped > 0 ? `${data.stapleSkipped} covered by staples` : null,
         data.onListSkipped > 0 ? `${data.onListSkipped} already on the list` : null,
       ]

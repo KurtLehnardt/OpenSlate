@@ -109,6 +109,8 @@ export interface SuggestInput {
   date?: DateString
   /** Default: dinner. */
   slot?: PlanSlot
+  /** No recipe is left out for the meal it is tagged for: "What can I make?" is not about one meal, so a breakfast or a cake belongs to it. */
+  anyMeal?: boolean
   /** By recipe id. A recipe without an entry was not made in the time the history covers. */
   history?: ReadonlyMap<string, RecipeUse>
   /** The same constraints the planner gets. Required, so that nobody forgets an allergy: a household without any gives `{}`. */
@@ -388,7 +390,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
 
     const food = cachedWhyLeftOut(id, recipe, a, rules, analyzer, foodResults)
     if (food !== null) leftOut.push(food)
-    else if (!fitsSlots(a.tags)[slot]) leftOut.push({ recipeId: id, code: 'slot_fit', reason: `Not for ${slot}` })
+    else if (input.anyMeal !== true && !fitsSlots(a.tags)[slot]) leftOut.push({ recipeId: id, code: 'slot_fit', reason: `Not for ${slot}` })
     else if (past.upcoming.some((d) => d >= today && d <= plannedUntil)) leftOut.push({ recipeId: id, code: 'planned', reason: 'Planned already' })
     else if (dismissed.has(id)) leftOut.push({ recipeId: id, code: 'dismissed', reason: 'Dismissed today' })
     else passed.push({ id, recipe, a, past, gap: past.lastMade === null ? null : Math.max(0, day - past.lastMade) })
