@@ -165,7 +165,7 @@ export function useSuggestions(active = true): Suggestions {
   const pantry = pantryQuery.data
   const history = historyQuery.data
   const reading = recipesQuery.isFetching || mealsQuery.isFetching || seriesQuery.isFetching || pantryQuery.isFetching || historyQuery.isFetching
-  // Null while something is read again: the calculation would start on what is about to change.
+  // Null while something is read again: a calculation would work with what is about to change. What it has parsed is kept.
   const sources = useMemo(
     (): IdeaSources | null =>
       wanted && !reading && recipes && pantry && history ? { today, minute, date, recipes, pantry, history, food, never, dismissed } : null,
@@ -179,10 +179,7 @@ export function useSuggestions(active = true): Suggestions {
       run.current?.stop()
       run.current = null
     }
-    if (!sources) {
-      if (!wanted) stop()
-      return
-    }
+    if (!sources) return stop()
     if (run.current && sameSources(run.current.sources, sources)) return
     stop()
     if (latest && sameSources(latest.sources, sources)) {
@@ -210,7 +207,7 @@ export function useSuggestions(active = true): Suggestions {
         failed: (error) => logError('ideas', error),
       }),
     }
-  }, [sources, wanted])
+  }, [sources])
   useEffect(() => () => run.current?.stop(), [])
 
   const readError = pantryQuery.error ?? historyQuery.error

@@ -5,6 +5,8 @@
 
 /** The most work between two timers. */
 export const PIECE_MS = 8
+/** Where a piece stops: room for one step that is longer than those before it. */
+const STOP_MS = PIECE_MS - 2
 
 export interface PiecesMeasure {
   /** The work itself, in ms. */
@@ -55,7 +57,7 @@ export function runInPieces<T>(
         const after = now()
         longestStep = Math.max(longestStep, after - at)
         at = after
-      } while (!end.done && at - start + longestStep <= PIECE_MS)
+      } while (!end.done && at - start + longestStep <= STOP_MS)
     } catch (error) {
       stopped = true
       failed(error)

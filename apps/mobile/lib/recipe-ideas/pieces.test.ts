@@ -39,10 +39,17 @@ describe('runInPieces', () => {
   it('stops a piece before it can pass 8 ms, and gives way between two', () => {
     const r = rig(Array(10).fill(3))
     r.turn()
-    expect(r.steps()).toBe(2) // 6 ms; a third step of 3 would make 9
+    expect(r.steps()).toBe(2) // 6 ms
     while (r.waiting.length > 0) r.turn()
     expect(r.log.measure).toEqual({ work: 30, pieces: 5, longest: 6, total: 55 })
     expect(r.log.measure!.longest).toBeLessThanOrEqual(PIECE_MS)
+  })
+
+  it('leaves room for a step that is longer than those before it', () => {
+    const r = rig([1, 1, 1, 1, 1, 3, 1])
+    while (r.waiting.length > 0) r.turn()
+    expect(r.log.measure!.longest).toBeLessThanOrEqual(PIECE_MS)
+    expect(r.log.done).toBe('result')
   })
 
   it('gets on with steps that are longer than a piece, one at a time', () => {

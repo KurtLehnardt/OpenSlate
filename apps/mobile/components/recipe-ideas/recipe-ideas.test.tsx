@@ -123,9 +123,13 @@ describe('the sheet', () => {
     expect(m.host.textContent).toContain('not an allergy guarantee')
   })
 
-  it('closes, and says so, when the dinner was planned meanwhile', () => {
+  it.each([
+    ['today', 'Dinner for tonight is planned already.'],
+    ['tomorrow', 'Dinner for tomorrow is planned already.'],
+  ] as const)('closes, and says so, when the dinner of %s was planned meanwhile', (when, text) => {
+    suggest({ day: { date: 'x', when } })
     const { host } = opened({ day: null, ideas: [] })
     expect(host.textContent).toBe('')
-    expect(state.toasts.map((t) => t.text)).toEqual(['Dinner for tonight is planned already.'])
+    expect(state.toasts.map((t) => t.text)).toEqual([text])
   })
 })
