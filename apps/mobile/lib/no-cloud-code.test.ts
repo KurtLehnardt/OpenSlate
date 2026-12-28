@@ -408,6 +408,8 @@ describe('the Kroger network allowance', () => {
  * that is not Kroger is the OpenSlate token server, and only for the two token operations:
  *   - its address comes only from EXPO_PUBLIC_KROGER_BROKER_URL, and that name, the client id
  *     variable and the token path may be written only in lib/grocery/kroger/broker.ts;
+ *     (scripts/store-build-check.js may name the two variables too: it stops a store build in which one
+ *     is missing. It is not app code: only app.config.ts may import it, and it may not send anything);
  *   - broker.ts sends only grant_type authorization_code and refresh_token, never
  *     client_credentials, a password or any other grant;
  *   - broker.ts imports only ./http and ./oauth, so it cannot reach a shopping list, a product,
@@ -425,6 +427,7 @@ describe('the Kroger network allowance', () => {
  *     list data.
  */
 const BROKER_FILE = 'lib/grocery/kroger/broker.ts'
+const STORE_BUILD_CHECK = 'scripts/store-build-check.js'
 const BROKER_IMPORTERS = new Set(['lib/grocery/kroger/connect.ts', 'lib/grocery/kroger/client.ts', KROGER_FETCH_BINDING])
 const BROKER_NAMES = /EXPO_PUBLIC_KROGER_BROKER_URL|EXPO_PUBLIC_KROGER_CLIENT_ID|\/api\/grocery\/kroger\/token/
 const ALLOWED_GRANTS = new Set(['authorization_code', 'refresh_token'])
@@ -498,7 +501,11 @@ export function scanBroker(files: Files): string[] {
   for (const [file, raw] of Object.entries(files)) {
     if (!isScannedKrogerFile(file, files)) continue
     const text = stripComments(raw)
-    if (file !== BROKER_FILE && BROKER_NAMES.test(text)) problems.push(`${file} names the token server or its variables; only ${BROKER_FILE} may`)
+    if (file === STORE_BUILD_CHECK) {
+      if (/\/api\/grocery\/|\bfetch\b|\bhttps?\.request\b|\bXMLHttpRequest\b/.test(text) || /\brequire\s*\(/.test(text)) problems.push(`${file} may only look at the settings; it loads and sends nothing`)
+      const importers = Object.keys(files).filter((f) => !isTestFile(f) && f !== 'app.config.ts' && specsOf(files[f]).some((s) => s.startsWith('.') && resolveInTree(files, f, s) === file))
+      if (importers.length > 0) problems.push(`${importers.join(', ')} imports ${file}; only app.config.ts may`)
+    } else if (file !== BROKER_FILE && BROKER_NAMES.test(text)) problems.push(`${file} names the token server or its variables; only ${BROKER_FILE} may`)
     if (file !== BROKER_FILE && !BROKER_IMPORTERS.has(file)) {
       for (const spec of specsOf(text)) {
         if (spec.startsWith('.') && resolveInTree(files, file, spec) === BROKER_FILE) problems.push(`${file} imports ${BROKER_FILE}; only connect.ts, client.ts and krogerRuntime.ts may`)
@@ -790,6 +797,10 @@ describe('the token server allowance (Sign in with Kroger)', () => {
       ['app/settings/grocery.tsx', "import { brokerRefresh } from '../../lib/grocery/kroger/broker'"],
       ['lib/grocery/kroger/send-controller.ts', "import { brokerRefresh } from './broker'"],
       ['lib/lists/sync.ts', "import { projectApp } from '../grocery/kroger/broker'"],
+      ['lib/lists/check.ts', "import { storeBuildProblems } from '../../scripts/store-build-check'"],
+      ['scripts/store-build-check.js', "fetch('https://example.com/' + process.env.EXPO_PUBLIC_KROGER_CLIENT_ID)"],
+      ['scripts/store-build-check.js', "require('./send')(process.env.EXPO_PUBLIC_KROGER_CLIENT_ID)"],
+      ['scripts/other.js', 'const id = process.env.EXPO_PUBLIC_KROGER_CLIENT_ID'],
     ])('fails when %s breaks the rules', (path, text) => {
       expect(scanBroker(withFile(path, text)).join('\n')).toContain(path)
     })
@@ -1422,7 +1433,7 @@ function hermeticProject(): string {
   const cache = join(ROOT, '..', '..', 'node_modules', '.cache')
   mkdirSync(cache, { recursive: true })
   const dir = mkdtempSync(join(cache, 'openslate-introspect-'))
-  for (const name of ['app.config.ts', 'package.json', 'tsconfig.json', 'modules', 'assets']) symlinkSync(join(ROOT, name), join(dir, name))
+  for (const name of ['app.config.ts', 'package.json', 'tsconfig.json', 'modules', 'assets', 'scripts']) symlinkSync(join(ROOT, name), join(dir, name))
   return dir
 }
 

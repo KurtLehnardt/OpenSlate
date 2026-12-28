@@ -50,6 +50,15 @@
       // Every store upload needs a build number strictly greater than the last
       // one accepted; App Store Connect rejects a duplicate outright.
       "autoIncrement": true,
+      // The two Kroger settings (EXPO_PUBLIC_KROGER_CLIENT_ID and
+      // EXPO_PUBLIC_KROGER_BROKER_URL) come from this environment on EAS and
+      // never from this file: Kroger's terms, section 4b, forbid it.
+      // scripts/store-build-check.js stops the build when one is missing.
+      "environment": "production",
+      "env": {
+        // Household sharing is part of the store build (owner, 28 December 2026).
+        "OPENSLATE_ICLOUD_SYNC": "1"
+      },
       // Pinned so store builds do not drift when EAS changes its default image.
       "ios": {
         "image": "sdk-54"

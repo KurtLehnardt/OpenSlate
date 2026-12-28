@@ -1,4 +1,8 @@
 import { ExpoConfig, ConfigContext } from 'expo/config'
+import { assertStoreBuild, storeBuildProblems } from './scripts/store-build-check'
+
+// A production build on EAS without Household sharing or Sign in with Kroger stops here. No other build is checked.
+assertStoreBuild(process.env)
 
 /**
  * The EAS project id links this app to its expo.dev project, so `eas build` and
@@ -34,7 +38,8 @@ function easProjectId(): string {
 
 /**
  * Household sync through the user's own iCloud (docs/specs/household-sync.md,
- * section 6). Off unless the build sets OPENSLATE_ICLOUD_SYNC=1; without it the
+ * section 6). Off unless the build sets OPENSLATE_ICLOUD_SYNC=1, as the production
+ * profile in eas.json does; without it the
  * generated project claims no iCloud entitlement and the sync module answers
  * every call with `notConfigured`.
  *
@@ -55,6 +60,29 @@ function householdSync(): { enabled: boolean; container?: string } {
   }
   const container = process.env.OPENSLATE_ICLOUD_CONTAINER || undefined
   return container ? { enabled: flag === '1', container } : { enabled: flag === '1' }
+}
+
+/**
+ * What the app's privacy manifest says is collected, the same as the App Privacy
+ * answers in store/app-privacy.md. Only a build with Sign in with Kroger and
+ * Household sharing sends anything that the developer could see: the token server's
+ * host records the IP address (used to limit requests) and the country it belongs to,
+ * and Apple's CloudKit Console shows the developer technical records of requests.
+ * Any other build declares nothing.
+ */
+function collectedData() {
+  if (storeBuildProblems(process.env).length > 0) return {}
+  const types = ['DeviceID', 'CoarseLocation', 'OtherDiagnosticData']
+  return {
+    privacyManifests: {
+      NSPrivacyCollectedDataTypes: types.map((type) => ({
+        NSPrivacyCollectedDataType: `NSPrivacyCollectedDataType${type}`,
+        NSPrivacyCollectedDataTypeLinked: true,
+        NSPrivacyCollectedDataTypeTracking: false,
+        NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+      })),
+    },
+  }
 }
 
 /** Android's largest versionCode; iOS has no tighter limit on a one-number buildNumber. */
@@ -125,6 +153,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'com.openslate.app',
     // Only in a build made by scripts/ios-device-install.sh (see buildIdentity above).
     ...buildIdentity().ios,
+    ...collectedData(),
     config: {
       /**
        * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
@@ -322,7 +351,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     /**
-     * Household sync (issue #244), off by default: see householdSync() above.
+     * Household sync (issue #244), on in the store build: see householdSync() above.
      * With OPENSLATE_ICLOUD_SYNC=1 it adds the iCloud (CloudKit) entitlements,
      * CKSharingSupported and the invitation hook in the scene delegate. Changing
      * the flag needs a native rebuild.
