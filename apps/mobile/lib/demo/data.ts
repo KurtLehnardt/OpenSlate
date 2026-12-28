@@ -4,17 +4,21 @@
  *
  * Development builds only: lib/demo/not-in-release.test.ts.
  */
+import { MEMBER_COLORS } from '../member-colors'
 import type { MemberRole } from '../onboarding/setup'
+
+// The colours a family picks from (lib/member-colors.ts).
+const [INDIGO, , PINK, , AMBER, GREEN] = MEMBER_COLORS
 
 export const DEMO_HOUSEHOLD_NAME = 'Maple House'
 
 export type Person = 'robin' | 'alex' | 'juno' | 'milo'
 
 export const DEMO_PEOPLE: ReadonlyArray<{ key: Person; name: string; role: MemberRole; color: string }> = [
-  { key: 'robin', name: 'Robin', role: 'admin', color: '#4F46E5' },
-  { key: 'alex', name: 'Alex', role: 'admin', color: '#10B981' },
-  { key: 'juno', name: 'Juno', role: 'child', color: '#EC4899' },
-  { key: 'milo', name: 'Milo', role: 'child', color: '#F59E0B' },
+  { key: 'robin', name: 'Robin', role: 'admin', color: INDIGO },
+  { key: 'alex', name: 'Alex', role: 'admin', color: GREEN },
+  { key: 'juno', name: 'Juno', role: 'child', color: PINK },
+  { key: 'milo', name: 'Milo', role: 'child', color: AMBER },
 ]
 
 export interface DemoEvent {
@@ -98,7 +102,7 @@ export const DEMO_LISTS: readonly DemoList[] = [
   {
     name: 'Groceries',
     type: 'shopping',
-    color: '#10B981',
+    color: GREEN,
     sections: {
       Produce: ['Broccoli', '*Bananas', 'Sweet potatoes', '*Spinach'],
       Dairy: ['*Milk', 'Greek yogurt', 'Eggs'],
