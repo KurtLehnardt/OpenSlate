@@ -1,79 +1,10 @@
 /**
  * AI with the family's own key, on the real screens (docs/specs/recipe-ideas.md 13, journeys 12 to 14, as far as the
- * settings go). The provider is a fake route: nothing here reaches the network, and the key is not one.
+ * settings go). Who may do what is in ai-settings-parent.test.tsx.
  */
-import { pbkdf2 } from '@noble/hashes/pbkdf2'
-import { sha256 } from '@noble/hashes/sha2'
-import { bytesToHex } from '@noble/hashes/utils'
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { AI_SECURE_KEYS, SECURE_KEYS } from '../../lib/db/kv'
-import { renderApp, type App } from '../harness/app'
-import { seedHousehold } from '../harness/seed'
-import { world } from '../harness/world'
-
-/** Not a key. It only has the form of one. */
-const KEY = 'sk-ant-dummy-not-a-real-key-0000'
-const PIN = '2468'
-const salt = new Uint8Array(16).fill(7)
-const PIN_RECORD = `pbkdf2-sha256$1000$${bytesToHex(salt)}$${bytesToHex(pbkdf2(sha256, PIN, salt, { c: 1000, dkLen: 32 }))}`
-const ROW = 'AI with your own key'
-const KEY_NAME = AI_SECURE_KEYS[0]
-
-interface Asked {
-  url: string
-  method: string
-  headers: Record<string, string>
-  body?: unknown
-}
-interface Fake {
-  app: App
-  asked: Asked[]
-  /** Set `hold.on` and the provider does not answer until the test calls `hold.answer`. */
-  hold: { on: boolean; answer?: (r: Response) => void }
-}
-
-const model = (id: string, name: string) => ({ type: 'model', id, display_name: name, capabilities: { structured_outputs: { supported: true }, image_input: { supported: true } } })
-const MODELS = () => new Response(JSON.stringify({ data: [model('claude-opus-5-6', 'Claude Opus 5.6'), model('claude-haiku-5-5', 'Claude Haiku 5.5')], has_more: false }), { status: 200 })
-
-async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null } = {}): Promise<Fake> {
-  const app = await renderApp({
-    device: mode === 'shared' ? 'ipad' : 'iphone',
-    seed: async (ctx) => {
-      await seedHousehold(ctx)
-      for (const [k, v] of Object.entries({ 'device.mode': mode, ...kv })) await ctx.driver.run('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [k, v])
-      // After the reset of a fresh install, which clears the Keychain.
-      if (pin) world().keychain.set(SECURE_KEYS.pinHash, PIN_RECORD)
-      if (key) world().keychain.set(KEY_NAME, key)
-    },
-  })
-  // The calendar behind the settings finishes its own work, which has nothing to do with these journeys.
-  await app.advance(30_000)
-  const fake: Fake = { app, asked: [], hold: { on: false } }
-  app.natives.fetchRoutes.push(({ url, method, headers, body }) => {
-    if (!url.startsWith('https://api.anthropic.com/')) return undefined
-    fake.asked.push({ url, method, headers, body })
-    return fake.hold.on ? new Promise<Response>((resolve) => (fake.hold.answer = resolve)) : MODELS()
-  })
-  return fake
-}
-
-const consent = (over: object = {}) => ({ 'labs.ai': '1', 'ai.consent': JSON.stringify({ provider: 'anthropic', version: 1, at: '2026-12-01T10:00:00.000Z', ...over }) })
-const kv = (app: App, key: string) => app.db.get<{ value: string }>('SELECT value FROM kv WHERE key = ?', key)?.value ?? null
-
-/** Enters the PIN when the pad is up, and says whether it was. */
-async function pinIfAsked(app: App): Promise<boolean> {
-  await app.advance(1000)
-  if (!app.screen.queryByLabel('Unlock')) return false
-  for (const digit of PIN) await app.press(digit)
-  await app.press('Unlock')
-  await app.advance(1000)
-  return true
-}
-const openSettings = async (app: App) => {
-  await app.navigate('/settings/ai')
-  await pinIfAsked(app)
-}
+import { consent, KEY, KEY_NAME, kv, launch, openSettings, pinIfAsked, ROW } from './ai-settings-kit'
 
 describe('journey 12: the first use', () => {
   it('from the Labs switch over the consent and the key to the test; nothing is sent before the test', async () => {
@@ -185,7 +116,26 @@ describe('the pasted key', () => {
     }
   })
 
-  it('leaves the field when the app goes to the background and when the screen is left', async () => {
+  it('leaves the field when the page is left, and is not there when somebody comes back', async () => {
+    const { app } = await launch({ kv: consent() })
+    await openSettings(app)
+    await app.type('API key', KEY)
+    // The page stays in the stack behind the next one, with everything it remembers.
+    await app.navigate('/settings/about')
+    await app.press('Back')
+    await pinIfAsked(app)
+    expect(app.route().pathname).toBe('/settings/ai')
+    expect((app.screen.getByLabel('API key') as HTMLInputElement).value).toBe('')
+    expect(app.natives.keychain.has(KEY_NAME)).toBe(false)
+  })
+
+  it('stays on the clipboard, and the page says so', async () => {
+    const { app } = await launch({ kv: consent() })
+    await openSettings(app)
+    expect(app.screen.has('After you paste the key, it stays on the clipboard until you copy something else.')).toBe(true)
+  })
+
+  it('leaves the field when the app goes to the background', async () => {
     const { app } = await launch({ kv: consent() })
     await openSettings(app)
     const field = () => (app.screen.getByLabel('API key') as HTMLInputElement).value
@@ -267,6 +217,75 @@ describe('journey 12: taking it back', () => {
     expect(app.screen.has('The test was stopped.')).toBe(true)
   })
 
+  it('leaving the page stops the request, and nothing is read out on the next page', async () => {
+    const { app } = await running()
+    app.natives.announcements.length = 0
+    await app.navigate('/settings/about')
+    const { aiGuard } = await import('../../components/ai/aiRuntime')
+    const { PLAN } = await import('../../lib/ai/testing/fakes')
+    // Only one request runs at a time, so this answer shows that the test has ended.
+    const next = new AbortController()
+    const plan = aiGuard.writer('anthropic', 'claude-opus-5-6').generateJson('plan', PLAN, next.signal)
+    await app.waitForIdle()
+    next.abort()
+    expect(await plan).toMatchObject({ code: 'cancelled' })
+    expect(app.natives.announcements).toEqual([])
+    await app.press('Back')
+    await pinIfAsked(app)
+    expect(app.screen.has('Asking Anthropic...')).toBe(false)
+    expect(app.screen.has('The test was stopped.')).toBe(true)
+  })
+
+  it('two taps at once start one test, and Cancel still stops it', async () => {
+    const { app, asked, hold } = await launch({ kv: consent(), key: KEY })
+    await openSettings(app)
+    hold.on = true
+    const button = app.screen.getByLabel('Test key and show models')
+    await act(async () => {
+      button.click()
+      button.click()
+    })
+    await app.waitForIdle()
+    expect(asked).toHaveLength(1)
+    expect(app.screen.has('Asking Anthropic...')).toBe(true)
+    await app.press('Cancel')
+    expect(app.screen.has('Asking Anthropic...')).toBe(false)
+    expect(app.screen.has('The test was stopped.')).toBe(true)
+    hold.on = false
+    await app.press('Test key and show models')
+    expect(app.screen.has(/Test passed/)).toBe(true)
+  })
+
+  it('a request that starts while the key is being removed is stopped too', async () => {
+    const { app, asked, hold } = await launch({ kv: consent(), key: KEY })
+    await openSettings(app)
+    hold.on = true
+    const { aiGuard } = await import('../../components/ai/aiRuntime')
+    const { PLAN } = await import('../../lib/ai/testing/fakes')
+    const secure = await import('expo-secure-store')
+    let result: unknown
+    let finish: () => void = () => undefined
+    const remove = vi.spyOn(secure, 'deleteItemAsync').mockImplementationOnce(async (name) => {
+      void aiGuard
+        .writer('anthropic', 'claude-opus-5-6')
+        .generateJson('plan', PLAN, new AbortController().signal)
+        .then((r) => (result = r))
+      await new Promise<void>((resolve) => (finish = resolve))
+      app.natives.keychain.delete(name)
+    })
+    await app.press('Remove key')
+    await pinIfAsked(app)
+    await app.answerAlert('Remove key')
+    // The Keychain is slow. The request has read the key and is on its way.
+    expect(asked).toHaveLength(1)
+    expect(result).toBeUndefined()
+    await act(async () => finish())
+    await app.waitForIdle()
+    remove.mockRestore()
+    expect(app.natives.keychain.has(KEY_NAME)).toBe(false)
+    expect(result).toMatchObject({ ok: false, code: 'cancelled' })
+  })
+
   it('switching Labs off offers to remove the key; a kept key can be removed later, and then the row is gone', async () => {
     const { app } = await launch({ kv: consent(), key: KEY })
     await app.navigate('/settings/labs')
@@ -288,6 +307,55 @@ describe('journey 12: taking it back', () => {
     await app.advance(1000)
     expect(app.natives.keychain.has(KEY_NAME)).toBe(false)
     expect(app.route().pathname).not.toBe('/settings/ai')
+  })
+})
+
+describe('what is read out and shown', () => {
+  it('says each result and each error, and a passed test differs from a failed one in words', async () => {
+    const { app } = await launch({ kv: consent() })
+    await openSettings(app)
+    const said = app.natives.announcements
+    said.length = 0
+    await app.type('API key', 'hello')
+    await app.press('Save key')
+    await app.type('API key', KEY)
+    await app.press('Save key')
+    await app.press('Test key and show models')
+    app.natives.fetchRoutes.unshift(({ url }) => (url.startsWith('https://api.anthropic.com/') ? new Response('{}', { status: 401 }) : undefined))
+    await app.press('Test key and show models')
+    expect(said).toEqual([
+      'This does not look like an API key. Copy the whole key and paste it again.',
+      'The key is saved on this device.',
+      expect.stringMatching(/^Test passed\. The key works/),
+      expect.stringMatching(/^Test failed\. /),
+    ])
+    const shown = document.querySelector('[role="alert"]')!
+    expect(shown.textContent).toContain(said[3])
+    expect(shown.getAttribute('aria-label')).toBe(said[3])
+  })
+})
+
+describe('the settings menu', () => {
+  it('does not read the key, with Labs off or on, and with a key or without one', async () => {
+    for (const settings of [{}, consent()]) {
+      for (const key of [null, KEY]) {
+        const { app } = await launch({ kv: settings, key })
+        const read = vi.spyOn(app.natives.keychain, 'get')
+        await app.navigate('/settings/menu/tasks-meals')
+        expect(app.screen.has(ROW)).toBe(key !== null || 'labs.ai' in settings)
+        expect(read.mock.calls.filter(([name]) => name === KEY_NAME)).toEqual([])
+        await app.unmount()
+      }
+    }
+  })
+
+  it('with Labs off, the row of a key that did not come along to a new phone goes away', async () => {
+    const { app } = await launch({ kv: { 'ai.keySaved.anthropic': '1' } })
+    await app.navigate('/settings/menu/tasks-meals')
+    expect(app.screen.has(ROW)).toBe(true)
+    await openSettings(app)
+    expect(app.route().pathname).not.toBe('/settings/ai')
+    expect(kv(app, 'ai.keySaved.anthropic')).toBeNull()
   })
 })
 
@@ -331,6 +399,52 @@ describe('the switch and the consent in the database are what the guard asks', (
     }
     expect(await readAiUsage(d, new Date())).toMatchObject({ requests: 2 })
     await app.waitForIdle()
+  })
+
+  /** Starts a request that the provider does not answer, and gives a way to look at its result. */
+  async function hanging() {
+    const fake = await launch({ kv: consent(), key: KEY })
+    fake.hold.on = true
+    const { aiGuard } = await import('../../components/ai/aiRuntime')
+    const { PLAN } = await import('../../lib/ai/testing/fakes')
+    let result: unknown
+    await act(async () => void aiGuard.writer('anthropic', 'claude-opus-5-6').generateJson('plan', PLAN, new AbortController().signal).then((r) => (result = r)))
+    await fake.app.waitForIdle()
+    expect(fake.asked).toHaveLength(1)
+    expect(result).toBeUndefined()
+    const { getDb } = await import('../../lib/db/client')
+    return { ...fake, d: await getDb(), result: () => result }
+  }
+
+  it('a restore stops a running request, which still counts', async () => {
+    const { app, d, result } = await hanging()
+    const { exportJson, importBackup } = await import('../../lib/db/backup')
+    const backup = await exportJson(d)
+    await act(async () => void (await importBackup(d, backup)))
+    await app.waitForIdle()
+    expect(result()).toMatchObject({ ok: false, code: 'cancelled' })
+    expect(JSON.parse(kv(app, 'ai.usage')!)).toMatchObject({ requests: 1 })
+  })
+
+  it('Erase all data stops a running request, and nothing about it is written afterwards', async () => {
+    const { app, d, result } = await hanging()
+    const { eraseAll } = await import('../../lib/db/backup')
+    await act(async () => void (await eraseAll(d)))
+    await app.waitForIdle()
+    expect(result()).toMatchObject({ ok: false, code: 'cancelled' })
+    expect(app.db.all("SELECT key FROM kv WHERE key LIKE 'ai.%' OR key = 'labs.ai'")).toEqual([])
+  })
+
+  it('a change that is only announced for the whole database stops a running request too', async () => {
+    // Joining another household removes the consent in this way: one announcement for everything, none for kv.
+    const { app, d, result } = await hanging()
+    const { emitAll } = await import('../../lib/db/bus')
+    await act(async () => {
+      await d.run("DELETE FROM kv WHERE key = 'ai.consent'")
+      emitAll()
+    })
+    await app.waitForIdle()
+    expect(result()).toMatchObject({ ok: false, code: 'cancelled' })
   })
 
   it('journey 14: a restore and Erase all data close it too, and remove the key', async () => {
