@@ -104,9 +104,9 @@ const WORD_SCANS: readonly WordScan[] = ['halal', 'kosher', 'keto']
 /**
  * Low-carb and paleo have word lists too, but only for a recipe that a model wrote (recipe-check.ts).
  * For the family's own recipes the tag alone decides, as before: who tagged a recipe low-carb knows it.
- * It is the same with sweet fruit and keto: a few grapes can fit, and the person who set the tag knows how many.
+ * It is the same with sweet fruit, starchy roots and keto: a few grapes can fit, and the person who set the tag knows how many.
  */
-export type GeneratedScan = WordScan | 'low-carb' | 'paleo' | 'keto-fruit'
+export type GeneratedScan = WordScan | 'low-carb' | 'paleo' | 'keto-more'
 
 /** Pork, what is made from it, and gelatin (usually pork). Sausage is left out unless qualified: "turkey sausage" cannot be told from pork. */
 const PORK = [
@@ -132,7 +132,8 @@ const KETO = [
   // More names for corn and potatoes.
   'polenta', 'grits', 'corn syrup', 'french fry', 'hash brown', 'tater tot',
 ]
-const SWEET_FRUIT = ['grape', 'mango', 'date', 'pineapple', 'fruit juice', 'orange juice', 'apple juice', 'grape juice']
+/** For generated recipes only, see GeneratedScan. */
+const KETO_MORE = ['grape', 'mango', 'date', 'pineapple', 'fruit juice', 'orange juice', 'apple juice', 'grape juice', 'yam', 'plantain', 'cassava', 'yuca', 'taro']
 
 const LOW_CARB = [
   'pasta', ...PASTA_SHAPES, 'noodle', 'bread', 'breadcrumb', 'crouton', 'panko', 'rice', 'sugar', 'potato', 'bun', 'bagel', 'tortilla', 'cracker', 'flour',
@@ -165,7 +166,7 @@ const SCANS: Readonly<Record<GeneratedScan, ReturnType<typeof compile>>> = {
   halal: compile([...PORK, ...ALCOHOL], ['wine vinegar', 'rice wine vinegar', 'ginger ale', 'ginger beer', 'root beer', 'non alcoholic', 'alcohol free', 'vanilla extract', 'madeira cake', 'campari tomato', ...NO_PORK]),
   kosher: compile([...PORK, ...NOT_KOSHER], NO_PORK),
   keto: compile(KETO, [...KETO_SAFE, 'cauliflower polenta', 'cauliflower grits', 'cauliflower hash brown', 'turnip hash brown', 'zucchini hash brown', 'cauliflower tater tot']),
-  'keto-fruit': compile(SWEET_FRUIT, ['grape tomato', 'grape leaf', 'date night']),
+  'keto-more': compile(KETO_MORE, ['grape tomato', 'grape leaf', 'date night']),
   'low-carb': compile(LOW_CARB, KETO_SAFE),
   paleo: compile(PALEO, [
     ...KETO_SAFE.filter((p) => !/^(peanut|soy) flour$/.test(p)), 'almond butter', 'cashew butter', 'nut butter', 'cocoa butter', 'coconut butter', 'sunflower butter', 'apple butter',

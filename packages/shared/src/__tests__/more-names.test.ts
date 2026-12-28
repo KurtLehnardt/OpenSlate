@@ -72,3 +72,19 @@ describe('good recipes that a family must not lose', () => {
     expect(scanDiet(['Chili con carne', '1 can beans'])).toMatchObject({ blocksVegetarian: true, blocksVegan: true })
   })
 })
+
+describe('keto, in the planner', () => {
+  const keto = (line: string) => {
+    const recipe = { id: 'r', title: 'Supper', ingredients: ['1 lb carrots', line], tags: ['keto'] }
+    return whyLeftOut('r', recipe, analyzer.analyzeRecipe(recipe), foodRules({ dietaryRestrictions: ['keto'] }), analyzer) !== null
+  }
+
+  it('leaves out more names for corn and potatoes', () => {
+    for (const line of ['1 cup polenta', '1 cup grits', '1 cup corn', '2 hash browns']) expect([line, keto(line)]).toEqual([line, true])
+    for (const line of ['1 cup cauliflower grits', '2 zucchini hash browns']) expect([line, keto(line)]).toEqual([line, false])
+  })
+
+  it('leaves a little fruit to the person who set the tag, as before', () => {
+    for (const line of ['1 mango', '1 cup grapes', '6 dates', '1 cup pineapple', '1 yam']) expect([line, keto(line)]).toEqual([line, false])
+  })
+})

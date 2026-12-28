@@ -31,7 +31,7 @@ export const fold = (text: string): string =>
 
 // --- names ------------------------------------------------------------------------------------------------------
 
-export const SCANS_OF: Readonly<Record<string, readonly GeneratedScan[]>> = { halal: ['halal'], kosher: ['kosher'], keto: ['keto', 'keto-fruit'], 'low-carb': ['low-carb'], paleo: ['paleo'] }
+export const SCANS_OF: Readonly<Record<string, readonly GeneratedScan[]>> = { halal: ['halal'], kosher: ['kosher'], keto: ['keto', 'keto-more'], 'low-carb': ['low-carb'], paleo: ['paleo'] }
 
 /** The diet lists have made-up plurals too ("camarones" beside "camaron"): only a name whose singular is in the list is a name. */
 const ANIMAL_NAMES = [...animalWords('vegan')].map((n) => wordsIn(n).join(' ')).filter((n) => animalWords('vegan').has(n))
@@ -303,7 +303,12 @@ const ADDED = /^(?:add|stir|mix|pour|empty|dump|tip|whisk|beat|fold|sprinkle|use
 /** A kitchen word that can be a food nobody named, where it stands: "add a knob", "melt the crunchy spread". */
 function hidesFood(p: Piece, i: number): boolean {
   const x = p.words[i]
-  if (KITCHEN_THINGS.has(x) || KITCHEN_ENDS.has(x) || x.length < 3 || /ed$/.test(x) || (/ing$/.test(x) && !EXPLAINED_BY.has(x)) || !standsAsThing(p, i)) return false
+  if (KITCHEN_THINGS.has(x) || KITCHEN_ENDS.has(x) || x.length < 3) return false
+  if (/ed$/.test(x)) {
+    // "A soft-boiled one" and "whisk in the evaporated" leave the food out. "Until the liquid has evaporated" does not.
+    return p.words[i + 1] === 'one' || (ARTICLES.has(p.words[i - 1]) && standsAsThing(p, i))
+  }
+  if ((/ing$/.test(x) && !EXPLAINED_BY.has(x)) || !standsAsThing(p, i)) return false
   // "Serve the slices warm", "let the rest cool": the word before is the thing.
   if (i > 0 && (KITCHEN_THINGS.has(p.words[i - 1]) || (p.raw[i - 1] !== p.words[i - 1] && KITCHEN_WORDS.has(p.words[i - 1])))) return false
   if (!CONTAINERS.has(x)) return true
@@ -316,10 +321,12 @@ const TAKEN_OUT = /^(?:scrap|scoop|remov|discard)/
 const TASTED = /^(?:tast|adjust|check|correct)/
 
 const SHAPED = /^(?:cut|slic|divid|shap|form|press|roll|spoon)/
-/** "Cut into 12 bars" names the shape of what the recipe makes. A loaf is bread as often as it is a shape, so it is not meant here. */
+/** What a recipe makes of its own mixture. A loaf is bread as often as it is a shape, so it is not here. */
+const SHAPES = new Set('bar patty meatball ball log cake fritter croquette nugget skewer roll finger'.split(' '))
+/** "Cut into 12 bars" names the shape of what the recipe makes. "Press into the crushed nuts" does not. */
 function madeInto(x: string, said: readonly string[]): boolean {
   const into = said.lastIndexOf('into')
-  return into >= 0 && x !== 'loaf' && PARTS.has(x) && said.some((v) => SHAPED.test(v)) && said.slice(into + 1).every((v) => KITCHEN_WORDS.has(v) && !LITTLE.has(v))
+  return into >= 0 && SHAPES.has(x) && said.some((v) => SHAPED.test(v)) && said.slice(into + 1).every((v) => KITCHEN_WORDS.has(v) && !LITTLE.has(v))
 }
 
 /** Whether a word of EXPLAINED_BY stands as a thing here, and not as an action, a tool or a measure. */

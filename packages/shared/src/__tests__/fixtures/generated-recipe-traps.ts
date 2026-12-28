@@ -131,7 +131,7 @@ export const GROUP_TRAPS: TrapGroup[] = [
   },
   {
     name: 'keto', rules: diet('keto'),
-    rejected: list('pasta, rice, bread, sugar, flour, potatoes, honey, corn, oats, black beans, quinoa, bananas, maple syrup, tortillas, spaghetti'),
+    rejected: list('yam, plantain, cassava, taro, mango, grapes, polenta, grits, pasta, rice, bread, sugar, flour, potatoes, honey, corn, oats, black beans, quinoa, bananas, maple syrup, tortillas, spaghetti'),
     allowed: list('cauliflower rice, almond flour, butter, zucchini noodles, eggs, green beans, rice vinegar'),
     listed: list('barbecue sauce, salad dressing'),
   },
