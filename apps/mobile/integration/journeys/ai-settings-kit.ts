@@ -55,7 +55,7 @@ const model = (id: string, name: string) => ({ type: 'model', id, display_name: 
 const MODELS = () => new Response(JSON.stringify({ data: [model('claude-opus-5-6', 'Claude Opus 5.6'), model('claude-haiku-5-5', 'Claude Haiku 5.5')], has_more: false }), { status: 200 })
 
 /** A phone of a household with a parent, Mom, and a child, Bo. `who` is the profile that is chosen on it. */
-export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], settings = null as object | null } = {}): Promise<Fake> {
+export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[] } = {}): Promise<Fake> {
   const app = await renderApp({
     device: mode === 'shared' ? 'ipad' : 'iphone',
     seed: async (ctx) => {
@@ -66,7 +66,6 @@ export async function launch({ pin = true, mode = 'personal' as 'personal' | 'sh
         const ingredients = (dish.ingredients ?? [`thing${i}`]).map((item) => ({ item, quantity: '1', unit: 'cup' }))
         await ctx.repos.recipes.create({ id: `dish-${i}`, household_id: household.id, title: dish.title, description: null, ingredients, instructions: [], tags: dish.tags ?? [], source: 'manual' })
       }
-      if (settings) await ctx.repos.households.patchSettings(settings)
       // After the reset of a fresh install, which clears the Keychain.
       if (pin) world().keychain.set(SECURE_KEYS.pinHash, PIN_RECORD)
       if (key) world().keychain.set(KEY_NAME, key)
