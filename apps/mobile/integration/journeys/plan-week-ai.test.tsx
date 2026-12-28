@@ -2,11 +2,12 @@
  * "Ask AI to change this plan" in Plan my week, on the real screens (docs/specs/recipe-ideas.md 5.6, and journey 12).
  * The clock is Tuesday 1 December 2026. The provider is a fake route, and the key is not one.
  */
+import { DatabaseSync } from 'node:sqlite'
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 import type { App } from '../harness/app'
 import { AI_ERRORS } from '../../lib/ai/errors'
-import { answerOf, consent, KEY, KEY_NAME, launch, pinIfAsked, type Dish, type Fake, type MessagesBody } from './ai-settings-kit'
+import { answerOf, consent, KEY, KEY_NAME, launch, openSettings, pinIfAsked, type Dish, type Fake, type MessagesBody } from './ai-settings-kit'
 
 const dishes = (count: number): Dish[] => Array.from({ length: count }, (_, i) => ({ title: `Dish ${String(i).padStart(2, '0')}` }))
 const labels = () => Array.from(document.querySelectorAll('[aria-label]'), (e) => e.getAttribute('aria-label')!)
@@ -87,6 +88,33 @@ describe('journey 12: ask, look at what is sent, take the answer, undo it', () =
     expect(app.screen.queryByLabel('Undo AI changes')).toBeNull()
   })
 
+  it('plans the week as without AI when Undo comes after a new plan', async () => {
+    const fake = await open()
+    const { app } = fake
+    const replanned = async () => {
+      for (let i = 0; i < 3; i++) await app.advance(500)
+    }
+    const leaveThursday = () => app.press(labels().find((l) => l.startsWith('Leave empty Thu 3'))!)
+    await leaveThursday()
+    await replanned()
+    const without = planOf()
+    await app.press(labels().find((l) => l.startsWith('Plan it Thu 3'))!)
+    await replanned()
+    fake.reply = others(2, planOf())
+    await ask(app)
+    await pinIfAsked(app)
+    await app.advance(1000)
+    const changed = planOf().slice(0, 2)
+    await leaveThursday()
+    await replanned()
+    expect(planOf().slice(0, 2)).toEqual(changed)
+    await app.press('Undo AI changes')
+    await replanned()
+    expect(planOf()).toEqual(without)
+    expect(marked()).toEqual([])
+    expect(app.screen.getByLabel('Apply plan, 5 meals').getAttribute('aria-disabled')).toBeNull()
+  })
+
   it('writes the changed plan with Apply', async () => {
     const fake = await open()
     fake.reply = others(1, planOf())
@@ -136,6 +164,22 @@ describe('who sees it', () => {
     expect(fake.asked).toEqual([])
   })
 
+  it.each<[string, Record<string, string>]>([
+    ['the Labs switch is off', { ...consent(), 'labs.ai': '0' }],
+    ['no parent has agreed', { 'labs.ai': '1' }],
+  ])('does not even look at the key while %s', async (_, kv) => {
+    const { app } = await launch({ kv, key: KEY, recipes: dishes(20) })
+    const { keychain } = app.natives
+    const read: string[] = []
+    const get = keychain.get.bind(keychain)
+    keychain.get = (name) => (read.push(name), get(name))
+    await app.press('Meals tab')
+    await app.press('Plan week')
+    await app.advance(1000)
+    expect(planOf()).toHaveLength(6)
+    expect(read).not.toContain(KEY_NAME)
+  })
+
   it('goes away under the open sheet when the consent is withdrawn', async () => {
     const { app } = await open()
     expect(app.screen.has(TITLE)).toBe(true)
@@ -183,6 +227,20 @@ describe('no request without a parent', () => {
     expect(await pinIfAsked(fake.app)).toBe(true)
     await fake.app.advance(1000)
     expect(messages(fake)).toHaveLength(2)
+  })
+
+  it('hides the sheet for the PIN pad on a shared display although a parent has just unlocked the settings', async () => {
+    const fake = await launch({ mode: 'shared', kv: consent(), key: KEY, recipes: dishes(20) })
+    const { app } = fake
+    await openSettings(app)
+    await app.navigate('/meals')
+    await app.press('Plan week')
+    await app.advance(1000)
+    await ask(app)
+    await app.advance(1000)
+    expect(asksPin(app)).toBe(true)
+    expect(document.querySelectorAll('[data-modal="true"]')).toHaveLength(1)
+    expect(await pinIfAsked(app)).toBe(true)
   })
 
   it('has nobody who may ask on a shared display without a PIN', async () => {
@@ -280,28 +338,63 @@ describe('every failure leaves the plan and says why', () => {
   })
 
   it('a closed sheet: the answer changes nothing, and the next visit starts clean', async () => {
-    const { app, before, late } = await waiting()
+    const { app, fake, before, late } = await waiting()
     await app.press('Cancel')
-    await late()
     await app.press('Plan week')
     await app.advance(1000)
     expect(planOf()).toEqual(before)
     expect(marked()).toEqual([])
     expect(document.body.textContent).not.toContain(UNCHANGED.trim())
+    // The first request is over, although its answer never came: the next one is not refused.
+    const first = fake.hold.answer!
+    await ask(app)
+    await app.advance(1000)
+    expect(messages(fake)).toHaveLength(2)
+    first(answerOf({ choices: [] }))
+    await late()
+    expect(app.screen.has('3 meals were changed by AI.')).toBe(true)
   })
 
-  it('two quick taps send one request', async () => {
+  it('Apply: the plan on the screen is written, and a late answer changes and says nothing', async () => {
+    const { app, before, late } = await waiting()
+    await app.press('Apply plan, 6 meals')
+    await late()
+    expect(app.db.all<{ title: string }>('SELECT title FROM meals ORDER BY date').map((m) => m.title)).toEqual(before)
+    expect(app.natives.announcements.filter((t) => t.includes('changed by AI'))).toEqual([])
+    await app.advance(11_000)
+  })
+
+  it('two quick taps send one request, also while no PIN is needed', async () => {
     const fake = await open()
     const { app } = fake
-    await app.type(WISH, 'one soup')
+    fake.reply = others(1, planOf())
+    await ask(app)
+    await pinIfAsked(app)
+    await app.advance(1000)
+    await app.press('Undo AI changes')
     const button = app.screen.getByLabel('Ask Claude')
     await act(async () => {
       button.click()
       button.click()
     })
-    await pinIfAsked(app)
-    await app.advance(1000)
-    expect(messages(fake)).toHaveLength(1)
+    expect(await pinIfAsked(app)).toBe(false)
+    expect(messages(fake)).toHaveLength(2)
+    // A second one would have been refused, and its reason would stand here.
+    expect(app.screen.has('1 meal was changed by AI.')).toBe(true)
+  })
+
+  it('food settings and recipes that are stored while the request runs, before the screen knows of them', async () => {
+    const { app, fake, before, late } = await waiting()
+    const { fill, recipes } = sentData(JSON.parse(String(messages(fake)[0].body)) as MessagesBody)
+    expect(fill.length + recipes.length).toBeGreaterThan(6)
+    // Another connection, so that nothing in the app is told.
+    const other = new DatabaseSync(app.natives.dbPath)
+    other.prepare('UPDATE households SET settings = ?').run(JSON.stringify({ meal_plan: { exclude_ingredients: ['peanut'] } }))
+    other.prepare('UPDATE recipes SET ingredients = ?').run(JSON.stringify([{ item: 'peanuts', quantity: '1', unit: 'cup' }]))
+    other.close()
+    await late()
+    expect(app.screen.has(`${UNCHANGED}3 choices were left out, because they do not fit your food settings.`)).toBe(true)
+    expect(planOf()).toEqual(before)
   })
 
   it('food settings that change while the request runs: the answer is checked with the new ones', async () => {

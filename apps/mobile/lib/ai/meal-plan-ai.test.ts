@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createParseCache, createSuggestCache, type PlannerRecipe } from '@skylite/shared'
 import type { MealHistory, RecipeHistory } from '../recipe-ideas/history'
-import { constraintsOf, initialOptions, initialState, planWeek, reviewReducer, slotKey, type ExistingMeal, type ReviewAction, type ReviewData, type ReviewState } from '../meal-plan/review'
+import { constraintsOf, initialOptions, initialState, planKey, planWeek, reviewReducer, slotKey, type ExistingMeal, type ReviewAction, type ReviewData, type ReviewState } from '../meal-plan/review'
 import { AI_ERRORS, fail, type AiErrorCode } from './errors'
 import { answerText, askForPlan, checkChoices, CLOSED_MEANWHILE, NOT_CHECKED, NOTHING_OFFERED, offerSteps, type PlanNow, type PlanOffer } from './meal-plan-ai'
 import { buildPlanRequest, promptFor } from './payload'
@@ -107,6 +107,8 @@ describe('what is offered', () => {
   it('stops when the food rules cannot be read', () => {
     const d = dataOf(many(8))
     expect(() => offerOf({ ...nowOf(planned(d), d), rules: null as never })).toThrow()
+    // The engine cannot work with this one. It says so, and does not offer an empty list as if nothing fitted.
+    expect(() => offerOf({ ...nowOf(planned(d), d), rules: { excludeIngredients: 7 as never } })).toThrow()
   })
 })
 
@@ -224,7 +226,8 @@ describe('the plan after AI changed it', () => {
     expect(dishes(again)[1]).toBe(x)
     const undone = act(again, { type: 'undoAi' })
     expect(undone.busy).toBe(true)
-    expect(undone.replans).toBe(again.replans + 1)
+    // The sheet plans again when this key changes.
+    expect(planKey(undone, d)).not.toBe(planKey(again, d))
     expect(dishes(replan(undone, d))).toEqual(dishes(replan(act(s, { type: 'toggleSkip', key: key(5) }), d)))
   })
 
@@ -319,7 +322,7 @@ describe('one request', () => {
     const { user, system } = promptFor('plan', request.payload)
     expect(system).not.toContain('Ignore')
     expect(user.match(/<\/data>/g)).toHaveLength(1)
-    expect(user).not.toMatch(/evil|<script>/)
+    for (const word of ['evil', '<script']) expect(user).not.toContain(word)
     const { text } = await askForPlan({ writer: answered({ choices: [{ weekday: 'monday', meal: 'dinner', recipe: aliasOf(9) }] }), request, signal: live(), now })
     expect(text).not.toContain('Ignore')
   })
