@@ -65,10 +65,18 @@ function textsIn(value: unknown): string[] {
 
 const amountText = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && v !== 0 ? String(v) : '')
 
+/** The answers of `isAmount`: every ingredient asks, and nearly all have one of a few units. */
+const amounts = new Map<string, boolean>()
+
 /** True for "2", "1/2", "cups" and "8 fl oz", and false for "large" and "peanut". */
-const isAmount = (text: string): boolean => {
-  if (!/\p{L}/u.test(text)) return true
-  return canonicalUnit(text) !== null || canonicalUnit(text.replace(/^[^\p{L}]+/u, '')) !== null
+function isAmount(text: string): boolean {
+  let known = amounts.get(text)
+  if (known === undefined) {
+    known = !/\p{L}/u.test(text) || canonicalUnit(text.replace(/^[^\p{L}]+/u, '')) !== null
+    if (amounts.size >= 500) amounts.clear()
+    amounts.set(text, known)
+  }
+  return known
 }
 
 function readEntry(entry: unknown): StoredIngredient {
