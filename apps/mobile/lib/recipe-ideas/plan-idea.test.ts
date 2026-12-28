@@ -2,6 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 
+const engine = vi.hoisted(() => ({ broken: false }))
+vi.mock('@skylite/shared', async (original) => {
+  const shared = await original<typeof import('@skylite/shared')>()
+  const suggestMeals: typeof shared.suggestMeals = (input) =>
+    shared.suggestMeals(engine.broken ? { ...input, get constraints(): never { throw new Error('engine') } } : input)
+  return { ...shared, suggestMeals }
+})
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => {}, getItemAsync: async () => null, setItemAsync: async () => {} }))
 
 const { createRepos } = await import('../db/repos')
@@ -82,6 +89,16 @@ describe('planIdea', () => {
     broken.tx = ((fn: (r: typeof repos) => Promise<unknown>) =>
       repos.tx((r) => fn({ meals: r.meals, mealSeries: r.mealSeries, households: r.households, recipes: { get: async (id: string) => ({ ...(await r.recipes.get(id))!, get tags(): string[] { throw new Error('unreadable') } }) } } as never))) as never
     await expect(planIdea(broken, { recipeId, date: DAY, today: DAY })).rejects.toThrow('unreadable')
+    expect(await dinners()).toEqual([])
+  })
+
+  it('plans nothing when the engine fails, and does not blame the food settings', async () => {
+    engine.broken = true
+    try {
+      await expect(plan()).rejects.toThrow('could not be checked: engine')
+    } finally {
+      engine.broken = false
+    }
     expect(await dinners()).toEqual([])
   })
 
