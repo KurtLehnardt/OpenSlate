@@ -24,9 +24,13 @@ export interface RecognisedImage {
   blocks: readonly OcrBlock[]
 }
 
+export interface PhotoRecogniser {
+  recognizeAsync(uri: string, maxDimension: number): Promise<RecognisedImage>
+}
+
 export interface PhotoImportDeps {
   /** The native recogniser, or null when this build has none (Expo Go, tests, Android). */
-  recogniser: { recognizeAsync(uri: string, maxDimension: number): Promise<RecognisedImage> } | null
+  recogniser: PhotoRecogniser | null
   pick(source: PhotoSource): Promise<PickOutcome>
   /** Removes the picker's temporary copy of the photo. Must not throw. */
   discard(uri: string): void
@@ -47,6 +51,13 @@ export const CAMERA_DENIED_MESSAGE =
 export const NO_TEXT_MESSAGE = 'No text was found in that photo. Try a sharper, well lit picture, or type the recipe.'
 export const RECOGNISE_FAILED_MESSAGE = 'Could not read text from that photo. Try another one, or type the recipe.'
 
+/** The text of one picture in reading order, or '' when there is none. Rejects when it cannot be read. */
+export async function readPhotoText(uri: string, recogniser: PhotoRecogniser): Promise<string> {
+  const result = await recogniser.recognizeAsync(uri, OCR_MAX_DIMENSION)
+  const aspect = result && result.width && result.height ? result.width / result.height : 1
+  return blocksToText(Array.isArray(result?.blocks) ? result.blocks : [], { aspect })
+}
+
 /** Picks a photo, reads it on the device, and returns the text in reading order. Never throws. */
 export async function importTextFromPhoto(source: PhotoSource, deps: PhotoImportDeps): Promise<PhotoImportResult> {
   // Check before opening the picker, so nobody picks a photo that cannot be read.
@@ -59,9 +70,7 @@ export async function importTextFromPhoto(source: PhotoSource, deps: PhotoImport
     if (picked.kind === 'cancelled') return { kind: 'cancelled' }
     if (picked.kind === 'denied') return { kind: 'denied', message: CAMERA_DENIED_MESSAGE }
     uri = picked.uri
-    const result = await recogniser.recognizeAsync(uri, OCR_MAX_DIMENSION)
-    const aspect = result && result.width && result.height ? result.width / result.height : 1
-    const text = blocksToText(Array.isArray(result?.blocks) ? result.blocks : [], { aspect })
+    const text = await readPhotoText(uri, recogniser)
     if (text.trim() === '') return { kind: 'empty', message: NO_TEXT_MESSAGE }
     return { kind: 'text', text }
   } catch {

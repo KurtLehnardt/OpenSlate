@@ -590,9 +590,9 @@ function Header({ entry, base, canGoBack }: { entry: Entry; base: Record<string,
   return (
     // A test reads whether the swipe back is off (gestureEnabled: false) from the header's value.
     <View testID="stack-header" accessibilityRole="header" accessibilityValue={o.gestureEnabled === false ? { text: 'no swipe back' } : undefined}>
-      {headerLeft ? (
-        headerLeft({ canGoBack })
-      ) : canGoBack && o.headerBackVisible !== false ? (
+      {headerLeft ? headerLeft({ canGoBack }) : null}
+      {/* As on iOS: headerLeft takes the place of the back button, unless headerBackVisible asks for both. */}
+      {canGoBack && (headerLeft ? o.headerBackVisible === true : o.headerBackVisible !== false) ? (
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" onPress={() => store.back()}>
           <Text>Back</Text>
         </TouchableOpacity>

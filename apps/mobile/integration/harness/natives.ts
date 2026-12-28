@@ -8,6 +8,7 @@
  * `app.natives` before or during the run.
  */
 import React from 'react'
+import { fakeFs } from './files'
 import { addListener, world, type PermissionAnswer, type ScheduledNotification } from './world'
 
 const permission = (state: PermissionAnswer) => ({
@@ -164,14 +165,37 @@ export const mediaLibrary = {
 
 // ---- pickers, auth, browser: cancelled unless a journey queues an answer --------------------------
 
-export const documentPicker = { getDocumentAsync: async () => ({ canceled: true, assets: null }) }
+const cancelled = { canceled: true, assets: null }
+/** Puts the picker's copy in the caches, like iOS. */
+const cacheCopy = (folder: string, name: string, text = '') => {
+  const uri = `/cache/${folder}/${name}`
+  fakeFs().dirs.add(`/cache/${folder}`)
+  fakeFs().files.set(uri, text.length || 1)
+  fakeFs().texts.set(uri, text)
+  return uri
+}
+
+export const documentPicker = {
+  getDocumentAsync: async () => {
+    const file = world().pickers.documents.shift()
+    if (!file) return cancelled
+    return { canceled: false, assets: [{ uri: cacheCopy('DocumentPicker', file.name, file.text), name: file.name, size: file.text.length }] }
+  },
+}
+
+const pickPhotos = async (from: 'library' | 'camera', options: Record<string, unknown> = {}) => {
+  world().pickers.opened.push({ from, options })
+  const names = world().pickers.photos.shift()
+  if (names instanceof Error) throw names
+  return names ? { canceled: false, assets: names.map((n) => ({ uri: cacheCopy('ImagePicker', n), width: 3000, height: 4000 })) } : cancelled
+}
 
 export const imagePicker = {
   MediaTypeOptions: { All: 'All', Images: 'Images', Videos: 'Videos' },
-  launchImageLibraryAsync: async () => ({ canceled: true, assets: null }),
-  launchCameraAsync: async () => ({ canceled: true, assets: null }),
+  launchImageLibraryAsync: (options?: Record<string, unknown>) => pickPhotos('library', options),
+  launchCameraAsync: (options?: Record<string, unknown>) => pickPhotos('camera', options),
   requestMediaLibraryPermissionsAsync: async () => permission('denied'),
-  requestCameraPermissionsAsync: async () => permission('denied'),
+  requestCameraPermissionsAsync: async () => permission(world().pickers.camera),
   getMediaLibraryPermissionsAsync: async () => permission('undetermined'),
 }
 
