@@ -316,6 +316,14 @@ describe('countdowns', () => {
   /** Time passes without the wait for the reads to answer, for one that never does. */
   const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 
+  /** As `arrives`, while the countdowns cannot be read: a failed read is tried again a second later. */
+  async function arrivesUnread(app: App, title: string, date: string) {
+    const repos = await app.repos()
+    const { id: hid } = app.db.get<{ id: string }>('SELECT id FROM households')!
+    await act(async () => void (await repos.events.create({ household_id: hid, title, start_time: `${date}T00:00:00`, all_day: true, countdown: true, memberIds: [] })))
+    await app.advance(2 * SECOND)
+  }
+
   /** From now on the countdowns cannot be read, until `mend` is called. `hang` leaves the next reads unanswered. */
   async function breakReads(app: App) {
     app.allowConsoleError(/countdowns are locked/)
@@ -359,7 +367,7 @@ describe('countdowns', () => {
     await app.press('Calendar tab')
     expect(onToday(app, /^Countdown: /).filter((el) => !todayScreen(app).contains(el))).toEqual([])
     await app.press('Today tab')
-    await arrives(app, ({ repos, hid }) => repos.events.create({ household_id: hid, title: 'Sooner', start_time: `${day(2)}T00:00:00`, all_day: true, countdown: true, memberIds: [] }))
+    await arrivesUnread(app, 'Sooner', day(2))
     expect(counted(app)).toEqual(rows)
     mend()
     await app.advance(5 * MINUTE)
@@ -379,7 +387,7 @@ describe('countdowns', () => {
     expect(app.screen.has('Could not load countdowns')).toBe(true)
     await fail()
     expect(app.screen.has('Could not load countdowns')).toBe(true)
-    await arrives(app, ({ repos, hid }) => repos.events.create({ household_id: hid, title: 'Trip', start_time: `${day(3)}T00:00:00`, all_day: true, countdown: true, memberIds: [] }))
+    await arrivesUnread(app, 'Trip', day(3))
     mend()
     await app.press('Try loading countdowns again')
     expect(counted(app)).toEqual(['Trip, tomorrow'])
@@ -492,10 +500,11 @@ describe('weather on Today', () => {
   })
 
   const weatherSettings = async (app: App, more: Partial<WeatherSettings>) => {
-    // The app's own database: each launch has a module graph of its own.
+    // The app's own database and change bus: each launch has a module graph of its own.
     const driver = await (await import('../../lib/db/client')).getDb()
-    await act(async () => void (await saveWeatherSettings(driver, { enabled: true, unit: 'f', place: PLACE, ...more })))
-    await app.advance(SECOND)
+    const settings = await import('../../lib/weather/settings')
+    await act(async () => void (await settings.saveWeatherSettings(driver, { enabled: true, unit: 'f', place: PLACE, ...more })))
+    await app.waitForIdle()
   }
 
   it('a chip that goes away takes its sheet with it: it is not open again when the chip comes back', async () => {
