@@ -48,6 +48,7 @@ import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
 import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet';
 import { PantryToast } from '../../../components/pantry/PantryToast';
+import { MealIdeas } from '../../../components/recipe-ideas/MealIdeas';
 import { useAddedToast } from '../../../hooks/useAddedToast';
 import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekOffsetOf, weekRangeLabel } from '../../../lib/meal-week';
@@ -94,7 +95,11 @@ import {
 } from '../../../lib/meal-members';
 import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
 import { categoriesOf, categoryColor, categoryName, categoryTint, shownCategories } from '../../../lib/meal-plan/categories';
+import { installCalendarTraceFile } from '../../../lib/calendar-trace-file';
 import type { MealType, Recipe } from '@skylite/shared';
+
+// How long the suggestions take goes to Documents/calendar-trace.log, step 'ideas' (hooks/useSuggestions.ts).
+installCalendarTraceFile();
 
 
 const slotId = (date: string, mealType: string) => `${date}|${mealType}`;
@@ -183,7 +188,9 @@ export default function MealsScreen() {
 
   const [showPlanWeek, setShowPlanWeek] = useState(false);
   const [showWeekToList, setShowWeekToList] = useState(false);
-  const { toast, dismiss: dismissToast, onAdded: handleWeekAdded } = useAddedToast();
+  const { toast, dismiss: dismissToast, showToast, onAdded: handleWeekAdded } = useAddedToast();
+  // A finger is on the week: the suggestion above it waits, so that nothing moves under the finger.
+  const touchingWeek = useRef(false);
   // The toast floats above the action cards, not over them.
   const [actionBarHeight, setActionBarHeight] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -736,7 +743,19 @@ export default function MealsScreen() {
         style={styles.grid}
         // The rows share the height that is left over, so a week that fits fills the screen.
         contentContainerStyle={styles.gridContent}
+        onTouchStart={() => {
+          touchingWeek.current = true;
+        }}
+        onTouchEnd={(e) => {
+          touchingWeek.current = e.nativeEvent.touches.length > 0;
+        }}
+        onTouchCancel={() => {
+          touchingWeek.current = false;
+        }}
       >
+        {/* One slim line, in the current week only; it scrolls away with the week where that does not fit. */}
+        <MealIdeas active={weekOffset === 0} touching={touchingWeek} showToast={showToast} />
+
         {/* Column headers */}
         <View style={styles.headerRow}>
           <View style={[styles.dayLabel, roomy && styles.dayLabelRoomy]} />

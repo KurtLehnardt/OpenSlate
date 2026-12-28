@@ -147,6 +147,8 @@ When one to three things are missing, a second line names them: "To buy: chicken
 
 ### 4.6 Empty and small cases
 
+On the Meals tab an empty case never takes room above the week: there is no line. The sheet "More ideas" shows the text when it is open while the case arises, and "Show them again" is also in the settings.
+
 | Case | What is shown |
 |---|---|
 | No recipes | "Add a few recipes and OpenSlate can suggest dinner." with "Add a recipe" |
@@ -157,7 +159,7 @@ When one to three things are missing, a second line names them: "To buy: chicken
 | Dinner is planned already | No suggestion for that day |
 | The dinner category is hidden | No suggestion at all |
 | A recipe has no readable ingredients | Can appear, without a stock sentence |
-| An error in the engine | No suggestion strip. The error goes to the log. The screen works as before |
+| An error in the engine | No suggestion line. The error goes to the log. The screen works as before |
 
 ### 4.7 Speed on the 6th generation iPad
 
@@ -183,7 +185,23 @@ Four rules follow:
 1. Staples go into the analyzer as pantry entries. They are never compared line by line for all recipes. The keys of every pantry item are kept, and a line is compared by its keys: parsing the line again for each pantry item took 894 ms with 150 items and everything else kept.
 2. The parse cache and the result of the allergy scan are kept in memory, keyed by the recipe's id and `updated_at` and by the diet settings. A change to one recipe recalculates one recipe.
 3. The kept lines and names start new above a limit, so that edits do not pile up.
-4. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the strip is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
+4. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the line is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
+
+PR 3 adds the history and the reading of the rows. Same tool, 300 recipes with 2,962 different ingredient lines, 1,116 meals and two repeats in the past year, median of 5 runs on a busy Mac, 60 to 300 pantry items:
+
+| What | Work | Pieces | Longest piece |
+|---|---|---|---|
+| First time | about 700 ms | about 125 | 8 ms |
+| Again, everything kept | about 30 ms | | 7 ms |
+| Other food settings | about 330 ms | | |
+| One recipe changed | about 30 ms | | |
+| Nothing changed | nothing is calculated | | |
+
+A piece stops at 6 ms, which leaves room for one longer step. An earlier version of this table said 160 ms for the first time. Its recipes shared a few hundred lines, and nearly all of the work is the parsing of lines that were not seen before. A single step took up to 3 ms on the Mac, so on the iPad one step can be longer than a piece should be. That is what the measurement there must show.
+
+Every calculation on a device writes one line, step `ideas`, to `Documents/calendar-trace.log`: `work` (ms), `longest` (ms, the longest piece), `pieces`, `ms` (from the start to the result, with the pauses), `first`, and the numbers of recipes and pantry items. Read it with `xcrun devicectl device copy from --device <id> --domain-type appDataContainer --domain-identifier <bundle id> --source Documents/calendar-trace.log --destination <file>`. The file is written about a second after the line and holds the current start of the app.
+
+The meal history is read in five parts, so that no part holds up the screen, and all of them in one transaction, so that a meal written meanwhile is not missed. Until the transaction ends every other read and write of the app waits: about 8 ms on the Mac for 1,116 meals (5 ms for the statements, 3 ms for reading the rows in Hermes). The step `history` in the same file has this time as `ms`, with `meals`, `series` and `forPlan` (Plan my week, not the suggestions).
 
 Budgets, measured on the real iPad before PR 3 is merged with 300 recipes: no frame longer than 32 ms because of this work, a warm result within 300 ms, the first result within 5 s of the first drawing. If the first result takes longer, PR 3 stores the parsed lines in a cache file.
 
@@ -195,13 +213,17 @@ All wording is final unless the owner changes it. "Wall" is the iPad in landscap
 
 It appears in three places, and always means the same list.
 
-**Meals tab.** A strip above the week, only in the current week, for the first empty dinner of today or tomorrow. Today counts until 20:00. The heading is "Suggested for tonight" or "Suggested for tomorrow".
+**Meals tab.** One slim line above the week, only in the current week, for the first empty dinner of today or tomorrow. Today counts until 20:00. An earlier version of this section had three large cards here. The owner decided on 2026-12-27 against anything large above the week: the wall iPad shows all seven days, and the line must leave them there.
 
-- Wall: three cards side by side, each with the picture if there is one, the title (22 pt, two lines), the reason, and "Plan it".
-- iPhone: one card with "1 of 3", swiped or moved with "Another idea". VoiceOver gets the button, not the swipe.
-- A tap on the card opens the recipe. "Plan it" writes the dinner through the same code as the picker, so the calendar event and the rules for existing meals stay the same. A toast says "Beef stew is planned for tonight." with "Undo".
-- The menu "..." has "Not tonight" (gone until tomorrow, on this device), "Never suggest" (adds the recipe to a list on this device, reversible in the settings) and "Hide suggestions".
-- Below the cards: "What can I make?"
+- The line has the heading "Suggested for tonight" or "Suggested for tomorrow" with the reason beside it, the dish below it, and the buttons "Plan it" and "More ideas". It is 53 pt high on an iPad and 49 pt on an iPhone. The wall iPad (1024x768) still shows seven whole days with compact spacing, and six with roomy spacing. The line is the first row inside the scrolling week.
+- Where the room is small, the reason goes first (VoiceOver still reads it, and the sheet shows it), then "More ideas" becomes three dots. Only with very large text on a phone do the buttons stand below the dish.
+- A tap on the dish opens the recipe.
+- "More ideas" opens a sheet with the three ideas as cards: the picture if there is one, the title, the reasons, what is to buy, and "Plan it". The menu "..." of a card has "Not tonight" ("Not tomorrow"; gone until the day of that dinner is over, on this device), "Never suggest" (adds the recipe to a list on this device, reversible in the settings) and "Hide suggestions", with "Undo". Below the cards: "What can I make?" (PR 5).
+- "Plan it" writes the dinner through the same code as the picker, which makes no calendar event. In the same transaction it looks again at what is stored: a dinner or a repeating dinner on that day stays, and a recipe that no longer fits the food settings, or is no dinner any more, is not planned, nor is anything for a day that is over. The toast names the reason. The check fails closed. A toast says "Beef stew is planned for tonight." with "Undo", which leaves a dinner alone that somebody changed since. For one second after a plan another tap does nothing, because the idea for tomorrow takes the place of the one for tonight.
+- An idea is held against the food settings, its recipe and the day at every drawing. When one of them changes, the idea leaves in the same drawing, before the new calculation is done.
+- When a diet in the settings is unknown and so not enforced, the line says "Check your food settings." in place of the reason, and the sheet says which one. When the family has food rules and a suggested recipe has no ingredients, or some that cannot be read, the line and the card say "Ingredients not known.", because the rules had nothing to look at. Where the reason has no room beside the heading, these two sentences take the place of the heading: they are never cut off.
+- When the dinner is planned elsewhere while the sheet is open, the sheet closes and a toast says so. It closes without a toast when dinner is hidden, when suggestions are turned off, or at 20:00 when tomorrow has a dinner. At midnight it stays.
+- There is no line when the dinners of today and tomorrow are planned, when nothing can be suggested, when suggestions are off, or in another week. Then neither the history of the year nor the pantry is read for it, and nothing is calculated.
 
 **Today, dinner tile.** Today shows "Not planned" with "Plan" when there is no dinner (PR #502). With this feature that state becomes:
 
@@ -221,7 +243,7 @@ The tile shows one idea and one sentence, because of its size. "Another idea" st
 
 ### 5.2 "What can I make?"
 
-A new screen, `app/recipe/ideas.tsx`. It opens from the strip, from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
+A new screen, `app/recipe/ideas.tsx`. It opens from the sheet "More ideas", from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
 
 > **What can I make?**\
 > [From the pantry] [Type] [Speak] [Photo]
@@ -315,7 +337,7 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Dismissed today | kv `ideas.dismissed` | empty | no | no |
 | Write recipes with: Automatic, Apple Intelligence, your provider, Off | kv `ai.source` | Off | no | no |
 | Provider, model, address, consent version, calls and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl`, `ai.consent`, `ai.usage` | empty | no | no |
-| API key | Keychain `ai.key.<provider>` | none | never | never |
+| API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
 - "Write recipes with" needs a parent (section 7). "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
 - If neither source can exist on the device, the row is replaced by a sentence that is not a button: "This iPad cannot run Apple Intelligence. Recipes written on another device in your household appear here after they are saved."
@@ -428,7 +450,7 @@ The check is a convenience filter, not an allergy guarantee, and the app's exist
 
 ### 8.4 Text that is not to be trusted
 
-Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, control characters and web addresses are removed and each is cut to 100 characters. They are sent inside a marked block. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
+Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, invisible characters are deleted, and control characters, web and e-mail addresses and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
 
 ## 9. Privacy
 
@@ -454,10 +476,10 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 | Photo, read by Vision or Apple's model on the device | nothing | | camera permission. The photo is deleted afterwards |
 | New recipe or plan with Apple's model on the device | nothing | | a parent turns it on |
 | Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
-| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish | the same | the same |
+| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same |
 | Photo with a provider | That photo, made smaller, without its location and camera data | the same | **every time**, with the photo shown |
 
-**The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health.
+**The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
 
 **Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address. A test compares the payload of a household full of such data with the fixed list.
 
@@ -466,10 +488,12 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 ### 9.3 Keys
 
 - In the Keychain only, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, listed in `SECURE_KEYS`. Never in SQLite, kv, a backup, sync, a log, an error report or a screenshot of the settings (only the last 4 characters are shown).
+- Screens use `createAiKeyStore()`, which gives the last 4 characters at most. Only the guard gets `createAiKeyReader()`, which reads the whole key.
 - One key per device. The key on the iPhone does not reach the iPad.
 - "Remove key" deletes it at once. Erase and restore delete it, as they do for the PIN.
 - Like the Kroger keys, an AI key must not count as a sign of an earlier install, or it would block setting a PIN.
-- The logger learns to blank anything that looks like a key or an `Authorization` header. A test logs such values.
+- The logger blanks anything that looks like a key or an `Authorization` or `x-api-key` header. A test logs such values.
+- iOS may keep answers to GET requests, together with the headers of the request, in the app's private web cache, and `expo/fetch` has no setting against it. The list of models is the only GET request. It asks for no caching (`cache-control: no-store`). PR 13 looks into the cache file on a device after such a request. If the key is there, the list needs a native request without a cache, or a fixed list of models.
 - Provider calls refuse redirects and go only to the address of the chosen provider.
 
 ### 9.4 The consent sheet
@@ -477,17 +501,27 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so." [S29]
 
 > **Send recipe data to Anthropic?**\
-> To change your plan, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude:
-> - titles, tags and main ingredients of up to 60 of your recipes
-> - which days and meals to plan
-> - what you typed
+> When you ask for it, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude.
 >
-> Not sent: names, calendar, photos, your allergies. When you ask for a new recipe, the ingredients to leave out are sent too.\
+> **To change your plan:**
+> - titles, main ingredients and general tags of up to 60 of your recipes, and how many of their ingredients you have
+> - which weekdays and meals to plan
+> - what you typed as a wish
+>
+> Your family's allergy and diet settings are not sent for a plan.
+>
+> **To write a new recipe:**
+> - the ingredients you chose
+> - **your family's diets and the foods to leave out**, which can say something about allergies or health
+> - what you typed as a wish
+>
+> OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too. A photo is sent only after you see it and agree, each time.
+>
 > Anthropic bills your account and keeps the data for up to 30 days. OpenSlate's developer receives nothing.\
 > [See exactly what is sent] [Anthropic's privacy policy]\
 > [Not now] [Agree and send]
 
-Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
+The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
 
 ### 9.5 Documents and store answers that change
 
@@ -516,12 +550,15 @@ As in #84, with one more source:
 ```ts
 interface RecipeWriter {
   id: 'apple' | 'anthropic' | 'openai' | 'compatible'
-  generateJson<T>(task: Task, input: Payload, signal: AbortSignal): Promise<Result<T>>
+  // Tasks names the payload and the answer of each task, 'plan' and 'recipe'.
+  generateJson<K extends Task>(task: K, input: Tasks[K]['input'], signal: AbortSignal): Promise<Result<Tasks[K]['answer']>>
   readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<string[]>>
 }
 ```
 
-One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds. Errors are a closed list (`no_internet`, `key_refused`, `no_credit`, `busy`, `refused`, `invalid_answer`, `too_long`, `cancelled`), each with a plain sentence.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which comes with PR 13. `lib/no-cloud-code.test.ts` checks this. The guard does not ask for the PIN: the screen does.
+
+One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
 ### 10.2 Apple's model on the device
 
@@ -531,10 +568,14 @@ For a plan it gets the 20 best recipes of flavor A, or fewer when `tokenCount(fo
 
 ### 10.3 Anthropic
 
-- Plain `fetch` to `POST https://api.anthropic.com/v1/messages`. The official TypeScript SDK states "React Native is not supported at this time" [S31]. This answers #83.
-- `output_config.format` with a JSON schema [S32]. The schema is fixed: the aliases are always `r1` to `r60`, so it holds no household data. That matters because Anthropic keeps schemas for up to 24 hours [S32]. Lengths and numbers of items are not enforced by the API [S33], so the app checks them.
+- Plain `fetch` to `POST https://api.anthropic.com/v1/messages`. The official TypeScript SDK states "React Native is not supported at this time" [S31]. This answers #83. The headers are `Authorization: Bearer` with the key (`x-api-key` is the older form) and `anthropic-version: 2026-10-21` [S42]. The fetch is `expo/fetch`: React Native's own fetch ignores `redirect` and always follows on iOS.
+- `output_config.format` with a JSON schema [S32]. The schema is fixed: the aliases are always `r1` to `r60`, so it holds no household data. That matters because Anthropic keeps schemas for up to 24 hours [S32]. The API accepts string lengths but does not enforce them, and it rejects a schema with `maxItems` or number limits (HTTP 400) [S33]. So neither is in a schema, and the app checks both. Models up to Claude 5.5, which includes Haiku 5.5, may change the capitalization of fixed words [S43], so "Monday" is read as "monday". Nothing else is evened out.
 - Claude Opus 5.6 is one of the models that need a retention of 30 days; for others Anthropic keeps less by default [S28]. The model picker says so next to the name.
-- `stop_reason` is checked before the answer is read. `refusal`, `max_tokens` and `schema_enforcement_failed` are failures, not recipes.
+- `stop_reason` is checked before the answer is read. Only `end_turn` is usable [S44]. Every other reason is a failure, also one that this version does not know. `schema_enforcement_failed` exists only on models after Claude 5.5, so the app checks the answer itself in any case.
+- "No credit left" is not only HTTP 402. It is also 429 with the code `enforced_spend_limit_reached` or `contract_spend_limit_reached`, and, for a limit the family set itself, 400 with a text that begins "You have reached your specified" [S45]. The last one matters because the setup text recommends such a limit.
+- The setup text must say that the key has to belong to one workspace. A key for the whole organization is refused without a further header [S46].
+- Thinking counts toward `max_tokens`, and Opus 5.6 and Sonnet 5.6 cannot turn it off. The limits are 8,000 tokens for a plan and a recipe and 4,000 for a photo. The estimates below do not include thinking, so the real costs can be higher.
+- Anthropic's documentation offers a second model that answers when the first one refuses (`fallbacks`). It is not used: the parent chose the model and pays for it.
 - The parent picks the model. The list comes from the API, and Claude Opus 5.6 is preselected.
 
 | Model | Price per million tokens, in and out [S25] | Plan | New recipe | Fridge photo |
@@ -604,12 +645,12 @@ A device that receives a newer sync shape stops syncing until its app is updated
 
 **Allergy traps for `checkGeneratedRecipe`**, each must be rejected or listed: an allergen only in a step; only in the title; "tahini" for sesame; "ghee" for dairy; "seitan" for gluten; "surimi" for fish; "satay sauce"; "vegan butter" and "peanut butter" with nut-free and dairy-free; "marzipan"; a misspelled "penuts"; an allergen in another language; a line of 501 characters; a zero-width character inside "peanut"; "contains no nuts" followed by almonds. What today's word lists do not find is added to the lists for the whole app, not only here.
 
-**Broken answers**, with a fake writer: not JSON; half of a JSON; valid JSON with empty fields; an unknown alias; the same recipe seven times; 300 ingredients; a refusal; an answer after "Cancel"; an instruction hidden in a recipe title; a redirect; 401, 402, 429, 500 and a timeout. In each case the offline plan is unchanged and nothing was stored.
+**Broken answers**, with a fake writer: not JSON; half of a JSON; valid JSON with empty fields; an unknown alias; the same recipe seven times; 300 ingredients; a refusal; an answer after "Cancel"; an instruction hidden in a recipe title; a redirect; 401, 402, 429, 500 and a timeout. In each case the offline plan is unchanged and nothing was stored. One recipe for the whole plan counts as broken from three meals on, when at least as many recipes were offered as meals were filled.
 
 **Journeys** (`integration/journeys/recipe-ideas.test.tsx` and `recipe-ai.test.tsx`):
 1. An empty dinner: three ideas, "Plan it", the dinner is there, Undo removes it.
 2. "Not tonight" on one device: gone until tomorrow, back after midnight.
-3. Allergy on: the recipe disappears from the strip, the tile, the ideas and Swap.
+3. Allergy on: the recipe disappears from the line, the sheet, the tile, the ideas and Swap.
 4. Next week is planned on Sunday: nothing of this week is repeated.
 5. Leftovers are saved, offered first, planned, used up. They never appear as an ingredient or on a shopping list.
 6. Heart: a backup and a restore keep it. A device with the older version keeps the tag.
@@ -644,7 +685,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 |---|---|---|---|---|---|---|
 | 1. The planner knows the past, and favorites | Load the history once and give it to Plan my week. A heart on the recipe, stored as a tag | `lib/recipe-ideas/history.ts`, `hooks/useMealPlanReview.ts`, `lib/meal-plan/{apply,review}.ts`, `app/recipe/{[id],index}.tsx`, `packages/shared/src/meal-planner/planner.ts` (one tag) | sonnet | no | no | Journeys 4 and 6. A favorite is preferred in Plan my week |
 | 2. The scoring | `suggestMeals`, `eligibility.ts`, the sentences, the example as a test. Nothing visible | `packages/shared/src/meal-planner/{suggest,eligibility,reasons}.ts`, `planner.ts` | opus | no | no | All planner tests pass unchanged. The numbers of 4.4. Same output in Hermes |
-| 3. Suggested for tonight, on Meals | The strip, Plan it, Not tonight, the settings page, work in small pieces | `lib/recipe-ideas/{stock,suggestions,store}.ts`, `hooks/useSuggestions.ts`, `components/recipe-ideas/*`, `app/(tabs)/meals/index.tsx`, `app/settings/recipe-ideas.tsx`, `lib/settings/menu.ts` | opus | no | no | Journeys 1 to 3. Every row of 4.6. Speed on the real iPad |
+| 3. Suggested for tonight, on Meals | The line and its sheet, Plan it, Not tonight, the settings page, work in small pieces | `lib/recipe-ideas/{stock,suggestions,store}.ts`, `hooks/useSuggestions.ts`, `components/recipe-ideas/*`, `app/(tabs)/meals/index.tsx`, `app/settings/recipe-ideas.tsx`, `lib/settings/menu.ts` | opus | no | no | Journeys 1 to 3. Every row of 4.6. Speed on the real iPad |
 | 4. Suggested for tonight, on Today | The "Not planned" state of the dinner tile | `components/today/DinnerTile.tsx`, `lib/today/dinner.ts`, `docs/specs/today-screen.md` | sonnet | no | no | Readable from 1.5 m. With suggestions off, the tile is as before |
 | 5. What can I make? | The screen, chips, pantry and typing, close matches, `ideaCapabilities` | `app/recipe/ideas.tsx`, `components/recipe-ideas/IngredientChips.tsx`, `lib/recipe-ideas/{chosen,capabilities}.ts`, `packages/shared/src/meal-planner/close-match.ts` | sonnet | no | no | Journey 7. The route is in the list of the Today spec once that list exists |
 | 6. Leftovers | Save, offer first, used up, the adapter | `components/meals/SaveLeftoversSheet.tsx`, `lib/recipe-ideas/{leftovers,stock}.ts`, `lib/pantry-view.ts` | sonnet | no | no | Journey 5 |
@@ -653,8 +694,8 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 9. Photo of the fridge, on the device | First the measurement, then the screen if the gate is passed | `modules/openslate-text-recognition` (a labels function), `lib/recipe-ideas/{photo,food-labels}.ts`, `components/recipe-ideas/PhotoSource.tsx`, policy | opus | no | yes | Gate of 6.1. Journey 9. If the gate fails, only the measurement and the shared parts are merged |
 | 10. The check for generated recipes | `checkGeneratedRecipe`, the review form, the mark, the PIN for every request, a fake writer. Nothing visible in a release | `packages/shared/src/meal-planner/recipe-check.ts`, `app/recipe/new.tsx`, `lib/recipe-import/review.ts`, `components/recipe-ideas/AiMark.tsx`, `lib/pin-guard.ts` | opus | no | no | All allergy traps and broken answers. An error inside the check rejects |
 | 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `app/recipe/ideas.tsx`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
-| 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{anthropic,payload,schemas,keys,guard}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
-| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent |
+| 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
+| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
 | 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
 | 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |
@@ -774,3 +815,8 @@ All read on 2026-12-27.
 | S39 | React Native ExecuTorch, Getting started: `https://docs.swmansion.com/react-native-executorch/docs/fundamentals/getting-started` |
 | S40 | llama.rn: `https://github.com/mybigday/llama.rn` |
 | S41 | Apple, Running a Core AI model in a Foundation Models session: `https://developer.apple.com/documentation/foundationmodels/running-a-core-ai-model-in-a-foundation-models-session` |
+| S42 | Anthropic, API overview: `https://platform.claude.com/docs/en/api/overview`, and Versions: `https://platform.claude.com/docs/en/api/versioning` |
+| S43 | Anthropic, Structured outputs on Claude 5.5 and earlier: `https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models` |
+| S44 | Anthropic, Troubleshooting structured outputs: `https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting`, and Handling stop reasons: `https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons` |
+| S45 | Anthropic, Errors: `https://platform.claude.com/docs/en/api/errors`, and Rate limits: `https://platform.claude.com/docs/en/api/rate-limits` |
+| S46 | Anthropic, API keys: `https://platform.claude.com/docs/en/manage-claude/api-keys` |

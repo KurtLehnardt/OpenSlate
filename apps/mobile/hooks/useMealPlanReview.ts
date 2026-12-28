@@ -77,7 +77,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   // What was made before and is planned until the no-repeat window after this week ends (lib/recipe-ideas/history.ts):
   // Swap must not offer a dish that is planned soon after the meal.
   const historyThrough = addDaysToKey(weekEnd(weekStart), Math.max(UPCOMING_DAYS, settings.noRepeatDays - 1));
-  const historyQuery = useMealHistoryQuery(today, historyThrough, active);
+  const historyQuery = useMealHistoryQuery('plan', today, historyThrough, active);
 
   // One cache for the life of the sheet.
   const parseCache = useRef(createParseCache());

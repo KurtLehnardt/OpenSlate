@@ -144,6 +144,7 @@ beforeAll(async () => {
     await visit(`/recipe/${ID.recipe}`, 'Add missing to list')
     await visit('/settings/calendars')
     await visit('/settings/appearance')
+    await visit('/settings/recipe-ideas')
     await visit('/settings/today')
     await app.press('Show Today')
     await visit('/today')

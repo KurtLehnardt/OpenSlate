@@ -12,7 +12,7 @@
  * lib/meal-repeat-flows.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createElement, type ReactNode } from 'react'
+import { createElement, type ContextType, type ReactNode } from 'react'
 import { mount } from '../testing/mount'
 import { layout } from '../testing/rn-dom-mock'
 import { weekDateKeys, weekRangeLabel } from '../../lib/meal-week'
@@ -112,7 +112,9 @@ vi.mock('../layout/ScreenContainer', () => ({
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1000, breakpoint: 'regular' }) }))
 vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [0, () => {}] }))
 vi.mock('../../hooks/usePresented', () => ({ usePresented: (v: boolean) => v }))
-vi.mock('../../hooks/useAddedToast', () => ({ useAddedToast: () => ({ toast: null, dismiss: () => {}, onAdded: () => {} }) }))
+vi.mock('../../hooks/useAddedToast', () => ({ useAddedToast: () => ({ toast: null, dismiss: () => {}, showToast: () => {}, onAdded: () => {} }) }))
+// The suggestion above the week has its own tests (components/recipe-ideas).
+vi.mock('../recipe-ideas/MealIdeas', () => ({ MealIdeas: ({ active }: { active: boolean }) => (active ? createElement('div', { 'data-testid': 'ideas' }) : null) }))
 vi.mock('../../hooks/queries/useMealsQuery', () => ({
   useMealsQuery: () => ({ data: state.meals, isLoading: false, refetch: () => {} }),
 }))
@@ -248,12 +250,22 @@ describe('the whole week on the wall iPad', () => {
   const style = (el: Element, name = 'data-style') => JSON.parse(el.getAttribute(name) ?? '{}') as Record<string, number>
   const emptyCell = (host: HTMLElement) => byLabel(host, `Add Lunch for ${DAY}`)
 
-  it('seven rows at their lowest fit what a 1024x768 iPad leaves them', () => {
+  it('seven rows at their lowest fit what a 1024x768 iPad leaves them, with the suggestion above them', () => {
     const { host } = mount(createElement(MealsScreen))
     const row = style(emptyCell(host).parentElement!)
     const lowest = style(emptyCell(host)).minHeight + 2 * row.paddingVertical + row.borderBottomWidth
-    // 748 under the status bar, less the week arrows (53), the member chips (61), the column names (32) and the cards (64).
-    expect(7 * lowest).toBeLessThanOrEqual(748 - 53 - 61 - 32 - 64)
+    // 748 under the status bar, less the week arrows (53), the member chips (61), the column names (32), the cards (64) and the
+    // suggested dinner (53, components/recipe-ideas/recipe-ideas.test.tsx).
+    expect(7 * lowest).toBeLessThanOrEqual(748 - 53 - 61 - 32 - 64 - 53)
+  })
+
+  it('roomy spacing pads a cell and leaves its least height, so that six whole days fit below the suggestion', async () => {
+    const { TextSizeContext } = await import('../ui/Text')
+    const value = { textScale: 1, osScale: 1, spacing: 'roomy' } as ContextType<typeof TextSizeContext>
+    const normal = style(emptyCell(mount(createElement(MealsScreen)).host))
+    const roomy = style(emptyCell(mount(createElement(TextSizeContext.Provider, { value }, createElement(MealsScreen))).host))
+    expect(roomy.padding).toBeGreaterThan(normal.padding)
+    expect([normal.minHeight, roomy.minHeight]).toEqual([60, 60])
   })
 
   it('the rows share the height that is left over', () => {
