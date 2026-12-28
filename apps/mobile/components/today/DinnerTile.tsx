@@ -10,6 +10,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { useMealSeriesQuery } from '../../hooks/queries/useMealSeriesQuery'
 import { useMealsQuery } from '../../hooks/queries/useMealsQuery'
 import { dayKeyLabel } from '../../lib/dates'
+import { mealSlotTime } from '../../lib/meal-event-time'
 import { occurrencesBySlot, slotKeyOf, slotView } from '../../lib/meal-repeat'
 import { categoriesOf, categoryTint, type MealCategory } from '../../lib/meal-plan/categories'
 import { cellSentence } from '../../lib/meal-sheet'
@@ -29,10 +30,11 @@ const NO_RECIPES: Parameters<typeof slotView>[0]['recipesById'] = new Map()
 const dinnerOf = (settings: unknown): MealCategory => categoriesOf(settings).find((c) => c.key === 'dinner')!
 
 function useDinnerTile(on: boolean): ShownTile | null {
-  const { household } = useHousehold()
+  const { household, timezone } = useHousehold()
   const { name, hidden } = dinnerOf(household?.settings)
+  const time = mealSlotTime(household?.settings, 'dinner')
   const shown = on && !hidden
-  return useMemo(() => (shown ? { leftOut: dinnerEvents(name) } : null), [shown, name])
+  return useMemo(() => (shown ? { leftOut: dinnerEvents({ name, time, timezone }) } : null), [shown, name, time, timezone])
 }
 
 function DinnerTileView({ today, metrics, width }: TileProps) {
@@ -74,8 +76,9 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
           <TodayText style={[tileText(metrics.size.dish), styles.dish]} numberOfLines={lines(2)}>
             {dishes[0]!.title}
           </TodayText>
+          {/* Another meal has a line's room of its own, so that its name is not cut away. */}
           {sides ? (
-            <TodayText style={tileText(metrics.size.sides)} numberOfLines={lines(1)}>
+            <TodayText style={tileText(metrics.size.sides)} numberOfLines={lines(slot.rows.length > 1 ? 2 : 1)}>
               {sides}
             </TodayText>
           ) : null}
