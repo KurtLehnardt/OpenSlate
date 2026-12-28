@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { householdTodayKey } from '../lib/dates';
-import { createParseCache } from '@skylite/shared';
+import { createParseCache, createSuggestCache } from '@skylite/shared';
 import { useHousehold } from '../contexts/HouseholdContext';
 import { useMealsQuery } from './queries/useMealsQuery';
 import { useMealSeriesQuery } from './queries/useMealSeriesQuery';
 import { useRecipesQuery } from './queries/useRecipesQuery';
 import { useMealHistoryQuery } from './queries/useMealHistoryQuery';
-import { buildMealHistory, type MealHistory } from '../lib/recipe-ideas/history';
+import { buildMealHistory, UPCOMING_DAYS, type MealHistory } from '../lib/recipe-ideas/history';
+import { ideaStock } from '../lib/recipe-ideas/stock';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
 import { addDaysToKey } from '../lib/meal-week';
 import { shoppingListsOnly } from '../lib/list-types';
 import { categoriesFromOverrides, categoryNames as categoryNamesOf_ } from '../lib/meal-plan/categories';
-import { effectiveStaples, resolveMealPlanSettings } from '../lib/meal-plan/settings';
+import { resolveMealPlanSettings } from '../lib/meal-plan/settings';
 import { getMealPreferences, planningHouseholdSize } from '../lib/meal-prefs';
 import {
   assemblePlan,
@@ -29,12 +30,12 @@ import {
   planWeek,
   reviewReducer,
   shoppingPreview,
-  swapSlot,
   weekEnd,
   type ReviewData,
   type ReviewState,
   type SlotKey,
 } from '../lib/meal-plan/review';
+import { canChoose } from '../lib/meal-plan/swap';
 
 /** Lets the sheet paint its busy state before the planner blocks the JS thread. */
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -48,6 +49,7 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * its busy state first, the planner runs one timer tick later, and a result
  * that is no longer the latest request is dropped. One parse cache lives as
  * long as the sheet is mounted, so Shuffle and Swap skip ingredient parsing.
+ * Swap itself is `choose`: the sheet offers other recipes (lib/meal-plan/swap.ts).
  *
  * Defaults come from the household's meal planning settings
  * (households.settings.meal_plan, lib/meal-plan/settings.ts): the meals, diet,
@@ -72,30 +74,25 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const mealsQuery = useMealsQuery(weekStart, weekEnd(weekStart));
   const seriesQuery = useMealSeriesQuery(weekStart, weekEnd(weekStart));
   const today = householdTodayKey(timezone);
-  // What was made before and is planned until this week starts (lib/recipe-ideas/history.ts).
-  const beforeWeek = addDaysToKey(weekStart, -1);
-  const historyQuery = useMealHistoryQuery(today, beforeWeek, active);
+  // What was made before and is planned until the no-repeat window after this week ends (lib/recipe-ideas/history.ts):
+  // Swap must not offer a dish that is planned soon after the meal.
+  const historyThrough = addDaysToKey(weekEnd(weekStart), Math.max(UPCOMING_DAYS, settings.noRepeatDays - 1));
+  const historyQuery = useMealHistoryQuery(today, historyThrough, active);
 
   // One cache for the life of the sheet.
   const parseCache = useRef(createParseCache());
+  const ideaCache = useMemo(() => {
+    const caches = { list: createSuggestCache(), row: createSuggestCache() };
+    caches.list.lines = caches.row.lines = parseCache.current;
+    return caches;
+  }, []);
 
   const shoppingLists = useMemo(() => shoppingListsOnly(listsQuery.data ?? []), [listsQuery.data]);
 
   const recipes = useMemo(() => (recipesQuery.data ?? []).map(toPlannerRecipe), [recipesQuery.data]);
   const pantry = pantryQuery.data;
-  const pantryItems = useMemo(
-    () => (pantry ?? []).map((p) => ({ name: p.name, expiresOn: p.expires_on })),
-    [pantry]
-  );
   // Staples: the names saved in the settings plus pantry items flagged as staples (one concept, two places).
-  const staples = useMemo(
-    () =>
-      effectiveStaples(
-        settings.staples,
-        (pantry ?? []).filter((p) => p.is_staple).map((p) => p.name)
-      ),
-    [pantry, settings.staples]
-  );
+  const { pantry: pantryItems, staples } = useMemo(() => ideaStock(pantry ?? [], settings.staples), [pantry, settings.staples]);
   // A slot is existing when it has a meal or a repeating meal falls on it; every linked dish of both counts: the first
   // goes to the planner as the slot's recipe, the others as eaten that day (design section 9).
   const existing = useMemo(
@@ -113,12 +110,12 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   useEffect(() => {
     if (!historyRows || !recipeRows) return;
     const timer = setTimeout(() => {
-      const history = buildMealHistory({ ...historyRows, today, through: beforeWeek, recipes: recipeRows });
-      setBuilt({ today, through: beforeWeek, history });
+      const history = buildMealHistory({ ...historyRows, today, through: historyThrough, recipes: recipeRows });
+      setBuilt({ today, through: historyThrough, history });
     }, 0);
     return () => clearTimeout(timer);
-  }, [historyRows, recipeRows, today, beforeWeek]);
-  const history = historyRows && built?.today === today && built.through === beforeWeek ? built.history : undefined;
+  }, [historyRows, recipeRows, today, historyThrough]);
+  const history = historyRows && built?.today === today && built.through === historyThrough ? built.history : undefined;
 
   const categoryNames = useMemo(() => categoryNamesOf_(categoriesFromOverrides(settings.categories)), [settings.categories]);
   const hiddenSlots = useMemo(
@@ -138,10 +135,11 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       noRepeatDays: settings.noRepeatDays,
       today,
       parseCache: parseCache.current,
+      ideaCache,
       categoryNames,
       hiddenSlots,
     }),
-    [recipes, pantryItems, staples, existing, history, householdSize, prefs, settings.noRepeatDays, today, categoryNames, hiddenSlots]
+    [recipes, pantryItems, staples, existing, history, householdSize, prefs, settings.noRepeatDays, today, ideaCache, categoryNames, hiddenSlots]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && seriesQuery.data !== undefined && listsQuery.data !== undefined &&
@@ -197,18 +195,9 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     };
   }, [key]);
 
-  const swap = useCallback(async (slot: SlotKey) => {
-    const mine = ++request.current;
-    dispatch({ type: 'busy' });
-    await nextTick();
-    if (mine !== request.current) return;
-    try {
-      const { state: s, data: d } = latest.current;
-      const result = swapSlot(s, slot, d);
-      dispatch({ type: 'swapped', key: slot, plan: result.plan, notice: result.notice, avoided: result.avoided });
-    } catch (err) {
-      dispatch({ type: 'planFailed', message: err instanceof Error ? err.message : 'Could not swap the meal.' });
-    }
+  const choose = useCallback((slot: SlotKey, recipeId: string) => {
+    const { state: s, data: d } = latest.current;
+    dispatch(canChoose(s, slot, recipeId, d) ? { type: 'choose', key: slot, recipeId } : { type: 'notice', message: 'That recipe cannot be planned any more.' });
   }, []);
 
   const rows = useMemo(() => buildRows(state, data), [state, data]);
@@ -232,7 +221,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   return {
     state: state as ReviewState,
     dispatch,
-    swap,
+    choose,
     rows,
     preview,
     shoppingLists,

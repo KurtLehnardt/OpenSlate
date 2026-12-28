@@ -116,7 +116,7 @@ describe('a favorite in Plan my week', () => {
     await app.press('Meals tab')
     await app.press('Plan week')
 
-    expect(app.screen.getByText('A favorite')).toBeTruthy()
+    expect(app.screen.getByText(/^A favorite\./)).toBeTruthy()
     await app.press(/^Apply plan, \d meals$/)
     expect(plannedAfter(app, '2026-11-30').map((m) => m.title)).toContain('Dish 17')
   })
@@ -226,6 +226,7 @@ describe('the history of an open or reopened sheet', () => {
     await app.press('Plan week')
     const first = proposals()
     await app.press(first[0])
+    await app.press(/^Use Dish/)
     const swapped = proposals()
     expect(swapped).not.toEqual(first)
 

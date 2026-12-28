@@ -12,7 +12,6 @@ import {
   planWeek,
   reviewReducer,
   slotKey,
-  swapSlot,
   type ExistingMeal,
   type ReviewData,
   type ReviewState,
@@ -46,14 +45,6 @@ describe('the history in Plan my week', () => {
   it('counts meals planned after the week too', () => {
     const after = new Map([0, 1, 2, 3, 4, 5, 6].map((i) => used(`r${i}`, null, ['2026-12-14'])))
     expect([...chosen(twoWeeks(after))].sort()).toEqual(['r10', 'r11', 'r12', 'r13', 'r7', 'r8', 'r9'])
-  })
-
-  it('keeps to it when a meal is swapped', () => {
-    const d = { ...data(recipes(16), lastWeek), noRepeatDays: 14 }
-    const state = planned(d)
-    const result = swapSlot(state, slotKey(START, 'dinner'), d)
-    expect(Number(result.avoided?.slice(1))).toBeGreaterThanOrEqual(7)
-    for (const s of result.plan.slots) expect(Number(s.recipeId?.slice(1))).toBeGreaterThanOrEqual(7)
   })
 
   it('does not count the meal that is being replaced on its day, and still counts its other days', () => {

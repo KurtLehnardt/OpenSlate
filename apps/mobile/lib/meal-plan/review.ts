@@ -8,7 +8,7 @@
  *                                                       the plan to apply, apply options
  *
  * The sheet keeps a `ReviewState` in a reducer. The state holds the user's
- * decisions (what is locked, opened, skipped, swapped away) and the working
+ * decisions (what is locked, opened, skipped, chosen) and the working
  * plan. It does not hold the planner's answer twice: rows and the shopping
  * preview are derived from it.
  *
@@ -18,10 +18,11 @@
  *     passes that slot in `replace`, otherwise `applyMealPlan` keeps the meal.
  *   - Locking a proposal pins its recipe: Shuffle and Swap on other slots plan
  *     around it, and apply still WRITES it (it stays `planned`, not `locked`).
- *   - Swap re-plans ONE slot: every other slot is passed to the planner as
- *     already planned, the recipe being swapped away from (and any swapped away
- *     from before in that slot) is excluded, and a fresh seed is derived from
- *     the sheet seed. Nothing else in the week moves.
+ *   - Swap changes ONE slot, to the recipe the user chose from the other ideas
+ *     (./swap). Nothing else in the week moves. A later re-plan holds the chosen
+ *     recipe like a pinned one; Shuffle lets it go.
+ *   - A pinned or chosen recipe that the food settings no longer allow is not
+ *     held: the slot is planned again.
  *   - A slot the user skips is passed to the planner as kept empty on purpose
  *     ("a night out") and is not applied.
  *   - Planning-relevant options (week, slots, diet, excluded ingredients)
@@ -39,6 +40,8 @@ import {
   type PlannerPantryItem,
   type PlannerRecipe,
   type PlanSlot,
+  createSuggestCache,
+  type SuggestCache,
 } from '@skylite/shared'
 import { addDaysToKey, shortDateLabel } from '../meal-week'
 import { groceryAdditions, type GroceryResult } from './grocery'
@@ -51,6 +54,7 @@ import { dishesOf, linkedRecipeIds } from '../meal-dishes'
 import { occurrencesBySlot } from '../meal-repeat'
 import { joinNames } from '../member-assign'
 import type { MealHistory } from '../recipe-ideas/history'
+import { allowedRecipe, rowLines } from './idea-words'
 
 // --- Keys and labels -------------------------------------------------------------------------------
 
@@ -163,6 +167,8 @@ export interface ReviewData {
   today?: string | null
   /** Keeps parsed ingredient lines between plans, so a Shuffle or Swap skips parsing. */
   parseCache?: ParseCache
+  /** What the recipe ideas keep between calculations: one for the lists of ideas, one for the rows. */
+  ideaCache?: { list: SuggestCache; row: SuggestCache }
   /** The household's names for the meal categories (lib/meal-plan/categories.ts), for the rows. Absent: the defaults. */
   categoryNames?: Readonly<Partial<Record<PlanSlot, string>>>
   /** Categories the household hides right now (lib/meal-plan/categories.ts). A plan never reads or writes them, whatever the sheet's options say. */
@@ -218,11 +224,11 @@ export interface ReviewState {
   opened: Readonly<Record<SlotKey, true>>
   /** Empty slots the user chose to leave empty. */
   skipped: Readonly<Record<SlotKey, true>>
-  /** Recipes swapped away from a slot. */
-  avoid: Readonly<Record<SlotKey, readonly string[]>>
+  /** Recipes the user chose with Swap. A re-plan keeps them. */
+  chosen: Readonly<Record<SlotKey, string>>
   /** A plan is being computed. */
   busy: boolean
-  /** One line for the user (a swap that found nothing). */
+  /** One line for the user (a choice that could not be taken). */
   notice: string | null
 }
 
@@ -300,7 +306,7 @@ export function mergeExclusions(locked: readonly string[], picked: readonly stri
 }
 
 export function initialState(options: ReviewOptions): ReviewState {
-  return { options, seed: 1, plan: null, pinned: {}, opened: {}, skipped: {}, avoid: {}, busy: true, notice: null }
+  return { options, seed: 1, plan: null, pinned: {}, opened: {}, skipped: {}, chosen: {}, busy: true, notice: null }
 }
 
 export const weekEnd = (startDate: string): string => addDaysToKey(startDate, 6)
@@ -336,7 +342,9 @@ export type ReviewAction =
   | { type: 'options'; patch: Partial<ReviewOptions> }
   | { type: 'shuffle' }
   | { type: 'planned'; plan: MealPlan }
-  | { type: 'swapped'; key: SlotKey; plan: MealPlan; notice: string | null; avoided?: string }
+  /** Another recipe for one slot, from Swap. */
+  | { type: 'choose'; key: SlotKey; recipeId: string }
+  | { type: 'notice'; message: string }
   | { type: 'planFailed'; message: string }
   | { type: 'busy' }
   | { type: 'toggleLock'; key: SlotKey }
@@ -363,6 +371,12 @@ const toggled = <T extends Record<string, unknown>>(m: T, key: string, value: un
   return next as T
 }
 
+const without = <T>(m: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> => {
+  if (!(key in m)) return m
+  const { [key]: _gone, ...rest } = m
+  return rest
+}
+
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
   switch (action.type) {
     case 'open':
@@ -376,32 +390,40 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         options.excludeIngredients = mergeExclusions(state.options.lockedExclusions, options.excludeIngredients)
       }
       if (!planningChanged(state.options, options)) return { ...state, options }
-      return { ...state, options, pinned: {}, opened: {}, skipped: {}, avoid: {}, busy: true, notice: null, plan: state.plan }
+      return { ...state, options, pinned: {}, opened: {}, skipped: {}, chosen: {}, busy: true, notice: null, plan: state.plan }
     }
     case 'shuffle':
-      // Pins, opened meals and skipped slots stay; what was swapped away may come back.
-      return { ...state, seed: state.seed + 1, avoid: {}, busy: true, notice: null }
+      // Pins, opened meals and skipped slots stay; what was chosen with Swap is not locked, so it is planned again.
+      return { ...state, seed: state.seed + 1, chosen: {}, busy: true, notice: null }
     case 'busy':
       return state.busy ? state : { ...state, busy: true }
     case 'planned':
       return { ...state, plan: action.plan, busy: false }
     case 'planFailed':
       return { ...state, busy: false, notice: action.message }
-    case 'swapped': {
-      const avoid = action.avoided
-        ? { ...state.avoid, [action.key]: [...(state.avoid[action.key] ?? []), action.avoided] }
-        : state.avoid
-      return { ...state, plan: action.plan, avoid, busy: false, notice: action.notice }
+    case 'choose': {
+      const slots = state.plan?.slots ?? []
+      const entry = slots.find((x) => slotKey(x.date, x.slot) === action.key)
+      if (!state.plan || !entry || entry.source !== 'planned' || state.pinned[action.key]) return state
+      const next: PlannedSlot = { date: entry.date, slot: entry.slot, recipeId: action.recipeId, source: 'planned', reasons: [] }
+      return {
+        ...state,
+        plan: { ...state.plan, slots: slots.map((x) => (x === entry ? next : x)) },
+        chosen: { ...state.chosen, [action.key]: action.recipeId },
+        notice: null,
+      }
     }
+    case 'notice':
+      return { ...state, notice: action.message }
     case 'toggleLock': {
       const entry = state.plan?.slots.find((s) => slotKey(s.date, s.slot) === action.key)
       if (!entry || entry.source !== 'planned') return state
       return { ...state, pinned: toggled(state.pinned, action.key, true) }
     }
     case 'toggleOpen':
-      return { ...state, opened: toggled(state.opened, action.key, true), busy: true, notice: null }
+      return { ...state, opened: toggled(state.opened, action.key, true), chosen: without(state.chosen, action.key), busy: true, notice: null }
     case 'toggleSkip':
-      return { ...state, skipped: toggled(state.skipped, action.key, true), busy: true, notice: null }
+      return { ...state, skipped: toggled(state.skipped, action.key, true), chosen: without(state.chosen, action.key), busy: true, notice: null }
     case 'dismissNotice':
       return state.notice === null ? state : { ...state, notice: null }
   }
@@ -412,8 +434,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
 /**
  * A string that changes when a full re-plan is needed: the planning options,
  * the seed, the user's open/skip decisions and the data the plan reads. The
- * sheet re-plans when it changes. Pins and avoid lists are NOT in it: locking
- * a proposal does not change the plan, and swaps are run on their own.
+ * sheet re-plans when it changes. Pins and chosen recipes are NOT in it:
+ * locking a proposal does not change the plan, and a Swap changes one slot.
  */
 export function planKey(state: ReviewState, data: ReviewData): string {
   const o = state.options
@@ -429,6 +451,7 @@ export function planKey(state: ReviewState, data: ReviewData): string {
     o.excludeIngredients,
     o.excludeTags,
     data.noRepeatDays ?? null,
+    data.dietaryRestrictions ?? [],
     state.seed,
     Object.keys(state.opened).sort(),
     Object.keys(state.skipped).sort(),
@@ -498,7 +521,22 @@ const eatenMeals = (state: ReviewState, data: ReviewData) => [
   ...historyMeals(state, data),
 ]
 
-/** Slots held fixed while planning: existing meals not opened, pinned proposals, skipped slots. */
+/**
+ * The proposals that a re-plan keeps: pinned ones and ones chosen with Swap, as far as their
+ * recipe is still there and the food settings still allow it.
+ */
+function heldProposals(state: ReviewState, data: ReviewData, planned: ReadonlyMap<SlotKey, PlannedSlot>): [SlotKey, PlannedSlot][] {
+  const recipes = new Map(data.recipes.map((r) => [r.id, r]))
+  const out: [SlotKey, PlannedSlot][] = []
+  for (const key of new Set([...Object.keys(state.pinned), ...Object.keys(state.chosen)])) {
+    const entry = planned.get(key)
+    const recipe = entry?.source === 'planned' && entry.recipeId ? recipes.get(entry.recipeId) : undefined
+    if (entry && recipe && allowedRecipe(recipe, entry.slot, entry.date, constraintsOf(state, data), data.ideaCache?.row)) out.push([key, entry])
+  }
+  return out
+}
+
+/** Slots held fixed while planning: existing meals not opened, pinned and chosen proposals, skipped slots. */
 export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] {
   const out: PlannedMeal[] = []
   const planned = new Map((state.plan?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s]))
@@ -510,9 +548,9 @@ export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] 
     // The planner takes one recipe per slot: the first linked dish (the others are sideDishes).
     out.push({ date, slot: slot as PlanSlot, recipeId: linkedOf(meal)[0] ?? null })
   }
-  for (const key of Object.keys(state.pinned)) {
-    const entry = planned.get(key)
-    if (entry?.recipeId && entry.source === 'planned') out.push({ date: entry.date, slot: entry.slot, recipeId: entry.recipeId })
+  for (const [key, entry] of heldProposals(state, data, planned)) {
+    if (data.existing.has(key) && !state.opened[key]) continue
+    out.push({ date: entry.date, slot: entry.slot, recipeId: entry.recipeId })
   }
   for (const key of Object.keys(state.skipped)) {
     if (data.existing.has(key)) continue
@@ -536,7 +574,7 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
   }
 }
 
-const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays' | 'dietaryRestrictions'>) => ({
+export const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays' | 'dietaryRestrictions'>) => ({
   includeTags: state.options.diet,
   ...(data.dietaryRestrictions && data.dietaryRestrictions.length > 0 ? { dietaryRestrictions: data.dietaryRestrictions } : {}),
   excludeIngredients: state.options.excludeIngredients,
@@ -553,7 +591,7 @@ export function planWeekInput(state: ReviewState, data: ReviewData): PlanInput {
   }
 }
 
-/** Run the planner and put the user's pins back as proposals (the planner returns them as locked). */
+/** Run the planner and put the pinned and chosen recipes back as proposals (the planner returns them as locked). */
 export function planWeek(state: ReviewState, data: ReviewData): MealPlan {
   // The whole week is past: nothing to plan.
   if (planStart(state.options, data.today) > weekEnd(state.options.startDate)) return emptyPlan(state)
@@ -561,53 +599,10 @@ export function planWeek(state: ReviewState, data: ReviewData): MealPlan {
   const before = new Map((state.plan?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s]))
   const slots = plan.slots.map((s) => {
     const key = slotKey(s.date, s.slot)
-    const pinned = state.pinned[key] ? before.get(key) : undefined
-    return pinned && pinned.source === 'planned' && pinned.recipeId === s.recipeId ? pinned : s
+    const held = state.pinned[key] || state.chosen[key] ? before.get(key) : undefined
+    return held && held.source === 'planned' && held.recipeId === s.recipeId && s.source === 'locked' ? held : s
   })
   return { ...plan, slots }
-}
-
-export interface SwapResult {
-  plan: MealPlan
-  /** The recipe swapped away from, when a different one was found. */
-  avoided?: string
-  /** One line for the user when nothing else fits. */
-  notice: string | null
-}
-
-/**
- * Re-plan one slot. Every other slot is held as it is now (a proposal, an
- * existing meal, an empty slot), the recipe in this slot and the ones swapped
- * away from before are excluded, and the seed is derived from the sheet seed
- * and how often this slot was swapped, so the same clicks give the same plan.
- */
-export function swapSlot(state: ReviewState, key: SlotKey, data: ReviewData): SwapResult {
-  const plan = state.plan
-  const current = plan?.slots.find((s) => slotKey(s.date, s.slot) === key)
-  if (!plan || !current || current.source !== 'planned') return { plan: plan ?? emptyPlan(state), notice: null }
-  const avoid = [...(state.avoid[key] ?? []), ...(current.recipeId ? [current.recipeId] : [])]
-  const held: PlannedMeal[] = plan.slots
-    .filter((s) => slotKey(s.date, s.slot) !== key)
-    .map((s) => ({ date: s.date, slot: s.slot, recipeId: s.recipeId }))
-  // Meals of meal types that are not planned still count for repeats and variety.
-  for (const [k, meal] of data.existing) {
-    const [date, slot] = k.split('|')
-    if (!plannedSlots(state.options, data).includes(slot as PlanSlot)) held.push({ date, slot: slot as PlanSlot, recipeId: linkedOf(meal)[0] ?? null })
-  }
-  const next = planMeals({
-    ...baseInput(state, data),
-    seed: `swap-${state.seed}-${key}-${avoid.length}`,
-    constraints: { ...constraintsOf(state, data), excludeRecipeIds: avoid, alreadyPlanned: held, recentlyEaten: eatenMeals(state, data) },
-  })
-  const fresh = next.slots.find((s) => slotKey(s.date, s.slot) === key)
-  if (!fresh || fresh.source !== 'planned' || !fresh.recipeId || fresh.recipeId === current.recipeId) {
-    return { plan, notice: `No other recipe fits ${slotName(current.date, current.slot, data.categoryNames)}.` }
-  }
-  return {
-    plan: { ...plan, slots: plan.slots.map((s) => (slotKey(s.date, s.slot) === key ? fresh : s)) },
-    avoided: current.recipeId ?? undefined,
-    notice: null,
-  }
 }
 
 function emptyPlan(state: ReviewState): MealPlan {
@@ -647,7 +642,7 @@ export function actionA11yLabel(row: Pick<PlanRow, 'day' | 'slot' | 'title'> & {
   return `${ACTION_LABELS[action]} ${row.day} ${spokenSlot(row)}${row.title ? `, ${row.title}` : ''}`
 }
 
-/** One accessible sentence for a whole row: "Tue 8 dinner: Pasta, locked. Pantry covers 3 of 5". */
+/** What VoiceOver reads for a whole row: "Tue 8 dinner: Pasta, locked. You have 3 of 5 ingredients." */
 export function rowA11ySummary(row: PlanRow): string {
   const what =
     row.status === 'kept'
@@ -655,8 +650,11 @@ export function rowA11ySummary(row: PlanRow): string {
       : row.status === 'skipped'
         ? 'left empty'
         : row.title ?? 'nothing planned'
-  const extra = [row.status === 'past' ? 'past, not planned' : null, row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null, row.coverage]
-  return [`${row.day} ${spokenSlot(row)}: ${what}`, ...extra.filter(Boolean)].join(', ')
+  const extra = [row.status === 'past' ? 'past, not planned' : null, row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null]
+  const summary = [`${row.day} ${spokenSlot(row)}: ${what}`, ...extra.filter(Boolean)].join(', ')
+  // A kept or skipped row's reason says what `what` says already.
+  const said = row.status === 'proposal' || row.status === 'replacing' || row.status === 'empty' ? row.reasons : []
+  return said.length > 0 ? `${summary}. ${said.join(' ')}` : summary
 }
 
 export type RowStatus = 'proposal' | 'replacing' | 'kept' | 'empty' | 'skipped' | 'past'
@@ -674,22 +672,50 @@ export interface PlanRow {
   title: string | null
   /** The meal a proposal would replace. */
   replacesTitle: string | null
-  /** Why the planner chose it, one line each. */
+  /** Why this dish, one line each: the sentences of the suggestions and what is to buy, or why the slot is empty. */
   reasons: string[]
-  /** `Pantry covers 3 of 5` style line, when there is a coverage. */
-  coverage: string | null
   locked: boolean
   actions: RowAction[]
   /** Buttons in `actions` that are shown but cannot be pressed now (Swap and Leave empty while locked), so focus stays put. */
   disabled: RowAction[]
 }
 
-const coverageText = (entry: PlannedSlot): string | null => {
-  const c = entry.coverage
-  if (!c) return null
-  const total = c.covered.length + c.missing.length
-  if (total === 0) return null
-  return `Pantry covers ${c.covered.length} of ${total}`
+const said = new WeakMap<ReviewData, Map<string, string[]>>()
+
+/** The lines under a proposal (./idea-words), kept until the data changes: the rows are built at every tap. */
+function proposalLines(state: ReviewState, data: ReviewData, entry: PlannedSlot): string[] {
+  const constraints = constraintsOf(state, data)
+  const repeats = entry.reasons.find((r) => r.code === 'repeat_fallback')?.text
+  const key = JSON.stringify([entry.date, entry.slot, entry.recipeId, repeats ?? '', constraints])
+  let kept = said.get(data)
+  if (!kept) said.set(data, (kept = new Map()))
+  let lines = kept.get(key)
+  if (!lines) {
+    const recipe = data.recipes.find((r) => r.id === entry.recipeId)
+    const use = data.history?.get(entry.recipeId!)
+    lines =
+      (recipe &&
+        rowLines(
+          {
+            recipe,
+            date: entry.date,
+            slot: entry.slot,
+            today: data.today ?? entry.date,
+            pantry: data.pantry,
+            staples: data.staples,
+            use,
+            historyKnown: data.history !== undefined,
+            constraints,
+            cuisines: data.preferredCuisines,
+            repeats,
+          },
+          data.ideaCache?.row ?? createSuggestCache()
+        )) ||
+      // The engine says nothing about it: the planner's own reasons, as before.
+      entry.reasons.map((r) => r.text)
+    kept.set(key, lines)
+  }
+  return lines
 }
 
 /** One row per slot of the working plan, in plan order. */
@@ -711,7 +737,6 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         title: data.existing.get(key)?.title ?? null,
         replacesTitle: null,
         reasons: [],
-        coverage: null,
         locked: false,
         actions: [],
         disabled: [],
@@ -728,7 +753,6 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         title: existing.title,
         replacesTitle: null,
         reasons: ['Already planned'],
-        coverage: null,
         locked: true,
         actions: ['replace'],
         disabled: [],
@@ -743,7 +767,6 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         title: null,
         replacesTitle: null,
         reasons: skipped ? ['Left empty'] : entry.reasons.map((r) => r.text),
-        coverage: null,
         locked: false,
         actions: existing ? ['keep'] : [skipped ? 'unskip' : 'skip'],
         disabled: [],
@@ -761,8 +784,7 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
       status: existing ? 'replacing' : 'proposal',
       title: titles.get(proposal.recipeId!) ?? existing?.title ?? 'Recipe',
       replacesTitle: existing && !same ? existing.title : null,
-      reasons: proposal.reasons.map((r) => r.text),
-      coverage: coverageText(proposal),
+      reasons: proposalLines(state, data, proposal),
       locked,
       actions,
       disabled,
