@@ -66,7 +66,7 @@ export const DEFAULT_NO_REPEAT_DAYS = 7
 export const NON_VARIETY_TAGS: ReadonlySet<string> = new Set([
   ...PLAN_SLOTS,
   'vegetarian', 'vegan', 'pescatarian', 'gluten-free', 'dairy-free', 'nut-free', 'egg-free', 'low-carb', 'keto',
-  'paleo', 'halal', 'kosher', 'healthy', 'quick', 'easy', 'kid-friendly', 'budget', 'meal-prep',
+  'paleo', 'halal', 'kosher', 'healthy', 'quick', 'easy', 'kid-friendly', 'budget', 'meal-prep', 'favorite',
 ])
 
 type Fail = 'excluded_id' | 'tag_excluded' | 'include_tags' | 'ingredient_excluded' | 'dietary_restriction' | 'slot_fit' | 'prep_time' | 'repeat'

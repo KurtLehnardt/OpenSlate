@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { Text, TextInput } from '../../components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { TwoPane, useTwoPane } from '../../components/layout/TwoPane';
@@ -81,6 +81,8 @@ export default function PantryScreen() {
   const dirtyRef = useRef(false);
   const [saveNonce, setSaveNonce] = useState(0);
   const router = useRouter();
+  // The screen's own setParams: router.setParams fails for a link that starts the app, before the navigation is ready.
+  const navigation = useNavigation();
   const { notice } = useLocalSearchParams<{ notice?: string }>();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -102,8 +104,8 @@ export default function PantryScreen() {
   useEffect(() => {
     if (!notice) return;
     showToast({ text: String(notice) });
-    router.setParams({ notice: undefined });
-  }, [notice, router, showToast]);
+    navigation.setParams({ notice: undefined } as never);
+  }, [notice, navigation, showToast]);
 
   const selected = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId]);
   const usedCategories = useMemo(() => usedCategoriesOf(items), [items]);

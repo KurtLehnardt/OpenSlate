@@ -12,7 +12,11 @@ export function makeStyles(colors: Palette, m: TodayMetrics) {
   return StyleSheet.create({
     // The header. Its text has its limits applied already, so it is not scaled again.
     header: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: m.headerHeight },
-    when: { flex: 1 },
+    // What stands left of the clock: the date, and the forecast beside or below it.
+    whenBeside: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 16 },
+    whenBelow: { flex: 1, alignItems: 'flex-start' },
+    dateBeside: { flex: 1 },
+    dateBelow: { alignSelf: 'stretch' },
     date: { ...type(m.dateSize), fontWeight: '700' },
     away: { ...type(m.size.second) },
     clock: { ...type(m.clockSize), fontWeight: '700', letterSpacing: -0.5 },
