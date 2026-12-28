@@ -55,6 +55,12 @@ import { MemberAvatar } from '../../components/household/MemberAvatar'
 import { memberInitial } from '../../lib/member-avatar'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
+// Development builds only: Metro leaves the file out of a release (lib/demo/not-in-release.test.ts).
+const DemoHouseholdButton =
+  typeof __DEV__ !== 'undefined' && __DEV__
+    ? (require('../../components/demo/DemoHouseholdButton') as typeof import('../../components/demo/DemoHouseholdButton')).DemoHouseholdButton
+    : null
+
 const ROLE_HINTS: Record<MemberRole, string> = {
   admin: 'Manages members, rewards and settings',
   member: 'Can view and edit household content',
@@ -442,6 +448,8 @@ export default function OnboardingScreen() {
           </TouchableOpacity>
         </>
       ) : null}
+
+      {DemoHouseholdButton ? <DemoHouseholdButton disabled={restoring || saving} /> : null}
 
       <Text style={styles.label}>Household name</Text>
       <TextInput
