@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MAX_SPLIT_CHARS, parseRecipeText, splitRecipeAsText, splitRecipeText } from '../recipe-import'
 import { SPLIT_FIXTURES } from './fixtures/recipe-split'
 import { SEVERAL_TEXTS } from './fixtures/recipe-split-several'
-import { BLOG_TEXTS, SINGLE_TEXTS } from './fixtures/recipe-split-single'
+import { BLOG_TEXTS, OFFERED_TEXTS, SINGLE_TEXTS } from './fixtures/recipe-split-single'
 import { RECIPE_FIXTURES } from './fixtures/recipe-text'
 import { EXTRA_FIXTURES } from './fixtures/recipe-text-extra'
 import { perfBudget, timeMedian } from './perf-budget'
@@ -63,6 +63,7 @@ describe('splitRecipeText: files', () => {
 describe('splitRecipeText: more files', () => {
   it.each(Object.entries(SINGLE_TEXTS))('one recipe: %s', (_, text) => expect(titles(text)).toBeNull())
   it.each(Object.entries(BLOG_TEXTS))('one recipe from a blog: %s', (_, text) => expect(titles(text)).toBeNull())
+  it.each(Object.entries(OFFERED_TEXTS))('one recipe that only looks like several: %s', (_, text) => expect(splitRecipeText(text)?.certain).toBe(false))
   it.each(Object.entries(SEVERAL_TEXTS))('several recipes: %s', (_, [count, text]) => {
     const split = splitRecipeText(text)!
     expect(split.recipes).toHaveLength(count)
@@ -172,6 +173,64 @@ describe('splitRecipeText: what goes where', () => {
     const split = splitRecipeText(`${recipe('Pancakes')}\n***\n${recipe('Waffles')}\n***\nBean Stew\n`)!
     expect(split.recipes.map((r) => r.title)).toEqual(['Pancakes', 'Waffles'])
     expect(split.other).toBe('Bean Stew')
+  })
+})
+
+describe('splitRecipeText: certain', () => {
+  const certain = (text: string) => splitRecipeText(text)?.certain ?? null
+  const two = (mark: string) => `${recipe('Pancakes', mark)}\n${recipe('Waffles', mark)}`
+
+  it('for headings of one level, separators and labels', () => {
+    expect(certain(two('# '))).toBe(true)
+    expect(certain(two('## '))).toBe(true)
+    expect(certain(`${recipe('Pancakes')}\n---\n${recipe('Waffles')}`)).toBe(true)
+    expect(certain(two('Recipe: '))).toBe(true)
+    expect(certain(`${recipe('Recipe 1: Pancakes')}\n${recipe('Recipe 2: Waffles')}`)).toBe(true)
+  })
+
+  it('not for titles without a mark', () => {
+    expect(certain(two(''))).toBe(false)
+  })
+
+  it('not when a title or an introduction stands above the recipes', () => {
+    expect(certain(`# Sunday lunch\n\n${two('## ')}`)).toBe(false)
+    expect(certain(`# Sunday lunch\n\nFor the whole family.\n\n${two('# ')}`)).toBe(false)
+    expect(certain(`We make this every week.\n\n${two('# ')}`)).toBe(false)
+    expect(certain(`We make this every week.\n---\n${recipe('Pancakes')}\n---\n${recipe('Waffles')}`)).toBe(false)
+    expect(certain(`We make this every week.\n\n${two('Recipe: ')}`)).toBe(false)
+  })
+
+  it('not when only the first recipe has text above its ingredients', () => {
+    const told = (title: string) => recipe(title, '# ').replace('\n\n', '\n\nWe make this every week.\n\n')
+    expect(certain(`${told('Pancakes')}\n${recipe('Waffles', '# ')}`)).toBe(false)
+    expect(certain(`${told('Pancakes')}\n${told('Waffles')}`)).toBe(true)
+    expect(certain(`${recipe('Pancakes', '# ')}\n${told('Waffles')}`)).toBe(true)
+    const timed = recipe('Pancakes', '# ').replace('\n\n', '\n\nServes 4\nPrep time: 10 minutes\n\n')
+    expect(certain(`${timed}\n${recipe('Waffles', '# ')}`)).toBe(true)
+  })
+
+  it('not when a part has no list, no amounts, no steps or two lists of its own', () => {
+    const third = (body: string) => certain(`${two('# ')}\n# Crepes\n\n${body}`)
+    expect(third('Ingredients\n2 cups flour\n1 egg\n\nMethod\nMix it all.\n')).toBe(true)
+    expect(third('2 cups flour\n1 egg\n\nMethod\nMix it all.\n')).toBe(false)
+    expect(third('Ingredients\nflour\nmilk\n\nMethod\nMix it all.\n')).toBe(false)
+    expect(third('Ingredients\n2 cups flour\n1 egg\n')).toBe(false)
+    expect(third('Ingredients\n2 cups flour\n\nIngredients\n1 egg\n\nMethod\nMix it all.\n')).toBe(false)
+  })
+
+  it('not when a stretch between separators or a heading of the same level is no recipe', () => {
+    expect(certain(`${recipe('Pancakes')}\n---\nTips\nUse old eggs.\n---\n${recipe('Waffles')}`)).toBe(false)
+    expect(certain(`${two('# ')}\n# For the topping\n1 cup berries\nWarm the berries in a pan.\n`)).toBe(false)
+  })
+
+  it('not when one recipe names another', () => {
+    const using = recipe('Waffles', '# ').replace('1 egg', '1 egg\n1 cup lemon curd')
+    expect(certain(`${recipe('Lemon Curd', '# ')}\n${using}`)).toBe(false)
+    expect(certain(`${recipe('Lemon Curd', '# ')}\n${recipe('Waffles', '# ')}`)).toBe(true)
+  })
+
+  it('never for a text that is one recipe', () => {
+    for (const [name, text] of Object.entries({ ...SINGLE_TEXTS, ...BLOG_TEXTS, ...OFFERED_TEXTS })) expect([name, certain(text) === true]).toEqual([name, false])
   })
 })
 

@@ -1,8 +1,9 @@
 /**
  * Splits text that clearly holds several recipes (issue #532). Pure, like the parser in text.ts.
  *
- * The rule is: only when it is clear. A recipe that is wrongly cut in two is worse than two recipes
- * that arrive as one, so every doubt gives `null` and the caller reads the text as one recipe.
+ * A recipe that is wrongly cut in two is worse than two recipes that arrive as one. So there are two
+ * levels: `certain` when the structure alone proves separate recipes, and otherwise a guess that the
+ * caller may offer but not act on. Every doubt gives `null`.
  *
  * Three things can say that a new recipe starts, tried in this order:
  *   1. a label on each recipe ("Recipe: Pancakes", "Title: Pancakes"),
@@ -42,6 +43,11 @@ export interface RecipeSplit {
   recipes: SplitRecipe[]
   /** Text that belongs to no recipe (a table of contents, an introduction), or ''. */
   other: string
+  /**
+   * The structure alone proves that these are separate recipes (see `isCertain`). When false, the text only
+   * looks like several recipes: read it as one, and offer the split.
+   */
+  certain: boolean
 }
 
 /** Text longer than this is not split (the largest file that can be imported is 256 KB). */
@@ -292,6 +298,8 @@ interface Part {
 
 /** `none`: this way of splitting does not apply. `doubt`: it does, but the text may be one recipe. */
 type Outcome = 'none' | 'doubt' | { parts: Part[]; other: Row[] }
+/** Certain only counts when the parts are exactly the pieces that the labels, headings or separators cut. */
+type Way = { split: (rows: Row[]) => Outcome; cuts: (rows: Row[], parts: Part[]) => boolean }
 
 /** A blog post without amounts in front of its recipe card: the post has every word of the card's title. */
 function isPostOf(post: Part, card: Part): boolean {
@@ -589,24 +597,110 @@ function byIngredientHeadings(rows: Row[]): Outcome {
 }
 
 // ---------------------------------------------------------------------------
+// Certain or not
+// ---------------------------------------------------------------------------
+
+const titleLevel = (row: Row) => (row.section ? 0 : row.level)
+
+const WAYS: Way[] = [
+  { split: byLabels, cuts: () => true },
+  {
+    split: byHeadings,
+    // Every heading of the highest level starts a part, and nothing else does.
+    cuts: (rows, parts) => {
+      const levels = rows.map(titleLevel).filter((l) => l > 0)
+      const top = levels.reduce((a, b) => Math.min(a, b), 6)
+      return parts.every((p) => titleLevel(p.titleRow) === top) && levels.filter((l) => l === top).length === parts.length
+    },
+  },
+  {
+    split: bySeparators,
+    // Every stretch between separators is a part that begins with its title.
+    cuts: (rows, parts) => {
+      const titles = new Set(parts.map((p) => p.titleRow))
+      let starts = 0
+      let atStart = true
+      for (const row of rows) {
+        if (row.sep) atStart = true
+        else if (row.text && atStart) {
+          if (!titles.has(row)) return false
+          starts++
+          atStart = false
+        }
+      }
+      return starts === parts.length
+    },
+  },
+  // Titles without any mark are a guess about the words on a line.
+  { split: byIngredientHeadings, cuts: () => false },
+]
+
+/** Text between the title and the ingredients, other than servings and times. */
+function hasPreamble(part: Part): boolean {
+  for (const row of part.rows) {
+    if (row.section === 'ingredients') return false
+    if (row === part.titleRow || !row.text || (LABEL_START_RE.test(row.text) && /\d/.test(row.text))) continue
+    return true
+  }
+  return false
+}
+
+/** One part names another in its text: "serve with the garlic yogurt". Then they can belong to one dish. */
+function referToEachOther(parts: readonly Part[]): boolean {
+  const titles = parts.map((p) => nameWords(p.title))
+  return parts.some((p, i) => {
+    const own = new Set(titles[i])
+    const words = new Set(nameWords(p.rows.filter((r) => r !== p.titleRow).map((r) => r.text).join(' ')))
+    return titles.some((title, k) => {
+      if (k === i || title.length === 0) return false
+      const last = title[title.length - 1]
+      return (!own.has(last) && words.has(last)) || title.every((w) => words.has(w))
+    })
+  })
+}
+
+/**
+ * True when the structure alone proves separate recipes. No list of dish or piece names is used here: names
+ * can never be complete, and a single recipe that opens as a list is worse than a list that is one tap away.
+ *   - labels, headings of one level or separators cut the text, and every piece is a recipe,
+ *   - every recipe has one Ingredients heading with amounts and its own heading for the steps,
+ *   - nothing stands outside the recipes, and the first one has no text of its own kind above its ingredients:
+ *     that can be the title or the introduction of a dish that the others are parts of,
+ *   - no recipe names another one.
+ */
+function isCertain(way: Way, rows: Row[], parts: Part[], other: Row[]): boolean {
+  if (hasText(other) || !way.cuts(rows, parts)) return false
+  const whole = parts.every((p) => {
+    const e = evidenceOf(p.rows)
+    return e.headed && e.method && e.amounts && p.rows.filter((r) => r.section === 'ingredients').length === 1
+  })
+  if (!whole || (hasPreamble(parts[0]) && !parts.every(hasPreamble))) return false
+  return parts.length <= MAX_CERTAIN && !referToEachOther(parts)
+}
+
+/** More parts than this are not compared with each other. */
+const MAX_CERTAIN = 200
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 /**
- * The recipes in a text that clearly holds several, or null when it holds one, or when that is not
- * clear. Read each one with `parseRecipeText(splitRecipeAsText(recipe))`. Never throws.
+ * The recipes in a text that looks like several, or null when it holds one, or when that is not clear.
+ * Only `certain` may change what a person sees first. Read each one with `parseRecipeText(splitRecipeAsText(recipe))`. Never throws.
  */
 export function splitRecipeText(text: string): RecipeSplit | null {
   if (typeof text !== 'string' || text.length > MAX_SPLIT_CHARS) return null
   try {
     const rows = readRows(text)
-    for (const way of [byLabels, byHeadings, bySeparators, byIngredientHeadings]) {
-      const outcome = way(rows)
+    for (const way of WAYS) {
+      const outcome = way.split(rows)
       if (outcome === 'none') continue
       if (outcome === 'doubt') return null
       return {
         recipes: outcome.parts.map((p) => ({ title: p.title, body: trimmed(p.rows.filter((r) => r !== p.titleRow)) })),
         other: trimmed(outcome.other.filter((r) => r.sep === null)),
+        certain: isCertain(way, rows, outcome.parts, outcome.other),
       }
     }
     return null

@@ -1499,3 +1499,87 @@ Method
 Blanch the spinach and mix it with the sesame.
 `,
 }
+
+/** ONE recipe each, but built like several: the app reads them as one and offers the split. Own wording. */
+export const OFFERED_TEXTS: Record<string, string> = {
+  amountsLongerName: `Smoky Corn Chowder with Bacon
+
+Ingredients
+4 ears of corn
+2 potatoes
+
+Method
+1. Cut the corn from the cob.
+
+Corn Chowder
+
+Ingredients
+4 ears corn
+2 potatoes
+
+Method
+1. Mix it all in a bowl.
+2. Bake it for 30 minutes.
+`,
+  introThenParts: `Sunday Pot Pie
+A dish for the whole family, with a crisp lid.
+
+Stewed Chicken
+Ingredients
+1 chicken
+2 carrots
+Method
+1. Simmer the chicken for 1 hour.
+
+Puff Lid
+Ingredients
+2 cups flour
+1 cup butter
+Method
+1. Fold the butter into the flour.
+`,
+  mdSiblingParts: `# Sunday Pot Pie
+
+A dish for the whole family.
+
+# Stewed Chicken
+
+## Ingredients
+- 1 chicken
+- 2 carrots
+
+## Method
+1. Simmer the chicken for 1 hour.
+
+# Puff Lid
+
+## Ingredients
+- 2 cups flour
+- 1 cup butter
+
+## Method
+1. Fold the butter into the flour.
+`,
+  mdParts: `# Sunday Pot Pie
+
+A dish for the whole family.
+
+## Stewed Chicken
+
+### Ingredients
+- 1 chicken
+- 2 carrots
+
+### Method
+1. Simmer the chicken for 1 hour.
+
+## Puff Lid
+
+### Ingredients
+- 2 cups flour
+- 1 cup butter
+
+### Method
+1. Fold the butter into the flour.
+`,
+}
