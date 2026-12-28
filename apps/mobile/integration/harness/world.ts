@@ -96,6 +96,17 @@ export interface World {
   /** EventKit: the device's calendars and their events. */
   calendar: { permission: PermissionAnswer; answer: 'granted' | 'denied'; calendars: NativeCalendar[]; events: NativeEvent[] }
   mediaLibrary: { permission: PermissionAnswer; answer: 'granted' | 'denied' }
+  /**
+   * What the system pickers answer, first in first out; with nothing queued they are cancelled. Each entry of `photos`
+   * is one visit to the library or the camera: the names of the pictures, copied to Caches/ImagePicker as on iOS.
+   */
+  pickers: {
+    photos: (string[] | Error)[]
+    documents: { name: string; text: string }[]
+    camera: 'granted' | 'denied'
+    /** The options of each photo picker the app opened. */
+    opened: { from: 'library' | 'camera'; options: Record<string, unknown> }[]
+  }
   haptics: string[]
   keepAwake: boolean
   alerts: AlertRecord[]
@@ -150,6 +161,7 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     },
     calendar: { permission: 'undetermined', answer: 'denied', calendars: [], events: [] },
     mediaLibrary: { permission: 'undetermined', answer: 'denied' },
+    pickers: { photos: [], documents: [], camera: 'denied', opened: [] },
     haptics: [],
     keepAwake: false,
     alerts: [],
