@@ -44,7 +44,8 @@ describe('readIngredients', () => {
   })
 
   it('reads an entry with text or nothing in its other fields, and only such a one', () => {
-    expect(readIngredients([{ ...FLOUR, note: 'sifted', id: null }, { ...FLOUR, id: 3 }, { ...FLOUR, tags: [] }]).map((e) => [e.lines, e.readable])).toEqual([
+    expect(readIngredients([{ ...FLOUR, note: 'sifted', id: null }, { ...FLOUR, quantity: 2 }, { ...FLOUR, id: 3 }, { ...FLOUR, tags: [] }]).map((e) => [e.lines, e.readable])).toEqual([
+      [['2 cups flour'], true],
       [['2 cups flour'], true],
       [['2 cups flour'], false],
       [['2 cups flour'], false],
