@@ -205,6 +205,12 @@ export function toPlannerRecipe(r: Pick<RecipeRecord, 'id' | 'title' | 'ingredie
   return { id: r.id, title: r.title, ingredients: lines, tags, ...(isFavorite(tags) ? { favorite: true } : {}) }
 }
 
+/** The ingredient entries of a recipe that `toPlannerRecipe` cannot read: neither text nor something with a named item. */
+export function unreadableEntries(ingredients: unknown): number {
+  const stored = Array.isArray(ingredients) ? ingredients : []
+  return stored.filter((entry) => typeof entry !== 'string' && typeof (entry as { item?: unknown } | null)?.item !== 'string').length
+}
+
 /** Thrown inside the transaction for an expected problem: rolls back, then is returned as `{ ok: false }`. */
 class Rejected extends Error {
   constructor(readonly error: ApplyError) {

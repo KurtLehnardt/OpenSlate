@@ -19,19 +19,25 @@ import { findByName } from '../../lib/pantry-view';
 import { DEVICE_FACTS, ideaCapabilities } from '../../lib/recipe-ideas/capabilities';
 import {
   addChosen,
+  chosenKey,
+  dropGone,
+  foundText,
   ideaGroups,
   ideaLines,
   isChosen,
   keepChosen,
+  leftOutText,
   pantryInUse,
   pantryOffer,
   removeChosen,
+  startsBelow,
   suggestNames,
   typedNames,
+  typedProblem,
 } from '../../lib/recipe-ideas/chosen';
 import { toWallClock } from '../../lib/wallclock';
 import { spacing, useAppTheme, type Palette } from '../../theme';
-import type { Suggestion } from '@skylite/shared';
+import { createSuggestCache, type Suggestion } from '@skylite/shared';
 
 /** Pantry chips shown before "Show all": a full pantry would push the ideas far down. */
 const OFFERED_AT_FIRST = 24;
@@ -55,7 +61,9 @@ export default function WhatCanIMakeScreen() {
   const today = useHouseholdToday();
   const { data: pantry } = usePantryQuery();
   const pantryActions = usePantryActions();
-  const known = useKnownNames();
+  // Lines of recipes that have been read, for the typing suggestions and the ideas.
+  const [cache] = useState(createSuggestCache);
+  const known = useKnownNames(cache);
   const can = ideaCapabilities(DEVICE_FACTS);
 
   const [chosen, setChosen] = useState<readonly string[]>([]);
@@ -68,7 +76,20 @@ export default function WhatCanIMakeScreen() {
   const [focusField, setFocusField] = useState(false);
   // A list that was shown belongs to the chips it was made from: after a change, ask again.
   const shown = asked && asked.chosen === chosen ? asked : null;
-  const found = useChosenIdeas(shown);
+  const found = useChosenIdeas(shown, cache);
+
+  // On a phone the list starts under the fold: after a tap it is scrolled to, and on iOS said.
+  const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const view = useRef({ offset: 0, height: 0 });
+  const listAt = useRef(0);
+  const tapped = useRef(false);
+  useEffect(() => {
+    if (!tapped.current || !found.ideas) return;
+    tapped.current = false;
+    // Android: the live regions speak for themselves.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(foundText(found.ideas.length));
+    if (startsBelow(listAt.current, view.current, CHIP_HEIGHT)) scroll.current?.scrollTo({ y: listAt.current, animated: true });
+  }, [found.ideas]);
 
   const staples = useMemo(() => resolveMealPlanSettings(household?.settings).staples, [household?.settings]);
   const offer = useMemo(() => (pantry ? pantryOffer(pantry, staples, today) : null), [pantry, staples, today]);
@@ -81,42 +102,74 @@ export default function WhatCanIMakeScreen() {
   // What expires soon is chosen once, when the pantry is first opened. Not again after that, or a
   // chip somebody removed would come back.
   const preselected = useRef(false);
+  // Chips that came from the pantry, by key. They go when their item expires or leaves it; typed ones stay.
+  const fromPantry = useRef(new Set<string>());
+  const addFromPantry = useCallback(
+    (names: readonly string[]) =>
+      setChosen((list) => {
+        for (const name of names) if (!isChosen(list, name)) fromPantry.current.add(chosenKey(name));
+        return addChosen(list, names);
+      }),
+    [],
+  );
   useEffect(() => {
     if (mode !== 'pantry' || !offer || preselected.current) return;
     preselected.current = true;
-    setChosen((list) => addChosen(list, offer.soon));
-  }, [mode, offer]);
+    addFromPantry(offer.soon);
+  }, [mode, offer, addFromPantry]);
+
+  // A wall is left open over night: what is shown must still be true. A list that is up is worked out again.
+  useEffect(() => {
+    if (!pantry) return;
+    const kept = dropGone(chosen, fromPantry.current, pantry, today);
+    if (kept === chosen) return;
+    setChosen(kept);
+    setAsked((now) => (now && now.chosen === chosen && kept.length > 0 ? { ...now, chosen: kept } : null));
+  }, [pantry, today, chosen]);
 
   const type = () => {
     setMode('type');
     setFocusField(true);
     field.current?.focus();
   };
-  const add = useCallback((names: readonly string[]) => setChosen((list) => addChosen(list, names)), []);
-  const remove = useCallback((name: string) => setChosen((list) => removeChosen(list, name)), []);
+  // What a person says they have, typed or otherwise: it stays whatever the pantry says.
+  const add = useCallback((names: readonly string[]) => {
+    for (const name of names) fromPantry.current.delete(chosenKey(name));
+    setChosen((list) => addChosen(list, names));
+  }, []);
+  const remove = useCallback((name: string) => {
+    fromPantry.current.delete(chosenKey(name));
+    setChosen((list) => removeChosen(list, name));
+  }, []);
 
+  const problem = mode === 'type' ? typedProblem(draft) : null;
   const addTyped = () => {
-    const names = typedNames(draft);
-    if (names.length === 0) return;
+    const names = typedNames(draft, known);
+    // Text with a part that cannot be taken stays in the field, under the reason.
+    if (problem !== null || names.length === 0) return;
     add(names);
     setDraft('');
   };
   const addSuggested = (name: string) => {
-    add([...typedNames(draft.slice(0, draft.lastIndexOf(',') + 1)), name]);
+    add([...typedNames(draft.slice(0, draft.lastIndexOf(',') + 1), known), name]);
     setDraft('');
   };
   const suggested = useMemo(() => suggestNames(known, draft, chosen), [known, draft, chosen]);
 
-  const typed = mode === 'type' ? typedNames(draft) : [];
+  const typed = mode === 'type' && problem === null ? typedNames(draft, known) : [];
   const canShow = chosen.length > 0 || typed.length > 0;
   const showIdeas = () => {
     // What is still in the field counts too.
     const list = addChosen(chosen, typed);
     if (list.length === 0) return;
     Keyboard.dismiss();
-    if (typed.length > 0) setDraft('');
+    if (typed.length > 0) {
+      for (const name of typed) fromPantry.current.delete(chosenKey(name));
+      setDraft('');
+    }
     setChosen(list);
     const now = toWallClock(new Date(), timezone);
+    tapped.current = true;
     setAsked({ chosen: list, minute: Number(now.slice(11, 13)) * 60 + Number(now.slice(14, 16)) });
   };
 
@@ -185,6 +238,14 @@ export default function WhatCanIMakeScreen() {
   return (
     <SafeAreaView style={styles.flex} edges={['bottom']}>
       <ScrollView
+        ref={scroll}
+        onLayout={(e) => {
+          view.current.height = e.nativeEvent.layout.height;
+        }}
+        onScroll={(e) => {
+          view.current.offset = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={100}
         style={styles.flex}
         contentContainerStyle={[contentStyle, styles.content]}
         keyboardShouldPersistTaps="handled"
@@ -220,6 +281,11 @@ export default function WhatCanIMakeScreen() {
                 <Text style={styles.sourceText}>Add</Text>
               </TouchableOpacity>
             </View>
+            {problem !== null ? (
+              <Text style={styles.message} accessibilityLiveRegion="polite">
+                {problem}
+              </Text>
+            ) : null}
             <IngredientChips names={suggested} chosen={false} onPress={addSuggested} />
           </View>
         ) : null}
@@ -229,7 +295,7 @@ export default function WhatCanIMakeScreen() {
             <Text style={styles.label}>
               {offer.all.length === 0 ? 'The pantry has nothing to choose. Type what you have.' : 'In the pantry (tap to add)'}
             </Text>
-            <IngredientChips names={visibleOffer} chosen={false} onPress={(name) => add([name])}>
+            <IngredientChips names={visibleOffer} chosen={false} onPress={(name) => addFromPantry([name])}>
               {offered.length > visibleOffer.length ? (
                 <TouchableOpacity
                   style={styles.link}
@@ -274,13 +340,19 @@ export default function WhatCanIMakeScreen() {
         </View>
 
         {shown ? (
-          <View style={styles.block}>
+          <View
+            style={styles.block}
+            onLayout={(e) => {
+              listAt.current = e.nativeEvent.layout.y;
+            }}
+          >
             {found.failed ? <Text style={styles.message}>Could not read your recipes or pantry.</Text> : null}
             {found.ideas === null && found.working && !found.failed ? (
               <Text style={styles.message} accessibilityLiveRegion="polite">
                 Looking through your recipes...
               </Text>
             ) : null}
+            {found.leftOutFoods.length > 0 ? <Text style={styles.message}>{leftOutText(found.leftOutFoods)}</Text> : null}
             {found.warnings.map((w) => (
               <Text key={w.message} style={styles.message}>
                 {w.message}

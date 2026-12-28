@@ -45,6 +45,7 @@ export {
   NOT_FRESH_WORDS,
   PERISHABLE_CATEGORIES,
   TAG_IMPLICATIONS,
+  createAnalyzer,
   createParseCache,
   normalizeTag,
   type ParseCache,
