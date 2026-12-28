@@ -100,6 +100,15 @@ describe('journey 1: an empty dinner', () => {
     expect(line('tomorrow')).toBeNull()
   })
 
+  it('the sheet leads to "What can I make?", and closes on the way', async () => {
+    const app = await openMeals()
+    await app.press('More ideas')
+    await app.press('What can I make?')
+    await settle(app)
+    expect(app.route().pathname).toBe('/recipe/ideas')
+    expect(cards()).toEqual([])
+  })
+
   it('a dinner that arrives from another device takes the idea away, also from the open sheet', async () => {
     const app = await openMeals()
     await app.press('More ideas')

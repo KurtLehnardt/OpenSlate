@@ -4,6 +4,7 @@
  */
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { KV_KEYS, kvSet } from '../../lib/db/kv'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
@@ -309,6 +310,42 @@ describe('journey 7: what can I make', () => {
 
     expect(app.natives.scrolls.map((c) => (c.args[0] as { y: number }).y)).toEqual([700])
     expect(app.natives.announcements).toEqual(['3 recipes listed below.'])
+  })
+
+  it('leaves out "Never suggest" and "Not tonight", and lists although suggestions are off', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seed([])(ctx)
+        const id = async (title: string) => (await ctx.repos.recipes.list((await ctx.repos.households.get())!.id)).find((r) => r.title === title)!.id
+        await kvSet(ctx.driver, KV_KEYS.ideasEnabled, '0')
+        await kvSet(ctx.driver, KV_KEYS.ideasNever, JSON.stringify([await id('Omelet')]))
+        await kvSet(ctx.driver, KV_KEYS.ideasDismissed, JSON.stringify({ [await id('Skillet')]: '2026-10-14' }))
+      },
+      now: NOW,
+    })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', 'eggs, chicken')
+    await app.press('Show ideas')
+    expect(ideas(app).map((l) => l.split('.')[0])).toEqual(['Pancakes'])
+
+    // Only the two put aside use this: the screen does not claim that no recipe does.
+    await app.press('eggs, chosen')
+    await app.press('Show ideas')
+    expect(app.screen.getByText('No recipe to list.')).toBeTruthy()
+    expect(app.screen.getByText('Recipes set to "Never suggest" or "Not tonight" are not listed.')).toBeTruthy()
+  })
+
+  it('opens from the picker of an empty dinner, and only from that', async () => {
+    const app = await renderApp({ seed: seed([]), now: NOW })
+    await app.navigate('/meals')
+    await app.press('Add Lunch for Wednesday 14 October')
+    expect(app.screen.queryByLabel('What can I make?')).toBeNull()
+    await app.press('Close')
+    await app.press('Add Dinner for Wednesday 14 October')
+    await app.press('What can I make?')
+    expect(app.route().pathname).toBe('/recipe/ideas')
+    await app.press('Back')
+    expect(app.screen.queryByText('Or pick a recipe:')).toBeNull()
   })
 
   it('says when the food settings leave nothing', async () => {
