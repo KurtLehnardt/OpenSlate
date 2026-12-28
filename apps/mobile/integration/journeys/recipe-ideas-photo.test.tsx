@@ -209,6 +209,17 @@ describe('the photo file is deleted', () => {
     expect(app.screen.text()).not.toContain('Is this right?')
   })
 
+  it('on Cancel, and an error that comes later shows no message', async () => {
+    const app = await reading()
+    await app.press('Cancel')
+    const screen = app.screen.text()
+    await act(async () => reader.calls[0].fail())
+    await app.waitForIdle()
+    expect(copies()).toEqual([])
+    expect(app.screen.text()).toBe(screen)
+    expect(app.natives.announcements).toEqual(['Looking at your photo on this device.'])
+  })
+
   it('when it cannot be read', async () => {
     const app = await reading()
     app.allowConsoleError(/cannot read/)

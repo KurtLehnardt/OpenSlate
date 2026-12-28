@@ -170,6 +170,38 @@ describe('no copy is left', () => {
     expect(w.read).toEqual([])
   })
 
+  it('when the camera is refused after everything was cleared: no message', async () => {
+    const w = world()
+    let go = () => {}
+    w.hold = new Promise<void>((resolve) => (go = resolve))
+    w.picked = 'denied'
+    const adding = w.photos.add('camera')
+    w.photos.clear()
+    const changes = w.changes
+    go()
+    await adding
+    expect(w.state).toEqual(NO_PHOTOS)
+    expect(w.changes).toBe(changes)
+  })
+
+  it('when a photo cannot be read after it was cleared: nothing changes and no message', async () => {
+    const w = world([new Error('stopped')])
+    w.picked = ['a', 'b']
+    let go = () => {}
+    const adding = w.photos.add('library')
+    w.hold = new Promise<void>((resolve) => (go = resolve))
+    await tick()
+    w.photos.clear()
+    const changes = w.changes
+    go()
+    await adding
+    expect(w.disk.size).toBe(0)
+    expect(w.read).toEqual(['a'])
+    expect(w.errors).toEqual([])
+    expect(w.state).toEqual(NO_PHOTOS)
+    expect(w.changes).toBe(changes)
+  })
+
   it('in the background while a photo is read: the answer counts no more', async () => {
     const w = world([found(['eggs'])])
     let go = () => {}
