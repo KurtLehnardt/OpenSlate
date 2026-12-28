@@ -218,6 +218,8 @@ describe('the ideas', () => {
     })
     expect(ideaLines(shown)).toEqual(['Made 6 days ago.', 'To buy: chicken thighs.', 'Needs chicken thighs. You said chicken.'])
     expect(ideaLines(idea('b', [], { unreadable: 1, stock: { have: 1, total: 2 } }))).toEqual(['Not every line could be read.'])
+    // With something to buy, the list of what to buy may be short of a line, and the food rules could not look at it.
+    expect(ideaLines(idea('c', ['buns'], { unreadable: 1, toBuy: 'To buy: buns.' }))).toEqual(['To buy: buns.', 'Not every line could be read.'])
   })
 
   it('that are on screen stay only as long as they are true, until the new list is there', () => {

@@ -16,6 +16,7 @@ import {
 import type { PantryItemRecord } from '../db/rows'
 import { MAX_PANTRY_NAME } from '../db/repos/pantry'
 import { addDaysToKey } from '../meal-week'
+import { ideaReason } from './words'
 
 /** What expires within this many days is chosen already when the pantry is opened. */
 export const PRESELECT_DAYS = 3
@@ -247,13 +248,15 @@ const inSentence = (name: string): string =>
 /** The lines under one idea. */
 export function ideaLines(idea: Suggestion): string[] {
   const lines: string[] = []
-  if (idea.sentences.length > 0) lines.push(idea.sentences.map((s) => s.text).join(' '))
+  if (idea.sentences.length > 0) lines.push(ideaReason(idea))
   if (idea.toBuy !== null) lines.push(idea.toBuy)
   // Only what is still to buy: with chicken thighs in the pantry, "chicken" being close to them says nothing.
   for (const { chosen, ingredient } of idea.closeMatches) {
     if (idea.missing.includes(ingredient)) lines.push(`Needs ${inSentence(ingredient)}. You said ${inSentence(chosen)}.`)
   }
-  if (idea.missing.length === 0 && !allThere(idea)) lines.push(idea.unreadable > 0 ? 'Not every line could be read.' : 'Not every ingredient is on hand.')
+  // Said also with something to buy: that list may be short of a line, and the food rules could not look at it.
+  if (idea.unreadable > 0) lines.push('Not every line could be read.')
+  else if (idea.missing.length === 0 && !allThere(idea)) lines.push('Not every ingredient is on hand.')
   return lines
 }
 
