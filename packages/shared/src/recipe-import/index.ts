@@ -7,6 +7,8 @@ export {
   type ParsedRecipeText,
   type ParseRecipeTextOptions,
 } from './text'
+export { joinRecipePages, appendPageText, type JoinedPages } from './pages'
+export { splitRecipeText, splitRecipeAsText, MAX_SPLIT_CHARS, type RecipeSplit, type SplitRecipe } from './split'
 export {
   suggestTags,
   COMMON_RECIPE_TAGS,

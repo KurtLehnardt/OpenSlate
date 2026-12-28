@@ -122,7 +122,9 @@ Rules of thumb:
 - **Files** (`expo-file-system`): `lib/db/testing/fake-fs.ts`, kept across relaunch.
 - **Network**: `fetch` and `expo/fetch` go through `natives.fetchRoutes`. A request no route answers
   throws and fails the test.
-- **Pickers, device authentication, the web browser**: cancelled.
+- **Pickers**: cancelled, unless a journey queues an answer in `natives.pickers` (`photos`, `documents`). The picked
+  files are put in the caches, so a journey can check that the app deletes them.
+- **Device authentication, the web browser**: cancelled.
 - **Alerts and action sheets**: recorded and left open until the journey answers them.
 - **Database**: `lib/db/expo-driver` opens `node:sqlite` on the world's file. The rest of startup
   is the app's own (`lib/db/client.ts`: migrations, the fresh-install Keychain reset, pantry keys,

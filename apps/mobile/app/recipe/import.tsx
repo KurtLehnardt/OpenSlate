@@ -6,7 +6,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
-import { draftFromText } from '../../lib/recipe-import/review'
+import { receiveText } from '../../lib/recipe-import/batch'
 import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
 
 /**
@@ -38,7 +38,11 @@ export default function ImportPasteScreen() {
 
   const handleContinue = () => {
     if (!canContinue) return
-    const draft = draftFromText(text)
+    const draft = receiveText(text)
+    if (!draft) {
+      router.replace({ pathname: '/recipe/import-list', params: { host } })
+      return
+    }
     if (draft.empty) {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
       return
