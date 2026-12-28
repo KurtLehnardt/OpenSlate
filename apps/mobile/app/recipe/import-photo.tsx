@@ -1,20 +1,30 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { Text, TextInput } from '../../components/ui/Text'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { openAppSettings, pickRecipePhotoText } from '../../components/recipes/importPhoto'
+import { discardPagePhotos, openAppSettings, openPhotoPages, pickPagePhotos } from '../../components/recipes/importPhoto'
+import { PageStrip } from '../../components/recipes/PageStrip'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromText } from '../../lib/recipe-import/review'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
+import {
+  MAX_PHOTO_PAGES,
+  boxAfterPages,
+  isUnread,
+  unreadableMessage,
+  type AppliedPages,
+  type PhotoPage,
+} from '../../lib/recipe-import/photo-pages'
 
 /**
- * Import from a photo. The user picks a picture (or takes one); the iPad reads
- * the text in it with Apple Vision, on the device, and shows it in a box to
- * correct. Continue parses the text (OCR repairs on) and opens the recipe form
- * filled in. The photo is deleted as soon as it is read; nothing is saved here
- * and nothing is sent anywhere.
+ * Import from photos of one recipe. The user picks or takes a picture of each
+ * page; the iPad reads the text with Apple Vision, on the device, one page
+ * after the other, and shows it in a box to correct. Continue parses the text
+ * (OCR repairs on) and opens the recipe form filled in. Each photo is deleted
+ * as soon as it is read, and all of them when this screen closes; nothing is
+ * saved here and nothing is sent anywhere.
  */
 export default function ImportPhotoScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -22,51 +32,58 @@ export default function ImportPhotoScreen() {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
+  const [session] = useState(openPhotoPages)
+  const pages = useSyncExternalStore(session.subscribe, session.get)
   const [text, setText] = useState('')
+  // What the pages last put in the box, to tell it from what the user typed or corrected.
+  const applied = useRef<AppliedPages | null>(null)
   const [busy, setBusy] = useState(false)
   // A short message under the buttons: why nothing was read, or what to do next.
   const [message, setMessage] = useState<string | null>(null)
   // The camera permission was refused: offer a way to the Settings page where it can be turned on.
   const [cameraDenied, setCameraDenied] = useState(false)
+  // The unreadable page that the next photo takes the place of.
+  const [replacing, setReplacing] = useState<number | null>(null)
   const canContinue = text.trim().length > 0 && !busy
   const continued = useRef(false)
   // Set at once on the first tap, before React re-renders, so a double tap opens one picker.
   const running = useRef(false)
   const mounted = useRef(true)
 
+  const unread = pages.filter(isUnread).length
+  const readingPage = pages.findIndex((p) => p.state === 'reading') + 1
+  const room = MAX_PHOTO_PAGES - pages.length
+  const replacingNumber = pages.findIndex((p) => p.id === replacing) + 1
+
   useEffect(
     () => () => {
       mounted.current = false
+      session.close()
       // Leaving without Continue must not leave a draft behind for a later screen.
       if (!continued.current) clearPendingDraft()
     },
-    []
+    [session]
   )
 
-  const applyRecognised = (recognised: string) => {
-    setText(recognised)
-    setMessage('Check the text below against your photo and fix any mistakes, then tap Continue.')
-  }
-
-  const readPhoto = async (source: PhotoSource) => {
+  const pickPages = async (source: PhotoSource) => {
     if (running.current) return
     running.current = true
     setBusy(true)
     setMessage(null)
     setCameraDenied(false)
     try {
-      const result = await pickRecipePhotoText(source)
-      if (!mounted.current) return
-      if (result.kind === 'text') {
-        if (text.trim() === '') {
-          applyRecognised(result.text)
+      const result = await pickPagePhotos(source, replacingNumber > 0 ? 1 : room)
+      if (!mounted.current) {
+        if (result.kind === 'picked') discardPagePhotos(result.uris)
+      } else if (result.kind === 'picked') {
+        if (replacing !== null && replacingNumber > 0) {
+          session.replace(replacing, result.uris[0])
+          discardPagePhotos(result.uris.slice(1))
         } else {
-          // Do not silently throw away what the user typed or corrected.
-          Alert.alert('Replace the text?', 'Replace the text in the box with the text from this photo?', [
-            { text: 'Keep mine', style: 'cancel' },
-            { text: 'Replace', style: 'destructive', onPress: () => applyRecognised(result.text) },
-          ])
+          const left = session.add(result.uris)
+          if (left > 0) setMessage(`A recipe can have up to ${MAX_PHOTO_PAGES} pages. ${left === 1 ? '1 photo was' : `${left} photos were`} left out.`)
         }
+        setReplacing(null)
       } else if (result.kind !== 'cancelled') {
         setMessage(result.message)
         setCameraDenied(result.kind === 'denied')
@@ -77,8 +94,78 @@ export default function ImportPhotoScreen() {
     }
   }
 
+  /** Brings the text box in line with the pages. What the user typed or corrected is never replaced without a question. */
+  const updateBox = () => {
+    const now = session.get()
+    const change = boxAfterPages(text, applied.current, now)
+    const problem = unreadableMessage(now)
+    const dropped = change.kind === 'none' || change.dropped.length === 0 ? null : `Left out because it repeats on the pages: ${change.dropped.join('; ')}.`
+    const say = (help: string | null) => setMessage([problem, help, dropped].filter(Boolean).join('\n') || null)
+    const helpText = `Check the text below against your ${now.length > 1 ? 'photos' : 'photo'} and fix any mistakes, then tap Continue.`
+    if (change.kind === 'none') {
+      say(null)
+    } else if (change.kind === 'set') {
+      applied.current = change.applied
+      setText(change.text)
+      say(change.applied ? helpText : null)
+    } else {
+      // Do not silently throw away what the user typed or corrected.
+      Alert.alert('Replace the text?', `Replace the text in the box with the text from ${now.length > 1 ? 'these pages' : 'this photo'}?`, [
+        {
+          text: 'Keep mine',
+          style: 'cancel',
+          onPress: () => {
+            if (applied.current) applied.current = change.applied
+            say(null)
+          },
+        },
+        {
+          text: 'Replace',
+          style: 'destructive',
+          onPress: () => {
+            applied.current = change.applied
+            setText(change.text)
+            say(helpText)
+          },
+        },
+      ])
+    }
+  }
+
+  const readPages = async () => {
+    if (running.current) return
+    running.current = true
+    setBusy(true)
+    setMessage(null)
+    try {
+      await session.readWaiting()
+      if (mounted.current) updateBox()
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  const removePage = (page: PhotoPage) => {
+    if (running.current) return
+    if (page.id === replacing) setReplacing(null)
+    session.remove(page.id)
+    updateBox()
+  }
+
   const handleContinue = () => {
     if (!canContinue) return
+    if (unread === 0) {
+      finish()
+      return
+    }
+    Alert.alert(unread === 1 ? 'A page is not read yet' : `${unread} pages are not read yet`, 'Go on without that text?', [
+      { text: 'Stay here', style: 'cancel' },
+      { text: 'Go on without it', style: 'destructive', onPress: finish },
+    ])
+  }
+
+  const finish = () => {
     const draft = draftFromText(text, { ocr: true })
     if (draft.empty) {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
@@ -117,36 +204,86 @@ export default function ImportPhotoScreen() {
         automaticallyAdjustKeyboardInsets
       >
         <Text style={styles.help}>
-          Choose a photo of a printed recipe or a recipe card, or take one. This device reads the text itself: the photo is
-          not uploaded, and it is not kept. Printed text works best; handwriting may need more corrections. You can edit
-          everything before saving.
+          Choose a photo of a printed recipe or a recipe card, or take one. A recipe on several pages can have a photo of
+          each page, in order. This device reads the text itself: the photos are not uploaded, and they are not kept. Printed
+          text works best; handwriting may need more corrections. You can edit everything before saving.
         </Text>
-        <View style={styles.buttons}>
+        {pages.length > 0 ? <PageStrip pages={pages} disabled={busy} onRemove={removePage} onReplace={(p) => setReplacing(p.id)} /> : null}
+        {replacingNumber > 0 ? (
+          <Text style={styles.addTitle} accessibilityRole="header" accessibilityLiveRegion="polite">
+            New photo for page {replacingNumber}
+          </Text>
+        ) : room <= 0 ? (
+          <Text style={styles.help}>{`${MAX_PHOTO_PAGES} pages is the most for one recipe.`}</Text>
+        ) : pages.length > 0 ? (
+          <Text style={styles.addTitle} accessibilityRole="header">
+            Add another page
+          </Text>
+        ) : null}
+        {room > 0 || replacingNumber > 0 ? (
+          <View style={styles.buttons}>
+            <TouchableOpacity
+              style={[styles.button, { borderColor: accent }, busy && styles.buttonDisabled]}
+              onPress={() => void pickPages('library')}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={
+                replacingNumber > 0
+                  ? `Choose a photo for page ${replacingNumber} from your library`
+                  : pages.length > 0
+                    ? 'Add another page from your library'
+                    : 'Choose photos from your library'
+              }
+              accessibilityState={{ disabled: busy }}
+            >
+              <Text style={[styles.buttonText, { color: accent }]}>{replacingNumber > 0 || room === 1 ? 'Choose a photo' : 'Choose photos'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.button, { borderColor: accent }, busy && styles.buttonDisabled]}
+              onPress={() => void pickPages('camera')}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={
+                replacingNumber > 0
+                  ? `Take a photo of page ${replacingNumber}`
+                  : pages.length > 0
+                    ? 'Add another page with the camera'
+                    : 'Take a photo of the recipe'
+              }
+              accessibilityState={{ disabled: busy }}
+            >
+              <Text style={[styles.buttonText, { color: accent }]}>Take a photo</Text>
+            </TouchableOpacity>
+            {replacingNumber > 0 ? (
+              <TouchableOpacity
+                style={[styles.button, styles.plainButton]}
+                onPress={() => setReplacing(null)}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Do not replace the page"
+                accessibilityState={{ disabled: busy }}
+              >
+                <Text style={[styles.buttonText, { color: colors.textSecondary }]}>Cancel</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+        {unread > 0 && !busy ? (
           <TouchableOpacity
-            style={[styles.button, { borderColor: accent }, busy && styles.buttonDisabled]}
-            onPress={() => void readPhoto('library')}
-            disabled={busy}
+            style={[styles.button, { backgroundColor: accent, borderColor: accent }]}
+            onPress={() => void readPages()}
             accessibilityRole="button"
-            accessibilityLabel="Choose a photo from your library"
-            accessibilityState={{ disabled: busy }}
+            accessibilityHint="Reads the text on this device. The photos are deleted afterwards."
           >
-            <Text style={[styles.buttonText, { color: accent }]}>Choose a photo</Text>
+            <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>{unread === 1 ? 'Read the page' : `Read ${unread} pages`}</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.button, { borderColor: accent }, busy && styles.buttonDisabled]}
-            onPress={() => void readPhoto('camera')}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="Take a photo of the recipe"
-            accessibilityState={{ disabled: busy }}
-          >
-            <Text style={[styles.buttonText, { color: accent }]}>Take a photo</Text>
-          </TouchableOpacity>
-        </View>
-        {busy ? (
+        ) : null}
+        {readingPage > 0 ? (
           <View style={styles.busyRow} accessibilityLiveRegion="polite">
             <ActivityIndicator color={accent} />
-            <Text style={styles.busyText}>Reading the photo on this device...</Text>
+            <Text style={styles.busyText}>
+              {pages.length > 1 ? `Reading page ${readingPage} of ${pages.length} on this device...` : 'Reading the photo on this device...'}
+            </Text>
           </View>
         ) : null}
         {message ? (
@@ -170,7 +307,7 @@ export default function ImportPhotoScreen() {
           onChangeText={setText}
           placeholder="The text from the photo appears here. You can also type or paste a recipe."
           placeholderTextColor={colors.placeholder}
-          accessibilityLabel="Recipe text read from the photo"
+          accessibilityLabel={pages.length > 1 ? 'Recipe text read from the photos' : 'Recipe text read from the photo'}
           multiline
           editable={!busy}
           textAlignVertical="top"
@@ -185,6 +322,7 @@ const makeStyles = (colors: Palette) =>
     container: { flex: 1, backgroundColor: colors.background },
     content: { paddingVertical: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
     help: { fontSize: 14, color: colors.textSecondary },
+    addTitle: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
     buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
     button: {
       minHeight: MIN_TAP_TARGET,
@@ -194,6 +332,7 @@ const makeStyles = (colors: Palette) =>
       justifyContent: 'center',
       paddingHorizontal: spacing.lg,
     },
+    plainButton: { borderColor: colors.border },
     buttonDisabled: { opacity: 0.5 },
     buttonText: { fontSize: 16, fontWeight: '600' },
     busyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
