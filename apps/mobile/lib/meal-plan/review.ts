@@ -21,8 +21,11 @@
  *   - Swap changes ONE slot, to the recipe the user chose from the other ideas
  *     (./swap). Nothing else in the week moves. A later re-plan holds the chosen
  *     recipe like a pinned one; Shuffle lets it go.
- *   - A pinned or chosen recipe that the food settings no longer allow is not
- *     held: the slot is planned again.
+ *   - A pinned or chosen recipe that the food settings or the meal no longer
+ *     allow is not held: the slot is planned again, the lock or the choice ends
+ *     with it, and the user is told (`lostNotice`).
+ *   - The household's foods to leave out are read live (`ReviewData.food`), not
+ *     only when the sheet opens. Any change to a recipe plans the week again.
  *   - A slot the user skips is passed to the planner as kept empty on purpose
  *     ("a night out") and is not applied.
  *   - Planning-relevant options (week, slots, diet, excluded ingredients)
@@ -45,7 +48,7 @@ import {
 } from '@skylite/shared'
 import { addDaysToKey, shortDateLabel } from '../meal-week'
 import { groceryAdditions, type GroceryResult } from './grocery'
-import type { ApplyOptions, ApplySummary, AppliedSlot, SkipReason, SlotRef } from './apply'
+import type { ApplyOptions, ApplySummary, AppliedSlot, SkipReason, SlotRef, VisitFood } from './apply'
 import { groceriesTarget, isShoppingList } from '../list-types'
 import { effectiveSlots, categoriesFromOverrides } from './categories'
 import type { MealPlanSettings } from './settings'
@@ -54,7 +57,8 @@ import { dishesOf, linkedRecipeIds } from '../meal-dishes'
 import { occurrencesBySlot } from '../meal-repeat'
 import { joinNames } from '../member-assign'
 import type { MealHistory } from '../recipe-ideas/history'
-import { allowedRecipe, rowLines } from './idea-words'
+import { checkRecipe, type Refusal } from '../recipe-ideas/food-check'
+import { planLines, rowWordSteps, type RowFacts, type RowWords } from './idea-words'
 
 // --- Keys and labels -------------------------------------------------------------------------------
 
@@ -159,6 +163,11 @@ export interface ReviewData {
   householdSize: number
   /** Meal preferences (lib/meal-prefs.ts). Restrictions are hard planner filters; absent means none. */
   dietaryRestrictions?: readonly string[]
+  /**
+   * The household's foods to leave out, diet and tags as they are stored now (settings.meal_plan). The foods count at
+   * once; the diet and the tags are what the sheet's own options followed last (the 'stored' action).
+   */
+  food?: VisitFood['known'] & { excludeIngredients: readonly string[] }
   /** Preferred cuisines: a soft score bonus in the planner. Absent means none. */
   preferredCuisines?: readonly string[]
   /** Household no-repeat window in days (settings.noRepeatDays). Undefined: the planner's default. */
@@ -169,6 +178,8 @@ export interface ReviewData {
   parseCache?: ParseCache
   /** What the recipe ideas keep between calculations: one for the lists of ideas, one for the rows. */
   ideaCache?: { list: SuggestCache; row: SuggestCache }
+  /** The words under the rows, kept between drawings. Absent: worked out every time. */
+  rowWords?: KeptRowWords
   /** The household's names for the meal categories (lib/meal-plan/categories.ts), for the rows. Absent: the defaults. */
   categoryNames?: Readonly<Partial<Record<PlanSlot, string>>>
   /** Categories the household hides right now (lib/meal-plan/categories.ts). A plan never reads or writes them, whatever the sheet's options say. */
@@ -341,7 +352,10 @@ export type ReviewAction =
   | { type: 'open'; startDate: string; options?: ReviewOptions }
   | { type: 'options'; patch: Partial<ReviewOptions> }
   | { type: 'shuffle' }
-  | { type: 'planned'; plan: MealPlan }
+  /** `notice`: what the plan lost (`lostNotice`). */
+  | { type: 'planned'; plan: MealPlan; notice?: string | null }
+  /** The stored diet or tags changed under the open sheet: what is new in them counts for this visit too. */
+  | { type: 'stored'; diet: readonly string[]; excludeTags: readonly string[] }
   /** Another recipe for one slot, from Swap. */
   | { type: 'choose'; key: SlotKey; recipeId: string }
   | { type: 'notice'; message: string }
@@ -377,6 +391,10 @@ const without = <T>(m: Readonly<Record<string, T>>, key: string): Readonly<Recor
   return rest
 }
 
+/** The proposed recipe of each slot. */
+const dishesBySlot = (plan: MealPlan | null): Map<SlotKey, string> =>
+  new Map((plan?.slots ?? []).flatMap((s) => (s.source === 'planned' && s.recipeId ? [[slotKey(s.date, s.slot), s.recipeId] as const] : [])))
+
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
   switch (action.type) {
     case 'open':
@@ -397,8 +415,20 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return { ...state, seed: state.seed + 1, chosen: {}, busy: true, notice: null }
     case 'busy':
       return state.busy ? state : { ...state, busy: true }
-    case 'planned':
-      return { ...state, plan: action.plan, busy: false }
+    case 'planned': {
+      // A lock or a choice is for its dish. Where the new plan has another one, or none, it ends.
+      const before = dishesBySlot(state.plan)
+      const now = dishesBySlot(action.plan)
+      const stays = <T>(held: Readonly<Record<SlotKey, T>>): Readonly<Record<SlotKey, T>> =>
+        Object.fromEntries(Object.entries(held).filter(([key]) => now.has(key) && now.get(key) === before.get(key)))
+      return { ...state, plan: action.plan, busy: false, pinned: stays(state.pinned), chosen: stays(state.chosen), notice: action.notice ?? state.notice }
+    }
+    case 'stored': {
+      const { diet, excludeTags } = state.options
+      const more = (have: readonly string[], add: readonly string[]) => [...have, ...add.filter((tag) => !have.includes(tag))]
+      const options = { ...state.options, diet: more(diet, action.diet), excludeTags: more(excludeTags, action.excludeTags) }
+      return planningChanged(state.options, options) ? { ...state, options, busy: true } : state
+    }
     case 'planFailed':
       return { ...state, busy: false, notice: action.message }
     case 'choose': {
@@ -431,36 +461,42 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
 
 // --- Planner input ------------------------------------------------------------------------------------------
 
+const recipeTexts = new WeakMap<readonly PlannerRecipe[], string>()
+
+/** Everything the planner reads of the recipes, as text. Kept per list: the key is asked for at every drawing. */
+function recipesText(recipes: readonly PlannerRecipe[]): string {
+  let text = recipeTexts.get(recipes)
+  if (text === undefined) recipeTexts.set(recipes, (text = JSON.stringify(recipes)))
+  return text
+}
+
 /**
- * A string that changes when a full re-plan is needed: the planning options,
- * the seed, the user's open/skip decisions and the data the plan reads. The
- * sheet re-plans when it changes. Pins and chosen recipes are NOT in it:
- * locking a proposal does not change the plan, and a Swap changes one slot.
+ * A string that changes when a full re-plan is needed: the planning options and
+ * the food settings, the seed, the user's open/skip decisions and the data the
+ * plan reads, down to the text of every recipe: an ingredient that was added may
+ * be one that the family leaves out. The sheet re-plans when it changes. Pins and
+ * chosen recipes are NOT in it: locking a proposal does not change the plan, and
+ * a Swap changes one slot.
  */
 export function planKey(state: ReviewState, data: ReviewData): string {
   const o = state.options
   const existing = [...data.existing]
     .map(([k, m]) => `${k}=${m.recipeId ?? m.title}${m.linkedRecipeIds?.length ? `+${m.linkedRecipeIds.join(',')}` : ''}`)
     .sort()
-  return JSON.stringify([
+  const rest = JSON.stringify([
     o.startDate,
     o.includePast,
     data.today ?? null,
     plannedSlots(o, data),
-    o.diet,
-    o.excludeIngredients,
-    o.excludeTags,
-    data.noRepeatDays ?? null,
-    data.dietaryRestrictions ?? [],
+    constraintsOf(state, data),
     state.seed,
     Object.keys(state.opened).sort(),
     Object.keys(state.skipped).sort(),
-    data.recipes.length,
     data.pantry.length,
     existing,
-    data.recipes.filter((r) => r.favorite).map((r) => r.id).sort(),
     historyMeals(state, data).map((m) => `${m.date}:${m.recipeId}`).sort(),
   ])
+  return rest + recipesText(data.recipes)
 }
 
 /** Meals of days before the planned range that still count for repeats and variety: every linked dish of each. */
@@ -521,25 +557,68 @@ const eatenMeals = (state: ReviewState, data: ReviewData) => [
   ...historyMeals(state, data),
 ]
 
+interface Held {
+  key: SlotKey
+  entry: PlannedSlot
+  /** Undefined when the recipe was deleted. */
+  recipe: PlannerRecipe | undefined
+  /** Why a re-plan may not keep it. Null: it may. */
+  lost: Refusal | 'gone' | null
+}
+
+/** The pinned proposals and the ones chosen with Swap, and whether a re-plan keeps each. */
+function heldProposals(state: ReviewState, data: ReviewData): Held[] {
+  const held = new Set([...Object.keys(state.pinned), ...Object.keys(state.chosen)])
+  if (held.size === 0) return []
+  const constraints = constraintsOf(state, data)
+  return (state.plan?.slots ?? []).flatMap((entry): Held[] => {
+    const key = slotKey(entry.date, entry.slot)
+    if (!held.has(key) || entry.source !== 'planned' || !entry.recipeId) return []
+    const recipe = data.recipes.find((r) => r.id === entry.recipeId)
+    return [{ key, entry, recipe, lost: recipe ? checkRecipe(recipe, entry.slot, entry.date, constraints, data.ideaCache?.row).refused : 'gone' }]
+  })
+}
+
+/** The most dishes that `lostNotice` names. */
+const MAX_LOST = 3
+
 /**
- * The proposals that a re-plan keeps: pinned ones and ones chosen with Swap, as far as their
- * recipe is still there and the food settings still allow it.
+ * What to tell the user when a re-plan took a locked or chosen dish away: which one, and why. Null when `plan` has them
+ * all. A slot that the user left empty, a day that is over and a hidden meal are not told: their rows say it.
  */
-function heldProposals(state: ReviewState, data: ReviewData, planned: ReadonlyMap<SlotKey, PlannedSlot>): [SlotKey, PlannedSlot][] {
-  const recipes = new Map(data.recipes.map((r) => [r.id, r]))
-  const out: [SlotKey, PlannedSlot][] = []
-  for (const key of new Set([...Object.keys(state.pinned), ...Object.keys(state.chosen)])) {
-    const entry = planned.get(key)
-    const recipe = entry?.source === 'planned' && entry.recipeId ? recipes.get(entry.recipeId) : undefined
-    if (entry && recipe && allowedRecipe(recipe, entry.slot, entry.date, constraintsOf(state, data), data.ideaCache?.row)) out.push([key, entry])
-  }
-  return out
+export function lostNotice(state: ReviewState, data: ReviewData, plan: MealPlan): string | null {
+  const now = new Map(plan.slots.map((s) => [slotKey(s.date, s.slot), s]))
+  const lines = heldProposals(state, data).flatMap(({ key, entry, recipe, lost }): string[] => {
+    const next = now.get(key)
+    if (!next || (next.source === 'planned' && next.recipeId === entry.recipeId) || state.skipped[key]) return []
+    const where = slotName(entry.date, entry.slot, data.categoryNames)
+    const dish = recipe?.title ?? 'The dish'
+    const meal = state.opened[key] ? undefined : data.existing.get(key)
+    // The dish itself is planned there now, by this Apply or on another device: nothing is lost.
+    if (meal && linkedOf(meal).includes(entry.recipeId!)) return []
+    if (meal) return [`${where} has a meal by now, so ${recipe?.title ?? 'the dish'} is not in the plan any more.`]
+    const again = `${where} was planned again.`
+    switch (lost) {
+      case 'unsuitable':
+        return [`${dish} does not fit your food settings any more. ${again}`]
+      case 'other_meal':
+        return [`${dish} is not a recipe for ${data.categoryNames?.[entry.slot] ?? entry.slot} any more. ${again}`]
+      case 'unchecked':
+        return [`${dish} could not be checked against your food settings. ${again}`]
+      case 'gone':
+        return [`The recipe for ${where} was deleted. ${again}`]
+      case null:
+        return [`${dish} could not stay. ${again}`]
+    }
+  })
+  if (lines.length === 0) return null
+  const more = lines.length - MAX_LOST
+  return [...lines.slice(0, MAX_LOST), ...(more > 0 ? [`${more} more ${more === 1 ? 'dish was' : 'dishes were'} planned again.`] : [])].join(' ')
 }
 
 /** Slots held fixed while planning: existing meals not opened, pinned and chosen proposals, skipped slots. */
 export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] {
   const out: PlannedMeal[] = []
-  const planned = new Map((state.plan?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s]))
   const from = planStart(state.options, data.today)
   for (const [key, meal] of data.existing) {
     if (state.opened[key]) continue
@@ -548,8 +627,8 @@ export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] 
     // The planner takes one recipe per slot: the first linked dish (the others are sideDishes).
     out.push({ date, slot: slot as PlanSlot, recipeId: linkedOf(meal)[0] ?? null })
   }
-  for (const [key, entry] of heldProposals(state, data, planned)) {
-    if (data.existing.has(key) && !state.opened[key]) continue
+  for (const { key, entry, lost } of heldProposals(state, data)) {
+    if (lost !== null || (data.existing.has(key) && !state.opened[key])) continue
     out.push({ date: entry.date, slot: entry.slot, recipeId: entry.recipeId })
   }
   for (const key of Object.keys(state.skipped)) {
@@ -574,10 +653,10 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
   }
 }
 
-export const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays' | 'dietaryRestrictions'>) => ({
+export const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays' | 'dietaryRestrictions' | 'food'>) => ({
   includeTags: state.options.diet,
   ...(data.dietaryRestrictions && data.dietaryRestrictions.length > 0 ? { dietaryRestrictions: data.dietaryRestrictions } : {}),
-  excludeIngredients: state.options.excludeIngredients,
+  excludeIngredients: mergeExclusions(data.food?.excludeIngredients ?? [], state.options.excludeIngredients),
   excludeTags: state.options.excludeTags,
   ...(data.noRepeatDays !== undefined ? { noRepeatDays: data.noRepeatDays } : {}),
 })
@@ -680,46 +759,125 @@ export interface PlanRow {
   disabled: RowAction[]
 }
 
-const said = new WeakMap<ReviewData, Map<string, string[]>>()
-
-/** The lines under a proposal (./idea-words), kept until the data changes: the rows are built at every tap. */
-function proposalLines(state: ReviewState, data: ReviewData, entry: PlannedSlot): string[] {
-  const constraints = constraintsOf(state, data)
-  const repeats = entry.reasons.find((r) => r.code === 'repeat_fallback')?.text
-  const key = JSON.stringify([entry.date, entry.slot, entry.recipeId, repeats ?? '', constraints])
-  let kept = said.get(data)
-  if (!kept) said.set(data, (kept = new Map()))
-  let lines = kept.get(key)
-  if (!lines) {
-    const recipe = data.recipes.find((r) => r.id === entry.recipeId)
-    const use = data.history?.get(entry.recipeId!)
-    lines =
-      (recipe &&
-        rowLines(
-          {
-            recipe,
-            date: entry.date,
-            slot: entry.slot,
-            today: data.today ?? entry.date,
-            pantry: data.pantry,
-            staples: data.staples,
-            use,
-            historyKnown: data.history !== undefined,
-            constraints,
-            cuisines: data.preferredCuisines,
-            repeats,
-          },
-          data.ideaCache?.row ?? createSuggestCache()
-        )) ||
-      // The engine says nothing about it: the planner's own reasons, as before.
-      entry.reasons.map((r) => r.text)
-    kept.set(key, lines)
-  }
-  return lines
+/** The words under the rows between two drawings. Make one with `keepRowWords` and leave it to the functions here. */
+export interface KeptRowWords {
+  /** What all the words were worked out from. Other data empties `words`. */
+  basis: readonly unknown[]
+  words: Map<string, { recipe: PlannerRecipe; words: RowWords | null }>
+  /** The words a slot had last, for as long as new ones are not ready. */
+  last: Map<SlotKey, { recipeId: string; words: RowWords | null }>
 }
 
-/** One row per slot of the working plan, in plan order. */
+export const keepRowWords = (): KeptRowWords => ({ basis: [], words: new Map(), last: new Map() })
+
+/** More words than this start anew: every Shuffle brings other dishes. */
+const MAX_KEPT_WORDS = 500
+
+const basisOf = (state: ReviewState, data: ReviewData): readonly unknown[] => [
+  data.pantry,
+  data.staples,
+  data.today ?? null,
+  data.history !== undefined,
+  JSON.stringify([constraintsOf(state, data), data.preferredCuisines ?? []]),
+]
+const sameBasis = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((x, i) => x === b[i])
+
+/** The entries of the plan that show a proposal: not a meal that stays, and not an empty slot. */
+const proposals = (state: ReviewState, data: ReviewData): PlannedSlot[] =>
+  (state.plan?.slots ?? []).filter((s) => {
+    const key = slotKey(s.date, s.slot)
+    return s.source === 'planned' && !!s.recipeId && (!data.existing.has(key) || !!state.opened[key])
+  })
+
+const repeatsText = (entry: PlannedSlot) => entry.reasons.find((r) => r.code === 'repeat_fallback')?.text
+
+/** What the words of one dish depend on besides the basis and the recipe. */
+function wordsKey(entry: PlannedSlot, data: ReviewData): string {
+  const use = data.history?.get(entry.recipeId!)
+  return JSON.stringify([entry.date, entry.slot, entry.recipeId, repeatsText(entry) ?? '', use ? [use.lastDate, use.count, use.upcoming] : null])
+}
+
+function rowFacts(state: ReviewState, data: ReviewData, entry: PlannedSlot, recipe: PlannerRecipe): RowFacts {
+  return {
+    recipe,
+    date: entry.date,
+    slot: entry.slot,
+    today: data.today ?? entry.date,
+    pantry: data.pantry,
+    staples: data.staples,
+    use: data.history?.get(recipe.id),
+    historyKnown: data.history !== undefined,
+    constraints: constraintsOf(state, data),
+    cuisines: data.preferredCuisines,
+    repeats: repeatsText(entry),
+  }
+}
+
+/**
+ * Works out the words that are not kept yet, one small step at a time, into `kept`. Each row's words are kept as soon as
+ * they are there, so a calculation that is dropped is not lost. Null words: the planner's own reasons are shown.
+ */
+export function* rowWordsSteps(state: ReviewState, data: ReviewData, kept: KeptRowWords): Generator<undefined, void> {
+  const basis = basisOf(state, data)
+  if (!sameBasis(kept.basis, basis) || kept.words.size > MAX_KEPT_WORDS) {
+    kept.basis = basis
+    kept.words = new Map()
+  }
+  const { words: known } = kept
+  const recipes = new Map(data.recipes.map((r) => [r.id, r]))
+  const cache = data.ideaCache?.row ?? createSuggestCache()
+  for (const entry of proposals(state, data)) {
+    const recipe = recipes.get(entry.recipeId!)
+    if (!recipe) continue
+    const key = wordsKey(entry, data)
+    const had = known.get(key)
+    let words = had?.words ?? null
+    if (had?.recipe !== recipe) {
+      try {
+        words = yield* rowWordSteps(rowFacts(state, data, entry, recipe), cache)
+      } catch {
+        // Words that never come would hold Apply back for good.
+        words = null
+      }
+      known.set(key, { recipe, words })
+      yield
+    }
+    kept.last.set(slotKey(entry.date, entry.slot), { recipeId: recipe.id, words })
+  }
+}
+
+/**
+ * The rows with the words that are kept, without working out any: safe while drawing. `waiting`: words are missing, so
+ * `rowWordsSteps` has something to do. Until then a row shows the words it had last. `incomplete`: a row had none.
+ */
+export function keptRows(state: ReviewState, data: ReviewData, kept: KeptRowWords): { rows: PlanRow[]; waiting: boolean; incomplete: boolean } {
+  const fresh = sameBasis(kept.basis, basisOf(state, data))
+  const recipes = new Map(data.recipes.map((r) => [r.id, r]))
+  let waiting = false
+  let incomplete = false
+  const rows = rowsWith(state, data, (entry) => {
+    const recipe = recipes.get(entry.recipeId!)
+    if (!recipe) return null
+    const found = fresh ? kept.words.get(wordsKey(entry, data)) : undefined
+    if (found?.recipe === recipe) return found.words
+    waiting = true
+    const last = kept.last.get(slotKey(entry.date, entry.slot))
+    if (last?.recipeId === recipe.id) return last.words
+    incomplete = true
+    return null
+  })
+  return { rows, waiting, incomplete }
+}
+
+/** One row per slot of the working plan, in plan order, with all their words. The sheet uses `keptRows`, which never stops the screen. */
 export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
+  const kept = data.rowWords ?? keepRowWords()
+  const steps = rowWordsSteps(state, data, kept)
+  while (!steps.next().done);
+  return keptRows(state, data, kept).rows
+}
+
+function rowsWith(state: ReviewState, data: ReviewData, wordsOf: (entry: PlannedSlot) => RowWords | null): PlanRow[] {
   const titles = new Map(data.recipes.map((r) => [r.id, r.title]))
   const plan = state.plan
   if (!plan) return []
@@ -742,11 +900,13 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         disabled: [],
       }
     })
+  const lines = planLines()
   const planned = plan.slots.map((entry): PlanRow => {
     const key = slotKey(entry.date, entry.slot)
     const existing = data.existing.get(key) ?? null
     const base = { key, date: entry.date, slot: entry.slot, day: dayLabel(entry.date), slotText: slotLabel(entry.slot, data.categoryNames) }
     if (existing && !state.opened[key]) {
+      for (const id of linkedOf(existing)) lines.dish(id)
       return {
         ...base,
         status: 'kept',
@@ -772,6 +932,10 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         disabled: [],
       }
     }
+    const words = wordsOf(proposal)
+    // Without words the engine says nothing about the dish: the planner's own reasons, as before.
+    const reasons = words ? lines.of(proposal.recipeId!, words) : proposal.reasons.map((r) => r.text)
+    lines.dish(proposal.recipeId!)
     const locked = !!state.pinned[key]
     const same = existing && existing.recipeId === proposal.recipeId
     // Lock is one toggle; Swap and Leave empty stay in place but cannot be pressed while locked.
@@ -784,7 +948,7 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
       status: existing ? 'replacing' : 'proposal',
       title: titles.get(proposal.recipeId!) ?? existing?.title ?? 'Recipe',
       replacesTitle: existing && !same ? existing.title : null,
-      reasons: proposalLines(state, data, proposal),
+      reasons,
       locked,
       actions,
       disabled,
@@ -861,6 +1025,12 @@ export function buildApplyOptions(state: ReviewState, plan: MealPlan, data: Revi
         }
       : {}),
     ...(replace.length > 0 ? { replace } : {}),
+    food: {
+      includeTags: o.diet,
+      excludeTags: o.excludeTags,
+      excludeIngredients: o.excludeIngredients,
+      known: { includeTags: data.food?.includeTags ?? o.diet, excludeTags: data.food?.excludeTags ?? o.excludeTags },
+    },
   }
 }
 
@@ -871,7 +1041,7 @@ export function hasProposals(plan: MealPlan | null): boolean {
 
 /** How many slots would be written (a proposal into a slot that holds another meal counts when opened). */
 export function proposalCount(state: ReviewState, data: ReviewData): number {
-  return buildRows(state, data).filter((r) => r.status === 'proposal' || r.status === 'replacing').length
+  return proposals(state, data).length
 }
 
 // --- Shopping summary ----------------------------------------------------------------------------------------------
@@ -970,6 +1140,9 @@ const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
   empty: 'nothing to plan',
   existing_meal: 'kept your meal',
   recipe_missing: 'recipe no longer exists',
+  unsuitable: 'not added, does not fit your food settings any more',
+  other_meal: 'not added, is a recipe for another meal now',
+  unchecked: 'not added, could not be checked against your food settings',
 }
 
 export const skipReasonText = (reason: SkipReason | undefined): string => (reason ? SKIP_TEXT[reason] : 'skipped')

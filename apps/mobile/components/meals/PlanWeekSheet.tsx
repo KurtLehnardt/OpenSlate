@@ -7,6 +7,7 @@ import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useMealPlanReview } from '../../hooks/useMealPlanReview';
+import { useAnnounce } from '../../hooks/useAnnounce';
 import { useApplyMealPlan } from '../../hooks/mutations/useMealPlan';
 import {
   excludedLines,
@@ -54,7 +55,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
 
   const { timezone } = useHousehold();
   const review = useMealPlanReview(startDate, visible);
-  const { state, dispatch, choose, rows, preview, shoppingLists, targetList, assembled, applyOptions, loaded, data } = review;
+  const { state, dispatch, choose, rows, rowsPending, preview, shoppingLists, targetList, assembled, applyOptions, loaded, data } = review;
   const apply = useApplyMealPlan();
 
   // The slot whose other ideas are open.
@@ -122,7 +123,9 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   const groups = useMemo(() => groupRows(rows), [rows]);
   const left = useMemo(() => excludedLines(state.plan, data.recipes), [state.plan, data.recipes]);
   const count = proposalCount(state, data);
-  const busy = state.busy || !loaded;
+  // Apply writes what is on the screen, so it waits for the rows too.
+  const busy = state.busy || !loaded || rowsPending;
+  useAnnounce(state.notice);
   const canApply = !busy && hasProposals(assembled) && !apply.isPending;
   const onChange = useCallback((patch: Partial<ReviewOptions>) => dispatch({ type: 'options', patch }), [dispatch]);
 
@@ -192,7 +195,12 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
     <PlanShoppingSummary options={state.options} onChange={onChange} lists={shoppingLists} preview={preview} busy={busy} />
   );
   const options = (
-    <PlanOptionsPanel options={state.options} onChange={onChange} showPastOption={weekHasPast(state.options.startDate, data.today)} />
+    <PlanOptionsPanel
+      options={state.options}
+      householdExclusions={data.food?.excludeIngredients}
+      onChange={onChange}
+      showPastOption={weekHasPast(state.options.startDate, data.today)}
+    />
   );
 
   const applyBar = (

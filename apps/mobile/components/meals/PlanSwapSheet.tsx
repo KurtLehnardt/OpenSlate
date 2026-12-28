@@ -5,11 +5,15 @@ import { createSuggestCache, type SuggestCache } from '@skylite/shared';
 import { Text, TextInput } from '../ui/Text';
 import { usePresented } from '../../hooks/usePresented';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { useAnnounce } from '../../hooks/useAnnounce';
 import { useIdeasInPieces } from '../../hooks/useIdeasInPieces';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
-import { slotName, type ReviewData, type ReviewState, type SlotKey } from '../../lib/meal-plan/review';
-import { chooserInput, choicesOf, otherIdeasInput, swapIdeas, swapTarget, weekdayName } from '../../lib/meal-plan/swap';
+import { constraintsOf, slotName, type ReviewData, type ReviewState, type SlotKey } from '../../lib/meal-plan/review';
+import { chooserInput, choicesOf, noIdeasText, otherIdeasInput, swapIdeas, swapTarget, weekdayName } from '../../lib/meal-plan/swap';
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings';
+
+const LOOKING = 'Looking for recipes...';
+const NONE_FITS = 'No other recipe fits.';
 
 interface Props {
   slot: SlotKey;
@@ -33,6 +37,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
   const { breakpoint } = useBreakpoint();
   // Buttons are at least 48 pt on the wall and 44 pt on the iPhone (section 5).
   const tall = breakpoint === 'compact' ? null : styles.tall;
+  const wideButton = breakpoint === 'compact' ? null : styles.wideButton;
   const [choosing, setChoosing] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -43,6 +48,18 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
   const list = useIdeasInPieces(listInput, cache);
 
   const entry = swapTarget(state, slot);
+  const where = entry ? slotName(entry.date, entry.slot, data.categoryNames) : '';
+  const choices = useMemo(() => (list ? choicesOf(list) : null), [list]);
+  const none = ideas && ideas.ideas.length === 0 ? noIdeasText(ideas, where) : null;
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}.`;
+  const status = choosing
+    ? choices
+      ? choices.recipes.length === 0
+        ? NONE_FITS
+        : count(choices.recipes.length, 'recipe', 'recipes')
+      : LOOKING
+    : (none ?? (ideas ? count(ideas.ideas.length, 'other idea', 'other ideas') : LOOKING));
+  useAnnounce(entry ? status : null);
   // The slot stopped being a proposal (a meal arrived, or it was left empty): there is nothing to choose for.
   useEffect(() => {
     if (!entry) onClose();
@@ -51,21 +68,19 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
 
   const day = weekdayName(entry.date);
   const current = data.recipes.find((r) => r.id === entry.recipeId)?.title;
-  const where = slotName(entry.date, entry.slot, data.categoryNames);
   const pick = (recipeId: string) => {
     onChoose(slot, recipeId);
     onClose();
   };
 
-  const choices = list ? choicesOf(list) : null;
   const wanted = search.trim().toLowerCase();
   const found = choices?.recipes.filter((r) => r.title.toLowerCase().includes(wanted)) ?? [];
-  const excludes =
-    state.options.diet.length + state.options.excludeIngredients.length + state.options.excludeTags.length + (data.dietaryRestrictions?.length ?? 0) > 0;
+  const rules = constraintsOf(state, data);
+  const excludes = rules.includeTags.length + rules.excludeIngredients.length + rules.excludeTags.length + (rules.dietaryRestrictions?.length ?? 0) > 0;
 
   const wait = (
     <Text style={styles.text} accessibilityLiveRegion="polite">
-      Looking for recipes...
+      {LOOKING}
     </Text>
   );
   const footnote = excludes ? <Text style={styles.note}>{ALLERGY_DISCLAIMER}</Text> : null;
@@ -78,7 +93,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
             {choosing ? 'Choose a recipe' : `Other ideas for ${day}`}
           </Text>
           <TouchableOpacity
-            style={styles.headerButton}
+            style={[styles.headerButton, tall, wideButton]}
             onPress={choosing ? () => setChoosing(false) : onClose}
             accessibilityRole="button"
             accessibilityLabel={choosing ? 'Back to the ideas' : 'Close the ideas'}
@@ -115,7 +130,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
                 <Text style={styles.choiceText}>{item.title}</Text>
               </TouchableOpacity>
             )}
-            ListEmptyComponent={choices ? <Text style={styles.text}>{wanted ? 'No recipe has that name.' : 'No other recipe fits.'}</Text> : wait}
+            ListEmptyComponent={choices ? <Text style={styles.text}>{wanted ? 'No recipe has that name.' : NONE_FITS}</Text> : wait}
             ListFooterComponent={
               choices ? (
                 <View style={styles.footer}>
@@ -140,8 +155,10 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
             </Text>
             {!ideas ? (
               wait
-            ) : ideas.ideas.length === 0 ? (
-              <Text style={styles.text}>{ideas.error ? 'Could not look for other ideas.' : `No other recipe fits ${where}.`}</Text>
+            ) : none ? (
+              <Text style={styles.text} accessibilityLiveRegion="polite">
+                {none}
+              </Text>
             ) : (
               swapIdeas(ideas, ideasInput, data).map((idea) => (
                 <TouchableOpacity
@@ -226,6 +243,7 @@ const makeStyles = (colors: Palette) =>
     },
     buttonText: { fontSize: 15, fontWeight: '600' },
     tall: { minHeight: 48 },
+    wideButton: { minWidth: 48 },
     search: {
       minHeight: MIN_TAP_TARGET,
       paddingHorizontal: spacing.md,

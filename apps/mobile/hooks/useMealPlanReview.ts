@@ -19,23 +19,30 @@ import { getMealPreferences, planningHouseholdSize } from '../lib/meal-prefs';
 import {
   assemblePlan,
   buildApplyOptions,
-  buildRows,
   debounceDelay,
   emptyPreview,
   existingSlots,
   optionsFromSettings,
   resolveTargetListId,
   initialState,
+  keepRowWords,
+  keptRows,
+  lostNotice,
   planKey,
   planWeek,
   reviewReducer,
+  rowWordsSteps,
   shoppingPreview,
   weekEnd,
+  type PlanRow,
   type ReviewData,
   type ReviewState,
   type SlotKey,
 } from '../lib/meal-plan/review';
 import { canChoose } from '../lib/meal-plan/swap';
+import { storedFoodRules } from '../lib/recipe-ideas/food-check';
+import { runInPieces } from '../lib/recipe-ideas/pieces';
+import { logError } from '../lib/logger';
 
 /** Lets the sheet paint its busy state before the planner blocks the JS thread. */
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -47,7 +54,10 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * ReviewState (lib/meal-plan/review.ts) in a reducer, and re-plans when
  * `planKey` changes. Planning runs off the render path: the reducer is put in
  * its busy state first, the planner runs one timer tick later, and a result
- * that is no longer the latest request is dropped. One parse cache lives as
+ * that is no longer the latest request is dropped. The words under the rows are
+ * worked out after that in pieces of at most 8 ms (lib/recipe-ideas/pieces.ts);
+ * until a new plan has them the rows before it stay, and the sheet stays busy.
+ * One parse cache lives as
  * long as the sheet is mounted, so Shuffle and Swap skip ingredient parsing.
  * Swap itself is `choose`: the sheet offers other recipes (lib/meal-plan/swap.ts).
  *
@@ -58,7 +68,8 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * time the sheet opens and again for data that is not a choice here (staples,
  * no-repeat days). A change made in the sheet lasts for that visit and is never
  * written back; a settings change made while the sheet is open does not
- * overwrite what the user chose in it.
+ * overwrite what the user chose in it. Allergies, diets and foods to leave out
+ * that are stored meanwhile are the exception: they count at once.
  *
  * `active` false (sheet closed) keeps the hook idle and loads nothing new.
  */
@@ -86,6 +97,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     caches.list.lines = caches.row.lines = parseCache.current;
     return caches;
   }, []);
+  const [rowWords] = useState(keepRowWords);
 
   const shoppingLists = useMemo(() => shoppingListsOnly(listsQuery.data ?? []), [listsQuery.data]);
 
@@ -99,6 +111,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     () => existingSlots(mealsQuery.data ?? [], seriesQuery.data ?? [], weekStart, weekEnd(weekStart)),
     [mealsQuery.data, seriesQuery.data, weekStart]
   );
+  const food = useMemo(() => storedFoodRules(household?.settings), [household?.settings]);
   // Meal preferences (#173): restrictions filter, cuisines nudge, family size is who the plan feeds.
   const prefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings]);
   const householdSize = planningHouseholdSize(prefs, members.length);
@@ -130,16 +143,18 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       existing,
       history,
       householdSize,
-      dietaryRestrictions: prefs.dietaryRestrictions,
+      dietaryRestrictions: food.dietaryRestrictions,
+      food,
       preferredCuisines: prefs.cuisines,
       noRepeatDays: settings.noRepeatDays,
       today,
       parseCache: parseCache.current,
       ideaCache,
+      rowWords,
       categoryNames,
       hiddenSlots,
     }),
-    [recipes, pantryItems, staples, existing, history, householdSize, prefs, settings.noRepeatDays, today, ideaCache, categoryNames, hiddenSlots]
+    [recipes, pantryItems, staples, existing, history, householdSize, food, prefs, settings.noRepeatDays, today, ideaCache, rowWords, categoryNames, hiddenSlots]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && seriesQuery.data !== undefined && listsQuery.data !== undefined &&
@@ -159,6 +174,17 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   useEffect(() => {
     if (active) dispatch({ type: 'open', startDate, options: optionsFromSettings(startDate, defaults.current.settings, defaults.current.lists) });
   }, [active, startDate]);
+
+  // A diet or a tag to leave out that is stored while the sheet is open counts for this visit too. One that the user
+  // turned off here was stored before, so it stays off.
+  const known = useRef(food);
+  useEffect(() => {
+    const before = known.current;
+    known.current = food;
+    const diet = food.includeTags.filter((tag) => !before.includeTags.includes(tag));
+    const excludeTags = food.excludeTags.filter((tag) => !before.excludeTags.includes(tag));
+    if (diet.length > 0 || excludeTags.length > 0) dispatch({ type: 'stored', diet, excludeTags });
+  }, [food]);
 
   // Target list: the one saved in the settings, else the default shopping list; drop one that no longer exists or is not shopping.
   useEffect(() => {
@@ -184,7 +210,8 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       if (cancelled || mine !== request.current) return;
       try {
         const { state: s, data: d } = latest.current;
-        dispatch({ type: 'planned', plan: planWeek(s, d) });
+        const plan = planWeek(s, d);
+        dispatch({ type: 'planned', plan, notice: lostNotice(s, d, plan) });
       } catch (err) {
         dispatch({ type: 'planFailed', message: err instanceof Error ? err.message : 'Could not plan the week.' });
       }
@@ -200,7 +227,21 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     dispatch(canChoose(s, slot, recipeId, d) ? { type: 'choose', key: slot, recipeId } : { type: 'notice', message: 'That recipe cannot be planned any more.' });
   }, []);
 
-  const rows = useMemo(() => buildRows(state, data), [state, data]);
+  const [worked, setWorked] = useState(0);
+  const now = useMemo(() => keptRows(state, data, rowWords), [state, data, rowWords, worked]);
+  // While words are missing the rows before stay, all of them, so that no row grows under a finger.
+  const shown = useRef<PlanRow[]>([]);
+  if (!now.incomplete) shown.current = now.rows;
+  const rows = shown.current;
+  // Not while a plan is made: its rows get their words, and those of the old plan keep what they say.
+  const wanted = active && !state.busy && now.waiting;
+  useEffect(() => {
+    if (!wanted) return;
+    return runInPieces(rowWordsSteps(state, data, rowWords), {
+      done: () => setWorked((n) => n + 1),
+      failed: (error) => logError('ideas', error, { op: 'rows' }),
+    });
+  }, [wanted, state, data, rowWords]);
   const targetList = useMemo(
     () => shoppingLists.find((l) => l.id === state.options.listId) ?? null,
     [shoppingLists, state.options.listId]
@@ -223,6 +264,8 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     dispatch,
     choose,
     rows,
+    /** The rows of the newest plan are not drawn yet: `rows` are older than what Apply would write. */
+    rowsPending: now.incomplete,
     preview,
     shoppingLists,
     targetList,

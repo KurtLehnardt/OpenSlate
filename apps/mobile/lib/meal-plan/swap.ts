@@ -10,7 +10,8 @@
 import { dayNumber, type RecipeUse, type SuggestInput, type SuggestResult, type PlannedSlot } from '@skylite/shared'
 import { dayKeyLabel } from '../dates'
 import { ideaReason, ideaLabel } from '../recipe-ideas/words'
-import { allowedRecipe, heardSentences } from './idea-words'
+import { checkRecipe } from '../recipe-ideas/food-check'
+import { heardSentences } from './idea-words'
 import { constraintsOf, historyMeals, linkedOf, slotKey, weekEnd, type ReviewData, type ReviewState, type SlotKey } from './review'
 
 /** The proposal a Swap is about, or null when the slot has none that may be changed. */
@@ -116,6 +117,17 @@ export function swapIdeas(result: SuggestResult, input: SuggestInput, data: Pick
   })
 }
 
+/**
+ * What the sheet says without an idea. The engine leaves out a dish that is planned soon before or after the day, and
+ * "Choose a recipe" lists it all the same, so "no other recipe fits" would be wrong then.
+ */
+export function noIdeasText(result: SuggestResult, where: string): string {
+  if (result.error) return 'Could not look for other ideas.'
+  return result.leftOut.some((l) => l.code === 'planned')
+    ? `The other recipes that fit ${where} are planned for another day already. You can still choose one.`
+    : `No other recipe fits ${where}.`
+}
+
 const FOOD_CODES: ReadonlySet<string> = new Set(['tag_excluded', 'include_tags', 'dietary_restriction', 'ingredient_excluded'])
 
 export interface Choices {
@@ -139,5 +151,6 @@ export function canChoose(state: ReviewState, key: SlotKey, recipeId: string, da
   const entry = swapTarget(state, key)
   const recipe = data.recipes.find((r) => r.id === recipeId)
   if (!entry || !recipe || weekDishes(state, key, data).has(recipeId)) return false
-  return allowedRecipe(recipe, entry.slot, entry.date, constraintsOf(state, data))
+  // With what the rows keep: the food rules are prepared once, not for each tap.
+  return checkRecipe(recipe, entry.slot, entry.date, constraintsOf(state, data), data.ideaCache?.row).refused === null
 }

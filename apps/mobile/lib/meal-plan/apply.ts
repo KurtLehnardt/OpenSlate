@@ -38,6 +38,13 @@
  *     meal (`previous`) writes the meal and leaves the repeats as they are.
  *   - Applying never deletes a meal, an event or a list item.
  *
+ * What is never written: a dish that the family's food settings, as they are
+ * stored at that moment, leave out, or that is for another meal by now. The plan
+ * was made from what was known when the sheet was drawn, so each stored recipe is
+ * checked once more, in this transaction, before its slot is written
+ * (lib/recipe-ideas/food-check.ts, as "Plan it" does). The slot is skipped with
+ * its reason. When the check cannot be made the dish is not written either.
+ *
  * Idempotent: applying the same plan again changes nothing. Meals are
  * `unchanged`; `events.upsertForMeal` keeps an existing event (it only follows
  * the title); grocery lines are added only for meals that were created or
@@ -57,7 +64,7 @@
  * so a listener that refetches then is certain to see the committed rows.
  */
 import { ingredientsToText } from '../recipe-form'
-import { PLAN_SLOTS, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
+import { createSuggestCache, PLAN_SLOTS, type FoodConstraints, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
 import { emit } from '../db/bus'
 import { effectiveStaples, resolveMealPlanSettings } from './settings'
 import type { Repos } from '../db/repos/types'
@@ -74,6 +81,7 @@ import { mealCalendarEvent, type HouseholdSettings } from './calendar'
 import { linkedRecipeIds } from '../meal-dishes'
 import { seriesOccurrences } from '../meal-series'
 import { isFavorite } from '../recipe-ideas/favorite'
+import { checkRecipe, storedFoodRules, type Refusal } from '../recipe-ideas/food-check'
 
 /** A slot of the plan: `YYYY-MM-DD` plus meal slot. */
 export interface SlotRef {
@@ -119,6 +127,30 @@ export interface ApplyOptions {
    * put there is ours and follows an edit; any other meal in a slot is the user's.
    */
   previous?: MealPlan | null
+  /** The food rules of the visit to Plan my week, on top of the stored ones. Omit to use the stored ones alone. */
+  food?: VisitFood
+}
+
+/** A visit can add foods to leave out, and it can change the diet and the tags for its time. */
+export interface VisitFood {
+  includeTags: readonly string[]
+  excludeTags: readonly string[]
+  excludeIngredients: readonly string[]
+  /** The stored diet and tags that the visit knew. One that was stored since counts as well: nobody there could turn it off. */
+  known: { includeTags: readonly string[]; excludeTags: readonly string[] }
+}
+
+/** The rules a dish is held against when it is written: allergies, diets and foods to leave out always from the stored settings. */
+function rulesToApply(settings: unknown, visit: VisitFood | undefined): FoodConstraints {
+  const stored = storedFoodRules(settings)
+  if (!visit) return stored
+  const since = (now: readonly string[], known: readonly string[]) => now.filter((tag) => !known.includes(tag))
+  return {
+    dietaryRestrictions: stored.dietaryRestrictions,
+    excludeIngredients: [...stored.excludeIngredients, ...visit.excludeIngredients],
+    includeTags: [...visit.includeTags, ...since(stored.includeTags, visit.known.includeTags)],
+    excludeTags: [...visit.excludeTags, ...since(stored.excludeTags, visit.known.excludeTags)],
+  }
 }
 
 export type ApplyErrorCode = 'household_missing' | 'invalid_plan' | GroceryError['code']
@@ -139,6 +171,8 @@ export type SkipReason =
   | 'existing_meal'
   /** The recipe of the slot no longer exists. */
   | 'recipe_missing'
+  /** The food settings leave the recipe out, it is for another meal now, or it could not be checked. */
+  | Refusal
 
 export type SlotStatus = 'created' | 'replaced' | 'unchanged' | 'skipped'
 
@@ -147,7 +181,7 @@ export interface AppliedSlot extends SlotRef {
   /** Present unless the slot was skipped for a reason other than existing_meal. */
   mealId?: string
   recipeId: string | null
-  /** The meal's title after the apply (for a kept meal, the user's). */
+  /** The meal's title after the apply (for a kept meal, the user's; for a dish that was refused, the dish's). */
   title?: string
   /** For a replaced slot: the recipe and the title the meal had before (recipe null for a meal typed in by hand). */
   previousRecipeId?: string | null
@@ -309,6 +343,9 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
   const replaceAll = options.replace === true
   const replaceSlots = new Set(Array.isArray(options.replace) ? options.replace.map((x) => slotKey(x.date, x.slot)) : [])
 
+  const food = rulesToApply(household.settings, options.food)
+  const checked = createSuggestCache()
+
   const slots: AppliedSlot[] = []
   /** The meals this call created or changed, and the ones that were already right. */
   const changed: { meal: MealRecord; recipe: RecipeRecord }[] = []
@@ -352,6 +389,11 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
         slots.push({ ...base, status: 'skipped', reason: 'existing_meal', mealId: meal?.id, title: meal?.title ?? repeats[0].title })
         continue
       }
+    }
+    const { refused } = checkRecipe(toPlannerRecipe(recipe), s.slot, s.date, food, checked)
+    if (refused !== null) {
+      slots.push({ ...base, status: 'skipped', reason: refused, title: recipe.title })
+      continue
     }
     // Replacing a day a repeat falls on skips that day of the repeat, in this transaction (design section 9). Only a
     // replace the family chose does: a plan following its own earlier meal (`previous`) leaves the repeats alone.

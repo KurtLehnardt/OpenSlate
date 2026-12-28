@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { createParseCache, createSuggestCache, suggestMeals, type PlannerRecipe } from '@skylite/shared'
 import type { MealHistory, RecipeHistory } from '../recipe-ideas/history'
 import { initialOptions, initialState, planWeek, reviewReducer, slotKey, type ExistingMeal, type ReviewData, type ReviewState } from './review'
-import { canChoose, choicesOf, chooserInput, otherIdeasInput, swapIdeas, swapTarget, weekDishes, weekdayName } from './swap'
+import { canChoose, choicesOf, chooserInput, noIdeasText, otherIdeasInput, swapIdeas, swapTarget, weekDishes, weekdayName } from './swap'
 
 const START = '2026-12-07'
 const TODAY = '2026-12-06'
@@ -96,6 +96,41 @@ describe('the other ideas for a day', () => {
       expect(canChoose(s, THU, id, d)).toBe(false)
     }
     expect(choicesOf(suggestMeals(chooserInput(s, THU, d)!)).leftOut).toBe(4)
+  })
+
+  it('leaves out the dish of the meal that the slot replaces, also when the plan has it nowhere', () => {
+    const existing = { [THU]: { id: 'm', recipeId: 'r00', title: 'r00' } }
+    const opened = reviewReducer(initialState(initialOptions(START)), { type: 'toggleOpen', key: THU })
+    // Made yesterday, so the planner does not choose it either.
+    const d = data(many(20), { history: new Map([used('r00', '2026-12-05', ['2026-12-10'])]) }, existing)
+    const s = planned(d, opened)
+    expect(inPlan(s)).not.toContain('r00')
+    expect(weekDishes(s, THU, d).has('r00')).toBe(true)
+    expect(choosable(s, d)).not.toContain('r00')
+    // It is no neighbour of the new dish: the meal goes away.
+    expect(otherIdeasInput(s, THU, d, 600)!.history!.get('r00')!.upcoming).toEqual([])
+  })
+
+  it('lists by name what was made lately, but does not suggest it', () => {
+    const d = data(many(14), { history: new Map([used('r13', '2026-12-05')]) })
+    const s = planned(d)
+    expect(inPlan(s)).not.toContain('r13')
+    expect(offered(s, d)).not.toContain('r13')
+    expect(choosable(s, d)).toContain('r13')
+  })
+
+  it('says that nothing fits only when the list by name is empty too', () => {
+    const none = data(many(7))
+    const full = planned(none)
+    expect(noIdeasText(ideasFor(full, none).result, 'Thu 10 dinner')).toBe('No other recipe fits Thu 10 dinner.')
+    expect(choosable(full, none)).toEqual([])
+
+    const soon = data(many(8), { history: new Map([used('r07', null, ['2026-12-15'])]) })
+    const s = planned(soon)
+    expect(offered(s, soon)).toEqual([])
+    expect(choosable(s, soon)).toEqual(['r07'])
+    expect(noIdeasText(ideasFor(s, soon).result, 'Thu 10 dinner')).toBe('The other recipes that fit Thu 10 dinner are planned for another day already. You can still choose one.')
+    expect(noIdeasText({ ...ideasFor(s, soon).result, error: 'broken' }, 'x')).toBe('Could not look for other ideas.')
   })
 
   it('looks past the week, so that a dish planned soon after is not offered', () => {
