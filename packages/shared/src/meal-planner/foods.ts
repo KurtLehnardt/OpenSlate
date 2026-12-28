@@ -40,7 +40,7 @@ export const FOODS: ReadonlySet<string> = new Set(phrases(`
   rice, brown rice, wild rice, jasmine rice, basmati, arborio, quinoa, millet, sorghum, amaranth, buckwheat, teff, oat, oatmeal, barley, bulgur, farro, couscous, polenta, grit, cornmeal, hominy, masa,
   masa harina, wheat, flour, semolina, cornstarch, cornflour, arrowroot, tapioca, starch, potato starch, bran, wheat germ,
   bread, baguette, bun, bagel, pita, naan, tortilla, brioche, sourdough, pasta, noodle, spaghetti, penne, macaroni, linguine, fettuccine, rigatoni, fusilli, orzo, vermicelli, ramen, udon, soba, gnocchi, ravioli,
-  tortellini, rice paper, rice noodle, panko, crouton, cracker, pretzel, puff pastry, phyllo, popcorn,
+  tortellini, rice paper, rice noodle, zucchini noodle, corn tortilla, panko, crouton, cracker, pretzel, puff pastry, phyllo, popcorn,
   lentil, chickpea, garbanzo, black bean, kidney bean, pinto bean, navy bean, cannellini, lima bean, fava, butter bean, split pea, edamame, tofu, tempeh, seitan, soybean, soy milk, soymilk,
   almond, almond milk, almondmilk, almond flour, cashew, walnut, pecan, pistachio, hazelnut, macadamia, pine nut, brazil nut, chestnut, peanut, peanut butter, almond butter, peanut oil, sesame seed, sesame oil, sesame, tahini,
   sunflower seed, pumpkin seed, pepita, chia, chia seed, flax, flaxseed, flax seed, hemp seed, hemp heart, coconut milk, coconut cream, coconut oil, coconut flour, coconut water, oat milk, oatmilk, rice milk, psyllium, psyllium husk,
@@ -52,7 +52,7 @@ export const FOODS: ReadonlySet<string> = new Set(phrases(`
   sugar, brown sugar, powdered sugar, honey, maple syrup, syrup, molasses, agave, corn syrup, stevia, erythritol, monk fruit, cocoa, cacao, cocoa powder, cocoa butter, coffee, espresso, tea, matcha, gelatin, agar, pectin, yeast, nutritional yeast,
   baking powder, baking soda, cream of tartar, xanthan gum,
   oil, olive oil, vegetable oil, canola oil, avocado oil, sunflower oil, grapeseed oil, cooking spray, lard, shortening, margarine, tallow, vinegar, wine, beer, rum, brandy, vodka, bourbon, whiskey, sherry, mirin, sake, vermouth, tequila, cider,
-  lemon juice, lime juice, orange juice, apple juice, juice, tomato paste
+  ginger ale, lemon juice, lime juice, orange juice, apple juice, juice, tomato paste
 `))
 
 /** Foods anybody has, and that hold nothing a diet or an allergen group is about. A step may use them unlisted: it is shown, not rejected. */
@@ -66,6 +66,7 @@ export const MIXED_PRODUCTS: ReadonlySet<string> = new Set(phrases(`
   sriracha, sambal, harissa, gochujang, miso, doenjang, curry paste, tamarind paste, kimchi, dashi, worcestershire, worcestershire sauce, soy sauce, tamari, coconut aminos, liquid aminos, fish sauce, oyster sauce, hoisin, teriyaki, ponzu,
   satay, mole, alfredo, marinara, enchilada sauce, tikka masala, soup, soup mix, canned soup, chip, potato crisp, tortilla chip, granola, granola bar, cereal, muesli, trail mix, nut, mixed nut, seed mix, tortilla wrap, pizza dough, pie crust, pie shell, cake mix, pancake mix, biscuit mix, cookie, biscuit,
   pastry, dough, falafel, dumpling, wonton wrapper, egg roll wrapper, spring roll wrapper, taco shell, ice cream, sorbet, whipped topping, pudding, pudding mix, custard powder, candy, sprinkle, caramel, marshmallow, toffee, fudge, nutella,
+  bread, baguette, bun, bagel, pita, naan, tortilla, brioche, sourdough, ciabatta, cracker, pretzel, noodle, gnocchi, ravioli, tortellini, puff pastry, phyllo, margarine, popcorn,
   protein powder, creamer, vegan cheese, vegan butter, vegan mayo, vegan sausage, veggie burger, plant based milk, imitation crab, egg replacer, egg substitute, meat substitute, bacon bit, liqueur, food coloring, flavoring, smoothie mix, drink mix, energy bar, wasabi, truffle oil
 `))
 
@@ -98,12 +99,35 @@ export const NOT_FOOD_PHRASES: readonly (readonly string[])[] = phrases(`
   pea size, pea sized, walnut size, walnut sized, egg size, egg sized, golf ball size, honey colored, honey coloured, caramel colored, biscuit cutter, egg shape, egg shaped
 `).map((p) => p.split(' '))
 
+/** Parts and kinds that are bought ready made or that say too little: as an ingredient, only the label or the person knows what they are. */
+export const VAGUE_PARTS: ReadonlySet<string> = new Set(phrases('patty, meatball, skewer, bar, loaf, roll, crisp, shake, spread, glaze, filling, topping, frosting, icing, batter, dough, crust, medley, meat, protein, dairy, seed, nut, seasoning'))
+
+/** The same in a step, when the list has nothing they can mean: "sprinkle with nuts", "cover with icing". */
+export const VAGUE_IN_STEP: ReadonlySet<string> = new Set(phrases('glaze, frosting, icing, spread, meat, protein, poultry, dairy, seed, nut'))
+
+/** A food in one of these shapes is a product: "fish fingers", "cheese puffs". */
+export const PRODUCT_SHAPES: ReadonlySet<string> = new Set(phrases('finger, ball, puff, ring, stick, bite, pop, pocket'))
+
+/** Said in front of a food, these name an imitation of it: "vegan parmesan" can be cashews, "meatless mince" soy or wheat. */
+export const IMITATIONS: ReadonlySet<string> = new Set(words('vegan vegetarian veggie plant meatless eggless dairyless mock faux imitation'))
+
+/** Oils and fats that are often made of soybeans, which their name does not say. */
+export const SOY_FATS: ReadonlySet<string> = new Set(phrases('vegetable oil, cooking spray, shortening, margarine'))
+
+/** Words that describe a taste with the name of a food. They are known only when that food, or a kind of it, is in the list. */
+export const TASTES: Readonly<Record<string, string>> = { buttery: 'butter', nutty: 'nut' }
+
 /** Actions that share their name with a food or a dish. They are actions only where a verb can stand (see `recipe-check.ts`). */
 export const ACTION_WORDS: ReadonlySet<string> = new Set(words('toast roll crumble mince cream batter bread crust stuffing perch skate pike char'))
 
 /** General names and the listed foods they can mean: "the cheese" is the cheddar, "the pasta" is the penne. */
 export const GENERAL_NAMES: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
   Object.entries({
+    nut: 'almond, walnut, pecan, cashew, pistachio, hazelnut, macadamia, peanut, chestnut',
+    seed: 'sesame, sunflower, pumpkin, pepita, poppy, chia, flax, hemp, cumin, fennel, mustard, caraway, coriander, celery',
+    meat: 'beef, chicken, pork, lamb, turkey, veal, duck, steak, sausage, bacon, ham, venison, bison, brisket, sirloin, chuck, goat, mince',
+    protein: 'beef, chicken, pork, lamb, turkey, steak, tofu, tempeh, shrimp, salmon, fish, bean, egg, chickpea', poultry: 'chicken, turkey, duck, goose',
+    dairy: 'milk, butter, cream, cheese, yogurt',
     cheese: 'cheddar, mozzarella, parmesan, feta, ricotta, gouda, gruyere, provolone, brie, mascarpone, paneer, halloumi, monterey, swiss, jack, pecorino, romano, manchego, cotija, queso, gorgonzola, havarti, fontina, asiago, colby',
     pasta: 'spaghetti, penne, macaroni, linguine, fettuccine, rigatoni, fusilli, orzo, vermicelli, ravioli, tortellini, rotini, ziti, farfalle, lasagna, noodle, pappardelle, tagliatelle, gnocchi, couscous, bucatini, cavatappi',
     noodle: 'spaghetti, ramen, udon, soba, vermicelli, pasta, linguine, fettuccine, lasagna, somen',
@@ -150,7 +174,7 @@ export const KITCHEN_WORDS: ReadonlySet<string> = new Set(words(`
   uncover uncovered undisturbed unroll upside unwrap vessel visible vigorously wait warm warmed warming warms wash washed water ice watery wedge wedges weigh well wet whip whipping whipped whisk whisked whisking wide wilt wilted wilting wilts wipe wire wok wooden work working wrap wrapped wrapping yield zest zested zesting
   oz ounce ounces lb lbs pound pounds g gram grams kg kilogram ml milliliter milliliters l liter liters litre litres cl dl pint pints quart quarts gallon cm mm f c h hr hrs min mins sec secs x fahrenheit celsius can cans tin tins jar bottle bottles bag bags box boxes packet packets carton container bunch bunches head heads clove stalk stalks stick piece pieces slab block knob dash splash glug drizzle ear ears bulb bulbs leaf leaves floret florets kernel kernels rind pulp flesh juiced crumbled crumbs crumb pod pods string strings root roots segment segments strand strands
   amazing aromatic autumn balanced beautiful beginner best better big bite bites bold bright budget busy char charred cheap cheerful child children chunk chunks chunky classic colorful comforting cozy crowd crunch crunchy day delicate delicious delightful different everyday evening extra family familiar fall fast favorite favourite festive fiery filling filled fills fresh freshness friendly fun good great guest guests heart hearty healthy holiday home homemade homestyle hint inspired kid kids kick lazy leftover lighter lively lovely mellow mild morning new nice night nights nourishing old packed perfect perfectly pleaser popular pretty quick refreshing rich rustic satisfying savory savoury scented simple smoky smoked special spring style summer sunday sunny super table tangy tasty tempting toasty topped traditional tropical ultimate velvety vibrant versatile warming week weeknight weekend wholesome winter wonderful year zesty zingy zippy monday tuesday wednesday thursday friday saturday
-  approximately approx according accompaniment additional amount amounts base batch batches bottom cavity cutting board dish dishes everything finger fingers fragrance ingredients item list mixture mixtures note oiled portion preference recipe result scatter silicone skewer someone something square squares style thing things topping toppings variation way wish slotted spoon rack paddle attachment lever instant pressure release natural manual setting function airfryer air fryer multicooker countertop counter burner flame center dutch basket rubber thermometer tablespoonful ribbon ribbons matchstick matchsticks bitesize coin coins disc discs disk triangle triangles ball balls oval rectangle rectangular circle circular pocket creamy buttery nutty fruity peppery lemony garlicky herby caramelized salty sweetness bitterness acidity richness aroma aromas scorch scorching curdle curdling soggy sauced saucy tenderly undercooked browner brownish darkened wrinkled blistered blister flaky flake flakes flaking crackly crumbly feathery stiff peaks peak soupy bubblier puffed puffy puff springy spring clean clear cloudy runny jammy longer shorter ever pale picked halved halve halves refrigerate refrigerated refrigerating refrigerator fridge al dente twenty thirty forty fifty sixty fifteen ten grandma grandpa mom mum dad nonna quicker faster slower thinner thicker cleanup effort minimal bursting burst loaded packed drained
+  approximately approx according accompaniment additional amount amounts base batch batches bottom cavity cutting board dish dishes everything finger fingers fragrance ingredients item list mixture mixtures note oiled portion preference recipe result scatter silicone skewer someone something square squares style thing things topping toppings variation way wish slotted spoon rack paddle attachment lever instant pressure release natural manual setting function airfryer air fryer multicooker countertop counter burner flame center dutch basket rubber thermometer tablespoonful ribbon ribbons matchstick matchsticks bitesize coin coins disc discs disk triangle triangles ball balls oval rectangle rectangular circle circular pocket creamy fruity peppery lemony garlicky herby caramelized salty sweetness bitterness acidity richness aroma aromas scorch scorching curdle curdling soggy sauced saucy tenderly undercooked browner brownish darkened wrinkled blistered blister flaky flake flakes flaking crackly crumbly feathery stiff peaks peak soupy bubblier puffed puffy puff springy spring clean clear cloudy runny jammy longer shorter ever pale picked halved halve halves refrigerate refrigerated refrigerating refrigerator fridge al dente twenty thirty forty fifty sixty fifteen ten grandma grandpa mom mum dad nonna quicker faster slower thinner thicker cleanup effort minimal bursting burst loaded packed drained
   approx roughly exact scrub scrubbed debone fillet filleted butterfly bash bruise bruised blot dab dip dunk dot fanned frothy froth gloss halfway hourglass infuse infused infusing involve knob lengthways lid loosened mandoline massage meanwhile mostly nestled nicely onto overcrowd crowd crowding batches pan partially partly plenty portioned pricked rested rested resting ribboned scorched season sealable zip zipper ziplock sealed shaken shimmer shimmering shimmers shiny skimmed slurry smother snug spaced spatchcock spritz straight stretch swap swapping sweat sweating tent tented tenting tuck unfold uniform warmth whizz wring wrung zigzag careful covering occasional finishing touch complete total roughly seconds sprigs stirred stirrer spoons bunches heaped heaping scant rounded level packed splashes splashing sizzles serving
   refried caster castor raising selfraising leftover bit bits everyone everybody anyone nobody whoever table tables plate platter eat eating eaten eats hungry savor savour sip sips tuck tucked wow yum yummy lots tons bunch load loads idea ideas option options choice choose chosen alternative alternatively substitute swap version versions type types kind kinds sort assorted various flavorings served serves crowds potluck picnic brunchy style inspired inspiration touch depth body finish aftertaste blend blends contrast contrasting balance balances balancing complement complements pair pairs pairing paired combination combo marries meets meet hug hugging glow glowing sunshine rainbow garden farmhouse country rural city street market kitchen stovetops oven ovens countertops boiled hard set wobble wobbly jiggle jiggly
 `))

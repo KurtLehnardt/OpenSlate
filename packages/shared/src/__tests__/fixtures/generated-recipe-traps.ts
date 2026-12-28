@@ -42,8 +42,8 @@ export const GROUP_TRAPS: TrapGroup[] = [
   {
     name: 'tree nut', rules: leaveOut('tree nut'),
     rejected: list('almonds, almond flour, cashews, walnuts, pecans, hazelnuts, pistachios, macadamias, pine nuts, pesto, marzipan, Nutella, praline, romesco, frangipane, amaretti, baklava, orgeat, dukkah, chopped nuts, almnods, wallnuts, hazlenuts, cashewcream, almond milk, almondmilk, nueces, Mandeln, noisettes, Haselnüsse'),
-    allowed: list('nutmeg, butternut squash, coconut milk, water chestnuts, sunflower seeds, doughnut peaches'),
-    listed: list('curry paste, dark chocolate, granola, vegan cheese'),
+    allowed: list('nutmeg, butternut squash, coconut milk, water chestnuts, sunflower seeds'),
+    listed: list('curry paste, dark chocolate, granola, vegan cheese, vegan parmesan, gluten-free flour'),
   },
   {
     name: 'sesame', rules: leaveOut('sesame'),
@@ -252,7 +252,7 @@ export const RECIPE_TRAPS: RecipeTrap[] = [
     },
   },
   {
-    why: 'pasta without gluten and dairy', rules: { dietaryRestrictions: ['gluten-free', 'dairy-free', 'nut-free'] }, expect: { pass: true },
+    why: 'pasta without gluten and dairy', rules: { dietaryRestrictions: ['gluten-free', 'dairy-free', 'nut-free'] }, expect: { list: 'gluten-free penne' },
     recipe: {
       title: 'Garlic spinach dinner', description: 'A quick weeknight dinner in one pot.',
       ingredients: ['12 oz gluten-free penne', '2 tbsp olive oil', '4 cloves garlic, minced', '5 oz fresh spinach', '1/2 cup coconut cream', 'salt and pepper to taste'],

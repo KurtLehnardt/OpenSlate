@@ -23,7 +23,25 @@ import { animalWords } from '../recipe-import/diet'
 import { ALLERGEN_ALIASES, createAnalyzer, normalizeTag, readings, type Analyzer, type ExclusionTerm } from './analyze'
 import { breaksVegDiet, dietaryRules, dietBreaker, isDietaryRestriction, scanWords, type DietaryRestriction, type GeneratedScan } from './dietary'
 import { foodRules, whyLeftOut, type FoodConstraints, type FoodRules } from './eligibility'
-import { ACTION_WORDS, BASICS, DISHES, FOODS, GENERAL_NAMES, KITCHEN_WORDS, MIXED_PRODUCTS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, wordsIn } from './foods'
+import {
+  ACTION_WORDS,
+  BASICS,
+  DISHES,
+  FOODS,
+  GENERAL_NAMES,
+  IMITATIONS,
+  KITCHEN_WORDS,
+  MIXED_PRODUCTS,
+  NOT_FOOD_PHRASES,
+  PARTS,
+  PRODUCT_SHAPES,
+  QUALIFIERS,
+  SOY_FATS,
+  TASTES,
+  VAGUE_IN_STEP,
+  VAGUE_PARTS,
+  wordsIn,
+} from './foods'
 import { withoutAdvice, type RemovedAdvice } from './recipe-advice'
 
 /** A recipe as a model writes it: these four fields and no other. */
@@ -199,11 +217,13 @@ function compileRules(wantedTags: string[], givenDiets: string[], leaveOut: stri
 
 /** Letters that do not come apart when accents are taken off, and look or sound like these. */
 const LETTERS: Readonly<Record<string, string>> = { ß: 'ss', æ: 'ae', Æ: 'AE', œ: 'oe', Œ: 'OE', ø: 'o', Ø: 'O', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i', ð: 'd', þ: 'th' }
+/** The dairy product, written with numbers. No other reading of a step would find a food in it. */
+const HALF_AND_HALF = /\b1\/2 ?(?:&|\+|and|n) ?1\/2\b/gi
 const TRADE_MARKS = /[\u2122\u00ae\u00a9]/g
 
 /** The text with plain letters: "ﬂour" and "ｆｌｏｕｒ" are flour, "crème" is creme, "½" is 1/2. */
 const fold = (text: string): string =>
-  text.replace(TRADE_MARKS, ' ').normalize('NFKD').replace(/\p{M}/gu, '').replace(/[ßæÆœŒøØłŁđĐıðþ]/g, (c) => LETTERS[c]).replace(/\u2044/g, '/').replace(/[\u2018\u2019\u02bc]/g, "'")
+  text.replace(TRADE_MARKS, ' ').normalize('NFKD').replace(/\p{M}/gu, '').replace(/[ßæÆœŒøØłŁđĐıðþ]/g, (c) => LETTERS[c]).replace(/\u2044/g, '/').replace(/[\u2018\u2019\u02bc]/g, "'").replace(HALF_AND_HALF, 'half and half')
 
 const PICTURE = /\p{Extended_Pictographic}|\ufffd/u
 const NO_TEXT = /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u
@@ -256,18 +276,30 @@ function readForm(input: unknown): AiRecipe {
 const PHRASES = new Map<string, string[][]>()
 /** Every single word any list knows. */
 const KNOWN = new Set<string>([...KITCHEN_WORDS, ...QUALIFIERS, ...ACTION_WORDS, ...Object.keys(GENERAL_NAMES), 'water', 'ice'])
+/** Those that say something without the rest of their name. "Manis" is known in "kecap manis", and alone it is a word nobody knows. */
+const KNOWN_ALONE = new Set<string>([...KNOWN, ...Object.values(GENERAL_NAMES).flatMap((names) => [...names])])
 /** The diet lists have made-up plurals too ("camarones" beside "camaron"): only a name whose singular is in the list is a name. */
 const ANIMAL_NAMES = [...animalWords('vegan')].map((n) => wordsIn(n).join(' ')).filter((n) => animalWords('vegetarian').has(n) || animalWords('vegan').has(n))
 for (const list of [FOODS, MIXED_PRODUCTS, DISHES, PARTS, Object.entries(ALLERGEN_ALIASES).flat(2), ANIMAL_NAMES, ...SCANNED_DIETS.map(scanWords)]) {
   for (const name of list) {
     const w = wordsIn(name)
     for (const one of w) KNOWN.add(one)
-    if (w.length > 1) PHRASES.set(w[0], [...(PHRASES.get(w[0]) ?? []), w])
+    if (w.length === 1) KNOWN_ALONE.add(w[0])
+    else PHRASES.set(w[0], [...(PHRASES.get(w[0]) ?? []), w])
   }
 }
 for (const p of NOT_FOOD_PHRASES) for (const one of p) KNOWN.add(one)
 
 const phraseAt = (w: readonly string[], i: number, phrase: readonly string[]): boolean => i + phrase.length <= w.length && phrase.every((p, j) => w[i + j] === p)
+
+/** The words of a piece that no list knows, neither alone nor as a part of a longer name. */
+function strangersIn(w: readonly string[]): string[] {
+  const inName = new Array<boolean>(w.length).fill(false)
+  for (let i = 0; i < w.length; i++) {
+    for (const p of [...(PHRASES.get(w[i]) ?? []), ...NOT_FOOD_PHRASES]) if (phraseAt(w, i, p)) inName.fill(true, i, i + p.length)
+  }
+  return w.filter((x, i) => !inName[i] && !KNOWN_ALONE.has(x))
+}
 
 /** Words between two breaks (punctuation or a number), with the sign that ended them. */
 interface Piece {
@@ -415,7 +447,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
 
   // 3. The description and the steps: the same rules, and every food must be in the list.
   const review = new Review()
-  for (const line of named) review.ingredient(line)
+  for (const line of named) review.ingredient(line, family.watches)
   const listed = new Set(named.flatMap((l) => l.words))
   const sources = [...named.map((l) => l.pieces), piecesOf(fold(title)).map((p) => p.words)]
   const lookAtProse = (raw: string, clean: string, uses: boolean) => {
@@ -430,12 +462,12 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
       for (const name of namesIn(run)) usedInStep(name, clean, named, review)
       pairsInStep(run, named, review)
     }
-    review.unknownWords(prose.words, listed)
+    review.unknownWords(prose.pieces, listed)
   }
   lookAtProse(given.description, description, false)
   given.steps.forEach((s, i) => lookAtProse(s, steps[i], true))
-  review.unknownWords(wordsIn(fold(title)), listed)
-  for (const line of lines) review.unknownWords(line.words, new Set(line.itemWords))
+  review.unknownWords(piecesOf(fold(title)).map((p) => p.words), listed)
+  for (const line of lines) review.unknownWords(line.pieces, new Set(line.itemWords))
 
   // 4. What a model must not say. Its text was checked with it, so nothing hides in a sentence that is dropped.
   const removed = new Set<RemovedAdvice>()
@@ -503,15 +535,15 @@ function meansListed(run: readonly string[], line: ReadonlyArray<readonly string
  * run of words is in one line: "whole milk" is not the oat milk, and "soy sauce" is not soy milk and
  * tomato sauce. `texts` keeps "gluten-free" from reaching further than its own few words.
  */
-function readProse(folded: string, listed: ReadonlySet<string>, sources: ReadonlyArray<ReadonlyArray<readonly string[]>>): { texts: string[]; runs: string[][]; words: string[] } {
+function readProse(folded: string, listed: ReadonlySet<string>, sources: ReadonlyArray<ReadonlyArray<readonly string[]>>): { texts: string[]; runs: string[][]; pieces: string[][] } {
   const texts: string[] = []
   const runs: string[][] = []
-  const words: string[] = []
+  const pieces: string[][] = []
   let text = ''
   for (const piece of piecesOf(folded)) {
     const w = piece.words
     const marks = markWords(w, listed)
-    words.push(...w)
+    pieces.push(w)
     for (let i = 0; i < w.length; ) {
       if (marks[i] === 'kitchen' && !(w[i] === 'of' && i > 0 && marks[i - 1] === 'food' && marks[i + 1] === 'food')) {
         text += w[i] === 'or' ? ' or ' : ' ; xx ; '
@@ -534,7 +566,7 @@ function readProse(folded: string, listed: ReadonlySet<string>, sources: Readonl
     } else text += piece.end === '/' ? ' / ' : ' , '
   }
   texts.push(text)
-  return { texts, runs, words }
+  return { texts, runs, pieces }
 }
 
 /** Products that are a food made into something else, so the food alone in the list is not enough. */
@@ -556,11 +588,16 @@ function covered(name: string, lines: readonly Line[]): boolean {
   )
 }
 
+/** "Scoop out the seeds": the seeds of a vegetable, not seeds to add. */
+const TAKES_OUT = /\b(?:scrap|scoop|remov|discard|cor(?:e|ing)\b|deseed|seeded|halv|cut)/i
+
 function usedInStep(name: string, step: string, lines: readonly Line[], review: Review): void {
-  const product = MIXED_PRODUCTS.has(name) || FOODS.has(name) || (isAllergenName(name) && !PARTS.has(name))
+  const product = VAGUE_IN_STEP.has(name) || MIXED_PRODUCTS.has(name) || FOODS.has(name) || (isAllergenName(name) && !PARTS.has(name))
   if ((!product && !DISHES.has(name)) || covered(name, lines)) return
   // A sauce or a stew can be what the recipe itself makes, so it is shown and not rejected.
-  if (BASICS.has(name) || DISHES.has(name)) review.unlisted(name)
+  if (VAGUE_IN_STEP.has(name)) {
+    if (name !== 'seed' || !TAKES_OUT.test(step)) review.unlisted(name)
+  } else if (BASICS.has(name) || DISHES.has(name)) review.unlisted(name)
   else if (!PARTS.has(name)) reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
 }
 
@@ -582,11 +619,11 @@ class Review {
     if (!this.found.has(key)) this.found.set(key, item)
   }
 
-  ingredient(line: Line): void {
+  ingredient(line: Line, watches: readonly Watch[]): void {
     const names = namesIn(line.itemWords)
     const isFood = names.some((n) => DISHES.has(n) || PARTS.has(n) || FOODS.has(n) || MIXED_PRODUCTS.has(n) || n === 'water' || n === 'ice' || GENERAL_NAMES[n] !== undefined || isAllergenName(n))
-    if (!isFood || line.itemWords.some((w) => !KNOWN.has(w))) this.add({ kind: 'unknown', name: line.item })
-    else if (names.some((n) => MIXED_PRODUCTS.has(n) || (DISHES.has(n) && !FOODS.has(n)))) this.add({ kind: 'label', name: line.item })
+    if (!isFood || strangersIn(line.itemWords).length > 0) this.add({ kind: 'unknown', name: line.item })
+    else if (names.some((n, i) => names[i + 1] !== 'free' && isProduct(n)) || isImitation(line.itemWords, names, watches)) this.add({ kind: 'label', name: line.item })
   }
 
   unlisted(name: string): void {
@@ -594,8 +631,12 @@ class Review {
   }
 
   /** Words that no list knows. The ones in `except` are shown with their ingredient. */
-  unknownWords(words: readonly string[], except: ReadonlySet<string>): void {
-    for (const w of words) if (w.length > 1 && !KNOWN.has(w) && !except.has(w)) this.words.add(w)
+  unknownWords(pieces: ReadonlyArray<readonly string[]>, except: ReadonlySet<string>): void {
+    for (const w of pieces.flatMap(strangersIn)) {
+      const taste = Object.prototype.hasOwnProperty.call(TASTES, w) ? TASTES[w] : undefined
+      const named = taste !== undefined && (except.has(taste) || [...(GENERAL_NAMES[taste] ?? [])].some((n) => except.has(n)))
+      if (!except.has(w) && !named) this.words.add(w)
+    }
   }
 
   items(): ReviewItem[] {
@@ -608,3 +649,27 @@ class Review {
 /** Names from the allergen and diet lists: known foods, although a household without that rule may have them. */
 const ALLERGEN_NAMES: ReadonlySet<string> = new Set([...Object.entries(ALLERGEN_ALIASES).flat(2), ...ANIMAL_NAMES, ...SCANNED_DIETS.flatMap((s) => [...scanWords(s)])].map((n) => wordsIn(n).join(' ')))
 const isAllergenName = (name: string): boolean => ALLERGEN_NAMES.has(name)
+
+/** Names that the allergen lists have for something made of the food: "marzipan", "lemon curd". Fish and shellfish are left out, their names are animals. */
+const MADE_NAMES: ReadonlySet<string> = new Set(
+  ['peanut', 'sesame', 'dairy', 'gluten', 'egg', 'tree nut', 'soy'].flatMap((group) => ALLERGEN_ALIASES[group].map((n) => wordsIn(n).join(' '))).filter((n) => !FOODS.has(n) && !FOODS.has(n.split(' ').pop() ?? '')),
+)
+
+/** Something made of several things, which its name does not tell. */
+const isProduct = (name: string): boolean => MIXED_PRODUCTS.has(name) || VAGUE_PARTS.has(name) || MADE_NAMES.has(name) || (DISHES.has(name) && !FOODS.has(name))
+
+/** Sticks that are the food itself. */
+const PLAIN_STICKS = new Set(['cinnamon', 'celery', 'carrot', 'lemongrass', 'butter', 'cucumber'])
+
+/**
+ * True for a stand-in, whose name says what is not in it and not what is: "vegan parmesan", "gluten-free
+ * flour" (often almonds or milk powder), "fish fingers", and "vegetable oil" for a family that leaves out
+ * soy. "Gluten-free" alone asks nothing of a family whose only rule is gluten.
+ */
+function isImitation(w: readonly string[], names: readonly string[], watches: readonly Watch[]): boolean {
+  const last = w[w.length - 1]
+  if (w.some((x) => IMITATIONS.has(x))) return true
+  if (w.some((x, i) => w[i + 1] === 'free' && i + 2 < w.length && watches.some((watch) => !watch.single.has(x)))) return true
+  if (PRODUCT_SHAPES.has(last) && names.length > 1 && names.some((n) => FOODS.has(n)) && !w.some((x) => PLAIN_STICKS.has(x))) return true
+  return names.some((n) => SOY_FATS.has(n)) && watches.some((watch) => watch.single.has('soy'))
+}

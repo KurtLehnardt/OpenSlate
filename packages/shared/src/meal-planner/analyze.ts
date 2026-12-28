@@ -148,6 +148,8 @@ const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard'
   'creme anglaise', 'creme caramel', 'flan', 'clafoutis', 'shakshuka', 'tamagoyaki', 'tamago', 'huevo', 'oeuf', 'uovo', 'uova', 'eier',
 ]
 const SHELLFISH = [
+  // Neither a crustacean nor a mollusc, but sold and cooked as one of them.
+  'sea urchin', 'sea cucumber',
   'shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'crayfish', 'langoustine', 'scampi', 'crawfish', 'mussel', 'clam', 'oyster', 'squid',
   'calamari', 'octopus', 'abalone', 'cockle', 'krill', 'seafood',
   // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
