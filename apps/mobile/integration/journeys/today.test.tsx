@@ -154,7 +154,8 @@ const FIVE = ['Calendar tab', 'Tasks tab', 'Lists tab', 'Meals tab', 'More optio
 function spoken(app: App): string[] {
   return app.screen
     .getAllByLabel(/./)
-    .filter((el) => !el.closest('[role=tablist]') && !measuredOnly(el) && !el.parentElement?.closest('[role=button]'))
+    // The tiles beside the agenda are in today-tiles.test.tsx.
+    .filter((el) => !el.closest('[role=tablist], [data-testid=today-tiles]') && !measuredOnly(el) && !el.parentElement?.closest('[role=button]'))
     .map((el) => el.getAttribute('aria-label')!)
 }
 /** Every read that starts from now on. */
@@ -473,7 +474,7 @@ describe('reading', () => {
     await own.release()
     expect(app.screen.queryByLabel('Loading the calendar')).toBeNull()
     expect(app.screen.has('Soccer practice')).toBe(true)
-    expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+    expect(drawn.texts.filter((t) => t.startsWith('Nothing') && t !== 'Nothing to buy')).toEqual([])
     await app.advance(30_000)
   })
 
@@ -501,7 +502,7 @@ describe('reading', () => {
     slow.gate = null
     await app.waitForIdle()
     expect(app.screen.getByLabel(new RegExp(`^Next, in 4 hours: ${DEVICE_EVENT.title}`))).toBeTruthy()
-    expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+    expect(drawn.texts.filter((t) => t.startsWith('Nothing') && t !== 'Nothing to buy')).toEqual([])
     await app.advance(30_000)
   })
 
@@ -572,7 +573,7 @@ describe('reading', () => {
   })
 
   const LOADED = /^Next, in .*: Dentist, 1:00 to 2:00 PM/
-  const nothingSaid = () => expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+  const nothingSaid = () => expect(drawn.texts.filter((t) => t.startsWith('Nothing') && t !== 'Nothing to buy')).toEqual([])
   /** The app sleeps, no timer running, and is in front again at `time`. */
   async function wake(app: App, time: string) {
     await appState(app, 'background')
@@ -1072,7 +1073,7 @@ describe('reading', () => {
     expect(app.screen.getByLabel('Loading the calendar')).toBeTruthy()
     await own.release()
     expect(app.screen.getByLabel(/^Next, in 2 hours 48 minutes: Carol singing/)).toBeTruthy()
-    expect(drawn.texts.filter((t) => t.startsWith('Nothing'))).toEqual([])
+    expect(drawn.texts.filter((t) => t.startsWith('Nothing') && t !== 'Nothing to buy')).toEqual([])
     await app.advance(30_000)
   })
 })

@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -14,16 +14,19 @@ import { isExternalCalendarEvent } from '../../lib/external-calendar/to-calendar
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import type { Agenda } from '../../lib/today/agenda'
 import type { TodayClock } from '../../lib/today/clock'
-import { todayMetrics, totalTextFactor } from '../../lib/today/layout'
+import { tileColumnRoom, todayMetrics, totalTextFactor } from '../../lib/today/layout'
+import type { TodayTileSettings } from '../../lib/today/settings'
 import { firstThatFits } from '../../lib/today/text-width'
 import { agendaView, cardKey, CHIPS_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type AgendaView } from '../../lib/today/units'
 import { footerForms, UNREAD_WORDS, type FooterCounts } from '../../lib/today/words'
 import { useAppTheme } from '../../theme'
 import { AgendaCard } from './AgendaCard'
 import { AllDayChips, EventRow, linesOf, NowRow, type AgendaPart } from './AgendaRows'
+import { RetryingText } from './RetryingText'
 import { makeStyles, type TodayStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
 import { TodayText } from './TodayText'
+import { TodayTiles, useShownTiles } from './TodayTiles'
 
 /** The bottom tab bar of React Navigation, for the first frame only: after it the screen has been measured. */
 const TAB_BAR_HEIGHT = 49
@@ -54,16 +57,17 @@ function useMeasuredHeights(agenda: Agenda<CalendarEventData> | null): { heights
 }
 
 interface TodayViewProps {
-  /** The tiles beside or below the agenda. Without them the agenda has the whole width. */
-  tiles?: ReactNode
+  /** Which tiles the family wants beside or below the agenda. Without any the agenda has the whole width. */
+  tileSettings: TodayTileSettings
 }
 
-/** The Today screen: date and time, and the household's day (docs/specs/today-screen.md). */
-export function TodayView({ tiles }: TodayViewProps) {
+/** The Today screen: date and time, the household's day and the tiles (docs/specs/today-screen.md). */
+export function TodayView({ tileSettings }: TodayViewProps) {
   const router = useRouter()
   const { colors } = useAppTheme()
   const { formatHHmm } = useTimeFormat()
-  const { clock, today, content } = useTodayAgenda()
+  const { tiles, leftOut } = useShownTiles(tileSettings)
+  const { clock, today, content } = useTodayAgenda(leftOut)
 
   // The size of the content: beside the rail, or above the tab bar.
   const window = useWindowDimensions()
@@ -95,17 +99,23 @@ export function TodayView({ tiles }: TodayViewProps) {
   // With the rail nothing keeps the page clear of the home indicator.
   const bottom = beside ? Math.max(metrics.bottom, insets.bottom) : metrics.bottom
   const pageWidth = width - 2 * metrics.side
-  const agendaWidth = wide && tiles ? pageWidth - metrics.columnGap - metrics.tileColumn : pageWidth
+  const hasTiles = tiles.length > 0
+  const agendaWidth = wide && hasTiles ? pageWidth - metrics.columnGap - metrics.tileColumn : pageWidth
   const footer = metrics.footerHeight + 1
-  const tilesBelow = !wide && tiles ? (heights.get(TILES_KEY) ?? 0) + metrics.gap : 0
+  const tilesHeight = hasTiles ? (heights.get(TILES_KEY) ?? 0) : 0
+  const tilesBelow = !wide && hasTiles ? tilesHeight + metrics.gap : 0
   const available = height - metrics.top - metrics.headerHeight - metrics.gap - metrics.gap - footer - tilesBelow - bottom
 
   const isUnread = unread !== null
   const view = useMemo(
-    () => agenda && agendaView({ agenda, metrics, width: agendaWidth, available, measured: heights, withTiles: !!tiles, unread: isUnread, formatHHmm }),
-    [agenda, metrics, agendaWidth, available, heights, tiles, isUnread, formatHHmm]
+    () => agenda && agendaView({ agenda, metrics, width: agendaWidth, available, measured: heights, withTiles: hasTiles, unread: isUnread, formatHHmm }),
+    [agenda, metrics, agendaWidth, available, heights, hasTiles, isUnread, formatHHmm]
   )
   const scroll = view ? view.scroll : metrics.form === 'narrow'
+  // Tiles beside the agenda that are higher than the screen leaves them make the page scroll, so that none is cut. The
+  // agenda keeps the height of the screen, and its footer stays where it was.
+  const tall = tileColumnRoom(metrics, height, bottom, tilesHeight)
+  const over = !scroll && wide ? tall.over : 0
 
   const onOpen = useCallback(
     (event: CalendarEventData & { external?: unknown }) => {
@@ -120,21 +130,25 @@ export function TodayView({ tiles }: TodayViewProps) {
   const onOpenDay = useCallback(() => router.navigate(`/(tabs)/calendar?day=${today}` as never), [router, today])
   const part = useMemo((): AgendaPart => ({ metrics, styles, formatHHmm, onOpen }), [metrics, styles, formatHHmm, onOpen])
 
-  const below = tiles && !wide ? <View onLayout={measure(TILES_KEY)}>{tiles}</View> : null
+  const column = hasTiles ? (
+    <View onLayout={measure(TILES_KEY)}>
+      <TodayTiles tiles={tiles} today={today} metrics={metrics} width={wide ? metrics.tileColumn : pageWidth} />
+    </View>
+  ) : null
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} onLayout={onLayout}>
       <ScrollView
         style={{ flex: 1 }}
-        scrollEnabled={scroll}
+        scrollEnabled={scroll || over > 0}
         contentContainerStyle={[
           { paddingTop: metrics.top, paddingBottom: bottom, paddingHorizontal: metrics.side, gap: metrics.gap },
           // Exactly the screen, so the footer stands at its lower edge; a page that scrolls is as high as it is.
-          !scroll && { height },
+          !scroll && { height: height + over },
         ]}
       >
         <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
         <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
-          <View style={{ flex: 1, gap: metrics.gap }}>
+          <View style={[{ flex: 1, gap: metrics.gap }, over > 0 && { maxHeight: tall.room }]}>
             {agenda && view ? (
               <AgendaRegion agenda={agenda} view={view} unread={unread} clock={clock} part={part} measure={measure} onOpenDay={onOpenDay} width={agendaWidth} />
             ) : content.state === 'failed' ? (
@@ -143,9 +157,9 @@ export function TodayView({ tiles }: TodayViewProps) {
               <Waiting part={part} />
             ) : null}
           </View>
-          {tiles && wide ? <View style={{ width: metrics.tileColumn, gap: metrics.tileGap }}>{tiles}</View> : null}
+          {column && wide ? <View style={{ width: metrics.tileColumn }}>{column}</View> : null}
         </View>
-        {below}
+        {wide ? null : column}
       </ScrollView>
     </View>
   )
@@ -215,7 +229,7 @@ const AgendaRegion = memo(function AgendaRegion({ agenda, view, unread, clock, p
       {unread && view.unread === 'line' ? (
         <View style={styles.unreadLine} onLayout={measure(UNREAD_LINE_KEY)}>
           <View style={styles.unreadWords}>
-            <UnreadText tone="textSecondary" style={styles.unreadText} words={UNREAD_WORDS.some} retrying={unread.retrying} styles={styles} />
+            <RetryingText tone="textSecondary" style={styles.unreadText} words={UNREAD_WORDS.some} again={UNREAD_WORDS.again} retrying={unread.retrying} />
           </View>
           <TryAgain styles={styles} style={styles.plainButton} unread={unread} />
         </View>
@@ -248,28 +262,6 @@ function AgendaFooter({ part, counts, width, onPress }: { part: AgendaPart; coun
   )
 }
 
-interface UnreadTextProps extends Pick<ComponentProps<typeof TodayText>, 'tone' | 'style'> {
-  words: string
-  retrying: boolean
-  styles: TodayStyles
-}
-
-/** `words`, which keep their room while others say that it is being read again: the button must not move under the finger. */
-function UnreadText({ words, retrying, tone, style, styles }: UnreadTextProps) {
-  return (
-    <>
-      <TodayText tone={tone} style={[style, retrying && styles.hidden]} accessibilityElementsHidden={retrying} importantForAccessibility={retrying ? 'no-hide-descendants' : 'auto'}>
-        {words}
-      </TodayText>
-      {retrying ? (
-        <TodayText tone={tone} style={[style, styles.over]}>
-          {UNREAD_WORDS.again}
-        </TodayText>
-      ) : null}
-    </>
-  )
-}
-
 /** Stays where it is while it reads, so that nothing moves. */
 function TryAgain({ styles, style = styles.button, unread: { retry, retrying } }: { styles: TodayStyles; style?: object; unread: Unread }) {
   return (
@@ -293,7 +285,7 @@ function Failed({ part: { styles }, unread }: { part: AgendaPart; unread: Unread
   return (
     <View style={styles.message}>
       <View>
-        <UnreadText style={styles.messageText} words={UNREAD_WORDS.all} retrying={unread.retrying} styles={styles} />
+        <RetryingText style={styles.messageText} words={UNREAD_WORDS.all} again={UNREAD_WORDS.again} retrying={unread.retrying} />
       </View>
       <TryAgain styles={styles} unread={unread} />
     </View>

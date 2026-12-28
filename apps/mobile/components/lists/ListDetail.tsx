@@ -83,6 +83,10 @@ interface ListDetailProps {
   embedded?: boolean;
   /** Called after the list has been deleted. The route passes router.back. */
   onDeleted?: (id: string) => void;
+  /** true asks for the keyboard in the add field, once the list is there. Nothing is added. */
+  focusAdd?: boolean;
+  /** Called once `focusAdd` has been answered, also when there is no such list. */
+  onAddFocused?: () => void;
 }
 
 /**
@@ -103,7 +107,7 @@ function stackHeaderHeight(topInset: number, landscape: boolean): number {
 const moveFailed = (err: unknown) => Alert.alert('Could not move the item', err instanceof Error ? err.message : 'Please try again.');
 const organizeFailed = (err: unknown) => Alert.alert('Could not organize the list', err instanceof Error ? err.message : 'Please try again.');
 
-export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
+export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, onAddFocused }: ListDetailProps) {
   const { accent, colors } = useAppTheme();
   const { roomy } = useTextSize();
   const styles = useMemo(() => roomy(makeStyles(colors), ['addBar', 'clearBar', 'embeddedHeader']), [colors, roomy]);
@@ -141,9 +145,19 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const [targetId, setTargetId] = useState<string | null>(null);
   const target = sections.find((s) => s.id === targetId) ?? null;
   const addInput = useRef<TextInput>(null);
+  // As it was when the screen opened: `focusAdd` is used up once the list is read, which may be before the screen is on.
+  const [autoFocus] = useState(focusAdd);
   const listRef = useRef<FlatList<Row>>(null);
   const latestRows = useRef(rows);
   latestRows.current = rows;
+
+  // undefined until the list is read, false when there is none.
+  const found = list === undefined ? undefined : list !== null;
+  useEffect(() => {
+    if (!focusAdd || found === undefined) return;
+    if (found) addInput.current?.focus();
+    onAddFocused?.();
+  }, [focusAdd, found, onAddFocused]);
 
   // Keep the heading of that section in view, above the keyboard once it is up.
   const shownTarget = target?.id;
@@ -571,6 +585,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       ) : null}
       <TextInput
         ref={addInput}
+        // On the first display: the native view waits until it is on screen, which `focus()` above does not.
+        autoFocus={autoFocus}
         style={styles.addInput}
         placeholderTextColor={colors.placeholder}
         value={newItemText}
