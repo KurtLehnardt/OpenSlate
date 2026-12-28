@@ -51,6 +51,8 @@ export interface CalendarEventData {
   meal_type?: string
   /** That meal's day, 'YYYY-MM-DD'. The event may stand on another one. */
   meal_date?: string
+  /** That meal's dishes. The event may bear another title than theirs. */
+  meal_dishes?: { title: string; extra_dishes: readonly { title?: string }[] }
   [key: string]: unknown
 }
 
@@ -86,7 +88,9 @@ export function toCalendarEvent(e: Occurrence<EventView>): CalendarEventData {
         : null,
     memberIds: e.memberIds,
     assignees: e.members,
-    ...(e.mealType ? { meal_type: e.mealType, meal_date: e.mealDate ?? undefined } : {}),
+    ...(e.mealType
+      ? { meal_type: e.mealType, meal_date: e.mealDate ?? undefined, meal_dishes: e.mealDishes ?? undefined }
+      : {}),
   }
 }
 
