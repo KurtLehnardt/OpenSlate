@@ -366,8 +366,8 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
 
   const food = (name: string, at: number, puzzled: boolean) => {
     if (mood && mood.used && !mood.list && !linked) {
-      // "No milk eggs or cheese" is a list too, with no pause in it.
-      mood = mood.group === 'dont' && orFollows(tokens, at) ? { ...mood, list: true } : null
+      // "No milk eggs or cheese" and "maybe milk eggs or cheese" are lists too, with no pause in them.
+      mood = orFollows(tokens, at) ? { ...mood, list: true } : null
     }
     if (puzzled && !mood) mood = { ...PUZZLED }
     add(name, mood ? mood.group : 'have', leftover ? 'leftover' : undefined)
@@ -447,7 +447,8 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
       // Also "an egg allergy" and "eggs I am allergic to".
       flushUnknown()
       for (const m of mentions) if (m.clause === clause && m.group === 'have') m.group = 'unclear'
-      mood = { ...PUZZLED, list: true }
+      // With its food said already ("a milk allergy"), it does not wait for one in the next sentence.
+      mood = { ...PUZZLED, list: true, used: last()?.clause === clause }
       linked = false
       affirmed = false
       i++
