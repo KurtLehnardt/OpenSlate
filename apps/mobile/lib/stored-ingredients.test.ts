@@ -83,7 +83,8 @@ describe('the form', () => {
   })
 
   it('keeps two entries apart that have the same line', () => {
-    const two = [{ ...FLOUR, note: 'may contain nuts' }, { ...FLOUR, note: 'organic' }]
+    const two = [{ ...FLOUR, note: 'organic' }, { ...FLOUR, tip: 'organic' }]
+    expect(ingredientsToForm(two).text).toBe('2 cups flour (organic)\n2 cups flour (organic)')
     expect(save(two)).toEqual(two)
   })
 

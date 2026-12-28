@@ -11,6 +11,7 @@ import { canChoose, choicesOf, chooserInput, otherIdeasInput, swapIdeas } from '
 import { ideaGroups, ideaLines } from './chosen'
 import { chosenSteps } from './chosen-steps'
 import { checkRecipe, hasFoodRules, storedFoodRules } from './food-check'
+import { ingredientsFromForm, ingredientsToForm } from '../recipe-form'
 import { foodSettings, ideaSteps, ingredientsKnownIn, suitableIdeas, type IdeaRecipe } from './suggestions'
 import { notKnownText } from './words'
 
@@ -152,6 +153,26 @@ describe.each(Object.entries(PLACES))('%s', (place, says) => {
       expect(says(ingredients, {})).toBe('')
     })
   }
+})
+
+describe('an entry whose line is changed in the form', () => {
+  /** The recipe is opened in the form, the line is changed, and it is saved. */
+  const edited = (entry: unknown, from: string, to: string) => {
+    const { text, kept } = ingredientsToForm([RICE, entry])
+    expect(text).toContain(from)
+    return ingredientsFromForm(text.replace(from, to), kept)
+  }
+  const EDITS: [string, unknown, string, string][] = [
+    ['a text beside the item', { item: 'flour', quantity: '2', unit: 'cups', note: 'may contain nuts' }, '2 cups', '3 cups'],
+  ]
+
+  it.each(EDITS)('is still held against the food rules: %s', (_what, entry, from, to) => {
+    for (const ingredients of [[RICE, entry], edited(entry, from, to)]) {
+      for (const [place, says] of Object.entries(PLACES)) expect(says(ingredients, NUT_FREE), place).toBeNull()
+      expect(recipeDietProblem(recipe('a', ingredients), NUT_FREE)).toContain('Possibly contains')
+      expect(checkRecipe(toPlannerRecipe(recipe('a', ingredients)), 'dinner', TODAY, storedFoodRules(NUT_FREE)).refused).toBe('unsuitable')
+    }
+  })
 })
 
 describe('the last check before a dish is written', () => {

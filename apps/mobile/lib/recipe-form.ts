@@ -99,13 +99,14 @@ export interface KeptIngredient {
 
 /**
  * The text of the form for stored ingredients. An entry that is more than its line is kept beside it, so that Save can
- * put it back. One that cannot be read shows what is stored: a person can correct the line or delete it.
+ * put it back. All its text is in the line, so that the food rules still see it when a person changes the line. One that
+ * cannot be read shows what is stored: a person can correct the line or delete it.
  */
 export function ingredientsToForm(stored: unknown): { text: string; kept: KeptIngredient[] } {
   const kept: KeptIngredient[] = []
   const lines = readIngredients(stored).flatMap((e) => {
     if (e.readable && e.unreadText.length === 0) return e.lines
-    const line = e.readable && e.lines.length === 1 ? e.lines[0].trim() : `Could not be read: ${JSON.stringify(e.entry)}`
+    const line = e.readable && e.lines.length === 1 ? shownIngredient(e).trim() : `Could not be read: ${JSON.stringify(e.entry)}`
     kept.push({ line, entry: e.entry })
     return [line]
   })
