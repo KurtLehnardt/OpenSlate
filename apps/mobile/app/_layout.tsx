@@ -229,6 +229,7 @@ function RootLayoutInner() {
           <Stack.Screen name="recipe/starter" options={{ title: 'Starter recipes' }} />
           <Stack.Screen name="recipe/[id]" options={{ title: 'Recipe' }} />
           <Stack.Screen name="recipe/import" options={{ title: 'Paste recipe' }} />
+          <Stack.Screen name="recipe/import-list" options={{ title: 'Choose recipes' }} />
           <Stack.Screen
             name="recipe/new"
             options={{ presentation: 'modal', title: 'New Recipe' }}
@@ -268,6 +269,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/weather" options={{ title: 'Weather' }} />
           <Stack.Screen name="settings/labs" options={{ title: 'Labs' }} />
           <Stack.Screen name="settings/grocery" options={{ title: 'Grocery store' }} />
+          <Stack.Screen name="settings/ai" options={{ title: 'AI with your own key' }} />
           <Stack.Screen name="grocery/kroger-send" options={{ title: 'Send to Kroger' }} />
         </Stack>
         {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}

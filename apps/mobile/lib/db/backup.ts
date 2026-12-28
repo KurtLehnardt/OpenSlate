@@ -887,7 +887,9 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
     // Portable keys are replaced wholesale; backgrounded_at belonged to the
     // old session, and nobody has tapped a profile of the restored household
     // on this device (issue #498).
-    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt, KV_KEYS.tappedMemberId]
+    // The consent to send data to an AI provider was given for the household
+    // that is replaced; its key goes with the other SECURE_KEYS.
+    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt, KV_KEYS.tappedMemberId, KV_KEYS.aiConsent]
     await t.run(`DELETE FROM kv WHERE key IN (${reset.map(() => '?').join(', ')})`, reset)
 
     for (const table of BACKUP_TABLES) await insertRows(t, table, backup.tables[table] ?? [])

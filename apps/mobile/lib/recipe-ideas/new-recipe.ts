@@ -6,9 +6,16 @@
  * a later PR. lib/recipe-ideas/not-reachable.test.ts proves it for every route.
  */
 import { checkGeneratedRecipe, type FoodConstraints, type RecipeProblem } from '@skylite/shared'
+import type { AiErrorCode } from '../ai/errors'
+import type { RecipeAnswer, RecipePayload, Result, WriterId } from '../ai/types'
 import { draftFromGenerated, type ImportDraft } from '../recipe-import/review'
 import type { AiAccess } from './ai-access'
-import type { AiErrorCode, RecipeOnlyWriter, RecipePayload } from './writer'
+
+/** The one task of a RecipeWriter (lib/ai/types.ts) that is used here. */
+export interface RecipeOnlyWriter {
+  readonly id: WriterId
+  generateJson(task: 'recipe', input: RecipePayload, signal: AbortSignal): Promise<Result<RecipeAnswer>>
+}
 
 export type NewRecipeResult =
   /** The check let it through. Hand the draft to the form with `setPendingDraft`. */

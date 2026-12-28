@@ -41,7 +41,7 @@ const CLOSED: Array<[string, Partial<AiGuardDeps>]> = [
 describe('the guard', () => {
   it('has no request that is not in this test', () => {
     const { guard } = setup()
-    expect(Object.keys(guard).sort()).toEqual(['closedReason', 'listModels', 'writer'])
+    expect(Object.keys(guard).sort()).toEqual(['closedReason', 'listModels', 'stop', 'writer'])
     expect(Object.keys(guard.writer('anthropic', MODEL)).sort()).toEqual(['generateJson', 'id', 'readPhoto'])
   })
 
@@ -172,6 +172,105 @@ describe('Cancel and the 60 seconds cover the reads of the guard', () => {
     vi.useFakeTimers()
     expect(await REQUESTS['writer.generateJson plan'](setup().guard)).toMatchObject({ ok: true })
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('a change of the settings while a request runs', () => {
+  const never = () => new Promise<never>(() => undefined)
+  /** A guard whose settings can change, with a provider that does not answer by itself. */
+  function watched(answer: AiResponse | (() => Promise<AiResponse>) = never) {
+    const listeners = new Set<() => void>()
+    const state: { gate: AiGate; broken: boolean } = { gate: OPEN_GATE, broken: false }
+    const s = setup(
+      {
+        readGate: async () => {
+          if (state.broken) throw new Error('no database')
+          return state.gate
+        },
+        watchGate: (changed) => (listeners.add(changed), () => void listeners.delete(changed)),
+      },
+      answer
+    )
+    return { ...s, listeners, state, change: () => listeners.forEach((l) => l()) }
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+  describe.each(requests)('%s', (_name, request) => {
+    it.each<[string, (s: { gate: AiGate; broken: boolean }) => void]>([
+      ['the Labs switch goes off', (s) => (s.gate = { ...OPEN_GATE, labsOn: false })],
+      ['the consent is withdrawn', (s) => (s.gate = { ...OPEN_GATE, consent: null })],
+      ['the provider changes', (s) => (s.gate = { ...OPEN_GATE, consent: { ...consent, provider: 'openai' } } as unknown as AiGate)],
+      ['the settings cannot be read any more', (s) => (s.broken = true)],
+    ])('stops when %s', async (_what, close) => {
+      const { guard, sent, state, change, listeners } = watched()
+      const running = request(guard)
+      await vi.waitFor(() => expect(sent).toHaveLength(1))
+      expect(sent[0].init.signal.aborted).toBe(false)
+      close(state)
+      change()
+      expect(await running).toMatchObject({ ok: false, code: 'cancelled' })
+      expect(sent[0].init.signal.aborted).toBe(true)
+      expect(listeners.size).toBe(0)
+      expect(await request(setup().guard)).not.toMatchObject({ code: 'busy' })
+    })
+  })
+
+  it('goes on when something else changed', async () => {
+    let answer: (r: AiResponse) => void = () => undefined
+    const { guard, sent, change, listeners } = watched(() => new Promise((resolve) => (answer = resolve)))
+    const running = REQUESTS['writer.generateJson plan'](guard)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    change()
+    await settled()
+    expect(sent[0].init.signal.aborted).toBe(false)
+    answer(message(PLAN_ANSWER))
+    expect(await running).toMatchObject({ ok: true })
+    expect(listeners.size).toBe(0)
+  })
+
+  it('listens before it reads anything, so no change is missed', async () => {
+    const order: string[] = []
+    const { guard } = setup({
+      watchGate: () => (order.push('watch'), () => void order.push('unwatch')),
+      keys: { read: async () => (order.push('key'), DUMMY_KEY) },
+      readGate: async () => (order.push('gate'), OPEN_GATE),
+    })
+    await REQUESTS.listModels(guard)
+    expect(order).toEqual(['watch', 'key', 'gate', 'unwatch'])
+  })
+
+  it('stop() ends the running request of any guard, and does nothing when there is none', async () => {
+    const { guard, sent } = watched()
+    guard.stop()
+    const running = REQUESTS['writer.generateJson plan'](guard)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    setup().guard.stop()
+    expect(await running).toMatchObject({ code: 'cancelled' })
+    expect(await REQUESTS.listModels(setup().guard)).not.toMatchObject({ code: 'cancelled' })
+  })
+})
+
+describe('what was used', () => {
+  const plan = REQUESTS['writer.generateJson plan']
+
+  it('is told once with the tokens of the provider', async () => {
+    const onUsed = vi.fn(async () => undefined)
+    await plan(setup({ onUsed }).guard)
+    expect(onUsed.mock.calls).toEqual([[{ inputTokens: 3500, outputTokens: 1500 }]])
+  })
+
+  it('counts a request that failed, but not one that was never sent or is free', async () => {
+    const onUsed = vi.fn(async () => undefined)
+    await plan(setup({ onUsed }, apiError(500, 'api_error')).guard)
+    expect(onUsed.mock.calls).toEqual([[null]])
+    await plan(setup({ onUsed, readGate: async () => CLOSED_GATE }).guard)
+    await REQUESTS.listModels(setup({ onUsed }).guard)
+    expect(onUsed).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not hold up or lose an answer when it cannot be written down', async () => {
+    expect(await plan(setup({ onUsed: () => Promise.reject(new Error('disk full')) }).guard)).toMatchObject({ ok: true })
+    expect(await plan(setup({ onUsed: () => new Promise(() => undefined) }).guard)).toMatchObject({ ok: true })
   })
 })
 

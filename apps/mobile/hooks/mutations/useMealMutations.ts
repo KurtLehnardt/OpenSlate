@@ -106,7 +106,7 @@ export function useCreateRecipe() {
     mutationFn: async ({ title, description, ingredients, instructions, tags, source, source_url, image_url }: RecipeInput) => {
       if (!household?.id) throw new Error('No household');
       const repos = await getRepos();
-      await repos.recipes.create({
+      return repos.recipes.create({
         household_id: household.id,
         title,
         description: description ?? null,

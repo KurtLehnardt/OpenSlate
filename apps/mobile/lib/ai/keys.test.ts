@@ -21,12 +21,15 @@ vi.mock('expo-secure-store', () => ({
 const { AI_SECURE_KEYS, KV_KEYS, SECURE_KEYS, assertSecureReady, clearSecureKeys, kvGet, kvSet } = await import('../db/kv')
 const { runMigrations } = await import('../db/migrations')
 const { openNodeDriver } = await import('../db/testing/node-driver')
-const { BACKUP_KV_KEYS } = await import('../db/backup')
-const { createAiKeyReader, createAiKeyStore } = await import('./keys')
+const { BACKUP_KV_KEYS, eraseAll, exportJson, importBackup } = await import('../db/backup')
+const { completeOnboarding } = await import('../onboarding/setup')
+const { createRepos } = await import('../db/repos')
+const { aiKeyMark, createAiKeyReader, createAiKeyStore, mayHaveAiKey } = await import('./keys')
 const { DUMMY_KEY } = await import('./testing/fakes')
 
 const NAME = SECURE_KEYS.aiKeyAnthropic
-const store = createAiKeyStore(async () => undefined)
+const noMark = { set: async () => undefined, clear: async () => undefined }
+const store = createAiKeyStore(async () => undefined, noMark)
 const reader = createAiKeyReader(async () => undefined)
 const last = (value: string | null) => ({ ok: true, value, usage: null })
 let warn: ReturnType<typeof vi.spyOn>
@@ -94,7 +97,7 @@ describe('erase, restore, backup and the first PIN', () => {
     await runMigrations(db)
   })
   afterEach(() => db.close())
-  const real = () => createAiKeyStore(() => assertSecureReady(db))
+  const real = () => createAiKeyStore(() => assertSecureReady(db), aiKeyMark(async () => db))
 
   it('is deleted by clearSecureKeys, the call erase and restore make', async () => {
     await store.save('anthropic', DUMMY_KEY)
@@ -145,5 +148,92 @@ describe('erase, restore, backup and the first PIN', () => {
     secure.store.set(SECURE_KEYS.pinHash, 'a-pin')
     expect(await real().save('anthropic', DUMMY_KEY)).toMatchObject({ code: 'storage_not_ready' })
     expect([...secure.store.keys()]).toEqual([SECURE_KEYS.pinHash])
+  })
+})
+
+/** The settings menu learns from this note whether there may be a key, and does not read the key for it. */
+describe('the note that a key is saved', () => {
+  let db: ReturnType<typeof openNodeDriver>
+  const noted = () => mayHaveAiKey(db, 'anthropic')
+  const marked = () => createAiKeyStore(() => assertSecureReady(db), aiKeyMark(async () => db))
+  beforeEach(async () => {
+    db = openNodeDriver()
+    await runMigrations(db)
+    await assertSecureReady(db)
+  })
+  afterEach(() => db.close())
+
+  it('is there while a key is, and asking for it does not touch the Keychain', async () => {
+    expect(await noted()).toBe(false)
+    await marked().save('anthropic', DUMMY_KEY)
+    secure.failGet = true
+    expect(await noted()).toBe(true)
+    secure.failGet = false
+    await marked().remove('anthropic')
+    expect(await noted()).toBe(false)
+  })
+
+  it('is written before the key and removed after it', async () => {
+    const order: string[] = []
+    const mark = {
+      set: async () => void order.push(`set, key saved: ${secure.store.has(NAME)}`),
+      clear: async () => void order.push(`clear, key saved: ${secure.store.has(NAME)}`),
+    }
+    const s = createAiKeyStore(async () => undefined, mark)
+    await s.save('anthropic', DUMMY_KEY)
+    await s.remove('anthropic')
+    expect(order).toEqual(['set, key saved: false', 'clear, key saved: false'])
+  })
+
+  it('no key is saved when the note cannot be written', async () => {
+    const s = createAiKeyStore(async () => undefined, { ...noMark, set: async () => Promise.reject(new Error('disk full')) })
+    expect(await s.save('anthropic', DUMMY_KEY)).toMatchObject({ code: 'storage_not_ready' })
+    expect(secure.store.size).toBe(0)
+  })
+
+  it('a key that was not saved leaves no note, and one that was not replaced keeps it', async () => {
+    secure.failSet = true
+    expect(await marked().save('anthropic', DUMMY_KEY)).toMatchObject({ code: 'storage_not_ready' })
+    expect(await noted()).toBe(false)
+    secure.failSet = false
+    await marked().save('anthropic', DUMMY_KEY)
+    secure.failSet = true
+    await marked().save('anthropic', `${DUMMY_KEY}-2`)
+    expect(await noted()).toBe(true)
+  })
+
+  it.each(['failDelete', 'silentDelete', 'failGet'] as const)('stays when the key may still be there (%s)', async (how) => {
+    await marked().save('anthropic', DUMMY_KEY)
+    secure[how] = true
+    expect(await marked().remove('anthropic')).toMatchObject({ code: 'storage_not_ready' })
+    expect(await noted()).toBe(true)
+  })
+
+  it('is in no backup, and a restore neither brings one nor keeps the one of a key it deletes', async () => {
+    await completeOnboarding(createRepos(db), db, { householdName: 'Home', timezone: 'America/New_York', members: [{ name: 'Mom', role: 'admin', color: '#123456' }] })
+    await marked().save('anthropic', DUMMY_KEY)
+    const backup = await exportJson(db)
+    expect(JSON.stringify(backup)).not.toContain('ai.keySaved')
+    await importBackup(db, backup)
+    expect([secure.store.has(NAME), await noted()]).toEqual([false, false])
+    const forged = structuredClone(backup)
+    ;(forged.tables.kv as unknown[]).push({ key: KV_KEYS.aiKeySavedAnthropic, value: '1' })
+    await importBackup(db, forged)
+    expect(await noted()).toBe(false)
+  })
+
+  it('stays after a restore that could not delete the key', async () => {
+    await completeOnboarding(createRepos(db), db, { householdName: 'Home', timezone: 'America/New_York', members: [{ name: 'Mom', role: 'admin', color: '#123456' }] })
+    await marked().save('anthropic', DUMMY_KEY)
+    const backup = await exportJson(db)
+    secure.silentDelete = true
+    await importBackup(db, backup)
+    expect([secure.store.has(NAME), await noted()]).toEqual([true, true])
+  })
+
+  it('goes with Erase all data', async () => {
+    await marked().save('anthropic', DUMMY_KEY)
+    await eraseAll(db)
+    expect([secure.store.has(NAME), await noted()]).toEqual([false, false])
   })
 })

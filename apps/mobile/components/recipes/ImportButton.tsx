@@ -6,7 +6,7 @@ import { useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { visibleImportSources, type ImportSourceId } from '../../lib/recipe-import/sources'
 import { setPendingDraft } from '../../lib/recipe-import/draft'
-import { draftFromText } from '../../lib/recipe-import/review'
+import { receiveText } from '../../lib/recipe-import/batch'
 import { runAfterMenuClosed } from '../../lib/recipe-import/menu-flow'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { pickRecipeText } from './importFile'
@@ -36,7 +36,11 @@ export function ImportButton({ host, confirmStart, text = 'Import', style }: Imp
   const sources = visibleImportSources(currentImportFeatures())
 
   const deliver = (text: string) => {
-    const draft = draftFromText(text)
+    const draft = receiveText(text)
+    if (!draft) {
+      router.push({ pathname: '/recipe/import-list', params: { host } })
+      return
+    }
     if (draft.empty) {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
       return

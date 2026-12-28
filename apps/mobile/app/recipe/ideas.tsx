@@ -50,7 +50,7 @@ const TOAST_MS = 8000;
 
 /**
  * "What can I make?" (docs/specs/recipe-ideas.md 5.2): choose what you have, from the pantry, by
- * typing or by speaking, and see which of the family's own recipes use it. Nothing is written to the pantry
+ * typing, by speaking or from a photo, and see which of the family's own recipes use it. Nothing is written to the pantry
  * without the button below the list.
  */
 export default function WhatCanIMakeScreen() {
@@ -74,7 +74,7 @@ export default function WhatCanIMakeScreen() {
   const [chosen, setChosen] = useState<readonly string[]>([]);
   // "You said you don't have": for this search only. Never stored, and no food setting.
   const [missing, setMissing] = useState<readonly string[]>([]);
-  const [mode, setMode] = useState<'pantry' | 'type' | 'speak' | null>(null);
+  const [mode, setMode] = useState<'pantry' | 'type' | 'speak' | 'photo' | null>(null);
   const [draft, setDraft] = useState('');
   const [asked, setAsked] = useState<AskedIdeas | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -148,6 +148,7 @@ export default function WhatCanIMakeScreen() {
     Keyboard.dismiss();
     setMode('speak');
   }, []);
+  const photo = useCallback(() => setMode('photo'), []);
   // What a person says they have, typed or otherwise: it stays whatever the pantry says.
   const add = useCallback((names: readonly string[]) => {
     for (const name of names) fromPantry.current.delete(chosenKey(name));
@@ -293,7 +294,9 @@ export default function WhatCanIMakeScreen() {
           {can.speak === 'show' && Speak ? (
             <Speak onAdd={add} onMissing={addMissing} known={known} selected={mode === 'speak'} onSelect={speak} />
           ) : null}
-          {can.photo === 'show' && Photo ? <Photo onAdd={add} /> : null}
+          {can.photo === 'show' && Photo ? (
+            <Photo onAdd={add} known={known} chosen={chosen} missing={missing} selected={mode === 'photo'} onSelect={photo} />
+          ) : null}
         </View>
 
         {mode === 'type' ? (
