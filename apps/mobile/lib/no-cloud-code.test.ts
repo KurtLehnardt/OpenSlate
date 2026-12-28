@@ -642,7 +642,8 @@ function runtimeProblems(text: string): string[] {
   if (outside === null || !/\breadGate\b/.test(text)) return [`${AI_RUNTIME} must create the guard and give it a readGate`]
   const name = /import\s*\{\s*fetch(?:\s+as\s+([\w$]+))?\s*\}\s*from\s*['"]expo\/fetch['"]/.exec(text)
   if (!name) return [`${AI_RUNTIME} must bind the fetch with import { fetch as ... } from 'expo/fetch'`]
-  const kept = [name[1] ?? 'fetch', 'fetch', 'createAiKeyReader', 'createAiGuard'].filter((n) => new RegExp(`(?<![\\w$])${n.replace(/\$/g, '\\$&')}(?![\\w$])`).test(outside))
+  const used = new Set(outside.match(/[\w$]+/g))
+  const kept = [name[1] ?? 'fetch', 'fetch', 'createAiKeyReader', 'createAiGuard'].filter((n) => used.has(n))
   return kept.map((n) => `${AI_RUNTIME} uses ${n} outside the call that creates the guard; nothing but the guard may leave it`)
 }
 
