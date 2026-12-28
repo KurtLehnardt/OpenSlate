@@ -27,6 +27,8 @@ import {
   isChosen,
   keepChosen,
   leftOutText,
+  nothingText,
+  PUT_ASIDE_TEXT,
   pantryInUse,
   pantryOffer,
   removeChosen,
@@ -401,6 +403,7 @@ export default function WhatCanIMakeScreen() {
             {found.empty === 'food_settings' ? (
               <>
                 <Text style={styles.message}>None of your recipes fits the family&apos;s food settings.</Text>
+                {found.hasPutAside ? <Text style={styles.message}>{PUT_ASIDE_TEXT}</Text> : null}
                 <TouchableOpacity
                   style={styles.link}
                   onPress={() => router.push('/settings/meal-planning')}
@@ -411,16 +414,13 @@ export default function WhatCanIMakeScreen() {
                 </TouchableOpacity>
               </>
             ) : null}
-            {found.empty === 'not_chosen' || found.empty === 'none_left' ? (
+            {found.empty === 'not_chosen' || found.empty === 'none_left' || found.empty === 'dismissed' ? (
               <>
-                <Text style={styles.message}>
-                  {found.empty === 'not_chosen'
-                    ? 'None of your recipes uses these.'
-                    : 'No recipe to list: what is left is planned already or does not fit the food settings.'}
-                </Text>
-                {found.empty === 'not_chosen' && found.hasPlanned ? (
-                  <Text style={styles.message}>Recipes planned in the coming days are not listed.</Text>
-                ) : null}
+                {nothingText(found.empty, { planned: found.hasPlanned, putAside: found.hasPutAside }).map((line) => (
+                  <Text key={line} style={styles.message}>
+                    {line}
+                  </Text>
+                ))}
                 <View style={styles.row}>
                   <ImportButton host="manager" text="Import a recipe" style={styles.tall} />
                   {can.newRecipe === 'show' && NewRecipe ? <NewRecipe chosen={shown.chosen} /> : null}

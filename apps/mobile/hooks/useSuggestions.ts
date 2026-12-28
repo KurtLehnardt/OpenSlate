@@ -16,7 +16,6 @@ import { planIdea, undoPlanIdea, type PlanIdeaResult } from '../lib/recipe-ideas
 import { dismissedOn } from '../lib/recipe-ideas/store'
 import {
   dayAfter,
-  foodSettings,
   hasDinner,
   historyThrough,
   ideaDay,
@@ -25,7 +24,6 @@ import {
   nextIdeaTime,
   sameSources,
   suitableIdeas,
-  type FoodSettings,
   type Idea,
   type IdeaDay,
   type IdeaResult,
@@ -40,6 +38,7 @@ import { useMealSeriesQuery } from './queries/useMealSeriesQuery'
 import { useMealsQuery } from './queries/useMealsQuery'
 import { usePantryQuery } from './queries/usePantryQuery'
 import { useRecipesQuery } from './queries/useRecipesQuery'
+import { useFoodSettings } from './useFoodSettings'
 import { useIdeaSettings } from './useIdeaSettings'
 
 // Kept for as long as the app runs, and for every screen: the parsed lines and the results of the food rules, and the
@@ -88,17 +87,6 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
     }, [timezone])
   )
   return state
-}
-
-/** The food settings, the same object until one of them changes: the household is read again for many other reasons. */
-function useFoodSettings(settings: unknown): FoodSettings {
-  const kept = useRef<{ text: string; food: FoodSettings } | null>(null)
-  return useMemo(() => {
-    const food = foodSettings(settings)
-    const text = JSON.stringify(food)
-    if (kept.current?.text !== text) kept.current = { text, food }
-    return kept.current!.food
-  }, [settings])
 }
 
 /** How long after a plan another tap counts as the same one. */

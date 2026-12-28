@@ -7,11 +7,12 @@ import {
   foundText,
   leftOutFoods,
   leftOutText,
+  nothingText,
+  PUT_ASIDE_TEXT,
   startsBelow,
   typedProblem,
   ideaGroups,
   ideaLines,
-  ideaRules,
   isChosen,
   keepChosen,
   keptChosen,
@@ -25,6 +26,7 @@ import {
   typedNames,
   type KnownNames,
 } from './chosen'
+import { foodSettings } from './suggestions'
 
 const TODAY = '2026-10-30'
 const item = (name: string, expires_on: string | null = null, is_staple = false) => ({ name, expires_on, is_staple })
@@ -187,20 +189,21 @@ describe('the ideas', () => {
     ])
     expect(groups.map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
       ['Ready to cook', ['b', 'f']],
-      ['1 to 3 things to buy', ['c', 'd', 'e']],
+      ['Check the ingredients', ['e']],
+      ['1 to 3 things to buy', ['c', 'd']],
       ['More to buy', ['a']],
     ])
     expect(ideaGroups([idea('b', [])]).map((g) => g.title)).toEqual(['Ready to cook'])
   })
 
-  it('are not ready while a line is not on hand, also with nothing to buy for it', () => {
+  it('are not ready while a line is not on hand, and are not said to need shopping either', () => {
     // "salt to taste" is not on hand, and nobody can buy "to taste".
     const short = idea('a', [], { stock: { have: 1, total: 2 } })
     expect(ideaGroups([short, idea('b', [], { stock: { have: 2, total: 2 } })]).map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
       ['Ready to cook', ['b']],
-      ['1 to 3 things to buy', ['a']],
+      ['Check the ingredients', ['a']],
     ])
-    expect(ideaLines(short)).toEqual(['Check the ingredients: not every line could be read.'])
+    expect(ideaLines(short)).toEqual(['Not every ingredient is on hand.'])
   })
 
   it('say what a close match needs, only while it is still to buy', () => {
@@ -213,7 +216,7 @@ describe('the ideas', () => {
       ],
     })
     expect(ideaLines(shown)).toEqual(['Made 6 days ago.', 'To buy: chicken thighs.', 'Needs chicken thighs. You said chicken.'])
-    expect(ideaLines(idea('b', [], { unreadable: 1 }))).toEqual(['Check the ingredients: not every line could be read.'])
+    expect(ideaLines(idea('b', [], { unreadable: 1, stock: { have: 1, total: 2 } }))).toEqual(['Not every line could be read.'])
   })
 
   it('that are on screen stay only as long as they are true, until the new list is there', () => {
@@ -221,34 +224,29 @@ describe('the ideas', () => {
     const asked = { chosen: ['eggs'] }
     const made = { asked, rulesKey: 'shellfish', recipes: [a, b] }
     const list = [idea('a', []), idea('b', [])]
-    const kept = (now: Partial<typeof made>) => stillValid(list, made, { ...made, ...now })?.map((i) => i.recipeId) ?? null
+    const kept = (now: Partial<typeof made> & { away?: string[] }) => stillValid(list, made, { ...made, ...now })?.map((i) => i.recipeId) ?? null
 
     expect(kept({ recipes: [a, b, { id: 'c' }] })).toEqual(['a', 'b'])
     expect(kept({ rulesKey: 'shellfish, eggs' })).toBeNull()
     expect(kept({ asked: { chosen: ['eggs'] } })).toBeNull()
     expect(kept({ recipes: [a, { id: 'b' }] })).toEqual(['a']) // edited
     expect(kept({ recipes: [b] })).toEqual(['b']) // deleted
+    expect(kept({ away: ['a'] })).toEqual(['b']) // "Never suggest" or "Not tonight"
   })
 
-  it("take the household's food settings", () => {
-    expect(
-      ideaRules({
-        meal_plan: { diet: ['Vegetarian'], exclude_tags: ['fried'], exclude_ingredients: ['Peanut'], no_repeat_days: 10, staples: ['salt'] },
-        meal_preferences: { dietary_restrictions: ['dairy-free'], cuisines: ['italian'] },
-      }),
-    ).toEqual({
-      constraints: { includeTags: ['vegetarian'], excludeTags: ['fried'], excludeIngredients: ['peanut'], dietaryRestrictions: ['dairy-free'], noRepeatDays: 10 },
-      cuisines: ['italian'],
-      staples: ['salt'],
-    })
+  it('pass on a diet that is stored as bare text, so that the engine says that nothing is enforced for it', () => {
+    const { constraints } = foodSettings({ meal_preferences: { dietary_restrictions: 'no-sugar' } })
+    const result = suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints })
+    expect(result.warnings.map((w) => w.message).join(' ')).toContain('no-sugar')
   })
 
-  it('pass on a diet that is not known, so that the engine says that nothing is enforced for it', () => {
-    for (const stored of [['dairy-free', 'no-sugar'], 'no-sugar']) {
-      const { constraints } = ideaRules({ meal_preferences: { dietary_restrictions: stored } })
-      const result = suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints })
-      expect(result.warnings.map((w) => w.message).join(' ')).toContain('no-sugar')
-    }
+  it('say why nothing is listed, and never that a recipe was ruled out by something else', () => {
+    const none = { planned: false, putAside: false }
+    expect(nothingText('not_chosen', none)).toEqual(['None of your recipes uses these.'])
+    expect(nothingText('not_chosen', { ...none, planned: true })).toEqual(['None of your recipes uses these.', 'Recipes planned in the coming days are not listed.'])
+    expect(nothingText('not_chosen', { ...none, putAside: true })).toEqual(['None of your recipes uses these.', PUT_ASIDE_TEXT])
+    expect(nothingText('none_left', { planned: true, putAside: false })).toEqual(['No recipe to list: what is left is planned already or does not fit the food settings.'])
+    expect(nothingText('dismissed', { planned: true, putAside: true })).toEqual(['No recipe to list.', 'Recipes planned in the coming days are not listed.', PUT_ASIDE_TEXT])
   })
 
   it('are remembered in memory for the recipe screen', () => {
