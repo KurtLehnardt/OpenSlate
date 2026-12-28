@@ -86,17 +86,53 @@ describe('speech recognition stays on the device', () => {
   })
 })
 
-describe('the microphone goes off', () => {
-  const watch = bodyOf(listener, 'private func watch(')
+/** On one line, so that only the words count. */
+const flat = (code: string): string => code.replace(/\s+/g, ' ').trim()
 
+describe('the microphone goes off', () => {
+  const watch = flat(bodyOf(listener, 'private func watch('))
+
+  // The notification, and what its closure answers: nil would mean that the microphone stays on.
   it.each([
-    'UIApplication.willResignActiveNotification',
-    'UIApplication.didEnterBackgroundNotification',
-    'AVAudioSession.interruptionNotification',
-    'AVAudioSession.didBecomeInactiveNotification',
-    'AVAudioSession.mediaServicesWereResetNotification',
-    '.AVAudioEngineConfigurationChange',
-  ])('on %s', (name) => expect(watch).toContain(`observe(listening, ${name}`))
+    ['UIApplication.willResignActiveNotification', ') { _ in .background }'],
+    ['UIApplication.didEnterBackgroundNotification', ') { _ in .background }'],
+    ['AVAudioSession.mediaServicesWereResetNotification', ') { _ in .interrupted }'],
+    [
+      'AVAudioSession.interruptionNotification',
+      ') { note in let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt return type == AVAudioSession.InterruptionType.began.rawValue ? .interrupted : nil }',
+    ],
+    ['.AVAudioEngineConfigurationChange', ', object: listening.engine) { [weak listening] _ in listening?.engine.isRunning == false ? .interrupted : nil }'],
+    [
+      'AVAudioSession.didBecomeInactiveNotification',
+      ') { note in let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext return context?.source == .system ? .interrupted : nil }',
+    ],
+  ])('on %s', (name, answer) => expect(watch).toContain(`observe(listening, ${name}${answer}`))
+
+  it('what watches is on before the microphone, and an answer ends the listening', () => {
+    const start = flat(bodyOf(listener, 'func start('))
+    expect(start).toMatch(/current = listening .*installTap\(.*\} watch\(listening\) engine\.prepare\(\) do \{ try engine\.start\(\)/)
+    expect(count(listener, /\bwatch\(listening\)/g)).toBe(1)
+    const observe = flat(bodyOf(listener, 'private func observe('))
+    expect(observe).toContain('guard let self, let listening, let reason = reason(note) else { return } self.end(listening, listening.ending ?? reason)')
+    expect(observe).toContain('listening.observers.append(observer)')
+    expect(flat(bodyOf(listener, 'private func end('))).toContain('guard current === listening else { return } close(listening) onEnd?(listening.id, reason)')
+  })
+
+  it('a start ends the listening before it, and none starts without a permission or in the background', () => {
+    expect(flat(bodyOf(listener, 'func start('))).toContain(
+      'if let old = current { close(old) } guard let recognizer = Self.onDeviceRecognizer() else { return .notOnDevice } guard Self.isAllowed() else { return .notAllowed } ' +
+        'guard DispatchQueue.main.sync(execute: { UIApplication.shared.applicationState != .background }) else { return .failed } do { try takeAudioSession() }',
+    )
+    expect(flat(bodyOf(listener, 'func isAllowed('))).toContain('return microphone && SFSpeechRecognizer.authorizationStatus() == .authorized')
+  })
+
+  it('closing stops recognition too, and the last words have 2 seconds', () => {
+    expect(flat(bodyOf(listener, 'private func close('))).toContain('microphoneOff(listening) listening.task?.cancel() listening.task = nil')
+    expect(listener).toMatch(/static let lastWords: TimeInterval = 2\n/)
+    expect(flat(bodyOf(listener, 'func wrapUp('))).toMatch(
+      /microphoneOff\(listening\) listening\.request\.endAudio\(\) queue\.asyncAfter\(deadline: \.now\(\) \+ Self\.lastWords\) .* self\.end\(listening, reason\) \}/,
+    )
+  })
 
   it('at the time limit, on Done, on cancel and when the module goes', () => {
     expect(bodyOf(listener, 'func start(')).toMatch(/asyncAfter\(deadline: \.now\(\) \+ limit\)[\s\S]*wrapUp\(listening, reason: \.limit\)/)
@@ -110,14 +146,24 @@ describe('the microphone goes off', () => {
 
   it('and the audio session goes back to what it was, also when the start fails', () => {
     expect(bodyOf(listener, 'func microphoneOff(')).toMatch(/removeTap\(onBus: 0\)[\s\S]*engine\.stop\(\)[\s\S]*giveBackAudioSession\(\)/)
-    const giveBack = bodyOf(listener, 'func giveBackAudioSession(')
-    expect(giveBack).toContain('setActive(false, options: .notifyOthersOnDeactivation)')
-    expect(giveBack).toContain('setCategory(before.category, mode: before.mode, policy: before.policy, options: before.options)')
+    // Off whenever this listener turned it on, so that music comes back; the settings only when nobody has changed them since.
+    expect(flat(bodyOf(listener, 'func giveBackAudioSession('))).toContain(
+      'if sessionIsOn { sessionIsOn = false try? session.setActive(false, options: .notifyOthersOnDeactivation) } guard session.category == .record else { return } ' +
+        'try? session.setCategory(before.category, mode: before.mode, policy: before.policy, options: before.options)',
+    )
+    expect(flat(bodyOf(listener, 'func takeAudioSession('))).toMatch(/try session\.setActive\(true, options: \[\]\) sessionIsOn = true \}$/)
+    expect(count(listener, /sessionIsOn = /g)).toBe(3)
     // Every way out of `start` after the session was taken gives it back, itself or through close().
     const after = bodyOf(listener, 'func start(').split('try takeAudioSession()')[1]
     const exits = [...after.matchAll(/([^\n]*)\n([^\n]*)\n\s*return (?:Self\.isBusy|\.failed|\.notOnDevice)/g)]
     expect(exits).toHaveLength(4)
     for (const [exit] of exits) expect(exit).toMatch(/giveBackAudioSession\(\)|close\(listening\)/)
+  })
+
+  it('a microphone that Screen Time blocks is "restricted", and nothing else of the camera framework is used', () => {
+    expect(flat(bodyOf(listener, 'func refusedMicrophone('))).toContain('return AVCaptureDevice.authorizationStatus(for: .audio) == .restricted ? "restricted" : "denied"')
+    expect(flat(bodyOf(listener, 'func requestPermissions('))).toContain('guard allowed else { done(refusedMicrophone(), "undetermined") return }')
+    expect(count(listener, /\bAVCapture\w*/g)).toBe(1)
   })
 
   it('starting never shows a permission question', () => {

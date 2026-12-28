@@ -1,4 +1,5 @@
 import AVFAudio
+import AVFoundation
 import Foundation
 import Speech
 import UIKit
@@ -72,6 +73,8 @@ final class OnDeviceListener: NSObject {
   private var current: Listening?
   /// What the audio session was before the microphone went on. Nil when there is nothing to put back.
   private var settingsBefore: AudioSettings?
+  /// This listener turned the audio session on, so it has to turn it off.
+  private var sessionIsOn = false
 
   // MARK: - What this device can do
 
@@ -101,7 +104,7 @@ final class OnDeviceListener: NSObject {
   static func requestPermissions(_ done: @escaping (_ microphone: String, _ speech: String) -> Void) {
     requestMicrophone { allowed in
       guard allowed else {
-        done("denied", "undetermined")
+        done(refusedMicrophone(), "undetermined")
         return
       }
       SFSpeechRecognizer.requestAuthorization { status in
@@ -116,6 +119,12 @@ final class OnDeviceListener: NSObject {
     } else {
       AVAudioSession.sharedInstance().requestRecordPermission(done)
     }
+  }
+
+  /// Settings cannot help when Screen Time or an administrator blocks the microphone. The audio session only knows
+  /// "denied"; the capture device tells the two apart.
+  private static func refusedMicrophone() -> String {
+    return AVCaptureDevice.authorizationStatus(for: .audio) == .restricted ? "restricted" : "denied"
   }
 
   private static func name(of status: SFSpeechRecognizerAuthorizationStatus) -> String {
@@ -350,6 +359,7 @@ final class OnDeviceListener: NSObject {
     // Apple's own example for speech: no processing of the sound between the microphone and the recogniser.
     try session.setCategory(.record, mode: .measurement, options: [])
     try session.setActive(true, options: [])
+    sessionIsOn = true
   }
 
   /// Other apps may play again, and this app's photo videos find the session as they left it.
@@ -357,9 +367,14 @@ final class OnDeviceListener: NSObject {
     guard let before = settingsBefore else { return }
     settingsBefore = nil
     let session = AVAudioSession.sharedInstance()
-    // Something else in the app, a video for example, has set the session for itself since.
+    // Also when a video has changed the category since: without this, the music that stopped for the microphone
+    // would not come back.
+    if sessionIsOn {
+      sessionIsOn = false
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    // Something else in the app, a video for example, has set the session for itself since. Its settings stay.
     guard session.category == .record else { return }
-    try? session.setActive(false, options: .notifyOthersOnDeactivation)
     try? session.setCategory(before.category, mode: before.mode, policy: before.policy, options: before.options)
   }
 
