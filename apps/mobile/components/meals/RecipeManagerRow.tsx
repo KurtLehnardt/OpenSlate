@@ -17,10 +17,9 @@ interface RecipeManagerRowProps {
 }
 
 /**
- * One row of the All recipes manager: tap the body to open the recipe, with
- * the heart and explicit Edit and Delete
- * buttons (44pt). Not used by the meal picker, which
- * only chooses a recipe (RecipeCard).
+ * One row of the All recipes manager: tap the body to open the recipe, with the
+ * heart and explicit Edit and Delete buttons (44pt). Not used by the meal picker,
+ * which only chooses a recipe (RecipeCard).
  */
 function RecipeManagerRowComponent({ recipe, onOpen, onToggleFavorite, onEdit, onDelete }: RecipeManagerRowProps) {
   const { accent, colors } = useAppTheme();
@@ -41,7 +40,7 @@ function RecipeManagerRowComponent({ recipe, onOpen, onToggleFavorite, onEdit, o
           label={`Photo of ${recipe.title}`}
         />
         <View style={styles.text}>
-        <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
+        <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={2}>
           {recipe.title}
         </Text>
         {recipe.description ? (

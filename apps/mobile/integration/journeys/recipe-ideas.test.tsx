@@ -4,7 +4,7 @@
  * in December 2026, in America/New_York.
  */
 import { act } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
@@ -35,6 +35,30 @@ const selected = (app: App, label: string) => app.screen.getByLabel(label).getAt
 const plannedAfter = (app: App, date: string) =>
   app.db.all<{ date: string; title: string }>('SELECT date, title FROM meals WHERE date > ? ORDER BY date', date)
 
+/** The Swap buttons of the sheet: one for each proposal, naming its day and dish. */
+const proposals = () =>
+  [...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label')!).filter((l) => l.startsWith('Swap '))
+
+/** A second of the app's clock in small steps: React draws between them, as on a device (app.advance draws once, at the end). */
+const inSteps = async () => {
+  for (let i = 0; i < 20; i++) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+      await new Promise((resolve) => setImmediate(resolve))
+    })
+  }
+}
+
+/** No second try of a failed read: the harness cannot wait out the delay before it. */
+const noRetry = (app: App) => {
+  const client = app.natives.queryClients[0]
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
+}
+
+const noRepeatMonth = async ({ driver }: Parameters<SeedFn>[0]) => {
+  await driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_plan: { no_repeat_days: 30 } })])
+}
+
 describe('journey 4: next week is planned on Sunday', () => {
   // Seven of fourteen recipes were made or are planned this week, each in another way.
   const thisWeek = recipeSeed(14, async (ids, { repos, driver }, household_id) => {
@@ -53,7 +77,7 @@ describe('journey 4: next week is planned on Sunday', () => {
     const app = await renderApp({ seed: thisWeek, now: '2026-12-06T09:00:00' })
     await app.press('Meals tab')
     await app.press('Next week')
-    await app.press('Plan my week')
+    await app.press('Plan week')
     await app.press(/^Apply plan, 7 meals$/)
 
     const next = plannedAfter(app, '2026-12-06')
@@ -74,7 +98,7 @@ describe('a week further ahead', () => {
     await app.press('Meals tab')
     await app.press('Next week')
     await app.press('Next week')
-    await app.press('Plan my week')
+    await app.press('Plan week')
     await app.press(/^Apply plan, 7 meals$/)
 
     const planned = plannedAfter(app, '2026-12-13')
@@ -90,7 +114,7 @@ describe('a favorite in Plan my week', () => {
     await app.press('Favorite')
     await app.press('Back')
     await app.press('Meals tab')
-    await app.press('Plan my week')
+    await app.press('Plan week')
 
     expect(app.screen.getByText('A favorite')).toBeTruthy()
     await app.press(/^Apply plan, \d meals$/)
@@ -108,12 +132,10 @@ describe('a history that cannot be read', () => {
       if (from < '2026-01-01') throw new Error('unreadable')
       return listRange(householdId, from, to)
     }
-    // No second try: the harness cannot wait out the delay before it.
-    const client = app.natives.queryClients[0]
-    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
+    noRetry(app)
     app.allowConsoleError(/unreadable/)
     await app.press('Meals tab')
-    await app.press('Plan my week')
+    await app.press('Plan week')
     await app.press(/^Apply plan, \d meals$/)
 
     expect(plannedAfter(app, '2026-11-30').length).toBeGreaterThan(0)
@@ -171,5 +193,156 @@ describe('journey 6: the heart', () => {
     expect(tagsOf(app, 'Dish 02').map((t) => t.toLowerCase())).toEqual(['dinner', 'favorite'])
     await app.press('Favorite: Dish 02')
     expect(tagsOf(app, 'Dish 02')).toEqual(['Dinner'])
+  })
+})
+
+describe('the history of an open or reopened sheet', () => {
+  it('is waited for before the first plan, with Planning on screen', async () => {
+    const app = await renderApp({ seed: recipeSeed(10) })
+    const meals = (await app.repos()).meals
+    const listRange = meals.listRange.bind(meals)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    meals.listRange = async (householdId, from, to) => {
+      if (from < '2026-01-01') await held
+      return listRange(householdId, from, to)
+    }
+    await app.press('Meals tab')
+    // Not app.press: it waits for every read, and the history read is held.
+    await act(async () => (app.screen.getByLabel('Plan week') as HTMLElement).click())
+    await inSteps()
+    expect(app.screen.getByLabel('Planning')).toBeTruthy()
+    expect(proposals()).toEqual([])
+
+    await act(async () => release())
+    await app.waitForIdle()
+    expect(proposals().length).toBeGreaterThan(0)
+    await app.advance(11_000) // the calendar's read-ahead of app start ends
+  })
+
+  it('does not undo a swap when it is built again and says the same', async () => {
+    const app = await renderApp({ seed: recipeSeed(14) })
+    await app.press('Meals tab')
+    await app.press('Plan week')
+    const first = proposals()
+    await app.press(first[0])
+    const swapped = proposals()
+    expect(swapped).not.toEqual(first)
+
+    const { recipes } = await app.repos()
+    await act(async () => void (await recipes.update('dish-0', { description: 'edited on another device' })))
+    await inSteps()
+    expect(proposals()).toEqual(swapped)
+    await app.advance(11_000) // the calendar's read-ahead of app start ends
+  })
+
+  it('is read again when the sheet is opened again: no plan from the old one', async () => {
+    const app = await renderApp({ seed: recipeSeed(14, async (_ids, ctx) => noRepeatMonth(ctx)) })
+    await app.press('Meals tab')
+    await app.press('Plan week')
+    await app.press('Cancel')
+    const { meals } = await app.repos()
+    const { id: household_id } = app.db.get<{ id: string }>('SELECT id FROM households')!
+    // Six dinners of the week before, written while the sheet is closed.
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await meals.upsertSlot({ household_id, date: `2026-11-2${i}`, meal_type: 'dinner', title: 'x', recipe_id: `dish-${i}` })
+    })
+    await app.waitForIdle()
+
+    const drawn = new Set<string>()
+    const watch = new MutationObserver(() => proposals().forEach((p) => drawn.add(p)))
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true })
+    await app.press('Plan week')
+    watch.disconnect()
+
+    expect(drawn.size).toBeGreaterThan(0)
+    expect([...drawn].filter((p) => /Dish 0[0-5]/.test(p))).toEqual([])
+  })
+})
+
+describe('the edit form and a change that arrived by sync', () => {
+  /** The recipe is opened once, so it is cached, and then written behind the screens. */
+  const opened = async () => {
+    const app = await renderApp({ seed: recipeSeed(2) })
+    await app.navigate('/recipe')
+    await app.press('Open recipe: Dish 00')
+    await app.press('Back')
+    const { recipes } = await app.repos()
+    await act(async () => void (await recipes.update('dish-0', { tags: ['Dinner', 'Favorite'], description: 'from the phone' })))
+    await app.waitForIdle()
+    return app
+  }
+
+  it('fills from the stored recipe, so Save keeps the change', async () => {
+    const app = await opened()
+    await app.press('Edit recipe: Dish 00')
+    await app.press('Save Recipe')
+    expect(tagsOf(app, 'Dish 00')).toEqual(['Dinner', 'Favorite'])
+    expect(app.db.get<{ description: string }>("SELECT description FROM recipes WHERE id = 'dish-0'")!.description).toBe('from the phone')
+  })
+
+  it('fills from the cached copy when the recipe cannot be read again', async () => {
+    const app = await opened()
+    const { recipes } = await app.repos()
+    recipes.get = async () => {
+      throw new Error('unreadable')
+    }
+    noRetry(app)
+    app.allowConsoleError(/unreadable/)
+    await app.press('Edit recipe: Dish 00')
+    expect((app.screen.getByLabel('Recipe title') as HTMLInputElement).value).toBe('Dish 00')
+  })
+})
+
+describe('the heart, tapped', () => {
+  it.each([
+    ['/recipe', 'Favorite: Dish 00'],
+    ['/recipe/dish-0', 'Favorite'],
+  ])('twice at once ends off again (%s)', async (route, label) => {
+    const app = await renderApp({ seed: recipeSeed(2) })
+    await app.navigate(route)
+    const heart = app.screen.getByLabel(label) as HTMLElement
+    await act(async () => {
+      heart.click()
+      heart.click()
+    })
+    await app.waitForIdle()
+    expect(tagsOf(app, 'Dish 00')).toEqual([])
+    expect(selected(app, label)).toBe('false')
+    await app.press(label)
+    expect(tagsOf(app, 'Dish 00')).toEqual(['Favorite'])
+  })
+
+  it('reads the list of recipes once', async () => {
+    const app = await renderApp({ seed: recipeSeed(3) })
+    await app.navigate('/recipe')
+    const { recipes } = await app.repos()
+    const list = vi.spyOn(recipes, 'list')
+    await app.press('Favorite: Dish 00')
+    expect(selected(app, 'Favorite: Dish 00')).toBe('true')
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows in the list from what was written, before the list is read again', async () => {
+    const app = await renderApp({ seed: recipeSeed(3) })
+    await app.navigate('/recipe')
+    const { recipes } = await app.repos()
+    recipes.list = async () => {
+      throw new Error('unreadable')
+    }
+    noRetry(app)
+    app.allowConsoleError(/unreadable/)
+    await app.press('Favorite: Dish 00')
+    expect(selected(app, 'Favorite: Dish 00')).toBe('true')
+  })
+
+  it('says so when the recipe is gone', async () => {
+    const app = await renderApp({ seed: recipeSeed(2) })
+    await app.navigate('/recipe/dish-0')
+    const { getDb } = await import('../../lib/db/client')
+    await (await getDb()).run("DELETE FROM recipes WHERE id = 'dish-0'") // under the screen: no change is announced
+    await app.press('Favorite')
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not change the favorite', message: 'Recipe not found' })
+    await app.answerAlert('OK')
   })
 })

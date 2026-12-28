@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getDb, getRepos } from '../../lib/db/client';
-import { setFavorite } from '../../lib/recipe-ideas/favorite';
+import { toggleFavorite } from '../../lib/recipe-ideas/favorite';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
-import type { Json, MealType } from '@skylite/shared';
+import type { Json, MealType, Recipe } from '@skylite/shared';
 import { runDishChange, type MealDishChange } from '../../lib/meal-dish-change';
 import { runSeriesAction, type MealSeriesAction } from '../../lib/meal-series-action';
 
@@ -171,20 +171,23 @@ export function useUpdateRecipe() {
 }
 
 /** The heart of a recipe (lib/recipe-ideas/favorite.ts). */
-export function useSetFavorite() {
+export function useToggleFavorite() {
   const queryClient = useQueryClient();
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ id, favorite }: { id: string; favorite: boolean }) => {
-      const updated = await setFavorite(await getRepos(), id, favorite);
+    mutationFn: async (id: string) => {
+      const updated = await toggleFavorite(await getRepos(), id);
       if (!updated) throw new Error('Recipe not found');
       return updated;
     },
     onSuccess: (updated) => {
       // Written into the cache at once: the edit form fills itself from it once, so a stale copy would save the old tags.
       queryClient.setQueryData(['recipe', updated.id], updated);
-      queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
+      // Into the list too. No invalidation here: the write itself has the list read again (useLocalInvalidation).
+      queryClient.setQueryData<Recipe[]>(['recipes', household?.id], (list) =>
+        list?.map((r) => (r.id === updated.id ? updated : r))
+      );
     },
   });
 }

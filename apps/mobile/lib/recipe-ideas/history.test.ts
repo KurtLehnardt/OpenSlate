@@ -8,7 +8,11 @@ import { openNodeDriver } from '../db/testing/node-driver'
 import { householdTodayKey } from '../dates'
 import { addDaysToKey } from '../meal-week'
 import type { Repos } from '../db/repos/types'
-import { buildMealHistory, historyRange, readHistoryRows, type MealHistory } from './history'
+import { buildMealHistory, historyRange, readHistoryRows, repeatDays, type MealHistory } from './history'
+import type { MealSeriesRecord } from '../db/rows'
+import { buildMealRule, seriesDays } from '../meal-series'
+import { MAX_MEAL_REPEAT_WEEKS } from '../db/row-validator'
+import { WEEKDAY_CODES } from '../event-repeat'
 
 vi.mock('react-native-get-random-values', () => ({}))
 const { createRepos } = await import('../db/repos')
@@ -176,6 +180,46 @@ describe('days of the household, not of the device', () => {
       expect(of(auckland, 'Soup'), device).toEqual({ lastDate: '2027-03-13', count: 1, upcoming: [] })
       expect(of(auckland, 'Salad')?.count, device).toBe(7)
     }
+  })
+})
+
+describe('repeating meals, counted by day number', () => {
+  it('gives the days seriesDays gives: random rules, ends, skipped days, splits and clock changes', () => {
+    let state = 7
+    const int = (n: number) => (state = (state * 48271) % 2147483647) % n
+    const near = (n: number) => addDaysToKey('2026-01-01', int(n))
+    const invalid = ['RRULE:FREQ=MONTHLY', 'RRULE:FREQ=DAILY;INTERVAL=2', 'RRULE:FREQ=WEEKLY', 'nonsense']
+    let compared = 0
+    for (const device of ['UTC', 'America/New_York', 'Australia/Lord_Howe', 'America/Santiago']) {
+      process.env.TZ = device
+      for (let run = 0; run < 150; run++) {
+        const rows: MealSeriesRecord[] = []
+        let start = near(700)
+        for (let member = 0; member <= int(3); member++) {
+          const interval = 1 + int(MAX_MEAL_REPEAT_WEEKS)
+          const byDay = WEEKDAY_CODES.filter(() => int(3) === 0)
+          const rule = int(10) === 0 ? invalid[int(invalid.length)] : buildMealRule({ freq: int(3) === 0 ? 'DAILY' : 'WEEKLY', interval, byDay }, start)
+          rows.push({
+            id: `${run}-${member}`,
+            split_from: member === 0 ? null : `${run}-0`,
+            start_date: start,
+            end_date: int(3) === 0 ? addDaysToKey(start, int(200)) : null,
+            skip_dates: Array.from({ length: int(12) }, () => addDaysToKey(start, int(120))),
+            recurrence: rule,
+          } as MealSeriesRecord)
+          start = addDaysToKey(start, 1 + int(150))
+        }
+        const from = near(800)
+        const to = addDaysToKey(from, int(420) - 10)
+        const got = new Map(repeatDays(rows, from, to).map((o) => [o.series.id, o.days]))
+        for (const s of rows) {
+          const want = seriesDays(s, rows, from, to)
+          expect(got.get(s.id) ?? [], `${device} ${JSON.stringify([rows, from, to, s.id])}`).toEqual(want)
+          compared += want.length
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(20_000)
   })
 })
 

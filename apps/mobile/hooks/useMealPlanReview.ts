@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { householdTodayKey } from '../lib/dates';
 import { createParseCache } from '@skylite/shared';
 import { useHousehold } from '../contexts/HouseholdContext';
@@ -6,7 +6,7 @@ import { useMealsQuery } from './queries/useMealsQuery';
 import { useMealSeriesQuery } from './queries/useMealSeriesQuery';
 import { useRecipesQuery } from './queries/useRecipesQuery';
 import { useMealHistoryQuery } from './queries/useMealHistoryQuery';
-import { buildMealHistory } from '../lib/recipe-ideas/history';
+import { buildMealHistory, type MealHistory } from '../lib/recipe-ideas/history';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
@@ -105,13 +105,20 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   // Meal preferences (#173): restrictions filter, cuisines nudge, family size is who the plan feeds.
   const prefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings]);
   const householdSize = planningHouseholdSize(prefs, members.length);
-  const history = useMemo(
-    () =>
-      historyQuery.data
-        ? buildMealHistory({ ...historyQuery.data, today, through: beforeWeek, recipes: recipesQuery.data ?? [] })
-        : undefined,
-    [historyQuery.data, today, beforeWeek, recipesQuery.data]
-  );
+  // Built one tick after the rows arrive, not during render, so "Planning..." is drawn first. While the same week is
+  // built again the last history stays: a re-plan would undo a swap, so it happens only when the history differs.
+  const [built, setBuilt] = useState<{ today: string; through: string; history: MealHistory }>();
+  const historyRows = historyQuery.data;
+  const recipeRows = recipesQuery.data;
+  useEffect(() => {
+    if (!historyRows || !recipeRows) return;
+    const timer = setTimeout(() => {
+      const history = buildMealHistory({ ...historyRows, today, through: beforeWeek, recipes: recipeRows });
+      setBuilt({ today, through: beforeWeek, history });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [historyRows, recipeRows, today, beforeWeek]);
+  const history = historyRows && built?.today === today && built.through === beforeWeek ? built.history : undefined;
 
   const categoryNames = useMemo(() => categoryNamesOf_(categoriesFromOverrides(settings.categories)), [settings.categories]);
   const hiddenSlots = useMemo(

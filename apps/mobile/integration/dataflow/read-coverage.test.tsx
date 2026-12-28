@@ -128,7 +128,7 @@ beforeAll(async () => {
     await visit('/meals', /^Dinner, Wednesday 2 December/)
     await app.press('Done')
     // The meal history is read while Plan my week is open.
-    await visit('/meals', 'Plan my week')
+    await visit('/meals', 'Plan week')
     await app.press('Cancel')
     await visit('/meals', /^Breakfast, Wednesday 2 December/)
     await visit('/rewards')

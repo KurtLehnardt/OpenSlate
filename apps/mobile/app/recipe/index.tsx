@@ -15,7 +15,7 @@ import { ChipSelect } from '../../components/ui/ChipSelect';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
-import { useDeleteRecipe, useSetFavorite } from '../../hooks/mutations/useMealMutations';
+import { useDeleteRecipe, useToggleFavorite } from '../../hooks/mutations/useMealMutations';
 import { confirmDelete } from '../../lib/delete-guard';
 import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
@@ -34,7 +34,7 @@ export default function AllRecipesScreen() {
   const { data: recipes, isLoading } = useRecipesQuery();
   // mutateAsync is stable; the mutation object is not, which would defeat React.memo on the rows.
   const { mutateAsync: deleteRecipeAsync } = useDeleteRecipe();
-  const { mutateAsync: setFavoriteAsync } = useSetFavorite();
+  const { mutateAsync: toggleFavoriteAsync } = useToggleFavorite();
   const [search, setSearch] = useState('');
   const [tags, setTags] = useState<string[]>([]);
 
@@ -55,11 +55,11 @@ export default function AllRecipesScreen() {
   );
   const handleToggleFavorite = useCallback(
     (r: Recipe) => {
-      setFavoriteAsync({ id: r.id, favorite: !isFavorite(r.tags) }).catch((err: unknown) =>
+      toggleFavoriteAsync(r.id).catch((err: unknown) =>
         Alert.alert('Could not change the favorite', err instanceof Error ? err.message : 'Please try again.')
       );
     },
-    [setFavoriteAsync]
+    [toggleFavoriteAsync]
   );
   // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = useCallback(

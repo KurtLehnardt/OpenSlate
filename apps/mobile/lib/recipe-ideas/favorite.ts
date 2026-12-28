@@ -22,13 +22,14 @@ export function withFavorite(tags: readonly string[], favorite: boolean): string
 }
 
 /**
- * Turns the heart of a recipe on or off, from the tags stored now (not the ones
- * a screen drew), and returns the stored recipe. Null when it no longer exists.
+ * Flips the heart of a recipe as it is stored now, not as a screen drew it, so
+ * two quick taps end where they began. Returns the stored recipe, or null when it
+ * no longer exists. It writes the whole recipe row, like every recipe edit.
  */
-export function setFavorite(repos: Repos, recipeId: string, favorite: boolean): Promise<RecipeRecord | null> {
+export function toggleFavorite(repos: Repos, recipeId: string): Promise<RecipeRecord | null> {
   return repos.tx(async (r) => {
     const recipe = await r.recipes.get(recipeId)
     if (!recipe) return null
-    return r.recipes.update(recipeId, { tags: withFavorite(recipe.tags, favorite) })
+    return r.recipes.update(recipeId, { tags: withFavorite(recipe.tags, !isFavorite(recipe.tags)) })
   })
 }

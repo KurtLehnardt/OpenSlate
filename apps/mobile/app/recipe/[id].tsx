@@ -12,7 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
-import { useDeleteRecipe, useSetFavorite } from '../../hooks/mutations/useMealMutations';
+import { useDeleteRecipe, useToggleFavorite } from '../../hooks/mutations/useMealMutations';
 import { confirmDelete } from '../../lib/delete-guard';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
@@ -47,7 +47,7 @@ export default function RecipeDetailScreen() {
   const sideBySide = breakpoint === 'expanded';
   const contentStyle = useContentStyle('reading');
   const deleteRecipe = useDeleteRecipe();
-  const setFavorite = useSetFavorite();
+  const favoriteToggle = useToggleFavorite();
   const { data: lists } = useListsQuery();
   const [addingToList, setAddingToList] = useState(false);
   const { data: pantry } = usePantryQuery();
@@ -184,8 +184,8 @@ export default function RecipeDetailScreen() {
 
   const toggleFavorite = () => {
     if (!recipe) return;
-    setFavorite
-      .mutateAsync({ id: recipe.id, favorite: !isFavorite(recipe.tags) })
+    favoriteToggle
+      .mutateAsync(recipe.id)
       .catch((err: unknown) =>
         Alert.alert('Could not change the favorite', err instanceof Error ? err.message : 'Please try again.')
       );

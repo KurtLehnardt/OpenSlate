@@ -6,7 +6,9 @@ import { historyRange, readHistoryRows, type MealHistoryRows } from '../../lib/r
 /**
  * The meals and repeating meals of the meal history (lib/recipe-ideas/history.ts),
  * read once when `enabled` turns on. Keyed under 'meals', so a meal or
- * meal_series write refreshes it (hooks/useLocalInvalidation.ts).
+ * meal_series write refreshes it (hooks/useLocalInvalidation.ts). Not kept
+ * after the sheet closes (gcTime 0): a reopened sheet must not plan from the
+ * history it had before.
  */
 export function useMealHistoryQuery(today: string, through: string, enabled: boolean) {
   const { household } = useHousehold();
@@ -19,5 +21,6 @@ export function useMealHistoryQuery(today: string, through: string, enabled: boo
       return readHistoryRows(await getRepos(), household.id, today, to);
     },
     enabled: enabled && !!household?.id,
+    gcTime: 0,
   });
 }

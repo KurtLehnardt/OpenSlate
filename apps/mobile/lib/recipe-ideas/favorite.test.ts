@@ -10,7 +10,7 @@ import { canonicalizeSelection, commitNewOptions, distinctOptions, mergeOptions,
 import { toPlannerRecipe } from '../meal-plan/apply'
 import { FakeCloudKit } from '../sync/testing/fake-cloudkit'
 import { makePair, syncUntilQuiet } from '../sync/testing/device'
-import { isFavorite, setFavorite, withFavorite } from './favorite'
+import { isFavorite, toggleFavorite, withFavorite } from './favorite'
 
 vi.mock('react-native-get-random-values', () => ({}))
 // lib/db/backup reaches the Keychain through lib/db/kv; nothing here reads it.
@@ -55,15 +55,14 @@ describe('what is a favorite', () => {
 })
 
 describe('on the database', () => {
-  it('turns the heart on and off from the stored tags', async () => {
+  it('flips the heart of the stored tags, and two taps at once end where they began', async () => {
     const { db, repos } = await database()
     const { id } = await repos.recipes.create({ ...NEW_RECIPE, tags: ['Dinner'] })
-    expect((await setFavorite(repos, id, true))?.tags).toEqual(['Dinner', 'Favorite'])
-    await db.run('DELETE FROM change_log')
-    expect((await setFavorite(repos, id, true))?.tags).toEqual(['Dinner', 'Favorite'])
-    expect(await db.all('SELECT * FROM change_log')).toEqual([]) // a second tap writes nothing
-    expect((await setFavorite(repos, id, false))?.tags).toEqual(['Dinner'])
-    expect(await setFavorite(repos, 'gone', true)).toBeNull()
+    expect((await toggleFavorite(repos, id))?.tags).toEqual(['Dinner', 'Favorite'])
+    expect((await toggleFavorite(repos, id))?.tags).toEqual(['Dinner'])
+    await Promise.all([toggleFavorite(repos, id), toggleFavorite(repos, id)])
+    expect((await repos.recipes.get(id))?.tags).toEqual(['Dinner'])
+    expect(await toggleFavorite(repos, 'gone')).toBeNull()
     db.close()
   })
 
@@ -82,7 +81,7 @@ describe('on the database', () => {
     const { ipad, phone } = await makePair(new FakeCloudKit(), {
       seed: (d) => d.insert('recipes', { id: 'r1', household_id: 'h1', title: 'Tacos', tags: '["Dinner"]' }),
     })
-    await setFavorite(createRepos(ipad.db), 'r1', true)
+    await toggleFavorite(createRepos(ipad.db), 'r1')
     await syncUntilQuiet([ipad, phone])
     expect((await createRepos(phone.db).recipes.get('r1'))?.tags).toEqual(['Dinner', 'Favorite'])
 
