@@ -53,7 +53,7 @@ describe('journey 12: the first use', () => {
     await app.press('Test key and show models')
     await pinIfAsked(app)
     expect(asked).toHaveLength(1)
-    expect(asked[0]).toMatchObject({ method: 'GET', body: undefined })
+    expect(asked[0]).toMatchObject({ url: 'https://api.anthropic.com/v1/models?limit=1000', method: 'GET', body: undefined })
     expect(app.screen.has(/it can use Claude Opus 5.6/)).toBe(true)
 
     await app.press('Claude Haiku 5.5')

@@ -52,7 +52,8 @@ export async function launch({ pin = true, mode = 'personal' as 'personal' | 'sh
   await app.advance(30_000)
   const fake: Fake = { app, asked: [], hold: { on: false } }
   app.natives.fetchRoutes.push(({ url, method, headers, body }) => {
-    if (!url.startsWith('https://api.anthropic.com/')) return undefined
+    // Only lib/ai/anthropic.ts may name the host (lib/no-cloud-code.test.ts). The first journey checks the whole address.
+    if (!new URL(url).pathname.startsWith('/v1/')) return undefined
     fake.asked.push({ url, method, headers, body })
     return fake.hold.on ? new Promise<Response>((resolve) => (fake.hold.answer = resolve)) : MODELS()
   })
