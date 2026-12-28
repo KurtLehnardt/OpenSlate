@@ -6,11 +6,11 @@ import {
   cachedFoodRules,
   cachedWhyLeftOut,
   createFoodRuleCache,
-  dietWarnings,
   fitsSlots,
   recipeLines,
   recipesById,
   resolveNoRepeatDays,
+  settingsWarnings,
   type FoodConstraints,
   type FoodRuleCache,
   type VersionedRecipe,
@@ -482,7 +482,7 @@ function* suggest(input: SuggestInput, cache: SuggestCache): Steps<SuggestResult
       relaxed,
     }
   })
-  return { ideas, leftOut, relaxed: ideas.some((i) => i.relaxed), empty: ideas.length > 0 ? null : emptyReason(ids.length, leftOut), pantryInUse, warnings: dietWarnings(constraints.dietaryRestrictions, rules.diet) }
+  return { ideas, leftOut, relaxed: ideas.some((i) => i.relaxed), empty: ideas.length > 0 ? null : emptyReason(ids.length, leftOut), pantryInUse, warnings: settingsWarnings(constraints, rules) }
 }
 
 /** A copy in one fixed order. What is not a list is passed on as it is: the food rules must see it, not lose it. */

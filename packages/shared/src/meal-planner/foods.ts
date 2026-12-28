@@ -1,18 +1,22 @@
 /**
- * The words `checkGeneratedRecipe` reads a recipe with. Every word of a generated recipe is
- * one of these, or it is shown to the person: nothing is passed over in silence.
+ * The words `checkGeneratedRecipe` reads a recipe with. No list of foods is ever complete, so the check
+ * works the other way round: a word outside the ingredient list stays silent only when it is a harmless
+ * kitchen word, or when a line of the ingredient list explains it. Every other word is shown.
  *
+ * KITCHEN_WORDS what a recipe says that is never a food: verbs, tools, times, sizes, little words.
+ * EXPLAINED_BY words that can be a food or not ("crumbs", "the filling", "slices"), and what must be in
+ *   the list, or be done in a step, so that they are none.
+ * ACTION_WORDS verbs that are also a food ("cream", "bread").
  * FOODS a food by its plain name. One that a step uses must be in the ingredient list.
  * MIXED_PRODUCTS a bought mixture whose contents the name does not tell ("read the label").
  * DISHES a finished dish ("a salad"). Known, but not an ingredient.
  * PARTS shapes, parts and kinds of food ("the patties", "the vegetables").
  * QUALIFIERS words that make another product of a food ("whole milk", "white chocolate").
- * KITCHEN_WORDS everything else a recipe says: verbs, tools, times, sizes, little words.
  *
- * None of these lists decides about an allergy or a diet. That is `eligibility.ts`, with the
- * lists of `analyze.ts`, `dietary.ts` and `recipe-import/diet.ts`. A word that is missing here is
- * shown once too often; a word that is wrongly in KITCHEN_WORDS is a food nobody sees. So no
- * food may be in KITCHEN_WORDS (tested against every allergen and diet list).
+ * None of these lists decides about an allergy or a diet. That is `eligibility.ts`, with the lists of
+ * `analyze.ts`, `more-names.ts`, `dietary.ts` and `recipe-import/diet.ts`. A word that is missing here is
+ * shown once too often; a word that is wrongly in KITCHEN_WORDS is a food nobody sees. So no food may be
+ * in KITCHEN_WORDS (tested against every allergen and diet list).
  */
 import { nameWords } from '../ingredients/normalize'
 import { singularizeWord } from '../ingredients'
@@ -37,7 +41,7 @@ export const FOODS: ReadonlySet<string> = new Set(phrases(`
   basil, bay leaf, chive, cilantro, coriander, dill, lemongrass, marjoram, mint, oregano, parsley, rosemary, sage, tarragon, thyme, chervil, allspice, anise, star anise,
   annatto, caraway, cardamom, cayenne, celery seed, cinnamon, ground clove, whole clove, cumin, fennel seed, fenugreek, juniper, mace, mustard, mustard seed, nutmeg, paprika, peppercorn, poppy seed,
   red pepper flake, pepper flake, saffron, sumac, turmeric, vanilla, vanilla extract, vanilla bean, black pepper, white pepper, salt,
-  rice, brown rice, wild rice, jasmine rice, basmati, arborio, quinoa, millet, sorghum, amaranth, buckwheat, teff, oat, oatmeal, barley, bulgur, farro, couscous, polenta, grit, cornmeal, hominy, masa,
+  rice, brown rice, wild rice, jasmine rice, basmati, arborio, quinoa, millet, sorghum, amaranth, buckwheat, teff, oat, oatmeal, barley, bulgur, farro, couscous, polenta, grits, cornmeal, hominy, masa,
   masa harina, wheat, flour, semolina, cornstarch, cornflour, arrowroot, tapioca, starch, potato starch, bran, wheat germ,
   bread, baguette, bun, bagel, pita, naan, tortilla, brioche, sourdough, pasta, noodle, spaghetti, penne, macaroni, linguine, fettuccine, rigatoni, fusilli, orzo, vermicelli, ramen, udon, soba, gnocchi, ravioli,
   tortellini, rice paper, rice noodle, zucchini noodle, corn tortilla, panko, crouton, cracker, pretzel, puff pastry, phyllo, popcorn,
@@ -101,11 +105,13 @@ export const NOT_FOOD_PHRASES: readonly (readonly string[])[] = phrases(`
   pea size, pea sized, walnut size, walnut sized, egg size, egg sized, golf ball size, honey colored, honey coloured, caramel colored, biscuit cutter, egg shape, egg shaped
 `).map((p) => p.split(' '))
 
+/** Parts and kinds that no allergy or diet of the app is about, or that say nothing about what is in them. They stay silent. */
+export const SILENT_PARTS: ReadonlySet<string> = new Set(phrases(
+  'bake, skillet, bowl, medley, dish, meal, dinner, lunch, breakfast, brunch, snack, supper, dessert, side, vegetable, veggie, veg, fruit, herb, green, aromatic, citrus, liquid, ingredient, mixture, food',
+))
+
 /** Parts and kinds that are bought ready made or that say too little: as an ingredient, only the label or the person knows what they are. */
 export const VAGUE_PARTS: ReadonlySet<string> = new Set(phrases('patty, meatball, skewer, bar, loaf, roll, crisp, shake, spread, glaze, filling, topping, frosting, icing, batter, dough, crust, medley, meat, protein, dairy, seed, nut, seasoning'))
-
-/** The same in a step, when the list has nothing they can mean: "sprinkle with nuts", "cover with icing". */
-export const VAGUE_IN_STEP: ReadonlySet<string> = new Set(phrases('glaze, frosting, icing, spread, seasoning, bar, meat, protein, poultry, dairy, seed, nut, grain, legume, loaf'))
 
 /** A food in one of these shapes is a product: "fish fingers", "cheese puffs". */
 export const PRODUCT_SHAPES: ReadonlySet<string> = new Set(phrases('finger, ball, puff, ring, stick, bite, pop, pocket'))
@@ -113,14 +119,23 @@ export const PRODUCT_SHAPES: ReadonlySet<string> = new Set(phrases('finger, ball
 /** Said in front of a food, these name an imitation of it: "vegan parmesan" can be cashews, "meatless mince" soy or wheat. */
 export const IMITATIONS: ReadonlySet<string> = new Set(words('vegan vegetarian veggie plant meatless eggless dairyless mock faux imitation'))
 
-/** Oils and fats that are often made of soybeans, which their name does not say. */
-export const SOY_FATS: ReadonlySet<string> = new Set(phrases('vegetable oil, cooking spray, shortening, margarine'))
+/** Foods that often hold something their name does not say, with the group. They are shown to a family that leaves the group out. */
+export const OFTEN_HOLDS: ReadonlyMap<string, readonly string[]> = new Map(
+  Object.entries({
+    'vegetable oil': ['soy'], 'cooking spray': ['soy'], shortening: ['soy'], margarine: ['soy', 'dairy'],
+    'fresh pasta': ['egg'], 'fresh fettuccine': ['egg'], 'fresh tagliatelle': ['egg'], 'fresh lasagna': ['egg'], 'fresh pappardelle': ['egg'], noodle: ['egg'], fettuccine: ['egg'], tagliatelle: ['egg'], pappardelle: ['egg'], ravioli: ['egg'],
+    tortellini: ['egg'], gnocchi: ['egg'], ramen: ['soy', 'egg'], 'mashed potato': ['dairy'], 'fermented black bean': ['soy'], 'refried bean': ['meat'], gelatin: ['fish'], 'vanilla extract': ['alcohol'], cider: ['alcohol'],
+    'dark chocolate': ['dairy'], couscous: ['gluten'], oat: ['gluten'], oatmeal: ['gluten'],
+  }).map(([name, groups]) => [wordsIn(name).join(' '), groups]),
+)
 
 /** Words that describe a taste with the name of a food. They are known only when that food, or a kind of it, is in the list. */
 export const TASTES: Readonly<Record<string, string>> = { buttery: 'butter', nutty: 'nut', cheesy: 'cheese', eggy: 'egg', milky: 'milk', meaty: 'meat' }
 
-/** Actions that share their name with a food or a dish. They are actions only where a verb can stand (see `recipe-check.ts`). */
+/** Actions that share their name with a food or a dish. They are actions only where a verb can stand (see `recipe-prose.ts`). */
 export const ACTION_WORDS: ReadonlySet<string> = new Set(words('toast roll crumble mince cream batter bread crust stuffing perch skate pike char sprinkle dip wrap seed'))
+/** Those of them that a recipe mostly means as an action. */
+export const MOSTLY_ACTIONS: ReadonlySet<string> = new Set(words('toast roll crumble sprinkle dip wrap char seed'))
 
 /** General names and the listed foods they can mean: "the cheese" is the cheddar, "the pasta" is the penne. */
 export const GENERAL_NAMES: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
@@ -159,8 +174,8 @@ export const GENERAL_NAMES: Readonly<Record<string, ReadonlySet<string>>> = Obje
   }).map(([name, members]) => [singularizeWord(name), new Set(phrases(members).flatMap((p) => p.split(' ')))]),
 )
 
-/** Everything else a recipe says. Never a food. */
-export const KITCHEN_WORDS: ReadonlySet<string> = new Set(words(`
+/** What a recipe says beside its foods. Some of them can be a food after all: those are in EXPLAINED_BY too, and are read by their place. */
+const EVERYDAY_WORDS: readonly string[] = words(`
   a an the this that these those it its they them their there here you your we our i my he she one two three four five six seven eight nine ten eleven twelve dozen both each every any some all other another others rest remaining remainder more most less least few many much several enough half third quarter thirds quarters whole
   and or nor but if so then than as at by for from in into inside on onto of off out over under up down with within without to toward towards through throughout until till while when where which who whose what how why because since during before after between among around about across against along above below beneath beside behind near next per via plus also too very just only even still yet again already always never not no yes else instead rather either neither
   be is are was were been being am do does did done doing have has had having can could may might must should will would shall need needs want let lets make makes making made get gets getting got go goes going keep keeps keeping put puts putting take takes taking taken give gives giving given come comes coming use uses using used add adds adding added like likes love loves loved enjoy enjoys try tries feel see look looks looking
@@ -188,4 +203,118 @@ export const KITCHEN_WORDS: ReadonlySet<string> = new Set(words(`
   safe thanks thank perfect perfectly ideal ideally wonderful fantastic favorite favourite favorites favourites beloved popular traditional authentic modern contemporary twist spin version take riff inspired reminiscent nostalgic elegant impressive stunning gorgeous pretty rustic humble everyday special occasion occasions memorable irresistible addictive crave craving cravings craveable delight delights treat treats winner keeper staple staples standby lifesaver rotation repertoire
   toothpick skewered bamboo wooden metal glass ceramic enamel enameled iron cast carbon rimmed straight deep shallow wide narrow tall heavy bottomed ovenproof flameproof lidded squares square triangle triangles rectangle rectangles oval circle circles circular round rounds strip strips matchstick matchsticks batons cube cubes cubed crosswise lengthwise widthwise horizontally vertically diagonally evenly
   refried caster castor raising selfraising leftover bit bits everyone everybody anyone nobody whoever table tables plate platter eat eating eaten eats hungry savor savour sip sips tuck tucked wow yum yummy lots tons bunch load loads idea ideas option options choice choose chosen alternative alternatively substitute swap version versions type types kind kinds sort assorted various served serves crowds potluck picnic brunchy style inspired inspiration touch depth body finish aftertaste blend blends contrast contrasting balance balances balancing complement complements pair pairs pairing paired combination combo marries meets meet hug hugging glow glowing sunshine rainbow garden farmhouse country rural city street market kitchen stovetops oven ovens countertops boiled hard set wobble wobbly jiggle jiggly
-`))
+`)
+
+const MEATS = 'beef chicken pork lamb turkey veal duck goose steak sausage bacon ham venison bison brisket sirloin goat mince rabbit meat poultry'
+const FISHES = 'fish salmon tuna cod tilapia halibut trout mackerel haddock sardine anchovy bass snapper catfish sole flounder mahi'
+const SHELLED = 'shrimp prawn crab lobster scallop mussel clam oyster squid'
+const BAKING = 'flour oat oatmeal cornmeal meal dough mix pastry crust starch masa polenta semolina phyllo bran bread'
+const BREADS = 'bread bun roll baguette loaf pita naan tortilla toast bagel ciabatta sourdough brioche flatbread muffin cracker'
+const BROTHS = 'broth stock bouillon water tomato passata coconut wine milk cream soup'
+const SAUCES = 'broth stock bouillon tomato passata ketchup cream milk yogurt mayonnaise mayo coconut wine vinegar mustard tahini honey syrup cheese soy tamari starch cornstarch flour lemon lime peanut sugar'
+const CUT = 'cut cutting chop chopped slice sliced slicing thinly dice diced cube cubed tear torn break broken crumble crumbled halve halved quarter quartered shred shredded grate grated separate separated carve form formed shape shaped roll rolled divide divided mince minced trim shave shaved'
+
+/** Before the bar: words of the ingredient list, one of which explains the name. After it: what a step (or a note in the list) does. */
+const EXPLANATIONS = `
+crumb: breadcrumb cracker graham cookie biscuit panko cornflake streusel ${BAKING} | crumble crumbled crush crushed toothpick tester resemble
+shell: pasta taco egg pea edamame pistachio walnut pecan pastry dough crust flour ${SHELLED}
+white: egg onion scallion leek
+half: | cut halve halved half lengthwise
+fillet: ${FISHES} ${MEATS}
+sheet: pasta lasagna noodle nori seaweed pastry phyllo dough paper flour | baking parchment pan tray foil paper
+slice: | slice sliced slicing cut cutting carve carved thinly
+stick: cinnamon butter celery carrot lemongrass | cut skewer
+strip, wedge, cube, chunk, piece, round, ribbon, matchstick, coin, segment, square, triangle, disc, disk, ball, portion, slab, block, spear, bite, finger: | ${CUT}
+flake: coconut chili pepper oat almond ${FISHES} | flake flaked flaky
+kernel: corn popcorn sweetcorn | cob
+strand: pasta noodle spaghetti linguine saffron squash
+bit: bacon | browned scrape stuck
+packet: yeast ramen | foil parchment fold
+tail: ${SHELLED}
+skin: ${MEATS} ${FISHES} potato tomato pepper garlic squash peach eggplant ginger chickpea hazelnut almond lemon orange mango avocado beet cucumber apple
+bone: ${MEATS} ${FISHES} | bone
+thigh, breast, drumstick, wing: chicken turkey duck poultry
+tenderloin, loin, shoulder, shank, rump, chop, rib, cutlet: celery ${MEATS}
+juice: lemon lime orange tomato apple grapefruit cranberry pineapple berry strawberry cherry ${MEATS} ${FISHES} | squeeze squeezed
+fry: potato
+roast: ${MEATS} cauliflower
+mash: potato cauliflower pea bean avocado banana squash
+crisp: potato oat flour kale tortilla
+shake: milk yogurt cream banana
+scramble: egg tofu
+hash: potato
+crack: egg pepper peppercorn cardamom coconut nut walnut ice ${SHELLED} | door lid window oven
+dredge: flour starch cornstarch crumb breadcrumb panko cornmeal meal sugar cocoa parmesan
+knead: ${BAKING} yeast
+sunny side, over easy, soft boil, hard boil, egg white, egg yolk, yolk: egg
+toasted oil: sesame
+patty, meatball: ${MEATS} ${FISHES} bean lentil chickpea mushroom tofu ${SHELLED}
+burger, slider, hamburger: beef turkey chicken bean lentil mushroom patty
+meatloaf: beef turkey pork chicken lentil
+skewer, kebab: ${MEATS} ${FISHES} ${SHELLED} tofu halloumi pepper zucchini mushroom vegetable
+loaf: flour dough beef pork turkey lentil
+roll, bun, bread, flatbread, breadstick: flour dough yeast ${BREADS} cabbage paper
+bar: flour oat oatmeal graham
+batter, dough, crust, pastry: ${BAKING} potato cauliflower egg banana almond coconut chickpea rice nut pecan walnut
+cake, cupcake, muffin, pancake, waffle, crepe, cookie, brownie, scone, biscuit, cracker, doughnut, donut: ${BAKING}
+pie, tart, cobbler, crumble, galette, pot pie: ${BAKING} graham cracker potato
+pizza: dough crust flour tortilla naan pita bread base cauliflower
+sandwich, toast, bruschetta, crostini, panini: ${BREADS}
+taco, burrito, quesadilla, enchilada, fajita, wrap: tortilla shell lettuce wrap
+crouton, breadcrumb: bread
+dumpling, wonton: wrapper flour dough bisquick
+pasta, noodle: ${BAKING} zucchini squash
+soup, stew, bisque, chowder, gumbo: ${BROTHS}
+minestrone, gazpacho: tomato broth stock
+curry: curry coconut masala turmeric cumin
+chili: bean beef turkey cumin chili
+casserole: noodle pasta rice potato cheese egg soup bean
+stir fry: soy tamari amino sesame ginger rice noodle
+pilaf, risotto, paella, jambalaya: rice arborio barley quinoa orzo farro
+porridge, congee: oat rice quinoa millet
+omelette, omelet, frittata, quiche, scrambled egg, custard: egg
+fritter: flour starch cornmeal crumb breadcrumb egg
+salad, slaw, coleslaw: lettuce romaine arugula spinach kale cabbage slaw cucumber tomato bean chickpea quinoa pasta vinegar lemon lime mayonnaise yogurt dressing
+pudding, mousse, parfait: milk cream egg cornstarch chia chocolate coconut gelatin yogurt avocado
+smoothie, shake, milkshake: milk yogurt juice water banana coconut
+goulash, ragout, stroganoff: beef pork mushroom paprika
+ratatouille: eggplant aubergine zucchini
+lasagna: lasagna noodle pasta zucchini
+broth, stock, gravy: broth stock bouillon bone dripping
+roux: flour
+sauce: ${SAUCES}
+dressing, vinaigrette, marinade, dip: vinegar lemon lime mayonnaise mayo yogurt buttermilk mustard soy tamari tahini cream avocado bean chickpea cheese wine
+glaze, syrup: sugar honey syrup maple agave jam soy vinegar mustard molasses
+frosting, icing: sugar cream butter
+spread: cheese mayonnaise mayo yogurt avocado butter cream bean chickpea hummus jam
+filling, topping: | whisk mix combine stir mash blend toss fill
+puree, paste: | puree blend mash process grind mortar crush
+salsa: tomato tomatillo mango pineapple corn
+guacamole: avocado
+pesto: basil parsley cilantro
+hummus: chickpea
+tabbouleh: bulgur quinoa parsley cauliflower
+spice, seasoning: spice seasoning herb cumin paprika oregano thyme cinnamon chili coriander turmeric basil rosemary cayenne nutmeg ginger allspice clove cardamom masala curry
+meat: ${MEATS}
+protein: ${MEATS} ${FISHES} ${SHELLED} tofu tempeh bean lentil chickpea egg seitan
+candy, caramel: sugar
+`
+
+interface Explanation {
+  /** Words of the ingredient list that explain the name. */
+  listed: ReadonlySet<string>
+  /** What a step does that explains it: the slices of a recipe that slices something. As written, not singular. */
+  done: ReadonlySet<string>
+}
+
+export const EXPLAINED_BY: ReadonlyMap<string, Explanation> = new Map(
+  EXPLANATIONS.trim().split('\n').flatMap((line) => {
+    const [names, by] = line.split(':')
+    const [listed, done] = by.split('|')
+    const explanation: Explanation = { listed: new Set(words(listed)), done: new Set((done ?? '').split(' ').filter(Boolean)) }
+    return phrases(names).map((name) => [name, explanation] as const)
+  }),
+)
+
+/** Everything else a recipe says. Never a food. */
+export const KITCHEN_WORDS: ReadonlySet<string> = new Set(EVERYDAY_WORDS)

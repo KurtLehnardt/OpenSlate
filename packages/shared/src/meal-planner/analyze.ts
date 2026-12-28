@@ -10,7 +10,8 @@ import {
 import { nameWords } from '../ingredients/normalize'
 import { ingredientKeys, keysCover, type IngredientKeys } from '../ingredients/parse'
 import { dayNumber } from './dates'
-import { finish, type Steps } from './steps'
+import { MORE_NAMES, STAND_INS } from './more-names'
+import type { Steps } from './steps'
 import type {
   CoverageLine,
   CoveredLine,
@@ -80,14 +81,8 @@ export const NON_MEAL_TAGS: ReadonlySet<string> = new Set([
 const PEANUT = [
   'groundnut', 'arachis', 'satay', 'mixed nut', 'trail mix', 'pb', 'mole', 'pad thai', 'kung pao', 'gado gado', 'massaman', 'panang',
   'snickers', "reese's pieces", "reese's", 'nutter butter', 'goober', 'goober pea', 'butterfinger', 'peanut',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'monkey nut', 'beer nut', 'skippy', 'jif', 'nutrageous', 'maafe', 'mafe', 'dan dan', 'cacahuete', 'cacahuate', 'cacahouete', 'erdnuss', 'amendoim', 'arachide',
 ]
-const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'baba ganoush', 'baba ghanoush', 'baganoush', 'furikake', 'everything bagel', 'gomashio', 'togarashi', 'shichimi', 'dukkah', 'duqqa', 'benniseed', 'sesamo',
-  'ajonjoli', 'tarator',
-]
+const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil']
 const DAIRY = [
   'milk', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'ghee', 'whey', 'buttermilk', 'half-and-half', 'creme fraiche', 'crème fraîche',
   'mascarpone', 'pecorino', 'parmesan', 'ricotta', 'mozzarella', 'cheddar', 'feta', 'brie', 'sour cream', 'custard', 'ice cream', 'kefir',
@@ -103,11 +98,6 @@ const DAIRY = [
   'cool whip', 'whipped topping', 'cajeta', 'dahi', 'khoya', 'khoa', 'malai', 'oaxaca', 'comte', 'comté', 'raclette', 'carbonara', 'tikka masala',
   'butter chicken', 'makhani', 'korma', 'kheer', 'rasmalai', 'kulfi', 'gulab jamun', 'caramel', 'fudge', 'kraft singles', 'poutine', 'fondue', 'ganache',
   'tiramisu', 'quiche', 'cannoli', 'souffle', 'milk powder', 'dry milk', 'clotted cream', 'american cheese',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'half half', 'half n half', 'latte', 'cappuccino', 'quesadilla', 'quesillo', 'ayran', 'kashk', 'bocconcini', 'stracciatella', 'saganaki', 'kasseri',
-  'limburger', 'reggiano', 'babybel', 'tres leches', 'creme brulee', 'creme anglaise', 'creme caramel', 'toffee', 'nutella', 'mac and cheese',
-  'leche', 'lait', 'milch', 'leite', 'mantequilla', 'manteiga', 'formaggio', 'queijo', 'kase', 'kaese', 'sahne', 'yaourt',
-  'joghurt',
 ]
 /** Pasta, noodle and dumpling shapes that never say "pasta" (gluten, and high carb for keto). */
 export const PASTA_SHAPES: readonly string[] = [
@@ -137,25 +127,12 @@ const GLUTEN = [
   'bisquick', 'tonkatsu', 'black bean sauce', 'bao', 'baozi', 'mantou', 'tabbouleh', 'tabouleh', 'kibbeh', 'panzanella', 'gnudi', 'cheerios', 'crispbread',
   'licorice', 'liquorice', 'corn flake', 'rice krispies', 'muesli', 'shredded wheat', 'toast', 'tiramisu', 'streusel', 'cobbler', 'crumble', 'stollen',
   'panettone', 'babka', 'blini', 'dim sum', 'shumai', 'siu mai', 'xiaolongbao', 'imitation crab', 'kvass',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'fregola', 'breadstick', 'bruschetta', 'crostini', 'crostino', 'panade', 'schnitzel', 'katsu', 'fillo', 'wholemeal', 'wholewheat', 'trigo', 'weizen', 'mehl', 'harina',
-  'farine', 'brot', 'gerste', 'cebada', 'orge', 'roggen', 'centeno', 'seigle', 'froment', 'dinkel',
 ]
 const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard', 'eggnog', 'souffle', 'quiche', 'frittata', 'omelet', 'omelette',
-  'brioche', 'challah', 'ladyfinger', 'savoiardi', 'bearnaise', 'béarnaise', 'carbonara', 'caesar dressing', 'pavlova', 'tiramisu', 'macaron', 'macaroon',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'yolk', 'albumen', 'albumin', 'remoulade', 'tartar sauce', 'tartare sauce', 'thousand island', 'miracle whip', 'zabaglione', 'sabayon', 'advocaat', 'creme brulee',
-  'creme anglaise', 'creme caramel', 'flan', 'clafoutis', 'shakshuka', 'tamagoyaki', 'tamago', 'huevo', 'oeuf', 'uovo', 'uova', 'eier',
-]
+  'brioche', 'challah', 'ladyfinger', 'savoiardi', 'bearnaise', 'béarnaise', 'carbonara', 'caesar dressing', 'pavlova', 'tiramisu', 'macaron', 'macaroon']
 const SHELLFISH = [
-  // Neither a crustacean nor a mollusc, but sold and cooked as one of them.
-  'sea urchin', 'sea cucumber',
-  'snail', 'escargot', 'periwinkle', 'crawdad', 'barnacle', 'scungilli',
   'shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'crayfish', 'langoustine', 'scampi', 'crawfish', 'mussel', 'clam', 'oyster', 'squid',
   'calamari', 'octopus', 'abalone', 'cockle', 'krill', 'seafood',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'cuttlefish', 'conch', 'whelk', 'geoduck', 'langostino', 'langostine', 'langouste', 'xo sauce', 'belacan', 'bagoong', 'crabmeat', 'crabstick', 'cioppino',
-  'bouillabaisse', 'gamba', 'camaron', 'crevette', 'garnele', 'gambero', 'homard', 'langosta', 'moule', 'mejillon', 'muschel', 'almeja', 'vongole',
 ]
 const TREE_NUT = [
   'nut', 'almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'praline', 'marzipan',
@@ -164,25 +141,12 @@ const TREE_NUT = [
   'marcona', 'gianduia', 'trail mix',
   'muhammara', 'nogada', 'waldorf', 'picada', 'financier', 'amandine', 'almondine', 'turron', 'turrón', 'duqqa', 'tarator', 'snickers', 'nutter butter',
   'mandelbrot', 'florentine', 'korma', 'rocky road', 'toblerone', 'ferrero rocher', 'bakewell', 'mazapan', 'stollen', 'kinder bueno',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'candlenut', 'kukui', 'hickory', 'pignolia', 'pinyon', 'marron', 'almondmilk', 'noix', 'nuez', 'nueces', 'nuss', 'nusse', 'walnuss', 'haselnuss', 'mandel', 'mandeln',
-  'almendra', 'amande', 'mandorla', 'avellana', 'noisette', 'nocciola', 'anacardo', 'cajou', 'pistacho', 'pistache', 'pistacchio', 'marzapane',
 ]
 const FISH = [
   'salmon', 'tuna', 'cod', 'anchovy', 'sardine', 'tilapia', 'halibut', 'trout', 'mackerel', 'haddock', 'fish sauce', 'worcestershire',
   'swordfish', 'pollock', 'snapper', 'catfish', 'herring', 'bass', 'perch', 'eel', 'caviar', 'roe', 'surimi', 'seafood', 'bonito', 'dashi',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'sole', 'flounder', 'mahi mahi', 'grouper', 'monkfish', 'whitefish', 'whiting', 'branzino', 'barramundi', 'walleye', 'turbot', 'plaice', 'sprat', 'kipper', 'lox',
-  'gravlax', 'hake', 'pollack', 'rockfish', 'tilefish', 'sturgeon', 'smelt', 'unagi', 'hamachi', 'ikura', 'tobiko', 'masago', 'bottarga', 'katsuobushi', 'garum',
-  'colatura', 'nam pla', 'nuoc mam', 'patis', 'bouillabaisse', 'caesar dressing', 'bacalao', 'bacalhau', 'baccala', 'poisson', 'pescado', 'pesce', 'fisch', 'lachs',
-  'pike', 'skate wing', 'arctic char', 'orange roughy', 'swai', 'basa', 'wahoo', 'escolar', 'lutefisk', 'taramasalata', 'john dory', 'rollmop', 'whitebait', 'bluefin', 'sashimi',
-  'bagna cauda', 'nuoc cham', 'saumon', 'thon', 'atun', 'tonno', 'merluza', 'anchoa', 'anchois', 'acciuga',
 ]
-const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybean', 'soya', 'shoyu', 'teriyaki', 'hoisin', 'natto', 'bean curd', 'yuba', 'okara',
-  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
-  'soymilk', 'gochujang', 'doenjang', 'doubanjiang', 'ponzu', 'black bean sauce', 'kecap manis', 'koji', 'inari', 'aburaage', 'atsuage', 'yakisoba', 'bulgogi',
-  'sukiyaki', 'tonkatsu', 'textured vegetable protein', 'tvp', 'liquid amino', 'soja',
-]
+const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybean', 'soya', 'shoyu', 'teriyaki', 'hoisin', 'natto', 'bean curd', 'yuba', 'okara']
 
 /**
  * What an excluded term also means. The tables are explicit, and nothing is
@@ -190,7 +154,8 @@ const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybea
  * excludes every entry listed for it. Use the group names as the excluded terms
  * for common allergens: peanut, sesame, dairy, gluten, egg, shellfish, tree nut,
  * fish and soy. `milk` is another name for `dairy`, `wheat` for `gluten`, and
- * `nut`, `nuts`, `tree nut` and `tree nuts` for `tree nut`.
+ * `nut`, `nuts`, `tree nut` and `tree nuts` for `tree nut`. When a family types `nuts`, peanuts are
+ * left out too (`food-entries.ts`). More names for the same groups are in `more-names.ts`.
  *
  * Each list starts with the core names and adds the foods a word match would
  * otherwise miss (hummus is not "tahini", parmesan is not "cheese", spaghetti is
@@ -218,13 +183,19 @@ export const ALLERGEN_ALIASES: Readonly<Record<string, readonly string[]>> = Obj
   fish: FISH,
   soy: SOY,
   soya: SOY,
+  lactose: DAIRY,
 })
 
 /** The group a term belongs to (milk is dairy, wheat is gluten, nut is tree nut), or undefined when the term is not an allergen group. */
 const GROUP_OF: Readonly<Record<string, string>> = Object.freeze({
   peanut: 'peanut', sesame: 'sesame', dairy: 'dairy', milk: 'dairy', gluten: 'gluten', wheat: 'gluten', egg: 'egg',
   shellfish: 'shellfish', 'tree nut': 'tree nut', nut: 'tree nut', fish: 'fish', soy: 'soy', soya: 'soy',
+  // The foods of dairy, but a group of its own: lactose-free milk is fine for this family, and not for a milk allergy.
+  lactose: 'lactose',
 })
+
+/** The first lists have the names of lactose under dairy, and so have the added ones. */
+const moreNamesOf = (group: string) => own(MORE_NAMES, group === 'lactose' ? 'dairy' : group)
 
 /**
  * Names the ingredient module keeps apart (coriander the spice and cilantro
@@ -241,6 +212,12 @@ function product(first: readonly string[], second: readonly string[]): string[] 
   return out
 }
 
+const NOT_DAIRY: readonly string[] = [
+  ...product(['vegan', 'coconut', 'oat', 'almond', 'soy', 'soya', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax'], ['milk', 'cream', 'yogurt', 'yoghurt', 'cheese', 'butter']),
+  ...product(['peanut', 'nut', 'cocoa', 'shea', 'apple', 'sunflower', 'seed', 'sesame'], ['butter']),
+  'cream of tartar', 'cream of coconut', 'butter bean', 'butter lettuce', 'swiss chard',
+]
+
 /**
  * What a group term does NOT match, per group. Two kinds:
  *
@@ -256,14 +233,8 @@ function product(first: readonly string[], second: readonly string[]): string[] 
 export const ALLERGEN_SAFE_FORMS: Readonly<Record<string, { free: readonly string[]; phrases: readonly string[] }>> = Object.freeze({
   peanut: { free: ['peanut'], phrases: [] },
   sesame: { free: ['sesame'], phrases: [] },
-  dairy: {
-    free: ['dairy', 'milk'],
-    phrases: [
-      ...product(['vegan', 'coconut', 'oat', 'almond', 'soy', 'soya', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax'], ['milk', 'cream', 'yogurt', 'yoghurt', 'cheese', 'butter']),
-      ...product(['peanut', 'nut', 'cocoa', 'shea', 'apple', 'sunflower', 'seed', 'sesame'], ['butter']),
-      'cream of tartar', 'cream of coconut', 'butter bean', 'butter lettuce', 'swiss chard',
-    ],
-  },
+  dairy: { free: ['dairy', 'milk'], phrases: NOT_DAIRY },
+  lactose: { free: ['dairy', 'milk', 'lactose'], phrases: NOT_DAIRY },
   gluten: {
     // Not 'wheat': "wheat-free" rye bread and "wheat free" spelt flour still contain gluten.
     free: ['gluten'],
@@ -311,32 +282,41 @@ export function allergenGroup(term: string): string | undefined {
   return undefined
 }
 
-/** The word sequences that stand for an excluded term: the term, its synonyms and aliases, and the keys the ingredient module gives them. */
-export function exclusionVariants(term: string): string[][] {
-  return finish(exclusionVariantSteps(term))
-}
-
-/** `exclusionVariants`, with a stop after every few names: "gluten" has about 200, which is too much work for one frame on an old iPad. */
+/**
+ * The word sequences that stand for an excluded term: the term, its synonyms and aliases, and the keys the
+ * ingredient module gives them. It stops after every few names: "gluten" has about 200, which is too much
+ * work for one frame on an old iPad.
+ */
 function* exclusionVariantSteps(term: string): Steps<string[][]> {
   const out = new Map<string, string[]>()
-  const add = (text: string) => {
-    for (const w of [wordsOf(text), ingredientStorageKey(text).split(' ').filter(Boolean), normalizeIngredientName(text).split(' ').filter(Boolean)]) {
-      if (w.length > 0) out.set(w.join(' '), w)
-    }
-  }
   for (const text of readings(term)) {
     const base = wordsOf(text).join(' ')
     if (base === '') continue
-    add(text)
-    for (const group of [ALLERGEN_ALIASES, EXCLUSION_SYNONYMS]) {
-      const extra = own(group, base)
-      if (!extra) continue
-      for (let i = 0; i < extra.length; i++) {
-        add(extra[i])
-        if (i % 8 === 7) yield
-      }
-    }
+    for (const w of [wordsOf(text), ...keysOf(text)]) if (w.length > 0) out.set(w.join(' '), w)
+    for (const group of [ALLERGEN_ALIASES, EXCLUSION_SYNONYMS]) yield* addNames(own(group, base) ?? [], out)
   }
+  return [...out.values()]
+}
+
+/** The storage key and the match key of a name, as words. */
+const keysOf = (name: string): string[][] => [ingredientStorageKey(name), normalizeIngredientName(name)].map((key) => key.split(' ').filter(Boolean))
+
+/**
+ * The names of a table and their keys. A key with fewer words than the name is left out: the match key
+ * drops words like "half" and "piece", so the key of "half half" is "half", and half a lemon is no milk.
+ */
+function* addNames(names: readonly string[], out: Map<string, string[]>): Steps<void> {
+  for (let i = 0; i < names.length; i++) {
+    const words = wordsOf(names[i])
+    for (const w of [words, ...keysOf(names[i])]) if (w.length > 0 && w.length >= words.length) out.set(w.join(' '), w)
+    if (i % 8 === 7) yield
+  }
+}
+
+/** The added names of a group (`more-names.ts`) as word sequences. */
+function* moreVariantSteps(group: string): Steps<string[][]> {
+  const out = new Map<string, string[]>()
+  yield* addNames(moreNamesOf(group)?.names ?? [], out)
   return [...out.values()]
 }
 
@@ -345,6 +325,14 @@ const SAFE_COMPILED = new Map<string, { free: ReadonlySet<string>; phrases: stri
 for (const [group, forms] of Object.entries(ALLERGEN_SAFE_FORMS)) {
   SAFE_COMPILED.set(group, { free: new Set(forms.free), phrases: forms.phrases.map(wordsOf).filter((w) => w.length > 0) })
 }
+
+// The exceptions of the added names, the longest first: "soy milk latte" before "soy milk".
+const EXCEPT_COMPILED = new Map<string, string[][]>()
+for (const group of Object.values(GROUP_OF)) {
+  EXCEPT_COMPILED.set(group, (moreNamesOf(group)?.except ?? []).map(wordsOf).filter((w) => w.length > 0).sort((a, b) => b.length - a.length))
+}
+/** Words in front of an added name that say it is a stand-in without the food. */
+const STAND_IN_OF: Readonly<Record<string, ReadonlySet<string>>> = { dairy: STAND_INS.plants, lactose: STAND_INS.plants, egg: STAND_INS.plants, fish: STAND_INS.noMeat, shellfish: STAND_INS.noMeat }
 
 const FREE_STOP_WORDS = new Set(['and', 'or', 'plus', 'with', 'but', 'instead'])
 
@@ -376,6 +364,13 @@ function safeClauses(text: string, group: string): string[][] {
   return readings(text).flatMap((t) => maskedClauses(t, group))
 }
 
+/** Blank the phrases in a run of words, in the order they are given. */
+function blankOut(w: string[], phrases: readonly string[][]): void {
+  for (const phrase of phrases) {
+    for (let i = 0; i + phrase.length <= w.length; i++) if (wordsAt(w, i, phrase)) w.fill('', i, i + phrase.length)
+  }
+}
+
 function maskedClauses(text: string, group: string): string[][] {
   const forms = SAFE_COMPILED.get(group)
   const clauses = clausesOf(text)
@@ -383,18 +378,7 @@ function maskedClauses(text: string, group: string): string[][] {
   const freeOnly: boolean[] = []
   const masked = clauses.map(({ words }) => {
     const w = words.slice()
-    for (const phrase of forms.phrases) {
-      for (let i = 0; i + phrase.length <= w.length; i++) {
-        let ok = true
-        for (let j = 0; j < phrase.length; j++) {
-          if (w[i + j] !== phrase[j]) {
-            ok = false
-            break
-          }
-        }
-        if (ok) for (let j = 0; j < phrase.length; j++) w[i + j] = ''
-      }
-    }
+    blankOut(w, forms.phrases)
     let only = false
     for (let k = 1; k < w.length; k++) {
       if (w[k] !== 'free' || !forms.free.has(w[k - 1])) continue
@@ -468,7 +452,26 @@ export interface ParsedLine extends CoverageLine {
   /** Word lists the exclusion scan reads, filled on first use (kept with the parse so rerolls skip it). */
   scan?: string[][]
   /** The same, per allergen group, with the group's safe forms blanked out. */
-  groupScan?: Map<string, string[][]>
+  groupScan?: Map<string, GroupClauses>
+}
+
+/** The clauses of a text for one allergen group. `more` has the exceptions of the added names blanked out too. */
+interface GroupClauses {
+  first: string[][]
+  more: string[][]
+}
+
+function groupClauses(text: string, group: string): GroupClauses {
+  const first = safeClauses(text, group)
+  const except = EXCEPT_COMPILED.get(group) ?? []
+  return {
+    first,
+    more: first.map((clause) => {
+      const w = clause.slice()
+      blankOut(w, except)
+      return w
+    }),
+  }
 }
 
 /** An excluded term ready to scan for. `group` is set when the term names an allergen group. */
@@ -476,22 +479,28 @@ export interface ExclusionTerm {
   term: string
   variants: string[][]
   group?: string
+  /** The added names of the group. They are looked for with their exceptions, and the first ones are not, so an exception allows nothing that a first name leaves out. */
+  more?: string[][]
 }
 
-/** Build the scan form of an excluded term. Null when the term has no words. */
-export function exclusionTerm(term: string): ExclusionTerm | null {
-  return withVariants(term, exclusionVariants(term))
+/** True when a text shows a group: one of its first names, or an added one that is not meant otherwise there. */
+function showsGroup(clauses: GroupClauses, t: ExclusionTerm): boolean {
+  for (const clause of clauses.first) for (const v of t.variants) if (containsWords(clause, v)) return true
+  if (t.more === undefined || t.group === undefined) return false
+  const standIns = own(STAND_IN_OF, t.group)
+  for (const clause of clauses.more) for (const v of t.more) if (containsWords(clause, v, standIns)) return true
+  return false
 }
 
-/** `exclusionTerm` in small pieces. */
-export function* exclusionTermSteps(term: string): Steps<ExclusionTerm | null> {
-  return withVariants(term, yield* exclusionVariantSteps(term))
-}
-
-function withVariants(term: string, variants: string[][]): ExclusionTerm | null {
+/**
+ * The scan form of an excluded term, in small pieces. Null when the term has no words. `term` is what is
+ * looked for and `shown` is the family's own word for it ("nuts" is looked for as peanut and as tree nut).
+ */
+export function* exclusionTermSteps(term: string, shown = term): Steps<ExclusionTerm | null> {
+  const variants = yield* exclusionVariantSteps(term)
   if (variants.length === 0) return null
   const group = allergenGroup(term)
-  return group === undefined ? { term, variants } : { term, variants, group }
+  return group === undefined ? { term: shown, variants } : { term: shown, variants, group, more: yield* moreVariantSteps(group) }
 }
 
 /**
@@ -808,7 +817,7 @@ export function createAnalyzer(
     const titleReadings = readings(title).map(wordsOf)
     for (const t of terms) {
       if (t.group) {
-        for (const clause of safeClauses(title, t.group)) for (const v of t.variants) if (containsWords(clause, v)) return { term: t.term, text: title }
+        if (showsGroup(groupClauses(title, t.group), t)) return { term: t.term, text: title }
       } else {
         for (const v of t.variants) for (const words of titleReadings) if (containsWords(words, v)) return { term: t.term, text: title }
       }
@@ -822,10 +831,10 @@ export function createAnalyzer(
           if (src.groupScan === undefined) src.groupScan = new Map()
           let clauses = src.groupScan.get(t.group)
           if (clauses === undefined) {
-            clauses = safeClauses(src.line, t.group)
+            clauses = groupClauses(src.line, t.group)
             src.groupScan.set(t.group, clauses)
           }
-          for (const clause of clauses) for (const v of t.variants) if (containsWords(clause, v)) return { term: t.term, text: l.line }
+          if (showsGroup(clauses, t)) return { term: t.term, text: l.line }
         } else {
           if (src.scan === undefined) {
             src.scan = [...readings(src.line).map(wordsOf), src.keyWords, src.storageWords, src.unparseable ? [] : wordsOf(src.parsed.item)]
@@ -842,18 +851,14 @@ export function createAnalyzer(
 
 export type Analyzer = ReturnType<typeof createAnalyzer>
 
-/** True when `needle` appears in `hay` as a run of whole words. */
-export function containsWords(hay: readonly string[], needle: readonly string[]): boolean {
-  if (needle.length === 0 || needle.length > hay.length) return false
-  for (let i = 0; i + needle.length <= hay.length; i++) {
-    let ok = true
-    for (let j = 0; j < needle.length; j++) {
-      if (hay[i + j] !== needle[j]) {
-        ok = false
-        break
-      }
-    }
-    if (ok) return true
-  }
+const wordsAt = (hay: readonly string[], i: number, needle: readonly string[]): boolean => {
+  for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) return false
+  return true
+}
+
+/** True when `needle` appears in `hay` as a run of whole words, and not right after one of the words in `notAfter`. */
+export function containsWords(hay: readonly string[], needle: readonly string[], notAfter?: ReadonlySet<string>): boolean {
+  if (needle.length === 0) return false
+  for (let i = 0; i + needle.length <= hay.length; i++) if (wordsAt(hay, i, needle) && !(i > 0 && notAfter?.has(hay[i - 1]))) return true
   return false
 }
