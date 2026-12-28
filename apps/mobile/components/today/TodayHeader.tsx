@@ -74,8 +74,8 @@ export const TodayHeader = memo(function TodayHeader({ clock, today, metrics, wi
   // The forecast stands beside the date on the wall, and below it on a phone, in the narrow form and where even the
   // short date would have to shrink to make room.
   const forecast = useWallForecast(clock, today)
-  const look = { icon: metrics.size.weatherIcon, text: metrics.size.weather }
-  const weatherWidth = forecast.today ? HEADER_GAP + wallChipWidth(forecast.today, look, metrics.factor) : 0
+  const look = { icon: metrics.size.weatherIcon, text: metrics.size.weather, factor: metrics.factor }
+  const weatherWidth = forecast.today ? HEADER_GAP + wallChipWidth(forecast.today, look) : 0
   const below = weatherWidth > 0 && (!showTime || width - clockWidth - weatherWidth < textWidth(forms[forms.length - 1]!, metrics.dateSize))
   const room = width - clockWidth - (below ? 0 : weatherWidth)
   const text = firstThatFits(forms, metrics.dateSize, room)

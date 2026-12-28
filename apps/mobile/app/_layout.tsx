@@ -263,6 +263,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/sharing" options={{ title: 'Household sharing' }} />
           <Stack.Screen name="settings/meal-planning" options={{ title: 'Meal planning' }} />
           <Stack.Screen name="settings/meal-categories" options={{ title: 'Meal categories' }} />
+          <Stack.Screen name="settings/recipe-ideas" options={{ title: 'Recipe ideas' }} />
           <Stack.Screen name="settings/weather" options={{ title: 'Weather' }} />
           <Stack.Screen name="settings/labs" options={{ title: 'Labs' }} />
           <Stack.Screen name="settings/grocery" options={{ title: 'Grocery store' }} />

@@ -355,17 +355,36 @@ describe('the cost', () => {
 })
 
 describe('upcomingOnly (the Today screen)', () => {
-  const upcoming = { upcomingOnly: true }
+  const upcoming = { upcomingIn: 'America/New_York' }
 
-  it('passes over a timed one of today once it has ended, and at its start when it has no end', async () => {
+  it('passes over a timed one of today once it has ended, and an hour after its start when it has no end', async () => {
     await timed('Playdate', '2026-12-14T09:00:00', '2026-12-14T10:00:00')
     await timed('Call', '2026-12-14T11:00:00', null)
     await allDay('Party', '2026-12-14')
     expect(await says('2026-12-14T09:59:00', upcoming)).toEqual(['Party today', 'Playdate today', 'Call today'])
     expect(await says('2026-12-14T10:00:00', upcoming)).toEqual(['Party today', 'Call today'])
-    expect(await says('2026-12-14T11:00:00', upcoming)).toEqual(['Party today'])
+    expect(await says('2026-12-14T11:59:00', upcoming)).toEqual(['Party today', 'Call today'])
+    expect(await says('2026-12-14T12:00:00', upcoming)).toEqual(['Party today'])
     // Without it the calendar's band still says today of them.
     expect(await says('2026-12-14T12:00:00')).toEqual(['Party today', 'Playdate today', 'Call today'])
+  })
+
+  it('one without an end is running, not finished, for its hour, and the answer changes when that is over', async () => {
+    await timed('Call', '2026-12-14T11:00:00', null)
+    await allDay('Trip', '2026-12-15')
+    const answer = await compute('2026-12-14T11:30:00', upcoming)
+    // Before what is still to come, as any event of today that is running.
+    expect(answer.items.map(line)).toEqual(['Call today', 'Trip tomorrow'])
+    expect(answer.changesAt).toBe('2026-12-14T12:00:00')
+    // The calendar's band has it finished, behind what is to come, with nothing left to wait for.
+    const band = await compute('2026-12-14T11:30:00')
+    expect([band.items.map(line), band.changesAt]).toEqual([['Trip tomorrow', 'Call today'], null])
+  })
+
+  it('one without an end late in the evening runs until midnight, and nothing is left to wait for today', async () => {
+    await timed('Night feed', '2026-12-14T23:30:00', null)
+    const answer = await compute('2026-12-14T23:45:00', upcoming)
+    expect([answer.items.map(line), answer.changesAt]).toEqual([['Night feed today'], null])
   })
 
   it('keeps an all-day one for the whole day, also one that has no end', async () => {

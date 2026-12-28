@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   recipes: [] as object[],
   pantry: [] as object[],
   history: { meals: [] as object[], series: [] as object[] },
+  ideas: { enabled: true, never: [] as string[], dismissed: {} as Record<string, string> },
   jobs: 0,
   broken: false,
 }))
@@ -32,6 +33,10 @@ vi.mock('../contexts/HouseholdContext', () => ({ useHousehold: () => ({ househol
 vi.mock('./queries/useRecipesQuery', () => ({ useRecipesQuery: () => ({ data: h.recipes, isError: false }) }))
 vi.mock('./queries/usePantryQuery', () => ({ usePantryQuery: () => ({ data: h.pantry, isError: false }) }))
 vi.mock('./queries/useMealHistoryQuery', () => ({ useMealHistoryQuery: () => ({ data: h.history, isError: false }) }))
+vi.mock('./useIdeaSettings', () => ({ useIdeaSettingsQuery: () => ({ data: h.ideas, isError: false }) }))
+vi.mock('../lib/calendar-trace', () => ({ calTrace: () => undefined }))
+// Only the pure reading of what was put aside is used of the store; its database side reaches the Keychain.
+vi.mock('../lib/db/kv', () => ({}))
 vi.mock('./useHouseholdToday', () => ({ useHouseholdToday: () => '2026-10-14' }))
 const { useChosenIdeas } = await import('./useChosenIdeas')
 
@@ -59,6 +64,7 @@ beforeEach(() => {
   h.recipes = [recipe('a', 'Omelet', ['2 eggs', '1 cup spinach']), recipe('b', 'Fried rice', ['2 eggs', '1 cup rice'])]
   h.pantry = []
   h.history = { meals: [], series: [] }
+  h.ideas = { enabled: true, never: [], dismissed: {} }
   h.jobs = 0
   h.broken = false
   asked = { chosen: ['eggs'], minute: 600 }
@@ -76,6 +82,17 @@ describe('while the list is worked out again', () => {
     expect([titles(), found.working]).toEqual([null, true])
     finish()
     expect(titles()).toEqual(['Fried rice'])
+  })
+
+  it('leaves out at once a recipe that was put aside', () => {
+    const view = mount(createElement(Probe))
+    finish()
+
+    h.ideas = { ...h.ideas, never: ['a'] }
+    view.rerender(createElement(Probe))
+    expect([titles(), found.working]).toEqual([['Fried rice'], true])
+    finish()
+    expect([titles(), found.hasPutAside]).toEqual([['Fried rice'], true])
   })
 
   it('leaves out a recipe that changed', () => {
@@ -100,6 +117,21 @@ describe('what goes to the engine', () => {
   it('counts the staples of the meal settings as on hand', () => {
     h.settings = { meal_plan: { staples: ['rice'] } }
     expect(listed().ideas?.find((i) => i.title === 'Fried rice')?.stock).toEqual({ have: 2, total: 2 })
+  })
+
+  it('leaves out "Never suggest" and "Not tonight", and says so', () => {
+    h.ideas = { enabled: true, never: ['a'], dismissed: { b: '2026-10-14' } }
+    expect([listed().ideas, found.empty, found.hasPutAside]).toEqual([[], 'dismissed', true])
+  })
+
+  it('lists a recipe that was put aside until yesterday', () => {
+    h.ideas = { enabled: true, never: [], dismissed: { b: '2026-10-13' } }
+    expect([listed().ideas?.map((i) => i.title), found.hasPutAside]).toEqual([['Fried rice', 'Omelet'], false])
+  })
+
+  it('lists recipes although "Suggest meals" is off', () => {
+    h.ideas = { enabled: false, never: [], dismissed: {} }
+    expect(listed().ideas?.map((i) => i.title)).toEqual(['Fried rice', 'Omelet'])
   })
 
   it('leaves out a recipe that is planned, and says so', () => {
@@ -134,8 +166,7 @@ describe('what goes to the engine', () => {
 
 it('stops working when the screen is left', () => {
   const view = mount(createElement(Probe))
-  // The history is read; the pieces of the ideas wait for their turn.
-  act(() => void vi.advanceTimersToNextTimer())
+  // The first piece waits for its turn.
   expect([vi.getTimerCount(), h.jobs]).toEqual([1, 0])
   view.unmount()
   expect(vi.getTimerCount()).toBe(0)

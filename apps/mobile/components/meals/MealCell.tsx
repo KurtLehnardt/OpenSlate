@@ -58,8 +58,9 @@ function MealCellComponent({
   const roomy = breakpoint !== 'compact';
   const { colors } = useAppTheme();
   const { roomy: airy } = useTextSize();
-  // A phone's four columns have no room for larger words or more padding: its cells stay as they are.
-  const styles = useMemo(() => (roomy ? airy(makeStyles(colors), ['cell', 'cellRoomy']) : makeStyles(colors)), [colors, airy, roomy]);
+  // A phone's four columns have no room for larger words or more padding: its cells stay as they are. On an iPad the
+  // least height stays 60 with roomy spacing too: with the suggestion above the week, six whole days fit 1024x768.
+  const styles = useMemo(() => (roomy ? airy(makeStyles(colors), ['cell']) : makeStyles(colors)), [colors, airy, roomy]);
   const cap = roomy ? undefined : TEXT_SCALE.normal;
 
   // Planned, but not for the members the grid is filtered by (10.1). Tapping opens the meal, never the picker,

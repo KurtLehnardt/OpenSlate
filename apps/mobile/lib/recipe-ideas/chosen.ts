@@ -6,10 +6,8 @@
 import {
   dietaryRules,
   ingredientStorageKey,
-  isDietaryRestriction,
   isSectionHeader,
   MIN_PANTRY_ITEMS,
-  normalizeTag,
   parseIngredientLine,
   type SuggestInput,
   type SuggestResult,
@@ -17,8 +15,6 @@ import {
 } from '@skylite/shared'
 import type { PantryItemRecord } from '../db/rows'
 import { MAX_PANTRY_NAME } from '../db/repos/pantry'
-import { resolveMealPlanSettings } from '../meal-plan/settings'
-import { getMealPreferences } from '../meal-prefs'
 import { addDaysToKey } from '../meal-week'
 
 /** What expires within this many days is chosen already when the pantry is opened. */
@@ -185,41 +181,6 @@ export function suggestNames(known: KnownNames, typed: string, chosen: readonly 
 // --- the ideas --------------------------------------------------------------------------------------------------
 
 /**
- * The diets as they are stored. `getMealPreferences` drops a diet it does not know; here it stays in, because the
- * engine then says that nothing is enforced for it, and a person has to hear that.
- */
-function dietsToEnforce(settings: unknown, known: readonly string[]): readonly string[] {
-  const object = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
-  const root = object(settings)
-  const raw = object(root.meal_preferences).dietary_restrictions ?? root.meal_dietary_restrictions
-  if (raw === undefined || raw === null) return known
-  const list = typeof raw === 'string' ? [raw] : raw
-  // Not a list at all: handed on as it is, so that the engine warns.
-  if (!Array.isArray(list)) return known.length > 0 ? known : (raw as never)
-  return [...known, ...list.filter((r) => !isDietaryRestriction(normalizeTag(r))).map(String)]
-}
-
-/**
- * What of the household's settings decides the ideas. The allergies and diets are those that Plan my week reads, and
- * they always apply.
- */
-export function ideaRules(settings: unknown): { constraints: SuggestInput['constraints']; cuisines: string[]; staples: string[] } {
-  const plan = resolveMealPlanSettings(settings)
-  const prefs = getMealPreferences(settings)
-  return {
-    constraints: {
-      includeTags: plan.diet,
-      excludeTags: plan.excludeTags,
-      excludeIngredients: plan.excludeIngredients,
-      dietaryRestrictions: dietsToEnforce(settings, prefs.dietaryRestrictions) as string[],
-      noRepeatDays: plan.noRepeatDays,
-    },
-    cuisines: prefs.cuisines,
-    staples: plan.staples,
-  }
-}
-
-/**
  * The calculation that says which chosen ingredients the food settings leave out themselves (somebody
  * with a shellfish allergy chose "shrimp"): each name as a recipe of that one line. Tag rules say
  * nothing about a food, so only the foods to leave out and the diets count.
@@ -249,7 +210,7 @@ export function leftOutText(names: readonly string[]): string {
 }
 
 export interface IdeaGroup {
-  key: 'ready' | 'few' | 'more'
+  key: 'ready' | 'check' | 'few' | 'more'
   title: string
   ideas: Suggestion[]
 }
@@ -258,18 +219,20 @@ export interface IdeaGroup {
 const allThere = (idea: Suggestion): boolean => idea.unreadable === 0 && (!idea.stock || idea.stock.have >= idea.stock.total)
 
 /**
- * "Ready to cook", "1 to 3 things to buy", "More to buy", in the order of the ideas. A recipe with
- * a line that nobody could read, or that is not on hand, is never called ready.
+ * "Ready to cook", "Check the ingredients", "1 to 3 things to buy", "More to buy", in the order of the ideas. The second
+ * holds the recipes with nothing to buy that are not ready all the same: a line that nobody could read, or that is not
+ * on hand.
  */
 export function ideaGroups(ideas: readonly Suggestion[]): IdeaGroup[] {
   const groups: IdeaGroup[] = [
     { key: 'ready', title: 'Ready to cook', ideas: [] },
+    { key: 'check', title: 'Check the ingredients', ideas: [] },
     { key: 'few', title: '1 to 3 things to buy', ideas: [] },
     { key: 'more', title: 'More to buy', ideas: [] },
   ]
   for (const idea of ideas) {
     const missing = idea.missing.length
-    groups[missing === 0 && allThere(idea) ? 0 : missing <= 3 ? 1 : 2].ideas.push(idea)
+    groups[missing === 0 ? (allThere(idea) ? 0 : 1) : missing <= 3 ? 2 : 3].ideas.push(idea)
   }
   return groups.filter((g) => g.ideas.length > 0)
 }
@@ -290,7 +253,27 @@ export function ideaLines(idea: Suggestion): string[] {
   for (const { chosen, ingredient } of idea.closeMatches) {
     if (idea.missing.includes(ingredient)) lines.push(`Needs ${inSentence(ingredient)}. You said ${inSentence(chosen)}.`)
   }
-  if (idea.missing.length === 0 && !allThere(idea)) lines.push('Check the ingredients: not every line could be read.')
+  if (idea.missing.length === 0 && !allThere(idea)) lines.push(idea.unreadable > 0 ? 'Not every line could be read.' : 'Not every ingredient is on hand.')
+  return lines
+}
+
+/** Said when a recipe that somebody put aside may be the reason that there is less, or nothing, to list. */
+export const PUT_ASIDE_TEXT = 'Recipes set to "Never suggest" or "Not tonight" are not listed.'
+
+/**
+ * What is said when no recipe is listed for what was chosen. `planned` and `putAside`: some recipes are left out because
+ * they are planned in the coming days, or because somebody put them aside, so one of those may use what was chosen.
+ */
+export function nothingText(empty: 'not_chosen' | 'none_left' | 'dismissed', left: { planned: boolean; putAside: boolean }): string[] {
+  const lines = [
+    empty === 'not_chosen'
+      ? 'None of your recipes uses these.'
+      : left.putAside
+        ? 'No recipe to list.'
+        : 'No recipe to list: what is left is planned already or does not fit the food settings.',
+  ]
+  if (left.planned && (empty === 'not_chosen' || left.putAside)) lines.push('Recipes planned in the coming days are not listed.')
+  if (left.putAside) lines.push(PUT_ASIDE_TEXT)
   return lines
 }
 
@@ -301,18 +284,20 @@ export interface MadeFrom<R extends { id: string }> {
   /** The food settings, cuisines and staples, as text. */
   rulesKey: string
   recipes: readonly R[]
+  /** Recipes that are not to be listed now: "Never suggest" and "Not tonight". */
+  away?: readonly string[]
 }
 
 /**
  * What of a list may stay on screen while the ideas are worked out again: nothing after another tap
- * or other food settings (an allergy must not wait), and no recipe that changed or is gone. A recipe
+ * or other food settings (an allergy must not wait), and no recipe that changed, is gone or was put aside. A recipe
  * is unchanged when the query kept its object.
  */
 export function stillValid<R extends { id: string }>(ideas: readonly Suggestion[], made: MadeFrom<R>, now: MadeFrom<R>): Suggestion[] | null {
   if (made.asked !== now.asked || made.rulesKey !== now.rulesKey) return null
   const current = new Map(now.recipes.map((r) => [r.id, r]))
   const before = new Map(made.recipes.map((r) => [r.id, r]))
-  return ideas.filter((i) => current.get(i.recipeId) === before.get(i.recipeId))
+  return ideas.filter((i) => current.get(i.recipeId) === before.get(i.recipeId) && !now.away?.includes(i.recipeId))
 }
 
 /**

@@ -74,7 +74,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const today = householdTodayKey(timezone);
   // What was made before and is planned until this week starts (lib/recipe-ideas/history.ts).
   const beforeWeek = addDaysToKey(weekStart, -1);
-  const historyQuery = useMealHistoryQuery(today, beforeWeek, active);
+  const historyQuery = useMealHistoryQuery('plan', today, beforeWeek, active);
 
   // One cache for the life of the sheet.
   const parseCache = useRef(createParseCache());

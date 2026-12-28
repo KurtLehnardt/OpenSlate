@@ -94,7 +94,10 @@ export interface TodayMetrics {
   calm: { padding: number; gap: number; icon: number }
   day: { marginTop: number; marginBottom: number }
   footerHeight: number
-  /** A countdown in its tile: it opens its event, so it is high enough to tap. */
+  /**
+   * A countdown in its tile: it opens its event, so it is high enough to tap. "Roomy" does not raise it: the tiles'
+   * column has no height to spare for that on a 1024 x 768 wall.
+   */
   countdownRow: number
   /** Between the agenda and the tiles, and the width of the tiles' column in the wide form. */
   columnGap: number
