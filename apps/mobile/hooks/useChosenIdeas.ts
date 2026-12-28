@@ -20,6 +20,8 @@ import { historyThrough } from '../lib/recipe-ideas/suggestions';
 /** One tap on "Show ideas". */
 export interface AskedIdeas {
   chosen: readonly string[];
+  /** What somebody said they don't have. */
+  missing?: readonly string[];
   /** Minutes since midnight in the household's timezone. */
   minute: number;
 }
@@ -53,7 +55,7 @@ export function useChosenIdeas(asked: AskedIdeas | null, cache: SuggestCache) {
   const sources = useMemo(
     (): ChosenSources | null =>
       asked && recipeRows && pantryRows && history && never && dismissed
-        ? { chosen: asked.chosen, minute: asked.minute, today, recipes: recipeRows, pantry: pantryRows, history, food, never, dismissed }
+        ? { chosen: asked.chosen, missing: asked.missing, minute: asked.minute, today, recipes: recipeRows, pantry: pantryRows, history, food, never, dismissed }
         : null,
     [asked, recipeRows, pantryRows, history, never, dismissed, today, food],
   );

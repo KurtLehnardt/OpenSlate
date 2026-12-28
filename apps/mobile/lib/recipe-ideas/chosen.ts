@@ -316,10 +316,19 @@ export const foundText = (count: number): string => (count === 0 ? 'No recipes t
 // --- the recipe screen ------------------------------------------------------------------------------------------
 
 let kept: readonly string[] = []
+let keptOut: readonly string[] = []
 
-/** The chosen ingredients, for a recipe opened from the ideas: it counts them as on hand. Memory only. */
-export function keepChosen(names: readonly string[]): void {
+/**
+ * The chosen ingredients, for a recipe opened from the ideas: it counts them as on hand, and `missing` ("You said you
+ * don't have") as not. Memory only.
+ */
+export function keepChosen(names: readonly string[], missing: readonly string[] = []): void {
   kept = [...names]
+  keptOut = [...missing]
+}
+
+export function keptMissing(): readonly string[] {
+  return keptOut
 }
 
 export function keptChosen(): readonly string[] {

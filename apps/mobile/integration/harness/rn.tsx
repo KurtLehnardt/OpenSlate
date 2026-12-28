@@ -412,18 +412,26 @@ const AppState = {
 }
 
 const AccessibilityInfo = {
-  announceForAccessibility: (text: string) => void world().announcements.push(text),
+  announceForAccessibility: (text: string) => {
+    world().announcements.push(text)
+    // VoiceOver reports the end of what it said (iOS).
+    for (const listener of [...world().announcementListeners]) listener({ announcement: text, success: true })
+  },
   announceForAccessibilityWithOptions: (text: string) => void world().announcements.push(text),
   setAccessibilityFocus: () => {},
   sendAccessibilityEvent: () => {},
   isReduceMotionEnabled: async () => world().reduceMotion,
-  isScreenReaderEnabled: async () => false,
+  isScreenReaderEnabled: async () => world().screenReader,
   isBoldTextEnabled: async () => false,
   isGrayscaleEnabled: async () => false,
   isInvertColorsEnabled: async () => false,
   isReduceTransparencyEnabled: async () => false,
   prefersCrossFadeTransitions: async () => false,
-  addEventListener: () => remover,
+  addEventListener: (type: string, fn: (e: { announcement: string; success: boolean }) => void) => {
+    if (type !== 'announcementFinished') return remover
+    world().announcementListeners.add(fn)
+    return { remove: () => void world().announcementListeners.delete(fn) }
+  },
 }
 
 const Alert = {

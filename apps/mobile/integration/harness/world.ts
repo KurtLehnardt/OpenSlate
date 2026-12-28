@@ -117,6 +117,10 @@ export interface World {
   scrolls: { method: string; args: unknown[] }[]
   appState: { current: AppStateName; listeners: Set<(s: AppStateName) => void> }
   reduceMotion: boolean
+  /** VoiceOver is on. */
+  screenReader: boolean
+  /** `announcementFinished`: told at once, unless a test takes the listeners out to stay in the middle of a sentence. */
+  announcementListeners: Set<(e: { announcement: string; success: boolean }) => void>
   /** Native modules found by requireOptionalNativeModule. Empty: no household sync module (a build without it). */
   nativeModules: Record<string, unknown>
   /** Routes for fetch and expo/fetch. A request no route answers fails the test. */
@@ -172,6 +176,8 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     scrolls: [],
     appState: { current: 'active', listeners: new Set() },
     reduceMotion: false,
+    screenReader: false,
+    announcementListeners: new Set(),
     nativeModules: {},
     fetchRoutes: [],
     fetchCalls: [],
