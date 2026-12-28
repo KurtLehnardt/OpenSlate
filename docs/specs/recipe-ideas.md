@@ -231,6 +231,7 @@ A new screen, `app/recipe/ideas.tsx`. It opens from the strip, from the Recipes 
 - "Type" is a text field with suggestions from known ingredients. The normal keyboard is always enough.
 - "Speak" and "Photo" are shown only where they work (section 6).
 - "Show ideas" lists up to 10 recipes that use at least one chosen ingredient, with the score of section 4.3. Here the no-repeat window does not remove anything, because the person asked. The text says "Made 6 days ago."
+- Recipes for every meal are listed, breakfasts, cakes and other desserts too: the question is not about one meal, so what a recipe is tagged for leaves nothing out (`anyMeal` in `suggestMeals`). The food settings apply as everywhere.
 - Groups: "Ready to cook", "1 to 3 things to buy", "More to buy".
 - The recipe screen that opens from here also counts the chosen ingredients as on hand, so both screens show the same numbers. They are kept in memory only.
 - "Add these to the pantry" is offered below the list and is never automatic.
