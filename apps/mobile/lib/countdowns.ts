@@ -16,6 +16,7 @@
  *   edited day counts exactly as the calendar shows it.
  */
 import type { EventView } from './db/repos/types'
+import { endOf as endInZone } from './past-events'
 import { expandEventRows, seriesEndBound, type Occurrence } from './recurrence'
 import { addDays, daysBetween } from './task-schedule'
 
@@ -55,8 +56,8 @@ const SEARCH_DAYS = [31, 400, 100 * 366] as const
 
 const dayOf = (wallClock: string) => wallClock.slice(0, 10)
 
-/** An event without an end is over once it has begun. */
-const endOf = (e: Occurrence<EventView>) => e.end_time ?? e.start_time
+/** For the calendar's band an event without an end is over once it has begun. */
+const endAsWritten = (e: Occurrence<EventView>) => e.end_time ?? e.start_time
 
 const byStart = (a: Occurrence<EventView>, b: Occurrence<EventView>) =>
   a.start_time < b.start_time ? -1 : a.start_time > b.start_time ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
@@ -78,18 +79,21 @@ function continues(later: EventView, earlier: EventView): boolean {
  * among those still to come, from the rows of events.listCountdowns. Each event or series is there once.
  * `visible` is what the calendar shows (its member filter): a hidden entry is
  * passed over, for a series in favour of its next visible one. With
- * `upcomingOnly` a timed one of today that has ended is passed over in the same
- * way (the Today screen; the calendar's band still says "today" of it).
+ * `upcomingIn`, the household's zone, a timed one that has ended is passed over
+ * in the same way, and one without an end lasts an hour, as in the agenda
+ * (lib/past-events.ts). That is the Today screen; the calendar's band still says
+ * "today" of it.
  */
 export function nextCountdowns(
   rows: readonly EventView[],
-  opts: { now: string; visible?: (event: EventView) => boolean; limit?: number; upcomingOnly?: boolean }
+  opts: { now: string; visible?: (event: EventView) => boolean; limit?: number; upcomingIn?: string }
 ): Countdowns {
-  const { now, visible = () => true, limit = MAX_COUNTDOWNS, upcomingOnly = false } = opts
+  const { now, visible = () => true, limit = MAX_COUNTDOWNS, upcomingIn } = opts
   const today = dayOf(now)
   const from = `${today}T00:00:00`
+  const endOf = (e: Occurrence<EventView>) => (upcomingIn && !e.all_day && endInZone(e, upcomingIn)) || endAsWritten(e)
   const isOver = (e: Occurrence<EventView>) =>
-    (dayOf(e.start_time) < today && !(e.end_time && e.end_time > now)) || (upcomingOnly && !e.all_day && endOf(e) <= now)
+    upcomingIn && !e.all_day ? endOf(e) <= now : dayOf(e.start_time) < today && !(e.end_time && e.end_time > now)
   const next = (group: readonly EventView[], days: number) =>
     expandEventRows(group, from, `${addDays(today, days)}T00:00:00`).find((e) => e.countdown && !isOver(e) && visible(e))
 

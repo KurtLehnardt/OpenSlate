@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { loadCountdownsAlways, saveCountdownsAlways } from '../lib/countdown-store'
 import { nextCountdowns, type Countdown } from '../lib/countdowns'
@@ -21,6 +21,9 @@ interface CountdownOptions {
   enabled?: boolean
 }
 
+/** The rows of the last read that answered: an earlier day's, until today's can be read. */
+const lastRead = new WeakMap<QueryClient, { householdId: string; rows: EventView[] }>()
+
 /**
  * The countdowns at the time that the caller's clock last said (`now`), and when
  * that clock has to look again. Events of a hidden meal category are never
@@ -32,14 +35,21 @@ export function useCountdownsAt(now: Date, { visible, limit, upcomingOnly, enabl
   const zone = usableZone(now, timezone)
   const today = toWallClock(now, zone).slice(0, 10)
 
+  const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: ['events', householdId, 'countdowns', today],
-    queryFn: async () => (await getRepos()).events.listCountdowns(householdId!, `${today}T00:00:00`),
+    queryFn: async () => {
+      const rows = await (await getRepos()).events.listCountdowns(householdId!, `${today}T00:00:00`)
+      lastRead.set(queryClient, { householdId: householdId!, rows })
+      return rows
+    },
     enabled: enabled && !!householdId,
-    // At midnight yesterday's rows already hold today's answer.
-    placeholderData: (previous) => previous,
+    // At midnight yesterday's rows already hold today's answer. Today keeps them while today's cannot be read, too
+    // (below), and still knows that it has no answer: a placeholder would pass for one at every new try.
+    placeholderData: upcomingOnly ? undefined : (previous) => previous,
   })
-  const { data } = query
+  const kept = upcomingOnly ? lastRead.get(queryClient) : undefined
+  const data = query.data ?? (kept && kept.householdId === householdId ? kept.rows : undefined)
 
   // A string, so that another change of the household's settings computes nothing.
   const hidden = categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join()
@@ -47,7 +57,7 @@ export function useCountdownsAt(now: Date, { visible, limit, upcomingOnly, enabl
     const hiddenTypes: string[] = hidden.split(',')
     const rows = ((enabled && data) || []).filter((e) => !e.mealType || !hiddenTypes.includes(e.mealType))
     // The time as it is now, not at the last tick: an event added at noon may already be over.
-    const { items, changesAt } = nextCountdowns(rows, { now: toWallClock(new Date(), zone), visible, limit, upcomingOnly })
+    const { items, changesAt } = nextCountdowns(rows, { now: toWallClock(new Date(), zone), visible, limit, upcomingIn: upcomingOnly ? zone : undefined })
     return { items, endsAt: changesAt === null ? null : parseWallClock(changesAt, zone).getTime() }
     // now is a trigger; the rest are the inputs.
   }, [data, hidden, now, zone, visible, limit, upcomingOnly, enabled])
