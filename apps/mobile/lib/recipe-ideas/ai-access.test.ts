@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItemAsync: async () => undefined }))
 
-const { requireAiAccess, showsAiButtons } = await import('./ai-access')
+const { NO_PIN_TEXT, requireAiAccess, showsAiButtons } = await import('./ai-access')
 const { createUnlockWindow } = await import('../pin-guard')
 
 const admin = { role: 'admin' as const }
@@ -22,7 +22,7 @@ describe('requireAiAccess', () => {
     const { ask, window, deps } = setup(true)
     window.grant()
     for (let i = 1; i <= 3; i++) {
-      expect(await requireAiAccess(admin, mode, deps)).toBe(true)
+      expect(await requireAiAccess(admin, mode, deps)).toBe('allowed')
       expect(ask).toHaveBeenCalledTimes(i)
     }
   })
@@ -35,23 +35,37 @@ describe('requireAiAccess', () => {
 
   it('a personal device: the PIN once, then the usual window', async () => {
     const { ask, deps } = setup(true)
-    expect(await requireAiAccess(admin, personal, deps)).toBe(true)
-    expect(await requireAiAccess(admin, personal, deps)).toBe(true)
+    expect(await requireAiAccess(admin, personal, deps)).toBe('allowed')
+    expect(await requireAiAccess(admin, personal, deps)).toBe('allowed')
     expect(ask).toHaveBeenCalledTimes(1)
   })
 
   it('no PIN entered: no request', async () => {
     const { deps } = setup(true, false)
-    expect(await requireAiAccess(admin, shared, deps)).toBe(false)
-    expect(await requireAiAccess(admin, personal, deps)).toBe(false)
+    expect(await requireAiAccess(admin, shared, deps)).toBe('denied')
+    expect(await requireAiAccess(admin, personal, deps)).toBe('denied')
   })
 
-  it.each([['shared', shared], ['personal', personal]])('without a PIN on a %s device: only an admin profile', async (_, mode) => {
+  it('without a PIN on a personal device: only an admin profile', async () => {
     const { ask, deps } = setup(false)
-    expect(await requireAiAccess(admin, mode, deps)).toBe(true)
-    expect(await requireAiAccess(child, mode, deps)).toBe(false)
-    expect(await requireAiAccess(null, mode, deps)).toBe(false)
+    expect(await requireAiAccess(admin, personal, deps)).toBe('allowed')
+    expect(await requireAiAccess(child, personal, deps)).toBe('denied')
+    expect(await requireAiAccess(null, personal, deps)).toBe('denied')
     expect(ask).not.toHaveBeenCalled()
+  })
+
+  it.each([['a shared display', shared], ['a device whose mode cannot be read', unreadable]])('without a PIN on %s: nobody, whatever profile is chosen', async (_, mode) => {
+    const { ask, window, deps } = setup(false)
+    window.grant()
+    for (const member of [admin, child, null]) expect(await requireAiAccess(member, mode, deps)).toBe('no_pin')
+    expect(ask).not.toHaveBeenCalled()
+    expect(NO_PIN_TEXT).toBe('Set a PIN first, so that only a parent can use this.')
+  })
+
+  it('a PIN that is removed while the request is on its way does not open a shared display', async () => {
+    const { deps } = setup(true)
+    const isPinSet = vi.fn(async () => false).mockResolvedValueOnce(true)
+    expect(await requireAiAccess(admin, shared, { ...deps, isPinSet })).toBe('denied')
   })
 })
 

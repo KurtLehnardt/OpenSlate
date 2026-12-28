@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FoodConstraints } from '@skylite/shared'
 import { hasPendingDraft } from '../recipe-import/draft'
+import type { AiAccess } from './ai-access'
 import { writeNewRecipe, type NewRecipeRequest } from './new-recipe'
 import { answered, failed, fakeWriter, GOOD_ANSWER, PAYLOAD } from './testing/fake-writer'
 import type { AiErrorCode } from './writer'
@@ -9,7 +10,7 @@ const noPeanuts: FoodConstraints = { excludeIngredients: ['peanut'] }
 
 function request(answer: unknown, over: Partial<NewRecipeRequest> = {}) {
   const writer = fakeWriter(answer)
-  const access = vi.fn(async () => true)
+  const access = vi.fn(async (): Promise<AiAccess> => 'allowed')
   return { writer, access, run: () => writeNewRecipe({ writer, payload: PAYLOAD, access, rules: async () => noPeanuts, signal: new AbortController().signal, ...over }) }
 }
 
@@ -40,8 +41,15 @@ describe('writeNewRecipe', () => {
     await run()
     await run()
     expect(access).toHaveBeenCalledTimes(2)
-    access.mockResolvedValue(false)
+    access.mockResolvedValue('denied')
     expect(await run()).toEqual({ kind: 'denied' })
+    access.mockResolvedValue('no_pin')
+    expect(await run()).toEqual({ kind: 'no_pin' })
+    // Whatever else comes back is no permission.
+    for (const other of [true, undefined, 'yes']) {
+      access.mockResolvedValue(other as never)
+      expect(await run()).toEqual({ kind: 'denied' })
+    }
     access.mockRejectedValue(new Error('modal'))
     expect(await run()).toMatchObject({ kind: 'failed' })
     expect(writer.asked).toHaveLength(2)
@@ -99,11 +107,11 @@ describe('writeNewRecipe', () => {
         signal: cancel.signal,
         access: async () => {
           cancel.abort()
-          return true
+          return 'allowed'
         },
       })
       expect(await run()).toEqual({ kind: 'cancelled' })
-      const access = vi.fn(async () => true)
+      const access = vi.fn(async (): Promise<AiAccess> => 'allowed')
       expect(await request(answered(GOOD_ANSWER), { signal: cancel.signal, access }).run()).toEqual({ kind: 'cancelled' })
       expect(access).not.toHaveBeenCalled()
       expect(writer.asked).toEqual([])

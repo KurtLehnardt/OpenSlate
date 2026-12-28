@@ -2,14 +2,15 @@
  * The words around a generated recipe (docs/specs/recipe-ideas.md 5.5, 8.1 and 8.2). Pure. No sentence
  * here promises anything about an allergy: the check is a filter that can miss something.
  */
-import type { RecipeProblem, RemovedAdvice, ReviewItem } from '@skylite/shared'
+import { unknownFoodText, type NamedRules, type RecipeProblem, type RemovedAdvice, type ReviewItem } from '@skylite/shared'
 
 export const AI_MARK = 'Written by AI'
 export const REVIEW_TITLE = 'Written by AI. Read it before you cook.'
 export const REVIEW_TEXT =
   'OpenSlate checked the ingredients against the family’s food settings. It cannot see hidden ingredients in a sauce or a spice mix, so check labels.'
 export const CHECK_THESE = 'Check these ingredients'
-export const CONFIRM_LABEL = 'I checked these ingredients'
+export const CONFIRM_TITLE = 'Before you save'
+export const CONFIRM_LABEL = 'I checked the ingredients and the steps'
 export const COOK_THROUGH = 'Cook meat, poultry, fish and eggs all the way through. Use a food thermometer.'
 export const NOT_CHECKED = 'This recipe could not be checked.'
 
@@ -23,9 +24,22 @@ export function reviewLine(item: ReviewItem): string {
     case 'unlisted':
       return `"${item.name}": a step uses it, but it is not in the ingredient list.`
     case 'words':
-      return `OpenSlate does not know ${item.words.length === 1 ? 'this word' : 'these words'} in the text: ${item.words.map((w) => `"${w}"`).join(', ')}.`
+      return `${item.words.length === 1 ? 'This word' : 'These words'} can mean a food that is not in the ingredient list: ${item.words.map((w) => `"${w}"`).join(', ')}.`
+    case 'claim':
+      return `"${item.name}": OpenSlate did not check what this title promises.`
   }
 }
+
+/** What the person compares the recipe with: the family's own rules, by name. */
+export function checkForText({ leaveOut, diets }: NamedRules): string[] {
+  const out = ['OpenSlate cannot recognize every food. Read the ingredients and the steps above.']
+  if (leaveOut.length > 0) out.push(`Check them for: ${leaveOut.join(', ')}.`)
+  if (diets.length > 0) out.push(`Check that they are: ${diets.join(', ')}.`)
+  return out
+}
+
+/** A food to leave out that OpenSlate does not know. */
+export const notEnforcedText = unknownFoodText
 
 export function removedText(removed: readonly RemovedAdvice[]): string[] {
   const out: string[] = []

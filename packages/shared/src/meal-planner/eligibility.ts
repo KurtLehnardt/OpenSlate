@@ -1,6 +1,6 @@
 import { exclusionTermSteps, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type Analyzer, type ExclusionTerm } from './analyze'
 import { breaksVegDiet, dietaryRules, dietBreaker, type DietaryRules } from './dietary'
-import { readFoodEntry, type FoodTerm } from './food-entries'
+import { readFoodEntry, unknownFoodText, type FoodTerm } from './food-entries'
 import { finish, type Steps } from './steps'
 import { PLAN_SLOTS, type ExcludedRecipe, type PlannerConstraints, type PlanWarning, type PlannerRecipe, type PlanSlot } from './types'
 
@@ -77,7 +77,7 @@ function dietWarnings(given: unknown, diet: DietaryRules): PlanWarning[] {
 
 /** What was not understood in the household's food settings: diets first, then foods to leave out. */
 export function settingsWarnings(constraints: FoodConstraints, rules: Pick<FoodRules, 'diet' | 'unknownFoods'>): PlanWarning[] {
-  const foods = rules.unknownFoods.map((name): PlanWarning => ({ code: 'invalid_input', message: `"${name}" is not a food this app knows. Only recipes with exactly this name are left out.` }))
+  const foods = rules.unknownFoods.map((name): PlanWarning => ({ code: 'invalid_input', message: unknownFoodText(name) }))
   return [...dietWarnings(constraints.dietaryRestrictions, rules.diet), ...foods]
 }
 

@@ -71,6 +71,9 @@ function meaning(part: string): FoodTerm[] | null {
   return terms.every((t) => allergenGroup(t.name) !== undefined || t.name === 'seed') ? terms : null
 }
 
+/** What to tell a family about an entry that is `unknown`. */
+export const unknownFoodText = (name: string): string => `"${name}" is not a food this app knows. Only recipes with exactly this name are left out.`
+
 export function readFoodEntry(entry: string): FoodEntry {
   const shown = entry.trim()
   const all = wordsIn(entry).length
@@ -85,3 +88,6 @@ export function readFoodEntry(entry: string): FoodEntry {
   if (all > 0 && terms.length === 1 && unknown.length === 0) unknown.push(shown)
   return { terms, unknown }
 }
+
+/** The parts of a family's foods to leave out that no list knows, for the screen where they are typed. */
+export const unknownFoods = (entries: readonly string[]): string[] => [...new Set(entries.flatMap((e) => readFoodEntry(e).unknown))]

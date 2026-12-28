@@ -11,12 +11,12 @@ import { getRepos } from '../lib/db/client'
 import type { MealRecord } from '../lib/db/rows'
 import { logError } from '../lib/logger'
 import { occurrencesBySlot } from '../lib/meal-repeat'
+import { foodSettings, type FoodSettings } from '../lib/recipe-ideas/food-settings'
 import { runInPieces } from '../lib/recipe-ideas/pieces'
 import { planIdea, undoPlanIdea, type PlanIdeaResult } from '../lib/recipe-ideas/plan-idea'
 import { dismissedOn } from '../lib/recipe-ideas/store'
 import {
   dayAfter,
-  foodSettings,
   hasDinner,
   historyThrough,
   ideaDay,
@@ -25,13 +25,13 @@ import {
   nextIdeaTime,
   sameSources,
   suitableIdeas,
-  type FoodSettings,
   type Idea,
   type IdeaDay,
   type IdeaResult,
   type IdeaSources,
   type IdeaTime,
 } from '../lib/recipe-ideas/suggestions'
+import { DAMAGED_SETTINGS } from '../lib/recipe-ideas/words'
 import { presentation } from '../lib/screensaver/presented'
 import { usableZone } from '../lib/taskDay'
 import { parseWallClock, toWallClock } from '../lib/wallclock'
@@ -227,7 +227,10 @@ export function useSuggestions(active = true): Suggestions {
     [active, made, day, recipes, food, never, dismissed]
   )
   const answered = made !== null && sources !== null && sameSources(made.sources, sources)
-  const warnings = useMemo(() => (made?.sources.food.rulesKey === food.rulesKey ? made.result.warnings.map((w) => w.message) : []), [made, food.rulesKey])
+  const warnings = useMemo(
+    () => [...(food.damaged ? [DAMAGED_SETTINGS] : []), ...(made?.sources.food.rulesKey === food.rulesKey ? made.result.warnings.map((w) => w.message) : [])],
+    [made, food.rulesKey, food.damaged]
+  )
 
   const busy = useRef(false)
   // By the clock that only runs forward: the time of day can be set back.
@@ -273,7 +276,7 @@ export function useSuggestions(active = true): Suggestions {
     ideas,
     empty: recipes?.length === 0 ? 'no_recipes' : answered ? made.result.empty : null,
     warnings,
-    foodRules: constraints.excludeIngredients!.length + constraints.dietaryRestrictions!.length + constraints.includeTags!.length + constraints.excludeTags!.length > 0,
+    foodRules: food.damaged || constraints.excludeIngredients.length + constraints.dietaryRestrictions.length + constraints.includeTags.length + constraints.excludeTags.length > 0,
     dinnerName: food.dinnerName,
     planning,
     plan,

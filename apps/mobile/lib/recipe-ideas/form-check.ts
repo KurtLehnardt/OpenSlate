@@ -2,9 +2,9 @@
  * The check of a generated recipe while a person changes it in the form (app/recipe/new.tsx). Pure.
  * It reads the same lines that Save stores, and never throws.
  */
-import { checkGeneratedRecipe, type RecipeCheck, type ReviewItem } from '@skylite/shared'
+import { checkGeneratedRecipe, type RecipeCheck } from '@skylite/shared'
 import { splitLines } from '../recipe-form'
-import { foodSettings } from './food-settings'
+import { rulesForCheck } from './food-settings'
 
 export interface FormText {
   title: string
@@ -27,7 +27,7 @@ export function checkForm(form: FormText, household: { settings?: unknown } | nu
         ingredients: splitLines(form.ingredients),
         steps: splitLines(form.instructions),
       },
-      foodSettings(household.settings),
+      rulesForCheck(household.settings),
       { edited: true },
     )
   } catch {
@@ -35,16 +35,19 @@ export function checkForm(form: FormText, household: { settings?: unknown } | nu
   }
 }
 
+/** A check that let the recipe through. */
+export type PassedCheck = Extract<RecipeCheck, { ok: true }>
+
 /**
- * What a tick stands for: exactly these things to look at. When a change adds, removes or renames one,
- * the key is another and the tick no longer counts.
+ * What a tick stands for: a person compared exactly this text with exactly these rules and things to look at. A
+ * change of the text or of the family's food settings makes another key, and the tick no longer counts.
  */
-export const reviewKey = (review: readonly ReviewItem[]): string => JSON.stringify(review)
+export const reviewKey = ({ recipe, rules, notEnforced, unconfirmed, review }: PassedCheck): string => JSON.stringify([recipe, rules, notEnforced, unconfirmed, review])
 
 export type SaveDecision = 'save' | 'rejected' | 'needs_tick'
 
-/** Whether a generated recipe may be saved: only when the check passed, and what it lists was ticked. */
+/** Whether a generated recipe may be saved: only when the check passed, and in a household with food rules only with the tick. */
 export function decideSave(check: RecipeCheck, tickedKey: string | null): SaveDecision {
   if (!check.ok) return 'rejected'
-  return check.mustConfirm && tickedKey !== reviewKey(check.review) ? 'needs_tick' : 'save'
+  return check.mustConfirm && tickedKey !== reviewKey(check) ? 'needs_tick' : 'save'
 }

@@ -26,19 +26,19 @@ const family =
 const NO_PEANUTS = { meal_plan: { exclude_ingredients: ['peanut'] } }
 
 const WITH_PASTE: RecipeAnswer = { ...GOOD_ANSWER, ingredients: [...GOOD_ANSWER.ingredients, '1 tbsp curry paste', '1 pinch asafoetida'] }
-const TICK = 'I checked these ingredients'
+const TICK = 'I checked the ingredients and the steps'
 
 /** What the coming screen does with the answer of a model. */
 async function open(app: App, answer: RecipeAnswer): Promise<NewRecipeResult> {
   const { writeNewRecipe } = await import('../../lib/recipe-ideas/new-recipe')
-  const { foodSettings } = await import('../../lib/recipe-ideas/food-settings')
+  const { rulesForCheck } = await import('../../lib/recipe-ideas/food-settings')
   const { setPendingDraft } = await import('../../lib/recipe-import/draft')
   const repos = await app.repos()
   const result = await writeNewRecipe({
     writer: fakeWriter(answered(answer)),
     payload: PAYLOAD,
-    access: async () => true,
-    rules: async () => foodSettings((await repos.households.get())?.settings),
+    access: async () => 'allowed',
+    rules: async () => rulesForCheck((await repos.households.get())?.settings),
     signal: new AbortController().signal,
   })
   if (result.kind === 'review') {
@@ -56,7 +56,7 @@ describe('journey 11: the review of a generated recipe', () => {
     const app = await renderApp({ seed: family(NO_PEANUTS) })
     await app.navigate('/recipe')
     await open(app, WITH_PASTE)
-    for (const text of ['Written by AI. Read it before you cook.', ALLERGY_DISCLAIMER, 'Check these ingredients (2)', '"curry paste": read the label.', '"asafoetida": OpenSlate does not know this ingredient.']) {
+    for (const text of ['Written by AI. Read it before you cook.', ALLERGY_DISCLAIMER, 'OpenSlate cannot recognize every food. Read the ingredients and the steps above.', 'Check them for: peanut.', 'Check these ingredients (2)', '"curry paste": read the label.', '"asafoetida": OpenSlate does not know this ingredient.']) {
       expect(app.screen.has(text)).toBe(true)
     }
     expect(app.screen.has(/Use a food thermometer/)).toBe(true)
@@ -107,7 +107,16 @@ describe('journey 11: the review of a generated recipe', () => {
 
     await app.type('Instructions, one step per line', WITH_PASTE.steps.join('\n'))
     await app.type('Ingredients, one per line', GOOD_ANSWER.ingredients.join('\n'))
+    // Nothing is left to look at, and the family's rules still need a person.
     expect(app.screen.has(/Check these ingredients/)).toBe(false)
+    expect(app.screen.has('Check them for: peanut.')).toBe(true)
+    expect(canSave(app)).toBe(false)
+    await app.press(TICK)
+    expect(canSave(app)).toBe(true)
+    // A tick is for the text that was read.
+    await app.type('Instructions, one step per line', `${WITH_PASTE.steps.join('\n')}\nServe warm.`)
+    expect(canSave(app)).toBe(false)
+    await app.press(TICK)
     await app.press('Save recipe')
     expect(recipes(app)).toHaveLength(1)
   })
@@ -116,6 +125,8 @@ describe('journey 11: the review of a generated recipe', () => {
     const app = await renderApp({ seed: family({}) })
     await app.navigate('/recipe')
     await open(app, GOOD_ANSWER)
+    // A family without food rules has nothing to compare, so there is no box.
+    expect(app.screen.queryByLabel(TICK)).toBeNull()
     expect(canSave(app)).toBe(true)
     // Past the change bus, as if the change had not reached the screen.
     const { getDb } = await import('../../lib/db/client')
@@ -163,10 +174,34 @@ describe('journey 11: the review of a generated recipe', () => {
     await open(app, { ...GOOD_ANSWER, steps: [...GOOD_ANSWER.steps, 'Store in the fridge for 3 days.'] })
     expect(app.screen.has('OpenSlate removed a storage tip.')).toBe(true)
     expect(app.screen.has('OpenSlate cannot confirm that this is kosher. Add the tag yourself if it is.')).toBe(true)
+    expect(app.screen.has('Check that they are: kosher.')).toBe(true)
     expect((app.screen.getByLabel('Instructions, one step per line') as HTMLTextAreaElement).value).not.toContain('Store')
+    await app.press(TICK)
     await app.press('Save recipe')
     expect(recipes(app)).toMatchObject([{ tags: '[]', source: 'ai_generated' }])
   })
+})
+
+it('a food that the app does not know is said on the review and in the settings, and new rules take the tick away', async () => {
+  const app = await renderApp({ seed: family({ meal_plan: { exclude_ingredients: ['blorf'] } }) })
+  await app.navigate('/recipe')
+  await open(app, GOOD_ANSWER)
+  const unknown = '"blorf" is not a food this app knows. Only recipes with exactly this name are left out.'
+  expect(app.screen.has('Check them for: blorf.')).toBe(true)
+  expect(app.screen.has(unknown)).toBe(true)
+  await app.press(TICK)
+  expect(canSave(app)).toBe(true)
+  const { getRepos } = await import('../../lib/db/client')
+  await act(async () => void (await (await getRepos()).households.patchSettings({ meal_plan: { exclude_ingredients: ['blorf', 'kiwi'] } })))
+  await app.advance(1000)
+  expect(app.screen.has('Check them for: blorf, kiwi.')).toBe(true)
+  expect(canSave(app)).toBe(false)
+  await app.press('Cancel and throw away')
+  await app.answerAlert('Throw away')
+  await app.navigate('/settings/meal-planning')
+  expect(app.screen.has(unknown)).toBe(true)
+  // The calendar behind watches for pauses for ten seconds after it read ahead.
+  await app.advance(11_000)
 })
 
 describe('journey 13: the PIN for each request', () => {
@@ -226,6 +261,30 @@ describe('journey 13: the PIN for each request', () => {
     await app.advance(30_000)
     expect(denied()).toEqual({ kind: 'denied' })
     expect(writer.asked).toHaveLength(2)
+  })
+
+  it('a shared display without a PIN sends nothing, also with the profile of a parent', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seedHousehold(ctx)
+        await ctx.driver.run(`INSERT OR REPLACE INTO kv (key, value) VALUES ('device.mode', 'shared')`)
+      },
+    })
+    const { writeNewRecipe } = await import('../../lib/recipe-ideas/new-recipe')
+    const { requireAiAccess } = await import('../../lib/recipe-ideas/ai-access')
+    const { effectiveDeviceMode } = await import('../../lib/device-mode-store')
+    const { getDb } = await import('../../lib/db/client')
+    const writer = fakeWriter(answered(GOOD_ANSWER))
+    const result = await writeNewRecipe({
+      writer,
+      payload: PAYLOAD,
+      access: () => requireAiAccess({ role: 'admin' }, async () => effectiveDeviceMode(await getDb(), { isPad: true })),
+      rules: async () => ({}),
+      signal: new AbortController().signal,
+    })
+    expect(result).toEqual({ kind: 'no_pin' })
+    expect(app.screen.queryByLabel('Unlock')).toBeNull()
+    expect(writer.asked).toEqual([])
   })
 })
 

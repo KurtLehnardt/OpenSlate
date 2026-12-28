@@ -53,8 +53,8 @@ import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type GeneratedDraft, t
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
 import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { GeneratedReview } from '../../components/recipe-ideas/GeneratedReview';
-import { CHECK_THESE, CONFIRM_LABEL, cannotSaveText } from '../../lib/recipe-ideas/check-text';
+import { GeneratedConfirm, GeneratedReview } from '../../components/recipe-ideas/GeneratedReview';
+import { CONFIRM_LABEL, cannotSaveText } from '../../lib/recipe-ideas/check-text';
 import { checkForm, decideSave, reviewKey } from '../../lib/recipe-ideas/form-check';
 
 /**
@@ -286,7 +286,7 @@ export default function RecipeFormScreen() {
         const now = checkForm({ title, description, ingredients, instructions }, await (await getRepos()).households.get());
         const decision = decideSave(now, tickedKey);
         if (decision !== 'save') {
-          Alert.alert('Recipe not saved', now.ok ? `${CHECK_THESE}, then tick "${CONFIRM_LABEL}".` : cannotSaveText(now.problem));
+          Alert.alert('Recipe not saved', now.ok ? `Read the ingredients and the steps, then tick "${CONFIRM_LABEL}".` : cannotSaveText(now.problem));
           return;
         }
       }
@@ -351,14 +351,7 @@ export default function RecipeFormScreen() {
           </View>
         ) : null}
 
-        {check && generated ? (
-          <GeneratedReview
-            check={check}
-            removed={generated.removed}
-            ticked={check.ok && tickedKey === reviewKey(check.review)}
-            onTick={(on) => setTickedKey(on && check.ok ? reviewKey(check.review) : null)}
-          />
-        ) : null}
+        {check && generated ? <GeneratedReview check={check} removed={generated.removed} /> : null}
 
         {imported && !generated ? (
           <View style={styles.notice} accessibilityRole="summary">
@@ -494,6 +487,13 @@ export default function RecipeFormScreen() {
           accessibilityLabel="Instructions, one step per line"
           multiline
         />
+        {check ? (
+          <GeneratedConfirm
+            check={check}
+            ticked={check.ok && tickedKey === reviewKey(check)}
+            onTick={(on) => setTickedKey(on && check.ok ? reviewKey(check) : null)}
+          />
+        ) : null}
 
         <Text style={styles.label}>Tags (optional)</Text>
         <ChipSelect

@@ -27,6 +27,7 @@ export {
 } from './suggest'
 export { ideaSentences, toBuyText, type ReasonFacts, type Sentence, type SentenceCode } from './reasons'
 export { type FoodConstraints, type VersionedRecipe } from './eligibility'
+export { unknownFoodText, unknownFoods } from './food-entries'
 export { DIETARY_RESTRICTIONS, dietaryRules, dietBreaker, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
 export { dietaryProblem } from './check'
 export {

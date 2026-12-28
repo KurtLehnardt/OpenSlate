@@ -1,8 +1,8 @@
 import { createSuggestCache } from '@skylite/shared'
 import { describe, expect, it } from 'vitest'
 import type { MealRecord, MealSeriesRecord } from '../db/rows'
+import { foodSettings } from './food-settings'
 import {
-  foodSettings,
   historyThrough,
   ideaDay,
   ideaSteps,

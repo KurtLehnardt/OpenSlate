@@ -7,6 +7,7 @@
  */
 import { checkGeneratedRecipe, type FoodConstraints, type RecipeProblem } from '@skylite/shared'
 import { draftFromGenerated, type ImportDraft } from '../recipe-import/review'
+import type { AiAccess } from './ai-access'
 import type { AiErrorCode, RecipeOnlyWriter, RecipePayload } from './writer'
 
 export type NewRecipeResult =
@@ -18,14 +19,16 @@ export type NewRecipeResult =
   | { kind: 'failed'; code: AiErrorCode; message: string }
   /** No parent agreed. No request was made. */
   | { kind: 'denied' }
+  /** A shared display without a PIN. No request was made: show NO_PIN_TITLE and NO_PIN_TEXT (ai-access.ts). */
+  | { kind: 'no_pin' }
   | { kind: 'cancelled' }
 
 export interface NewRecipeRequest {
   writer: RecipeOnlyWriter
   payload: RecipePayload
   /** `requireAiAccess` with the current member. It is asked for every request. */
-  access: () => Promise<boolean>
-  /** Reads the family's food settings (`foodSettings`). Called when the answer is there, so a change made meanwhile counts. */
+  access: () => Promise<AiAccess>
+  /** Reads the family's food settings (`rulesForCheck`). Called when the answer is there, so a change made meanwhile counts. When it throws, the recipe is rejected. */
   rules: () => Promise<FoodConstraints>
   signal: AbortSignal
 }
@@ -36,7 +39,8 @@ const UNEXPECTED: NewRecipeResult = { kind: 'failed', code: 'provider_problem', 
 export async function writeNewRecipe({ writer, payload, access, rules, signal }: NewRecipeRequest): Promise<NewRecipeResult> {
   try {
     if (signal.aborted) return { kind: 'cancelled' }
-    if ((await access()) !== true) return { kind: 'denied' }
+    const allowed = await access()
+    if (allowed !== 'allowed') return { kind: allowed === 'no_pin' ? 'no_pin' : 'denied' }
     // The person can have closed the screen while the PIN pad was open.
     if (signal.aborted) return { kind: 'cancelled' }
     const answer = await writer.generateJson('recipe', payload, signal)

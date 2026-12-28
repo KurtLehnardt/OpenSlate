@@ -11,83 +11,24 @@
 import {
   dayToDate,
   dayNumber,
-  isDietaryRestriction,
   isSectionHeader,
   normalizeIngredientName,
-  normalizeTag,
   parseIngredientLine,
   startSuggestMeals,
   suggestionDay,
   TOMORROW_MINUTE,
   TOO_LATE_MINUTE,
   type SuggestCache,
-  type SuggestInput,
   type SuggestResult,
   type Suggestion,
   type VersionedRecipe,
 } from '@skylite/shared'
 import type { MealRecord, MealSeriesRecord, PantryItemRecord, RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from '../meal-plan/apply'
-import { categoriesFromOverrides, categoryName, isHidden } from '../meal-plan/categories'
-import { resolveMealPlanSettings } from '../meal-plan/settings'
-import { getMealPreferences } from '../meal-prefs'
 import { slotKeyOf } from '../meal-repeat'
+import { IDEA_SLOT, type FoodSettings } from './food-settings'
 import { mealHistorySteps, UPCOMING_DAYS, type MealHistoryRows } from './history'
 import { ideaStock } from './stock'
-
-/** The meal the suggestions are for. */
-export const IDEA_SLOT = 'dinner'
-
-// --- the food settings ----------------------------------------------------------------------------------------------
-
-export interface FoodSettings {
-  constraints: SuggestInput['constraints'] & { noRepeatDays: number }
-  cuisines: string[]
-  staples: string[]
-  /** The household's name for dinner. */
-  dinnerName: string
-  /** The dinner category is hidden: nothing is suggested. */
-  hidden: boolean
-  /** What decides which recipes the family may eat, as text. Two settings with the same text leave out the same recipes. */
-  rulesKey: string
-}
-
-/**
- * The diets as they are stored, for the engine. `getMealPreferences` drops a diet it does not know; here it stays in,
- * because the engine then says that nothing is enforced for it, and a person has to hear that.
- */
-function dietsToEnforce(settings: unknown): readonly string[] {
-  const known = getMealPreferences(settings).dietaryRestrictions
-  const object = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
-  const root = object(settings)
-  const raw = object(root.meal_preferences).dietary_restrictions ?? root.meal_dietary_restrictions
-  if (raw === undefined || raw === null) return known
-  const list = typeof raw === 'string' ? [raw] : raw
-  // Not a list at all: handed on as it is, so that the engine warns.
-  if (!Array.isArray(list)) return known.length > 0 ? known : (raw as never)
-  return [...known, ...list.filter((r) => !isDietaryRestriction(normalizeTag(r))).map(String)]
-}
-
-export function foodSettings(settings: unknown): FoodSettings {
-  const plan = resolveMealPlanSettings(settings)
-  const constraints = {
-    includeTags: plan.diet,
-    excludeTags: plan.excludeTags,
-    excludeIngredients: plan.excludeIngredients,
-    dietaryRestrictions: dietsToEnforce(settings) as string[],
-    noRepeatDays: plan.noRepeatDays,
-  }
-  const categories = categoriesFromOverrides(plan.categories)
-  const { noRepeatDays: _window, ...rules } = constraints
-  return {
-    constraints,
-    cuisines: getMealPreferences(settings).cuisines,
-    staples: plan.staples,
-    dinnerName: categoryName(categories, IDEA_SLOT),
-    hidden: isHidden(categories, IDEA_SLOT),
-    rulesKey: JSON.stringify(rules),
-  }
-}
 
 // --- the time -------------------------------------------------------------------------------------------------------
 

@@ -10,7 +10,8 @@ import type { Repos } from '../db/repos/types'
 import type { MealRecord } from '../db/rows'
 import { planSlot } from '../meal-picker'
 import { occurrencesBySlot, slotKeyOf } from '../meal-repeat'
-import { foodSettings, IDEA_SLOT, ideaRecipe } from './suggestions'
+import { foodSettings, IDEA_SLOT } from './food-settings'
+import { ideaRecipe } from './suggestions'
 
 export type PlanIdeaResult =
   | { outcome: 'planned'; meal: MealRecord }
