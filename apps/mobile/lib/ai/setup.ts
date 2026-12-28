@@ -26,6 +26,9 @@ export function consentState(consent: AiConsent | null, provider: ProviderId): C
 
 /** What the test found. The test only asks for the list of models, which is free and sends no recipe data. */
 export function testMessage(result: Result<ModelInfo[]>, chosen: ModelInfo): { works: boolean; text: string } {
+  // The general sentences for these two speak of a bill. This request is free.
+  if (!result.ok && result.code === 'cancelled') return { works: false, text: 'The test was stopped.' }
+  if (!result.ok && result.code === 'timeout') return { works: false, text: 'The AI provider took too long to answer. Please try again later.' }
   if (!result.ok) return { works: false, text: result.message }
   if (result.value.length === 0) return { works: false, text: 'The key works, but it cannot use any model that OpenSlate needs.' }
   if (!result.value.some((m) => m.id === chosen.id)) return { works: false, text: `The key works, but it cannot use ${chosen.name}. Choose another model below.` }

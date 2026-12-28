@@ -34,6 +34,8 @@ describe('the result of the test', () => {
   it('says a failure in its fixed sentence', () => {
     const failure = fail('key_refused')
     expect(testMessage(failure, OPUS)).toEqual({ works: false, text: failure.message })
+    // The test is free, so nothing about a bill.
+    for (const code of ['cancelled', 'timeout'] as const) expect(testMessage(fail(code), OPUS).text).not.toMatch(/bill/)
   })
 })
 

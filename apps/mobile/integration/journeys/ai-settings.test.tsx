@@ -242,6 +242,7 @@ describe('journey 12: taking it back', () => {
     await pinIfAsked(app)
     await app.answerAlert('Withdraw, keep the key')
     expect(app.screen.has('Asking Anthropic...')).toBe(false)
+    expect(app.screen.has('Your consent is withdrawn. Nothing is sent any more.')).toBe(true)
     expect(kv(app, 'ai.consent')).toBeNull()
     expect(app.natives.keychain.get(KEY_NAME)).toBe(KEY)
     const { aiGuard } = await import('../../components/ai/aiRuntime')
@@ -263,6 +264,7 @@ describe('journey 12: taking it back', () => {
     const { app } = await running()
     await app.press('Cancel')
     expect(app.screen.has('Asking Anthropic...')).toBe(false)
+    expect(app.screen.has('The test was stopped.')).toBe(true)
   })
 
   it('switching Labs off offers to remove the key; a kept key can be removed later, and then the row is gone', async () => {

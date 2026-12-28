@@ -105,11 +105,12 @@ export default function AiSettingsScreen() {
     else router.replace('/(tabs)/more' as never)
   }, [saved, router])
 
-  /** Runs one change after the check, tells about a failure, and reads everything again. */
-  const change = async (check: Promise<boolean>, action: () => Promise<string | null>) => {
+  /** Runs one change after the check, tells about a failure, and reads everything again. An empty text leaves the message as it is. */
+  const change = async (check: Promise<boolean>, action: () => Promise<string>) => {
     if (!(await check)) return
     try {
-      setMessage(await action())
+      const text = await action()
+      if (text) setMessage(text)
     } catch (err) {
       logError('ai-settings', err)
       setMessage('Something went wrong. Please try again.')
@@ -188,7 +189,8 @@ export default function AiSettingsScreen() {
       try {
         const result = await aiGuard.listModels(provider, cancel.signal)
         if (result.ok) setModels(result.value)
-        return testMessage(result, model).text
+        // What stopped the test says it better: Withdraw consent and Remove key have a message of their own.
+        return cancel.signal.aborted || result.ok || result.code !== 'cancelled' ? testMessage(result, model).text : ''
       } finally {
         testing.current = null
         setBusy(null)
