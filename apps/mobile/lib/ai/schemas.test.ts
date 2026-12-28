@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+import { AI_ERRORS, fail, type AiErrorCode } from './errors'
+import { ALIASES, SCHEMAS, readAnswer, readFoods } from './schemas'
+import { PLAN_ANSWER, RECIPE_ANSWER } from './testing/fakes'
+
+const plan = (v: unknown) => readAnswer('plan', typeof v === 'string' ? v : JSON.stringify(v))
+const recipe = (v: unknown) => readAnswer('recipe', typeof v === 'string' ? v : JSON.stringify(v))
+const choice = PLAN_ANSWER.choices[0]
+
+describe('the errors', () => {
+  it.each(Object.entries(AI_ERRORS))('%s is one plain sentence', (_code, sentence) => {
+    expect(sentence).toMatch(/^[A-Z][^.!?]*\.$/)
+  })
+  it('a failure has the sentence of its code and nothing else', () => {
+    expect(fail('busy')).toEqual({ ok: false, code: 'busy' satisfies AiErrorCode, message: AI_ERRORS.busy, usage: null })
+  })
+})
+
+describe('the schemas', () => {
+  /** Keywords the API answers with HTTP 400 (schema-rules, Unsupported features), or does not enforce. */
+  const FORBIDDEN = ['maxItems', 'minItems', 'uniqueItems', 'minimum', 'maximum', 'multipleOf', 'minLength', 'maxLength', 'oneOf', 'not', 'nullable']
+
+  function walk(node: unknown, visit: (o: Record<string, unknown>) => void) {
+    if (typeof node !== 'object' || node === null) return
+    if (!Array.isArray(node)) visit(node as Record<string, unknown>)
+    for (const v of Object.values(node)) walk(v, visit)
+  }
+
+  it.each(Object.entries(SCHEMAS))('%s uses only what the API supports, and closes every object', (_name, schema) => {
+    walk(schema, (o) => {
+      for (const k of FORBIDDEN) expect(Object.keys(o)).not.toContain(k)
+      if (o.type === 'object') {
+        expect(o.additionalProperties).toBe(false)
+        expect(o.required).toEqual(Object.keys(o.properties as object))
+      }
+    })
+  })
+
+  it('always names the aliases r1 to r60', () => {
+    expect(ALIASES).toHaveLength(60)
+    expect(JSON.stringify(SCHEMAS.plan)).toContain('"r60"')
+    expect(JSON.stringify(SCHEMAS.plan)).not.toContain('"r61"')
+  })
+})
+
+describe('reading a plan', () => {
+  it('reads a valid answer, and an empty one', () => {
+    expect(plan(PLAN_ANSWER)).toEqual(PLAN_ANSWER)
+    expect(plan({ choices: [] })).toEqual({ choices: [] })
+  })
+
+  it('evens out only the capitalization of the fixed words', () => {
+    expect(plan({ choices: [{ weekday: 'Monday', meal: 'DINNER', recipe: 'R1' }] })).toEqual(PLAN_ANSWER)
+  })
+
+  it.each<[string, unknown]>([
+    ['no JSON', 'Here is your plan!'],
+    ['half a JSON', JSON.stringify(PLAN_ANSWER).slice(0, -4)],
+    ['JSON inside a code fence', '```json\n' + JSON.stringify(PLAN_ANSWER) + '\n```'],
+    ['nothing', ''],
+    ['null', 'null'],
+    ['a list', [choice]],
+    ['a missing list', {}],
+    ['an extra field', { ...PLAN_ANSWER, note: 'x' }],
+    ['an extra field in a choice', { choices: [{ ...choice, reason: 'x' }] }],
+    ['a missing field in a choice', { choices: [{ weekday: 'monday', meal: 'dinner' }] }],
+    ['an empty alias', { choices: [{ ...choice, recipe: '' }] }],
+    ['an alias that does not exist', { choices: [{ ...choice, recipe: 'r61' }] }],
+    ['a title in place of an alias', { choices: [{ ...choice, recipe: 'Tomato soup' }] }],
+    ['a number in place of an alias', { choices: [{ ...choice, recipe: 1 }] }],
+    ['another meal', { choices: [{ ...choice, meal: 'brunch' }] }],
+    ['a date in place of a weekday', { choices: [{ ...choice, weekday: '2026-12-28' }] }],
+    ['one bad choice among good ones', { choices: [choice, { ...choice, recipe: 'r0' }] }],
+    ['more choices than a week has places', { choices: Array.from({ length: 29 }, () => choice) }],
+  ])('throws away %s', (_name, v) => {
+    expect(plan(v)).toBeUndefined()
+  })
+})
+
+describe('reading a recipe', () => {
+  it('reads a valid answer', () => {
+    expect(recipe(RECIPE_ANSWER)).toEqual(RECIPE_ANSWER)
+  })
+
+  it.each<[string, unknown]>([
+    ['an empty title', { ...RECIPE_ANSWER, title: ' ' }],
+    ['a title of 101 characters', { ...RECIPE_ANSWER, title: 'a'.repeat(101) }],
+    ['an empty description', { ...RECIPE_ANSWER, description: '' }],
+    ['one ingredient', { ...RECIPE_ANSWER, ingredients: ['eggs'] }],
+    ['300 ingredients', { ...RECIPE_ANSWER, ingredients: Array.from({ length: 300 }, (_, i) => `food ${i}`) }],
+    ['an empty ingredient', { ...RECIPE_ANSWER, ingredients: ['eggs', ''] }],
+    ['a line of 501 characters', { ...RECIPE_ANSWER, ingredients: ['eggs', 'a'.repeat(501)] }],
+    ['a control character', { ...RECIPE_ANSWER, ingredients: ['eggs', 'pea\u0000nut'] }],
+    ['no steps', { ...RECIPE_ANSWER, steps: [] }],
+    ['41 steps', { ...RECIPE_ANSWER, steps: Array.from({ length: 41 }, () => 'Stir.') }],
+    ['steps as one text', { ...RECIPE_ANSWER, steps: 'Stir.' }],
+    ['ingredients as objects', { ...RECIPE_ANSWER, ingredients: [{ name: 'eggs' }, { name: 'milk' }] }],
+    ['a field nobody asked for', { ...RECIPE_ANSWER, storage: 'Keeps for a week' }],
+  ])('throws away %s', (_name, v) => {
+    expect(recipe(v)).toBeUndefined()
+  })
+})
+
+describe('reading the foods of a photo', () => {
+  it('reads names, and an empty list', () => {
+    expect(readFoods('{"foods":["eggs","milk"]}')).toEqual(['eggs', 'milk'])
+    expect(readFoods('{"foods":[]}')).toEqual([])
+  })
+  it.each([['{"foods":["eggs",""]}'], ['{"foods":"eggs"}'], [JSON.stringify({ foods: ['a'.repeat(61)] })], [JSON.stringify({ foods: Array(61).fill('egg') })], ['["eggs"]']])(
+    'throws away %.40s',
+    (raw) => {
+      expect(readFoods(raw)).toBeUndefined()
+    }
+  )
+})

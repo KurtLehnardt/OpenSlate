@@ -1,0 +1,121 @@
+/**
+ * The JSON schemas sent to a provider, and the strict reading of the answers.
+ *
+ * The schemas are fixed. Anthropic keeps a schema for up to 24 hours, apart from the conversation, so
+ * nothing of the household may be in one: the aliases are always r1 to r60, however many are sent.
+ * The API rejects maxItems and number limits (HTTP 400) and does not enforce string lengths, so none of
+ * these is in a schema and all of them are checked here.
+ * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
+ *
+ * An answer is used only when it is exactly valid. Nothing is repaired: no cut-off JSON is completed,
+ * no missing field is filled in and no extra field is dropped. The one thing that is evened out is the
+ * capitalization of the fixed words, because models up to Claude 5.5 may change it and the
+ * documentation says to compare without it.
+ * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
+ */
+import { PLAN_SLOTS } from '@skylite/shared'
+import { WEEKDAYS, type PlanAnswer, type RecipeAnswer, type Task, type Tasks } from './types'
+
+export const MAX_ALIASES = 60
+export const ALIASES: readonly string[] = Array.from({ length: MAX_ALIASES }, (_, i) => `r${i + 1}`)
+
+/** Seven days with every meal. */
+export const MAX_CHOICES = WEEKDAYS.length * PLAN_SLOTS.length
+export const MIN_INGREDIENTS = 2
+export const MAX_INGREDIENTS = 40
+export const MAX_STEPS = 40
+export const MAX_LINE_CHARS = 500
+export const MAX_TITLE_CHARS = 100
+export const MAX_FOODS = 60
+export const MAX_FOOD_CHARS = 60
+
+const text = { type: 'string' } as const
+const words = (values: readonly string[]) => ({ type: 'string', enum: [...values] })
+const list = (items: object) => ({ type: 'array', items })
+const object = (properties: Record<string, object>) => ({
+  type: 'object',
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false,
+})
+
+export const SCHEMAS: Readonly<Record<Task | 'photo', object>> = {
+  plan: object({
+    choices: list(object({ weekday: words(WEEKDAYS), meal: words(PLAN_SLOTS), recipe: words(ALIASES) })),
+  }),
+  recipe: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
+  photo: object({ foods: list(text) }),
+}
+
+type Reader<T> = (v: unknown) => T | undefined
+
+/** The object when it has exactly these keys, otherwise undefined. */
+function exact(v: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
+  const own = Object.keys(v)
+  return own.length === keys.length && keys.every((k) => own.includes(k)) ? (v as Record<string, unknown>) : undefined
+}
+
+function word<T extends string>(v: unknown, allowed: readonly T[]): T | undefined {
+  if (typeof v !== 'string') return undefined
+  const lower = v.toLowerCase()
+  return allowed.find((a) => a === lower)
+}
+
+/** Text that is not blank, not too long and has no control characters. */
+const line =
+  (max: number): Reader<string> =>
+  (v) =>
+    typeof v === 'string' && v.trim() !== '' && v.length <= max && !/\p{Cc}/u.test(v) ? v.trim() : undefined
+
+/** Every item must be valid: one bad item makes the whole list invalid. */
+function every<T>(v: unknown, min: number, max: number, read: Reader<T>): T[] | undefined {
+  if (!Array.isArray(v) || v.length < min || v.length > max) return undefined
+  const out: T[] = []
+  for (const item of v) {
+    const one = read(item)
+    if (one === undefined) return undefined
+    out.push(one)
+  }
+  return out
+}
+
+const readPlan: Reader<PlanAnswer> = (v) => {
+  const choices = every(exact(v, ['choices'])?.choices, 0, MAX_CHOICES, (item) => {
+    const o = exact(item, ['weekday', 'meal', 'recipe'])
+    const weekday = word(o?.weekday, WEEKDAYS)
+    const meal = word(o?.meal, PLAN_SLOTS)
+    const recipe = word(o?.recipe, ALIASES)
+    return weekday && meal && recipe ? { weekday, meal, recipe } : undefined
+  })
+  return choices && { choices }
+}
+
+const readRecipe: Reader<RecipeAnswer> = (v) => {
+  const o = exact(v, ['title', 'description', 'ingredients', 'steps'])
+  const title = line(MAX_TITLE_CHARS)(o?.title)
+  const description = line(MAX_LINE_CHARS)(o?.description)
+  const ingredients = every(o?.ingredients, MIN_INGREDIENTS, MAX_INGREDIENTS, line(MAX_LINE_CHARS))
+  const steps = every(o?.steps, 1, MAX_STEPS, line(MAX_LINE_CHARS))
+  return title && description && ingredients && steps ? { title, description, ingredients, steps } : undefined
+}
+
+const READERS: { [K in Task]: Reader<Tasks[K]['answer']> } = { plan: readPlan, recipe: readRecipe }
+
+function json(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/** The answer to a task, or undefined when it is not exactly valid. */
+export function readAnswer<K extends Task>(task: K, raw: string): Tasks[K]['answer'] | undefined {
+  return READERS[task](json(raw))
+}
+
+/** The foods seen in a photo, or undefined when the answer is not exactly valid. An empty list is valid. */
+export function readFoods(raw: string): string[] | undefined {
+  return every(exact(json(raw), ['foods'])?.foods, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
+}
