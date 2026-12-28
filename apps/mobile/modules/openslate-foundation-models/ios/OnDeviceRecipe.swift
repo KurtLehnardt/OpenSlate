@@ -38,18 +38,18 @@ extension OnDeviceModel {
   private static func recipeSchema() throws -> GenerationSchema {
     let text = DynamicGenerationSchema(type: String.self)
     let ingredient = DynamicGenerationSchema(name: "Ingredient", properties: [
-      .init(name: "amount", description: "A number such as 2 or 1/2, or empty", schema: text),
-      .init(name: "unit", description: "cup, tbsp, tsp, g, ml, or empty", schema: text),
-      .init(name: "item", description: "The food only, without amount or unit", schema: text),
+      .init(name: "amount", description: "For all servings, such as 2 or 1/2. Empty for salt and pepper", schema: text),
+      .init(name: "unit", description: "cups, tbsp, tsp, pounds, cloves, cans. Empty when the food is counted, such as 4 eggs", schema: text),
+      .init(name: "item", description: "The name of the food only", schema: text),
     ])
     let recipe = DynamicGenerationSchema(name: "Recipe", properties: [
       .init(name: "title", description: "The name of the dish", schema: text),
       .init(name: "description", description: "One short sentence", schema: text),
       .init(name: "servings", schema: DynamicGenerationSchema(type: Int.self, guides: [.range(1...12)])),
-      .init(name: "ingredients", description: "Every food that a step uses", schema: DynamicGenerationSchema(
-        arrayOf: DynamicGenerationSchema(referenceTo: "Ingredient"), minimumElements: 2, maximumElements: 15)),
-      .init(name: "steps", description: "Short steps in order", schema: DynamicGenerationSchema(
-        arrayOf: text, minimumElements: 2, maximumElements: 10)),
+      .init(name: "ingredients", description: "Every food that a step uses, also oil, salt and spices", schema: DynamicGenerationSchema(
+        arrayOf: DynamicGenerationSchema(referenceTo: "Ingredient"), minimumElements: 3, maximumElements: 15)),
+      .init(name: "steps", description: "Full sentences with the heat, the minutes and how to see that it is done", schema: DynamicGenerationSchema(
+        arrayOf: text, minimumElements: 4, maximumElements: 10)),
     ])
     return try GenerationSchema(root: recipe, dependencies: [ingredient])
   }
