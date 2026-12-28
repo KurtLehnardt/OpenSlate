@@ -143,6 +143,19 @@ A zero-width space, a joiner or a soft hyphen (`pe<U+200B>anuts`) splits a word 
 - **Unreadable is not on hand.** A line without an ingredient name ("2 cups") costs points like a missing one, and "You have everything." is then never said.
 - **Settings that are not understood** are in `warnings`, as in the planner. `constraints` is required.
 
+## A recipe that a model wrote
+
+`checkGeneratedRecipe(recipe, rules, { edited })` decides whether a person sees a generated recipe at all, and what they must look at before they save it (docs/specs/recipe-ideas.md, section 8). It is pure and deterministic, and it never throws.
+
+- **It fails closed.** An error, an unknown field, an empty list, a line it cannot read or settings it cannot read reject the recipe.
+- **It is never less strict than the planner.** The title and the ingredients go through `whyLeftOut`. A test compares both on generated households. Then the same rules read the description and every step.
+- **No word is passed over in silence.** Each word is in a list of `foods.ts` or in the lists of the allergens and diets, or it is shown to the person. So a food must never be added to `KITCHEN_WORDS`; a test guards that.
+- **A name in a step can mean a line of the list.** "Melt the butter" means the vegan butter of the list, "the pasta" the gluten-free penne. All words of the name must be in the same line, and the last one must be the thing itself: "butter" is not the butter beans.
+
+**What it cannot find.** What "the filling", "the topping" or "the liquid" in a step is, when the list does not say it. What is inside a bought product, a brand or a dish whose name does not tell, traces, and whether a food was near an allergen. Names in other languages are found only when they are in the lists; the other ones are shown as unknown words, and so is a language the app does not know. An English word that is also a food can be overlooked when it stands where a verb stands. Kosher, halal, keto, low-carb and paleo cannot be proven by words, so they are returned in `unconfirmed`. It is a convenience filter, not an allergy guarantee, and every screen that shows a result must say "check labels".
+
+**How well it finds names it was not made for.** `generated-recipe-held-out.ts` has lists of foods that were written before the check was run on them. A blind run put 412 names into 824 places: 653 were rejected, 152 shown and 19 passed in silence, 8 of them for an allergen group. The causes were removed. A new blind list of 187 names in 374 places then had 284 rejected, 90 shown and none silent. These lists have names of foods only: general words in a step ("top with the seeds") passed in silence until mutation testing found it. The lists are from one author, so a real model can still find a gap.
+
 ## Performance
 
 Measured on an Apple laptop. Hermes numbers come from the `hermes` CLI of the installed React Native (the same VM the Expo app uses), run by the test suite.
@@ -171,6 +184,7 @@ Most of the cold time is parsing ingredient lines, and in Hermes (an interpreter
 
 - `planner.ts`: `planMeals`, weights, constraints, selection.
 - `eligibility.ts`: the rules that remove a recipe, for the planner and the suggestions, and their cache.
+- `recipe-check.ts`: the check of a recipe that a model wrote (below). `recipe-advice.ts` takes storage and safety advice out of its text, and `foods.ts` has the words it reads a recipe with.
 - `suggest.ts`: `suggestMeals`, its points and its cache.
 - `reasons.ts`: the sentences under a suggestion.
 - `steps.ts`: running a calculation in pieces.

@@ -265,9 +265,9 @@ function readForm(input: unknown): AiRecipe {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return bad('fields')
   const { title, description, ingredients, steps, ...others } = input as Record<string, unknown>
   if (Reflect.ownKeys(others).length > 0 || typeof description !== 'string') return bad('fields')
-  if (typeof title !== 'string' || title.trim() === '') return bad('title')
+  if (typeof title !== 'string') return bad('title')
   if (!isTextList(ingredients) || ingredients.some((l) => l.trim() === '')) return bad('ingredients')
-  if (!isTextList(steps) || steps.length === 0 || steps.some((l) => l.trim() === '')) return bad('steps')
+  if (!isTextList(steps) || steps.some((l) => l.trim() === '')) return bad('steps')
   if (ingredients.length > MAX_GENERATED_INGREDIENTS || steps.length > MAX_GENERATED_STEPS) return bad('too_many')
   return { title, description, ingredients: [...ingredients], steps: [...steps] }
 }
@@ -331,6 +331,9 @@ const BEFORE_VERB = new Set('and then to or gently lightly finely now just caref
 const MIXTURES = new Set(['batter', 'dough', 'crust'])
 const MAKES_MIXTURE = new Set('flour starch cornstarch meal cornmeal oat polenta masa potato cauliflower egg banana almond coconut chickpea rice'.split(' '))
 
+/** "Top with the spread" is a food, "spread the batter" is not. The word is an action nearly everywhere, so it is a food only here. */
+const BEFORE_SPREAD = new Set('the a your this with of'.split(' '))
+
 type Mark = 'kitchen' | 'food'
 
 /** Which words of a piece can name a food. Tools, verbs, sizes and little words cannot. */
@@ -341,7 +344,7 @@ function markWords(w: readonly string[], listed: ReadonlySet<string>): Mark[] {
     for (const p of PHRASES.get(w[i]) ?? []) if (phraseAt(w, i, p)) for (let j = 0; j < p.length; j++) whole[i + j] = true
   }
   w.forEach((x, i) => {
-    if (whole[i]) marks[i] = 'food'
+    if (whole[i] || (x === 'spread' && BEFORE_SPREAD.has(w[i - 1]))) marks[i] = 'food'
     else if (ACTION_WORDS.has(x) && i + 1 < w.length) {
       const next = w[i + 1]
       const first = i === 0 && (AFTER_FIRST_VERB.has(next) || (!KITCHEN_WORDS.has(next) && KNOWN.has(next)))
@@ -599,11 +602,16 @@ function covered(name: string, lines: readonly Line[]): boolean {
   )
 }
 
-/** Steps where such a name is no ingredient: the seeds taken out of a pepper, the seasoning that is tasted, the bars that are cut. */
+/**
+ * Steps where such a name is no ingredient: the seeds taken out of a pepper (or "seed" as an action), the
+ * seasoning that is tasted, the bars that are cut. The action must be next to the name: "cut the zucchini
+ * and top with seeds" uses seeds.
+ */
 const SAYS_NO_FOOD: Readonly<Record<string, RegExp>> = {
-  seed: /\b(?:scrap|scoop|remov|discard|cor(?:e|ing)\b|deseed|seeded|halv|cut)/i,
-  seasoning: /\b(?:tast|adjust|check)/i,
-  bar: /\b(?:cut|slice|break|form|shape|press|cool)/i,
+  seed: /^(?![^]*\bseeds\b)|\b(?:scrap|scoop|remov|discard)\w*(?: \w+){0,3} seeds\b|\bseeds(?: \w+){0,3} (?:remov|discard|scoop|scrap)/i,
+  seasoning: /\b(?:tast|adjust|check)\w*(?: \w+){0,3} seasoning/i,
+  bar: /\b(?:cut|slic|break|form|shap|press|cool)\w*(?: \w+){0,4} bars?\b/i,
+  loaf: /\b(?:shap|form|cool|slic|cut|transfer|turn|brush|bak|remov)\w*(?: \w+){0,4} loa(?:f|ves)\b/i,
 }
 
 function usedInStep(name: string, step: string, lines: readonly Line[], review: Review): void {

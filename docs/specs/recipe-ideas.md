@@ -393,11 +393,15 @@ If the gate is not passed, "Photo" is shown only where Apple's model or a provid
 |---|---|---|
 | 1. Form | No title, fewer than 2 or more than 40 ingredients, no steps, a line over 500 characters, a web address | Rejected |
 | 2. Diets and ingredients to leave out | A hit in the title, an ingredient, the description **or a step**. A model can write "top with peanuts" in step 4 and forget it in the list | Rejected, with the word that was found |
-| 3. Steps against ingredients | A known food in a step that is not in the list | Listed under "Check these ingredients" |
-| 4. Unknown ingredient | A name that is in no list of `packages/shared` | Listed: "OpenSlate does not know this ingredient." |
+| 3. Steps against ingredients | A known food in a step that is not in the list | Rejected. Listed only when the recipe can make it itself ("the sauce") or when it is salt or pepper |
+| 4. Unknown ingredient | A name that is in no list of `packages/shared` | Listed: "OpenSlate does not know this ingredient." Unknown words in the title, the description and the steps are listed too, in one line |
 | 5. Mixed products | Sauce, paste, stock cube, breadcrumbs, spice mix, chocolate, sausage and similar | Listed: "read the label" |
 | 6. Diets that text cannot prove | Kosher, halal, keto, low-carb, paleo | The word rules run as today. The recipe is saved without the tag, with "OpenSlate cannot confirm that this is kosher. Add the tag yourself if it is." Without the tag the planner will not choose it |
-| 7. Anything unexpected | An exception, a line that could not be read | Rejected: "This recipe could not be checked." |
+| 7. Anything unexpected | An exception, a line that could not be read, an unknown field, another alphabet, a picture, a digit or a sign inside a word, damaged food settings | Rejected: "This recipe could not be checked." |
+
+The check asks the planner's own rules (`eligibility.ts`) about the title and the ingredients, so it is never less strict than the planner. That also means that it throws away some good recipes, as the planner leaves them out: "oyster mushrooms" for a vegetarian, "flax eggs" without eggs. The prompt of PR 11 and 15 should therefore ask the model not to name a food that is left out, not even as "nut-free" or "no dairy", and to write a replacement with its full name each time ("vegan butter").
+
+An edit in the form runs the check again, and Save checks the stored text once more against the settings in the database. A tick counts only for the list it was given for. A recipe that is already saved is the family's own: its later edits keep the mark and are not checked by these rules.
 
 Today's `recipeDietProblem` answers "no problem" when it fails, which is acceptable for a warning on the family's own recipe. It must not be used for generated ones. A test forces an error inside the check and expects a rejection.
 
@@ -406,7 +410,7 @@ The check is a convenience filter, not an allergy guarantee, and the app's exist
 ### 8.2 No food safety advice from a model
 
 - The schema has no field for storage, shelf life or temperatures, and the prompt asks for none.
-- A step that speaks of keeping, storing, freezing or reheating is removed, and the form says "OpenSlate removed a storage tip."
+- A sentence that speaks of keeping, storing, freezing or reheating is removed, and the form says "OpenSlate removed a storage tip." A sentence about food safety, allergies or how hot meat must get is removed in the same way. The text is checked before anything is removed. A title that makes such a promise rejects the recipe.
 - Recipes with meat, poultry, fish or eggs show a fixed sentence written by a person: "Cook meat, poultry, fish and eggs all the way through. Use a food thermometer." If it names temperatures, they are copied from the USDA table and checked by a second person.
 - Dates for leftovers come from section 3.3.
 

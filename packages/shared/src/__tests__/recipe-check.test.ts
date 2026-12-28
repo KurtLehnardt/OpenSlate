@@ -244,6 +244,54 @@ describe('fails closed', () => {
   })
 })
 
+describe('how a text is read', () => {
+  const withStep = (step: string, ...more: string[]) => recipe({ ingredients: [...PLAIN.ingredients, ...more], steps: [...PLAIN.steps, step] })
+
+  it.each([
+    ['a short name behind an invisible character', 'Top with\u200begg.', ['egg'], 'left_out'],
+    ['a long name with two wrong letters', 'Top with mozarela.', ['dairy'], 'left_out'],
+    ['a picture of a food', 'Top with \u{1F95C}.', ['peanut'], 'unreadable'],
+    ['a tag of a web page', 'Mix <br /> well.', ['peanut'], 'unreadable'],
+    ['a food behind "dairy-free" and a colon', 'Keep it dairy-free: cheese on top.', ['dairy'], 'left_out'],
+    ['a food in the sentence after "without"', 'It is made without milk. Cheese goes on top.', ['dairy'], 'left_out'],
+    ['a food after a dairy-free tool', 'Use the dairy-free pan for cheese.', ['dairy'], 'left_out'],
+    ['sprinkles, which are no verb', 'Sprinkles on top.', ['peanut'], 'not_listed'],
+  ])('rejects %s', (_, step, excludeIngredients, want) => {
+    expect(code(checkGeneratedRecipe(withStep(step), { excludeIngredients }))).toBe(want)
+  })
+
+  it.each([
+    ['seeds that are thrown away', withStep('Cut the zucchini in half and scrape out the seeds.'), []],
+    ['seeds that are thrown away, said the other way round', withStep('Halve the zucchini, seeds removed.'), []],
+    ['"seed" as an action', withStep('Seed the zucchini, then core and seed the rest.'), []],
+    ['seeds that are used', withStep('Top with the seeds.'), ['seed']],
+    ['seeds that are used after something was cut', withStep('Cut the zucchini in half and top with toasted seeds.'), ['seed']],
+    ['seeds in a list', withStep('Top with nuts, seeds and salt.'), ['nut', 'seed']],
+    ['a spread that is used', withStep('Top with the spread.'), ['spread']],
+    ['"spread" as an action', withStep('Spread the zucchini on a tray and spread evenly.'), []],
+    ['seasoning that is tasted', withStep('Taste and adjust the seasoning.'), []],
+    ['seasoning that is added after tasting', withStep('Taste the zucchini, then add the seasoning.'), ['seasoning']],
+    ['"seed" as an action in a list', withStep('Halve, seed, and slice the zucchini.'), []],
+    ['grains that nothing in the list explains', withStep('Stir in the grains.'), ['grain']],
+    ['grains that the list explains', withStep('Stir in the grains.', '1 cup quinoa'), []],
+    ['legumes', withStep('Add the legumes.'), ['legume']],
+    ['a loaf that is served', withStep('Serve with a loaf.'), ['loaf']],
+    ['a loaf that the recipe makes', withStep('Shape into a loaf. Cool the loaf.'), []],
+    ['bars that are cut', withStep('Cut into 12 bars.'), []],
+    ['bars that are added after cutting', withStep('Cut the zucchini. Add the bars.'), ['bar']],
+    ['"the olive oil" for the oil of the list', recipe({ ingredients: ['2 zucchini', '2 tbsp oil', '1 tsp salt'] }), []],
+    ['a taste that the list explains', recipe({ description: 'A buttery dish.', ingredients: [...PLAIN.ingredients, '1 tbsp butter'] }), []],
+    ['a taste that nothing explains', recipe({ description: 'A buttery dish.' }), ['buttery']],
+    ['a strange word in the note of an ingredient', withStep('Mix.', '1 cup rice, blorfed'), ['blorfed']],
+    ['a line that names no food', withStep('Mix.', '2 sheets parchment paper'), ['sheets parchment paper']],
+    ['a vegetable cut into sticks', withStep('Mix.', '1 cup carrot sticks'), []],
+    ['a product in the shape of a stick', withStep('Mix.', '1 cup mozzarella sticks'), ['mozzarella sticks']],
+  ])('%s', (_, r, want) => {
+    expect(names(reviewOf(checkGeneratedRecipe(r, { excludeIngredients: ['peanut'] })))).toEqual(want)
+    expect(checkGeneratedRecipe(r, { excludeIngredients: ['peanut'] }).ok).toBe(true)
+  })
+})
+
 describe('what a person gets to see', () => {
   it('names the family’s word and the text it was found in', () => {
     expect(checkGeneratedRecipe(inEachPlace('almonds').step, { excludeIngredients: ['Tree nut'] })).toEqual({ ok: false, problem: { code: 'left_out', what: 'Tree nut', text: 'Top with almonds.' } })
@@ -299,6 +347,7 @@ describe('advice that a model must not give', () => {
     ['Cook the burgers to 140°F. Rest them.', 'Cook the burgers. Rest them.', 'safety'],
     ['A dinner that is suitable for people with a nut allergy. Quick and cheap.', 'Quick and cheap.', 'safety'],
     ['Guaranteed free of gluten.', '', 'safety'],
+    ['Store 2 oz. cheese in the fridge. Stir well.', 'Stir well.', 'storage'],
   ])('takes it out: %s', (text, want, kind) => {
     expect(withoutAdvice(text)).toEqual({ text: want, removed: [kind] })
   })
@@ -306,7 +355,7 @@ describe('advice that a model must not give', () => {
   it.each([
     'Preheat the oven to 400°F and bake for 25 minutes.', 'Heat the oil to 350°F in a deep pan.', 'Boil the sugar until it reaches 240°F.', 'Keep stirring until the sauce thickens.',
     'Chill the dough for 30 minutes.', 'Use an oven-safe skillet.', 'Keep warm while you make the sauce.', 'Let it stand for 10 minutes.', 'Rinse the lentils.', 'Use store-bought pastry.',
-    'Bake the bread until it reads 200°F inside.', 'Bake at 1.5 times the time.',
+    'Wait until the grill reaches 400°F.', 'Heat the grill to 400°F and add the chicken.', 'Warm the milk to 110°F.', 'Bake the bread until it reads 200°F inside.', 'Bake at 1.5 times the time.',
   ])('keeps the cooking: %s', (text) => {
     expect(withoutAdvice(text)).toEqual({ text, removed: [] })
   })
