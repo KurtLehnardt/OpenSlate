@@ -3,7 +3,7 @@ import { Alert } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
-import { showsToday, TODAY_DEFAULTS, type TileName, type TodayTileSettings } from '../lib/today/settings'
+import { showsToday, TODAY_DEFAULTS, type TileName, type TodayDeviceSettings, type TodayTileSettings } from '../lib/today/settings'
 import { loadTodaySettings, loadTodayTiles, saveTodaySettings, saveTodayTile } from '../lib/today/store'
 import { isPadDevice } from './useDeviceMode'
 
@@ -30,6 +30,18 @@ export function useTodaySettings(): { show: boolean; loading: boolean } {
       return offered && query.isPlaceholderData
     },
   }
+}
+
+/**
+ * Whether the Today tab shows, as last read, for a handler that wants to lead back there. Reads and subscribes to nothing,
+ * so a screen that asks behaves as before while Today is off.
+ */
+export function useTodayShownNow(): () => boolean {
+  const queryClient = useQueryClient()
+  return useCallback(
+    () => showsToday(queryClient.getQueryData<TodayDeviceSettings>(TODAY_DEVICE_KEY) ?? TODAY_DEFAULTS, { isPad: isPadDevice() }),
+    [queryClient]
+  )
 }
 
 /** Turns the Today tab of this device on or off. */

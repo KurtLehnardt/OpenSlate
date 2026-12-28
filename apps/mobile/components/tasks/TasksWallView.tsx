@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, type LayoutChangeEvent, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Text } from '../ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -62,6 +62,8 @@ const BUTTON_MAX_FONT = 2;
 const SHORT_WINDOW = 500;
 /** The star-pop animation on a completed chore. */
 const POP_MS = 200;
+/** A link can open the wall under a finger that taps twice: for this long after it, a chore takes no tap. */
+const LINK_QUIET_MS = 500;
 
 interface TasksWallViewProps {
   tasks: readonly TaskWithCompletions[];
@@ -81,6 +83,8 @@ interface TasksWallViewProps {
    * shows the Undo toast. Called with the completion row it made.
    */
   onCompleted?: (task: CompletedTask, memberName: string | undefined, completion: ToastCompletion) => void;
+  /** A column to bring into view (a link to the wall); a new object asks again. */
+  focus?: { memberId?: string };
 }
 
 /**
@@ -103,7 +107,7 @@ interface TasksWallViewProps {
  * - Columns share the width when they fit and scroll sideways when they do
  *   not (measured width, so portrait, landscape and Split View all work).
  */
-export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange, onCompleted }: TasksWallViewProps) {
+export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange, onCompleted, focus }: TasksWallViewProps) {
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
   const { mode: deviceMode } = useDeviceMode();
   const { colors } = useAppTheme();
@@ -127,6 +131,8 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
   // One completion per chore and member at a time. Not the mutation's own
   // isPending: that would drop a tap on another chore while one is running.
   const [inFlight] = useState(() => createInFlight());
+  // The time until which chores take no tap, set when a link asks for a column (`focus`).
+  const quietUntil = useRef(0);
   // Only a stored profile is the viewer (as in #229): the first-member
   // fallback is not known to be the person at the iPad, so it gets no free
   // completion and every tap goes through "Mark done for…".
@@ -148,6 +154,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
 
   const handleTap = useCallback(
     (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => {
+      if (Date.now() < quietUntil.current) return;
       const route = routeFor(column, item);
       if (route.kind === 'ignore') return;
       if (route.kind === 'sheet') {
@@ -182,6 +189,25 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
     setBoardHeight((prev) => (prev === h ? prev : h));
   }, []);
   const colHeight = Math.max(boardHeight - GAP, 0) || undefined;
+
+  // The column that was asked for is brought into view, also when the board is laid out anew (its measured width, a
+  // rotation, a member), until a finger touches the board.
+  const boardRef = useRef<ScrollView>(null);
+  const wanted = useRef<string | null>(null);
+  const asked = useRef<TasksWallViewProps['focus']>(undefined);
+  const showWanted = useCallback(() => {
+    const index = columns.findIndex((c) => c.id === wanted.current);
+    if (index < 0) return;
+    const content = columns.length * (colWidth + GAP) + GAP + insets.left + insets.right;
+    boardRef.current?.scrollTo({ x: Math.max(0, Math.min(index * (colWidth + GAP), content - width)), animated: false });
+  }, [columns, colWidth, width, insets.left, insets.right]);
+  useEffect(() => {
+    if (asked.current === focus) return;
+    asked.current = focus;
+    if (focus) quietUntil.current = Date.now() + LINK_QUIET_MS;
+    wanted.current = focus?.memberId ?? null;
+    showWanted();
+  }, [focus, showWanted]);
 
   return (
     <View style={styles.container} onLayout={onLayout}>
@@ -228,6 +254,10 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
         </View>
       ) : (
         <ScrollView
+          ref={boardRef}
+          testID="wall-board"
+          onContentSizeChange={showWanted}
+          onTouchStart={() => (wanted.current = null)}
           horizontal
           // Re-key so a rotation re-lays the columns from the left.
           key={`${columns.length}:${colWidth}`}
