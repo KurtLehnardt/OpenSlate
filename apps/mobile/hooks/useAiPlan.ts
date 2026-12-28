@@ -26,6 +26,8 @@ export const PLAN_PIN_TITLE = 'PIN to ask AI to change this plan'
 interface Options {
   /** The sheet is open and shows a plan, not the result of Apply. */
   active: boolean
+  /** The plan on the screen is the newest one. */
+  ready: boolean
   state: ReviewState
   data: ReviewData
   latest: RefObject<{ state: ReviewState; data: ReviewData }>
@@ -57,8 +59,8 @@ export interface AiPlan {
   undo: () => void
   previewOpen: boolean
   setPreviewOpen: (open: boolean) => void
-  /** The whole text of the request that Ask would send now. Null while it is put together, and when it cannot be. */
-  preview: RequestPreview | null
+  /** The whole text of the request that Ask would send now. Null while it is put together, 'none' when there is none. */
+  preview: RequestPreview | 'none' | null
 }
 
 /** Whether AI can be asked: the Labs switch, the consent of now and a saved key. The guard decides again at every request. */
@@ -79,7 +81,7 @@ const buildOffer = (now: PlanNow) => new Promise<PlanOffer>((done, reject) => vo
  * "Ask AI to change this plan" (docs/specs/recipe-ideas.md, 5.6): who sees it, the PIN before every request, one
  * request at a time, and Cancel. The rules for the recipes and the answer are in lib/ai/meal-plan-ai.ts.
  */
-export function useAiPlan({ active, state, data, latest, dispatch, onLeave }: Options): AiPlan {
+export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeave }: Options): AiPlan {
   const parent = useAiParent()
   const { currentMember } = useHousehold()
   const { mode } = useDeviceMode()
@@ -89,7 +91,7 @@ export function useAiPlan({ active, state, data, latest, dispatch, onLeave }: Op
   const [aside, setAside] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [preview, setPreview] = useState<RequestPreview | null>(null)
+  const [preview, setPreview] = useState<RequestPreview | 'none' | null>(null)
   const [after] = useState(() => createAfterDismiss())
   /** The request of now. Set at the tap, so a second tap finds it before anything is drawn. */
   const running = useRef<{ controller: AbortController; background: boolean; sent: boolean } | null>(null)
@@ -171,7 +173,7 @@ export function useAiPlan({ active, state, data, latest, dispatch, onLeave }: Op
   const wished = clean(wish, MAX_WISH_CHARS) !== ''
   const hasPlaces = data.recipes.length > 0 && aiPlaces(state, data).length > 0
   const available = provider !== null && showsAiButtons(currentMember, mode)
-  const canAsk = available && active && wished && hasPlaces && !asking
+  const canAsk = available && active && ready && wished && hasPlaces && !asking
 
   const ask = () => {
     if (!canAsk || running.current) return
@@ -195,6 +197,9 @@ export function useAiPlan({ active, state, data, latest, dispatch, onLeave }: Op
       })
   }
 
+  // Shuffle and other options make another plan, so what was said about the last one does not hold any more.
+  useEffect(() => setMessage(null), [state.seed, state.options])
+
   const undo = () => {
     dispatch({ type: 'undoAi' })
     setMessage('The AI changes were undone.')
@@ -210,11 +215,11 @@ export function useAiPlan({ active, state, data, latest, dispatch, onLeave }: Op
       .then((now) => {
         if (!current) return
         stop = runInPieces(offerSteps(now), {
-          done: (offer) => setPreview(offer.fill.length > 0 && offer.recipes.length > 0 ? previewOf('To change your plan', promptFor('plan', buildPlanRequest({ ...offer, wish }).payload)) : null),
-          failed: () => setPreview(null),
+          done: (offer) => setPreview(offer.fill.length > 0 && offer.recipes.length > 0 ? previewOf('To change your plan', promptFor('plan', buildPlanRequest({ ...offer, wish }).payload)) : 'none'),
+          failed: () => setPreview('none'),
         })
       })
-      .catch(() => void (current && setPreview(null)))
+      .catch(() => void (current && setPreview('none')))
     return () => {
       current = false
       stop?.()
