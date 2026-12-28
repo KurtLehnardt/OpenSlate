@@ -10,7 +10,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`play-store-listing.md`](./play-store-listing.md) | Google Play metadata: app name, short/full description, category, tags, contact details |
 | [`assets-spec.md`](./assets-spec.md) | Exact icon and screenshot requirements, an audit of what is in `assets/images/` today, and the spec for the art that must be supplied |
 | [`privacy-policy.md`](./privacy-policy.md) | Pointer to the privacy policy (`PRIVACY.md` at the repository root), written from what the code actually does |
-| [`data-safety.md`](./data-safety.md) | Filled-in Play Data Safety form answers and Apple Privacy Nutrition Label answers |
+| [`data-safety.md`](./data-safety.md) | What each feature sends and stores, as evidence for the privacy answers; draft Play Data Safety answers |
 | [`app-privacy.md`](./app-privacy.md) | The App Store Connect App Privacy answers in questionnaire order, with the points the owner must confirm |
 | [`review-notes.md`](./review-notes.md) | App Review Information: the reviewer notes to paste, sign-in setting and export compliance |
 | [`../../../docs/support.md`](../../../docs/support.md) | The App Store support page (Support URL): contact methods and common questions |
@@ -50,15 +50,16 @@ Guideline 2.3.1 ("misleading users") and a Play "misrepresentation" violation,
 and it is also the fastest route to one-star reviews.
 
 Every claim in `app-store-listing.md` and `play-store-listing.md` was checked
-against the mobile source on `main` on 2026-12-22 (#258, #296). These are
+against the mobile source on 2026-12-28 (#258, #296). These are
 **not in the shipped app and are deliberately absent from the copy**:
 
 | Not claimed | Why |
 |---|---|
-| The calendar, lists or chores shared across family members' devices | Household sync (`docs/specs/household-sync.md`) is not shipped and is off. Each device holds its own household. Add it to the copy when sync ships (#296). |
+| Live sync, or sync in the background | Household sharing works only while the app is open. The copy says so. |
+| Sharing with Android or the web | Household sharing uses iCloud. |
 | A web dashboard, wall-display pairing, Google Photos or Drive import, Instacart | Web app only (`apps/web`), a separate product. The mobile app points to none of them. |
 | AI meal plans, AI recipes, AI with your own key | Not in the store build: the production profile sets `EXPO_PUBLIC_OPENSLATE_AI` to `off` (`lib/ai/build.ts`). |
-| Cloud backup | The only backup is a file the user saves and restores by hand. |
+| Cloud backup | The only backup is a file the user saves and restores by hand. Household sharing is not called a backup, because a deletion reaches every device. |
 
 And these are in the app and **claimed**, so keep them working:
 
@@ -70,6 +71,9 @@ And these are in the app and **claimed**, so keep them working:
 | Chores with stars, routines, rewards with adult approval behind the PIN | Tasks tab, `components/rewards/RewardsView.tsx` |
 | Recipes typed, pasted, from a web page, or from a photo (photo is iOS only); pantry | Meals tab |
 | Say which ingredients you have, recognised on the device (iOS only) | Meals tab > All recipes > What can I make? > Speak |
+| Household sharing through the user's iCloud, inviting another parent (iOS, in the production build) | More > Security & data > Household sharing |
+| Plan my week, starter recipes, What can I make? | Meals tab; All recipes |
+| Today screen (iPad, off by default) | More > Display > Today screen |
 | Screensaver with photos, sleep mode, colour themes | More > Display |
 | Security PIN set on the device | More > Security & data |
 | Weather and Kroger Labs, both off by default | More > Calendars & weather > Weather; More > Help & about > Labs (Kroger is iPad and iPhone only) |
@@ -83,10 +87,10 @@ listing and in the app. The page must resolve before
 submission — a dead privacy link is one of Apple's named common rejections.
 `PRIVACY.md` at the repository root is the policy text; `privacy-policy.md` here only points to it.
 
-### 4. Nothing here has been checked against a live store account
+### 4. The forms may look a little different
 
-No Apple Developer account, no Play Console account, and no Expo account exist
-yet. Character counts were computed locally; category availability, age-rating
+The app record exists in App Store Connect. Character counts are tested
+(`lib/store-listing.test.ts`); category availability, age-rating
 question wording, and form field layouts were verified against Apple's and
 Google's published documentation (cited inline in each file) but **not against
 the actual Console UI**. Expect small wording differences in the forms.

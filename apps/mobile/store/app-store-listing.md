@@ -23,7 +23,7 @@ file.
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **168** | see below |
-| Description | 4,000 chars | **3,631** | see below |
+| Description | 4,000 chars | **3,640** | see below |
 | Keywords | 100 **bytes** | **97** | see below |
 | What's New | 4,000 chars | **154** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
@@ -77,7 +77,7 @@ SHARE THE HOUSEHOLD (OPTIONAL)
 Turn on Household sharing to keep your iPhone and iPad in step through your own iCloud, and invite the other parent to the same household. Only the people you invite can open it. OpenSlate cannot see it. Needs iCloud on each device; changes travel while the app is open.
 
 ON THE KITCHEN COUNTER
-Leave an iPad where everyone can see it. The Today screen shows the day's events, chores and dinner. When nobody is using it, a screensaver shows the time and your family photos, and sleep mode dims it overnight. A PIN keeps settings and reward approvals for grown-ups.
+Leave an iPad where everyone can see it. Turn on the Today screen to see the day's events, chores and dinner. When nobody is using it, a screensaver shows the time and your family photos, and sleep mode dims it overnight. A PIN keeps settings and reward approvals for grown-ups.
 
 WORKS OFFLINE
 Your household is stored on your device, and in your own iCloud only if you turn on sharing. No ads and no tracking. Back up to a file whenever you like.
@@ -117,7 +117,7 @@ budget. Terms already in the name or subtitle are omitted because Apple indexes
 those fields too.
 
 ```
-chores,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,shared
+pantry,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,shared
 ```
 
 ### What's New (copy for version 1.0.1)

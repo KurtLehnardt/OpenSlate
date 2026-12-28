@@ -1,74 +1,91 @@
 # App Review Information
 
 What to enter in App Store Connect > your app > the version > **App Review
-Information**. The block under "Notes" is ready to paste (under the 4,000
-character limit). Contact details are private to Apple: enter them in App Store
-Connect only, never in this public repository.
+Information**, for the build with Household sharing and Sign in with Kroger (issue
+#258, decision of 28 December 2026). The block under "Notes" is ready to paste. The
+field takes 4,000 characters; `lib/store-listing.test.ts` checks that.
 
 | Field | Value |
 |---|---|
 | Sign-in required | **Off** (unchecked). There is no OpenSlate account. Leave User name and Password empty. |
-| Contact first and last name, phone, email | The owner's details, entered in App Store Connect only. A human must answer them during review. |
+| Contact first and last name, phone, email | The owner's details, entered in App Store Connect only and never in this public repository. A person must answer them during review. |
 | Notes | The block below. |
-| Attachment | Optional. A short screen recording of the Calendar, Tasks and Meals tabs on an iPad helps if review asks for one. |
+| Attachment | Optional: a short screen recording of Household sharing on two devices. It shows what a reviewer with one device cannot see. No real names or photos in it. |
 
 ## Notes (paste this)
 
 ```
-OpenSlate is a family organizer for iPhone and iPad: a family calendar, chores that earn stars, rewards, shopping lists, and a weekly meal planner with recipes. It is local first. Everything is stored on the device. There is no OpenSlate account, no ads, no analytics and no in-app purchases.
+OpenSlate is a family organizer for iPhone and iPad: calendar, chores that earn stars, rewards, lists, and a weekly meal planner. There is no OpenSlate account, no ads, no analytics and no in-app purchases. Everything can be tested without signing in.
 
-GETTING STARTED (about one minute)
-On first launch, setup asks for a household name and one or more family members (any names). The Security PIN and reminders steps can be skipped.
+GETTING STARTED
+On first launch, setup asks for a household name and one or more family members (any names). The PIN and reminders steps can be skipped.
 
 WHERE EACH FEATURE IS
-- Calendar tab: month, week, day and schedule views. Tap + then New event to add one and assign it to a member, or + then Import events to read dates from a photo, PDF or pasted text, on the device.
-- Tasks tab: chores with star values. Mark one done to add stars. The Rewards segment at the top lists rewards; a child can ask for one, and an adult approves it.
-- Lists tab: shopping and to-do lists.
-- Meals tab: weekly meal grid, All recipes and Pantry. Recipes can be typed, pasted, imported from a web page address, or read from a photo of a recipe card (on the device, with Apple Vision). All recipes > What can I make? finds recipes for the ingredients you pick, type or say.
-- More tab: Settings in six groups. Family & members (profile, household). Calendars & weather (the device's own calendars after the user allows access, iCal calendar subscriptions, local reminders, Weather). Display (theme, screensaver, sleep mode, photo albums). Tasks & meals (routines, meal planning). Security & data (Security PIN; Backup & Restore with Erase all data). Help & about (About, Report an issue, Labs).
+- Today (iPad only, off by default): the day's events, chores and dinner. Turn it on in More > Display > Today screen.
+- Calendar: month, week, day and schedule. Tap + > New event, or + > Import events to read dates from a photo, PDF or pasted text, on the device.
+- Tasks: chores with stars. Mark one done to add stars. Rewards, at the top: a child asks for one, an adult approves it.
+- Lists: shopping and to-do lists.
+- Meals: the week, Plan my week, All recipes, Pantry. In All recipes, Starter recipes adds a set to try, and What can I make? finds recipes for ingredients you pick, type or say.
+- More: all settings, in six groups.
 
-OFF BY DEFAULT
-- Weather (More > Calendars & weather > Weather): when turned on, the town the user types and a rounded location (about 1 km) are sent to Open-Meteo, a free weather service with no account.
-- Labs > Kroger grocery cart (More > Help & about > Labs): an experimental feature for Kroger shoppers in the United States. It needs a Kroger account, so it can be skipped; nothing else depends on it. If tested: turn it on, open More > Tasks & meals > Grocery store, tap Sign in with Kroger (Kroger's own sign-in page opens in a system sheet), choose a store by ZIP code, then open a shopping list and tap Send to Kroger. The app adds items to the user's Kroger cart and never checks out or takes payment. List item names go straight from the device to Kroger; the sign-in code and renewal token pass through the developer's token server, which stores nothing.
+HOUSEHOLD SHARING (OPTIONAL, OFF BY DEFAULT)
+It keeps one household in step between the family's devices through the user's own iCloud (CloudKit, private database). We cannot read it.
+With one device: sign in to iCloud in the Settings app, then in OpenSlate open More > Security & data > Household sharing > Turn on. The status shows the upload and then the time of the last sync. Under People, Invite a parent opens Apple's sharing sheet and Show QR code shows the invitation. Turn off on this device ends it and keeps the data.
+Without iCloud: the screen says that the device is not signed in and how to change that. Nothing else in the app needs iCloud.
+With a second device on the same Apple Account: choose "Use the household in my iCloud" on the welcome screen. Changes travel while the app is open.
+
+KROGER (OPTIONAL, OFF BY DEFAULT)
+More > Help & about > Labs > Kroger grocery cart. For Kroger shoppers in the United States. It needs the user's own Kroger customer account, so it can be skipped; nothing else depends on it. After it is on: More > Tasks & meals > Grocery store > Sign in with Kroger (Kroger's own page in the system sign-in sheet), choose a store by ZIP code, open a shopping list, tap Send to Kroger. It adds items to the user's Kroger cart and never checks out or takes payment. It uses Kroger's public API under its developer terms: https://developer.kroger.com/terms. Item names go from the device to Kroger; the sign-in code and renewal token pass through our token server, which does not store them.
+
+WEATHER (OPTIONAL, OFF BY DEFAULT)
+More > Calendars & weather > Weather. The typed town and a location rounded to about 1 km go to Open-Meteo. The device's location is not used.
 
 PERMISSIONS
-Notifications (only when a reminder is turned on), Calendars (only after tapping Allow calendar access), Camera (only for Take a photo when importing a recipe or events), Face ID (only for Forgot PIN), Microphone and Speech Recognition (only after tapping Speak on What can I make?; recognition runs on the device only, audio is never stored or sent, and the button is hidden where the device cannot do that). Photos use the system picker. Location is not used.
+Each is asked for only when its feature is used: Notifications, Calendars, Camera (Take a photo in an import), Photos (albums for the screensaver), Face ID (Forgot PIN), Microphone and Speech Recognition (only after tapping Speak in What can I make?). Speech is recognized on the device only; the sound is never stored or sent.
 
-LINKS
-Web links (a recipe's source link, Report an issue, the privacy policy, Kroger cart page) open in Safari, outside the app. There is no in-app browser.
+ACCOUNTS AND DELETION
+The app creates no account. More > Security & data > Backup & Restore > Erase all data clears the device.
 
-DATA
-Account deletion does not apply, because there are no accounts. More > Security & data > Backup & Restore > Erase all data deletes everything on the device. Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
-
-The app is open source: https://github.com/KurtLehnardt/OpenSlate
+Web links open in Safari. Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
+Source code: https://github.com/KurtLehnardt/OpenSlate
 ```
+
+## Why these guidelines apply or do not
+
+Quotations are from Apple's
+[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/),
+read on 2026-12-28.
+
+| Guideline | Applies? | Why, and what the app does |
+|---|---|---|
+| **4.8 Login Services** | No | It is about apps that use a third-party login "to set up or authenticate the user's primary account with the app". OpenSlate has no account, and signing in to Kroger unlocks nothing but the user's own Kroger cart. Apple also exempts a "client for a specific third-party service" whose users sign in to that service directly. So Sign in with Apple is not needed. |
+| **5.1.1(v) Account Sign-In** | Mostly no | "If your app supports account creation, you must also offer account deletion within the app." The app creates no account, and works without any sign-in. Kroger is optional, and Disconnect removes its tokens from the device. The rule against storing tokens of social networks off the device does not concern Kroger, and the token server stores no token anyway. |
+| **Deleting data** | Yes, and it is there | On the device: Backup & Restore > Erase all data. In iCloud: the owner deletes OpenSlate's data in the iOS Settings app. |
+| **5.1.1(i) Privacy policy** | Yes | The link is in App Store Connect and in the app (More > Help & about > About). The policy names what is collected, by whom, and how to delete it and withdraw consent. |
+| **5.1.2(i) Data sharing** | Yes | Before anything goes to Kroger, Open-Meteo or iCloud, the user turns the feature on, on a screen that says what is sent to whom. |
+| **5.2.2 Third-party services** | Yes | An app that uses a third-party service must be "specifically permitted to do so under the service's terms of use. Authorization must be provided upon request." Kroger's public developer terms allow apps that use its API within its limits (section 2d). Section 4b forbids putting credentials in open source projects, and none is in this repository. An answer from Kroger in writing would be the easiest proof, but it is a precaution and not a condition. See `docs/specs/kroger-token-broker.md`. |
+| **2.1(a) Completeness** | Yes | The notes say how to reach every feature. If the reviewer asks for a Kroger account, see below. |
+| **2.3.1(a) Hidden features** | Yes | Labs is named in the notes and in the description. The store build has no AI, and no screen says that it has. |
+| **3.1.1 In-app purchase** | No | Nothing is sold or locked. See `IAP-ASSESSMENT.md`. |
 
 ## Export compliance
 
 `app.config.ts` sets `ios.config.usesNonExemptEncryption: false`, which writes
 `ITSAppUsesNonExemptEncryption = NO` into the build's Info.plist. App Store
-Connect then shows "Missing Compliance" as answered for every build, and no
-export compliance documentation is needed. The basis: the app uses only the
-operating system's HTTPS. The Security PIN hash (PBKDF2) and the Kroger PKCE
-code challenge (SHA-256) are hashing for authentication, which is exempt. If a
-build asks the question anyway, answer **None of the algorithms mentioned
-above** / **No** to proprietary or non-standard encryption.
+Connect then asks nothing for each build. The basis: the app contains no encryption
+of its own. It uses HTTPS, the Keychain and CloudKit's encrypted fields, all of
+which are part of the operating system. The Security PIN hash (PBKDF2) and the
+Kroger code challenge (SHA-256) are hashes for signing in, not encryption. If a
+build asks anyway, answer **None of the algorithms mentioned above**. This is a
+statement of the owner.
 
 ## Before pasting, check against the build
 
-- The menu paths above match `lib/settings/menu.ts` on `main` as of
-  2026-12-22 (six groups). If the More tab changes, update the Notes.
-- Kroger test account: Apple may ask for one under Guideline 2.1. If the
-  build offers Sign in with Kroger, the owner can create a separate test
-  Kroger account (never a personal one) and give it in App Store Connect only,
-  in the Notes there (Sign-in required stays off, because the app itself has
-  no sign-in). Never put it in this repository.
-- If the release build does not set `EXPO_PUBLIC_KROGER_CLIENT_ID` and
-  `EXPO_PUBLIC_KROGER_BROKER_URL` (option (a) of the decision rule in
-  `app-privacy.md`), there is no Sign in with Kroger button. Replace the
-  Kroger bullet in the Notes with: "Labs > Kroger grocery cart (More > Help &
-  about > Labs): an experimental feature for Kroger shoppers in the United
-  States. Connecting needs the user's own Kroger developer app and a Kroger
-  account, so it can be skipped; nothing else depends on it. List item names
-  go straight from the device to Kroger, and nothing goes through the
-  developer."
+- The menu paths match `lib/settings/menu.ts` on 2026-12-28. If a name changes,
+  update the notes.
+- Kroger test account: Apple may ask for one under Guideline 2.1(a). The owner
+  can make a separate Kroger customer account (never a personal one) and give it
+  in App Store Connect only. "Sign-in required" stays off, because the app itself
+  has no sign-in. It is not needed for the first submission.
+- When AI is switched on in a later version, the notes must say how to reach it.
+  See "When AI is switched on" in [`../SUBMIT.md`](../SUBMIT.md).

@@ -23,12 +23,26 @@ The maintainer reads every issue and replies there.
 ## Common questions
 
 - **Do I need an account?** No OpenSlate account. Everything is stored on
-  your device.
+  your device, and in your own iCloud if you turn on Household sharing.
+- **How do I use the same household on two devices?** On the device that has
+  the household: More > Security & data > Household sharing > Turn on. On your
+  other device, signed in to the same Apple Account, choose "Use the household
+  in my iCloud" on the welcome screen. To share with another parent, tap
+  Invite a parent on the first device; they need OpenSlate and their own Apple
+  Account. Changes travel while the app is open. Android is not supported.
+- **Sharing does not work. What can I check?** Each device must be signed in to
+  iCloud (the Settings app of the device), have a connection and have OpenSlate
+  open. The status in More > Security & data > Household sharing says what is
+  missing. If iCloud storage is full, new changes wait until there is space.
 - **How do I move to a new device?** More > Security & data > Backup &
   Restore > Back up now, save the file, then Restore from backup on the new
   device. Turn on Include photos to bring photos along.
 - **How do I delete my data?** More > Security & data > Backup & Restore >
-  Erase all data. There is no account to delete.
+  Erase all data. That clears this device only. A shared household is also in
+  the owner's iCloud: the owner can delete it in the Settings app of the
+  device, under their name > iCloud > storage > OpenSlate. To disconnect
+  Kroger, tap Disconnect in More > Tasks & meals > Grocery store. There is no
+  account to delete.
 - **Why do Weather, the Kroger cart or AI with your own key send data?** All are
   off until you turn them on. The [privacy policy](../PRIVACY.md) lists exactly what each
   one sends and to whom.
