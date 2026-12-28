@@ -3,7 +3,8 @@ import { getDb, getRepos } from '../../lib/db/client';
 import { toggleFavorite } from '../../lib/recipe-ideas/favorite';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
-import type { Json, MealType, Recipe } from '@skylite/shared';
+import type { Json, Recipe } from '@skylite/shared';
+import { planSlot, type PlanMealInput } from '../../lib/meal-picker';
 import { runDishChange, type MealDishChange } from '../../lib/meal-dish-change';
 import { runSeriesAction, type MealSeriesAction } from '../../lib/meal-series-action';
 
@@ -12,28 +13,9 @@ export function usePlanMeal() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({
-      date,
-      mealType,
-      title,
-      recipeId,
-    }: {
-      date: string;
-      mealType: MealType;
-      title: string;
-      recipeId?: string;
-    }) => {
+    mutationFn: async (input: PlanMealInput) => {
       if (!household?.id) throw new Error('No household');
-      const repos = await getRepos();
-      // Upsert into the (household, date, meal_type) slot: re-planning a slot
-      // replaces its meal and keeps the row id.
-      await repos.meals.upsertSlot({
-        household_id: household.id,
-        date,
-        meal_type: mealType,
-        title,
-        recipe_id: recipeId ?? null,
-      });
+      await planSlot(await getRepos(), household.id, input);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
