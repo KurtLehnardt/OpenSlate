@@ -17,10 +17,12 @@ interface ImportButtonProps {
   host: 'form' | 'manager'
   /** Called before an import starts; return false to stop (for example, the form has typing in it). */
   confirmStart?: () => Promise<boolean>
+  /** What the button says. */
+  text?: string
 }
 
 /** Import button with a menu of the import choices that are switched on. */
-export function ImportButton({ host, confirmStart }: ImportButtonProps) {
+export function ImportButton({ host, confirmStart, text = 'Import' }: ImportButtonProps) {
   const router = useRouter()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -73,7 +75,7 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
         accessibilityLabel="Import a recipe"
         accessibilityHint="Choose how to import"
       >
-        <Text style={[styles.buttonText, { color: accent }]}>Import</Text>
+        <Text style={[styles.buttonText, { color: accent }]}>{text}</Text>
       </TouchableOpacity>
       <Modal
         visible={modalVisible}

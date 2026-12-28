@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { suggestMeals } from '@skylite/shared'
 import type { RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from './apply'
-import { markRecipeStock } from './recipe-stock'
+import { markRecipeStock, stockLabel } from './recipe-stock'
 
 const TODAY = '2026-10-14'
 const FOODS = [
@@ -48,6 +48,37 @@ describe('the counts of a suggestion', () => {
       if (total > 0 && screen.missing > 0 && screen.inPantry > 0) different++
     }
     expect(different).toBeGreaterThan(200)
+  })
+
+  it('are those of markRecipeStock with chosen ingredients, as the recipe opened from "What can I make?" counts them', () => {
+    let fromChosen = 0
+    for (let n = 0; n < 400; n++) {
+      const { chance, pick } = generator(n + 1000)
+      const stored = Array.from({ length: 2 + (n % 10) }, () => ({ item: pick(FORMS)(pick(FOODS)), quantity: '', unit: '' }))
+      const recipe = { id: 'r', title: 'Dish', tags: [], ingredients: stored as RecipeRecord['ingredients'] }
+      const pantry = FOODS.filter(() => chance(0.2)).map((name) => ({ name, expiresOn: pick([null, '2026-10-13', '2026-10-20']) }))
+      const staples = FOODS.filter(() => chance(0.1))
+      const chosen = FOODS.filter(() => chance(0.3))
+      const screen = markRecipeStock({ recipe, pantry, staples, chosen, date: TODAY })
+      const [idea] = suggestMeals({ today: TODAY, recipes: [toPlannerRecipe(recipe)], pantry, staples, chosen, anyMeal: true, constraints: {} }).ideas
+      if (!idea) continue // uses none of the chosen ingredients: not listed
+      expect(idea.stock, JSON.stringify({ stored, pantry, staples, chosen })).toEqual({ have: screen.inPantry, total: screen.inPantry + screen.missing })
+      if ([...screen.lines.values()].some((l) => l.via === 'chosen')) fromChosen++
+    }
+    expect(fromChosen).toBeGreaterThan(200)
+  })
+
+  it('calls what only the chosen list covers "you have", and leaves the pantry and the staples their words', () => {
+    const recipe = { id: 'r', title: 'Dish', tags: [], ingredients: ['2 eggs', 'salt', 'rice', 'parsley, optional', 'leeks'] as unknown as RecipeRecord['ingredients'] }
+    const pantry = [{ name: 'rice', expiresOn: null }, { name: 'eggs', expiresOn: '2026-10-13' }]
+    const stock = markRecipeStock({ recipe, pantry, staples: ['salt'], chosen: ['eggs', 'salt', 'rice', 'parsley'], date: TODAY })
+    expect(Object.fromEntries([...stock.lines].map(([line, mark]) => [line, stockLabel(mark)]))).toEqual({
+      '2 eggs': 'you have',
+      salt: 'staple',
+      rice: 'in pantry',
+      'parsley, optional': 'you have',
+      leeks: 'missing',
+    })
   })
 
   it('differ in one line: "salt and pepper" with both on hand, which the recipe screen calls missing', () => {

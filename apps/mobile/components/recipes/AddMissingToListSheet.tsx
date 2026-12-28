@@ -10,16 +10,18 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   recipeId: string;
+  /** Ingredients somebody said they have ("What can I make?"): not missing. */
+  chosen?: readonly string[];
   /** Called after the write commits: the toast text and what was written, for Undo. */
   onAdded: (summary: string, done: WeekAdded) => void;
 }
 
 /** Add only the missing ingredients of one recipe to a shopping list (issue #70). */
-export function AddMissingToListSheet({ visible, onClose, recipeId, onAdded }: Props) {
+export function AddMissingToListSheet({ visible, onClose, recipeId, chosen, onAdded }: Props) {
   const { timezone } = useHousehold();
   const load = useCallback(
-    async (listId: string) => loadRecipeGroceries({ repos: await getRepos(), recipeId, listId, date: householdTodayKey(timezone) }),
-    [recipeId, timezone]
+    async (listId: string) => loadRecipeGroceries({ repos: await getRepos(), recipeId, listId, chosen, date: householdTodayKey(timezone) }),
+    [recipeId, chosen, timezone]
   );
   return (
     <AddToListSheet
@@ -27,7 +29,7 @@ export function AddMissingToListSheet({ visible, onClose, recipeId, onAdded }: P
       onClose={onClose}
       title="Add missing to list"
       subject="the recipe"
-      queryKey={['recipe-groceries', recipeId]}
+      queryKey={['recipe-groceries', recipeId, chosen]}
       load={load}
       emptyMessage={(data) =>
         data.stock.lines.size === 0
