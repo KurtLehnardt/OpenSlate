@@ -231,6 +231,24 @@ describe('what stops it', () => {
     expect(s.now()).toEqual({ at: 'finishing', text: 'eggs' })
     await pass(200)
     expect(s.now()).toEqual({ at: 'heard', text: 'eggs' })
+    // The recogniser is told that nobody waits any longer.
+    expect(s.speech.calls).toEqual(['ask', 'start', 'finish', 'cancel'])
+    await isOver(s)
+  })
+
+  it('Done fails after the person left and speaks again: the new listening goes on', async () => {
+    let fail = () => {}
+    const s = await listeningTo('eggs', { finishAsync: () => new Promise((_, reject) => (fail = () => reject(new Error('gone')))) })
+    s.listening.done()
+    s.listening.leave()
+    s.listening.start()
+    await pass(0)
+    s.speech.say('rice')
+    fail()
+    await pass(0)
+    expect(s.now()).toEqual({ at: 'listening', text: 'rice' })
+    expect(s.speech.microphone).not.toBeNull()
+    s.listening.leave()
     await isOver(s)
   })
 

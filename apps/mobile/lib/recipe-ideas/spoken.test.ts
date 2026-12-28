@@ -168,6 +168,8 @@ const groups: Record<string, Array<[string, string]>> = {
     ['the eggs are used up, rice', '-eggs | ?rice'],
     ['we ate all the cheese', '?cheese'],
     ['I threw out the lettuce, rice', '+rice | ?lettuce'],
+    ["we can't eat eggs, rice", '+rice | ?eggs'],
+    ['we have to eat the salmon today', '+salmon'],
     ['the milk went off, eggs', '+eggs | -milk'],
     ['the milk is sour, sour cream', '+sour cream | -milk'],
     ['the milk is spoilt', '-milk'],
@@ -219,6 +221,9 @@ const groups: Record<string, Array<[string, string]>> = {
     ["we don't have eggs and 3 apples", '-eggs | -apples'],
   ],
   'where one turn ends and the next begins': [
+    ['it looks like we have eggs, I found some potatoes', '+eggs | +potatoes'],
+    ['either chicken or beef', '+chicken | +beef'],
+    ["not a single egg, nuts aren't allowed", '-egg | ?nuts'],
     ["we don't have milk but eggs", '+eggs | -milk'],
     ["we don't have milk. Um eggs", '+eggs | -milk'],
     ["we don't have milk, there is rice", '+rice | -milk'],

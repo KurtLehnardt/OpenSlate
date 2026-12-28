@@ -56,7 +56,7 @@ const FILLER_PHRASES = phrases(`you know, i guess, i think, i believe, let me se
   thank you, that is it, that is all, that is everything, that is about it, and that is it, and that is all, and stuff, and stuff like that, and things like that, and so on, what else,
   what can i make with, what can we make with, what can i cook with, what can we cook with, what can i make, what can we make, make something with, stop listening, done button,
   at all, what do we have, what do i have, what else do we have, what have we got, what is there, give me ideas for, give me ideas with, show me ideas for, show me ideas with,
-  show me recipes for, show me recipes with, ideas for, ideas with, recipes for, recipes with, picked up`)
+  show me recipes for, show me recipes with, it looks like, looks like, ideas for, ideas with, recipes for, recipes with, picked up`)
 /** The person takes the last thing back. */
 const CORRECTIONS = phrases(`no wait, wait no, no sorry, sorry no, oh wait no, no hold on, i mean, i meant, scratch that, strike that, take that back, forget that, never mind, nevermind, make that,
   or rather, correction, sorry`)
@@ -66,7 +66,8 @@ const SOFT = words(`i we you he she they it is are was were am be been do did do
   from for left only more enough other another both each all too as well have has got see find own know wait now left over few using use used cook
   want would will can could should some a an lot lots bunch bit little much many couple several half quarter dozen dozens another please maybe also plus then
   what fridge freezer pantry cupboard house home percent by half's which who if whether when because again else about around almost nearly old
-  longer think ran run running bought buy seen looking look feel everything something anything plenty ton tons load loads splash`)
+  longer think ran run running bought buy seen looking look feel everything something anything plenty ton tons load loads splash
+  found either ripe single allowed today tonight yesterday`)
 /** Amounts and packs: "two cans of beans", "a head of lettuce". */
 const UNITS = words(`bag bags box boxes can cans tin tins jar jars bottle bottles carton cartons pack packs package packages packet packets loaf loaves stick sticks cup cups
   tablespoon tablespoons teaspoon teaspoons tbsp tsp ounce ounces oz pound pounds lb lbs gram grams g kilo kilos kilogram kilograms kg liter liters litre litres
@@ -194,9 +195,9 @@ const NEGATORS = words('no not nope nah without nor neither minus zero 0 know')
 
 const LACKING = phrases('buy, have to buy, have to get, got to buy, got to get, want to buy, want to get, going to buy, going to get, forgot to buy, forgot to get, out of, except for, except, apart from, other than, all but, everything but, anything but, need to buy, need to get, need, needs, missing, lacking, lack, used up, finished')
 /** They say yes although one of their words could say no. */
-const TO_USE = phrases('nothing but, use up, using up, need to use up, need to use, needs to be used, needs using, have to use, want to use, want to use up')
+const TO_USE = phrases('nothing but, use up, using up, have to eat, need to eat, needs to be eaten, need to be eaten, need to use up, need to use, needs to be used, needs using, have to use, want to use, want to use up')
 const DOUBTS = phrases(`running out of, almost out of, nearly out of, short on, short of, forget, skip, not sure, no idea, maybe, perhaps, possibly, might have, may have, might, if, whether, had,
-  there was, there were, used, used the last, used all, ate, eaten, drank, never, nobody, forgot, threw out, threw away, thrown out, thrown away, throw out, throw away, toss, tossed, hold the,
+  there was, there were, used, used the last, used all, eat, eats, ate, eaten, drank, never, nobody, forgot, threw out, threw away, thrown out, thrown away, throw out, throw away, toss, tossed, hold the,
   leave out, avoid, hate, instead of, could use, wish, usually, normally, sometimes, do we have, do i have, do you have, did we, is there, are there`)
 /** "I am allergic to eggs" says nothing about the fridge, and must never put the eggs on the list. It is not stored either: that is what the food settings are for. */
 const ALLERGY = /^(?:allerg|intoleran)/

@@ -33,6 +33,9 @@ describe('the words heard so far', () => {
     expect(all(["We don't have"], ['Milk'])).toBe("We don't have, Milk")
     expect(all(["We don't have"], ['Milk and eggs and rice'])).toBe("We don't have, Milk and eggs and rice")
     expect(all(['Eggs and rice'], ['Milk'])).toBe('Eggs and rice, Milk')
+    expect(all(['Eggs rice'], ['Milk'])).toBe('Eggs rice, Milk')
+    // "Gone" is no word that denies what comes after it.
+    expect(all(['Milk is gone'], ['Eggs and rice'])).toBe('Milk is gone, Eggs and rice')
     expect(all(['Eggs, no milk'], ['Eggs and milk'])).toBe('Eggs, no milk, Eggs and milk')
     for (const said of [['No milk', 'Eggs'], ['No milk', 'Milk'], ['Eggs no milk', 'Eggs milk'], ["We don't have", 'Milk'], ['Without milk or cheese', 'Rice and eggs']]) {
       const { have } = splitSpoken(all(...said.map((s): [string] => [s])))

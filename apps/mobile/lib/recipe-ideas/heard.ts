@@ -39,11 +39,11 @@ function startsAgain(open: string, text: string): boolean {
   if (old.length === 0) return false
   // Much shorter, and with another first word.
   if (old.length >= 3 && now.length * 2 <= old.length && old[0] !== now[0]) return true
-  const { dontHave } = splitSpoken(open)
   // "No" can still grow into "noodles".
   const grew = now.length >= old.length && old.every((w, i) => now[i].startsWith(w))
-  if (!grew && !now.some((w) => old.includes(w)) && (now.length < old.length || dontHave.length > 0 || DENIES.test(open))) return true
+  if (!grew && !now.some((w) => old.includes(w)) && (now.length < old.length || DENIES.test(open))) return true
   // "No milk, no cheese" and then "no butter", or "no milk" and then "milk".
+  const { dontHave } = splitSpoken(open)
   const said = now.join(' ')
   const have = new Set(splitSpoken(text).have.map(({ name }) => chosenKey(name)))
   return dontHave.some((name) => isCommonFood(name) && (have.has(chosenKey(name)) || !said.includes(name.toLowerCase().replace(/s$/, ''))))
