@@ -145,6 +145,7 @@ beforeAll(async () => {
     await visit('/settings/calendars')
     await visit('/settings/appearance')
     await visit('/settings/today')
+    await visit('/settings/recipe-ideas')
     await app.press('Show Today')
     await visit('/today')
 

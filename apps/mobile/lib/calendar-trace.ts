@@ -58,6 +58,8 @@ export const TRACE_STEPS = [
   'prefetch',
   'prefetch.month',
   'js.stall',
+  // Not the calendar: one calculation of the recipe ideas (hooks/useSuggestions.ts), in the same file.
+  'ideas',
 ] as const
 export type TraceStep = (typeof TRACE_STEPS)[number]
 

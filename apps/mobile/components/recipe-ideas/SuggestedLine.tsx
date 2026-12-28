@@ -1,0 +1,131 @@
+import React, { useMemo } from 'react'
+import { StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { LINE, lineLayout } from '../../lib/recipe-ideas/line'
+import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
+import { ideaLabel, ideaReason, ideasHeading, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
+import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
+import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
+import { Text, useTextSize } from '../ui/Text'
+
+interface Props {
+  idea: Idea
+  when: IdeaDay['when']
+  /** Food settings that nobody enforces: said in place of the reason. */
+  warning: boolean
+  busy: boolean
+  onOpen: () => void
+  onPlan: () => void
+  onMore: () => void
+  onNotNow: () => void
+}
+
+/**
+ * One slim line above the week (docs/specs/recipe-ideas.md 5.1): the best idea for the dinner that is missing, "Plan it"
+ * and "More ideas". It takes one row, because the wall iPad shows the whole week below it.
+ */
+export function SuggestedLine({ idea, when, warning, busy, onOpen, onPlan, onMore, onNotNow }: Props) {
+  const { accent, colors } = useAppTheme()
+  const { factorFor } = useTextSize()
+  const { breakpoint } = useBreakpoint()
+  const { fontScale } = useWindowDimensions()
+  const [width, onLayout] = useLayoutWidth()
+  const roomy = breakpoint !== 'compact'
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const limit = { maxFontSizeMultiplier: MAX_TOTAL_TEXT_SCALE }
+  const { more, reason, stacked } = lineLayout(width, factorFor(limit) * Math.min(fontScale, MAX_TOTAL_TEXT_SCALE))
+  const button = [styles.button, roomy && styles.buttonRoomy]
+  const why = warning ? 'Check your food settings.' : ideaReason(idea)
+
+  return (
+    <View style={[styles.line, stacked && styles.stacked]} onLayout={onLayout} testID="suggested-line">
+      <TouchableOpacity
+        style={[styles.dish, stacked && styles.dishStacked]}
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityLabel={`${ideasHeading(when)}. ${ideaLabel(idea)}${warning ? ' Check your food settings.' : ''}`}
+        accessibilityHint="Opens the recipe"
+        accessibilityActions={[
+          { name: 'plan', label: 'Plan it' },
+          { name: 'notNow', label: notNowLabel(when) },
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'plan' ? onPlan() : onNotNow())}
+      >
+        <Text {...limit} style={styles.heading} numberOfLines={1}>
+          {ideasHeading(when)}
+          {(reason || warning) && why ? <Text style={styles.reason}>{` · ${why}`}</Text> : null}
+        </Text>
+        <Text {...limit} style={[styles.title, roomy && styles.titleRoomy]} numberOfLines={stacked ? 2 : 1}>
+          {idea.title}
+        </Text>
+      </TouchableOpacity>
+      <View style={styles.buttons}>
+        <TouchableOpacity
+          style={[button, { backgroundColor: accent, borderColor: accent }, busy && styles.busy]}
+          onPress={onPlan}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel="Plan it"
+          accessibilityHint={`Plans ${idea.title} for ${whenWord(when)}`}
+          accessibilityState={{ disabled: busy, busy }}
+        >
+          <Text {...limit} style={[styles.buttonText, styles.planText]} numberOfLines={1}>
+            Plan it
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[button, more === 'icon' && styles.icon]} onPress={onMore} accessibilityRole="button" accessibilityLabel="More ideas">
+          {more === 'icon' ? (
+            <Ionicons name="ellipsis-horizontal" size={22} color={colors.textPrimary} />
+          ) : (
+            <Text {...limit} style={styles.buttonText} numberOfLines={1}>
+              More ideas
+            </Text>
+          )}
+        </TouchableOpacity>
+      </View>
+    </View>
+  )
+}
+
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    line: {
+      // The column around it may centre its children; the line takes the full width.
+      alignSelf: 'stretch',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: LINE.gap,
+      paddingHorizontal: LINE.side,
+      paddingVertical: 2,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    stacked: { flexDirection: 'column', alignItems: 'stretch', gap: 4, paddingVertical: 4 },
+    dish: { flex: 1, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
+    // In a column the height comes from the words.
+    dishStacked: { flex: 0 },
+    heading: { fontSize: 12, fontWeight: '600', color: colors.textSecondary },
+    reason: { fontWeight: '400' },
+    title: { fontSize: 15, fontWeight: '700', color: colors.textPrimary },
+    titleRoomy: { fontSize: 17 },
+    buttons: { flexDirection: 'row', gap: LINE.gap },
+    button: {
+      minHeight: MIN_TAP_TARGET,
+      minWidth: MIN_TAP_TARGET,
+      paddingHorizontal: 11,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    buttonRoomy: { minHeight: 48 },
+    icon: { width: MIN_TAP_TARGET, paddingHorizontal: 0 },
+    buttonText: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
+    planText: { color: colors.textOnAccent },
+    busy: { opacity: 0.5 },
+  })

@@ -135,9 +135,12 @@ export function historyThrough(date: string, noRepeatDays: number): string {
 
 // --- the calculation ------------------------------------------------------------------------------------------------
 
+/** What the ideas need of a recipe. */
+export type IdeaRecipe = Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags' | 'image_url' | 'updated_at'>
+
 export interface IdeaSources extends IdeaTime {
   date: string
-  recipes: readonly RecipeRecord[]
+  recipes: readonly IdeaRecipe[]
   pantry: readonly PantryItemRecord[]
   history: MealHistoryRows
   food: FoodSettings
@@ -153,7 +156,7 @@ export function sameSources(a: IdeaSources, b: IdeaSources): boolean {
 }
 
 /** The planner's reading of a recipe, with the version its results are kept under. */
-export const ideaRecipe = (r: RecipeRecord): VersionedRecipe => ({ ...toPlannerRecipe(r), updatedAt: r.updated_at })
+export const ideaRecipe = (r: IdeaRecipe): VersionedRecipe => ({ ...toPlannerRecipe(r), updatedAt: r.updated_at })
 
 /** Recipes read between two looks at the clock. */
 const RECIPES_A_STEP = 4
@@ -195,10 +198,10 @@ export interface IdeaResult {
 
 export interface Idea extends Suggestion {
   /** The recipe as it is now. */
-  recipe: RecipeRecord
+  recipe: IdeaRecipe
 }
 
-const foodText = (r: RecipeRecord) => JSON.stringify([r.title, r.ingredients, r.tags])
+const foodText = (r: IdeaRecipe) => JSON.stringify([r.title, r.ingredients, r.tags])
 
 /**
  * The ideas of a result that still hold. While a new calculation runs the old ideas stay on the screen, so each is held

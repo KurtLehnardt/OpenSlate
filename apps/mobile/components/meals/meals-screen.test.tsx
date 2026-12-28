@@ -112,7 +112,9 @@ vi.mock('../layout/ScreenContainer', () => ({
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1000, breakpoint: 'regular' }) }))
 vi.mock('../../hooks/useLayoutWidth', () => ({ useLayoutWidth: () => [0, () => {}] }))
 vi.mock('../../hooks/usePresented', () => ({ usePresented: (v: boolean) => v }))
-vi.mock('../../hooks/useAddedToast', () => ({ useAddedToast: () => ({ toast: null, dismiss: () => {}, onAdded: () => {} }) }))
+vi.mock('../../hooks/useAddedToast', () => ({ useAddedToast: () => ({ toast: null, dismiss: () => {}, showToast: () => {}, onAdded: () => {} }) }))
+// The suggestion above the week has its own tests (components/recipe-ideas).
+vi.mock('../recipe-ideas/MealIdeas', () => ({ MealIdeas: ({ active }: { active: boolean }) => (active ? createElement('div', { 'data-testid': 'ideas' }) : null) }))
 vi.mock('../../hooks/queries/useMealsQuery', () => ({
   useMealsQuery: () => ({ data: state.meals, isLoading: false, refetch: () => {} }),
 }))
@@ -248,7 +250,7 @@ describe('the whole week on the wall iPad', () => {
   const style = (el: Element, name = 'data-style') => JSON.parse(el.getAttribute(name) ?? '{}') as Record<string, number>
   const emptyCell = (host: HTMLElement) => byLabel(host, `Add Lunch for ${DAY}`)
 
-  it('seven rows at their lowest fit what a 1024x768 iPad leaves them', () => {
+  it('seven rows at their lowest fit what a 1024x768 iPad leaves them, with the suggestion above them', () => {
     const { host } = mount(createElement(MealsScreen))
     const row = style(emptyCell(host).parentElement!)
     const lowest = style(emptyCell(host)).minHeight + 2 * row.paddingVertical + row.borderBottomWidth

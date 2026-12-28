@@ -224,7 +224,7 @@ describe('repeating meals, counted by day number', () => {
 })
 
 describe('reads', () => {
-  it('takes two statements for a year of meals', async () => {
+  it('takes six statements for a year of meals, and finds each once', async () => {
     for (let n = -366; n < 7; n++) await meal(day(n), [{ title: 'Tacos', recipe: 'Tacos' }])
     await repeat(day(-300), 'RRULE:FREQ=WEEKLY;BYDAY=' + 'SU,MO,TU,WE,TH,FR,SA'.split(',')[new Date(`${day(-300)}T12:00:00Z`).getUTCDay()], 'Soup')
     const statements: string[] = []
@@ -233,7 +233,8 @@ describe('reads', () => {
     db.all = ((sql: string, params?: never) => (statements.push(sql), all(sql, params))) as typeof db.all
     db.get = ((sql: string, params?: never) => (statements.push(sql), get(sql, params))) as typeof db.get
     const rows = await readHistoryRows(createRepos(db), 'h1', TODAY)
-    expect(statements).toHaveLength(2)
+    expect(statements).toHaveLength(6) // the repeating meals, and the meals in five parts
+    expect(new Set(rows.meals.map((m) => m.date)).size).toBe(373)
     expect(rows.meals).toHaveLength(373)
   })
 })
