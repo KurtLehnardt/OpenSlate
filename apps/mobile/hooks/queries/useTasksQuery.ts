@@ -41,7 +41,16 @@ export function streakWindowStartIso(timezone: string, now: Date = new Date()): 
   }
 }
 
-export function useTasksQuery() {
+interface TasksQueryOptions<T> {
+  /** False reads nothing. */
+  enabled?: boolean;
+  /** While the chores are read again for another time zone, the ones read before stay. */
+  keepPrevious?: boolean;
+  /** The caller is drawn again only when this changes. */
+  select?: (tasks: TaskWithCompletions[]) => T;
+}
+
+export function useTasksQuery<T = TaskWithCompletions[]>({ enabled = true, keepPrevious = false, select }: TasksQueryOptions<T> = {}) {
   const { household, timezone: householdTimezone } = useHousehold();
 
   return useQuery({
@@ -62,7 +71,11 @@ export function useTasksQuery() {
       // The household day is computed once for every task.
       return withTodayState(tasks, householdTimezone);
     },
-    enabled: !!household?.id,
+    enabled: enabled && !!household?.id,
+    placeholderData: keepPrevious
+      ? (previous, query) => (query?.queryKey[1] === household?.id ? previous : undefined)
+      : undefined,
+    select,
   });
 }
 

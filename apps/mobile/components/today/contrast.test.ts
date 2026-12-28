@@ -23,6 +23,7 @@ describe.each(THEME_LIST.map((t) => [t.name, t.palette] as const))('%s', (_, p) 
     ['the large card', 'textPrimary', 'primaryLight'],
     ['Next, in 48 minutes', 'primaryDark', 'primaryLight'],
     ['+2', 'textPrimary', 'surfaceSecondary'],
+    ['all chores done', 'successText', 'surface'],
   ] as const)('%s', (_what, text, on) => expect(contrastRatio(p[text], p[on])).toBeGreaterThanOrEqual(AA_TEXT))
 
   it('the dinner tile, in every colour its category can have', () => {
