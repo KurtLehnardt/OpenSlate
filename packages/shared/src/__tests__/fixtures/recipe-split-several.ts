@@ -821,4 +821,344 @@ Ingrédients
 Préparation
 1. Cuire les pêches dans le sirop.
 `],
+  blind_mdNotebook: [3, `# Shrimp Scampi
+
+## Ingredients
+- 1 lb shrimp
+- 4 tbsp butter
+- 5 cloves garlic
+
+## Directions
+1. Melt the butter with the garlic.
+2. Add the shrimp and cook for 4 minutes.
+
+# Roasted Cauliflower
+
+## Ingredients
+- 1 cauliflower
+- 3 tbsp oil
+
+## Directions
+1. Cut into florets and toss with the oil.
+2. Roast for 25 minutes.
+
+# Oatmeal Raisin Cookies
+
+## Ingredients
+- 2 cups oats
+- 1 cup raisins
+- 1 egg
+
+## Directions
+1. Mix and scoop onto a tray.
+2. Bake for 11 minutes.
+`],
+  blind_mdTitledBook: [2, `# Weeknight stuff
+
+Things we cook on repeat.
+
+## Turkey Meatloaf
+
+### Ingredients
+- 2 lb ground turkey
+- 1 egg
+- 1 cup crumbs
+
+### Method
+1. Mix, shape and bake for 55 minutes.
+
+## Skillet Cornbread
+
+### Ingredients
+- 1 cup cornmeal
+- 1 cup buttermilk
+
+### Method
+1. Stir and bake in a hot skillet for 20 minutes.
+`],
+  blind_plainTwo: [2, `Cuban Black Beans
+
+Ingredients
+1 lb black beans
+1 green pepper
+1 bay leaf
+
+Method
+1. Soak the beans overnight.
+2. Simmer with the pepper for 2 hours.
+
+Mojo Pork
+
+Ingredients
+4 lb pork shoulder
+1 cup sour orange juice
+8 cloves garlic
+
+Method
+1. Marinate the pork for a day.
+2. Roast for 5 hours.
+`],
+  blind_linesFour: [4, `Zucchini Fritters
+
+Ingredients
+2 zucchini
+1 egg
+1/2 cup flour
+
+Method
+1. Grate, squeeze and mix.
+2. Fry in spoonfuls.
+
+----------
+Peach Cobbler
+
+Ingredients
+6 peaches
+1 cup sugar
+1 cup self-rising flour
+
+Method
+1. Slice the peaches into a dish.
+2. Top and bake for 45 minutes.
+
+----------
+Lentil Sloppy Joes
+
+Ingredients
+1 cup lentils
+1 can tomato sauce
+
+Method
+1. Cook the lentils.
+2. Stir in the sauce.
+
+----------
+Kimchi Fried Rice
+
+Ingredients
+3 cups cold rice
+1 cup kimchi
+2 eggs
+
+Method
+1. Fry the kimchi, then the rice.
+2. Top with the eggs.
+`],
+  blind_numbered: [2, `Recipe #1: Sheet Pan Gnocchi
+
+Ingredients
+1 lb gnocchi
+1 pint cherry tomatoes
+
+Directions
+Toss with oil and roast for 25 minutes.
+
+Recipe #2: Broccoli Cheddar Soup
+
+Ingredients
+4 cups broccoli
+2 cups cheddar
+4 cups milk
+
+Directions
+Simmer the broccoli in the milk, blend and melt in the cheese.
+`],
+  blind_german: [2, `# Linseneintopf
+
+## Zutaten
+- 300 g Linsen
+- 2 Karotten
+- 4 Würstchen
+
+## Zubereitung
+1. Linsen 40 Minuten kochen, Würstchen zugeben.
+
+# Kaiserschmarrn
+
+## Zutaten
+- 4 Eier
+- 200 g Mehl
+- 300 ml Milch
+
+## Zubereitung
+1. Teig rühren, backen und zerreißen.
+`],
+  blind_frenchPlain: [2, `Gratin dauphinois
+
+Ingrédients :
+1 kg de pommes de terre
+50 cl de crème
+1 gousse d'ail
+
+Préparation :
+Couper les pommes de terre et cuire 1 heure.
+
+Clafoutis aux cerises
+
+Ingrédients :
+500 g de cerises
+4 œufs
+100 g de sucre
+
+Préparation :
+Mélanger et verser sur les cerises. Cuire 40 minutes.
+`],
+  blind_newsletter: [3, `Three soups for a cold week
+
+Hello again! Here is what I cooked. Scroll down for all three.
+
+## 1. Smoky Split Pea
+
+**Ingredients**
+- 2 cups split peas
+- 1 ham hock
+
+**Method**
+1. Simmer for 90 minutes.
+
+## 2. Thai Pumpkin
+
+**Ingredients**
+- 1 small pumpkin
+- 1 can coconut milk
+
+**Method**
+1. Roast the pumpkin and blend with the coconut milk.
+
+## 3. Chicken and Barley
+
+**Ingredients**
+- 1 lb chicken thighs
+- 1 cup barley
+
+**Method**
+1. Simmer it all for an hour.
+
+See you next week!
+`],
+  blind_appExportTwo: [2, `Coconut Dal
+Servings: 4
+Prep Time: 5 mins
+
+Ingredients:
+1 cup red lentils
+1 can coconut milk
+
+Directions:
+Simmer for 20 minutes.
+
+--------
+
+Garlic Naan
+Servings: 6
+Prep Time: 90 mins
+
+Ingredients:
+3 cups flour
+1 cup yogurt
+1 tsp yeast
+
+Directions:
+Knead, rest and bake in a hot pan.
+`],
+  blind_withGroups: [2, `# Bang Bang Shrimp Tacos
+
+Serves 4
+
+## Ingredients
+
+**Shrimp**
+- 1 lb shrimp
+- 1/2 cup cornstarch
+
+**Sauce**
+- 1/2 cup mayonnaise
+- 2 tbsp chili sauce
+
+## Directions
+1. Coat and fry the shrimp.
+2. Mix the sauce and fill the tortillas.
+
+# Street Corn Salad
+
+Serves 6
+
+## Ingredients
+- 4 cups corn
+- 1/2 cup cotija
+- 1 lime
+
+## Directions
+1. Char the corn and toss with the rest.
+`],
+  blind_tableOfContents: [2, `# Contents
+- Baked Ziti
+- Tuscan Bean Soup
+
+# Baked Ziti
+
+## Ingredients
+- 1 lb ziti
+- 3 cups marinara
+- 2 cups mozzarella
+
+## Directions
+1. Boil the ziti, layer and bake for 30 minutes.
+
+# Tuscan Bean Soup
+
+## Ingredients
+- 2 cans cannellini beans
+- 1 bunch kale
+
+## Directions
+1. Simmer for 25 minutes.
+`],
+  blind_eachWithStory: [2, `# Grandpa's Trout
+
+He caught them, we fried them.
+
+## Ingredients
+- 4 trout
+- 1 cup cornmeal
+
+## Method
+1. Dredge and fry for 5 minutes a side.
+
+# Rhubarb Crisp
+
+From the plant behind the garage.
+
+## Ingredients
+- 6 cups rhubarb
+- 1 cup sugar
+- 1 cup oats
+
+## Method
+1. Layer and bake for 45 minutes.
+`],
+  blind_drinks: [3, `Titles: summer drinks
+
+Watermelon Cooler
+Ingredients
+4 cups watermelon
+1 lime
+Instructions
+Blend and strain.
+
+Cold Brew Tonic
+Ingredients
+1/2 cup cold brew
+1/2 cup tonic
+Instructions
+Pour over ice.
+
+Ginger Shrub
+Ingredients
+1 cup ginger
+1 cup vinegar
+1 cup honey
+Instructions
+Steep for 3 days and strain.
+`],
 }

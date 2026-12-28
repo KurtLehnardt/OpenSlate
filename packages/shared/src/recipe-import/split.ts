@@ -662,6 +662,8 @@ function referToEachOther(parts: readonly Part[]): boolean {
 /**
  * True when the structure alone proves separate recipes. No list of dish or piece names is used here: names
  * can never be complete, and a single recipe that opens as a list is worse than a list that is one tap away.
+ *   - the text numbers its recipes ("Recipe 1", "Recipe 2"), or there are three or more: two whole recipes can always
+ *     be a dish and the sauce or salad that goes with it, and no structure tells that from two dishes,
  *   - labels, headings of one level or separators cut the text, and every piece is a recipe,
  *   - every recipe has one Ingredients heading with amounts and its own heading for the steps,
  *   - nothing stands outside the recipes, and the first one has no text of its own kind above its ingredients:
@@ -669,6 +671,8 @@ function referToEachOther(parts: readonly Part[]): boolean {
  *   - no recipe names another one.
  */
 function isCertain(way: Way, rows: Row[], parts: Part[], other: Row[]): boolean {
+  const numbered = parts.every((p) => NUMBERED_LABEL.test(p.titleRow.text))
+  if (parts.length < 3 && !numbered) return false
   if (hasText(other) || !way.cuts(rows, parts)) return false
   const whole = parts.every((p) => {
     const e = evidenceOf(p.rows)
@@ -678,6 +682,7 @@ function isCertain(way: Way, rows: Row[], parts: Part[], other: Row[]): boolean 
   return parts.length <= MAX_CERTAIN && !referToEachOther(parts)
 }
 
+const NUMBERED_LABEL = /^recipe\s*#?\d{1,3}\s*:/i
 /** More parts than this are not compared with each other. */
 const MAX_CERTAIN = 200
 

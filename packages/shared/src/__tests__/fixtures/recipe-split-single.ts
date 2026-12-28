@@ -846,6 +846,551 @@ Method
 1. Mix it all in a bowl.
 2. Bake it for 30 minutes.
 `,
+  blind_blogRoast: `# Lemon Thyme Roast Potatoes
+
+*Published in March, updated last week*
+
+I have made these potatoes for every birthday since we moved here. The trick is a very hot tray.
+
+## Why this works
+
+Parboiling roughs up the edges, so they turn crisp.
+
+## Ingredients
+
+- 3 lb floury potatoes
+- 1/4 cup olive oil
+- 6 sprigs thyme
+- 1 lemon
+
+## Instructions
+
+1. Heat the oven to 425 F with the tray inside.
+2. Boil the potatoes for 10 minutes and shake them in the pot.
+3. Tip them onto the hot tray with the oil and thyme and roast for 45 minutes.
+4. Finish with lemon zest.
+
+## Frequently asked questions
+
+**Can I make them ahead?** Yes, boil them the day before.
+
+**Which potato is best?** A floury one.
+
+## Print this recipe
+
+Lemon Thyme Roast Potatoes, serves 6.
+`,
+  blind_cakeFillingFrosting: `# Black Forest Layer Cake
+
+## Chocolate Sponge
+
+**Ingredients**
+- 2 cups flour
+- 3/4 cup cocoa
+- 2 cups sugar
+- 3 eggs
+
+**Directions**
+1. Whisk the dry ingredients and beat in the eggs.
+2. Bake in two tins for 32 minutes and cool.
+
+## Cherry Filling
+
+**Ingredients**
+- 1 lb sour cherries
+- 1/2 cup sugar
+- 2 tbsp cornstarch
+
+**Directions**
+1. Boil the cherries with the sugar, then thicken with the cornstarch.
+
+## Whipped Cream Frosting
+
+**Ingredients**
+- 3 cups cold cream
+- 1/3 cup powdered sugar
+
+**Directions**
+1. Whip to stiff peaks. Stack the layers with the cherries and cover the cake.
+`,
+  blind_cakeNoOverallTitle: `# Honey Almond Cake
+
+## Ingredients
+- 1 1/2 cups almond flour
+- 4 eggs
+- 1/2 cup honey
+
+## Directions
+1. Beat the eggs with the honey and fold in the almond flour.
+2. Bake at 325 F for 40 minutes.
+
+# Orange Mascarpone Topping
+
+## Ingredients
+- 8 oz mascarpone
+- 1 orange, zested
+- 2 tbsp honey
+
+## Directions
+1. Stir everything together and spread it over the cooled cake.
+`,
+  blind_churchCookbook: `OVERNIGHT BREAKFAST CASSEROLE
+Submitted by Dorothy, Altar Guild
+
+8 slices white bread, cubed
+1 lb. pork sausage, browned
+2 c. shredded cheddar
+6 eggs
+2 c. milk
+1 tsp. dry mustard
+
+Grease a 9x13 pan. Layer bread, sausage and cheese. Beat eggs, milk and mustard; pour over. Cover and refrigerate overnight. Bake at 350 for 50 min.
+
+Good for a crowd. Can be halved.
+
+"Taste and see that the Lord is good."
+`,
+  blind_churchTwoStage: `REFRIGERATOR ROLLS
+From the kitchen of Mrs. Hansen
+
+Sponge:
+1 pkg. yeast
+1/2 c. warm water
+1 tsp. sugar
+
+Mix and let stand 10 min.
+
+Dough:
+1 c. scalded milk
+1/2 c. shortening
+2 eggs, beaten
+5 c. flour
+
+Add the sponge to the cooled milk. Beat in the rest. Chill overnight, shape and bake 15 min. at 400.
+`,
+  blind_mealKit: `Seared Pork Chops
+with Apple Slaw & Mustard Pan Sauce
+
+30 MIN | 2 SERVINGS | EASY
+
+WHAT WE SEND
+2 pork chops
+1 green apple
+4 oz shredded cabbage
+1 tbsp grain mustard
+1 packet chicken stock concentrate
+
+WHAT YOU NEED
+Olive oil, salt, pepper, 1 tbsp butter
+
+1 PREP
+Wash and dry the produce. Cut the apple into thin sticks.
+
+2 MAKE SLAW
+Toss the apple and cabbage with a little oil, salt and pepper.
+
+3 COOK PORK
+Pat the pork dry. Sear for 4 minutes on each side.
+
+4 MAKE SAUCE
+Stir the mustard, the stock concentrate and 1/4 cup water into the pan. Melt in the butter.
+
+5 SERVE
+Divide between plates.
+`,
+  blind_mealKitParts: `Step-by-step: Harissa Chicken Bowls
+
+Ingredients
+2 chicken breasts
+1 tbsp harissa
+3/4 cup couscous
+1 zucchini
+1/4 cup yogurt
+
+1. Make the couscous
+Ingredients: 3/4 cup couscous, 1 cup water
+Method: Boil the water, stir in the couscous, cover for 5 minutes.
+
+2. Cook the chicken
+Ingredients: 2 chicken breasts, 1 tbsp harissa
+Method: Rub the chicken with harissa and fry it for 6 minutes a side.
+
+3. Char the zucchini
+Ingredients: 1 zucchini
+Method: Slice it and fry it in the same pan.
+`,
+  blind_holidayMenuOneDish: `# Thanksgiving Menu
+
+On the table this year: turkey, cranberry relish, green beans, and this stuffing.
+
+---
+
+# Chestnut and Sage Stuffing
+
+Serves 10
+
+## Ingredients
+
+- 1 loaf stale bread
+- 2 cups cooked chestnuts
+- 1 stick butter
+- 3 cups stock
+
+## Method
+
+1. Fry the onions in the butter.
+2. Toss with the bread, chestnuts and stock.
+3. Bake covered for 30 minutes, then uncovered for 20.
+`,
+  blind_starterBread: `# Pane di Segale
+
+## Biga
+
+### Ingredients
+- 100 g bread flour
+- 80 g water
+- 1 pinch yeast
+
+### Method
+1. Mix it and leave it covered for 14 hours.
+
+## Final dough
+
+### Ingredients
+- 350 g bread flour
+- 150 g rye flour
+- 340 g water
+- 11 g salt
+
+### Method
+1. Break up the biga in the water, add the flours and rest for 30 minutes.
+2. Add the salt, fold three times, shape and prove.
+3. Bake for 40 minutes at 230 C.
+`,
+  blind_german: `Zwiebelkuchen vom Blech
+
+Für 12 Stücke, etwa 90 Minuten
+
+Hefeteig
+Zutaten:
+400 g Mehl
+1/2 Würfel Hefe
+200 ml lauwarmes Wasser
+Zubereitung:
+Alles verkneten und eine Stunde gehen lassen.
+
+Zwiebelbelag
+Zutaten:
+1,5 kg Zwiebeln
+200 g Speck
+3 Eier
+200 g Schmand
+Zubereitung:
+Zwiebeln und Speck dünsten, mit Eiern und Schmand mischen, auf dem Teig verteilen und 40 Minuten backen.
+`,
+  blind_italian: `Lasagne della domenica
+
+Ragù
+Ingredienti:
+500 g di macinato
+1 cipolla
+700 ml di passata
+Preparazione:
+Soffriggere la cipolla, unire la carne e la passata, cuocere due ore.
+
+Besciamella
+Ingredienti:
+1 l di latte
+80 g di burro
+80 g di farina
+Preparazione:
+Sciogliere il burro, unire la farina e il latte.
+
+Comporre a strati e infornare per 35 minuti.
+`,
+  blind_dutch: `Stamppot boerenkool
+
+Ingrediënten
+1,5 kg aardappelen
+600 g boerenkool
+1 rookworst
+
+Bereidingswijze
+Kook de aardappelen en de kool 25 minuten. Stamp alles fijn.
+
+Jus
+
+Ingrediënten
+50 g boter
+2 dl water
+1 el mosterd
+
+Bereidingswijze
+Bak de boter bruin, blus af met water en roer de mosterd erdoor.
+`,
+  blind_bookLasagna: `ROASTED SQUASH LASAGNA
+SERVES 8 · 2 HOURS
+
+This is the dish that my neighbors ask about. You can make every part a day ahead and build it in the morning.
+
+FOR THE SQUASH
+1 large butternut squash
+2 tablespoons olive oil
+1 teaspoon salt
+
+FOR THE BECHAMEL
+5 tablespoons butter
+1/3 cup flour
+4 cups whole milk
+
+TO ASSEMBLE
+12 lasagna noodles
+2 cups ricotta
+
+Roast the squash: Heat the oven to 400°F. Cut the squash into cubes, toss with the oil and salt and roast for 35 minutes.
+
+Make the bechamel: Melt the butter, whisk in the flour and then the milk. Simmer until thick.
+
+Assemble: Layer noodles, bechamel, squash and ricotta. Bake for 45 minutes.
+`,
+  blind_bookBasicPlus: `Buttermilk Roast Chicken
+
+Ingredients
+1 chicken, about 4 lb
+2 cups buttermilk
+1 tbsp salt
+
+Method
+Salt the chicken and leave it in the buttermilk overnight. Roast at 425 F for 1 hour.
+
+---
+
+Pan Gravy
+
+Ingredients
+2 tbsp drippings
+2 tbsp flour
+1 1/2 cups stock
+
+Method
+Cook the flour in the drippings and whisk in the stock.
+`,
+  blind_youtube: `CRISPY CHILI TOFU RICE BOWL 🌶️ (written recipe below)
+
+0:00 Intro
+0:45 Pressing the tofu
+2:10 The sauce
+4:30 Serving
+
+INGREDIENTS
+1 block firm tofu
+3 tbsp cornstarch
+2 tbsp chili crisp
+1 tbsp soy sauce
+2 cups cooked rice
+
+DIRECTIONS
+Press the tofu for 20 minutes. Tear it, toss it in cornstarch and fry until golden. Mix the sauce and coat the tofu. Serve over the rice.
+
+GEAR I USE
+Cast iron pan
+Tofu press
+
+Follow for more weeknight dinners!
+`,
+  blind_handwritten: `Aunt Vi's chow mein hotdish
+
+1 lb hamburger
+1 onion
+2 stalks celery
+1 can cream of mushroom soup
+1 can cream of chicken soup
+1/2 cup rice, uncooked
+soy sauce
+
+brown hamburger w/ onion + celery
+mix in soups, rice, 1 can water
+bake 1 1/2 hrs at 350
+top w/ chow mein noodles last 10 min
+
+(double for potluck!)
+`,
+  blind_smittenStyle: `Blistered tomato galette
+
+Yield: 6 servings. Time: 1 hour 40 minutes.
+
+Crust
+1 1/4 cups all-purpose flour
+1/2 teaspoon salt
+1 stick cold butter
+1/4 cup ice water
+
+Filling
+2 pints cherry tomatoes
+1 tablespoon olive oil
+1 cup grated gruyere
+
+Make the crust: Rub the butter into the flour and salt. Add the water, gather into a disc and chill for an hour.
+
+Make the filling: Blister the tomatoes in the oil over high heat and let them cool.
+
+Assemble the galette: Roll out the dough, scatter the cheese, add the tomatoes and fold in the edge. Bake at 400 for 35 minutes.
+
+Do ahead: Keeps for 2 days in the fridge.
+`,
+  blind_wikiStyle: `== Shakshuka ==
+
+=== Ingredients ===
+* 1 onion
+* 2 red peppers
+* 1 can tomatoes
+* 5 eggs
+
+=== Procedure ===
+# Fry the onion and peppers.
+# Add the tomatoes and simmer.
+# Crack in the eggs and cover for 6 minutes.
+
+=== Notes, tips, and variations ===
+* Add feta.
+`,
+  blind_pieDoughAndPie: `Double Crust Pie Dough
+
+Ingredients:
+2 1/2 cups flour
+1 cup cold butter
+1/2 cup ice water
+
+Instructions:
+1. Cut the butter into the flour, add the water and chill for 1 hour.
+
+***
+
+Sour Cherry Pie
+
+Ingredients:
+1 batch dough from above
+6 cups sour cherries
+1 cup sugar
+1/4 cup tapioca starch
+
+Instructions:
+1. Mix the cherries, sugar and starch.
+2. Line a dish with half of the dough, fill, cover and bake for 55 minutes.
+`,
+  blind_appExport: `Miso Butter Mushrooms on Toast
+Source: my recipe box
+Servings: 2
+Prep Time: 5 mins
+Cook Time: 12 mins
+Categories: Lunch, Vegetarian
+Rating: 5
+
+Ingredients:
+10 oz mushrooms
+2 tbsp butter
+1 tbsp white miso
+2 slices sourdough
+
+Directions:
+Fry the mushrooms in a dry pan until brown.
+
+Add the butter and miso and toss.
+
+Pile onto the toast.
+
+Notes:
+Good with a soft egg.
+
+Nutrition:
+Calories 310
+`,
+  blind_wellnessBowl: `# The Green Goddess Bowl
+
+Two parts, both take 10 minutes.
+
+---
+
+## Herby Quinoa
+
+### Ingredients
+- 1 cup quinoa
+- 1 cup chopped herbs
+
+### Method
+1. Cook the quinoa and fold in the herbs.
+
+---
+
+## Avocado Dressing
+
+### Ingredients
+- 1 avocado
+- 1 lime
+- 1/4 cup water
+
+### Method
+1. Blend until smooth and pour over the bowl.
+`,
+  blind_curryKit: `**Lamb Rogan Josh**
+
+**Spice Blend**
+
+**Ingredients**
+- 2 tsp cumin seeds
+- 2 tsp coriander seeds
+- 6 cardamom pods
+
+**Method**
+1. Toast and grind.
+
+**Curry**
+
+**Ingredients**
+- 2 lb lamb shoulder
+- 1 cup yogurt
+- 2 onions
+
+**Method**
+1. Brown the lamb, add the onions and the spices.
+2. Stir in the yogurt and simmer for 2 hours.
+`,
+  blind_twoDayHam: `# Glazed Holiday Ham
+
+## Day before: Brine
+
+### Ingredients
+- 1 gallon water
+- 1 cup salt
+- 1/2 cup brown sugar
+
+### Directions
+1. Dissolve the salt and sugar and submerge the ham overnight.
+
+## Holiday morning: Roast and Glaze
+
+### Ingredients
+- 1/2 cup apricot jam
+- 2 tbsp mustard
+
+### Directions
+1. Roast the ham for 2 hours, brushing with the jam and mustard at the end.
+`,
+  blind_kidsCard: `RAINBOW FRUIT KEBABS
+
+You will need:
+- 1 cup strawberries
+- 1 cup melon cubes
+- 1 cup blueberries
+- 8 wooden sticks
+
+What to do:
+1. Ask a grown-up to cut the melon.
+2. Thread the fruit onto the sticks in rainbow order.
+3. Eat them right away!
+
+Did you know? Blueberries are not really blue inside.
+`,
 }
 
 /** Pages copied from a blog: the post and its recipe card are ONE recipe. Own wording. */
@@ -1581,5 +2126,138 @@ A dish for the whole family.
 
 ### Method
 1. Fold the butter into the flour.
+`,
+  blind_starterNoTitle: `LEVAIN
+
+Ingredients
+40 g ripe starter
+80 g flour
+80 g water
+
+Method
+Mix and keep warm for 5 hours.
+
+COUNTRY LOAF
+
+Ingredients
+180 g levain
+800 g bread flour
+100 g whole wheat flour
+640 g water
+18 g salt
+
+Method
+Mix everything but the salt, rest, add the salt, fold, shape and chill overnight. Bake in a hot pot.
+`,
+  blind_germanMd: `# Dampfnudeln
+
+## Zutaten
+- 500 g Mehl
+- 250 ml Milch
+- 1 Würfel Hefe
+
+## Zubereitung
+1. Den Teig kneten und gehen lassen.
+2. Kugeln formen und in der Pfanne mit Deckel garen.
+
+# Vanillesoße
+
+## Zutaten
+- 500 ml Milch
+- 3 Eigelb
+- 1 Vanilleschote
+
+## Zubereitung
+1. Alles unter Rühren erhitzen, nicht kochen.
+`,
+  blind_french: `# Paris-Brest
+
+## Pâte à choux
+
+### Ingrédients
+- 125 ml de lait
+- 100 g de beurre
+- 150 g de farine
+- 4 œufs
+
+### Préparation
+1. Dessécher la pâte, ajouter les œufs un par un.
+2. Pocher une couronne et cuire 35 minutes.
+
+## Crème mousseline pralinée
+
+### Ingrédients
+- 500 ml de lait
+- 4 jaunes d'œufs
+- 150 g de praliné
+
+### Préparation
+1. Cuire la crème, laisser refroidir et incorporer le praliné.
+`,
+  blind_spanish: `# Cochinita pibil con cebolla encurtida
+
+## Ingredientes
+- 1,5 kg de cerdo
+- 100 g de achiote
+- 1 taza de jugo de naranja
+
+## Preparación
+1. Marinar la carne una noche.
+2. Hornear tapada durante 4 horas.
+
+## Cebolla encurtida
+
+### Ingredientes
+- 2 cebollas moradas
+- 1/2 taza de vinagre
+
+### Preparación
+1. Cubrir la cebolla con el vinagre y dejar reposar.
+`,
+  blind_sidesBelow: `# Baharat Lamb Chops
+
+Serves 4
+
+## Ingredients
+- 8 lamb chops
+- 2 tbsp baharat
+- 3 tbsp olive oil
+
+## Method
+1. Rub the chops and rest them for an hour.
+2. Grill for 3 minutes on each side.
+
+# Mint and Cucumber Raita
+
+## Ingredients
+- 1 cup yogurt
+- 1/2 cucumber
+- 1 handful mint
+
+## Method
+1. Grate the cucumber, squeeze it dry and stir everything together.
+`,
+  blind_stoveAndSlow: `# White Chicken Chili
+
+## Stovetop
+
+### Ingredients
+- 1 lb chicken breast
+- 2 cans white beans
+- 4 cups broth
+
+### Directions
+1. Simmer the chicken in the broth for 25 minutes and shred it.
+2. Stir in the beans and heat through.
+
+## Slow cooker
+
+### Ingredients
+- 1 lb chicken breast
+- 2 cans white beans
+- 3 cups broth
+
+### Directions
+1. Put it all in the pot and cook on low for 7 hours. Shred the chicken.
 `,
 }
