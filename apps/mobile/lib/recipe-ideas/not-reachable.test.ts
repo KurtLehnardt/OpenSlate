@@ -75,6 +75,16 @@ describe('AI recipes in a release', () => {
     expect(readFileSync(join(ROOT, 'app/recipe/ideas.tsx'), 'utf8').match(/.*<NewRecipe\b.*/g)).toEqual([expect.stringContaining("{can.newRecipe === 'show' && NewRecipe && ")])
   })
 
+  it('the measurement is for development builds, has families of its own, and opens nothing', () => {
+    expect(importers('lib/ai/measure-apple.ts')).toEqual(['components/recipe-ideas/MeasureRecipes.tsx'])
+    expect(importers('components/recipe-ideas/MeasureRecipes.tsx')).toEqual(['app/settings/recipe-ideas.tsx'])
+    const page = readFileSync(join(ROOT, 'app/settings/recipe-ideas.tsx'), 'utf8')
+    expect(page).toContain("const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true\n")
+    expect(page.match(/.*<MeasureRecipes\b.*/g)).toEqual(["      {isDevBuild && settingsRow === 'show' ? <MeasureRecipes /> : null}"])
+    const both = ['lib/ai/measure-apple.ts', 'components/recipe-ideas/MeasureRecipes.tsx'].map((f) => readFileSync(join(ROOT, f), 'utf8')).join('')
+    expect(both).not.toMatch(/setPendingDraft|useRouter|getRepos|getDb|useHousehold|logError\([^)]*(?:results|text)/)
+  })
+
   it('and the walk would find a route that did', () => {
     const screen = join(ROOT, 'app/recipe/index.tsx')
     const read = (f: string) => readFileSync(f, 'utf8') + (f === screen ? "\nvoid import('../../lib/recipe-ideas/testing/fake-writer')\n" : '')

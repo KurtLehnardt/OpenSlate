@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { MeasureRecipes } from '../../components/recipe-ideas/MeasureRecipes'
 import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useHousehold } from '../../contexts/HouseholdContext'
@@ -14,6 +15,8 @@ import { ideaCapabilities } from '../../lib/recipe-ideas/capabilities'
 import { SOURCE_HINT, SOURCE_LABEL, SOURCE_PIN_OFF, SOURCE_PIN_ON, sourceExplained } from '../../lib/recipe-ideas/new-recipe-words'
 import { dismissedOn } from '../../lib/recipe-ideas/store'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
+
+const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true
 
 /** Settings > Tasks & meals > Recipe ideas (docs/specs/recipe-ideas.md 5.7). Planning a meal asks for no PIN, so only the switch for AI does. */
 export default function RecipeIdeasSettingsScreen() {
@@ -85,6 +88,7 @@ export default function RecipeIdeasSettingsScreen() {
         </View>
       )}
       <Text style={styles.note}>These settings are for this device. They are kept in backups, but not what is put aside for now{settingsRow === 'show' ? ' and not the switch for Apple Intelligence' : ''}.</Text>
+      {isDevBuild && settingsRow === 'show' ? <MeasureRecipes /> : null}
     </ScrollView>
   )
 }

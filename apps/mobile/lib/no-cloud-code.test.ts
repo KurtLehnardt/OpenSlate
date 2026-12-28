@@ -620,6 +620,8 @@ const AI_USERS = [
   'components/ai/AiConsentSheet.tsx',
   'components/ai/ProviderPicker.tsx',
   AI_RUNTIME,
+  // Development builds only: made-up families and Apple's model on this device.
+  'components/recipe-ideas/MeasureRecipes.tsx',
   'hooks/useAiSettingsRow.ts',
   // Apple's model on this device. It uses lib/ai/apple.ts, which sends nothing, and asks for the PIN.
   'hooks/useNewRecipe.ts',

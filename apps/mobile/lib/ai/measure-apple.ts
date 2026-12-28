@@ -49,18 +49,28 @@ export interface CaseResult {
   toReview: number
 }
 
+const BUSY_TRIES = 10
+
 export async function measureRecipes(
   model: RecipeModel,
   now: () => number,
   signal: AbortSignal,
   onResult: (results: readonly CaseResult[]) => void,
-  cases: readonly Case[] = CASES
+  cases: readonly Case[] = CASES,
+  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 1000))
 ): Promise<readonly CaseResult[]> {
   const results: CaseResult[] = []
   for (const { use, wish = '', notThere = [], leftovers = [], leaveOut = [], diets = [] } of cases) {
     if (signal.aborted) break
-    const started = now()
-    const answer = await createAppleWriter(model, { notThere, leftovers }).generateJson('recipe', { use, leaveOut, diets, wish }, signal)
+    const ask = () => createAppleWriter(model, { notThere, leftovers }).generateJson('recipe', { use, leaveOut, diets, wish }, signal)
+    let started = now()
+    let answer = await ask()
+    // After a time limit the model needs a moment to stop. That is not a result of the next recipe.
+    for (let tries = 0; !answer.ok && answer.code === 'busy' && tries < BUSY_TRIES && !signal.aborted; tries++) {
+      await pause()
+      started = now()
+      answer = await ask()
+    }
     const ms = Math.round(now() - started)
     if (signal.aborted) break
     const rules: FoodConstraints = { excludeIngredients: leaveOut, dietaryRestrictions: diets as FoodConstraints['dietaryRestrictions'] }

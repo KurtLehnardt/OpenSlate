@@ -49,6 +49,17 @@ describe('the measurement', () => {
     expect(text).not.toMatch(/marker|egg|spinach|peanut/i)
   })
 
+  it('waits for a model that is still stopping, and gives up after a while', async () => {
+    let waited = 0
+    const pause = async () => void waited++
+    const busy: ModelOutcome = { failure: 'busy' }
+    const one = [FAMILIES[0]!]
+    const results = await measureRecipes(model([busy, busy, recipe('spinach')]), clock(), new AbortController().signal, () => undefined, one, pause)
+    expect(results).toMatchObject([{ outcome: 'ok', ms: 1000 }])
+    expect(waited).toBe(2)
+    expect(await measureRecipes(model(Array(20).fill(busy)), clock(), new AbortController().signal, () => undefined, one, pause)).toMatchObject([{ outcome: 'busy' }])
+  })
+
   it('stops when the person leaves, and an empty result is still a text', async () => {
     const stop = new AbortController()
     const results = await measureRecipes(model([recipe('spinach'), recipe('spinach')]), clock(), stop.signal, () => stop.abort(), FAMILIES)
