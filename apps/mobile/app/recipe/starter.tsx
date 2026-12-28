@@ -50,8 +50,9 @@ export default function StarterRecipesScreen() {
   const { mutateAsync: createRecipe } = useCreateRecipe();
   const [choices, setChoices] = useState<Choices>({});
   const [busy, setBusy] = useState(false);
-  // Set once everything chosen is in: a tap that lands while the screen is closing does nothing.
-  const done = useRef(false);
+  // Taken by the first tap, before anything is drawn again. It stays taken once everything chosen is in, so that a
+  // tap that lands while the screen is closing does nothing.
+  const locked = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -69,7 +70,8 @@ export default function StarterRecipesScreen() {
   const allAdded = items.every((item) => item.added);
 
   const add = async () => {
-    if (done.current || !household || selected.length === 0) return;
+    if (locked.current || !household || selected.length === 0) return;
+    locked.current = true;
     const tagOptions = mergeOptions(DEFAULT_RECIPE_TAGS, (recipes ?? []).flatMap((r) => r.tags ?? []));
     setBusy(true);
     const result = await addStarterRecipes(
@@ -77,13 +79,15 @@ export default function StarterRecipesScreen() {
       async () => (await (await getRepos()).recipes.list(household.id)).map((r) => r.title),
       (recipe) => createRecipe(starterInput(recipe, tagOptions))
     );
-    // Another add is running: it reports, and it ends the busy state of its own screen.
+    // Another add is running, started from an earlier visit to this screen: it reports for itself.
     if (result === null) {
+      locked.current = false;
       setBusy(false);
       return;
     }
     if (result.error !== null) {
       logError('starter-recipes', result.error);
+      locked.current = false;
       setBusy(false);
       Alert.alert(
         'Could not add all the recipes',
@@ -91,7 +95,6 @@ export default function StarterRecipesScreen() {
       );
       return;
     }
-    done.current = true;
     if (mounted.current) {
       if (router.canGoBack()) router.back();
       else router.replace('/recipe');

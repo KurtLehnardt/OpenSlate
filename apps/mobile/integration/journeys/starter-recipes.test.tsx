@@ -165,6 +165,33 @@ describe('starter recipes', () => {
     expect(app.natives.announcements).toEqual(['Added 16 recipes.'])
   })
 
+  it('stays busy after a second tap, until the first one has saved', async () => {
+    const app = await renderApp({ seed: seed(), now: NOW })
+    await open(app)
+    const recipes = (await app.repos()).recipes
+    const create = recipes.create.bind(recipes)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const spy = vi.spyOn(recipes, 'create').mockImplementationOnce(async (input) => {
+      await held
+      return create(input)
+    })
+    const button = app.screen.getByLabel('Add 16 recipes') as HTMLElement
+    // Both taps land before the screen is drawn again, so the disabled button cannot stop the second.
+    await act(async () => {
+      button.click()
+      button.click()
+    })
+
+    expect(app.screen.getByLabel('Add 16 recipes').getAttribute('aria-disabled')).toBe('true')
+    expect(rows().every((r) => r.getAttribute('aria-disabled') === 'true')).toBe(true)
+    await act(async () => release())
+    await app.waitForIdle()
+    expect(spy).toHaveBeenCalledTimes(16)
+    expect(stored(app)).toEqual(ALL)
+    expect(app.route().pathname).toBe('/recipe')
+  })
+
   it('the new recipes are found by "What can I make?" and planned by Plan my week', async () => {
     const app = await renderApp({ seed: seed(), now: NOW })
     await open(app)
