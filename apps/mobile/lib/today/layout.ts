@@ -44,10 +44,16 @@ export const SCROLL_ROWS = { withTiles: 3, alone: 8 } as const
 const WALL = {
   date: 40, clock: 56, chip: 22, chipDetail: 20, label: 24, detail: 24, cardTitle: 40, cardAvatar: 48,
   time: 24, title: 28, second: 22, avatar: 36, heading: 22, footer: 22,
+  // The tiles: their heading, the dish and its side dishes, the number to buy, a quiet line, a button's word.
+  tileLabel: 20, dish: 30, sides: 22, count: 30, message: 24, action: 22,
+  // The chore tile: a row's name and count, alone and in two columns.
+  choreName: 24, choreCount: 24, chorePair: 18, chorePairCount: 22,
 }
 const NEAR: typeof WALL = {
   date: 28, clock: 0, chip: 17, chipDetail: 15, label: 17, detail: 17, cardTitle: 28, cardAvatar: 36,
   time: 17, title: 20, second: 17, avatar: 28, heading: 17, footer: 17,
+  tileLabel: 15, dish: 22, sides: 17, count: 22, message: 17, action: 17,
+  choreName: 18, choreCount: 18, chorePair: 15, chorePairCount: 18,
 }
 
 /** The line height of a font size, both before text scaling. */
@@ -89,6 +95,10 @@ export interface TodayMetrics {
   columnGap: number
   tileGap: number
   tileColumn: number
+  /** A tile's padding, the space below its heading and the height of its button. */
+  tile: { paddingVertical: number; paddingHorizontal: number; gap: number; button: number }
+  /** The chore tile: the height of a row, alone and in two columns, and of a bar. */
+  chore: { row: number; pairRow: number; bar: number }
 }
 
 /** Between the parts of a row: time, bar, title, avatars. Never wider with "roomy", which would cut the title. */
@@ -127,9 +137,12 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
       card: near ? { paddingTop: 12, paddingBottom: 14 } : { paddingTop: 14, paddingBottom: 16 },
       calm: { padding: near ? 16 : 24, gap: 8 },
       day: { marginTop: 6, marginBottom: 2 },
+      tile: near ? { paddingVertical: 12, paddingHorizontal: 14, gap: 4 } : { paddingVertical: 14, paddingHorizontal: 16, gap: 6 },
+      chore: { minHeight: near ? 44 : 48 },
+      chorePair: { minHeight: near ? 44 : 52 },
     },
     spacing,
-    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day']
+    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile', 'chore', 'chorePair']
   )
   const dateSize = size.date * Math.min(factor, MAX_DATE_FACTOR)
   const clockSize = near ? 0 : size.clock * Math.min(factor, MAX_CLOCK_FACTOR)
@@ -159,6 +172,8 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     columnGap: 20,
     tileGap: 12,
     tileColumn: width >= 1200 ? 400 : 332,
+    tile: { ...air.tile, button: grow(near ? 44 : 52) },
+    chore: { row: grow(air.chore.minHeight), pairRow: grow(air.chorePair.minHeight), bar: near ? 10 : 12 },
   }
 }
 
@@ -248,4 +263,32 @@ export function planAgenda({ form, available, footer, fixed, running, rows, gap 
   }
   let bottom = heightWith(shown) + gap
   return { scroll: false, running: shown, rows: fitRows(rows.map((h) => (bottom += h)), available) }
+}
+
+/**
+ * The room below the header for the tiles beside the agenda, and how much higher they are than it. Then the page
+ * scrolls by that, so that no tile is cut.
+ */
+export function tileColumnRoom(metrics: TodayMetrics, height: number, bottom: number, tilesHeight: number): { room: number; over: number } {
+  const room = height - metrics.top - metrics.headerHeight - metrics.gap - bottom
+  return { room, over: tilesHeight > room + 0.5 ? tilesHeight - room : 0 }
+}
+
+/** A tile card's edge, a button's side padding and the space beside an icon. */
+export const TILE_EDGE = { border: 1, buttonPadding: 20, iconGap: 6 }
+
+/**
+ * Whether a button cannot stand beside the lines of its tile, `width` wide, and goes below them. An icon is as wide as
+ * its text is high, and stands before it.
+ */
+export function buttonBelow(
+  { factor, size, tile, tileGap }: TodayMetrics,
+  width: number,
+  lines: readonly { text: string; size: number; icon?: boolean }[],
+  button: { text: string; icon?: boolean }
+): boolean {
+  const widthOf = (text: string, fontSize: number, icon?: boolean) => (textWidth(text, fontSize) + (icon ? fontSize : 0)) * factor + (icon ? TILE_EDGE.iconGap : 0)
+  const inner = width - 2 * (tile.paddingHorizontal + TILE_EDGE.border)
+  const words = Math.max(...lines.map((l) => widthOf(l.text, l.size, l.icon)))
+  return words + tileGap + widthOf(button.text, size.action, button.icon) + 2 * TILE_EDGE.buttonPadding > inner
 }

@@ -7,7 +7,7 @@ import { breakpoint, getColumns, maxContentWidth, sidePadding } from '../../../l
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
 import { useTasksQuery, useStarBalances } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { RewardsView } from '../../../components/rewards/RewardsView';
 import {
@@ -53,6 +53,7 @@ import {
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 import { isPadDevice, useDeviceMode } from '../../../hooks/useDeviceMode';
 import { useCompletionUndo } from '../../../hooks/useCompletionUndo';
+import { useTodayShownNow } from '../../../hooks/useTodaySettings';
 import { PantryToast } from '../../../components/pantry/PantryToast';
 import { AlwaysCountdownBand } from '../../../components/calendar/CountdownBand';
 import { DeviceModeNotice } from '../../../components/tasks/DeviceModeNotice';
@@ -62,6 +63,16 @@ import { MemberMark } from '../../../components/household/MemberAvatar';
 const MIN_CARD_WIDTH = 340;
 /** Space between grid columns. */
 const COLUMN_GAP = 12;
+
+/** A wall that a link opened: ?wall=1&member=<column>&from=today, as the Today screen's chore tile sends it. */
+interface WallLink {
+  /** The column to bring into view; a new object for each link. */
+  focus: { memberId?: string };
+  /** Opened from Today: it shows all chores, the ones counted there, apart from the list's choice. */
+  scope?: BoardScope;
+  /** Exit leads back to Today. */
+  back?: boolean;
+}
 
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
@@ -79,18 +90,38 @@ export default function TasksScreen() {
   // link, notification tap) sets it, then is cleared so that the same link
   // works again later.
   const router = useRouter();
-  const { segment: segmentParam } = useLocalSearchParams<{ segment?: string }>();
+  // The screen's own setParams: router.setParams fails for a link that starts the app, before the navigation is ready.
+  const navigation = useNavigation();
+  const { segment: segmentParam, wall: wallParam, member: memberParam, from: fromParam } =
+    useLocalSearchParams<{ segment?: string; wall?: string; member?: string; from?: string }>();
   // Wall display (issue #166): a full-screen board over the list. The list
   // stays mounted underneath (hidden), so its filters and scroll survive.
   const [wall, setWall] = useState(false);
+  const [wallLink, setWallLink] = useState<WallLink | null>(null);
   const [segment, setSegment] = useState<TasksSegment>(() => parseSegment(segmentParam));
   useEffect(() => {
     if (segmentParam === undefined) return;
     setSegment(parseSegment(segmentParam));
     // A deep link to a segment leaves the wall display (it sits over both).
     setWall(false);
-    router.setParams({ segment: undefined });
-  }, [segmentParam, router]);
+    setWallLink(null);
+    navigation.setParams({ segment: undefined } as never);
+  }, [segmentParam, navigation]);
+  // Read once and cleared, like ?segment=: coming back to the tab does not open the wall again.
+  useEffect(() => {
+    if (wallParam === undefined && memberParam === undefined && fromParam === undefined) return;
+    if (wallParam === '1') {
+      setWall(true);
+      const fromToday = fromParam === 'today';
+      setWallLink({ focus: { memberId: memberParam }, scope: fromToday ? 'all' : undefined, back: fromToday });
+    }
+    navigation.setParams({ wall: undefined, member: undefined, from: undefined } as never);
+  }, [wallParam, memberParam, fromParam, navigation]);
+  // Who comes by the Tasks tab itself is not on the way from Today any more: Exit then leads to the list.
+  useEffect(
+    () => navigation.addListener('tabPress' as never, () => setWallLink((link) => (link?.back ? { ...link, back: false } : link))),
+    [navigation]
+  );
   const memberFilter = resolveMemberFilter(filterState.memberId, members.map((m) => m.id));
   const activeFilters = useMemo(() => ({ filter, memberId: memberFilter }), [filter, memberFilter]);
   const starChips = useMemo(
@@ -148,7 +179,13 @@ export default function TasksScreen() {
   // tasks due today whose block is the current one. The board clock re-reads
   // at each block, sleep and midnight boundary and when a card turns overdue,
   // so an always-on iPad changes by itself.
-  const [scope, setScope] = useState<BoardScope>(DEFAULT_BOARD_SCOPE);
+  const [listScope, setScope] = useState<BoardScope>(DEFAULT_BOARD_SCOPE);
+  // A wall opened from Today has a scope of its own while it is up; the list keeps its choice.
+  const scope = wallLink?.scope ?? listScope;
+  const setWallScope = useCallback(
+    (next: BoardScope) => (wallLink?.scope ? setWallLink({ ...wallLink, scope: next }) : setScope(next)),
+    [wallLink]
+  );
   const [dueTimes, setDueTimes] = useState<number[]>([]);
   const clock = useBoardClock(dueTimes);
   const board = useMemo(
@@ -213,7 +250,13 @@ export default function TasksScreen() {
     []
   );
   const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
-  const exitWall = useCallback(() => setWall(false), []);
+  const todayShows = useTodayShownNow();
+  const exitWall = useCallback(() => {
+    setWall(false);
+    setWallLink(null);
+    // Back to where it was opened from. A link from elsewhere may name Today on a device that does not show it.
+    if (wallLink?.back && todayShows()) router.navigate('/(tabs)/today' as never);
+  }, [wallLink, todayShows, router]);
   const openCountdown = useCallback((id: string) => router.push(`/event/${id}`), [router]);
 
   const handleCloseForm = useCallback(() => {
@@ -474,8 +517,9 @@ export default function TasksScreen() {
           onMarkDoneFor={handleMarkDoneFor}
           scope={scope}
           block={clock.block}
-          onScopeChange={setScope}
+          onScopeChange={setWallScope}
           onCompleted={onCompletedShared}
+          focus={wallLink?.focus}
         />
       )}
 

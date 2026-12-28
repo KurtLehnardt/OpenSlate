@@ -154,8 +154,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  // Low enough that seven rows fit a 1024x768 iPad; the rows grow where there is room (app/(tabs)/meals).
   cellRoomy: {
-    minHeight: 72,
+    minHeight: 60,
   },
   textRoomy: {
     fontSize: 15,

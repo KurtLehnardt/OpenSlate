@@ -123,7 +123,7 @@ beforeAll(async () => {
     await visit('/tasks')
     await visit(`/task/${ID.task}`)
     await visit('/lists')
-    await visit('/meals', 'Add week to shopping list')
+    await visit('/meals', 'Add to list')
     await app.press('Cancel')
     await visit('/meals', /^Dinner, Wednesday 2 December/)
     await app.press('Done')

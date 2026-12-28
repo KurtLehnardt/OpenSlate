@@ -23,7 +23,18 @@ describe.each(THEME_LIST.map((t) => [t.name, t.palette] as const))('%s', (_, p) 
     ['the large card', 'textPrimary', 'primaryLight'],
     ['Next, in 48 minutes', 'primaryDark', 'primaryLight'],
     ['+2', 'textPrimary', 'surfaceSecondary'],
+    ['all chores done', 'successText', 'surface'],
   ] as const)('%s', (_what, text, on) => expect(contrastRatio(p[text], p[on])).toBeGreaterThanOrEqual(AA_TEXT))
+
+  it('the dinner tile, in every colour its category can have', () => {
+    // Label, dish and side dishes: textSecondary has only 4.2:1 on a tint in the light theme.
+    for (const { tint } of Object.values(SWATCH_TOKENS)) expect(contrastRatio(p.textPrimary, p[tint]), tint).toBeGreaterThanOrEqual(AA_TEXT)
+  })
+
+  it('the Add button and the Plan button', () => {
+    expect(contrastRatio(p.textOnAccent, p.primary)).toBeGreaterThanOrEqual(AA_TEXT)
+    expect(contrastRatio(p.primaryDark, p.primaryLight)).toBeGreaterThanOrEqual(AA_TEXT)
+  })
 
   it('all-day events, in every colour an event can have', () => {
     const colors = [...EVENT_COLOR_OPTIONS.map((o) => o.value), ...Object.values(SWATCH_TOKENS).map((s) => p[s.color]), p.primary]

@@ -3,8 +3,10 @@ import { ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { TODAY_TILES } from '../../components/today/TodayTiles'
 import { isPadDevice } from '../../hooks/useDeviceMode'
-import { useSetShowToday, useTodaySettings } from '../../hooks/useTodaySettings'
+import { useSetShowToday, useSetTodayTile, useTodaySettings, useTodayTiles } from '../../hooks/useTodaySettings'
+import { tileOn } from '../../lib/today/settings'
 import { useAppTheme, type Palette } from '../../theme'
 
 /**
@@ -17,6 +19,8 @@ export default function TodaySettingsScreen() {
   const contentStyle = useContentStyle('form')
   const { show } = useTodaySettings()
   const setShow = useSetShowToday()
+  const tiles = useTodayTiles(isPadDevice()) ?? {}
+  const setTile = useSetTodayTile()
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
@@ -37,6 +41,15 @@ export default function TodaySettingsScreen() {
             Today shows the calendars that are turned on for this device: to keep a calendar off this display, turn it
             off in Settings, Calendars.
           </Text>
+          <Text style={[styles.sectionTitle, styles.nextSection]} accessibilityRole="header">
+            What Today shows
+          </Text>
+          <View style={styles.card}>
+            {TODAY_TILES.map(({ name, label }) => (
+              <ToggleRow key={name} label={label} value={tileOn(tiles, name)} onValueChange={(on) => void setTile(name, on)} />
+            ))}
+          </View>
+          <Text style={styles.note}>These switches are kept in backups.</Text>
         </>
       ) : (
         <Text style={styles.note}>The Today screen is not available on this device yet.</Text>
@@ -58,6 +71,7 @@ const makeStyles = (colors: Palette) =>
       marginBottom: 8,
       marginLeft: 4,
     },
+    nextSection: { marginTop: 24 },
     card: { backgroundColor: colors.surface, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 },
     note: { fontSize: 13, color: colors.textSecondary, marginTop: 8, marginHorizontal: 4 },
   })

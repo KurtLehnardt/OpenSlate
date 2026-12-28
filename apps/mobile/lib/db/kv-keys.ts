@@ -135,6 +135,11 @@ export const KV_KEYS = {
    */
   todayDevice: 'today.device',
   /**
+   * Which tiles the Today screen shows (lib/today/settings.ts): JSON { dinner?, chores?, groceries?, countdowns? },
+   * booleans; a missing field means on. Absent means all on. In BACKUP_KV_KEYS, never synced.
+   */
+  todayTiles: 'today.tiles',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once
