@@ -286,5 +286,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     applyOptions,
     loaded,
     data,
+    /** The state and the data of this moment, for work that ends later. */
+    latest,
   };
 }

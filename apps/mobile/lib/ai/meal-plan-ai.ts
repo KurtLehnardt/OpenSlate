@@ -192,12 +192,13 @@ export interface PlanAiResult {
 export const planUnchanged = (why: string): PlanAiResult => ({ changes: [], text: `Your plan is unchanged. ${why}` })
 export const NO_PARENT = 'No parent agreed, so nothing was sent.'
 export const IN_BACKGROUND = 'The app went to the background, so the request was stopped, and it may still be billed.'
+export const IN_BACKGROUND_BEFORE = 'The app went to the background, so nothing was sent.'
 /** The guard stopped the request, and nobody tapped Cancel. */
 export const CLOSED_MEANWHILE = 'AI is no longer set up on this device, so the request was stopped, and it may still be billed.'
 export const NOT_CHECKED = 'The answer could not be checked against your food settings, so it was thrown away.'
 export const NOTHING_OFFERED = 'There is no recipe or no meal that AI could change, so nothing was sent.'
 
-const failed = (code: AiErrorCode): PlanAiResult => planUnchanged(Object.hasOwn(AI_ERRORS, code) ? AI_ERRORS[code] : AI_ERRORS.invalid_answer)
+export const failed = (code: AiErrorCode): PlanAiResult => planUnchanged(Object.hasOwn(AI_ERRORS, code) ? AI_ERRORS[code] : AI_ERRORS.invalid_answer)
 
 /** The words for a checked answer. */
 export function answerText({ changes, unsuitable }: CheckedAnswer): string {
