@@ -5,20 +5,23 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import type { Recipe } from '@skylite/shared';
 import { RecipeImage } from '../recipes/RecipeImage';
+import { FavoriteButton } from '../recipes/FavoriteButton';
+import { isFavorite } from '../../lib/recipe-ideas/favorite';
 
 interface RecipeManagerRowProps {
   recipe: Recipe;
   onOpen: (recipe: Recipe) => void;
+  onToggleFavorite: (recipe: Recipe) => void;
   onEdit: (recipe: Recipe) => void;
   onDelete: (recipe: Recipe) => void;
 }
 
 /**
- * One row of the All recipes manager: tap the body to open the recipe, with
- * explicit Edit and Delete buttons (44pt). Not used by the meal picker, which
- * only chooses a recipe (RecipeCard).
+ * One row of the All recipes manager: tap the body to open the recipe, with the
+ * heart and explicit Edit and Delete buttons (44pt). Not used by the meal picker,
+ * which only chooses a recipe (RecipeCard).
  */
-function RecipeManagerRowComponent({ recipe, onOpen, onEdit, onDelete }: RecipeManagerRowProps) {
+function RecipeManagerRowComponent({ recipe, onOpen, onToggleFavorite, onEdit, onDelete }: RecipeManagerRowProps) {
   const { accent, colors } = useAppTheme();
   const tags = recipe.tags ?? [];
 
@@ -37,7 +40,7 @@ function RecipeManagerRowComponent({ recipe, onOpen, onEdit, onDelete }: RecipeM
           label={`Photo of ${recipe.title}`}
         />
         <View style={styles.text}>
-        <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
+        <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={2}>
           {recipe.title}
         </Text>
         {recipe.description ? (
@@ -52,6 +55,11 @@ function RecipeManagerRowComponent({ recipe, onOpen, onEdit, onDelete }: RecipeM
         ) : null}
         </View>
       </TouchableOpacity>
+      <FavoriteButton
+        favorite={isFavorite(recipe.tags)}
+        onPress={() => onToggleFavorite(recipe)}
+        label={`Favorite: ${recipe.title}`}
+      />
       <TouchableOpacity
         style={styles.action}
         onPress={() => onEdit(recipe)}

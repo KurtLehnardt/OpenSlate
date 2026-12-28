@@ -66,7 +66,7 @@ export default function RecipeFormScreen() {
   const createRecipe = useCreateRecipe();
   const updateRecipe = useUpdateRecipe();
 
-  const { data: existing, isLoading } = useQuery({
+  const { data: existing, isLoading, isFetching } = useQuery({
     queryKey: ['recipe', edit],
     queryFn: async () => (edit ? (await (await getRepos()).recipes.get(edit)) : null),
     enabled: !!edit,
@@ -218,7 +218,9 @@ export default function RecipeFormScreen() {
 
   // Prefill once when editing.
   useEffect(() => {
-    if (!existing || loaded) return;
+    // A cached recipe that changed since it was read (a heart or an edit from sync) is read again first: the form
+    // fills once, and Save writes what it holds. A read that fails ends the fetch and the cached recipe fills it.
+    if (!existing || loaded || isFetching) return;
     setTitle(existing.title);
     setDescription(existing.description ?? '');
     setSourceUrl(existing.source_url ?? '');
@@ -227,7 +229,7 @@ export default function RecipeFormScreen() {
     setTags(distinctOptions(existing.tags ?? []));
     setPhoto(initialPhotoState(existing.image_url));
     setLoaded(true);
-  }, [existing, loaded]);
+  }, [existing, loaded, isFetching]);
 
   // Defaults, then every tag in use on any recipe, then this recipe's own tags.
   const tagOptions = useMemo(
@@ -298,7 +300,7 @@ export default function RecipeFormScreen() {
     }
   };
 
-  if (edit && isLoading) {
+  if (edit && (isLoading || (!loaded && isFetching))) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator size="large" color={accent} />

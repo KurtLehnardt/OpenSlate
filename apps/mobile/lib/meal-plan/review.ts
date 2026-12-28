@@ -50,6 +50,7 @@ import type { MealRecord, MealSeriesRecord } from '../db/rows'
 import { dishesOf, linkedRecipeIds } from '../meal-dishes'
 import { occurrencesBySlot } from '../meal-repeat'
 import { joinNames } from '../member-assign'
+import type { MealHistory } from '../recipe-ideas/history'
 
 // --- Keys and labels -------------------------------------------------------------------------------
 
@@ -148,6 +149,8 @@ export interface ReviewData {
   staples: readonly string[]
   /** Meals already in the week (any meal type), by slot. */
   existing: ReadonlyMap<SlotKey, ExistingMeal>
+  /** When each recipe was made and is planned, also outside the week (lib/recipe-ideas/history.ts). Absent: the week only. */
+  history?: MealHistory
   /** People to plan for: the saved family size, else the number of members (planningHouseholdSize). */
   householdSize: number
   /** Meal preferences (lib/meal-prefs.ts). Restrictions are hard planner filters; absent means none. */
@@ -432,6 +435,8 @@ export function planKey(state: ReviewState, data: ReviewData): string {
     data.recipes.length,
     data.pantry.length,
     existing,
+    data.recipes.filter((r) => r.favorite).map((r) => r.id).sort(),
+    historyMeals(state, data).map((m) => `${m.date}:${m.recipeId}`).sort(),
   ])
 }
 
@@ -465,8 +470,33 @@ export function sideDishes(state: ReviewState, data: ReviewData): { date: string
   return out
 }
 
-/** What the planner's no-repeat window counts besides the slots: past meals and side dishes. */
-const eatenMeals = (state: ReviewState, data: ReviewData) => [...pastMeals(state, data), ...sideDishes(state, data)]
+/**
+ * The meals of the history: for each recipe the last day before today and the
+ * planned days from today on, so a week planned ahead knows what this week
+ * holds. A meal the user opened for replacement does not count for its recipes
+ * on that day.
+ */
+export function historyMeals(state: ReviewState, data: ReviewData): { date: string; recipeId: string }[] {
+  const replaced = new Set<string>()
+  for (const key of Object.keys(state.opened)) {
+    const meal = data.existing.get(key)
+    if (meal) for (const recipeId of linkedOf(meal)) replaced.add(`${key.split('|')[0]}|${recipeId}`)
+  }
+  const out: { date: string; recipeId: string }[] = []
+  for (const [recipeId, { lastDate, upcoming }] of data.history ?? []) {
+    for (const date of lastDate === null ? upcoming : [lastDate, ...upcoming]) {
+      if (!replaced.has(`${date}|${recipeId}`)) out.push({ date, recipeId })
+    }
+  }
+  return out
+}
+
+/** What the planner's no-repeat window counts besides the slots: past meals, side dishes and the history. */
+const eatenMeals = (state: ReviewState, data: ReviewData) => [
+  ...pastMeals(state, data),
+  ...sideDishes(state, data),
+  ...historyMeals(state, data),
+]
 
 /** Slots held fixed while planning: existing meals not opened, pinned proposals, skipped slots. */
 export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] {
