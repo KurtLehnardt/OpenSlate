@@ -17,7 +17,7 @@ import { toPlannerRecipe } from '../lib/meal-plan/apply';
 import { resolveMealPlanSettings } from '../lib/meal-plan/settings';
 import { getMealPreferences } from '../lib/meal-prefs';
 import { addDaysToKey } from '../lib/meal-week';
-import { ideaConstraints, knownNameSteps, MAX_IDEAS, type KnownNames } from '../lib/recipe-ideas/chosen';
+import { ideaConstraints, knownNameSteps, MAX_IDEAS, stillValid, type KnownNames } from '../lib/recipe-ideas/chosen';
 import { buildMealHistory, type MealHistory } from '../lib/recipe-ideas/history';
 import { runInPieces } from '../lib/recipe-ideas/in-pieces';
 import { ideaStock } from '../lib/recipe-ideas/stock';
@@ -123,14 +123,19 @@ export function useChosenIdeas(asked: AskedIdeas | null) {
     );
   }, [input]);
 
-  // Only a list made for this tap and these food settings, and only recipes that are as they were.
-  const usable = result && result.input.asked === asked && result.input.rulesKey === rulesKey ? result : null;
-  const ideas = useMemo(() => {
-    if (!usable) return null;
-    const now = new Map((recipeRows ?? []).map((r) => [r.id, r]));
-    const then = new Map(usable.input.recipeRows.map((r) => [r.id, r]));
-    return usable.value.ideas.filter((i) => now.get(i.recipeId) === then.get(i.recipeId));
-  }, [usable, recipeRows]);
+  // While it is worked out again, only what is still true of the last list.
+  const ideas = useMemo(
+    () =>
+      result
+        ? stillValid(
+            result.value.ideas,
+            { asked: result.input.asked, rulesKey: result.input.rulesKey, recipes: result.input.recipeRows },
+            { asked, rulesKey, recipes: recipeRows ?? [] },
+          )
+        : null,
+    [result, asked, rulesKey, recipeRows],
+  );
+  const usable = ideas === null ? null : result;
 
   return {
     /** Null until a first result for this tap is there. */

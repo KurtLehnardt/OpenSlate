@@ -198,6 +198,27 @@ export function ideaLines(idea: Suggestion): string[] {
   return lines
 }
 
+/** What a list of ideas was made from. */
+export interface MadeFrom<R extends { id: string }> {
+  /** The tap on "Show ideas". */
+  asked: unknown
+  /** The food settings, cuisines and staples, as text. */
+  rulesKey: string
+  recipes: readonly R[]
+}
+
+/**
+ * What of a list may stay on screen while the ideas are worked out again: nothing after another tap
+ * or other food settings (an allergy must not wait), and no recipe that changed or is gone. A recipe
+ * is unchanged when the query kept its object.
+ */
+export function stillValid<R extends { id: string }>(ideas: readonly Suggestion[], made: MadeFrom<R>, now: MadeFrom<R>): Suggestion[] | null {
+  if (made.asked !== now.asked || made.rulesKey !== now.rulesKey) return null
+  const current = new Map(now.recipes.map((r) => [r.id, r]))
+  const before = new Map(made.recipes.map((r) => [r.id, r]))
+  return ideas.filter((i) => current.get(i.recipeId) === before.get(i.recipeId))
+}
+
 // --- the recipe screen ------------------------------------------------------------------------------------------
 
 let kept: readonly string[] = []

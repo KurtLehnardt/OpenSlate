@@ -13,6 +13,7 @@ import {
   pantryInUse,
   pantryOffer,
   removeChosen,
+  stillValid,
   suggestNames,
   typedNames,
   type KnownNames,
@@ -130,6 +131,20 @@ describe('the ideas', () => {
     })
     expect(ideaLines(shown)).toEqual(['Made 6 days ago.', 'To buy: chicken thighs.', 'Needs chicken thighs. You said chicken.'])
     expect(ideaLines(idea('b', [], { unreadable: 1 }))).toEqual(['Check the ingredients: not every line could be read.'])
+  })
+
+  it('that are on screen stay only as long as they are true, until the new list is there', () => {
+    const [a, b] = [{ id: 'a' }, { id: 'b' }]
+    const asked = { chosen: ['eggs'] }
+    const made = { asked, rulesKey: 'shellfish', recipes: [a, b] }
+    const list = [idea('a', []), idea('b', [])]
+    const kept = (now: Partial<typeof made>) => stillValid(list, made, { ...made, ...now })?.map((i) => i.recipeId) ?? null
+
+    expect(kept({ recipes: [a, b, { id: 'c' }] })).toEqual(['a', 'b'])
+    expect(kept({ rulesKey: 'shellfish, eggs' })).toBeNull()
+    expect(kept({ asked: { chosen: ['eggs'] } })).toBeNull()
+    expect(kept({ recipes: [a, { id: 'b' }] })).toEqual(['a']) // edited
+    expect(kept({ recipes: [b] })).toEqual(['b']) // deleted
   })
 
   it("take the household's food settings", () => {

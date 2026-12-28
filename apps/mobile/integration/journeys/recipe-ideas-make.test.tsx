@@ -1,0 +1,194 @@
+/**
+ * Recipe ideas (docs/specs/recipe-ideas.md 13): journey 7, "What can I make?". Typing, chips and
+ * ideas, and the recipe screen shows the same counts. The clock is 14 October 2026.
+ */
+import { act } from 'react'
+import { describe, expect, it } from 'vitest'
+import { renderApp, type App } from '../harness/app'
+import { seedHousehold, type SeedFn } from '../harness/seed'
+
+const NOW = '2026-10-14T11:00:00'
+
+const RECIPES: Array<[string, string[], string[]?]> = [
+  ['Omelet', ['2 eggs', '1 cup spinach', '50 g cheddar cheese']],
+  ['Skillet', ['2 chicken thighs', '1 cup rice', '1 cup spinach', '1 lemon']],
+  ['Pancakes', ['2 eggs', '1 cup flour', '1 cup milk', '1 tbsp butter', '1 tsp sugar', '1 cup berries'], ['breakfast']],
+  ['Shrimp eggs', ['2 eggs', '200 g shrimp']],
+  ['Beef stew', ['1 lb beef', '3 carrots']],
+]
+
+/** These recipes, shellfish left out, and these pantry items ([name, expires]). */
+const seed =
+  (pantry: Array<[string, string?]>, recipes = RECIPES): SeedFn =>
+  async (ctx) => {
+    await seedHousehold(ctx)
+    const household_id = (await ctx.repos.households.get())!.id
+    await ctx.driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_plan: { exclude_ingredients: ['shellfish'] } })])
+    for (const [title, lines, tags] of recipes) {
+      await ctx.repos.recipes.create({
+        household_id,
+        title,
+        description: null,
+        ingredients: lines.map((item) => ({ item, quantity: '', unit: '' })),
+        instructions: [],
+        tags: tags ?? [],
+        source: 'manual',
+      })
+    }
+    for (const [name, expires_on] of pantry) await ctx.repos.pantry.upsert({ household_id, name, ...(expires_on ? { expires_on } : {}) })
+  }
+
+const STOCKED: Array<[string, string?]> = [['spinach', '2026-10-15'], ['eggs', '2026-10-28'], ['rice'], ['cheddar cheese'], ['onions'], ['carrots']]
+
+const chips = (app: App) =>
+  app.screen
+    .buttons()
+    .filter((l) => l.endsWith(', chosen'))
+    .map((l) => l.replace(', chosen', ''))
+/** The labels of the idea cards, top to bottom. */
+const ideas = (app: App) => app.screen.buttons().filter((l) => RECIPES.some(([title]) => l.startsWith(`${title}.`)))
+const fieldValue = (app: App) => (app.screen.fields().find((f) => f.getAttribute('aria-label') === 'Add an ingredient') as HTMLInputElement).value
+const pantryNames = (app: App) => app.db.all<{ name: string }>('SELECT name FROM pantry_items ORDER BY name').map((r) => r.name)
+
+describe('journey 7: what can I make', () => {
+  it('pantry and typing fill the chips, the ideas are grouped, and the recipe shows the same counts', async () => {
+    const app = await renderApp({ seed: seed(STOCKED), now: NOW })
+    await app.navigate('/recipe')
+    await app.press('What can I make?')
+    expect(app.route().pathname).toBe('/recipe/ideas')
+
+    // What expires within 3 days is chosen, the rest is offered. Nothing is listed before "Show ideas".
+    expect(chips(app)).toEqual(['spinach'])
+    expect(app.screen.queryByLabel('eggs, not chosen')).toBeTruthy()
+    expect(app.screen.queryByLabel('Speak')).toBeNull()
+    expect(app.screen.queryByLabel('Photo')).toBeNull()
+    expect(ideas(app)).toEqual([])
+
+    await app.press('Type')
+    await app.type('Add an ingredient', 'chick')
+    await app.press('chicken thighs, not chosen') // suggested: the Skillet uses it
+    expect(fieldValue(app)).toBe('')
+    await app.press('chicken thighs, chosen')
+    await app.type('Add an ingredient', '2 cups chicken')
+    await app.submit('Add an ingredient')
+    // What is still in the field counts too.
+    await app.type('Add an ingredient', 'eggs')
+    await app.press('Show ideas')
+    expect(chips(app)).toEqual(['spinach', 'chicken', 'eggs'])
+
+    expect(app.screen.text()).toContain('Ready to cook')
+    expect(app.screen.text()).toContain('1 to 3 things to buy')
+    expect(app.screen.text()).toContain('More to buy')
+    expect(ideas(app)).toEqual([
+      'Omelet. You have everything. Use the spinach by tomorrow.',
+      'Skillet. You have 2 of 4 ingredients. Use the spinach by tomorrow. To buy: chicken thighs, lemon. Needs chicken thighs. You said chicken.',
+      // A breakfast is listed too. 1 of 6 on hand is below half, so no count is said.
+      'Pancakes. Not planned in the last year.',
+    ])
+    // Shellfish is left out, whatever was chosen.
+    expect(app.screen.text()).not.toContain('Shrimp eggs')
+
+    // The recipe counts what was chosen as on hand: the same 2 of 4.
+    await app.press(ideas(app)[1])
+    expect(app.screen.getByText('2 on hand, 2 missing')).toBeTruthy()
+    expect(app.screen.queryByLabel('2 chicken thighs, missing')).toBeTruthy()
+
+    // Opened from elsewhere it counts the pantry only.
+    const id = app.db.get<{ id: string }>("SELECT id FROM recipes WHERE title = 'Skillet'")!.id
+    await app.press('Back')
+    await app.press('Back')
+    await app.navigate(`/recipe/${id}`)
+    expect(app.screen.getByText('2 in pantry, 2 missing')).toBeTruthy()
+  })
+
+  it('a typed ingredient counts on the recipe screen and in what it adds to the list, not in the pantry', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seed([])(ctx)
+        await ctx.repos.lists.create({ household_id: (await ctx.repos.households.get())!.id, name: 'Groceries', list_type: 'shopping' })
+      },
+      now: NOW,
+    })
+    await app.navigate('/recipe/ideas')
+    // Without a pantry it opens with typing.
+    await app.type('Add an ingredient', 'eggs, spinach')
+    await app.press('Show ideas')
+    await app.press(/^Omelet\./)
+
+    expect(app.screen.getByText('2 on hand, 1 missing')).toBeTruthy()
+    expect(app.screen.getByLabel('2 eggs, you have')).toBeTruthy()
+    await app.press('Add missing ingredients to list')
+    await app.press(/^Add 1 item/)
+    expect(app.db.all<{ text: string }>('SELECT text FROM list_items').map((r) => r.text)).toEqual(['50 g cheddar cheese'])
+    expect(pantryNames(app)).toEqual([])
+  })
+
+  it('writes to the pantry only when asked', async () => {
+    const app = await renderApp({ seed: seed(STOCKED), now: NOW })
+    await app.navigate('/pantry')
+    await app.press('What can I make?')
+    await app.press('Type')
+    await app.type('Add an ingredient', 'leeks, eggs')
+    await app.press('Show ideas')
+    expect(pantryNames(app)).not.toContain('leeks')
+
+    await app.press('Add these to the pantry')
+    expect(pantryNames(app)).toEqual(['carrots', 'cheddar cheese', 'eggs', 'leeks', 'onions', 'rice', 'spinach'])
+    expect(app.screen.getByText('Added to the pantry: leeks.')).toBeTruthy()
+    expect(app.screen.queryByLabel('Add these to the pantry')).toBeNull()
+    // The list stays through the write.
+    expect(ideas(app).length).toBeGreaterThan(0)
+  })
+
+  it('a sync brings no removed chip back, loses no typed text, and an allergy that arrives removes the idea at once', async () => {
+    const app = await renderApp({ seed: seed(STOCKED), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.press('spinach, chosen')
+    await app.press('eggs, not chosen')
+    await app.press('Show ideas')
+    expect(ideas(app).map((l) => l.split('.')[0])).toEqual(['Omelet', 'Pancakes'])
+    await app.press('Type')
+    await app.type('Add an ingredient', 'half typed')
+
+    // Another device: a new item that expires soon, then eggs on the list of what to leave out.
+    const repos = await app.repos()
+    const household_id = (await repos.households.get())!.id
+    await act(async () => void (await repos.pantry.upsert({ household_id, name: 'milk', expires_on: '2026-10-14' })))
+    await app.waitForIdle()
+    expect(chips(app)).toEqual(['eggs'])
+    expect(fieldValue(app)).toBe('half typed')
+    expect(ideas(app).map((l) => l.split('.')[0])).toEqual(['Omelet', 'Pancakes'])
+
+    await act(async () => void (await repos.households.patchSettings({ meal_plan: { exclude_ingredients: ['shellfish', 'spinach'] } })))
+    await app.waitForIdle()
+    expect(ideas(app).map((l) => l.split('.')[0])).toEqual(['Pancakes'])
+    expect(fieldValue(app)).toBe('half typed')
+
+    // A change to the chips takes the list away until it is asked for again.
+    await app.press('From the pantry')
+    await app.press('milk, not chosen')
+    expect(ideas(app)).toEqual([])
+    expect(chips(app)).toEqual(['eggs', 'milk'])
+  })
+
+  it('says when no recipe uses these, and offers an import', async () => {
+    const app = await renderApp({ seed: seed([]), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', 'kumquats')
+    await app.press('Show ideas')
+
+    expect(app.screen.getByText('None of your recipes uses these.')).toBeTruthy()
+    expect(app.screen.getByText('Import a recipe')).toBeTruthy()
+  })
+
+  it('says when the food settings leave nothing', async () => {
+    const app = await renderApp({ seed: seed([], [RECIPES[3]]), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', 'eggs')
+    await app.press('Show ideas')
+
+    expect(app.screen.getByText("None of your recipes fits the family's food settings.")).toBeTruthy()
+    await app.press('Food settings')
+    expect(app.route().pathname).toBe('/settings/meal-planning')
+  })
+})
