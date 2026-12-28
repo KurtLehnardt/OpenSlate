@@ -149,9 +149,10 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
         : { paddingVertical: form === 'wide' ? 12 : 14, paddingHorizontal: 16, gap: 6 },
       chore: { minHeight: near ? 44 : 48 },
       chorePair: { minHeight: near ? 44 : 52 },
+      countdown: { minHeight: near ? 44 : 48 },
     },
     spacing,
-    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile', 'chore', 'chorePair']
+    ['page', 'chip', 'row', 'now', 'card', 'calm', 'day', 'tile', 'chore', 'chorePair', 'countdown']
   )
   const dateSize = size.date * Math.min(factor, MAX_DATE_FACTOR)
   const clockSize = near ? 0 : size.clock * Math.min(factor, MAX_CLOCK_FACTOR)
@@ -178,7 +179,7 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
     calm: { ...air.calm, icon: grow(near ? 32 : 48) },
     day: air.day,
     footerHeight: grow(near ? 44 : 46),
-    countdownRow: grow(near ? 44 : 48),
+    countdownRow: grow(air.countdown.minHeight),
     columnGap: 20,
     tileGap: 12,
     tileColumn: width >= 1200 ? 400 : 332,

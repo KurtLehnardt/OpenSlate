@@ -4,10 +4,12 @@
  * America/New_York.
  */
 import { act } from 'react'
+import { Dimensions } from 'react-native'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { layout } from '../../components/testing/rn-dom-mock'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
+import { saveTextDisplay } from '../../lib/text-size-store'
 import { saveTodaySettings, saveTodayTile } from '../../lib/today/store'
 import { saveWeatherCache, type WeatherCache } from '../../lib/weather/cache'
 import type { ForecastDay } from '../../lib/weather/parse'
@@ -220,6 +222,7 @@ describe('countdowns', () => {
     // On the calendar the band still says what it said before: today's walk.
     await app.press('Calendar tab')
     expect(app.screen.getByLabel('Countdown: Birthday, in 3 days')).toBeTruthy()
+    expect(app.screen.getByLabel('Countdown: Morning walk, today')).toBeTruthy()
   })
 
   const MANY = [allDay('One', day(3)), allDay('Two', day(4)), allDay('Three', day(5)), allDay('Four', day(6))]
@@ -310,19 +313,86 @@ describe('countdowns', () => {
     expect(counted(app)).toEqual(['Playdate, today'])
   })
 
-  it('a failed read says so, instead of no tile, and can be tried again', async () => {
-    const app = await today({ countdowns: MANY })
+  /** Time passes without the wait for the reads to answer, for one that never does. */
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
+  /** From now on the countdowns cannot be read, until `mend` is called. `hang` leaves the next reads unanswered. */
+  async function breakReads(app: App) {
     app.allowConsoleError(/countdowns are locked/)
     const repos = await app.repos()
     const real = repos.events.listCountdowns.bind(repos.events)
-    const read = vi.spyOn(repos.events, 'listCountdowns').mockRejectedValue(new Error('countdowns are locked'))
-    // The next day's rows were never read.
+    const locked = () => Promise.reject(new Error('countdowns are locked'))
+    const read = vi.spyOn(repos.events, 'listCountdowns').mockImplementation(locked)
+    return {
+      read,
+      mend: () => void read.mockImplementation(real),
+      hang() {
+        const waiting: (() => void)[] = []
+        read.mockImplementation(() => new Promise((_resolve, reject) => waiting.push(() => reject(new Error('countdowns are locked')))))
+        /** The reads that hang fail now, and so do the later ones. */
+        return async () => {
+          read.mockImplementation(locked)
+          await act(async () => waiting.forEach((fail) => fail()))
+          // A read is tried once more a second after it failed.
+          await app.advance(2 * SECOND)
+        }
+      },
+    }
+  }
+
+  it('a new day that cannot be read keeps the rows, counted from that day, through every new try', async () => {
+    const app = await today({ countdowns: MANY })
+    const { read, mend, hang } = await breakReads(app)
+    const rows = ['One, tomorrow', 'Two, in 2 days']
+    await app.advance(9 * HOUR)
+    expect(counted(app)).toEqual(rows)
+    expect(app.screen.has('Could not load countdowns')).toBe(false)
+    // While the next try is under way, and after it has failed too.
+    const fail = hang()
+    const tries = read.mock.calls.length
+    await pass(5 * MINUTE)
+    expect(read.mock.calls.length).toBeGreaterThan(tries)
+    expect(counted(app)).toEqual(rows)
+    await fail()
+    expect(counted(app)).toEqual(rows)
+    // The calendar's band is as it was: nothing while the day cannot be read.
+    await app.press('Calendar tab')
+    expect(onToday(app, /^Countdown: /).filter((el) => !todayScreen(app).contains(el))).toEqual([])
+    await app.press('Today tab')
+    await arrives(app, ({ repos, hid }) => repos.events.create({ household_id: hid, title: 'Sooner', start_time: `${day(2)}T00:00:00`, all_day: true, countdown: true, memberIds: [] }))
+    expect(counted(app)).toEqual(rows)
+    mend()
+    await app.advance(5 * MINUTE)
+    expect(counted(app)).toEqual(['Sooner, today', 'One, tomorrow'])
+  })
+
+  it('a failed read with nothing left to show says so, steadily, and can be tried again', async () => {
+    const app = await today({ countdowns: [timed('Playdate', day(1), '17:00', '18:00')] })
+    const { read, mend, hang } = await breakReads(app)
     await app.advance(9 * HOUR)
     expect(app.screen.has('Could not load countdowns')).toBe(true)
     expect(counted(app)).toEqual([])
-    read.mockImplementation(real)
+    const fail = hang()
+    const tries = read.mock.calls.length
+    await pass(5 * MINUTE)
+    expect(read.mock.calls.length).toBeGreaterThan(tries)
+    expect(app.screen.has('Could not load countdowns')).toBe(true)
+    await fail()
+    expect(app.screen.has('Could not load countdowns')).toBe(true)
+    await arrives(app, ({ repos, hid }) => repos.events.create({ household_id: hid, title: 'Trip', start_time: `${day(3)}T00:00:00`, all_day: true, countdown: true, memberIds: [] }))
+    mend()
     await app.press('Try loading countdowns again')
-    expect(counted(app)).toEqual(['One, tomorrow', 'Two, in 2 days'])
+    expect(counted(app)).toEqual(['Trip, tomorrow'])
+  })
+
+  it('with large text the days that do not fit beside the title stand below it', async () => {
+    const app = await today({
+      countdowns: [allDay('Soon', day(2)), allDay('Far off', '2027-12-12')],
+      more: ({ driver }) => saveTextDisplay(driver, { textSize: 'large', spacing: 'compact' }),
+    })
+    const direction = (label: string) => JSON.parse(onToday(app, new RegExp(label)).find((el) => todayScreen(app).contains(el))!.getAttribute('data-style')!).flexDirection
+    expect(direction('^Countdown: Soon, ')).toBe('row')
+    expect(direction('^Countdown: Far off, in 376 days')).toBeUndefined()
   })
 })
 
@@ -421,6 +491,74 @@ describe('weather on Today', () => {
     expect(later()).toBeGreaterThan(before)
   })
 
+  const weatherSettings = async (app: App, more: Partial<WeatherSettings>) => {
+    // The app's own database: each launch has a module graph of its own.
+    const driver = await (await import('../../lib/db/client')).getDb()
+    await act(async () => void (await saveWeatherSettings(driver, { enabled: true, unit: 'f', place: PLACE, ...more })))
+    await app.advance(SECOND)
+  }
+
+  it('a chip that goes away takes its sheet with it: it is not open again when the chip comes back', async () => {
+    const app = await today(WEATHER_ON)
+    await app.press('Today, sunny, high 54, low 38')
+    expect(forecastSheetUp(app)).toBe(true)
+    await weatherSettings(app, { enabled: false })
+    expect(onToday(app, chip)).toEqual([])
+    await weatherSettings(app, { enabled: true })
+    expect(app.screen.getByLabel('Today, sunny, high 54, low 38')).toBeTruthy()
+    expect(forecastSheetUp(app)).toBe(false)
+  })
+
+  it('the icon grows with Dynamic Type alone, as the words do', async () => {
+    // A device of its own: its window is changed here.
+    const app = await start(WEATHER_ON, { device: { ...DEVICES.ipad } })
+    Dimensions.get('window').fontScale = 1.353
+    await app.press('Today tab')
+    expect(drawn.icons.at(-1)).toEqual({ code: 0, size: 43 })
+  })
+
+  /** The date as it is drawn; VoiceOver's label of it has the long form and the time. */
+  const header = (app: App) => app.screen.getByLabel(/^Tuesday, December 1, /)
+  /** Where the chip stands: beside the date, or on a line below it. */
+  const chipStands = (app: App) => (JSON.parse(header(app).parentElement!.getAttribute('data-style')!).flexDirection === 'row' ? 'beside' : 'below')
+  const at = async (width: number, more?: Family['more']) => {
+    const app = await start({ ...WEATHER_ON, more }, { device: { ...DEVICES.ipad, width, height: 1080 } })
+    await app.press('Today tab')
+    return app
+  }
+  const extraLarge: Family['more'] = ({ driver }) => saveTextDisplay(driver, { textSize: 'xlarge', spacing: 'compact' })
+
+  it.each([
+    ['beside the date on the wall', 1080, undefined, 'beside'],
+    ['below it in the narrow form, which has no clock', 551, undefined, 'below'],
+    ['below it on the wall where the date would not fit between it and the clock', 640, extraLarge, 'below'],
+  ] as const)('the chip stands %s', async (_what, width, more, where) => {
+    expect(chipStands(await at(width, more))).toBe(where)
+  })
+
+  it('the date is written shorter where the chip beside it leaves less room', async () => {
+    const written = async (setup: Partial<Family>) => {
+      const app = await start(setup, { device: { ...DEVICES.ipad, width: 768, height: 1024 } })
+      await app.press('Today tab')
+      const words = header(app).textContent
+      await app.unmount()
+      return words
+    }
+    expect(await written({})).toBe('Tuesday, December 1')
+    expect(await written(WEATHER_ON)).toBe('Tue, Dec 1')
+  })
+
+  it('tiles beside the agenda get the room below the header as it is measured', async () => {
+    const app = await today(WEATHER_ON)
+    const tiles = app.screen.getByTestId('today-tiles').parentElement!
+    const agenda = () => JSON.parse(tiles.parentElement!.previousElementSibling!.getAttribute('data-style')!)
+    const head = app.screen.getByText('Tuesday, December 1').closest('[role=header]')!.parentElement!.parentElement!.parentElement!
+    await act(async () => layout(tiles, 332, 600))
+    expect(agenda().maxHeight).toBeUndefined()
+    await act(async () => layout(head, 936, 240))
+    expect(agenda().maxHeight).toBeLessThan(600)
+  })
+
   it('in the narrow form the chip is smaller', async () => {
     const app = await start(WEATHER_ON, { device: { ...DEVICES.ipad, width: 551, height: 810 } })
     await app.press('Today tab')
@@ -429,6 +567,22 @@ describe('weather on Today', () => {
 })
 
 describe("the calendar's chip", () => {
+  it("moves to the next day at the place's midnight, which is not the household's", async () => {
+    const app = await start({ weather: {}, cache: { zone: { name: 'Europe/London', offsetSeconds: 0 } }, show: false })
+    expect(app.screen.getByLabel('Today, sunny, high 54, low 38')).toBeTruthy()
+    await app.advance(4 * HOUR)
+    expect(app.screen.getByLabel('Today, light rain, high 48, low 39, not up to date')).toBeTruthy()
+  })
+
+  it.each([
+    ['with a forecast it looks at the time each minute', WEATHER_ON, 1],
+    ['without weather it sets no timer', {}, 0],
+  ] as [string, Partial<Family>, number][])('%s', async (_what, setup, expected) => {
+    const app = await start({ ...setup, show: false })
+    await app.advance(MINUTE)
+    expect(app.clock.pending().filter((t) => t.createdBy.includes('/WeatherChip.tsx'))).toHaveLength(expected)
+  })
+
   it('looks as before', async () => {
     const app = await start({ ...WEATHER_ON, show: false })
     expect(app.screen.getByLabel('Today, sunny, high 54, low 38')).toBeTruthy()

@@ -89,3 +89,14 @@ it('computes again for a hidden meal category, and not for any other setting', (
   m.rerender(createElement(Probe))
   expect(items).toEqual([])
 })
+
+it("counts past what the screen's own filter hides", () => {
+  h.rows = [event('Hidden', '2026-12-16T09:00:00', '2026-12-16T10:00:00'), event('Shown', '2026-12-17T09:00:00', '2026-12-17T10:00:00')]
+  const visible = (e: { title: string }) => e.title !== 'Hidden'
+  function Filtered() {
+    items = useCountdowns({ visible })
+    return null
+  }
+  mount(createElement(Filtered))
+  expect(says()).toEqual(['Shown in 2 days'])
+})
