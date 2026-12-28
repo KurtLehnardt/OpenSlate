@@ -5,15 +5,17 @@
  */
 import {
   ingredientStorageKey,
+  isDietaryRestriction,
   isSectionHeader,
   MIN_PANTRY_ITEMS,
+  normalizeTag,
   parseIngredientLine,
   type SuggestInput,
   type Suggestion,
 } from '@skylite/shared'
 import type { PantryItemRecord } from '../db/rows'
-import type { MealPlanSettings } from '../meal-plan/settings'
-import type { MealPreferences } from '../meal-prefs'
+import { resolveMealPlanSettings } from '../meal-plan/settings'
+import { getMealPreferences } from '../meal-prefs'
 import { addDaysToKey } from '../meal-week'
 
 /** What expires within this many days is chosen already when the pantry is opened. */
@@ -141,17 +143,38 @@ export function suggestNames(known: KnownNames, typed: string, chosen: readonly 
 
 // --- the ideas --------------------------------------------------------------------------------------------------
 
-/** The household's food settings, as Plan my week reads them. Allergies and diets always apply. */
-export function ideaConstraints(
-  settings: Pick<MealPlanSettings, 'diet' | 'excludeTags' | 'excludeIngredients' | 'noRepeatDays'>,
-  prefs: Pick<MealPreferences, 'dietaryRestrictions'>,
-): SuggestInput['constraints'] {
+/**
+ * The diets as they are stored. `getMealPreferences` drops a diet it does not know; here it stays in, because the
+ * engine then says that nothing is enforced for it, and a person has to hear that.
+ */
+function dietsToEnforce(settings: unknown, known: readonly string[]): readonly string[] {
+  const object = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+  const root = object(settings)
+  const raw = object(root.meal_preferences).dietary_restrictions ?? root.meal_dietary_restrictions
+  if (raw === undefined || raw === null) return known
+  const list = typeof raw === 'string' ? [raw] : raw
+  // Not a list at all: handed on as it is, so that the engine warns.
+  if (!Array.isArray(list)) return known.length > 0 ? known : (raw as never)
+  return [...known, ...list.filter((r) => !isDietaryRestriction(normalizeTag(r))).map(String)]
+}
+
+/**
+ * What of the household's settings decides the ideas. The allergies and diets are those that Plan my week reads, and
+ * they always apply.
+ */
+export function ideaRules(settings: unknown): { constraints: SuggestInput['constraints']; cuisines: string[]; staples: string[] } {
+  const plan = resolveMealPlanSettings(settings)
+  const prefs = getMealPreferences(settings)
   return {
-    includeTags: settings.diet,
-    excludeTags: settings.excludeTags,
-    excludeIngredients: settings.excludeIngredients,
-    dietaryRestrictions: prefs.dietaryRestrictions,
-    noRepeatDays: settings.noRepeatDays,
+    constraints: {
+      includeTags: plan.diet,
+      excludeTags: plan.excludeTags,
+      excludeIngredients: plan.excludeIngredients,
+      dietaryRestrictions: dietsToEnforce(settings, prefs.dietaryRestrictions) as string[],
+      noRepeatDays: plan.noRepeatDays,
+    },
+    cuisines: prefs.cuisines,
+    staples: plan.staples,
   }
 }
 

@@ -14,10 +14,8 @@ import { useRecipesQuery } from './queries/useRecipesQuery';
 import { useHouseholdToday } from './useHouseholdToday';
 import { logError } from '../lib/logger';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
-import { resolveMealPlanSettings } from '../lib/meal-plan/settings';
-import { getMealPreferences } from '../lib/meal-prefs';
 import { addDaysToKey } from '../lib/meal-week';
-import { ideaConstraints, knownNameSteps, MAX_IDEAS, stillValid, type KnownNames } from '../lib/recipe-ideas/chosen';
+import { ideaRules, knownNameSteps, MAX_IDEAS, stillValid, type KnownNames } from '../lib/recipe-ideas/chosen';
 import { buildMealHistory, type MealHistory } from '../lib/recipe-ideas/history';
 import { runInPieces } from '../lib/recipe-ideas/in-pieces';
 import { ideaStock } from '../lib/recipe-ideas/stock';
@@ -44,16 +42,11 @@ export function useChosenIdeas(asked: AskedIdeas | null) {
   const pantry = usePantryQuery();
   const today = useHouseholdToday();
 
-  const settings = useMemo(() => resolveMealPlanSettings(household?.settings), [household?.settings]);
-  const prefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings]);
   // Rebuilt from its own text, so that a sync that changes none of it starts nothing.
-  const rulesKey = JSON.stringify({ constraints: ideaConstraints(settings, prefs), cuisines: prefs.cuisines, staples: settings.staples });
-  const rules = useMemo(
-    () => JSON.parse(rulesKey) as { constraints: ReturnType<typeof ideaConstraints>; cuisines: string[]; staples: string[] },
-    [rulesKey],
-  );
+  const rulesKey = JSON.stringify(ideaRules(household?.settings));
+  const rules = useMemo(() => JSON.parse(rulesKey) as ReturnType<typeof ideaRules>, [rulesKey]);
 
-  const through = addDaysToKey(today, Math.max(PLANNED_AHEAD, settings.noRepeatDays - 1));
+  const through = addDaysToKey(today, Math.max(PLANNED_AHEAD, (rules.constraints.noRepeatDays ?? 0) - 1));
   const historyRows = useMealHistoryQuery(today, through, true);
   const [built, setBuilt] = useState<{ today: string; through: string; history: MealHistory }>();
   const rows = historyRows.data;

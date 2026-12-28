@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, Keyboard, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Text, TextInput } from '../../components/ui/Text';
+import { Text, TextInput, useTextSize } from '../../components/ui/Text';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { PantryToast, type ToastMessage } from '../../components/pantry/PantryToast';
 import { CHIP_HEIGHT, IngredientChips } from '../../components/recipe-ideas/IngredientChips';
@@ -46,7 +46,11 @@ export default function WhatCanIMakeScreen() {
   const router = useRouter();
   const { household, timezone } = useHousehold();
   const { accent, colors, isDark } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy } = useTextSize();
+  const styles = useMemo(
+    () => roomy(makeStyles(colors), ['content', 'row', 'block', 'group', 'card', 'source', 'fieldRow', 'field', 'show', 'link']),
+    [colors, roomy],
+  );
   const contentStyle = useContentStyle('reading');
   const today = useHouseholdToday();
   const { data: pantry } = usePantryQuery();

@@ -184,6 +184,21 @@ describe('journey 7: what can I make', () => {
     expect(app.screen.getByText('Import a recipe')).toBeTruthy()
   })
 
+  it('says that a diet it does not know is not enforced', async () => {
+    const app = await renderApp({
+      seed: async (ctx) => {
+        await seed([])(ctx)
+        await ctx.driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_preferences: { dietary_restrictions: ['no-sugar'] } })])
+      },
+      now: NOW,
+    })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', 'eggs')
+    await app.press('Show ideas')
+
+    expect(app.screen.getByText('Unknown dietary restriction "no-sugar" ignored.')).toBeTruthy()
+  })
+
   it('says when the food settings leave nothing', async () => {
     const app = await renderApp({ seed: seed([], [RECIPES[3]]), now: NOW })
     await app.navigate('/recipe/ideas')

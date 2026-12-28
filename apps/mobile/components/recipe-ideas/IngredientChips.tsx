@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { Text } from '../ui/Text';
+import { Text, useTextSize } from '../ui/Text';
 import { spacing, useAppTheme, type Palette } from '../../theme';
 
 /** At least 48 pt, the target size on the wall, on every device. */
@@ -18,7 +18,8 @@ interface Props {
 /** A wrapping row of ingredient chips (docs/specs/recipe-ideas.md 5.2). */
 export function IngredientChips({ names, chosen, onPress, children }: Props) {
   const { accent, colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { roomy } = useTextSize();
+  const styles = useMemo(() => roomy(makeStyles(colors), ['row', 'chip']), [colors, roomy]);
   return (
     <View style={styles.row}>
       {names.map((name) => (

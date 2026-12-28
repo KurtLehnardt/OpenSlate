@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { suggestMeals, type Suggestion } from '@skylite/shared'
 import {
   addChosen,
-  ideaConstraints,
   ideaGroups,
   ideaLines,
+  ideaRules,
   isChosen,
   keepChosen,
   keptChosen,
@@ -149,8 +149,23 @@ describe('the ideas', () => {
 
   it("take the household's food settings", () => {
     expect(
-      ideaConstraints({ diet: ['vegetarian'], excludeTags: ['fried'], excludeIngredients: ['peanut'], noRepeatDays: 10 }, { dietaryRestrictions: ['dairy-free'] }),
-    ).toEqual({ includeTags: ['vegetarian'], excludeTags: ['fried'], excludeIngredients: ['peanut'], dietaryRestrictions: ['dairy-free'], noRepeatDays: 10 })
+      ideaRules({
+        meal_plan: { diet: ['Vegetarian'], exclude_tags: ['fried'], exclude_ingredients: ['Peanut'], no_repeat_days: 10, staples: ['salt'] },
+        meal_preferences: { dietary_restrictions: ['dairy-free'], cuisines: ['italian'] },
+      }),
+    ).toEqual({
+      constraints: { includeTags: ['vegetarian'], excludeTags: ['fried'], excludeIngredients: ['peanut'], dietaryRestrictions: ['dairy-free'], noRepeatDays: 10 },
+      cuisines: ['italian'],
+      staples: ['salt'],
+    })
+  })
+
+  it('pass on a diet that is not known, so that the engine says that nothing is enforced for it', () => {
+    for (const stored of [['dairy-free', 'no-sugar'], 'no-sugar']) {
+      const { constraints } = ideaRules({ meal_preferences: { dietary_restrictions: stored } })
+      const result = suggestMeals({ recipes: [], pantry: [], today: TODAY, constraints })
+      expect(result.warnings.map((w) => w.message).join(' ')).toContain('no-sugar')
+    }
   })
 
   it('are remembered in memory for the recipe screen', () => {
