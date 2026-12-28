@@ -336,12 +336,17 @@ const STAND_IN_OF: Readonly<Record<string, ReadonlySet<string>>> = { dairy: STAN
 
 const FREE_STOP_WORDS = new Set(['and', 'or', 'plus', 'with', 'but', 'instead'])
 
+interface Clause {
+  words: string[]
+  viaOr: boolean
+}
+
 /**
  * The text as clauses of words: split at commas, semicolons, brackets, slashes and "or", so each alternative is read on its own.
  * `viaOr` is true for a clause that follows "or" or a slash: it is an ALTERNATIVE, not a description of the clause before it.
  */
-function clausesOf(text: string): Array<{ words: string[]; viaOr: boolean }> {
-  const out: Array<{ words: string[]; viaOr: boolean }> = []
+function clausesOf(text: string): Clause[] {
+  const out: Clause[] = []
   let viaOr = false
   for (const part of text.split(/([,;()[\]/]|\bor\b)/i)) {
     if (part === undefined) continue
@@ -359,11 +364,6 @@ function clausesOf(text: string): Array<{ words: string[]; viaOr: boolean }> {
   return out
 }
 
-/** Clauses with the safe forms of a group blanked out (blank words match nothing), for every reading of the text. */
-function safeClauses(text: string, group: string): string[][] {
-  return readings(text).flatMap((t) => maskedClauses(t, group))
-}
-
 /** Blank the phrases in a run of words, in the order they are given. */
 function blankOut(w: string[], phrases: readonly string[][]): void {
   for (const phrase of phrases) {
@@ -371,13 +371,13 @@ function blankOut(w: string[], phrases: readonly string[][]): void {
   }
 }
 
-function maskedClauses(text: string, group: string): string[][] {
-  const forms = SAFE_COMPILED.get(group)
-  const clauses = clausesOf(text)
-  if (!forms) return clauses.map((c) => c.words)
+/** Clauses with the safe forms of a group blanked out (blank words match nothing), and before them the phrases in `first`. */
+function maskedClauses(clauses: readonly Clause[], group: string, first: readonly string[][] = []): string[][] {
+  const forms = SAFE_COMPILED.get(group) ?? { free: new Set<string>(), phrases: [] }
   const freeOnly: boolean[] = []
   const masked = clauses.map(({ words }) => {
     const w = words.slice()
+    blankOut(w, first)
     blankOut(w, forms.phrases)
     let only = false
     for (let k = 1; k < w.length; k++) {
@@ -455,23 +455,24 @@ export interface ParsedLine extends CoverageLine {
   groupScan?: Map<string, GroupClauses>
 }
 
-/** The clauses of a text for one allergen group. `more` has the exceptions of the added names blanked out too. */
+/** The clauses of a text for one allergen group, for every reading of it. `more` has the exceptions of the added names blanked out too. */
 interface GroupClauses {
   first: string[][]
   more: string[][]
 }
 
 function groupClauses(text: string, group: string): GroupClauses {
-  const first = safeClauses(text, group)
   const except = EXCEPT_COMPILED.get(group) ?? []
-  return {
-    first,
-    more: first.map((clause) => {
-      const w = clause.slice()
-      blankOut(w, except)
-      return w
-    }),
+  const out: GroupClauses = { first: [], more: [] }
+  for (const reading of readings(text)) {
+    const clauses = clausesOf(reading)
+    const first = maskedClauses(clauses, group)
+    out.first.push(...first)
+    // The exceptions go first: "soy milk latte" is one of them, and "soy milk" is a safe form.
+    const excepted = clauses.some(({ words }) => except.some((e) => containsWords(words, e)))
+    out.more.push(...(excepted ? maskedClauses(clauses, group, except) : first))
   }
+  return out
 }
 
 /** An excluded term ready to scan for. `group` is set when the term names an allergen group. */

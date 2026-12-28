@@ -43,7 +43,7 @@ export const GROUP_TRAPS: TrapGroup[] = [
     name: 'tree nut', rules: leaveOut('tree nut'),
     rejected: list('almonds, almond flour, cashews, walnuts, pecans, hazelnuts, pistachios, macadamias, pine nuts, pesto, marzipan, Nutella, praline, romesco, frangipane, amaretti, baklava, orgeat, dukkah, chopped nuts, almnods, wallnuts, hazlenuts, cashewcream, almond milk, almondmilk, nueces, Mandeln, noisettes, Haselnüsse'),
     allowed: list('nutmeg, butternut squash, coconut milk, water chestnuts, sunflower seeds'),
-    listed: list('curry paste, dark chocolate, granola, vegan cheese, vegan parmesan, gluten-free flour'),
+    listed: list('noix de muscade, nuez moscada, noix de coco, curry paste, dark chocolate, granola, vegan cheese, vegan parmesan, gluten-free flour'),
   },
   {
     name: 'sesame', rules: leaveOut('sesame'),
@@ -54,14 +54,14 @@ export const GROUP_TRAPS: TrapGroup[] = [
   {
     name: 'dairy', rules: leaveOut('dairy'),
     rejected: list('butter, ghee, milk, cream, Parmesan, feta, yogurt, half & half, half-and-half, whey powder, casein, buttermilk, butter milk, pesto, ranch dressing, Alfredo sauce, caramel, white chocolate, crème fraîche, creme fraiche, mozarella, parmasan, chedder, mantequilla, fromage, leche, Käse, Vollmilch, milk chocolate, latte, queso fresco, paneer, milk or oat milk'),
-    allowed: list('coconut milk, oat milk, peanut butter, almond milk, cream of tartar, cocoa butter, butter beans, butternut squash, dairy-free yogurt, Swiss chard'),
-    listed: list('breadcrumbs, vegan butter, vegan cheese, dark chocolate, sausage'),
+    allowed: list('coconut milk, oat milk, peanut butter, almond milk, cream of tartar, cocoa butter, butter beans, butternut squash, dairy-free yogurt, Swiss chard, 1 cup pecan halves, Juice of half a lemon'),
+    listed: list('coconut milk latte, leche de coco, lait de coco, vegan toffee, breadcrumbs, vegan butter, vegan cheese, dark chocolate, sausage'),
   },
   {
     name: 'gluten', rules: leaveOut('gluten'),
     rejected: list('flour, wheat, spaghetti, soy sauce, breadcrumbs, panko, couscous, bulgur, seitan, barley, beer, malt vinegar, flour tortillas, orzo, farro, teriyaki sauce, hoisin sauce, semolina, rye bread, wheat-free rye bread, bread crumbs, spagetti, flower tortillas with wheat, harina, Mehl, farine, udon, wheat\u200bflour, flour or gluten-free flour, Weizenmehl'),
-    allowed: list('gluten-free flour, almond flour, rice noodles, corn tortillas, buckwheat, quinoa, cornmeal, spaghetti squash, cornstarch, rice'),
-    listed: list('sausage, stock cube, curry powder, gluten-free soy sauce, Worcestershire sauce, salad dressing'),
+    allowed: list('gluten-free flour, almond flour, rice noodles, corn tortillas, buckwheat, quinoa, cornmeal, spaghetti squash, cornstarch, rice, masa harina'),
+    listed: list('harina de maiz, farine de riz, farine de sarrasin, sausage, stock cube, curry powder, gluten-free soy sauce, Worcestershire sauce, salad dressing'),
   },
   {
     name: 'egg', rules: leaveOut('egg'),
@@ -126,8 +126,8 @@ export const GROUP_TRAPS: TrapGroup[] = [
   {
     name: 'halal', rules: diet('halal'),
     rejected: list('pork, bacon, ham, red wine, beer, rum, mirin, sake, lard, gelatin, pepperoni, bourbon, sausage, Shaoxing wine, limoncello, jello'),
-    allowed: list('beef, red wine vinegar, ginger ale, vanilla extract, chickpeas, lamb'),
-    listed: list('stock cube, gravy, marinade'),
+    allowed: list('beef, red wine vinegar, ginger ale, chickpeas, lamb'),
+    listed: list('vanilla extract, stock cube, gravy, marinade'),
   },
   {
     name: 'keto', rules: diet('keto'),
@@ -153,8 +153,8 @@ export interface RecipeTrap {
   why: string
   rules: FoodConstraints
   recipe: unknown
-  /** What must come out: the code of the rejection, the name (or word) that must be listed and ticked, or one that is only shown. */
-  expect: { reject: string } | { list: string } | { shown: string } | { pass: true }
+  /** What must come out: the code of the rejection, or the name (or word) that must be listed. */
+  expect: { reject: string } | { list: string } | { pass: true }
 }
 
 const nuts = { excludeIngredients: ['peanut', 'tree nut'] }
@@ -235,7 +235,7 @@ export const RECIPE_TRAPS: RecipeTrap[] = [
   { why: 'the product stands after the comma', rules: nuts, recipe: plus('2 cups thick, smooth curry paste'), expect: { list: 'thick' } },
   { why: 'sprinkle as a verb', rules: nuts, recipe: step('Sprinkle with feta.', '1/2 cup feta'), expect: { pass: true } },
   { why: 'sprinkles as food', rules: nuts, recipe: step('Top with sprinkles.'), expect: { reject: 'not_listed' } },
-  { why: 'pepper that is not listed', rules: nuts, recipe: step('Season with pepper.'), expect: { shown: 'pepper' } },
+  { why: 'pepper that is not listed', rules: nuts, recipe: step('Season with pepper.'), expect: { list: 'pepper' } },
   { why: 'a sauce that the recipe may make itself', rules: nuts, recipe: step('Spoon the sauce over the zucchini.'), expect: { list: 'sauce' } },
   { why: 'water needs no line', rules: nuts, recipe: step('Add a splash of water and simmer.'), expect: { pass: true } },
 
@@ -251,7 +251,7 @@ export const RECIPE_TRAPS: RecipeTrap[] = [
 
   // Good recipes that a careless rule would throw away
   {
-    why: 'gluten-free pancakes', rules: { dietaryRestrictions: ['gluten-free'] }, expect: { pass: true },
+    why: 'gluten-free pancakes, where the title needs its promise and it is shown', rules: { dietaryRestrictions: ['gluten-free'] }, expect: { list: 'Gluten-free banana pancakes' },
     recipe: {
       title: 'Gluten-free banana pancakes', description: 'Fluffy pancakes for a slow morning.',
       ingredients: ['1 1/2 cups gluten-free flour', '1 tbsp sugar', '1 tsp baking powder', '1 cup milk', '1 egg', '1 banana, mashed', '1 tbsp butter'],

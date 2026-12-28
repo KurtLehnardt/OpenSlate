@@ -22,10 +22,10 @@ const each = (first: readonly string[], second: readonly string[]): string[] => 
 const PLANT_MILKS = ['de coco', 'de almendra', 'de almendras', 'de soja', 'de soya', 'de avena', 'de arroz', 'de amendoa', 'de amendoas', 'de aveia', 'de cajou', 'de castanha', 'de riz', 'de noisette', 'd amande', 'damande', 'd avoine', 'davoine']
 const NOT_WHEAT = [
   'de maiz', 'de arroz', 'de coco', 'de almendra', 'de almendras', 'de garbanzo', 'de garbanzos', 'de yuca', 'de tapioca', 'de quinoa', 'de papa', 'de platano', 'de amaranto', 'de sorgo', 'de mijo', 'de soja', 'de lenteja', 'de lentejas',
-  'de trigo sarraceno', 'sin gluten', 'pan', 'p a n',
+  'de trigo sarraceno', 'pan', 'p a n',
 ]
 const PAS_DE_BLE = [
-  'de riz', 'de sarrasin', 'de mais', 'de coco', 'de pois chiche', 'de pois chiches', 'de chataigne', 'de manioc', 'de quinoa', 'de millet', 'de sorgho', 'de lentille', 'de lentilles', 'de soja', 'd amande', 'damande', 'sans gluten',
+  'de riz', 'de sarrasin', 'de mais', 'de coco', 'de pois chiche', 'de pois chiches', 'de chataigne', 'de manioc', 'de quinoa', 'de millet', 'de sorgho', 'de lentille', 'de lentilles', 'de soja', 'd amande', 'damande',
 ]
 const PLANT_COFFEE = ['oat', 'oat milk', 'oatmilk', 'soy', 'soya', 'soy milk', 'almond', 'almond milk', 'almondmilk', 'coconut milk', 'rice milk', 'hemp', 'hemp milk', 'cashew milk', 'pea milk', 'macadamia milk', 'flax milk', 'hazelnut milk', 'plant milk', 'plant based', 'nondairy']
 

@@ -35,6 +35,12 @@ const MEANS: ReadonlyMap<string, readonly string[]> = new Map(Object.entries({
   seafood: ['fish', 'shellfish'], crustacean: ['shellfish'], mollusc: ['shellfish'], mollusk: ['shellfish'],
   "cow's milk": ['dairy'], 'cow milk': ['dairy'], cowsmilk: ['dairy'], 'milk protein': ['dairy'], casein: ['dairy'], whey: ['dairy'], 'milk sugar': ['lactose'],
   'egg white': ['egg'], 'egg yolk': ['egg'], 'hen egg': ['egg'],
+  // The words for a whole group on a foreign package.
+  erdnuss: ['peanut'], erdnusse: ['peanut'], cacahuete: ['peanut'], cacahuate: ['peanut'], cacahouete: ['peanut'], mani: ['peanut'], amendoim: ['peanut'], arachide: ['peanut'], arachidi: ['peanut'],
+  nuss: ['tree nut', 'peanut'], nusse: ['tree nut', 'peanut'], nuez: ['tree nut'], nueces: ['tree nut'], noix: ['tree nut'], noci: ['tree nut'],
+  leche: ['dairy'], lait: ['dairy'], milch: ['dairy'], leite: ['dairy'], huevo: ['egg'], oeuf: ['egg'], uovo: ['egg'], uova: ['egg'], ovo: ['egg'], ei: ['egg'], eier: ['egg'],
+  trigo: ['gluten'], weizen: ['gluten'], froment: ['gluten'], ble: ['gluten'], frumento: ['gluten'], soja: ['soy'], sesamo: ['sesame'], ajonjoli: ['sesame'], sesam: ['sesame'],
+  pescado: ['fish'], poisson: ['fish'], pesce: ['fish'], peixe: ['fish'], fisch: ['fish'], marisco: ['shellfish'],
   celiac: ['gluten'], coeliac: ['gluten'], soybean: ['soy'], 'soy bean': ['soy'], 'soya bean': ['soy'],
 }).map(([name, meant]) => [wordsIn(name).join(' '), meant]))
 

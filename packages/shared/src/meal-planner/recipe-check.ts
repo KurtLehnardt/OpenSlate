@@ -26,7 +26,7 @@ import { animalWords } from '../recipe-import/diet'
 import { breaksVegDiet, dietaryRules, dietBreaker, isDietaryRestriction, scanWords, type DietaryRestriction, type GeneratedScan } from './dietary'
 import { foodRules, whyLeftOut, type FoodConstraints, type FoodRules } from './eligibility'
 import { ACTION_WORDS, BASICS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, IMITATIONS, MIXED_PRODUCTS, OFTEN_HOLDS, PARTS, PRODUCT_SHAPES, SILENT_PARTS, TASTES } from './foods'
-import { withoutAdvice, withoutClaims, withoutFreeFrom, type RemovedAdvice, type Stripped } from './recipe-advice'
+import { titlePromises, withoutAdvice, withoutClaims, withoutFreeFrom, type RemovedAdvice, type Stripped } from './recipe-advice'
 import {
   contextOf, covered, explained, fold, isNamed, isProduct, isRuleName, KNOWN, namesIn, namesInNotes, piecesOf, readLine, readProse, SCANS_OF, strangersIn, TRADE_MARKS, type Context, type Line,
 } from './recipe-prose'
@@ -384,7 +384,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
     for (const r of rest.removed) removed.add(r)
     return rest.text
   }
-  if (!edited && withoutAdvice(title).removed.includes('safety')) reject({ code: 'claim', text: title })
+  if (!edited && titlePromises(title)) reject({ code: 'claim', text: title })
   const recipe: AiRecipe = {
     title,
     description: strip(description, (t) => withoutAdvice(t, 'description')),
@@ -398,7 +398,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
   const plain = edited ? title : withoutFreeFrom(title)
   if (plain !== title) {
     // "Nut-Free Granola" is a promise nobody checked, so the title is "Granola". Only when the family's rules need the words is the title kept, and shown.
-    if (plain !== '' && whyLeftOut('generated', { ...asGiven, title: plain }, analyzer.analyzeRecipe({ ...asGiven, title: plain }), family.planner, analyzer) === null) {
+    if (whyLeftOut('generated', { ...asGiven, title: plain }, analyzer.analyzeRecipe({ ...asGiven, title: plain }), family.planner, analyzer) === null) {
       recipe.title = plain
       removed.add('safety')
     } else review.claim(title)
@@ -486,6 +486,8 @@ function createReview(context: Context): Review {
       const free = (list: readonly string[], i: number) => list[i + 1] === 'free'
       if (names.some((n, i) => !free(names, i) && isProduct(n)) || isImitation(line.itemWords, names, family.watches)) return add({ kind: 'label', name: line.item })
       const notes = namesInNotes(line)
+      // "1 cup rice (nut-free)" asks for a rice that somebody has to find.
+      if (family.watches.length > 0 && line.pieces.some((p) => p.some((x, i) => p[i + 1] === 'free' && FREE_OF.has(x))) && !line.itemWords.includes('free')) return add({ kind: 'label', name: text })
       if (notes.some((n, i) => !free(notes, i) && isProduct(n)) || oftenHolds(line, [...names, ...notes], family.about)) add({ kind: 'label', name: oftenHolds(line, names, family.about) && notes.length === 0 ? line.item : text })
     },
     unlisted(name) {
@@ -507,6 +509,9 @@ function createReview(context: Context): Review {
     },
   }
 }
+
+/** What a food can be free of and still matter to an allergy. "Sugar-free" does not. */
+const FREE_OF = new Set('gluten wheat dairy milk lactose nut peanut egg soy soya sesame fish shellfish allergen'.split(' '))
 
 /** Sticks that are the food itself. */
 const PLAIN_STICKS = new Set(['cinnamon', 'celery', 'carrot', 'lemongrass', 'butter', 'cucumber'])

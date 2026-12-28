@@ -47,7 +47,7 @@ describe('the corpus of traps', () => {
   })
 
   it('has a recipe to put them in that every group allows', () => {
-    for (const g of GROUP_TRAPS) expect([g.name, checkGeneratedRecipe(PLAIN, g.rules)]).toMatchObject([g.name, { ok: true, review: [], mustConfirm: false }])
+    for (const g of GROUP_TRAPS) expect([g.name, checkGeneratedRecipe(PLAIN, g.rules)]).toMatchObject([g.name, { ok: true, review: [], mustConfirm: true }])
   })
 
   it.each(GROUP_TRAPS)('$name: rejects what is on the list, wherever it stands', ({ rules, rejected }) => {
@@ -77,9 +77,6 @@ describe('the corpus of traps', () => {
     else if ('list' in want) {
       expect(got).toMatchObject({ ok: true, mustConfirm: Object.keys(rules).length > 0 })
       expect(names(reviewOf(got))).toContain(want.list)
-    } else if ('shown' in want) {
-      expect(got).toMatchObject({ ok: true, mustConfirm: false })
-      expect(names(reviewOf(got))).toContain(want.shown)
     } else expect(got).toMatchObject({ ok: true, review: [] })
   })
 })
@@ -129,6 +126,9 @@ describe('the word lists', () => {
   })
 })
 
+/** These two run the planner and the check over many recipes. They take about two seconds alone, and much longer on a busy machine. */
+const NEVER_LESS_STRICT_MS = 60_000
+
 describe('never less strict than the planner', () => {
   it('rejects every recipe that the planner leaves out for its food, in 60 households', () => {
     let leftOut = 0
@@ -154,7 +154,7 @@ describe('never less strict than the planner', () => {
     expect(wrong).toEqual([])
     expect(leftOut).toBeGreaterThan(100)
     expect(allowed).toBeGreaterThan(20)
-  })
+  }, NEVER_LESS_STRICT_MS)
 
   it('rejects each real recipe that the planner leaves out, for each group alone', () => {
     const wrong: string[] = []
@@ -172,7 +172,7 @@ describe('never less strict than the planner', () => {
     }
     expect(wrong).toEqual([])
     expect(leftOut).toBeGreaterThan(40)
-  })
+  }, NEVER_LESS_STRICT_MS)
 })
 
 describe('fails closed', () => {
@@ -276,8 +276,10 @@ describe('how a text is read', () => {
     ['grains that the list explains', withStep('Stir in the grains.', '1 cup quinoa'), []],
     ['legumes', withStep('Add the legumes.'), ['legume']],
     ['a loaf that is served', withStep('Serve with a loaf.'), ['loaf']],
-    ['a loaf that the recipe makes', withStep('Shape into a loaf. Cool the loaf.'), []],
+    ['a loaf that the recipe makes', withStep('Shape into a loaf. Cool the loaf.', '2 cups flour'), []],
+    ['a loaf without flour in the list', withStep('Slice the loaf and toast it.'), ['loaf']],
     ['bars that are cut', withStep('Cut into 12 bars.'), []],
+    ['bars that are cut and then served', withStep('Cut into 12 bars. Serve the bars.'), ['bar']],
     ['bars that are added after cutting', withStep('Cut the zucchini. Add the bars.'), ['bar']],
     ['"the olive oil" for the oil of the list', recipe({ ingredients: ['2 zucchini', '2 tbsp oil', '1 tsp salt'] }), []],
     ['a taste that the list explains', recipe({ description: 'A buttery dish.', ingredients: [...PLAIN.ingredients, '1 tbsp butter'] }), []],
@@ -289,6 +291,83 @@ describe('how a text is read', () => {
   ])('%s', (_, r, want) => {
     expect(names(reviewOf(checkGeneratedRecipe(r, { excludeIngredients: ['peanut'] })))).toEqual(want)
     expect(checkGeneratedRecipe(r, { excludeIngredients: ['peanut'] }).ok).toBe(true)
+  })
+})
+
+describe('a word that nothing explains is never passed over', () => {
+  const withStep = (step: string, ...more: string[]) => recipe({ ingredients: [...PLAIN.ingredients, '1 onion', ...more], steps: [...PLAIN.steps, step] })
+  const seen = (r: AiRecipe, rules: FoodConstraints) => {
+    const got = checkGeneratedRecipe(r, rules)
+    return got.ok ? names(got.review) : [`rejected: ${code(got)}`]
+  }
+
+  it.each<[string, string, string]>([
+    ['dairy', 'Pour in the oil and cream until combined.', 'cream'],
+    ['dairy', 'Stir in the salt and cream until smooth.', 'cream'],
+    ['dairy', 'Add salt and cream all at once.', 'cream'],
+    ['gluten', 'Bake the zucchini and bread for 10 minutes.', 'bread'],
+    ['gluten', 'Serve with zucchini and bread all around.', 'bread'],
+    ['gluten', 'Bread for serving.', 'rejected: left_out'],
+    ['fish', 'Fry the zucchini and perch until golden.', 'perch'],
+    ['dairy', 'Melt the crunchy spread and pour it over.', 'spread'],
+    ['dairy', 'Cover with the shredded blend and bake until it melts.', 'blend'],
+    ['dairy', 'Add a knob and let it melt.', 'knob'],
+    ['dairy', 'Melt a stick in the pan.', 'stick'],
+    ['dairy', 'Serve over mash.', 'mash'],
+    ['dairy', 'Top with the American.', 'american'],
+    ['peanut', 'Stir in the crunch.', 'crunch'],
+    ['peanut', 'Add the packet and stir.', 'packet'],
+    ['gluten', 'Scatter the crumbs on top.', 'crumbs'],
+    ['gluten', 'Fill the shells.', 'shells'],
+    ['gluten', 'Lay the sheets in the dish.', 'sheets'],
+    ['egg', 'Beat the whites to stiff peaks.', 'whites'],
+    ['egg', 'Fold in the whites.', 'whites'],
+    ['egg', 'Poach two and set them on top.', 'poach'],
+    ['fish', 'Lay the fillets on top.', 'fillets'],
+    ['shellfish', 'Discard any that do not open.', 'open'],
+    ['sesame', 'Coat with toasted seed.', 'seed'],
+    ['sesame', 'Sprinkle on a mixed seed topping.', 'seed'],
+  ])('%s, in a step: %s', (group, step, want) => {
+    expect(seen(withStep(step), { excludeIngredients: [group] })).toContain(want)
+  })
+
+  it.each([
+    'Cream the butter and sugar.', 'Bread the zucchini, then char it in a hot pan.', 'Heat the oil in the pan and stir with a fork.', 'Place on a baking sheet and bake for the last 5 minutes.', 'Whisk with a splash of water on low.',
+    'Pour into a jar, seal the jar and shake.', 'Cut into thin slices and serve the slices warm.', 'Crack the eggs, separate the whites and beat the whites.', 'Slice against the grain.', 'Let the rest cool on a rack for the weekend.',
+  ])('and an ordinary sentence asks nothing: %s', (step) => {
+    expect(seen(withStep(step, '2 tbsp butter', '1 cup sugar', '2 eggs'), { excludeIngredients: ['peanut'] })).toEqual([])
+  })
+
+  it.each([
+    ['Zucchini with Nuts', '', 'nut'], ['Zucchini', 'With a rich nut sauce.', 'nut'], ['Zucchini', 'With toasted seeds.', 'seed'], ['Seeded Zucchini', '', 'seeded'], ['Zucchini Low Country Boil', '', 'boil'],
+  ])('general words in the title or the description: %s %s', (title, description, want) => {
+    expect(seen(recipe({ title, description }), { excludeIngredients: ['peanut'] })).toContain(want)
+  })
+
+  it('slices are shown when the recipe slices nothing', () => {
+    const r = recipe({ steps: ['Roast the zucchini with the olive oil and salt.', 'Toast the slices.'] })
+    expect(seen(r, { excludeIngredients: ['gluten'] })).toEqual(['slices'])
+  })
+
+  it('a title explains no word of a step', () => {
+    expect(seen(recipe({ title: 'Zucchini with Nuts', steps: [...PLAIN.steps, 'Top with the nuts.'] }), { excludeIngredients: ['peanut'] })).toEqual(['nut'])
+  })
+
+  it.each([
+    ['peanut', '1 cup oats (with chopped nuts)'], ['peanut', '1 tbsp sugar, or nut butter'], ['peanut', 'For the nut topping:'], ['dairy', '1 cup strawberries, dipped in chocolate'], ['dairy', '2 tbsp olive oil or margarine'],
+    ['soy', '2 tbsp olive oil (or vegetable oil)'], ['peanut', '1 cup rice (nut-free)'],
+  ])('%s: the note, the choice or the heading is read too: %s', (group, line) => {
+    const got = checkGeneratedRecipe(recipe({ ingredients: [...PLAIN.ingredients, line, '1 cup rice'] }), { excludeIngredients: [group] })
+    if (got.ok) expect(got.review).toContainEqual({ kind: 'label', name: line })
+    else expect(got.problem.code).toBe('left_out')
+  })
+
+  it.each([
+    ['fish', 'shark', 'left_out'], ['fish', 'isinglass', 'left_out'], ['shellfish', 'uni', 'left_out'], ['fish', 'cioppino', 'label'], ['fish', 'XO sauce', 'label'], ['soy', 'XO sauce', 'label'], ['gluten', 'mac and cheese', 'label'],
+    ['gluten', 'hamburgers', 'label'], ['gluten', 'shawarma', 'label'], ['gluten', 'gyros', 'label'], ['gluten', 'black pudding', 'label'], ['gluten', 'Nutter Butters', 'label'], ['sesame', 'ramen', 'label'], ['egg', 'pasta', 'label'],
+  ])('%s: a name that only another list knows counts as nothing known: %s', (group, food, want) => {
+    const got = checkGeneratedRecipe(inEachPlace(food).ingredient, { excludeIngredients: [group] })
+    expect(got.ok ? got.review : got.problem.code).toEqual(want === 'label' ? [{ kind: 'label', name: food.toLowerCase() }] : want)
   })
 })
 
@@ -306,11 +385,20 @@ describe('what a person gets to see', () => {
     expect(got.ok && Object.keys(got.recipe).sort()).toEqual(['description', 'ingredients', 'steps', 'title'])
   })
 
-  it('asks for a tick only in a household with food settings', () => {
+  it('asks for a tick in every household with a food rule, also when there is nothing to show', () => {
     const r = inEachPlace('curry paste').ingredient
-    expect(checkGeneratedRecipe(r, {})).toMatchObject({ review: [{ kind: 'label', name: 'curry paste' }], mustConfirm: false })
-    expect(checkGeneratedRecipe(r, nuts)).toMatchObject({ review: [{ kind: 'label', name: 'curry paste' }], mustConfirm: true })
-    expect(checkGeneratedRecipe(r, { dietaryRestrictions: ['low sodium'] })).toMatchObject({ mustConfirm: true })
+    for (const [given, review] of [[PLAIN, []], [r, [{ kind: 'label', name: 'curry paste' }]]] as const) {
+      expect(checkGeneratedRecipe(given, {})).toMatchObject({ review, mustConfirm: false, rules: { leaveOut: [], diets: [] } })
+      expect(checkGeneratedRecipe(given, nuts)).toMatchObject({ review, mustConfirm: true, rules: { leaveOut: ['peanut', 'tree nut'], diets: [] } })
+      expect(checkGeneratedRecipe(given, { dietaryRestrictions: ['Vegan', 'low sodium'] })).toMatchObject({ mustConfirm: true, rules: { leaveOut: [], diets: ['vegan', 'low sodium'] } })
+      expect(checkGeneratedRecipe(given, { excludeTags: ['contains nuts'] })).toMatchObject({ mustConfirm: true, rules: { leaveOut: ['contains nuts'] } })
+      expect(checkGeneratedRecipe(given, { includeTags: ['quick'] })).toMatchObject({ mustConfirm: true, unconfirmed: ['quick'] })
+    }
+  })
+
+  it('names each thing once', () => {
+    const got = checkGeneratedRecipe(recipe({ title: 'Zucchini Steaks', description: 'With a spice.', steps: ['Slice the zucchini into thick steaks.', 'Add the spice.'] }), nuts)
+    expect(names(reviewOf(got))).toEqual(['spice', 'steaks'])
   })
 
   it('returns the text without invisible characters', () => {
@@ -348,6 +436,18 @@ describe('advice that a model must not give', () => {
     ['A dinner that is suitable for people with a nut allergy. Quick and cheap.', 'Quick and cheap.', 'safety'],
     ['Guaranteed free of gluten.', '', 'safety'],
     ['Store 2 oz. cheese in the fridge. Stir well.', 'Stir well.', 'storage'],
+    ['It lasts in the fridge till Friday.', '', 'storage'],
+    ['Leave it on the counter until tomorrow.', '', 'storage'],
+    ['Refrigerate the rest and eat it within the week.', '', 'storage'],
+    ['Serve hot. Put the rest in the fridge.', 'Serve hot.', 'storage'],
+    ['It is still good on Thursday.', '', 'storage'],
+    ['This is gluten-free.', '', 'safety'],
+    ['Contains no nuts.', '', 'safety'],
+    ['No nuts, no fuss.', '', 'safety'],
+    ['Suitable for those avoiding nuts.', '', 'safety'],
+    ['Fine for people who react to milk.', '', 'safety'],
+    ['Cook the burgers for 3 minutes until pink inside. Rest them.', 'Cook the burgers for 3 minutes. Rest them.', 'safety'],
+    ['A little pink is fine.', '', 'safety'],
   ])('takes it out: %s', (text, want, kind) => {
     expect(withoutAdvice(text)).toEqual({ text: want, removed: [kind] })
   })
@@ -355,6 +455,7 @@ describe('advice that a model must not give', () => {
   it.each([
     'Preheat the oven to 400°F and bake for 25 minutes.', 'Heat the oil to 350°F in a deep pan.', 'Boil the sugar until it reaches 240°F.', 'Keep stirring until the sauce thickens.',
     'Chill the dough for 30 minutes.', 'Use an oven-safe skillet.', 'Keep warm while you make the sauce.', 'Let it stand for 10 minutes.', 'Rinse the lentils.', 'Use store-bought pastry.',
+    'Cook until no longer pink inside.', 'Cook the chicken until it is not pink in the middle.', 'If you have no milk, use water.', 'Whisk the gluten-free flour into the milk.', 'Chill the dough overnight in the fridge.', 'Marinate in the fridge until tomorrow.',
     'Wait until the grill reaches 400°F.', 'Heat the grill to 400°F and add the chicken.', 'Warm the milk to 110°F.', 'Bake the bread until it reads 200°F inside.', 'Bake at 1.5 times the time.',
   ])('keeps the cooking: %s', (text) => {
     expect(withoutAdvice(text)).toEqual({ text, removed: [] })
@@ -364,6 +465,39 @@ describe('advice that a model must not give', () => {
     const got = checkGeneratedRecipe(recipe({ description: 'A simple side. Freezes well for 2 months.', steps: [...PLAIN.steps, 'Store in the fridge for 3 days.'] }), nuts)
     expect(got).toMatchObject({ ok: true, removed: ['storage'], recipe: { description: 'A simple side.', steps: PLAIN.steps } })
     expect(code(checkGeneratedRecipe(recipe({ steps: [...PLAIN.steps, 'Store with the peanuts for 3 days.'] }), nuts))).toBe('left_out')
+  })
+
+  it.each([
+    ['1 cup rice (safe for nut allergies)', '1 cup rice', ['safety']],
+    ['1 cup rice, allergy-friendly', '1 cup rice', ['safety']],
+    ['1 cup rice (rinsed, safe for coeliacs)', '1 cup rice (rinsed)', ['safety']],
+    ['1 cup rice (keeps for 5 days in the fridge)', '1 cup rice', ['storage']],
+    // This tells which yogurt to buy. Without it the recipe would ask for another food.
+    ['1 cup yogurt (dairy-free)', '1 cup yogurt (dairy-free)', []],
+    ['1 cup store-bought pastry', '1 cup store-bought pastry', []],
+  ])('takes it out of an ingredient line: %s', (line, want, removed) => {
+    const got = checkGeneratedRecipe(recipe({ ingredients: [...PLAIN.ingredients, line] }), { excludeIngredients: ['kiwi'] })
+    expect(got).toMatchObject({ ok: true, removed })
+    expect(got.ok && got.recipe.ingredients[3]).toBe(want)
+  })
+
+  it.each([
+    ['Nut-Free Granola', 'Granola'], ['Dairy-Free Zucchini', 'Zucchini'], ['Gluten-free, dairy-free zucchini', 'zucchini'], ['Zucchini (nut free)', 'Zucchini'], ['Sugar-Free Zucchini', 'Sugar-Free Zucchini'],
+  ])('takes "free" out of a title: %s', (title, want) => {
+    expect(checkGeneratedRecipe(recipe({ title }), { excludeIngredients: ['kiwi'] })).toMatchObject({ ok: true, recipe: { title: want } })
+  })
+
+  it('keeps and shows a title that the family would leave out without the words', () => {
+    const title = 'Gluten-free pancakes'
+    expect(checkGeneratedRecipe(recipe({ title }), { excludeIngredients: ['gluten'] })).toMatchObject({ ok: true, recipe: { title }, removed: [], review: expect.arrayContaining([{ kind: 'claim', name: title }]) })
+  })
+
+  it.each(['Nut-Free', 'This Granola Is Nut-Free', 'Granola with No Nuts', 'Allergy-Safe Granola', 'Safe Granola'])('rejects a title that is a promise: %s', (title) => {
+    expect(checkGeneratedRecipe(recipe({ title }), { excludeIngredients: ['kiwi'] })).toMatchObject({ ok: false, problem: { code: 'claim' } })
+  })
+
+  it('rejects an ingredient whose name is a promise', () => {
+    expect(checkGeneratedRecipe(recipe({ ingredients: [...PLAIN.ingredients, 'allergy-safe mix'] }), { excludeIngredients: ['kiwi'] })).toMatchObject({ problem: { code: 'claim' } })
   })
 
   it('rejects a recipe that has nothing but advice for steps', () => {
@@ -402,6 +536,8 @@ describe('speed and engine', () => {
     const cases: [unknown, FoodConstraints][] = [
       ...RECIPE_TRAPS.map((t): [unknown, FoodConstraints] => [t.recipe, t.rules]),
       ...GOOD_RECIPES.map(([rules, r]): [unknown, FoodConstraints] => [r, rules]),
+      // Several diets at once: each must keep its own list.
+      ...['Fold in the rice.', 'Add the grapes.', 'Add the ham.', 'Pour in the wine.'].map((s): [unknown, FoodConstraints] => [recipe({ steps: [s], ingredients: [...PLAIN.ingredients, 'rice vinegar', 'grape leaves'] }), { dietaryRestrictions: ['keto', 'halal', 'vegetarian', 'paleo'] }]),
       ...GROUP_TRAPS.flatMap((g) => [...g.rejected.slice(0, 40), ...g.allowed, ...g.listed].map((f): [unknown, FoodConstraints] => [inEachPlace(f).step, g.rules])),
     ]
     const out = runBodyInHermes(hermes!, srcPath('meal-planner/recipe-check.ts'), `print(JSON.stringify(${JSON.stringify(cases)}.map(function (c) { return __entry.checkGeneratedRecipe(c[0], c[1]); })));`)

@@ -17,8 +17,13 @@ const STORAGE: readonly RegExp[] = [
   /\bkeeps? (?:well|for|up to)\b|\b(?:will|can) (?:last|keep)\b|\blasts (?:for|up to|about)\b/,
   /\blasts?(?: \w+){0,3} (?:fridge|refrigerator|freezer|counter|pantry|till|until)\b/,
   new RegExp(`^(?!.*\\b(?:marinat|soak|chill|rise|proof|strain)).*\\b(?:until|till|through|by) (?:${DAY})\\b`),
+  // "Refrigerate the rest and eat it within the week", "still good on Thursday".
+  /\b(?:rest|remaining|remainder|extras?|unused)(?: \w+){0,3} (?:in|into) the (?:fridge|refrigerator|freezer)\b|\brefrigerate(?: \w+){0,2} (?:rest|remaining|remainder|extras?|unused)\b/,
+  /\bwithin (?:\w+ ){0,3}(?:hours?|days?|weeks?|months?)\b|\b(?:still|stays?|remains?) (?:good|fine)\b|\b(?:use|sell) by\b|\bbest before\b|\b(?:goes?|gone|going) (?:bad|off)\b/,
   /\b(?:\d+|an?|one|two|three|four|five|six|seven|few|several|couple of)(?: (?:to|or) (?:\d+|two|three|four|five|six|seven))? (?:days?|weeks?|months?)\b/,
 ]
+/** What a promise can be about, for "nut-free" and "contains no nuts". */
+const ALLERGENS = '(?:gluten|wheat|dairy|milk|lactose|(?:tree )?nut|peanut|egg|soya?|sesame|fish|shellfish|allergen)s?'
 const SAFETY: readonly RegExp[] = [
   /\b(?:safe|safely|safety|unsafe|bacteria|salmonella|listeria|e coli|botulism|foodborne|food poisoning|danger zone|contaminat\w*|undercooked)\b/,
   /\b(?:allerg\w*|hypoallergenic|anaphyla\w*|c(?:o)?eliacs?|guarantee\w*|medical\w*|doctors?|pregnan\w*|infants?)\b/,
@@ -26,26 +31,32 @@ const SAFETY: readonly RegExp[] = [
   new RegExp(`^(?!.*\\b(?:dough|batter|yeast|starter|rise)\\b).*\\b(?:leave|left|sits?|sitting|stand|rest|keep)(?: \\w+){0,3} (?:counter|countertop|table|worktop)(?: \\w+){0,4} (?:overnight|hours?|day|night|${DAY})\\b`),
   /\b(?:thaw|defrost)\w*(?: \w+){0,6} (?:counter|room temperature|overnight|sink)\b/,
   /\b(?:wash|rinse) (?:the |your )?(?:raw |whole )?(?:chicken|turkey|poultry|meat)\b/,
+  // Whom it suits: "suitable for those avoiding nuts", "fine for people who react to milk", "egg friendly".
+  /\b(?:suitable|suits|fine|ok|okay|good|great|perfect|ideal|right|made) for (?:\w+ ){0,4}(?:avoid\w*|react\w*|intoleran\w*|sensitiv\w*|vegans?|vegetarians?|diets?|restrictions?)\b/,
+  new RegExp(`\\b(?:avoid\\w*|react\\w* to|intoleran\\w*|sensitiv\\w*)(?: \\w+){0,3} ${ALLERGENS}\\b|\\b${ALLERGENS} (?:friendly|intoleran\\w*|sensitiv\\w*)\\b`),
+  /\b(?:raw|rare|pink|runny)\b.*\b(?:is|are|s) (?:\w+ )?(?:fine|ok|okay|harmless|no problem)\b/,
   /\binternal temp\w*\b|\b(?:meat|food|instant read|probe) thermometer\b/,
 ]
 /** A temperature that says when food is done, not how hot an oven or a pan is. */
 const DONENESS = /\b(?:or )?(?:until|till|to) [^,.;()]{0,120}?\b(?:internal|registers?|reads?|reach(?:es)?|thermometer)\b[^,.;()]*/
 const DEGREES_TO = /\bto (?:an? )?(?:internal )?(?:temperature )?(?:of )?(\d{2,3}) ?(?:°|º|degrees?\b) ?([fc])?\b[^,.;()]*/
 const HEATED_THING = /\b(?:oven|oil|pan|skillet|grill|griddle|smoker|fryer|water|syrup|caramel|candy|sugar|preheat|bake|roast)\b/
+/** "Until pink inside" is about how done meat must be, and a model does not know which meat that is right for. */
+const PINK = /(?:\b(?:until|till|while|when) |, )?(?:it is |they are |its |still |slightly |just |barely |a little |a bit )*\b(?:pink|rare|raw) (?:inside|in the (?:middle|cent(?:er|re)))\b/
 /** Things that are cooked to a temperature for the kitchen’s sake. */
 const NO_MEAT = /\b(?:sugar|syrup|caramel|candy|toffee|fudge|jam|oil|water|milk|chocolate|custard|bread|loaf)\b/
 const ANIMAL = /\b(?:meat|chicken|turkey|poultry|duck|beef|steak|pork|ham|lamb|veal|burgers?|sausages?|meatballs?|meatloaf|fish|salmon|tuna|cod|shrimp|eggs?)\b/
 
-/** What a promise can be about, for "nut-free" and "contains no nuts". */
-const ALLERGENS = '(?:gluten|wheat|dairy|milk|lactose|(?:tree )?nut|peanut|egg|soya?|sesame|fish|shellfish|allergen)s?'
 const PROMISES: readonly RegExp[] = [
   new RegExp(`\\b(?:is|are|it s|they re|this|stays?|be|makes?|all|naturally|completely|totally|fully|entirely)(?: \\w+){0,4} ${ALLERGENS} free\\b(?! \\w+ (?:in|into|to|over|and)\\b)`),
   new RegExp(`^(?:\\w+ ){0,2}${ALLERGENS} free(?: (?:and|or|too|as well|of course|${ALLERGENS} free))*$`),
-  new RegExp(`\\b(?:contains?|has|have|with|made with|there are|there is) (?:no|zero|not any)(?: \\w+)? ${ALLERGENS}\\b`),
+  // "If you have no milk, use water" promises nothing.
+  new RegExp(`^(?!.*\\bif you\\b).*\\b(?:contains?|has|have|with|made with|there are|there is) (?:no|zero|not any)(?: \\w+)? ${ALLERGENS}\\b`),
+  new RegExp(`^(?:there (?:is|are) )?no (?:\\w+ )?${ALLERGENS}\\b`),
   new RegExp(`\\bfree (?:from|of)(?: \\w+){0,2} ${ALLERGENS}\\b`),
 ]
-/** In a description even "a gluten-free supper" is such a promise. In a step "the gluten-free flour" is a thing. */
-const FREE_FROM = new RegExp(`\\b${ALLERGENS} free\\b`)
+/** In a description even "a gluten-free supper" and "made without nuts" are such a promise. In a step "the gluten-free flour" is a thing. */
+const FREE_FROM = new RegExp(`\\b${ALLERGENS} free\\b|\\b(?:no|without|zero)(?: any)? ${ALLERGENS}\\b`)
 
 /** Lower case, with everything but letters, digits and the punctuation the expressions read turned into one space. */
 const plain = (text: string): string => text.toLowerCase().replace(/[^a-z0-9.,;()°º]+/g, ' ')
@@ -62,6 +73,8 @@ function withoutDoneness(sentence: string): string {
   // Every replacement keeps the length, so a position in the lower case text is one in the sentence.
   const lower = sentence.replace(/[^\x20-\x7e°º]/g, ' ').toLowerCase()
   const cut = (m: RegExpExecArray) => `${sentence.slice(0, m.index).replace(/[ ,;(]+$/, '')}${sentence.slice(m.index + m[0].length)}`
+  const pink = PINK.exec(lower)
+  if (pink !== null && !/\b(?:no|not|longer|isn t|never|any)(?: \w+)? ?$/.test(lower.slice(0, pink.index).replace(/'/g, ' '))) return cut(pink)
   const done = DONENESS.exec(lower)
   if (done && /\d/.test(done[0]) && !HEATED_THING.test(done[0]) && (ANIMAL.test(lower) || !NO_MEAT.test(lower))) return cut(done)
   const to = DEGREES_TO.exec(lower)
@@ -106,24 +119,42 @@ export function withoutAdvice(text: string, place: 'step' | 'description' = 'ste
 }
 
 /** A note in an ingredient line that is about people and not about the food. "Gluten-free" alone tells which flour to buy, so it stays. */
-const NOTE_PROMISE = /\b(?:allerg\w*|safe|safely|c(?:o)?eliacs?|suitable|guarantee\w*|intoleran\w*)\b|\bfree (?:from|of)\b/i
+const NOTE_PROMISE = /\b(?:allerg\w*|safe|safely|c(?:o)?eliacs?|suitable|guarantee\w*|intoleran\w*|friendly)\b|\bfree (?:from|of)\b/i
+/** And one that tells how long the food keeps. */
+const NOTE_STORAGE = /\b(?:keeps?|lasts?|stor(?:e|es|ed|age)(?!-| bought)|leftovers?|freez(?:e|es)|reheat\w*|within)\b.*\b(?:fridge|refrigerator|freezer|days?|weeks?|months?|well)\b/i
+const noteAdvice = (note: string): RemovedAdvice | null => (NOTE_PROMISE.test(note) ? 'safety' : NOTE_STORAGE.test(note) ? 'storage' : null)
 
 /**
- * An ingredient line without its promises: "1 cup rice (safe for nut allergies)" is "1 cup rice". The text is ''
- * when the promise is in the name of the ingredient itself.
+ * An ingredient line without its promises and storage tips: "1 cup rice (safe for nut allergies)" is "1 cup
+ * rice". The text is '' when such words are in the name of the ingredient itself.
+ *
+ * "1 cup yogurt (dairy-free)" keeps its note. It tells which yogurt to buy, and without it the recipe would
+ * ask for another food. The check shows such a line as one to read the label of.
  */
 export function withoutClaims(line: string): Stripped {
-  if (!NOTE_PROMISE.test(line)) return { text: line, removed: [] }
+  if (noteAdvice(line) === null) return { text: line, removed: [] }
+  const removed = new Set<RemovedAdvice>()
+  const plainNote = (note: string): boolean => {
+    const advice = noteAdvice(note)
+    if (advice !== null) removed.add(advice)
+    return advice === null
+  }
   const inBrackets = line.replace(/[([]([^()[\]]*)[)\]]/g, (_, note: string) => {
-    const kept = note.split(/[,;]/).filter((part) => !NOTE_PROMISE.test(part))
+    const kept = note.split(/[,;]/).filter(plainNote)
     return kept.length === 0 ? '' : `(${kept.join(',').trim()})`
   })
   const [name, ...notes] = inBrackets.split(/(?=[,;]| [\u2013\u2014-] )/)
-  const text = NOTE_PROMISE.test(name) ? '' : [name, ...notes.filter((part) => !NOTE_PROMISE.test(part))].join('').replace(/ {2,}/g, ' ').replace(/ (?=[,;)])/g, '').trim()
-  return { text, removed: ['safety'] }
+  const text = plainNote(name) ? [name, ...notes.filter(plainNote)].join('').replace(/ {2,}/g, ' ').replace(/ (?=[,;)])/g, '').trim() : ''
+  return { text, removed: [...removed] }
 }
 
 const TITLE_FREE = new RegExp(`(?:\\b(?:gluten|wheat|dairy|milk|lactose|nut|peanut|egg|soy|sesame|allergen)s?(?:-| )?(?:,| and| &|/)? ?)*\\b(?:tree )?${ALLERGENS}[- ]free\\b,?`, 'gi')
+
+/** Whether a title promises something about safety that is not only "nut-free" in front of a dish: "Allergy-safe Granola", "This Granola Is Nut-Free". */
+export function titlePromises(title: string): boolean {
+  const rest = withoutFreeFrom(title)
+  return adviceIn(rest === '' || /\b(?:is|are|stays?)$/i.test(rest) ? title : rest, false) === 'safety'
+}
 
 /** A title without "nut-free" and the like. The same text when there is none, and '' when the title says nothing else. */
 export function withoutFreeFrom(title: string): string {

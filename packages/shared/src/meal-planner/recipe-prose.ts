@@ -13,7 +13,7 @@ import { animalWords } from '../recipe-import/diet'
 import { ALLERGEN_ALIASES } from './analyze'
 import { scanWords, type GeneratedScan } from './dietary'
 import {
-  ACTION_WORDS, CONTAINERS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, KITCHEN_THINGS, KITCHEN_WORDS, MIXED_PRODUCTS, MOSTLY_ACTIONS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, TITLE_WORDS, VAGUE_PARTS, wordsIn,
+  ACTION_WORDS, CONTAINERS, DISHES, EXPLAINED_BY, FOODS, GENERAL_NAMES, KITCHEN_ENDS, KITCHEN_THINGS, KITCHEN_WORDS, MIXED_PRODUCTS, MOSTLY_ACTIONS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, TITLE_WORDS, VAGUE_PARTS, wordsIn,
 } from './foods'
 import { MORE_NAMES } from './more-names'
 
@@ -303,7 +303,9 @@ const ADDED = /^(?:add|stir|mix|pour|empty|dump|tip|whisk|beat|fold|sprinkle|use
 /** A kitchen word that can be a food nobody named, where it stands: "add a knob", "melt the crunchy spread". */
 function hidesFood(p: Piece, i: number): boolean {
   const x = p.words[i]
-  if (KITCHEN_THINGS.has(x) || x.length < 3 || /ed$/.test(x) || (/ing$/.test(x) && !EXPLAINED_BY.has(x)) || !standsAsThing(p, i)) return false
+  if (KITCHEN_THINGS.has(x) || KITCHEN_ENDS.has(x) || x.length < 3 || /ed$/.test(x) || (/ing$/.test(x) && !EXPLAINED_BY.has(x)) || !standsAsThing(p, i)) return false
+  // "Serve the slices warm", "let the rest cool": the word before is the thing.
+  if (i > 0 && (KITCHEN_THINGS.has(p.words[i - 1]) || (p.raw[i - 1] !== p.words[i - 1] && KITCHEN_WORDS.has(p.words[i - 1])))) return false
   if (!CONTAINERS.has(x)) return true
   // "Pour in the packet" adds what is in it. "Pour into the jar", "seal the bag" and "store in a box" do not.
   return p.raw.slice(0, i).some((r) => ADDED.test(r)) && !p.words.slice(0, i).some((r) => r === 'into' || r === 'to')
@@ -312,6 +314,13 @@ function hidesFood(p: Piece, i: number): boolean {
 /** Seeds that are taken out, seasoning that is tasted: the action stands next to the word. */
 const TAKEN_OUT = /^(?:scrap|scoop|remov|discard)/
 const TASTED = /^(?:tast|adjust|check|correct)/
+
+const SHAPED = /^(?:cut|slic|divid|shap|form|press|roll|spoon)/
+/** "Cut into 12 bars" names the shape of what the recipe makes. A loaf is bread as often as it is a shape, so it is not meant here. */
+function madeInto(x: string, said: readonly string[]): boolean {
+  const into = said.lastIndexOf('into')
+  return into >= 0 && x !== 'loaf' && PARTS.has(x) && said.some((v) => SHAPED.test(v)) && said.slice(into + 1).every((v) => KITCHEN_WORDS.has(v) && !LITTLE.has(v))
+}
 
 /** Whether a word of EXPLAINED_BY stands as a thing here, and not as an action, a tool or a measure. */
 function isThing(p: Piece, i: number, said: readonly string[]): boolean {
@@ -354,6 +363,7 @@ function markWords(p: Piece, startsSentence: boolean, said: readonly string[], c
     // "Slice the cauliflower into thick steaks" names a shape.
     else if (x === 'steak' && w.slice(0, i).includes('into') && CUT_INTO.test(p.raw.join(' '))) marks[i] = 'show'
     else if ((x === 'seed' || x === 'seasoning' || x === 'chop') && !isThing(p, i, said)) marks[i] = 'kitchen'
+    else if (madeInto(x, [...said, ...w.slice(0, i)])) marks[i] = 'kitchen'
     else if (ACTION_WORDS.has(x)) marks[i] = actionAt(p, i, startsSentence)
     else if (EXPLAINED_BY.has(x) && (marks[i] === 'kitchen' || x === 'white')) {
       const thing = x === 'white' ? p.raw[i] === 'whites' || (ARTICLES.has(w[i - 1]) && (w[i + 1] === undefined || LITTLE.has(w[i + 1]))) : isThing(p, i, [...said, ...w.slice(0, i)])
