@@ -9,6 +9,7 @@
  */
 import { MAX_PANTRY_NAME } from '../db/repos/pantry'
 import { addChosen, chosenKey, isChosen } from './chosen'
+import { stillOnHand } from './stock'
 
 /** One for each shelf or so. Each is read by itself, because the 6th generation iPad has 2 GB of memory. */
 export const MAX_PHOTOS = 3
@@ -101,9 +102,10 @@ export function createFridgePhotos(deps: FridgePhotosDeps): FridgePhotos {
 
   /** A name is chosen because of a photo once. After that a person has decided, and another photo does not bring it back. */
   const keep = (found: FoundFoods) => {
-    const missing = deps.missing()
+    // "No milk" covers "whole milk" too, as it does for the pantry.
+    const notDenied = stillOnHand(deps.missing())
     const names = chipNames(found.sure).filter((n) => !isChosen(state.sure, n))
-    const sure = names.filter((n) => !isChosen(missing, n))
+    const sure = names.filter(notDenied)
     const chosen = addChosen(state.sure, sure)
     const asked = [...state.maybe, ...names, ...chipNames(found.maybe)].filter((n) => !isChosen(chosen, n))
     set({ read: true, sure: chosen, maybe: addChosen([], asked).slice(0, MAX_NAMES) })

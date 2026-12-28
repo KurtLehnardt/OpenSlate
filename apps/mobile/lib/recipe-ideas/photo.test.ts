@@ -93,6 +93,13 @@ describe('names', () => {
     expect(w.chosen).toHaveLength(2)
   })
 
+  it('so are the kinds and parts of such a food, but not another food with its name in it', async () => {
+    const w = world([found(['whole milk', 'chicken thighs', 'almond milk'])])
+    w.missing = ['milk', 'chicken']
+    await w.photos.add('camera')
+    expect([w.chosen, w.state.maybe]).toEqual([[['almond milk']], ['whole milk', 'chicken thighs']])
+  })
+
   it('no names: the chips are left alone', async () => {
     const w = world([found([], [])])
     await w.photos.add('camera')
