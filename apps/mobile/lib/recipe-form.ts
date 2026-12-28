@@ -23,6 +23,95 @@ export function ingredientsToText(ingredients: readonly RecipeIngredient[]): str
 }
 
 // ---------------------------------------------------------------------------
+// Ingredients as they are stored (issue #528)
+// ---------------------------------------------------------------------------
+
+/** One entry of `recipes.ingredients`. The app writes `RecipeIngredient`; a damaged backup or another version can hold anything. */
+export interface StoredIngredient {
+  /** The entry as it is stored. */
+  entry: unknown
+  /** Its lines as the planner reads them ("2 cups flour"), usually one. */
+  lines: string[]
+  /** Text elsewhere in the entry. The food rules must see it. It is no ingredient to buy. */
+  unreadText: string[]
+  /** False when the entry has no text where the ingredient belongs. What else was found is a guess, so a person must look. */
+  readable: boolean
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+/** Every text inside a value, each by itself: "peanut" and "free range eggs" joined would read as "peanut free". */
+function textsIn(value: unknown): string[] {
+  const out: string[] = []
+  const left = [value]
+  while (left.length > 0) {
+    const next = left.pop()
+    if (typeof next === 'string') out.push(...splitLines(next))
+    else if (typeof next === 'object' && next !== null) left.push(...Object.values(next).reverse())
+  }
+  return out
+}
+
+function readEntry(entry: unknown): StoredIngredient {
+  if (typeof entry === 'string') return { entry, lines: isText(entry) ? [entry] : [], unreadText: [], readable: isText(entry) }
+  const { item, quantity, unit, ...others } = (entry ?? {}) as Record<string, unknown>
+  if (typeof item !== 'string') return { entry, lines: [], unreadText: textsIn(entry), readable: false }
+  const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' && v !== 0 ? String(v) : '')
+  const lines = ingredientsToText([{ item, quantity: text(quantity), unit: text(unit) }]).split('\n').filter(isText)
+  const beside = [typeof quantity === 'string' ? null : quantity, typeof unit === 'string' ? null : unit, others]
+  return { entry, lines, unreadText: textsIn(beside), readable: isText(item) }
+}
+
+/**
+ * The one reader of stored ingredients: the planner, the suggestions, the recipe screen and the form all ask here, so
+ * that none of them passes over an entry that another one warns of. Something that is no list counts as one entry that
+ * cannot be read.
+ */
+export function readIngredients(stored: unknown): StoredIngredient[] {
+  return Array.isArray(stored) ? Array.from(stored as unknown[], readEntry) : [{ entry: stored, lines: [], unreadText: textsIn(stored), readable: false }]
+}
+
+/** How many entries cannot be read. */
+export const unreadableEntries = (stored: unknown): number => readIngredients(stored).filter((e) => !e.readable).length
+
+/** An entry as the recipe screen shows it, with all the text that was found in it. */
+export function shownIngredient({ lines, unreadText, readable }: StoredIngredient): string {
+  if (readable) return lines.join('\n') + (unreadText.length > 0 ? ` (${unreadText.join(', ')})` : '')
+  const found = [...lines, ...unreadText]
+  return found.length > 0 ? `Could not be read: ${found.join(', ')}` : 'This line could not be read.'
+}
+
+/** An entry that the form cannot hold as text, and the line that stands for it there. */
+export interface KeptIngredient {
+  line: string
+  entry: unknown
+}
+
+/**
+ * The text of the form for stored ingredients. An entry that is more than its line is kept beside it, so that Save can
+ * put it back. One that cannot be read shows what is stored: a person can correct the line or delete it.
+ */
+export function ingredientsToForm(stored: unknown): { text: string; kept: KeptIngredient[] } {
+  const kept: KeptIngredient[] = []
+  const lines = readIngredients(stored).flatMap((e) => {
+    if (e.readable && e.unreadText.length === 0) return e.lines
+    const line = e.readable && e.lines.length === 1 ? e.lines[0].trim() : `Could not be read: ${JSON.stringify(e.entry)}`
+    kept.push({ line, entry: e.entry })
+    return [line]
+  })
+  return { text: lines.join('\n'), kept }
+}
+
+/** What the form stores: a line that stands for a kept entry and was not changed is that entry again. */
+export function ingredientsFromForm(text: string, kept: readonly KeptIngredient[]): unknown[] {
+  const left = [...kept]
+  return ingredientsFromText(text).map((ingredient) => {
+    const at = left.findIndex((k) => k.line === ingredient.item)
+    return at < 0 ? ingredient : left.splice(at, 1)[0].entry
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Recipe photo (issue #170)
 // ---------------------------------------------------------------------------
 

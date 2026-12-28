@@ -4,7 +4,7 @@
  */
 import { startSuggestMeals, type SuggestCache, type SuggestInput, type SuggestResult, type VersionedRecipe } from '@skylite/shared'
 import type { PantryItemRecord } from '../db/rows'
-import { unreadableEntries } from '../meal-plan/apply'
+import { unreadableEntries } from '../recipe-form'
 import { foodCheck, leftOutFoods, MAX_IDEAS } from './chosen'
 import { mealHistorySteps, type MealHistoryRows } from './history'
 import { ideaStock, stillOnHand } from './stock'

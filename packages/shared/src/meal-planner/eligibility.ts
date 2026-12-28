@@ -81,9 +81,10 @@ export function settingsWarnings(constraints: FoodConstraints, rules: Pick<FoodR
   return [...dietWarnings(constraints.dietaryRestrictions, rules.diet), ...foods]
 }
 
-/** The ingredient lines of a recipe that are text. */
+/** The ingredient lines of a recipe that are text, and what was found in entries that could not be read. */
 export function recipeLines(recipe: PlannerRecipe): string[] {
-  return Array.isArray(recipe.ingredients) ? recipe.ingredients.filter((l): l is string => typeof l === 'string') : []
+  const lines = Array.isArray(recipe.ingredients) ? recipe.ingredients.filter((l): l is string => typeof l === 'string') : []
+  return recipe.unreadText ? [...lines, ...recipe.unreadText] : lines
 }
 
 type Problem = Pick<ExcludedRecipe, 'code' | 'reason'>

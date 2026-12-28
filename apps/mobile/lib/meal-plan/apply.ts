@@ -63,7 +63,7 @@
  * harmless refetch). After the commit this emits each changed table once more,
  * so a listener that refetches then is certain to see the committed rows.
  */
-import { ingredientsToText } from '../recipe-form'
+import { readIngredients } from '../recipe-form'
 import { createSuggestCache, PLAN_SLOTS, type FoodConstraints, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
 import { emit } from '../db/bus'
 import { effectiveStaples, resolveMealPlanSettings } from './settings'
@@ -223,26 +223,17 @@ const slotKey = (date: string, slot: string) => `${date}\u0000${slot}`
 
 /** The recipe row as the planner and the grocery helper read it. Recipes carry no servings locally. */
 export function toPlannerRecipe(r: Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>): PlannerRecipe {
-  const stored = Array.isArray(r.ingredients) ? r.ingredients : []
-  const lines = stored.flatMap((entry) => {
-    if (typeof entry === 'string') return [entry]
-    if (entry && typeof entry === 'object') {
-      const { item, quantity, unit } = entry as { item?: unknown; quantity?: unknown; unit?: unknown }
-      if (typeof item !== 'string') return []
-      return ingredientsToText([
-        { item, quantity: typeof quantity === 'string' ? quantity : '', unit: typeof unit === 'string' ? unit : '' },
-      ]).split('\n')
-    }
-    return []
-  })
+  const read = readIngredients(r.ingredients)
+  const unreadText = read.flatMap((e) => e.unreadText)
   const tags = Array.isArray(r.tags) ? r.tags : []
-  return { id: r.id, title: r.title, ingredients: lines, tags, ...(isFavorite(tags) ? { favorite: true } : {}) }
-}
-
-/** The ingredient entries of a recipe that `toPlannerRecipe` cannot read: neither text nor something with a named item. */
-export function unreadableEntries(ingredients: unknown): number {
-  const stored = Array.isArray(ingredients) ? ingredients : []
-  return stored.filter((entry) => typeof entry !== 'string' && typeof (entry as { item?: unknown } | null)?.item !== 'string').length
+  return {
+    id: r.id,
+    title: r.title,
+    ingredients: read.flatMap((e) => e.lines),
+    ...(unreadText.length > 0 ? { unreadText } : {}),
+    tags,
+    ...(isFavorite(tags) ? { favorite: true } : {}),
+  }
 }
 
 /** Thrown inside the transaction for an expected problem: rolls back, then is returned as `{ ok: false }`. */

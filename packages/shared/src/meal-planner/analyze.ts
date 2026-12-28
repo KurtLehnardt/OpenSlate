@@ -610,6 +610,8 @@ export interface AnalyzedRecipe {
   lines: AnalyzedLine[]
   /** Section headings typed into the list. Read by the exclusion scan only. */
   headings: AnalyzedLine[]
+  /** `PlannerRecipe.unreadText`. Read by the exclusion scan only. */
+  unreadText: AnalyzedLine[]
   unparseable: string[]
   /** Match key of the main ingredient, or '' when there is none. */
   mainKey: string
@@ -775,7 +777,8 @@ export function createAnalyzer(
     const servings =
       typeof recipe.servings === 'number' && Number.isFinite(recipe.servings) && recipe.servings > 0 ? recipe.servings : null
     const titleKey = typeof recipe.title === 'string' ? recipe.title.toLowerCase() : ''
-    const out: AnalyzedRecipe = { recipe, lines, headings, unparseable, mainKey, tags, servings, titleKey }
+    const unreadText = (recipe.unreadText ?? []).flatMap((text) => analyzeLine(text) ?? [])
+    const out: AnalyzedRecipe = { recipe, lines, headings, unreadText, unparseable, mainKey, tags, servings, titleKey }
     recipeCache.set(recipe, out)
     return out
   }
@@ -904,7 +907,7 @@ export function createAnalyzer(
         if (t.kindsOf !== undefined && showsMore(groupClauses(title, t.kindsOf), t)) return { term: t.term, text: title }
       }
     }
-    for (const l of [...a.lines, ...a.headings]) {
+    for (const l of [...a.lines, ...a.headings, ...a.unreadText]) {
       const src = l.source
       // Long lines are not scanned word by word (the tokeniser reads 1000 characters): they count as a hit.
       if (src.line.length > MAX_SCAN_LENGTH) return { term: terms[0].term, text: `${l.line.slice(0, 40)}...` }
