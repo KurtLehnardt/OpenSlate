@@ -74,6 +74,11 @@ export const SECURE_KEYS = {
    * (lib/grocery/kroger/storage.ts). Decides which way the tokens are refreshed.
    */
   krogerTokenIssuer: 'openslate.kroger_token_issuer',
+  /**
+   * The family's own Anthropic API key (Labs, lib/ai/keys.ts). Keychain-only, this device only, so it is
+   * in no backup file and no sync, and is wiped by erase and restore.
+   */
+  aiKeyAnthropic: 'openslate.ai_key_anthropic',
 } as const
 
 /**
@@ -90,6 +95,12 @@ export const KROGER_SECURE_KEYS = [
   SECURE_KEYS.krogerTokenIssuer,
 ] as const
 
+/** The AI provider keys in SECURE_KEYS. Like the Kroger entries, they are no sign of an earlier install. */
+export const AI_SECURE_KEYS = [SECURE_KEYS.aiKeyAnthropic] as const
+
+/** The entries that say nothing about an earlier install when the household is already in use. */
+const USER_SECURE_KEYS: readonly string[] = [...KROGER_SECURE_KEYS, ...AI_SECURE_KEYS]
+
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]
 
 /** Delete every SECURE_KEYS entry from SecureStore. Deleting a missing key is a no-op. */
@@ -98,10 +109,10 @@ export async function clearSecureKeys(): Promise<void> {
 }
 
 /** The SECURE_KEYS entries still present in SecureStore (empty when all are gone). */
-async function remainingSecureKeys(ignoreKroger = false): Promise<string[]> {
+async function remainingSecureKeys(ignoreUserKeys = false): Promise<string[]> {
   const left: string[] = []
   for (const key of Object.values(SECURE_KEYS)) {
-    if (ignoreKroger && (KROGER_SECURE_KEYS as readonly string[]).includes(key)) continue
+    if (ignoreUserKeys && USER_SECURE_KEYS.includes(key)) continue
     if ((await SecureStore.getItemAsync(key)) !== null) left.push(key)
   }
   return left
