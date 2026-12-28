@@ -29,18 +29,44 @@ export interface Fake {
   asked: Asked[]
   /** Set `hold.on` and the provider does not answer until the test calls `hold.answer`. */
   hold: { on: boolean; answer?: (r: Response) => void }
+  /** The answer to a request that uses a model (`/v1/messages`). */
+  reply: (body: MessagesBody) => Response
 }
+/** What is sent to `/v1/messages`, as far as the journeys look at it. */
+export interface MessagesBody {
+  model: string
+  system: string
+  messages: Array<{ content: string }>
+}
+export interface Dish {
+  title: string
+  ingredients?: string[]
+  tags?: string[]
+}
+
+/** An answer of the Messages API. A string is the text as it is. */
+export const answerOf = (value: unknown, over: object = {}) =>
+  new Response(
+    JSON.stringify({ type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], usage: { input_tokens: 3000, output_tokens: 900 }, ...over }),
+    { status: 200 }
+  )
 
 const model = (id: string, name: string) => ({ type: 'model', id, display_name: name, capabilities: { structured_outputs: { supported: true }, image_input: { supported: true } } })
 const MODELS = () => new Response(JSON.stringify({ data: [model('claude-opus-5-6', 'Claude Opus 5.6'), model('claude-haiku-5-5', 'Claude Haiku 5.5')], has_more: false }), { status: 200 })
 
 /** A phone of a household with a parent, Mom, and a child, Bo. `who` is the profile that is chosen on it. */
-export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo' } = {}): Promise<Fake> {
+export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], settings = null as object | null } = {}): Promise<Fake> {
   const app = await renderApp({
     device: mode === 'shared' ? 'ipad' : 'iphone',
     seed: async (ctx) => {
       await seedHousehold(ctx)
       for (const [k, v] of Object.entries({ 'device.mode': mode, ...kv })) await ctx.driver.run('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [k, v])
+      const household = (await ctx.repos.households.get())!
+      for (const [i, dish] of recipes.entries()) {
+        const ingredients = (dish.ingredients ?? [`thing${i}`]).map((item) => ({ item, quantity: '1', unit: 'cup' }))
+        await ctx.repos.recipes.create({ id: `dish-${i}`, household_id: household.id, title: dish.title, description: null, ingredients, instructions: [], tags: dish.tags ?? [], source: 'manual' })
+      }
+      if (settings) await ctx.repos.households.patchSettings(settings)
       // After the reset of a fresh install, which clears the Keychain.
       if (pin) world().keychain.set(SECURE_KEYS.pinHash, PIN_RECORD)
       if (key) world().keychain.set(KEY_NAME, key)
@@ -50,12 +76,12 @@ export async function launch({ pin = true, mode = 'personal' as 'personal' | 'sh
   })
   // The calendar behind the settings finishes its own work, which has nothing to do with these journeys.
   await app.advance(30_000)
-  const fake: Fake = { app, asked: [], hold: { on: false } }
+  const fake: Fake = { app, asked: [], hold: { on: false }, reply: () => answerOf({ choices: [] }) }
   app.natives.fetchRoutes.push(({ url, method, headers, body }) => {
     // Only lib/ai/anthropic.ts may name the host (lib/no-cloud-code.test.ts). The first journey checks the whole address.
     if (!new URL(url).pathname.startsWith('/v1/')) return undefined
     fake.asked.push({ url, method, headers, body })
-    return fake.hold.on ? new Promise<Response>((resolve) => (fake.hold.answer = resolve)) : MODELS()
+    return fake.hold.on ? new Promise<Response>((resolve) => (fake.hold.answer = resolve)) : url.includes('/v1/messages') ? fake.reply(JSON.parse(String(body)) as MessagesBody) : MODELS()
   })
   return fake
 }
