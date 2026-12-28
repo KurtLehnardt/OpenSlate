@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { AI_ERRORS, fail, type AiErrorCode } from './errors'
 import { ALIASES, SCHEMAS, readAnswer, readFoods } from './schemas'
-import { PLAN_ANSWER, RECIPE_ANSWER } from './testing/fakes'
+import { PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER } from './testing/fakes'
+import { WEEKDAYS } from './types'
 
-const plan = (v: unknown) => readAnswer('plan', typeof v === 'string' ? v : JSON.stringify(v))
-const recipe = (v: unknown) => readAnswer('recipe', typeof v === 'string' ? v : JSON.stringify(v))
+/** 60 recipes were offered, unless a test says otherwise. */
+const offered = (n: number) => ({ ...PLAN, recipes: ALIASES.slice(0, n).map((alias) => ({ ...PLAN.recipes[0], alias })) })
+const plan = (v: unknown, input = offered(60)) => readAnswer('plan', typeof v === 'string' ? v : JSON.stringify(v), input)
+const recipe = (v: unknown) => readAnswer('recipe', typeof v === 'string' ? v : JSON.stringify(v), RECIPE)
 const choice = PLAN_ANSWER.choices[0]
 
 describe('the errors', () => {
@@ -51,6 +54,16 @@ describe('reading a plan', () => {
 
   it('evens out only the capitalization of the fixed words', () => {
     expect(plan({ choices: [{ weekday: 'Monday', meal: 'DINNER', recipe: 'R1' }] })).toEqual(PLAN_ANSWER)
+  })
+
+  it('throws away one recipe for the whole week, when there were enough others', () => {
+    const days = (n: number) => ({ choices: WEEKDAYS.slice(0, n).map((weekday) => ({ ...choice, weekday })) })
+    expect(plan(days(7))).toBeUndefined()
+    expect(plan(days(3), offered(3))).toBeUndefined()
+    expect(plan(days(7), offered(6))).toEqual(days(7))
+    expect(plan(days(2))).toEqual(days(2))
+    const mixed = { choices: [...days(6).choices, { ...choice, weekday: 'sunday', recipe: 'r2' }] }
+    expect(plan(mixed)).toEqual(mixed)
   })
 
   it.each<[string, unknown]>([

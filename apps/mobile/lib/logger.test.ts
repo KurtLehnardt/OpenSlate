@@ -25,6 +25,10 @@ const TEXTS = [
   JSON.stringify(JSON.stringify({ 'x-api-key': PLAIN })),
   `x-api-key: ${PLAIN}`,
   `api_key=${PLAIN}`,
+  `openslate_${ANTHROPIC}`,
+  `Bearer%20${ANTHROPIC}`,
+  JSON.stringify({ pasted: `\n${ANTHROPIC}` }),
+  JSON.stringify({ name: 'x-api-key', value: PLAIN }),
 ]
 const CONTEXTS: Array<Record<string, unknown>> = [
   { headers: { Authorization: `Bearer ${TOKEN}`, 'x-api-key': PLAIN } },
@@ -32,6 +36,7 @@ const CONTEXTS: Array<Record<string, unknown>> = [
   { headers: new Map([['authorization', PLAIN]]) },
   { apiKey: PLAIN, ANTHROPIC_API_KEY: PLAIN },
   { cause: new Error(`failed with ${ANTHROPIC}`) },
+  { headers: [{ name: 'x-api-key', value: PLAIN }] },
   { list: [`key ${XAI}`], [OPENAI]: 1 },
   { seen: new Set([ANTHROPIC]) },
   { a: { b: { c: { d: { e: { key: PLAIN } } } } } },
@@ -72,6 +77,21 @@ describe('everything else is logged as before', () => {
     })
     logWarn('kv', 'secure reset skipped', { keys: ['openslate.ai_key_anthropic'] })
     expect(spies.warn).toHaveBeenCalledWith('[skylite:kv] secure reset skipped', { keys: ['openslate.ai_key_anthropic'] })
+  })
+
+  it('keeps the state of a permission', () => {
+    for (const authorization of ['denied', 'notDetermined', 'authorizedWhenInUse', 'full-access', 2, true, null]) expect(redact({ authorization })).toEqual({ authorization })
+    for (const t of ['Calendar authorization: denied, ask again', '{"authorization":"notDetermined","n":1}']) expect(redact(t)).toBe(t)
+    expect(redact(`authorization: denied-${PLAIN}`)).toBe('authorization: [removed]')
+  })
+
+  it('looks at a limited number of values, however much the objects refer to each other', () => {
+    const nodes: Array<Record<string, unknown>> = Array.from({ length: 60 }, () => ({}))
+    for (const a of nodes) nodes.forEach((b, i) => (a[`k${i}`] = b))
+    const text = JSON.stringify(redact(nodes[0]))
+    expect(text).toContain('[too much]')
+    expect(text.split('"k').length).toBeLessThan(2100)
+    expect((redact(Array.from({ length: 5000 }, () => 'a')) as string[]).length).toBeLessThan(2100)
   })
 
   it('does not take ordinary words for a key', () => {

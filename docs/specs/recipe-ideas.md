@@ -423,7 +423,7 @@ The check is a convenience filter, not an allergy guarantee, and the app's exist
 
 ### 8.4 Text that is not to be trusted
 
-Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, control characters, web and e-mail addresses and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
+Recipe titles from the web, pantry names and provider answers are data. Before they are put into a prompt, invisible characters are deleted, and control characters, web and e-mail addresses and angle brackets are removed and each is cut to 100 characters (the typed wish to 300). They are sent inside a marked block, which no text can close because it has no angle brackets. The prompt has no secrets in it, and the model has no tools, so the worst an instruction hidden in a recipe title can do is a bad choice among allowed recipes.
 
 ## 9. Privacy
 
@@ -449,7 +449,7 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 | Photo, read by Vision or Apple's model on the device | nothing | | camera permission. The photo is deleted afterwards |
 | New recipe or plan with Apple's model on the device | nothing | | a parent turns it on |
 | Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
-| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish | the same | the same |
+| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same |
 | Photo with a provider | That photo, made smaller, without its location and camera data | the same | **every time**, with the photo shown |
 
 **The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
@@ -461,6 +461,7 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 ### 9.3 Keys
 
 - In the Keychain only, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, listed in `SECURE_KEYS`. Never in SQLite, kv, a backup, sync, a log, an error report or a screenshot of the settings (only the last 4 characters are shown).
+- Screens use `createAiKeyStore()`, which gives the last 4 characters at most. Only the guard gets `createAiKeyReader()`, which reads the whole key.
 - One key per device. The key on the iPhone does not reach the iPad.
 - "Remove key" deletes it at once. Erase and restore delete it, as they do for the PIN.
 - Like the Kroger keys, an AI key must not count as a sign of an earlier install, or it would block setting a PIN.
@@ -473,17 +474,27 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so." [S29]
 
 > **Send recipe data to Anthropic?**\
-> To change your plan, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude:
-> - titles, tags and main ingredients of up to 60 of your recipes
-> - which days and meals to plan
-> - what you typed
+> When you ask for it, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude.
 >
-> Not sent: names, calendar, photos, your allergies. When you ask for a new recipe, the ingredients to leave out are sent too.\
+> **To change your plan:**
+> - titles, main ingredients and general tags of up to 60 of your recipes, and how many of their ingredients you have
+> - which weekdays and meals to plan
+> - what you typed as a wish
+>
+> Your family's allergy and diet settings are not sent for a plan.
+>
+> **To write a new recipe:**
+> - the ingredients you chose
+> - **your family's diets and the foods to leave out**, which can say something about allergies or health
+> - what you typed as a wish
+>
+> OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too. A photo is sent only after you see it and agree, each time.
+>
 > Anthropic bills your account and keeps the data for up to 30 days. OpenSlate's developer receives nothing.\
 > [See exactly what is sent] [Anthropic's privacy policy]\
 > [Not now] [Agree and send]
 
-Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
+The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
 
 ### 9.5 Documents and store answers that change
 
@@ -518,9 +529,9 @@ interface RecipeWriter {
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate }).writer(provider, model)`. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which comes with PR 13. `lib/no-cloud-code.test.ts` checks this. The guard does not ask for the PIN: the screen does.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which comes with PR 13. `lib/no-cloud-code.test.ts` checks this. The guard does not ask for the PIN: the screen does.
 
-One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed.
+One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
 ### 10.2 Apple's model on the device
 
@@ -607,7 +618,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 
 **Allergy traps for `checkGeneratedRecipe`**, each must be rejected or listed: an allergen only in a step; only in the title; "tahini" for sesame; "ghee" for dairy; "seitan" for gluten; "surimi" for fish; "satay sauce"; "vegan butter" and "peanut butter" with nut-free and dairy-free; "marzipan"; a misspelled "penuts"; an allergen in another language; a line of 501 characters; a zero-width character inside "peanut"; "contains no nuts" followed by almonds. What today's word lists do not find is added to the lists for the whole app, not only here.
 
-**Broken answers**, with a fake writer: not JSON; half of a JSON; valid JSON with empty fields; an unknown alias; the same recipe seven times; 300 ingredients; a refusal; an answer after "Cancel"; an instruction hidden in a recipe title; a redirect; 401, 402, 429, 500 and a timeout. In each case the offline plan is unchanged and nothing was stored.
+**Broken answers**, with a fake writer: not JSON; half of a JSON; valid JSON with empty fields; an unknown alias; the same recipe seven times; 300 ingredients; a refusal; an answer after "Cancel"; an instruction hidden in a recipe title; a redirect; 401, 402, 429, 500 and a timeout. In each case the offline plan is unchanged and nothing was stored. One recipe for the whole plan counts as broken from three meals on, when at least as many recipes were offered as meals were filled.
 
 **Journeys** (`integration/journeys/recipe-ideas.test.tsx` and `recipe-ai.test.tsx`):
 1. An empty dinner: three ideas, "Plan it", the dinner is there, Undo removes it.
@@ -656,8 +667,8 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 9. Photo of the fridge, on the device | First the measurement, then the screen if the gate is passed | `modules/openslate-text-recognition` (a labels function), `lib/recipe-ideas/{photo,food-labels}.ts`, `components/recipe-ideas/PhotoSource.tsx`, policy | opus | no | yes | Gate of 6.1. Journey 9. If the gate fails, only the measurement and the shared parts are merged |
 | 10. The check for generated recipes | `checkGeneratedRecipe`, the review form, the mark, the PIN for every request, a fake writer. Nothing visible in a release | `packages/shared/src/meal-planner/recipe-check.ts`, `app/recipe/new.tsx`, `lib/recipe-import/review.ts`, `components/recipe-ideas/AiMark.tsx`, `lib/pin-guard.ts` | opus | no | no | All allergy traps and broken answers. An error inside the check rejects |
 | 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `app/recipe/ideas.tsx`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
-| 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
-| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent |
+| 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
+| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
 | 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
 | 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |

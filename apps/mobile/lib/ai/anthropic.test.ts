@@ -1,17 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AI_TIMEOUT_MS, MAX_TOKENS, anthropicJson, anthropicModels, anthropicPhoto, isModelId } from './anthropic'
+import { MAX_TOKENS, anthropicJson, anthropicModels, anthropicPhoto, isModelId } from './anthropic'
+import { AI_TIMEOUT_MS, startDeadline, type Deadline } from './deadline'
 import type { AiErrorCode } from './errors'
 import { SCHEMAS } from './schemas'
 import { DUMMY_KEY, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, apiError, fakeFetch, http, message } from './testing/fakes'
-import type { AiResponse } from './types'
+import type { AnthropicAccess } from './anthropic'
+import type { AiFetch, AiResponse, PlanPayload } from './types'
 
 const MODEL = 'claude-opus-5-6'
 const live = () => new AbortController().signal
+const deadlines: Deadline[] = []
+/** What the guard would hand over. */
+function access(fetchImpl: AiFetch, signal = live()): AnthropicAccess {
+  const deadline = startDeadline(signal)
+  deadlines.push(deadline)
+  return { fetchImpl, key: DUMMY_KEY, deadline }
+}
+afterEach(() => deadlines.splice(0).forEach((d) => d.end()))
 const USED = { inputTokens: 3500, outputTokens: 1500 }
 
 function plan(answer: AiResponse | (() => Promise<AiResponse>), signal = live()) {
   const f = fakeFetch(answer)
-  return { sent: f.sent, result: anthropicJson({ fetchImpl: f.fetchImpl, key: DUMMY_KEY }, MODEL, 'plan', PLAN, signal) }
+  return { sent: f.sent, result: anthropicJson(access(f.fetchImpl, signal), MODEL, 'plan', PLAN) }
 }
 
 describe('what is sent', () => {
@@ -41,14 +51,14 @@ describe('what is sent', () => {
 
   it('writes a recipe with its own schema', async () => {
     const f = fakeFetch(message(RECIPE_ANSWER))
-    const r = await anthropicJson({ fetchImpl: f.fetchImpl, key: DUMMY_KEY }, MODEL, 'recipe', RECIPE, live())
+    const r = await anthropicJson(access(f.fetchImpl), MODEL, 'recipe', RECIPE)
     expect(r).toMatchObject({ ok: true, value: RECIPE_ANSWER })
     expect(JSON.parse(f.sent[0].init.body!).output_config.format.schema).toEqual(SCHEMAS.recipe)
   })
 
   it('sends a photo as a JPEG before the question', async () => {
     const f = fakeFetch(message({ foods: ['eggs'] }))
-    expect(await anthropicPhoto({ fetchImpl: f.fetchImpl, key: DUMMY_KEY }, MODEL, PHOTO, live())).toMatchObject({ ok: true, value: ['eggs'] })
+    expect(await anthropicPhoto(access(f.fetchImpl), MODEL, PHOTO)).toMatchObject({ ok: true, value: ['eggs'] })
     const [image, question] = JSON.parse(f.sent[0].init.body!).messages[0].content
     expect(image).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: PHOTO.jpegBase64 } })
     expect(question.type).toBe('text')
@@ -56,7 +66,7 @@ describe('what is sent', () => {
 
   it('does not send a photo nobody approved', async () => {
     const f = fakeFetch(message({ foods: [] }))
-    expect(await anthropicPhoto({ fetchImpl: f.fetchImpl, key: DUMMY_KEY }, MODEL, { ...PHOTO, approved: false }, live())).toMatchObject({ code: 'photo_not_sendable' })
+    expect(await anthropicPhoto(access(f.fetchImpl), MODEL, { ...PHOTO, approved: false })).toMatchObject({ code: 'photo_not_sendable' })
     expect(f.sent).toHaveLength(0)
   })
 })
@@ -117,6 +127,19 @@ describe('every failure is one of the closed list, and nothing is sent twice', (
     expect(await plan(message(PLAN_ANSWER, { padding: 'x'.repeat(2_000_001) })).result).toMatchObject({ code: 'invalid_answer' })
   })
 
+  it('reads the last text block, not the first', async () => {
+    const content = [{ type: 'text', text: '{"choices":[]}' }, { type: 'text', text: JSON.stringify(PLAN_ANSWER) }]
+    expect(await plan(message(PLAN_ANSWER, { content })).result).toMatchObject({ ok: true, value: PLAN_ANSWER })
+  })
+
+  it('a payload that may not be sent is not blamed on the provider', async () => {
+    const f = fakeFetch(message(PLAN_ANSWER))
+    for (const bad of [{}, { ...PLAN, fill: [{ weekday: '2026-12-28', meal: 'dinner' }] }]) {
+      expect(await anthropicJson(access(f.fetchImpl), MODEL, 'plan', bad as unknown as PlanPayload)).toMatchObject({ code: 'not_prepared' })
+    }
+    expect(f.sent).toHaveLength(0)
+  })
+
   it('no connection', async () => {
     const { sent, result } = plan(() => Promise.reject(new Error('The Internet connection appears to be offline.')))
     expect(await result).toMatchObject({ code: 'no_internet' })
@@ -151,7 +174,6 @@ describe('time and Cancel', () => {
     c.abort()
     expect(await result).toMatchObject({ code: 'cancelled' })
     expect(sent[0].init.signal.aborted).toBe(true)
-    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('throws away an answer that comes after Cancel', async () => {
@@ -168,18 +190,13 @@ describe('time and Cancel', () => {
     expect(await result).toMatchObject({ code: 'cancelled' })
     expect(sent).toHaveLength(0)
   })
-
-  it('leaves no timer behind after an answer', async () => {
-    await plan(message(PLAN_ANSWER)).result
-    expect(vi.getTimerCount()).toBe(0)
-  })
 })
 
 describe('the models', () => {
   const model = (id: string, over = {}) => ({ type: 'model', id, display_name: 'Claude', capabilities: { structured_outputs: { supported: true }, image_input: { supported: true } }, ...over })
   const list = (data: unknown) => {
     const f = fakeFetch(http(200, { data, has_more: false }))
-    return { sent: f.sent, result: anthropicModels({ fetchImpl: f.fetchImpl, key: DUMMY_KEY }, live()) }
+    return { sent: f.sent, result: anthropicModels(access(f.fetchImpl)) }
   }
 
   it('come from the API, only those that can answer in JSON', async () => {

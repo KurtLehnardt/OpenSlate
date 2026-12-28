@@ -91,8 +91,15 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
 
   return {
     async closedReason(provider) {
-      const opened = await open(provider)
-      return 'closed' in opened ? opened.closed : null
+      const deadline = startDeadline(new AbortController().signal)
+      try {
+        const opened = await deadline.race(open(provider))
+        return 'closed' in opened ? opened.closed : null
+      } catch {
+        return 'storage_not_ready'
+      } finally {
+        deadline.end()
+      }
     },
     writer(provider, model) {
       const withModel = <T>(signal: AbortSignal, call: (access: AnthropicAccess) => Promise<Result<T>>): Promise<Result<T>> =>

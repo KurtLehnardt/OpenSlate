@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-secure-store', () => ({}))
 const { CLOSED_GATE, CONSENT_VERSION, createAiGuard } = await import('./guard')
@@ -33,6 +33,7 @@ const CLOSED: Array<[string, Partial<AiGuardDeps>]> = [
   ['there is no consent', { readGate: async () => ({ ...OPEN_GATE, consent: null }) }],
   ['the consent is for another provider', { readGate: async () => ({ ...OPEN_GATE, consent: { ...consent, provider: 'openai' } }) as unknown as AiGate }],
   ['the consent is for an older text', { readGate: async () => ({ ...OPEN_GATE, consent: { ...consent, version: CONSENT_VERSION - 1 } }) }],
+  ['the consent is for a newer text than this app has', { readGate: async () => ({ ...OPEN_GATE, consent: { ...consent, version: CONSENT_VERSION + 1 } }) }],
   ['there is no key', { keys: { read: async () => null } }],
   ['the key is empty', { keys: { read: async () => '' } }],
 ]
@@ -108,7 +109,77 @@ describe('the guard', () => {
   })
 })
 
+describe('Cancel and the 60 seconds cover the reads of the guard', () => {
+  afterEach(() => void vi.useRealTimers())
+  const never = () => new Promise<never>(() => undefined)
+  const HANGING: Array<[string, Partial<AiGuardDeps>]> = [
+    ['the Keychain', { keys: { read: never } }],
+    ['the settings', { readGate: never }],
+  ]
+
+  it.each(HANGING)('Cancel ends a request that waits for %s, and the next one is free', async (_what, deps) => {
+    const c = new AbortController()
+    const { guard, sent } = setup(deps)
+    const waiting = REQUESTS.listModels(guard, c.signal)
+    c.abort()
+    expect(await waiting).toMatchObject({ code: 'cancelled' })
+    expect(sent).toHaveLength(0)
+    expect(await REQUESTS['writer.generateJson plan'](setup().guard)).toMatchObject({ ok: true })
+  })
+
+  it.each(HANGING)('a request that waits for %s ends after 60 seconds, and the next one is free', async (_what, deps) => {
+    vi.useFakeTimers()
+    const { guard, sent } = setup(deps)
+    const waiting = REQUESTS.listModels(guard)
+    const why = guard.closedReason('anthropic')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await waiting).toMatchObject({ code: 'storage_not_ready' })
+    expect(await why).toBe('storage_not_ready')
+    expect(sent).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await REQUESTS['writer.generateJson plan'](setup().guard)).toMatchObject({ ok: true })
+  })
+
+  it('a read that finishes after Cancel sends nothing', async () => {
+    let finish: (key: string) => void = () => undefined
+    const c = new AbortController()
+    const { guard, sent } = setup({ keys: { read: () => new Promise((resolve) => (finish = resolve)) } })
+    const waiting = REQUESTS['writer.generateJson plan'](guard, c.signal)
+    c.abort()
+    await waiting
+    finish(DUMMY_KEY)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a slow read uses up the time of the request', async () => {
+    vi.useFakeTimers()
+    const { guard, sent } = setup({ readGate: () => new Promise((resolve) => setTimeout(() => resolve(OPEN_GATE), 40_000)) }, never)
+    const waiting = REQUESTS['writer.generateJson plan'](guard)
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(await waiting).toMatchObject({ code: 'timeout' })
+  })
+
+  it('leaves no timer behind after an answer', async () => {
+    vi.useFakeTimers()
+    expect(await REQUESTS['writer.generateJson plan'](setup().guard)).toMatchObject({ ok: true })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('one request at a time', () => {
+  it('refuses the second of two that start in the same moment', async () => {
+    const one = setup()
+    const two = setup()
+    const start = REQUESTS['writer.generateJson plan']
+    const [first, second] = await Promise.all([start(one.guard), start(two.guard)])
+    expect(first).toMatchObject({ ok: true })
+    expect(second).toMatchObject({ code: 'busy' })
+    expect(two.sent).toHaveLength(0)
+  })
+
   it('refuses a second one from any guard, does not queue it, and is free again afterwards', async () => {
     let answer: (r: AiResponse) => void = () => undefined
     const first = setup({}, () => new Promise((resolve) => (answer = resolve)))

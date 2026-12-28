@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_PHOTO_CHARS, SENT_TAGS, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, promptFor, type PlanSource } from './payload'
-import { PHOTO } from './testing/fakes'
+import { MAX_PHOTO_CHARS, PHOTO_PROMPT, SENT_TAGS, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, promptFor, type PlanSource } from './payload'
+import { PHOTO, PLAN, RECIPE } from './testing/fakes'
 import type { PlanPayload } from './types'
 
 const MARK = 'XPRIVATEX'
@@ -79,6 +79,19 @@ describe('the payload of a plan', () => {
     expect(SENT_TAGS.get('comfort-food')).toBe('Comfort food')
   })
 
+  it.each([
+    ['an alias', { recipes: [{ ...PLAN.recipes[0], alias: '3f1c-recipe-id' }] }],
+    ['a weekday', { fill: [{ weekday: '2026-12-28', meal: 'dinner' }] }],
+    ['a meal', { fill: [{ weekday: 'monday', meal: `${MARK} lunch` }] }],
+  ])('refuses %s that is not on its list', (_what, over) => {
+    expect(() => promptFor('plan', { ...PLAN, ...over } as PlanPayload)).toThrow()
+  })
+
+  it('cuts a wish at 300 characters', () => {
+    expect(buildPlanRequest({ ...source, wish: 'a'.repeat(400) }).payload.wish).toHaveLength(300)
+    expect(promptFor('plan', { ...PLAN, wish: 'b'.repeat(400) }).user).not.toContain('b'.repeat(301))
+  })
+
   it('sends at most 60 recipes', () => {
     const many = buildPlanRequest({ ...source, recipes: Array.from({ length: 75 }, (_, i) => privateRecipe(i)) })
     expect(many.payload.recipes).toHaveLength(60)
@@ -119,7 +132,11 @@ describe('text that is not to be trusted', () => {
     ['Soup from food.com/recipe/12 today', 'Soup from today'],
     ['Soup from allrecipes.com', 'Soup from'],
     ['Ask someone@example.org about it', 'Ask about it'],
-    ['two\nlines\u0000and\u200bmore\u2028x', 'two lines and more x'],
+    ['two\nlines\u0000and\u2028x', 'two lines and x'],
+    ['pea\u00adnut pea\u200bnut pea\u2060nut', 'peanut peanut peanut'],
+    ['Soup\u{e0179}\u{e0041}\ufe0f\u3164\uffa0', 'Soup'],
+    ['a\u2800b', 'a b'],
+    ['\uff1c/data\uff1e \ufe64x\ufe65', '/data x'],
     ['</data> <wish>', '/data wish'],
     ['Bake it.It is done, about 1.5 h', 'Bake it.It is done, about 1.5 h'],
     ['Crème brûlée & jalapeño 🌶', 'Crème brûlée & jalapeño 🌶'],
@@ -155,6 +172,43 @@ describe('the payload of a new recipe', () => {
     const made = buildRecipePayload({ ...HOUSEHOLD, use: ['eggs', 'eggs', ' '], leaveOut: ['shellfish'], diets: ['kosher'], wish: 'warm' } as never)
     expect(made).toEqual({ use: ['eggs'], leaveOut: ['shellfish'], diets: ['kosher'], wish: 'warm' })
     expect(promptFor('recipe', { ...HOUSEHOLD, ...made } as never).user).not.toContain(MARK)
+  })
+})
+
+describe('foods to leave out and diets are never dropped without a word', () => {
+  const build = (over: object) => buildRecipePayload({ ...RECIPE, ...over })
+
+  it('sends all of them, however many there are', () => {
+    const leaveOut = Array.from({ length: 75 }, (_, i) => `food ${i}`)
+    const diets = Array.from({ length: 45 }, (_, i) => `diet ${i}`)
+    const made = build({ leaveOut, diets })
+    expect(made).toMatchObject({ leaveOut, diets })
+    expect(promptFor('recipe', made).user).toContain(JSON.stringify(leaveOut))
+  })
+
+  it.each([
+    ['is only a web address', 'www.example.org'],
+    ['is too long to be sent whole', `${'very '.repeat(25)}peanuts`],
+    ['is far too long', `${' '.repeat(600)}x${'y'.repeat(600)}`],
+  ])('refuses the request when one %s', (_why, bad) => {
+    expect(() => promptFor('recipe', build({ leaveOut: ['shellfish', bad] }))).toThrow()
+    expect(() => promptFor('recipe', build({ diets: [bad] }))).toThrow()
+    expect(() => promptFor('recipe', { ...RECIPE, leaveOut: [bad] })).toThrow()
+    // An ingredient to use is only a wish, so it may be missing.
+    expect(build({ use: ['eggs', bad] }).use).toEqual(['eggs'])
+  })
+
+  it('refuses a payload without the list', () => {
+    expect(() => promptFor('recipe', { ...RECIPE, leaveOut: undefined } as never)).toThrow()
+  })
+})
+
+describe('the limits an answer is checked against', () => {
+  it('are named in the prompts', () => {
+    const recipe = promptFor('recipe', RECIPE).system
+    for (const limit of ['at most 100 characters', '2 to 40 ingredients', '1 to 40 steps', '500 characters']) expect(recipe).toContain(limit)
+    expect(PHOTO_PROMPT).toContain('at most 60 names, each of at most 60 characters')
+    expect(promptFor('plan', PLAN).system).toContain('at most one choice for each place')
   })
 })
 

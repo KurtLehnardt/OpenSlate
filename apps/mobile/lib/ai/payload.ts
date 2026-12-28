@@ -63,11 +63,16 @@ export function clean(text: unknown, max: number = MAX_TEXT_CHARS): string {
   return [...plain].slice(0, max).join('').trim()
 }
 
-/** Every name, cleaned, once. There is no limit: a food to leave out must never be dropped without a word. */
-const names = (list: readonly string[]): string[] => [...new Set(list.filter((n) => n.trim() !== '').map((n) => clean(n)))]
-/** The same for names that matter for safety: one that cleaning left empty stops the request. */
+/** A name as it may be sent, or an empty text when cleaning leaves nothing or it is too long to be sent whole. */
+function wholeName(name: string): string {
+  const cleaned = clean(name, 500)
+  return name.length <= 500 && [...cleaned].length <= MAX_TEXT_CHARS ? cleaned : ''
+}
+/** Every name once. There is no limit on how many: a food to leave out must never be dropped without a word. */
+const names = (list: readonly string[]): string[] => [...new Set(list.filter((n) => n.trim() !== '').map(wholeName))]
+/** The same for the text of a request: a name that cannot be sent stops it. */
 function allNames(list: readonly string[]): string[] {
-  const all = names(list)
+  const all = [...new Set(list.map(wholeName))]
   if (all.includes('')) throw new Error('a name cannot be sent')
   return all
 }
@@ -152,8 +157,8 @@ export function buildPlanRequest(source: PlanSource): PlanRequest {
 // --- A new recipe -------------------------------------------------------------------------------------
 
 /**
- * A food to leave out or a diet of which cleaning leaves nothing (a web address, say) stays in as an empty
- * text, and the request then fails with `not_prepared` instead of going out without it.
+ * A food to leave out or a diet that cannot be sent whole (a web address, or more than 100 characters) stays
+ * in as an empty text, and the request then fails with `not_prepared` instead of going out without it.
  */
 export function buildRecipePayload(source: RecipePayload): RecipePayload {
   return {
@@ -236,7 +241,7 @@ export function promptFor<K extends Task>(task: K, input: Tasks[K]['input']): Pr
 export function isSendablePhoto(p: PreparedPhoto): boolean {
   const side = (n: number) => Number.isInteger(n) && n > 0 && n <= MAX_PHOTO_SIDE
   return (
-    p.approved === true &&
+    p?.approved === true &&
     typeof p.jpegBase64 === 'string' &&
     side(p.width) &&
     side(p.height) &&
