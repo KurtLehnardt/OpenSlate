@@ -2,14 +2,15 @@ import {
   ingredientStorageKey,
   isSectionHeader,
   normalizeIngredientName,
-  pantryCoversIngredient,
   parseIngredientLine,
   singularizeWord,
   MAX_NAME_LENGTH,
   type ParsedIngredient,
 } from '../ingredients'
 import { nameWords } from '../ingredients/normalize'
+import { ingredientKeys, keysCover, type IngredientKeys } from '../ingredients/parse'
 import { dayNumber } from './dates'
+import { finish, type Steps } from './steps'
 import type {
   CoverageLine,
   CoveredLine,
@@ -251,26 +252,53 @@ function wordsOf(text: string): string[] {
   return nameWords(text).map(singularizeWord)
 }
 
+/** Characters that nobody sees: zero-width spaces and joiners, soft hyphens, direction marks. */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu
+
+/**
+ * The ways to read a text when looking for something the family must not eat. An invisible
+ * character splits a word ("pe\u200banuts") or stands between two ("wheat\u200bflour"), and nobody
+ * can tell which, so such a text is read both with and without them and a hit in either counts.
+ */
+export function readings(text: string): string[] {
+  const clean = text.replace(INVISIBLE, '')
+  return clean === text ? [text] : [text, clean]
+}
+
 /** The allergen group an excluded term names, or undefined. */
 export function allergenGroup(term: string): string | undefined {
-  const base = wordsOf(term).join(' ')
-  return base === '' ? undefined : own(GROUP_OF, base)
+  for (const text of readings(term)) {
+    const group = own(GROUP_OF, wordsOf(text).join(' '))
+    if (group !== undefined) return group
+  }
+  return undefined
 }
 
 /** The word sequences that stand for an excluded term: the term, its synonyms and aliases, and the keys the ingredient module gives them. */
 export function exclusionVariants(term: string): string[][] {
+  return finish(exclusionVariantSteps(term))
+}
+
+/** `exclusionVariants`, with a stop after every few names: "gluten" has about 200, which is too much work for one frame on an old iPad. */
+function* exclusionVariantSteps(term: string): Steps<string[][]> {
   const out = new Map<string, string[]>()
   const add = (text: string) => {
     for (const w of [wordsOf(text), ingredientStorageKey(text).split(' ').filter(Boolean), normalizeIngredientName(text).split(' ').filter(Boolean)]) {
       if (w.length > 0) out.set(w.join(' '), w)
     }
   }
-  const base = wordsOf(term).join(' ')
-  if (base === '') return []
-  add(term)
-  for (const group of [ALLERGEN_ALIASES, EXCLUSION_SYNONYMS]) {
-    const extra = own(group, base)
-    if (extra) for (const e of extra) add(e)
+  for (const text of readings(term)) {
+    const base = wordsOf(text).join(' ')
+    if (base === '') continue
+    add(text)
+    for (const group of [ALLERGEN_ALIASES, EXCLUSION_SYNONYMS]) {
+      const extra = own(group, base)
+      if (!extra) continue
+      for (let i = 0; i < extra.length; i++) {
+        add(extra[i])
+        if (i % 8 === 7) yield
+      }
+    }
   }
   return [...out.values()]
 }
@@ -306,8 +334,12 @@ function clausesOf(text: string): Array<{ words: string[]; viaOr: boolean }> {
   return out
 }
 
-/** Clauses with the safe forms of a group blanked out (blank words match nothing). */
+/** Clauses with the safe forms of a group blanked out (blank words match nothing), for every reading of the text. */
 function safeClauses(text: string, group: string): string[][] {
+  return readings(text).flatMap((t) => maskedClauses(t, group))
+}
+
+function maskedClauses(text: string, group: string): string[][] {
   const forms = SAFE_COMPILED.get(group)
   const clauses = clausesOf(text)
   if (!forms) return clauses.map((c) => c.words)
@@ -411,7 +443,15 @@ export interface ExclusionTerm {
 
 /** Build the scan form of an excluded term. Null when the term has no words. */
 export function exclusionTerm(term: string): ExclusionTerm | null {
-  const variants = exclusionVariants(term)
+  return withVariants(term, exclusionVariants(term))
+}
+
+/** `exclusionTerm` in small pieces. */
+export function* exclusionTermSteps(term: string): Steps<ExclusionTerm | null> {
+  return withVariants(term, yield* exclusionVariantSteps(term))
+}
+
+function withVariants(term: string, variants: string[][]): ExclusionTerm | null {
   if (variants.length === 0) return null
   const group = allergenGroup(term)
   return group === undefined ? { term, variants } : { term, variants, group }
@@ -454,6 +494,7 @@ export interface AnalyzedRecipe {
 
 interface PantryEntry {
   name: string
+  keys: IngredientKeys
   /** Day number of the last good day, or null. */
   expiresDay: number | null
 }
@@ -465,15 +506,20 @@ function own<T>(obj: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined
 }
 
-export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache: ParseCache = createParseCache()) {
+/** `keysOf` may be a kept version of `ingredientKeys`, for a caller that analyses the same pantry again and again. */
+export function createAnalyzer(
+  pantry: readonly PlannerPantryItem[],
+  parseCache: ParseCache = createParseCache(),
+  keysOf: (name: string) => IngredientKeys = ingredientKeys,
+) {
   // Pantry items are put in a canonical order (soonest expiry, then storage key, then name), so
   // no choice between items ever depends on their position in the input.
-  const prepared: Array<{ name: string; storage: string; expiresDay: number | null }> = []
+  const prepared: PantryEntry[] = []
   for (const item of pantry) {
     if (!item || typeof item.name !== 'string') continue
-    const storage = ingredientStorageKey(item.name)
-    if (!storage) continue
-    prepared.push({ name: item.name, storage, expiresDay: item.expiresOn == null ? null : dayNumber(item.expiresOn) })
+    const keys = keysOf(item.name)
+    if (!keys.storage) continue
+    prepared.push({ name: item.name, keys, expiresDay: item.expiresOn == null ? null : dayNumber(item.expiresOn) })
   }
   prepared.sort((x, y) => {
     if (x.expiresDay !== y.expiresDay) {
@@ -481,20 +527,18 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
       if (y.expiresDay === null) return -1
       return x.expiresDay - y.expiresDay
     }
-    if (x.storage !== y.storage) return x.storage < y.storage ? -1 : 1
+    if (x.keys.storage !== y.keys.storage) return x.keys.storage < y.keys.storage ? -1 : 1
     return x.name < y.name ? -1 : x.name > y.name ? 1 : 0
   })
-  const entries: PantryEntry[] = []
+  const entries: readonly PantryEntry[] = prepared
   const byWord = new Map<string, number[]>()
-  for (const item of prepared) {
-    const idx = entries.length
-    entries.push({ name: item.name, expiresDay: item.expiresDay })
-    for (const w of new Set(item.storage.split(' '))) {
+  entries.forEach(({ keys }, idx) => {
+    for (const w of new Set(keys.storage.split(' '))) {
       const list = byWord.get(w)
       if (list) list.push(idx)
       else byWord.set(w, [idx])
     }
-  }
+  })
 
   function parseLine(raw: string): ParsedLine | null {
     const cached = parseCache.get(raw)
@@ -538,8 +582,10 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
       const list = byWord.get(w)
       if (list) for (const i of list) candidates.add(i)
     }
+    // The rule of `pantryCoversIngredient`, on the keys that the parsed line and the pantry item already have.
+    const line: IngredientKeys = { storage: base.storageWords.join(' '), match: base.key }
     const found: number[] = []
-    for (const i of candidates) if (pantryCoversIngredient(entries[i].name, base.line)) found.push(i)
+    for (const i of candidates) if (keysCover(entries[i].keys, line)) found.push(i)
     // Entries are already in canonical order, so index order is expiry, storage key, name.
     found.sort((a, b) => a - b)
     itemIds.set(item, coverersByItem.length)
@@ -706,6 +752,11 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     return entries[index].expiresDay
   }
 
+  /** The name of a pantry item as it was given. */
+  function nameOf(index: number): string {
+    return entries[index].name
+  }
+
   /**
    * Whether the recipe possibly contains an excluded term. Returns the term as
    * the caller wrote it and the text that matched, or null. A term that is not an
@@ -717,12 +768,12 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
   function findExcluded(a: AnalyzedRecipe, terms: ReadonlyArray<ExclusionTerm>): { term: string; text: string } | null {
     if (terms.length === 0) return null
     const title = typeof a.recipe.title === 'string' ? a.recipe.title : ''
-    const titleWords = wordsOf(title)
+    const titleReadings = readings(title).map(wordsOf)
     for (const t of terms) {
       if (t.group) {
         for (const clause of safeClauses(title, t.group)) for (const v of t.variants) if (containsWords(clause, v)) return { term: t.term, text: title }
       } else {
-        for (const v of t.variants) if (containsWords(titleWords, v)) return { term: t.term, text: title }
+        for (const v of t.variants) for (const words of titleReadings) if (containsWords(words, v)) return { term: t.term, text: title }
       }
     }
     for (const l of [...a.lines, ...a.headings]) {
@@ -740,7 +791,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
           for (const clause of clauses) for (const v of t.variants) if (containsWords(clause, v)) return { term: t.term, text: l.line }
         } else {
           if (src.scan === undefined) {
-            src.scan = [wordsOf(src.line), src.keyWords, src.storageWords, src.unparseable ? [] : wordsOf(src.parsed.item)]
+            src.scan = [...readings(src.line).map(wordsOf), src.keyWords, src.storageWords, src.unparseable ? [] : wordsOf(src.parsed.item)]
           }
           for (const v of t.variants) for (const rep of src.scan) if (containsWords(rep, v)) return { term: t.term, text: l.line }
         }
@@ -749,7 +800,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     return null
   }
 
-  return { analyzeRecipe, measure, coverageAt, expiresDayOf, perishableMissing, findExcluded }
+  return { analyzeLine, analyzeRecipe, usableCoverer, measure, coverageAt, expiresDayOf, nameOf, perishableMissing, findExcluded }
 }
 
 export type Analyzer = ReturnType<typeof createAnalyzer>

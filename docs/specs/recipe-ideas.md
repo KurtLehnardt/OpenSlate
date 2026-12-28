@@ -79,14 +79,16 @@ The first two must be good on the wall iPad with no network and no AI. The third
 A new pure module `packages/shared/src/meal-planner/suggest.ts`:
 
 ```ts
-suggestMeals(input: SuggestInput): { ideas: Suggestion[]; leftOut: ExcludedRecipe[]; relaxed: boolean }
+suggestMeals(input: SuggestInput): { ideas: Suggestion[]; leftOut: LeftOutRecipe[]; relaxed: boolean; warnings: PlanWarning[]; ... }
 ```
 
-It reads no clock, uses no random number and never throws. The rules that remove a recipe move out of `planner.ts` into `eligibility.ts`, and both use them. There is one allergen rule in the app, not two. The planner's results must not change; its tests prove that.
+It reads no clock, uses no random number and never throws. The rules that remove a recipe move out of `planner.ts` into `eligibility.ts`, and both use them. There is one allergen rule in the app, not two. The planner's results must not change; its tests prove that. Two changes are intended: a zero-width character or soft hyphen in a word no longer hides an allergen, and an ingredient to leave out that arrives as bare text counts as a list of one.
+
+The food settings are a required part of the input. A diet that is not known enforces nothing, so the result carries the planner's warning about it. A meal date before today is refused. A calculation in small pieces keeps the settings it was started with: when they change, the caller drops it and starts again.
 
 ### 4.2 What is removed before scoring
 
-In this order: ingredients to leave out, diets and excluded tags (exactly the planner's rules); recipes that do not fit the meal (`fitsSlots`); recipes already planned in the next 7 days; recipes made within the household's no-repeat window (default 7 days); recipes the person dismissed today.
+In this order: ingredients to leave out, diets and excluded tags (exactly the planner's rules); recipes that do not fit the meal (`fitsSlots`); recipes already planned from today to 7 days after the meal, or to the end of the no-repeat window when that is longer (with a window of 14 days: 13 days after the meal, as the planner does); recipes made within the household's no-repeat window (default 7 days); recipes the person dismissed today.
 
 If fewer than three remain, the no-repeat window alone is relaxed. The missing places are filled with the recipes made longest ago, and their text says so: "Made 4 days ago." An allergy or a diet is never relaxed.
 
@@ -94,9 +96,9 @@ If fewer than three remain, the no-repeat window alone is relaxed. The missing p
 
 | Part | Points | Rule |
 |---|---|---|
-| Stock | 0 to 3.0 | 3.0 × weighted coverage. A line counts 1. Water, ice, salt, pepper and cooking oil count 0.25, so a recipe does not win because the family owns salt. Staples count as on hand. Optional lines count for nothing |
+| Stock | 0 to 3.0 | 3.0 × weighted coverage. A line counts 1. Water, ice, salt, pepper and cooking oil count 0.25, so a recipe does not win because the family owns salt. Staples count as on hand, and "salt and pepper" does when both are. Optional lines count for nothing. A line that cannot be read ("2 cups") counts 1 and is never on hand: something may be missing, so the points are not full |
 | Expiring | 0 to 1.5 | 1.5 × min(1, sum of urgencies ÷ 2). Urgency of an item that expires in d days (0 to 5) is 1 − d ÷ 6. The planner's formula |
-| Rested | 0 to 1.0 | min(1, days since last made ÷ 28). Never made: 0.7. So a proven recipe that rested for a month beats an untried one, and an untried one beats what was made two weeks ago |
+| Rested | 0 to 1.0 | min(1, days since last made ÷ 28). Not made in the last year, which is as far as the history goes: 0.7. So a proven recipe that rested for a month beats an untried one, and an untried one beats what was made two weeks ago |
 | Liked | 0 to 1.0 | Favorite: 1.0. Otherwise 0.5 × min(1, times in 180 days ÷ 4) |
 | Cuisine | 0 or 0.75 | The recipe carries a preferred cuisine as a tag |
 | Quick | 0 or 0.3 | Tag `Quick`, Monday to Friday |
@@ -132,16 +134,16 @@ Shown at 11:00: skillet, omelet, stew. After 14:00 the stew loses 1.0 and has 1.
 
 At most two sentences, in this order. The first ones that apply are used.
 
-1. Stock, when there is a usable pantry: "You have everything." or, from half of the ingredients on, "You have 7 of 9 ingredients." Below half it is left out. The counts are those of the recipe screen (`markRecipeStock`), so "7 of 9" never becomes "6 of 9" after a tap.
+1. Stock, when there is a usable pantry: "You have everything." or, from half of the ingredients on, "You have 7 of 9 ingredients." Below half it is left out. The counts are those of the recipe screen (`markRecipeStock`), so "7 of 9" never becomes "6 of 9" after a tap. The one exception is "salt and pepper", which the recipe screen calls missing although both are on hand. With a line that cannot be read, "You have everything." is never said, because nobody knows; the sentence is then left out.
 2. Expiry within 3 days: "Use the spinach today.", "Use the spinach by tomorrow.", "Use the chicken thighs by Friday." The date is the one the family typed.
 3. "A favorite."
-4. Rest: 14 to 27 days "Not made for 2 weeks.", 28 to 59 "Not made for a month.", from 60 "Not made for 2 months.", never "Not planned before."
+4. Rest: 14 to 27 days "Not made for 2 weeks.", 28 to 59 "Not made for a month.", from 60 "Not made for 2 months.", and without a meal in the history "Not planned in the last year." The history goes back 366 days, so "never" would be a guess.
 5. "You make this often." from 4 times in 180 days.
-6. "You like Mexican food."
+6. "You like Mexican food." ("BBQ food", "Soul Food")
 
 In the example: "You have 7 of 9 ingredients. Use the spinach by tomorrow." and "You have everything. Use the spinach by tomorrow." and "A favorite. Not made for 2 months." If nothing expires, the skillet reads "You have 7 of 9 ingredients. Not made for a month."
 
-When one to three things are missing, a second line names them: "To buy: chicken broth, lemon."
+When one to three things are missing, a second line names them: "To buy: chicken broth, lemon." What is no food ("to taste", "½") is not named.
 
 ### 4.6 Empty and small cases
 
@@ -167,11 +169,21 @@ A prototype of this scoring ran on a development Mac in the `hermes` tool that s
 | Everything again, with the parsed lines kept | about 95 ms, nearly all of it the allergy scan |
 | The same with staples compared per line through `pantryCoversIngredient`, as `markRecipeStock` does for one recipe | about 2,700 ms |
 
-Three rules follow:
+The recipes of the prototype repeat many lines, and its pantry had 14 items. PR 2 was measured in the same tool with 300 recipes of 10 varied lines, two allergen groups and a growing pantry (median of 5 runs, of 10 in the last column, on a busy Mac):
 
-1. Staples go into the analyzer as pantry entries. They are never compared line by line for all recipes.
+| Pantry | First time | Parsed lines kept | Allergy results kept too |
+|---|---|---|---|
+| 60 items | 509 ms | 75 ms | 23 ms |
+| 150 items | 515 ms | 80 ms | 28 ms |
+| 300 items | 522 ms | 85 ms | 36 ms |
+| 500 items | 537 ms | 95 ms | 46 ms |
+
+Four rules follow:
+
+1. Staples go into the analyzer as pantry entries. They are never compared line by line for all recipes. The keys of every pantry item are kept, and a line is compared by its keys: parsing the line again for each pantry item took 894 ms with 150 items and everything else kept.
 2. The parse cache and the result of the allergy scan are kept in memory, keyed by the recipe's id and `updated_at` and by the diet settings. A change to one recipe recalculates one recipe.
-3. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the strip is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
+3. The kept lines and names start new above a limit, so that edits do not pile up.
+4. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the strip is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
 
 Budgets, measured on the real iPad before PR 3 is merged with 300 recipes: no frame longer than 32 ms because of this work, a warm result within 300 ms, the first result within 5 s of the first drawing. If the first result takes longer, PR 3 stores the parsed lines in a cache file.
 
