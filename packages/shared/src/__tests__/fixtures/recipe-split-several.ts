@@ -1161,4 +1161,371 @@ Ingredients
 Instructions
 Steep for 3 days and strain.
 `],
+  second_notes4: [4, `# Sheet Pan Sausage Supper
+
+## Ingredients
+- 1 lb kielbasa
+- 1 lb green beans
+
+## Instructions
+1. Slice, toss with oil and roast for 25 minutes.
+
+# Avgolemono
+
+## Ingredients
+- 6 cups chicken stock
+- 3 eggs
+- 2 lemons
+
+## Instructions
+1. Whisk the eggs with the lemon.
+2. Temper with the hot stock.
+
+# Mississippi Mud Pie
+
+## Ingredients
+- 1 cookie crust
+- 2 cups chocolate pudding
+- 1 cup pecans
+
+## Instructions
+1. Fill, chill and top with pecans.
+
+# Salt and Pepper Tofu
+
+## Ingredients
+- 1 block tofu
+- 1/2 cup potato starch
+
+## Instructions
+1. Dust and fry until crisp.
+`],
+  second_notesH2: [3, `## Beef Barley Soup
+
+### Ingredients
+- 1 lb stew beef
+- 1 cup barley
+
+### Instructions
+1. Simmer for 2 hours.
+
+## Cinnamon Rolls
+
+### Ingredients
+- 4 cups flour
+- 1 packet yeast
+- 1 cup brown sugar
+
+### Instructions
+1. Knead, prove, fill, roll and bake.
+
+## Pad Kra Pao
+
+### Ingredients
+- 1 lb ground turkey
+- 1 cup basil
+- 5 chilies
+
+### Instructions
+1. Fry over high heat for 5 minutes.
+`],
+  second_linesThree: [3, `Creole Red Beans
+
+Ingredients
+1 lb kidney beans
+1 ham bone
+
+Directions
+Cook slowly for 3 hours.
+
+* * *
+Banana Pudding
+
+Ingredients
+1 box vanilla wafers
+5 bananas
+3 cups custard
+
+Directions
+Layer and chill.
+
+* * *
+Hush Puppies
+
+Ingredients
+2 cups cornmeal
+1 egg
+1 cup buttermilk
+
+Directions
+Drop spoonfuls into hot oil.
+`],
+  second_linesTwo: [2, `Pierogi Casserole
+
+Ingredients
+9 lasagna noodles
+2 lb potatoes
+
+Directions
+Layer and bake for 30 minutes.
+
+---
+Kolaczki
+
+Ingredients
+8 oz cream cheese
+2 cups flour
+1 cup jam
+
+Directions
+Fold around the jam and bake for 14 minutes.
+`],
+  second_collection: [3, `# Family favorites
+
+Collected for the reunion.
+
+## Fried Okra
+
+### Ingredients
+- 1 lb okra
+- 1 cup cornmeal
+
+### Instructions
+1. Dredge and fry.
+
+## Chess Pie
+
+### Ingredients
+- 4 eggs
+- 2 cups sugar
+- 1 stick butter
+
+### Instructions
+1. Whisk and bake for 45 minutes.
+
+## Brunswick Stew
+
+### Ingredients
+- 2 lb pulled pork
+- 2 cans tomatoes
+- 1 bag lima beans
+
+### Instructions
+1. Simmer for 2 hours.
+`],
+  second_plainThree: [3, `Greek Lemon Potatoes
+
+Ingredients
+3 lb potatoes
+1/2 cup lemon juice
+
+Directions
+Roast for 1 hour.
+
+Horiatiki
+
+Ingredients
+4 tomatoes
+1 cucumber
+6 oz feta
+
+Directions
+Cut and toss.
+
+Baklava
+
+Ingredients
+1 lb phyllo
+1 lb walnuts
+2 cups honey
+
+Directions
+Layer, cut and bake for 50 minutes.
+`],
+  second_numberedThree: [3, `Recipe 1: Egg Drop Soup
+Ingredients
+4 cups stock
+2 eggs
+Method
+Swirl the eggs into the simmering stock.
+
+Recipe 2: Mapo Tofu
+Ingredients
+1 block tofu
+4 oz ground pork
+2 tbsp doubanjiang
+Method
+Fry the pork with the paste and add the tofu.
+
+Recipe 3: Smashed Cucumbers
+Ingredients
+2 cucumbers
+1 tbsp black vinegar
+Method
+Smash, salt and dress.
+`],
+  second_german3: [3, `# Rote Grütze
+
+## Zutaten
+- 500 g Beeren
+- 80 g Zucker
+- 40 g Stärke
+
+## Zubereitung
+1. Aufkochen und binden.
+
+# Käsespätzle
+
+## Zutaten
+- 400 g Mehl
+- 4 Eier
+- 250 g Bergkäse
+
+## Zubereitung
+1. Teig schaben und mit Käse schichten.
+
+# Matjesbrötchen
+
+## Zutaten
+- 4 Matjesfilets
+- 4 Brötchen
+- 1 Zwiebel
+
+## Zubereitung
+1. Aufschneiden und belegen.
+`],
+  second_withNotes: [3, `# Moroccan Carrot Salad
+
+## Ingredients
+- 1 lb carrots
+- 1 tsp cumin
+
+## Instructions
+1. Grate and dress.
+
+## Notes
+Keeps for 3 days.
+
+# Chicken Marbella
+
+## Ingredients
+- 2 chickens
+- 1 cup prunes
+- 1/2 cup olives
+
+## Instructions
+1. Marinate overnight and bake for 1 hour.
+
+## Tips
+Use a big pan.
+
+# Sesame Halva
+
+## Ingredients
+- 2 cups tahini
+- 2 cups sugar
+
+## Instructions
+1. Boil the sugar and stir it in.
+`],
+  second_frenchTwo: [2, `# Pissaladière
+
+## Ingrédients
+- 1 kg d'oignons
+- 12 anchois
+
+## Préparation
+1. Confire les oignons et garnir.
+
+# Far breton
+
+## Ingrédients
+- 250 g de farine
+- 1 l de lait
+- 300 g de pruneaux
+
+## Préparation
+1. Verser et cuire 50 minutes.
+`],
+  second_titleLabels: [3, `Title: Pasta e Fagioli
+
+Ingredients:
+1 cup ditalini
+2 cans borlotti beans
+
+Method:
+Simmer until thick.
+
+Title: Panzanella
+
+Ingredients:
+1 loaf stale bread
+5 tomatoes
+
+Method:
+Toss and rest for 30 minutes.
+
+Title: Affogato
+
+Ingredients:
+2 scoops vanilla ice cream
+1 shot espresso
+
+Method:
+Pour the coffee over.
+`],
+  second_bookOfSix: [6, `# Chili Verde
+
+## Ingredients
+- 3 lb pork
+- 1 lb tomatillos
+
+## Instructions
+1. Prepare it all and cook until done.
+
+# Cowboy Caviar
+
+## Ingredients
+- 2 cans black-eyed peas
+- 1 jar pimentos
+
+## Instructions
+1. Prepare it all and cook until done.
+
+# Tres Leches
+
+## Ingredients
+- 5 eggs
+- 3 cans of milk
+
+## Instructions
+1. Prepare it all and cook until done.
+
+# Migas
+
+## Ingredients
+- 6 eggs
+- 4 tortillas
+
+## Instructions
+1. Prepare it all and cook until done.
+
+# Pozole
+
+## Ingredients
+- 2 lb hominy
+- 3 lb pork neck
+
+## Instructions
+1. Prepare it all and cook until done.
+
+# Agua Fresca
+
+## Ingredients
+- 4 cups melon
+- 2 cups water
+
+## Instructions
+1. Prepare it all and cook until done.
+`],
 }

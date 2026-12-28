@@ -1391,6 +1391,409 @@ What to do:
 
 Did you know? Blueberries are not really blue inside.
 `,
+  second_blogLong: `# Creamy Tomato Gnocchi Bake
+
+Hi friends! It is finally sweater season.
+
+Jump to Recipe | Print
+
+## What is in it?
+
+- Gnocchi: the shelf stable kind
+- Tomatoes: canned are fine
+- Cream: or coconut milk
+
+## How to make it
+
+Boil, stir, bake. That is really it.
+
+## Storage
+
+It keeps for 3 days.
+
+## Creamy Tomato Gnocchi Bake
+
+Prep 10 mins | Cook 25 mins | Serves 4
+
+### Ingredients
+
+- 1 lb gnocchi
+- 1 can crushed tomatoes
+- 1/2 cup cream
+- 1 cup mozzarella
+
+### Instructions
+
+1. Boil the gnocchi for 2 minutes.
+2. Stir in the tomatoes and cream, top with cheese and bake for 20 minutes.
+
+## More pasta recipes
+
+- Baked Rigatoni
+- Lemon Orzo
+`,
+  second_blogTwoVersions: `Fluffy Protein Waffles
+
+I make a batch on Sundays.
+
+Classic version
+
+Ingredients
+1 cup oat flour
+2 eggs
+1/2 cup cottage cheese
+
+Instructions
+Blend and cook in a waffle iron.
+
+Dairy-free version
+
+Ingredients
+1 cup oat flour
+2 eggs
+1/2 cup soy yogurt
+
+Instructions
+Blend and cook in a waffle iron.
+`,
+  second_cookbookChapter: `SOUPS AND STEWS · 114
+
+Winter Borscht
+
+SERVES 6 TO 8
+
+3 medium beets, peeled
+1 small cabbage, shredded
+2 carrots
+8 cups beef broth
+2 tablespoons red wine vinegar
+Sour cream, for serving
+
+1. Grate the beets and carrots. Cook them in a little oil until soft, about 10 minutes.
+
+2. Add the broth and cabbage and simmer for 40 minutes. Stir in the vinegar.
+
+3. Serve with sour cream and dark bread.
+
+VARIATION: For a meatless pot, use mushroom broth.
+`,
+  second_churchSalad: `SEVEN LAYER SALAD - Betty Olson
+
+1 head lettuce, torn
+1 c. chopped celery
+1 pkg. frozen peas (do not thaw)
+6 hard-boiled eggs
+1 lb. bacon, fried crisp
+2 c. mayonnaise
+2 Tbsp. sugar
+
+Layer in order given in glass bowl. Mix mayo and sugar, spread to seal edges. Chill 8 hrs. Serves 12 at circle meeting.
+`,
+  second_churchPie: `Never-Fail Pie Crust & Rhubarb Custard Pie
+(Marge L.)
+
+Crust: 3 c. flour, 1 c. lard, 1 egg, 5 Tbsp. water, 1 Tbsp. vinegar. Cut lard into flour. Beat egg with water and vinegar; add. Makes 2.
+
+Filling:
+4 c. rhubarb
+3 eggs
+1 1/2 c. sugar
+3 Tbsp. flour
+
+Beat eggs, stir in sugar and flour. Pour over rhubarb in crust.
+Bake 400 for 50 min.
+`,
+  second_mealKitCard: `# Bulgogi Beef Lettuce Cups
+
+*25 minutes · serves 4 · spicy*
+
+| In your box | 2 servings | 4 servings |
+|---|---|---|
+| Ground beef | 10 oz | 20 oz |
+| Bulgogi sauce | 4 oz | 8 oz |
+| Butter lettuce | 1 | 2 |
+| Jasmine rice | 1/2 cup | 1 cup |
+
+**1. Cook rice.** Combine the rice with 3/4 cup water, boil, cover and cook for 15 minutes.
+
+**2. Cook beef.** Brown the beef for 5 minutes. Pour in the sauce.
+
+**3. Finish and serve.** Spoon the rice and beef into the lettuce.
+`,
+  second_holidayMenu: `# Easter Sunday
+
+Menu: deviled eggs, leg of lamb, spring peas
+
+## Slow-Roasted Leg of Lamb
+
+Serves 8
+
+### Ingredients
+
+- 1 leg of lamb, about 6 lb
+- 8 anchovies
+- 1 head garlic
+- 2 cups white wine
+
+### Method
+
+1. Make slits in the lamb and push in the anchovies and garlic.
+2. Roast with the wine at 300 F for 5 hours.
+
+### Timing for the day
+
+- 9:00 lamb in the oven
+- 2:00 lamb rests
+`,
+  second_cakePlain: `Hummingbird Cake
+
+Cake Layers:
+3 cups flour
+2 cups sugar
+2 cups mashed bananas
+1 can crushed pineapple
+
+Cream Cheese Icing:
+16 oz cream cheese
+1 cup butter
+2 lb powdered sugar
+
+Instructions for the layers:
+Stir everything together and bake in three pans for 25 minutes.
+
+Instructions for the icing:
+Beat until smooth. Stack and cover the cooled layers.
+`,
+  second_germanGoulash: `# Wiener Saftgulasch mit Servietenknödeln
+
+## Saftgulasch
+
+### Zutaten
+- 1 kg Rinderwade
+- 800 g Zwiebeln
+- 3 EL Paprikapulver
+
+### Zubereitung
+1. Zwiebeln rösten, Fleisch und Paprika zugeben, 3 Stunden schmoren.
+
+## Serviettenknödel
+
+### Zutaten
+- 300 g Knödelbrot
+- 250 ml Milch
+- 3 Eier
+
+### Zubereitung
+1. Mischen, in ein Tuch rollen und 40 Minuten ziehen lassen.
+`,
+  second_swedish: `Köttbullar med gräddsås och pressgurka
+
+Ingredienser
+500 g blandfärs
+1 dl ströbröd
+1 ägg
+
+Gör så här
+Blanda, rulla bullar och stek i smör.
+
+Gräddsås
+
+Ingredienser
+3 dl grädde
+1 msk soja
+
+Gör så här
+Koka ihop i stekpannan.
+`,
+  second_portuguese: `# Pão de queijo
+
+## Ingredientes
+- 500 g de polvilho azedo
+- 250 ml de leite
+- 100 ml de óleo
+- 2 ovos
+- 200 g de queijo
+
+## Modo de preparo
+1. Ferver o leite com o óleo e escaldar o polvilho.
+2. Juntar os ovos e o queijo.
+3. Fazer bolinhas e assar por 25 minutos.
+
+## Dicas
+- Congele as bolinhas cruas.
+`,
+  second_frenchDaube: `Daube provençale
+
+Marinade
+Ingrédients
+1,5 kg de boeuf
+1 bouteille de vin rouge
+2 carottes
+Préparation
+Mélanger et laisser au frais une nuit.
+
+Cuisson
+Ingrédients
+150 g de lardons
+1 zeste d'orange
+Préparation
+Faire revenir, mouiller avec la marinade et cuire 4 heures.
+`,
+  second_spanishPlain: `Tarta de Santiago
+
+Tiempo: 1 hora
+Raciones: 8
+
+Ingredientes
+250 g de almendra molida
+250 g de azúcar
+5 huevos
+1 limón
+
+Elaboración
+1. Batir los huevos con el azúcar.
+2. Añadir la almendra y la ralladura de limón.
+3. Hornear 35 minutos a 180 grados.
+4. Espolvorear con azúcar glas.
+`,
+  second_instantPotNotes: `Weeknight Butter Chicken (Instant Pot)
+
+INGREDIENTS:
+2 lb chicken thighs
+1 can tomato sauce
+1 stick butter
+2 tbsp garam masala
+1/2 cup cream
+
+DIRECTIONS:
+1. Put everything except the butter and cream in the pot.
+2. Cook on high pressure for 10 minutes.
+3. Stir in the butter and cream.
+
+NOTES:
+- Stovetop directions: simmer covered for 35 minutes.
+- To freeze: leave out the cream.
+- Dairy free: use coconut milk.
+
+NUTRITION PER SERVING:
+Calories: 520
+Protein: 38 g
+`,
+  second_emailFromMom: `Hi honey, here is the noodle kugel you asked for.
+
+12 oz wide egg noodles
+1 lb cottage cheese
+1 pint sour cream
+5 eggs
+3/4 cup sugar
+handful of raisins if Dad is not coming
+
+Boil the noodles not too soft. Mix everything in the big yellow bowl. Butter the glass pan. 350 for about an hour, until the top is brown.
+
+Call me if it looks wet in the middle, it sets when it cools.
+Love, Mom
+`,
+  second_labelledTitle: `Title: Sticky Toffee Pudding
+Serves: 9
+Source: handwritten card
+
+Ingredients:
+8 oz dates
+1 tsp baking soda
+2 cups flour
+3/4 cup brown sugar
+
+Toffee Sauce:
+1 cup cream
+1 cup brown sugar
+1/2 cup butter
+
+Method:
+Soak the dates with the baking soda. Mix in the rest and bake for 35 minutes.
+Boil the sauce ingredients for 3 minutes. Pour over while warm.
+`,
+  second_transcript: `ok so for the ramen we need three things
+
+THE BROTH
+Ingredients
+3 lb chicken wings
+1 piece kombu
+Method
+simmer for 6 hours, strain
+
+THE TARE
+Ingredients
+1 cup soy sauce
+1/4 cup mirin
+Method
+warm together
+
+THE EGGS
+Ingredients
+6 eggs
+Method
+boil 6 min 30, peel, soak in the tare
+`,
+  second_beforeAfterDividers: `~~~~~~~~~~~~~~~~~~~~
+GRILLED PEACH SHORTCAKES
+~~~~~~~~~~~~~~~~~~~~
+
+Yield: 6
+
+~~~~~~~~~~~~~~~~~~~~
+INGREDIENTS
+~~~~~~~~~~~~~~~~~~~~
+
+6 peaches
+2 cups flour
+1 stick butter
+1 cup buttermilk
+
+~~~~~~~~~~~~~~~~~~~~
+DIRECTIONS
+~~~~~~~~~~~~~~~~~~~~
+
+Bake the biscuits for 14 minutes. Grill the peaches for 2 minutes a side. Fill and serve.
+`,
+  second_candyStages: `Homemade Peanut Caramel Bars
+
+Step 1: Nougat
+Ingredients
+1 cup marshmallow cream
+1/4 cup peanut butter
+Directions
+Stir and press into a pan.
+
+Step 2: Caramel
+Ingredients
+14 oz soft caramels
+1 1/2 cups peanuts
+Directions
+Melt, stir in the peanuts and pour over the first layer.
+
+Step 3: Chocolate
+Ingredients
+12 oz milk chocolate
+Directions
+Melt, dip the bars and let them set.
+`,
+  second_breakfastJar: `**Peanut Butter Overnight Oats**
+⏱ 5 min  🍽 1 jar
+
+**Ingredients**
+• 1/2 cup rolled oats
+• 1 tbsp chia seeds
+• 1 tbsp peanut butter
+• 3/4 cup milk
+
+**Instructions**
+Shake everything in a jar. Refrigerate for 6 hours.
+
+**3 ways to top it**
+• Banana + cinnamon
+• Berries + honey
+• Apple + walnuts
+`,
 }
 
 /** Pages copied from a blog: the post and its recipe card are ONE recipe. Own wording. */
@@ -2259,5 +2662,298 @@ Serves 4
 
 ### Directions
 1. Put it all in the pot and cook on low for 7 hours. Shred the chicken.
+`,
+  second_threePartsH1NoTitle: `# Braised Short Ribs
+
+## Ingredients
+- 4 lb short ribs
+- 2 cups red wine
+- 1 quart beef stock
+
+## Method
+1. Brown the ribs, add the wine and stock and braise for 3 hours.
+
+# Celery Root Puree
+
+## Ingredients
+- 2 lb celery root
+- 1 cup cream
+
+## Method
+1. Boil until soft and blend with the cream.
+
+# Gremolata
+
+## Ingredients
+- 1 bunch parsley
+- 1 lemon
+- 1 clove garlic
+
+## Method
+1. Chop it all finely and scatter over the ribs.
+`,
+  second_threePartsLines: `Smash Patties
+
+Ingredients
+1 1/2 lb ground chuck
+1 tsp salt
+
+Method
+Roll into balls and press flat on a very hot griddle for 2 minutes a side.
+
+---
+
+Burger Sauce
+
+Ingredients
+1/2 cup mayonnaise
+2 tbsp relish
+
+Method
+Stir and chill.
+
+---
+
+Quick Pickles
+
+Ingredients
+2 cucumbers
+1 cup vinegar
+2 tbsp sugar
+
+Method
+Slice, cover with the hot vinegar and wait 20 minutes. Build the burgers.
+`,
+  second_cookbookMasterRecipe: `Basic Risotto
+
+Ingredients
+1 1/2 cups arborio rice
+5 cups hot stock
+1 shallot
+1/2 cup white wine
+
+Method
+Toast the rice with the shallot, add the wine, then the stock a ladle at a time.
+
+With Asparagus and Lemon
+
+Ingredients
+1 bunch asparagus
+1 lemon
+
+Method
+Stir in the sliced asparagus for the last 4 minutes and finish with lemon.
+
+With Mushrooms
+
+Ingredients
+8 oz mushrooms
+1 tsp thyme
+
+Method
+Fry the mushrooms with thyme and fold them in at the end.
+`,
+  second_sourdoughLevels: `# Seeded Sourdough
+
+Makes 2 loaves
+
+# Levain (night before)
+
+## Ingredients
+- 30 g starter
+- 90 g flour
+- 90 g water
+
+## Method
+1. Stir and leave at room temperature.
+
+# Soaker
+
+## Ingredients
+- 120 g mixed seeds
+- 150 g boiling water
+
+## Method
+1. Pour the water over the seeds.
+
+# Dough
+
+## Ingredients
+- 850 g bread flour
+- 600 g water
+- 20 g salt
+
+## Method
+1. Mix with the levain and the soaker, fold, shape and chill.
+2. Bake at 475 F for 45 minutes.
+`,
+  second_sourdoughNoTop: `# Poolish
+
+## Ingredients
+- 200 g flour
+- 200 g water
+- 1 g yeast
+
+## Method
+1. Mix and leave overnight.
+
+# Baguette Dough
+
+## Ingredients
+- 300 g flour
+- 130 g water
+- 9 g salt
+
+## Method
+1. Mix with the overnight batter, rest and fold twice.
+
+# Shaping and Baking
+
+## Ingredients
+- 2 tbsp semolina
+
+## Method
+1. Shape on the semolina, prove for 45 minutes and bake with steam for 22 minutes.
+`,
+  second_cakeThreeH1: `# Vanilla Bean Cupcakes
+
+## Ingredients
+- 1 1/2 cups flour
+- 1 cup sugar
+- 2 eggs
+- 1 vanilla bean
+
+## Directions
+1. Cream, beat, fold and bake for 18 minutes.
+
+# Raspberry Center
+
+## Ingredients
+- 1 cup raspberries
+- 1/4 cup sugar
+
+## Directions
+1. Boil until thick and cool.
+
+# White Chocolate Buttercream
+
+## Ingredients
+- 1 cup butter
+- 3 cups powdered sugar
+- 6 oz white chocolate
+
+## Directions
+1. Beat until light. Core the cupcakes, fill them and pipe on top.
+`,
+  second_italianThree: `# Pasta all'uovo
+
+## Ingredienti
+- 400 g di farina
+- 4 uova
+
+## Preparazione
+1. Impastare e far riposare 30 minuti.
+
+# Ripieno di zucca
+
+## Ingredienti
+- 600 g di zucca
+- 100 g di amaretti
+
+## Preparazione
+1. Cuocere la zucca e schiacciarla con gli amaretti.
+
+# Burro e salvia
+
+## Ingredienti
+- 80 g di burro
+- 10 foglie di salvia
+
+## Preparazione
+1. Sciogliere il burro con la salvia e condire i tortelli.
+`,
+  second_bentoLines: `Sushi Rice
+
+Ingredients
+2 cups short grain rice
+1/4 cup rice vinegar
+1 tbsp sugar
+
+Method
+Cook the rice, then fold in the vinegar and sugar.
+
+***
+
+Spicy Tuna
+
+Ingredients
+8 oz sushi-grade tuna
+2 tbsp spicy mayo
+
+Method
+Dice and mix.
+
+***
+
+Rolling
+
+Ingredients
+6 sheets nori
+1 cucumber
+
+Method
+Spread the rice on the nori, add tuna and cucumber, roll and slice.
+`,
+  second_grillPlatter: `# Backyard Fajita Night
+
+## Skirt Steak
+
+### Ingredients
+- 2 lb skirt steak
+- 3 limes
+- 1 tbsp chili powder
+
+### Directions
+1. Marinate for an hour and grill for 3 minutes a side.
+
+## Charred Peppers and Onions
+
+### Ingredients
+- 3 bell peppers
+- 2 onions
+
+### Directions
+1. Grill in a basket until soft.
+
+## Guacamole
+
+### Ingredients
+- 3 avocados
+- 1 lime
+- 1/4 cup cilantro
+
+### Directions
+1. Mash and season.
+`,
+  second_vegetableSides: `Grilled Halibut
+
+Ingredients
+4 halibut fillets
+2 tbsp olive oil
+
+Directions
+Brush and grill for 4 minutes a side.
+
+====
+
+Corn and Tomato Relish
+
+Ingredients
+3 ears corn
+1 pint tomatoes
+1 tbsp vinegar
+
+Directions
+Cut the corn from the cob and toss it with the rest.
 `,
 }

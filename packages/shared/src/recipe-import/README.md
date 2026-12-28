@@ -23,11 +23,11 @@ Returns `{ title, ingredients, parsedIngredients, steps, servings?, prepTime?, c
 
 ## `splitRecipeText(text)` (several recipes in one text)
 
-`split.ts`. Returns `{ recipes: [{ title, body }], other }` when the text clearly holds two or more recipes, else `null`: read it as one recipe. `splitRecipeAsText(recipe)` gives the text of one of them for `parseRecipeText`.
+`split.ts`. Returns `{ recipes: [{ title, body }], other, certain }` when the text looks like two or more recipes, else `null`: read it as one recipe. `splitRecipeAsText(recipe)` gives the text of one of them for `parseRecipeText`.
 
 - **What starts a recipe**, tried in this order: a label on each (`Recipe: Pancakes`), headings (Markdown `#`, or a line underlined with `===` or `---`), separator lines (`---`, `***`, `===`, a form feed), a title in front of each Ingredients heading. Two or more parts must have their own ingredients and their own steps.
 - **Doubt gives `null`.** Two whole recipes for the same dish are a blog post and its recipe card. A dish name above the name of the first part (`The Ultimate Burger`, `Burger Patties`) is one recipe, unless every recipe has a second title line. A part named like a piece of a dish (`For the sauce`, `Frosting`, `Vegan variation`) belongs to the recipe before it. A name such as `Tomato sauce` counts as a recipe only when two other dishes are there. Below one heading, the parts are recipes when the heading names a collection (`Family recipes`, `Dinner`), or when they all look like whole recipes, share no word with the heading, and the heading has no servings, ingredients or method of its own.
-- **Known limit.** A dish name with an introduction above parts that each have a title, ingredients and steps looks like a notebook with several recipes, and is split. The list screen offers "This is one recipe".
+- **`certain`** is true only when the text itself labels every part as a recipe (`Recipe 1: Pancakes`, `Title: Pancakes`). Only then may the app open a list by itself. A dish with a sauce, or a cake with filling and frosting, can be written exactly like several recipes, so headings, separators and the number of parts are only a guess: the app opens the text as one recipe and offers the list in one line on the form.
 - **No line is lost.** What belongs to no recipe (a table of contents, an introduction) is in `other`, for the screen to show.
 - Text over `MAX_SPLIT_CHARS` (256 KB) is not split. Work grows with the length of the text (tested with 256 KB shapes).
 
