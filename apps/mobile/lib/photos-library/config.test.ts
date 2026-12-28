@@ -117,7 +117,7 @@ describe('photos library: the final native config', () => {
       'android.permission.WRITE_CALENDAR',
       'android.permission.WRITE_EXTERNAL_STORAGE',
     ])
-    expect(off.android.blockedPermissions).toEqual(['android.permission.READ_MEDIA_VISUAL_USER_SELECTED'])
+    expect(off.android.blockedPermissions).toEqual(['android.permission.READ_MEDIA_VISUAL_USER_SELECTED', 'android.permission.RECORD_AUDIO'])
     const manifest = off._internal?.modResults?.android?.manifest?.manifest
     const uses = (manifest?.['uses-permission'] ?? []).map((p) => `${p.$['android:name']}${p.$['tools:node'] ? ` (${p.$['tools:node']})` : ''}`).sort()
     expect(uses).toEqual([
@@ -135,6 +135,20 @@ describe('photos library: the final native config', () => {
     ])
     // The plugin's one application change: legacy external storage, which only Android 10 reads and which grants nothing by itself.
     expect(manifest?.application?.[0]?.$['android:requestLegacyExternalStorage']).toBe('true')
+  })
+
+  it('speaking ingredients (issue #518): both iOS texts are in the final config, say "this device", and name no kind of device', () => {
+    for (const c of [off, on]) {
+      const microphone = String(c.ios.infoPlist.NSMicrophoneUsageDescription)
+      const speech = String(c.ios.infoPlist.NSSpeechRecognitionUsageDescription)
+      expect(microphone).toMatch(/only after you tap Speak.*on this device\. The sound is never stored or sent\./)
+      expect(speech).toMatch(/after you tap Speak.*on this device only\. .*nothing you say is sent to Apple/)
+      // iOS may put its own sentence above this one, and the two must not contradict each other.
+      expect(speech).toContain('iOS may say here that speech is sent to Apple. OpenSlate has switched that off')
+      for (const text of [microphone, speech]) expect(text).not.toMatch(/iPad|iPhone|\$\(PRODUCT_NAME\)/)
+      // Nothing listens in the background.
+      expect(c.ios.infoPlist.UIBackgroundModes ?? []).not.toContain('audio')
+    }
   })
 
   it('app.config.ts gives expo-media-library no text of its own (the image picker text is the only one)', () => {

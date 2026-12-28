@@ -152,6 +152,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     infoPlist: {
       CFBundleAllowMixedLocalizations: true,
       NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
+      // iOS needs this text for recognition on the device too, and terminates an app that asks without it.
+      // The question may carry a fixed sentence of iOS, that speech data is sent to Apple. This text stands
+      // below it, so it says why that does not happen here.
+      NSSpeechRecognitionUsageDescription:
+        'OpenSlate turns what you say after you tap Speak into a list of ingredients, on this device only. iOS may say here that speech is sent to Apple. OpenSlate has switched that off: nothing you say is sent to Apple or to anyone else.',
     },
   },
   android: {
@@ -178,9 +183,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      *
      * Blocked: the photo library permission that expo-media-library's own manifest declares. The
      * screensaver's albums from Photos are iOS only (docs/specs/photos-library-albums.md), and the
-     * Android photo picker that the Photos screen uses needs no permission.
+     * Android photo picker that the Photos screen uses needs no permission. And the microphone, which
+     * the expo-image-picker plugin adds together with the iOS text for speaking ingredients (iOS only).
      */
-    blockedPermissions: ['android.permission.READ_MEDIA_VISUAL_USER_SELECTED'],
+    blockedPermissions: ['android.permission.READ_MEDIA_VISUAL_USER_SELECTED', 'android.permission.RECORD_AUDIO'],
     intentFilters: [
       {
         action: 'VIEW',
@@ -236,8 +242,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
        * (Apple Vision) and then deleted. The strings below are what iOS shows
        * when it asks for access to the photo library or the camera. The camera
        * opens only when the user taps "Take a photo" on the recipe import
-       * screen. The microphone is declared unused (false) so no microphone
-       * string or Android permission is added. Only a build with household sync
+       * screen. The microphone text is for speaking ingredients on "What can I
+       * make?" (modules/openslate-speech, issue #518), not for this picker. It
+       * stands here because this plugin owns the key: it deletes the text on
+       * `false` and writes its own without one. The Android permission that comes
+       * with it is blocked above, as speaking is iOS only. Only a build with household sync
        * (OPENSLATE_ICLOUD_SYNC=1) says that Household sharing can store photos in
        * the household's iCloud; every other build says they stay on the device.
        * Both texts also name the screensaver's albums from Photos, read on the
@@ -250,7 +259,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           : 'OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document, and shows the albums you choose from your photo library on its screensaver, reading them on this device only. They stay on this device and are never uploaded.',
         cameraPermission:
           'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
-        microphonePermission: false,
+        microphonePermission:
+          'OpenSlate uses the microphone only after you tap Speak, so that you can say which ingredients you have. What you say is turned into text on this device. The sound is never stored or sent.',
       },
     ],
     [

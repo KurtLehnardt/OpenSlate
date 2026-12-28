@@ -107,7 +107,7 @@ export type Refusal =
 
 /**
  * Why the recipe may not be planned for the meal, or null when it may. The no-repeat window plays no part. It fails
- * closed: an error is a refusal, and `error` says which one.
+ * closed: an error is a refusal, and `error` says which one. For an unsuitable recipe `reason` says why, fit to show.
  */
 export function checkRecipe(
   recipe: PlannerRecipe,
@@ -115,13 +115,13 @@ export function checkRecipe(
   day: string,
   rules: FoodConstraints,
   cache?: SuggestCache
-): { refused: Refusal | null; error?: string } {
+): { refused: Refusal | null; error?: string; reason?: string } {
   try {
     const { ideas, leftOut, error } = suggestMeals({ recipes: [recipe], pantry: [], today: day, slot, constraints: { ...rules, noRepeatDays: 0 } }, cache)
     if (ideas.length === 1) return { refused: null }
     const code = leftOut[0]?.code
     if (code === undefined) return { refused: 'unchecked', error: error ?? 'no result' }
-    return { refused: code === 'slot_fit' ? 'other_meal' : 'unsuitable' }
+    return code === 'slot_fit' ? { refused: 'other_meal' } : { refused: 'unsuitable', reason: leftOut[0].reason }
   } catch (error) {
     return { refused: 'unchecked', error: String(error) }
   }

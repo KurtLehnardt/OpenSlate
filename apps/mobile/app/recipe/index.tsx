@@ -106,14 +106,24 @@ export default function AllRecipesScreen() {
         </TouchableOpacity>
         <ImportButton host="manager" />
       </View>
-      <TouchableOpacity
-        style={styles.ideasLink}
-        onPress={() => router.push('/recipe/ideas')}
-        accessibilityRole="button"
-        accessibilityLabel="What can I make?"
-      >
-        <Text style={[styles.ideasText, { color: accent }]}>What can I make?</Text>
-      </TouchableOpacity>
+      <View style={styles.links}>
+        <TouchableOpacity
+          style={styles.ideasLink}
+          onPress={() => router.push('/recipe/ideas')}
+          accessibilityRole="button"
+          accessibilityLabel="What can I make?"
+        >
+          <Text style={[styles.ideasText, { color: accent }]}>What can I make?</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.ideasLink}
+          onPress={() => router.push('/recipe/starter')}
+          accessibilityRole="button"
+          accessibilityLabel="Starter recipes"
+        >
+          <Text style={[styles.ideasText, { color: accent }]}>Starter recipes</Text>
+        </TouchableOpacity>
+      </View>
       {tagOptions.length > 0 ? (
         <ChipSelect
           options={tagOptions}
@@ -153,6 +163,16 @@ export default function AllRecipesScreen() {
               <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
                 {filtering ? 'No recipes match' : 'No recipes yet'}
               </Text>
+              {all.length === 0 ? (
+                <TouchableOpacity
+                  style={[styles.emptyButton, { borderColor: accent }]}
+                  onPress={() => router.push('/recipe/starter')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add some starter recipes"
+                >
+                  <Text style={[styles.ideasText, { color: accent }]}>Add some starter recipes</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           }
           contentContainerStyle={[contentStyle, styles.listContent]}
@@ -188,7 +208,18 @@ const styles = StyleSheet.create({
   },
   newButtonText: { fontSize: 15, fontWeight: '600' },
   emptyText: { fontSize: 16 },
+  emptyButton: {
+    marginTop: spacing.md,
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   // Small and quiet: a line of text with a full-size target.
+  links: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.xxl },
   ideasLink: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
   ideasText: { fontSize: 15, fontWeight: '600' },
 });
