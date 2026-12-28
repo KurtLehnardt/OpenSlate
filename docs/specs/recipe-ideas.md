@@ -221,7 +221,7 @@ It appears in three places, and always means the same list.
 - "More ideas" opens a sheet with the three ideas as cards: the picture if there is one, the title, the reasons, what is to buy, and "Plan it". The menu "..." of a card has "Not tonight" ("Not tomorrow"; gone until the day of that dinner is over, on this device), "Never suggest" (adds the recipe to a list on this device, reversible in the settings) and "Hide suggestions", with "Undo". Below the cards: "What can I make?" (PR 5).
 - "Plan it" writes the dinner through the same code as the picker, which makes no calendar event. In the same transaction it looks again at what is stored: a dinner or a repeating dinner on that day stays, and a recipe that no longer fits the food settings, or is no dinner any more, is not planned, nor is anything for a day that is over. The toast names the reason. The check fails closed. A toast says "Beef stew is planned for tonight." with "Undo", which leaves a dinner alone that somebody changed since. For one second after a plan another tap does nothing, because the idea for tomorrow takes the place of the one for tonight.
 - An idea is held against the food settings, its recipe and the day at every drawing. When one of them changes, the idea leaves in the same drawing, before the new calculation is done.
-- When a diet in the settings is unknown and so not enforced, the line says "Check your food settings." in place of the reason, and the sheet says which one. When the family has food rules and a suggested recipe has no ingredients, or some that cannot be read, the line and the card say "Ingredients not known.", because the rules had nothing to look at. Where the reason has no room beside the heading, these two sentences take the place of the heading: they are never cut off.
+- When a diet or a food to leave out in the settings is unknown and so not enforced, the line says "Check your food settings." in place of the reason, and the sheet says which one. When the family has food rules and a suggested recipe has no ingredients, or some that cannot be read, the line and the card say "Ingredients not known.", because the rules had nothing to look at. Where the reason has no room beside the heading, these two sentences take the place of the heading: they are never cut off.
 - When the dinner is planned elsewhere while the sheet is open, the sheet closes and a toast says so. It closes without a toast when dinner is hidden, when suggestions are turned off, or at 20:00 when tomorrow has a dinner. At midnight it stays.
 - There is no line when the dinners of today and tomorrow are planned, when nothing can be suggested, when suggestions are off, or in another week. Then neither the history of the year nor the pantry is read for it, and nothing is calculated.
 
@@ -312,13 +312,23 @@ The result opens in the recipe form that imports use (`app/recipe/new.tsx`), not
 
 > **Written by AI. Read it before you cook.**\
 > OpenSlate checked the ingredients against the family's food settings. It cannot see hidden ingredients in a sauce or a spice mix, so check labels.
+
+Then come the fields with the full list of ingredients and all steps. Right below them:
+
+> **Before you save**\
+> OpenSlate cannot recognize every food. Read the ingredients and the steps above.\
+> Check them for: peanut, milk.\
+> Check that they are: vegetarian.
 >
-> **Check these ingredients** (2)\
+> **Check these ingredients** (3)\
 > "curry paste": read the label.\
 > "asafoetida": OpenSlate does not know this ingredient.\
-> [ ] I checked these ingredients
+> This word can mean a food that is not in the ingredient list: "crunch".\
+> [ ] I checked the ingredients and the steps
 
-"Save Recipe" works after the box is ticked. The box appears only when something is listed and the household has a diet or an ingredient to leave out. Nothing is stored before "Save Recipe". Closing the form asks "Throw this recipe away?" and leaves no trace.
+The names are the family's own food settings: the foods and tags to leave out, and the diets. A food to leave out that the app does not know is named too, as in the settings: ""blorf" is not a food this app knows. Only recipes with exactly this name are left out."
+
+"Save Recipe" works after the box is ticked. A household with any diet, tag or food to leave out always has the box, also when the check found nothing, because word lists never know every food. A household without food settings has no box. A tick counts only for the text and the settings it was given for: a change of one word takes it away. Nothing is stored before "Save Recipe". Closing the form asks "Throw this recipe away?" and leaves no trace.
 
 A saved recipe has `source = 'ai_generated'` and shows "Written by AI" on its page and in the lists. The mark stays when the recipe is edited. No diet tag is ever added by itself.
 
@@ -416,7 +426,7 @@ If the gate is not passed, "Photo" is shown only where Apple's model or a provid
 | Send a photo or text to a provider | no | yes |
 | Enter a key, give or withdraw consent, choose the source | no | yes |
 
-- "Parent" is the app's existing check, `requireAdminAccess` with the `destructive` option: the PIN when one is set, otherwise an admin profile.
+- "Parent" is the app's existing check, `requireAdminAccess` with the `destructive` option: the PIN when one is set, otherwise an admin profile. For a request on a shared display the profile does not count, because a child can choose the profile of a parent there. Without a PIN `requireAiAccess` answers `'no_pin'`, nothing is sent, and the screen says "Set a PIN first".
 - A provider can be set up only when a PIN exists on that device. Without a PIN the app cannot tell a child from a parent on a shared display. The text is "Set a PIN first, so that only a parent can use this."
 - On a shared display the check runs for every request, not once per 5 minutes, because the next person at the wall may be a child. This needs a new option in `lib/pin-guard.ts` that ignores the open window (PR 10).
 - For a child the AI buttons are absent on a personal device. On a shared display, where the app does not know who is standing there, they are shown and ask for the PIN.
@@ -433,21 +443,29 @@ If the gate is not passed, "Photo" is shown only where Apple's model or a provid
 | Step | Finds | Result |
 |---|---|---|
 | 1. Form | No title, fewer than 2 or more than 40 ingredients, no steps, a line over 500 characters, a web address | Rejected |
-| 2. Diets and ingredients to leave out | A hit in the title, an ingredient, the description **or a step**. A model can write "top with peanuts" in step 4 and forget it in the list | Rejected, with the word that was found |
-| 3. Steps against ingredients | A known food in a step that is not in the list | Listed under "Check these ingredients" |
+| 2. Diets and ingredients to leave out | A hit in the title, an ingredient with its notes, a heading, the description **or a step**. A model can write "top with peanuts" in step 4 and forget it in the list | Rejected, with the word that was found |
+| 3. Steps against ingredients | A known food in a step that is not in the list | Rejected. Listed only when the recipe can make it itself ("the sauce") or when it is salt or pepper |
 | 4. Unknown ingredient | A name that is in no list of `packages/shared` | Listed: "OpenSlate does not know this ingredient." |
-| 5. Mixed products | Sauce, paste, stock cube, breadcrumbs, spice mix, chocolate, sausage and similar | Listed: "read the label" |
+| 4a. Other words | A word in the title, the description or a step that can be a food and that no ingredient line explains: "add the crunch", "beat two", "with nuts". Only words on a list of harmless kitchen words stay silent, and only where they do not stand in the place of a food. The title explains nothing | Listed, in one line |
+| 5. Mixed products | Sauce, paste, stock cube, breadcrumbs, spice mix, chocolate, sausage and similar, a dish such as "mac and cheese", and an ingredient whose note or alternative names such a thing. An ingredient that is "nut-free" is listed as well, because somebody has to find it | Listed: "read the label" |
 | 6. Diets that text cannot prove | Kosher, halal, keto, low-carb, paleo | The word rules run as today. The recipe is saved without the tag, with "OpenSlate cannot confirm that this is kosher. Add the tag yourself if it is." Without the tag the planner will not choose it |
-| 7. Anything unexpected | An exception, a line that could not be read | Rejected: "This recipe could not be checked." |
+| 7. A person | Whatever the steps above cannot know | With any food setting, saving needs the tick of section 5.5 |
+| 8. Anything unexpected | An exception, a line that could not be read, an unknown field, another alphabet, a picture, a digit or a sign inside a word, damaged food settings | Rejected: "This recipe could not be checked." |
+
+The check asks the planner's own rules (`eligibility.ts`) about the title and the ingredients, so it is never less strict than the planner. That also means that it throws away some good recipes, as the planner leaves them out: "oyster mushrooms" for a vegetarian, "flax eggs" without eggs. The prompt of PR 11 and 15 should therefore ask the model not to name a food that is left out, not even as "nut-free" or "no dairy", and to write a replacement with its full name each time ("vegan butter").
+
+An edit in the form runs the check again, and Save checks the stored text once more against the settings in the database. Two taps on Save in the same moment store one recipe. A tick counts only for the text, the settings and the list it was given for. A recipe that is already saved is the family's own: its later edits keep the mark and are not checked by these rules.
 
 Today's `recipeDietProblem` answers "no problem" when it fails, which is acceptable for a warning on the family's own recipe. It must not be used for generated ones. A test forces an error inside the check and expects a rejection.
+
+**What a family typed.** "Nuts" means tree nuts and peanuts, here and in the planner. "Peanut allergy", "milk products", "peanuts, eggs" and a foreign word such as "Erdnüsse" are understood. An entry counts as understood only when the planner really leaves out what its words name. "Raw eggs", "whole milk", "shell fish", "1. peanuts 2. eggs", "milk eggs peanuts" and a picture of a peanut leave out those foods. "Pork" also means bacon, ham and prosciutto, "corn" also cornstarch, polenta and masa harina, and "celery" also celeriac. An exception in an entry is not followed: "all nuts except almonds" leaves out almonds too. Every other entry ("blorf", "meat", "hard cheese") is compared as it is and named as not enforced: in the settings, above the suggestions, in Plan my week and on the review. Coconut is no tree nut here, as in the FDA's guidance of January 2025. A family that avoids it adds it by name. In a generated recipe it is shown to a family that leaves out tree nuts.
 
 The check is a convenience filter, not an allergy guarantee, and the app's existing sentence (`ALLERGY_DISCLAIMER`) is shown on the review form. The words "safe", "allergy-free" and "guaranteed" are not used anywhere in this feature.
 
 ### 8.2 No food safety advice from a model
 
 - The schema has no field for storage, shelf life or temperatures, and the prompt asks for none.
-- A step that speaks of keeping, storing, freezing or reheating is removed, and the form says "OpenSlate removed a storage tip."
+- A sentence that speaks of keeping, storing, freezing or reheating is removed, and the form says "OpenSlate removed a storage tip." A sentence about food safety, allergies or how hot meat must get is removed in the same way. The text is checked before anything is removed. "Nut-Free Granola" becomes "Granola", and a note such as "(safe for nut allergies)" leaves the ingredient line. "Yogurt (dairy-free)" keeps its note, because it tells which yogurt to buy, and is listed. A title that is a promise in itself ("Allergy-Safe Granola") rejects the recipe. A title that the family would leave out without its words ("Gluten-free pancakes") stays and is listed.
 - Recipes with meat, poultry, fish or eggs show a fixed sentence written by a person: "Cook meat, poultry, fish and eggs all the way through. Use a food thermometer." If it names temperatures, they are copied from the USDA table and checked by a second person.
 - Dates for leftovers come from section 3.3.
 
@@ -672,9 +690,9 @@ A device that receives a newer sync shape stops syncing until its app is updated
 8. Speech fake: "eggs, no milk, spinach" gives two chips and one "don't have".
 9. Photo fake: chips are corrected, the photo file is gone afterwards, the pantry is unchanged.
 10. iPad 6 facts: no AI button anywhere, no empty row, the sentence in the settings.
-11. A generated recipe with an unknown ingredient: saving needs the box; closing stores nothing; the saved one is marked and reaches a second device through the sync test driver.
+11. A generated recipe: the family's rules are shown by name, saving needs the box, also when nothing is listed, and a change takes the tick away; closing stores nothing; the saved one is marked and reaches a second device through the sync test driver.
 12. AI plan: consent, preview, answer, "Undo AI changes", withdrawal, and consent asked again after a change of provider.
-13. A child profile and a shared display: no request without the PIN, and a new PIN prompt for each request.
+13. A child profile and a shared display: no request without the PIN, a new PIN prompt for each request, and no request at all on a shared display that has no PIN.
 14. Erase and restore remove the key. The key is in no backup.
 
 **On real devices, before the PR named is merged:**

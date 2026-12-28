@@ -309,6 +309,34 @@ describe('requireAdminAccess', () => {
     expect(ask).toHaveBeenCalledTimes(2)
   })
 
+  it('everyTime: asks again for each request, although the window is open', async () => {
+    const { ask, window, deps } = setup(true)
+    await requireAdminAccess('Household settings', {}, deps)
+    expect(window.isOpen()).toBe(true)
+    expect(await requireAdminAccess('AI', { everyTime: true }, deps)).toBe(true)
+    expect(await requireAdminAccess('AI', { everyTime: true }, deps)).toBe(true)
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('everyTime: a correct PIN opens no window and extends none', async () => {
+    const { ask, window, deps } = setup(true)
+    expect(await requireAdminAccess('AI', { everyTime: true }, deps)).toBe(true)
+    expect(window.isOpen()).toBe(false)
+    await requireAdminAccess('Household settings', {}, deps)
+    now.mono += ADMIN_UNLOCK_WINDOW_MS - 1
+    await requireAdminAccess('AI', { everyTime: true }, deps)
+    now.mono += 1
+    expect(window.isOpen()).toBe(false)
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('everyTime: without a PIN there is nothing to ask, and the admin rule stays', async () => {
+    const { ask, deps } = setup(false)
+    expect(await requireAdminAccess('AI', { everyTime: true, destructive: { member: { role: 'child' } } }, deps)).toBe(false)
+    expect(await requireAdminAccess('AI', { everyTime: true, destructive: { member: { role: 'admin' } } }, deps)).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
   it('deny or cancel: false, and the window stays closed', async () => {
     const { window, deps } = setup(true, false)
     expect(await requireAdminAccess('a', {}, deps)).toBe(false)
