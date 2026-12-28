@@ -5,6 +5,8 @@ import { useRouter } from 'expo-router';
 import { useAppTheme, type Palette } from '../../theme';
 import type { Recipe } from '@skylite/shared';
 import { RecipeImage } from '../recipes/RecipeImage';
+import { AiMark, isAiRecipe } from '../recipe-ideas/AiMark';
+import { AI_MARK } from '../../lib/recipe-ideas/check-text';
 
 interface RecipeCardProps {
   recipe: Recipe;
@@ -33,7 +35,7 @@ function RecipeCardComponent({ recipe, onSelect }: RecipeCardProps) {
       style={styles.card}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={onSelect ? `Select recipe: ${recipe.title}` : `Recipe: ${recipe.title}`}
+      accessibilityLabel={`${onSelect ? 'Select recipe' : 'Recipe'}: ${recipe.title}${isAiRecipe(recipe) ? `. ${AI_MARK}` : ''}`}
       activeOpacity={0.7}
     >
       <RecipeImage value={recipe.image_url} style={styles.thumb} label={`Photo of ${recipe.title}`} />
@@ -41,6 +43,7 @@ function RecipeCardComponent({ recipe, onSelect }: RecipeCardProps) {
         <Text style={styles.title} numberOfLines={1}>
           {recipe.title}
         </Text>
+        <AiMark recipe={recipe} />
         {recipe.description && (
           <Text style={styles.description} numberOfLines={2}>
             {recipe.description}

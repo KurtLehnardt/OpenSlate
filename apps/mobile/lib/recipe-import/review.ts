@@ -8,7 +8,7 @@
  * description line. Pasted text has no source link; the web-link importer
  * fills `sourceUrl` (recipes.source_url, schema v6).
  */
-import { parseRecipeText, suggestTags, type ParsedRecipeText } from '@skylite/shared'
+import { parseRecipeText, suggestTags, type ParsedRecipeText, type RecipeCheck, type RemovedAdvice } from '@skylite/shared'
 
 export interface ImportDraft {
   title: string
@@ -29,6 +29,16 @@ export interface ImportDraft {
   notices?: string[]
   /** The page the recipe came from (an http(s) link), saved to recipes.source_url. */
   sourceUrl?: string
+  /**
+   * An AI wrote this recipe, and `checkGeneratedRecipe` let it through. The form then shows the review for it,
+   * checks every change again, and saves it with the source 'ai_generated'. Only `draftFromGenerated` sets it.
+   */
+  generated?: GeneratedDraft
+}
+
+export interface GeneratedDraft {
+  /** The kinds of advice that were taken out of the model's text. */
+  removed: readonly RemovedAdvice[]
 }
 
 /** Short notice shown on the review screen when the parser cut the text. */
@@ -68,6 +78,25 @@ export function draftFromParsed(parsed: ParsedRecipeText): ImportDraft {
     unparsedLines,
     truncated: parsed.truncated,
     empty: !parsed.title && parsed.ingredients.length === 0 && parsed.steps.length === 0,
+  }
+}
+
+/**
+ * A recipe that an AI wrote and the check let through -> form state. It takes the result of the check and not
+ * a recipe, so nothing unchecked can come in here. No tag is added: a word list cannot prove a diet.
+ */
+export function draftFromGenerated(check: Extract<RecipeCheck, { ok: true }>): ImportDraft {
+  const { title, description, ingredients, steps } = check.recipe
+  return {
+    title,
+    description,
+    ingredients: ingredients.join('\n'),
+    instructions: steps.join('\n'),
+    tags: [],
+    unparsedLines: [],
+    truncated: false,
+    empty: false,
+    generated: { removed: [...check.removed] },
   }
 }
 

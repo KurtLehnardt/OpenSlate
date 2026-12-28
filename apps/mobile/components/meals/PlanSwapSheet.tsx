@@ -111,7 +111,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
             contentContainerStyle={styles.content}
             ListHeaderComponent={
               <View style={styles.listHeader}>
-                <FoodSettingsWarning dietaryRestrictions={data.dietaryRestrictions} />
+                <FoodSettingsWarning rules={constraintsOf(state, data)} />
                 <TextInput
                   style={[styles.search, tall]}
                   value={search}
@@ -156,7 +156,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
           />
         ) : (
           <ScrollView contentContainerStyle={styles.content}>
-            <FoodSettingsWarning dietaryRestrictions={data.dietaryRestrictions} />
+            <FoodSettingsWarning rules={constraintsOf(state, data)} />
             <Text style={styles.note}>
               {where}
               {current ? `, now ${current}` : ''}

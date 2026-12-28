@@ -1,5 +1,6 @@
 import { exclusionTermSteps, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type Analyzer, type ExclusionTerm } from './analyze'
 import { breaksVegDiet, dietaryRules, dietBreaker, type DietaryRules } from './dietary'
+import { readFoodEntry, unknownFoodText, type FoodTerm } from './food-entries'
 import { finish, type Steps } from './steps'
 import { PLAN_SLOTS, type ExcludedRecipe, type PlannerConstraints, type PlanWarning, type PlannerRecipe, type PlanSlot } from './types'
 
@@ -27,7 +28,9 @@ interface RuleLists {
   includeTags: string[]
   excludeTags: Set<string>
   excludeIds: Set<string>
-  terms: string[]
+  /** Foods to leave out that no list knows. Only a recipe that names them exactly is left out, so somebody must be told. */
+  unknownFoods: string[]
+  terms: FoodTerm[]
 }
 
 /** The constraints, ready to test recipes with. */
@@ -38,21 +41,24 @@ export interface FoodRules extends Omit<RuleLists, 'terms'> {
 /** Dietary restrictions are hard filters merged into the tag and ingredient constraints; vegetarian and vegan scan the text. */
 function ruleLists(constraints: FoodConstraints): RuleLists {
   const diet = dietaryRules(constraints.dietaryRestrictions)
+  // "peanut" that arrived as bare text is a list of one, not of six letters.
+  const given = typeof constraints.excludeIngredients === 'string' ? [constraints.excludeIngredients] : (constraints.excludeIngredients ?? [])
+  const entries = given.filter((t): t is string => typeof t === 'string').map(readFoodEntry)
   return {
     diet,
     includeTags: [...new Set([...(constraints.includeTags ?? []).map(normalizeTag).filter(Boolean), ...diet.includeTags])],
     excludeTags: new Set((constraints.excludeTags ?? []).map(normalizeTag).filter(Boolean)),
     excludeIds: new Set(constraints.excludeRecipeIds ?? []),
-    // "peanut" that arrived as bare text is a list of one, not of six letters.
-    terms: [...(typeof constraints.excludeIngredients === 'string' ? [constraints.excludeIngredients] : (constraints.excludeIngredients ?? [])), ...diet.excludeTerms].filter((t): t is string => typeof t === 'string'),
+    unknownFoods: [...new Set(entries.flatMap((e) => e.unknown))],
+    terms: [...entries.flatMap((e) => e.terms), ...diet.excludeTerms.map((name) => ({ name, shown: name }))],
   }
 }
 
 /** An allergen group has up to 200 names to prepare, so this stops between them. */
 function* compileFoodRules({ terms, ...lists }: RuleLists): Steps<FoodRules> {
   const excludeTerms: ExclusionTerm[] = []
-  for (const term of terms) {
-    const compiled = yield* exclusionTermSteps(term)
+  for (const { name, shown } of terms) {
+    const compiled = yield* exclusionTermSteps(name, shown)
     if (compiled !== null) excludeTerms.push(compiled)
   }
   return { ...lists, excludeTerms }
@@ -63,10 +69,16 @@ export function foodRules(constraints: FoodConstraints): FoodRules {
 }
 
 /** What was not understood in the household's diets. Nothing is enforced for it, so somebody must be told. */
-export function dietWarnings(given: unknown, diet: DietaryRules): PlanWarning[] {
+function dietWarnings(given: unknown, diet: DietaryRules): PlanWarning[] {
   const messages = diet.unknown.map((name) => `Unknown dietary restriction "${name}" ignored.`)
   if (diet.notAList) messages.unshift('constraints.dietaryRestrictions is not a list.' + (typeof given === 'string' ? ' It was read as one restriction.' : ' It was ignored.'))
   return messages.map((message) => ({ code: 'invalid_input', message }))
+}
+
+/** What was not understood in the household's food settings: diets first, then foods to leave out. */
+export function settingsWarnings(constraints: FoodConstraints, rules: Pick<FoodRules, 'diet' | 'unknownFoods'>): PlanWarning[] {
+  const foods = rules.unknownFoods.map((name): PlanWarning => ({ code: 'invalid_input', message: unknownFoodText(name) }))
+  return [...dietWarnings(constraints.dietaryRestrictions, rules.diet), ...foods]
 }
 
 /** The ingredient lines of a recipe that are text. */

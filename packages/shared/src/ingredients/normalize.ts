@@ -166,8 +166,13 @@ function tokenize(name: string, keepHyphens: boolean): string[] {
   return tokens
 }
 
+/** Plain words in lower case with nothing but spaces between them, as in nearly every list of names in the app. */
+const PLAIN_WORDS = /^[a-z0-9 ]*$/
+
 /** Lowercase words with every separator (hyphens included) collapsed. */
 export function nameWords(name: string): string[] {
+  // The same result as `tokenize`, without the work of going through it letter by letter.
+  if (name.length <= MAX_NAME_LENGTH && PLAIN_WORDS.test(name)) return name.split(' ').filter((w) => w !== '')
   return tokenize(name, false)
 }
 

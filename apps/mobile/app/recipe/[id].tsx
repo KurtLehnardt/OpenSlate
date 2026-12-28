@@ -28,6 +28,7 @@ import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
+import { AiMark } from '../../components/recipe-ideas/AiMark';
 import { keptChosen, keptMissing } from '../../lib/recipe-ideas/chosen';
 import { ideaStock, stillOnHand } from '../../lib/recipe-ideas/stock';
 import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
@@ -249,6 +250,7 @@ export default function RecipeDetailScreen() {
           label={`Photo of ${recipe.title}`}
         />
 
+        <AiMark recipe={recipe} />
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
         {recipe.source_url ? (

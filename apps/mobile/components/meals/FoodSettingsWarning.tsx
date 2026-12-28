@@ -4,16 +4,19 @@ import { Text } from '../ui/Text';
 import { useAppTheme, spacing, type Palette } from '../../theme';
 import { dietProblems } from '../../lib/recipe-ideas/food-check';
 import { CHECK_SETTINGS } from '../../lib/recipe-ideas/words';
-import type { ReviewData } from '../../lib/meal-plan/review';
+import type { FoodConstraints } from '@skylite/shared';
 
 /**
- * Plan my week and Swap: a stored diet that the app does not know enforces nothing, so the family must hear it before it
- * trusts the plan (docs/specs/recipe-ideas.md 5.1). Nothing is drawn while all diets are understood.
+ * Plan my week and Swap: a diet or a food to leave out that the app does not know enforces nothing or nearly nothing, so
+ * the family must hear it before it trusts the plan (docs/specs/recipe-ideas.md 5.1). Nothing is drawn while all are understood.
  */
-export function FoodSettingsWarning({ dietaryRestrictions }: Pick<ReviewData, 'dietaryRestrictions'>) {
+export function FoodSettingsWarning({ rules }: { rules: Pick<FoodConstraints, 'dietaryRestrictions' | 'excludeIngredients'> }) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const problems = useMemo(() => dietProblems(dietaryRestrictions), [dietaryRestrictions]);
+  const { dietaryRestrictions, excludeIngredients } = rules;
+  // The lists are made again at every drawing, so their text decides.
+  const key = JSON.stringify([dietaryRestrictions, excludeIngredients]);
+  const problems = useMemo(() => dietProblems(dietaryRestrictions, excludeIngredients), [key]);
   if (problems.length === 0) return null;
   return (
     <View style={styles.box} accessible accessibilityRole="alert" accessibilityLabel={[CHECK_SETTINGS, ...problems].join(' ')}>
