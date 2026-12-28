@@ -347,7 +347,7 @@ export default function WhatCanIMakeScreen() {
                   <Text style={styles.message}>Recipes planned in the coming days are not listed.</Text>
                 ) : null}
                 <View style={styles.row}>
-                  <ImportButton host="manager" text="Import a recipe" />
+                  <ImportButton host="manager" text="Import a recipe" style={styles.tall} />
                   {can.newRecipe === 'show' && NewRecipe ? <NewRecipe chosen={shown.chosen} /> : null}
                 </View>
               </>
@@ -356,7 +356,7 @@ export default function WhatCanIMakeScreen() {
           </View>
         ) : null}
 
-        {notInPantry.length > 0 ? (
+        {shown && notInPantry.length > 0 ? (
           <TouchableOpacity
             style={styles.link}
             onPress={() => void addToPantry()}
@@ -393,10 +393,12 @@ const makeStyles = (colors: Palette) =>
     },
     sourceText: { fontSize: 16, color: colors.textPrimary },
     sourceSelected: { fontWeight: '700' },
-    fieldRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    // "Add" moves under the field where large text leaves it too little room.
+    fieldRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
     field: {
-      flex: 1,
-      minWidth: 0,
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: 180,
       minHeight: CHIP_HEIGHT,
       borderRadius: 10,
       borderWidth: 1,
@@ -419,6 +421,7 @@ const makeStyles = (colors: Palette) =>
     },
     showText: { fontSize: 16, fontWeight: '600' },
     disabled: { opacity: 0.5 },
+    tall: { minHeight: CHIP_HEIGHT },
     link: { alignSelf: 'flex-start', minHeight: CHIP_HEIGHT, minWidth: CHIP_HEIGHT, justifyContent: 'center' },
     linkText: { fontSize: 16, fontWeight: '600' },
     group: { gap: spacing.sm },

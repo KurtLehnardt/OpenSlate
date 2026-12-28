@@ -129,6 +129,9 @@ describe('journey 7: what can I make', () => {
     await app.press('What can I make?')
     await app.press('Type')
     await app.type('Add an ingredient', 'leeks, eggs')
+    await app.submit('Add an ingredient')
+    // Below the list, so not before there is one.
+    expect(app.screen.queryByLabel('Add these to the pantry')).toBeNull()
     await app.press('Show ideas')
     expect(pantryNames(app)).not.toContain('leeks')
 
