@@ -15,7 +15,7 @@ import { SECURE_KEYS } from '../../lib/db/kv'
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings'
 import { GOOD_ANSWER, PAYLOAD, answered, fakeWriter } from '../../lib/recipe-ideas/testing/fake-writer'
 import type { NewRecipeResult } from '../../lib/recipe-ideas/new-recipe'
-import type { RecipeAnswer } from '../../lib/recipe-ideas/writer'
+import type { RecipeAnswer } from '../../lib/ai/types'
 
 const family =
   (settings: unknown): SeedFn =>

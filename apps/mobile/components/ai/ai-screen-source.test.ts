@@ -1,0 +1,36 @@
+/** Where the pasted key may be, read from the source (docs/specs/recipe-ideas.md, 10.4). The journey ai-settings.test.tsx sees the same on the running screen. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const ROOT = join(import.meta.dirname, '../..')
+const read = (f: string) =>
+  readFileSync(join(ROOT, f), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|\s)\/\/.*$/gm, '$1')
+const SCREEN = 'app/settings/ai.tsx'
+const FILES = [SCREEN, 'components/ai/AiConsentSheet.tsx', 'components/ai/ProviderPicker.tsx', 'components/ai/aiRuntime.ts', 'hooks/useAiParent.ts', 'hooks/useAiSettingsRow.ts']
+
+describe('the AI settings', () => {
+  it.each(FILES)('%s has no React Query, no console, no route parameters and no browser inside the app', (file) => {
+    expect(read(file)).not.toMatch(/react-query|useMutation|queryClient|console\.|setParams|useLocalSearchParams|expo-web-browser|expo-clipboard|AsyncStorage/)
+  })
+
+  it('the pasted key is in the field, in the one call that saves it and in the check for an empty field', () => {
+    const uses = read(SCREEN)
+      .split('\n')
+      .filter((line) => /\bpasted\b/.test(line))
+      .map((line) => line.trim())
+    expect(uses).toEqual([
+      "const [pasted, setPasted] = useState('')",
+      'const result = await aiKeys.save(provider, pasted)',
+      'value={pasted}',
+      "{button('Save key', saveKey, 'primary', busy !== null || pasted.trim() === '')}",
+    ])
+  })
+
+  it('the field hides what is in it and is not offered to a password manager or the keyboard', () => {
+    const field = /<TextInput[\s\S]*?\/>/.exec(read(SCREEN))![0]
+    for (const prop of ['secureTextEntry', 'autoCorrect={false}', 'spellCheck={false}', 'textContentType="none"', 'autoComplete="off"', 'autoCapitalize="none"']) expect(field).toContain(prop)
+  })
+})

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FoodConstraints } from '@skylite/shared'
+import type { AiErrorCode } from '../ai/errors'
+import type { RecipeWriter } from '../ai/types'
 import { hasPendingDraft } from '../recipe-import/draft'
-import { writeNewRecipe, type NewRecipeRequest } from './new-recipe'
+import { writeNewRecipe, type NewRecipeRequest, type RecipeOnlyWriter } from './new-recipe'
 import { answered, failed, fakeWriter, GOOD_ANSWER, PAYLOAD } from './testing/fake-writer'
-import type { AiErrorCode } from './writer'
 
 const noPeanuts: FoodConstraints = { excludeIngredients: ['peanut'] }
 
@@ -149,4 +150,9 @@ describe('writeNewRecipe', () => {
       expect(await request(failed('cancelled')).run()).toEqual({ kind: 'cancelled' })
     })
   })
+})
+
+it('takes the writer that the guard of lib/ai gives', () => {
+  const fits = (writer: RecipeWriter): RecipeOnlyWriter => writer
+  expect(fits).toBeTypeOf('function')
 })
