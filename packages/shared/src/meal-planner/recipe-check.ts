@@ -23,7 +23,7 @@ import { animalWords } from '../recipe-import/diet'
 import { ALLERGEN_ALIASES, createAnalyzer, normalizeTag, readings, type Analyzer, type ExclusionTerm } from './analyze'
 import { breaksVegDiet, dietaryRules, dietBreaker, isDietaryRestriction, scanWords, type DietaryRestriction, type GeneratedScan } from './dietary'
 import { foodRules, whyLeftOut, type FoodConstraints, type FoodRules } from './eligibility'
-import { ACTION_WORDS, BASICS, DISHES, FOODS, GENERAL_NAMES, KITCHEN_WORDS, MIXED_PRODUCTS, NOT_FOOD_PHRASES, QUALIFIERS, wordsIn } from './foods'
+import { ACTION_WORDS, BASICS, DISHES, FOODS, GENERAL_NAMES, KITCHEN_WORDS, MIXED_PRODUCTS, NOT_FOOD_PHRASES, PARTS, QUALIFIERS, wordsIn } from './foods'
 import { withoutAdvice, type RemovedAdvice } from './recipe-advice'
 
 /** A recipe as a model writes it: these four fields and no other. */
@@ -256,7 +256,9 @@ function readForm(input: unknown): AiRecipe {
 const PHRASES = new Map<string, string[][]>()
 /** Every single word any list knows. */
 const KNOWN = new Set<string>([...KITCHEN_WORDS, ...QUALIFIERS, ...ACTION_WORDS, ...Object.keys(GENERAL_NAMES), 'water', 'ice'])
-for (const list of [FOODS, MIXED_PRODUCTS, DISHES, Object.entries(ALLERGEN_ALIASES).flat(2), animalWords('vegan'), ...SCANNED_DIETS.map(scanWords)]) {
+/** The diet lists have made-up plurals too ("camarones" beside "camaron"): only a name whose singular is in the list is a name. */
+const ANIMAL_NAMES = [...animalWords('vegan')].map((n) => wordsIn(n).join(' ')).filter((n) => animalWords('vegetarian').has(n) || animalWords('vegan').has(n))
+for (const list of [FOODS, MIXED_PRODUCTS, DISHES, PARTS, Object.entries(ALLERGEN_ALIASES).flat(2), ANIMAL_NAMES, ...SCANNED_DIETS.map(scanWords)]) {
   for (const name of list) {
     const w = wordsIn(name)
     for (const one of w) KNOWN.add(one)
@@ -275,7 +277,7 @@ interface Piece {
 
 function piecesOf(folded: string): Piece[] {
   const out: Piece[] = []
-  for (const part of folded.split(/([,;:()[\]/.!?&"\u2022\u2013\u2014\u201c\u201d]|\d+)/)) {
+  for (const part of folded.replace(/[&+]/g, ' and ').split(/([,;:()[\]/.!?"\u2022\u2013\u2014\u201c\u201d]|\d+)/)) {
     if (/^(?:\d+|[^\p{L}\s])$/u.test(part)) {
       // The end of a sentence stays one, whatever follows it.
       if (out.length > 0 && !'.!?'.includes(out[out.length - 1].end)) out[out.length - 1].end = /^\d/.test(part) ? ',' : part
@@ -362,7 +364,9 @@ function disguised(w: readonly string[], watch: Watch): boolean {
     if (KNOWN.has(word) || word.length < 5) continue
     for (const name of watch.single) {
       if (name.length >= 4 && word.length > name.length && (word.startsWith(name) || word.endsWith(name))) return true
-      if (name.length >= 5 && changes(word, name) <= (name.length >= 8 && word.length >= 8 ? 2 : 1)) return true
+      const most = name.length >= 8 && word.length >= 8 ? 2 : 1
+      // "Peantus" keeps its s, because words in -us are no plurals.
+      if (name.length >= 5 && (changes(word, name) <= most || (word.endsWith('s') && changes(word.slice(0, -1), name) <= most))) return true
     }
   }
   return false
@@ -373,6 +377,7 @@ function disguised(w: readonly string[], watch: Watch): boolean {
 interface Line {
   text: string
   words: string[]
+  pieces: string[][]
   set: ReadonlySet<string>
   /** The name of the ingredient: without amount, unit and note. '' for a heading. */
   item: string
@@ -412,7 +417,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
   const review = new Review()
   for (const line of named) review.ingredient(line)
   const listed = new Set(named.flatMap((l) => l.words))
-  const sources = [...named.map((l) => l.set), new Set(wordsIn(fold(title)))]
+  const sources = [...named.map((l) => l.pieces), piecesOf(fold(title)).map((p) => p.words)]
   const lookAtProse = (raw: string, clean: string, uses: boolean) => {
     for (const reading of readings(raw)) {
       const prose = readProse(fold(reading), listed, sources)
@@ -421,8 +426,9 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
     }
     const prose = readProse(fold(clean), listed, sources)
     for (const run of prose.runs) {
-      if (uses) for (const name of namesIn(run)) usedInStep(name, clean, named, review)
-      if (uses) pairsInStep(run, named, review)
+      if (!uses) continue
+      for (const name of namesIn(run)) usedInStep(name, clean, named, review)
+      pairsInStep(run, named, review)
     }
     review.unknownWords(prose.words, listed)
   }
@@ -457,12 +463,37 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
 
 function readLine(text: string): Line {
   const folded = fold(text)
-  const words = piecesOf(folded).flatMap((p) => p.words)
+  const pieces = piecesOf(folded).map((p) => p.words)
+  const words = pieces.flat()
   const header = isSectionHeader(text)
   const item = header ? '' : parseIngredientLine(text).item.trim()
   const itemWords = piecesOf(fold(item)).flatMap((p) => p.words)
   if (!header && itemWords.length === 0) reject({ code: 'unreadable', text: text.slice(0, 80) })
-  return { text, words, set: new Set([...words, ...ingredientStorageKey(fold(item)).split(' ')]), item, itemWords }
+  return { text, words, pieces, set: new Set([...words, ...ingredientStorageKey(fold(item)).split(' ')]), item, itemWords }
+}
+
+/** Butters that are no kind of butter: "the butter" is not the almond butter. */
+const NO_BUTTER = new Set('peanut almond cashew hazelnut pecan walnut pistachio macadamia nut seed sunflower sesame cocoa shea apple cookie'.split(' '))
+
+/**
+ * True when a run of words in a step names what a line of the list names: all its words are in the
+ * line, and the last one is the thing itself there. "Butter" is not the butter beans, "cream" is not the
+ * cream of tartar, and "rice" is not the rice vinegar. A single general name counts too: "the pasta" is
+ * the gluten-free penne.
+ */
+function meansListed(run: readonly string[], line: ReadonlyArray<readonly string[]>): boolean {
+  const all = line.flat()
+  const last = run[run.length - 1]
+  const general = run.length === 1 ? GENERAL_NAMES[last] : undefined
+  if (general === undefined && !run.every((x) => all.includes(x))) return false
+  return line.some((w) =>
+    w.some((x, i) => {
+      if (x !== last && !general?.has(x)) return false
+      const next = w[i + 1]
+      if (next !== undefined && (next === 'of' || !KITCHEN_WORDS.has(next))) return false
+      return !(run.length === 1 && x === 'butter' && NO_BUTTER.has(w[i - 1]))
+    }),
+  )
 }
 
 /**
@@ -472,7 +503,7 @@ function readLine(text: string): Line {
  * run of words is in one line: "whole milk" is not the oat milk, and "soy sauce" is not soy milk and
  * tomato sauce. `texts` keeps "gluten-free" from reaching further than its own few words.
  */
-function readProse(folded: string, listed: ReadonlySet<string>, sources: ReadonlyArray<ReadonlySet<string>>): { texts: string[]; runs: string[][]; words: string[] } {
+function readProse(folded: string, listed: ReadonlySet<string>, sources: ReadonlyArray<ReadonlyArray<readonly string[]>>): { texts: string[]; runs: string[][]; words: string[] } {
   const texts: string[] = []
   const runs: string[][] = []
   const words: string[] = []
@@ -490,7 +521,7 @@ function readProse(folded: string, listed: ReadonlySet<string>, sources: Readonl
       let end = i
       while (end < w.length && (marks[end] === 'food' || (w[end] === 'of' && marks[end + 1] === 'food'))) end++
       const run = w.slice(i, end)
-      if (sources.some((s) => run.every((x) => s.has(x)))) text += ' ; xx ; '
+      if (sources.some((s) => meansListed(run, s))) text += ' ; xx ; '
       else {
         text += ` ${run.join(' ')} `
         runs.push(run.filter((x) => x !== 'of' || run.length > 2))
@@ -526,11 +557,11 @@ function covered(name: string, lines: readonly Line[]): boolean {
 }
 
 function usedInStep(name: string, step: string, lines: readonly Line[], review: Review): void {
-  const isMixed = MIXED_PRODUCTS.has(name)
-  if (!isMixed && !FOODS.has(name)) return
-  if (covered(name, lines)) return
-  if (BASICS.has(name) || (isMixed && DISHES.has(name))) review.unlisted(name)
-  else reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
+  const product = MIXED_PRODUCTS.has(name) || FOODS.has(name) || (isAllergenName(name) && !PARTS.has(name))
+  if ((!product && !DISHES.has(name)) || covered(name, lines)) return
+  // A sauce or a stew can be what the recipe itself makes, so it is shown and not rejected.
+  if (BASICS.has(name) || DISHES.has(name)) review.unlisted(name)
+  else if (!PARTS.has(name)) reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
 }
 
 /** "Chicken broth" in a step, with chicken and vegetable broth in the list: each word is listed, the product is not. */
@@ -553,9 +584,9 @@ class Review {
 
   ingredient(line: Line): void {
     const names = namesIn(line.itemWords)
-    const isFood = names.some((n) => FOODS.has(n) || MIXED_PRODUCTS.has(n) || n === 'water' || n === 'ice' || GENERAL_NAMES[n] !== undefined || isAllergenName(n))
+    const isFood = names.some((n) => DISHES.has(n) || PARTS.has(n) || FOODS.has(n) || MIXED_PRODUCTS.has(n) || n === 'water' || n === 'ice' || GENERAL_NAMES[n] !== undefined || isAllergenName(n))
     if (!isFood || line.itemWords.some((w) => !KNOWN.has(w))) this.add({ kind: 'unknown', name: line.item })
-    else if (names.some((n) => MIXED_PRODUCTS.has(n))) this.add({ kind: 'label', name: line.item })
+    else if (names.some((n) => MIXED_PRODUCTS.has(n) || (DISHES.has(n) && !FOODS.has(n)))) this.add({ kind: 'label', name: line.item })
   }
 
   unlisted(name: string): void {
@@ -575,5 +606,5 @@ class Review {
 }
 
 /** Names from the allergen and diet lists: known foods, although a household without that rule may have them. */
-const ALLERGEN_NAMES: ReadonlySet<string> = new Set([...Object.entries(ALLERGEN_ALIASES).flat(2), ...animalWords('vegan'), ...SCANNED_DIETS.flatMap((s) => [...scanWords(s)])].map((n) => wordsIn(n).join(' ')))
+const ALLERGEN_NAMES: ReadonlySet<string> = new Set([...Object.entries(ALLERGEN_ALIASES).flat(2), ...ANIMAL_NAMES, ...SCANNED_DIETS.flatMap((s) => [...scanWords(s)])].map((n) => wordsIn(n).join(' ')))
 const isAllergenName = (name: string): boolean => ALLERGEN_NAMES.has(name)
