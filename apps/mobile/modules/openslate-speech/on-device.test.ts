@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -10,14 +10,6 @@ import { describe, expect, it } from 'vitest'
  */
 const APP = join(import.meta.dirname, '../..')
 const LISTENER = 'modules/openslate-speech/ios/OnDeviceListener.swift'
-
-function filesBelow(dir: string, wanted: RegExp): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    if (name === 'node_modules' || name === 'Pods' || name === 'build') return []
-    const path = join(dir, name)
-    return statSync(path).isDirectory() ? filesBelow(path, wanted) : wanted.test(name) ? [path] : []
-  })
-}
 
 /** Without comments, so that a sentence about a call is not one. */
 const codeOf = (path: string): string => readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
@@ -35,7 +27,9 @@ function bodyOf(code: string, start: string): string {
 }
 const count = (code: string, wanted: RegExp): number => [...code.matchAll(wanted)].length
 
-const swift = filesBelow(join(APP, 'modules'), /\.(swift|m|mm|h)$/).map((path) => ({ file: relative(APP, path), code: codeOf(path) }))
+const swift = (readdirSync(join(APP, 'modules'), { recursive: true }) as string[])
+  .filter((name) => /\.(swift|m|mm|h)$/.test(name) && !/(^|\/)(node_modules|Pods|build)\//.test(name))
+  .map((name) => ({ file: `modules/${name}`, code: codeOf(join(APP, 'modules', name)) }))
 const listener = swift.find((s) => s.file === LISTENER)!.code
 
 describe('speech recognition stays on the device', () => {

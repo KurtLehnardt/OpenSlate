@@ -13,10 +13,11 @@ import { usePantryActions } from '../../hooks/mutations/usePantryMutations';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
 import { useChosenIdeas, useKnownNames, type AskedIdeas } from '../../hooks/useChosenIdeas';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
+import { useIdeaFacts } from '../../hooks/useIdeaFacts';
 import { logError } from '../../lib/logger';
 import { resolveMealPlanSettings } from '../../lib/meal-plan/settings';
 import { findByName } from '../../lib/pantry-view';
-import { DEVICE_FACTS, ideaCapabilities } from '../../lib/recipe-ideas/capabilities';
+import { ideaCapabilities } from '../../lib/recipe-ideas/capabilities';
 import {
   addChosen,
   chosenKey,
@@ -37,6 +38,8 @@ import {
   typedNames,
   typedProblem,
 } from '../../lib/recipe-ideas/chosen';
+import { MISSING_NOTE, MISSING_TITLE } from '../../lib/recipe-ideas/speak-words';
+import { stillOnHand } from '../../lib/recipe-ideas/stock';
 import { toWallClock } from '../../lib/wallclock';
 import { spacing, useAppTheme, type Palette } from '../../theme';
 import { createSuggestCache, type Suggestion } from '@skylite/shared';
@@ -46,8 +49,8 @@ const OFFERED_AT_FIRST = 24;
 const TOAST_MS = 8000;
 
 /**
- * "What can I make?" (docs/specs/recipe-ideas.md 5.2): choose what you have, from the pantry or by
- * typing, and see which of the family's own recipes use it. Nothing is written to the pantry
+ * "What can I make?" (docs/specs/recipe-ideas.md 5.2): choose what you have, from the pantry, by
+ * typing or by speaking, and see which of the family's own recipes use it. Nothing is written to the pantry
  * without the button below the list.
  */
 export default function WhatCanIMakeScreen() {
@@ -66,10 +69,12 @@ export default function WhatCanIMakeScreen() {
   // Lines of recipes that have been read, for the typing suggestions and the ideas.
   const [cache] = useState(createSuggestCache);
   const known = useKnownNames(cache);
-  const can = ideaCapabilities(DEVICE_FACTS);
+  const can = ideaCapabilities(useIdeaFacts());
 
   const [chosen, setChosen] = useState<readonly string[]>([]);
-  const [mode, setMode] = useState<'pantry' | 'type' | null>(null);
+  // "You said you don't have": for this search only. Never stored, and no food setting.
+  const [missing, setMissing] = useState<readonly string[]>([]);
+  const [mode, setMode] = useState<'pantry' | 'type' | 'speak' | null>(null);
   const [draft, setDraft] = useState('');
   const [asked, setAsked] = useState<AskedIdeas | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -77,7 +82,7 @@ export default function WhatCanIMakeScreen() {
   // Set by "Type" and "+ Add": the keyboard opens then, and not just because the screen opened with the field.
   const [focusField, setFocusField] = useState(false);
   // A list that was shown belongs to the chips it was made from: after a change, ask again.
-  const shown = asked && asked.chosen === chosen ? asked : null;
+  const shown = asked && asked.chosen === chosen && asked.missing === missing ? asked : null;
   const found = useChosenIdeas(shown, cache);
 
   // On a phone the list starts under the fold: after a tap it is scrolled to, and on iOS said.
@@ -114,11 +119,16 @@ export default function WhatCanIMakeScreen() {
       }),
     [],
   );
+  // The last word counts: what somebody adds is no longer missing.
+  const isBack = useCallback(
+    (names: readonly string[]) => setMissing((list) => (names.some((n) => isChosen(list, n)) ? list.filter((m) => !isChosen(names, m)) : list)),
+    [],
+  );
   useEffect(() => {
     if (mode !== 'pantry' || !offer || preselected.current) return;
     preselected.current = true;
-    addFromPantry(offer.soon);
-  }, [mode, offer, addFromPantry]);
+    addFromPantry(offer.soon.filter(stillOnHand(missing)));
+  }, [mode, offer, addFromPantry, missing]);
 
   // A wall is left open over night: what is shown must still be true. A list that is up is worked out again.
   useEffect(() => {
@@ -134,15 +144,30 @@ export default function WhatCanIMakeScreen() {
     setFocusField(true);
     field.current?.focus();
   };
+  const speak = useCallback(() => {
+    Keyboard.dismiss();
+    setMode('speak');
+  }, []);
   // What a person says they have, typed or otherwise: it stays whatever the pantry says.
   const add = useCallback((names: readonly string[]) => {
     for (const name of names) fromPantry.current.delete(chosenKey(name));
     setChosen((list) => addChosen(list, names));
-  }, []);
+    isBack(names);
+  }, [isBack]);
   const remove = useCallback((name: string) => {
     fromPantry.current.delete(chosenKey(name));
     setChosen((list) => removeChosen(list, name));
   }, []);
+  const addMissing = useCallback((names: readonly string[]) => {
+    for (const name of names) fromPantry.current.delete(chosenKey(name));
+    setMissing((list) => addChosen(list, names));
+    setChosen((list) => (names.some((n) => isChosen(list, n)) ? list.filter((c) => !isChosen(names, c)) : list));
+  }, []);
+
+  const offerTapped = (name: string) => {
+    addFromPantry([name]);
+    isBack([name]);
+  };
 
   const problem = mode === 'type' ? typedProblem(draft) : null;
   const addTyped = () => {
@@ -170,13 +195,15 @@ export default function WhatCanIMakeScreen() {
       setDraft('');
     }
     setChosen(list);
+    const without = typed.length > 0 ? missing.filter((m) => !isChosen(typed, m)) : missing;
+    setMissing(without);
     const now = toWallClock(new Date(), timezone);
     tapped.current = true;
-    setAsked({ chosen: list, minute: Number(now.slice(11, 13)) * 60 + Number(now.slice(14, 16)) });
+    setAsked({ chosen: list, missing: without, minute: Number(now.slice(11, 13)) * 60 + Number(now.slice(14, 16)) });
   };
 
   const open = (idea: Suggestion) => {
-    keepChosen(chosen);
+    keepChosen(chosen, missing);
     router.push({ pathname: '/recipe/[id]', params: { id: idea.recipeId, from: 'ideas' } });
   };
 
@@ -257,7 +284,9 @@ export default function WhatCanIMakeScreen() {
         <View style={styles.row}>
           {source('pantry', 'From the pantry', () => setMode('pantry'))}
           {source('type', 'Type', type)}
-          {can.speak === 'show' && Speak ? <Speak onAdd={add} /> : null}
+          {can.speak === 'show' && Speak ? (
+            <Speak onAdd={add} onMissing={addMissing} known={known} selected={mode === 'speak'} onSelect={speak} />
+          ) : null}
           {can.photo === 'show' && Photo ? <Photo onAdd={add} /> : null}
         </View>
 
@@ -297,7 +326,7 @@ export default function WhatCanIMakeScreen() {
             <Text style={styles.label}>
               {offer.all.length === 0 ? 'The pantry has nothing to choose. Type what you have.' : 'In the pantry (tap to add)'}
             </Text>
-            <IngredientChips names={visibleOffer} chosen={false} onPress={(name) => addFromPantry([name])}>
+            <IngredientChips names={visibleOffer} chosen={false} onPress={offerTapped}>
               {offered.length > visibleOffer.length ? (
                 <TouchableOpacity
                   style={styles.link}
@@ -329,6 +358,15 @@ export default function WhatCanIMakeScreen() {
               </TouchableOpacity>
             ) : null}
           </IngredientChips>
+          {missing.length > 0 ? (
+            <>
+              <Text style={styles.heading} accessibilityRole="header">
+                {MISSING_TITLE}
+              </Text>
+              <Text style={styles.label}>{MISSING_NOTE}</Text>
+              <IngredientChips names={missing} chosen missing onPress={(name) => setMissing((list) => removeChosen(list, name))} />
+            </>
+          ) : null}
           <TouchableOpacity
             style={[styles.show, { backgroundColor: accent }, !canShow && styles.disabled]}
             onPress={showIdeas}

@@ -7,11 +7,13 @@ import type { PantryItemRecord } from '../db/rows'
 import { unreadableEntries } from '../meal-plan/apply'
 import { foodCheck, leftOutFoods, MAX_IDEAS } from './chosen'
 import { mealHistorySteps, type MealHistoryRows } from './history'
-import { ideaStock } from './stock'
+import { ideaStock, stillOnHand } from './stock'
 import { historyThrough, ideaRecipe, type FoodSettings, type IdeaRecipe } from './suggestions'
 
 export interface ChosenSources {
   chosen: readonly string[]
+  /** "You said you don't have": not on hand for this search, whatever the pantry says. */
+  missing?: readonly string[]
   /** Minutes since midnight in the household's timezone. */
   minute: number
   today: string
@@ -58,7 +60,7 @@ export function* chosenSteps(sources: ChosenSources, caches: ChosenCaches): Gene
   const job = startSuggestMeals(
     {
       recipes,
-      ...ideaStock(sources.pantry, food.staples),
+      ...ideaStock(sources.pantry, food.staples, stillOnHand(sources.missing ?? [], chosen)),
       today,
       minuteOfDay: sources.minute,
       history,

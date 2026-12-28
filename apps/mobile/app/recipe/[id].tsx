@@ -28,19 +28,21 @@ import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
-import { keptChosen } from '../../lib/recipe-ideas/chosen';
+import { keptChosen, keptMissing } from '../../lib/recipe-ideas/chosen';
+import { ideaStock, stillOnHand } from '../../lib/recipe-ideas/stock';
 import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
 import { PantryToast } from '../../components/pantry/PantryToast';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
 import { useAddedToast } from '../../hooks/useAddedToast';
 import { householdTodayKey } from '../../lib/dates';
 import { markRecipeStock, stockLabel, stockOfIngredient } from '../../lib/meal-plan/recipe-stock';
-import { effectiveStaples, resolveMealPlanSettings } from '../../lib/meal-plan/settings';
+import { resolveMealPlanSettings } from '../../lib/meal-plan/settings';
 
 export default function RecipeDetailScreen() {
   const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
   // Opened from "What can I make?": what was chosen there counts as on hand, so both screens show the same numbers.
   const [chosen] = useState(() => (from === 'ideas' ? keptChosen() : undefined));
+  const [saidMissing] = useState(() => (from === 'ideas' ? keptMissing() : undefined));
   const router = useRouter();
   const queryClient = useQueryClient();
   const { household, timezone } = useHousehold();
@@ -71,18 +73,13 @@ export default function RecipeDetailScreen() {
   const todayKey = householdTodayKey(timezone);
   const stock = useMemo(() => {
     if (!recipe || pantry === undefined) return null;
-    const staples = effectiveStaples(
-      resolveMealPlanSettings(household?.settings).staples,
-      pantry.filter((p) => p.is_staple).map((p) => p.name)
-    );
     return markRecipeStock({
       recipe,
-      pantry: pantry.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
-      staples,
+      ...ideaStock(pantry, resolveMealPlanSettings(household?.settings).staples, stillOnHand(saidMissing ?? [], chosen)),
       chosen,
       date: todayKey,
     });
-  }, [recipe, pantry, household?.settings, chosen, todayKey]);
+  }, [recipe, pantry, household?.settings, chosen, saidMissing, todayKey]);
 
   // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = () => {
@@ -397,6 +394,7 @@ export default function RecipeDetailScreen() {
         onClose={() => setShowMissing(false)}
         recipeId={recipe.id}
         chosen={chosen}
+        saidMissing={saidMissing}
         onAdded={handleMissingAdded}
       />
       <PantryToast toast={toast} onDismiss={dismissToast} />

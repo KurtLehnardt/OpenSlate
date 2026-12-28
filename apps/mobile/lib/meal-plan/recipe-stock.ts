@@ -17,7 +17,8 @@ import type { Repos } from '../db/repos/types'
 import type { RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from './apply'
 import { buildWeekGroceries, type WeekGroceries, type WeekGroceriesError } from './week-groceries'
-import { effectiveStaples, resolveMealPlanSettings } from './settings'
+import { ideaStock, stillOnHand } from '../recipe-ideas/stock'
+import { resolveMealPlanSettings } from './settings'
 
 /** The two states the recipe screen shows. A line that is no ingredient (a heading) has neither. */
 export type StockStatus = 'in_pantry' | 'missing'
@@ -127,6 +128,8 @@ export interface RecipeOptions {
   date?: string | null
   /** Ingredients somebody said they have ("What can I make?"): not to buy. */
   chosen?: readonly string[]
+  /** Ingredients somebody said they don't have: to buy, whatever the pantry and the staples say. */
+  saidMissing?: readonly string[]
 }
 
 /** Read the recipe, the pantry, the staples and the list, and build the preview of the missing ingredients. Writes nothing. */
@@ -138,11 +141,8 @@ export async function loadRecipeGroceries(options: RecipeOptions): Promise<Recip
   if (!recipe || recipe.household_id !== household.id) return { ok: false, error: { code: 'recipe_missing', message: 'This recipe is gone.' } }
 
   const pantryRows = await repos.pantry.list(household.id)
-  const staples = effectiveStaples(
-    resolveMealPlanSettings(household.settings).staples,
-    pantryRows.filter((p) => p.is_staple).map((p) => p.name)
-  )
-  const pantry = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
+  const onHand = stillOnHand(options.saidMissing ?? [], options.chosen)
+  const { pantry, staples } = ideaStock(pantryRows, resolveMealPlanSettings(household.settings).staples, onHand)
   const found = await repos.lists.get(options.listId)
   const list = found && found.household_id === household.id ? found : null
   const items = list ? await repos.listItems.list(list.id) : []
