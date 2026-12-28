@@ -192,7 +192,7 @@ export interface Idea extends Suggestion {
 export function ingredientsKnown(recipe: IdeaRecipe): boolean {
   const read = readIngredients(recipe.ingredients)
   if (!read.every((e) => e.readable)) return false
-  return read.flatMap((e) => e.lines).some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== '')
+  return read.some((e) => e.lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== ''))
 }
 
 /** The same by id, each recipe looked at once and only when it is asked for. A recipe that is not there is not known. */

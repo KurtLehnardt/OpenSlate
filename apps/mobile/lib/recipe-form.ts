@@ -33,12 +33,14 @@ export interface StoredIngredient {
   /** Its lines as the planner reads them ("2 cups flour"), usually one. */
   lines: string[]
   /** Text elsewhere in the entry. The food rules must see it. It is no ingredient to buy. */
-  unreadText: string[]
+  unreadText: readonly string[]
   /** False when the entry has no text where the ingredient belongs. What else was found is a guess, so a person must look. */
   readable: boolean
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+const NONE: readonly string[] = []
 
 /** Every text inside a value, each by itself: "peanut" and "free range eggs" joined would read as "peanut free". */
 function textsIn(value: unknown): string[] {
@@ -52,14 +54,22 @@ function textsIn(value: unknown): string[] {
   return out
 }
 
+const amountText = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && v !== 0 ? String(v) : '')
+
 function readEntry(entry: unknown): StoredIngredient {
-  if (typeof entry === 'string') return { entry, lines: isText(entry) ? [entry] : [], unreadText: [], readable: isText(entry) }
-  const { item, quantity, unit, ...others } = (entry ?? {}) as Record<string, unknown>
+  if (typeof entry === 'string') return { entry, lines: isText(entry) ? [entry] : [], unreadText: NONE, readable: isText(entry) }
+  const fields = (entry ?? {}) as Record<string, unknown>
+  const { item } = fields
   if (typeof item !== 'string') return { entry, lines: [], unreadText: textsIn(entry), readable: false }
-  const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' && v !== 0 ? String(v) : '')
-  const lines = ingredientsToText([{ item, quantity: text(quantity), unit: text(unit) }]).split('\n').filter(isText)
-  const beside = [typeof quantity === 'string' ? null : quantity, typeof unit === 'string' ? null : unit, others]
-  return { entry, lines, unreadText: textsIn(beside), readable: isText(item) }
+  const text = ingredientsToText([{ item, quantity: amountText(fields.quantity), unit: amountText(fields.unit) }])
+  // Every ingredient of every recipe comes by here for each calculation, so a healthy one makes no lists that stay empty.
+  let unreadText = NONE
+  for (const key in fields) {
+    const isAmount = key === 'quantity' || key === 'unit'
+    if (key !== 'item' && !(isAmount && typeof fields[key] === 'string')) unreadText = [...unreadText, ...textsIn(fields[key])]
+  }
+  const readable = isText(item)
+  return { entry, lines: readable && !text.includes('\n') ? [text] : text.split('\n').filter(isText), unreadText, readable }
 }
 
 /**

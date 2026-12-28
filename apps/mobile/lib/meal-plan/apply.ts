@@ -223,13 +223,17 @@ const slotKey = (date: string, slot: string) => `${date}\u0000${slot}`
 
 /** The recipe row as the planner and the grocery helper read it. Recipes carry no servings locally. */
 export function toPlannerRecipe(r: Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>): PlannerRecipe {
-  const read = readIngredients(r.ingredients)
-  const unreadText = read.flatMap((e) => e.unreadText)
+  const ingredients: string[] = []
+  const unreadText: string[] = []
+  for (const entry of readIngredients(r.ingredients)) {
+    ingredients.push(...entry.lines)
+    unreadText.push(...entry.unreadText)
+  }
   const tags = Array.isArray(r.tags) ? r.tags : []
   return {
     id: r.id,
     title: r.title,
-    ingredients: read.flatMap((e) => e.lines),
+    ingredients,
     ...(unreadText.length > 0 ? { unreadText } : {}),
     tags,
     ...(isFavorite(tags) ? { favorite: true } : {}),
