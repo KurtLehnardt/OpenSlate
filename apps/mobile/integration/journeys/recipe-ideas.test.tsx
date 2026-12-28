@@ -37,7 +37,7 @@ const plannedAfter = (app: App, date: string) =>
 
 /** The Swap buttons of the sheet: one for each proposal, naming its day and dish. */
 const proposals = () =>
-  [...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label')!).filter((l) => l.startsWith('Swap '))
+  Array.from(document.querySelectorAll('[aria-label]'), (e) => e.getAttribute('aria-label')!).filter((l) => l.startsWith('Swap '))
 
 /** A second of the app's clock in small steps: React draws between them, as on a device (app.advance draws once, at the end). */
 const inSteps = async () => {

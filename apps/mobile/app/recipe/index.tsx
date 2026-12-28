@@ -18,7 +18,6 @@ import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
 import { useDeleteRecipe, useToggleFavorite } from '../../hooks/mutations/useMealMutations';
 import { confirmDelete } from '../../lib/delete-guard';
 import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
-import { isFavorite } from '../../lib/recipe-ideas/favorite';
 import type { Recipe } from '@skylite/shared';
 
 /**
