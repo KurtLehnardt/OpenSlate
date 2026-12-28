@@ -70,6 +70,6 @@ describe('the privacy documents and the AI provider', () => {
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
     expect(users).toEqual([])
     expect(documents.policy).toContain('No screen of this version sends anything else to Anthropic.')
-    expect(read('apps/mobile/store/review-notes.md')).toContain('No AI feature is in the app yet')
+    expect(read('apps/mobile/store/review-notes.md')).toContain('In this version it only tests the key. No recipe or family data is sent.')
   })
 })

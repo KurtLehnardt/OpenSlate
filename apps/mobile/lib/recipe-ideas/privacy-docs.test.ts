@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { SOURCE_LABEL } from './new-recipe-words'
 import { FIRST_WORD_MS, LIMIT_MS, SILENCE_MS } from './listening'
 
 const repo = join(import.meta.dirname, '../../../..')
@@ -52,5 +53,30 @@ describe('privacy documents: speaking ingredients', () => {
     expect(review).toMatch(/Microphone and Speech Recognition \(only after tapping Speak/)
     // App Store Connect takes 4,000 characters.
     expect(review.split('```')[1].length).toBeLessThan(4000)
+  })
+})
+
+describe("privacy documents: recipes by Apple's model on the device", () => {
+  const policy = read('PRIVACY.md')
+  const part1 = policy.slice(policy.indexOf('## Part 1'), policy.indexOf('## Part 2: the web app\n'))
+  const store = (file: string) => read(`apps/mobile/store/${file}`)
+
+  it('the build has the feature, so no document may deny it', () => {
+    expect(existsSync(join(repo, 'apps/mobile/modules/openslate-foundation-models/ios/OnDeviceModel.swift'))).toBe(true)
+    expect(SOURCE_LABEL).toContain('Apple Intelligence')
+    for (const file of ['review-notes.md', 'app-store-listing.md', 'README.md', 'data-safety.md', 'app-privacy.md']) {
+      expect(store(file), file).not.toMatch(/No AI (feature is in|writes or shows)/)
+      expect(store(file), file).toMatch(/Apple's on-device model/)
+    }
+  })
+
+  it('PRIVACY.md: off by default, on the device only, what the model gets, and when a recipe is stored', () => {
+    expect(part1).toMatch(/a parent can let Apple's language model write a new recipe \(off by default\)/)
+    expect(part1).toMatch(/It does not use Apple's servers for this/)
+    expect(part1).toMatch(/your family's diets and foods to leave out, and your wish/)
+    expect(part1).toMatch(/held in memory only and are never written to a log/)
+    expect(part1).toMatch(/stored only if you tap Save, and is then marked "Written by AI"/)
+    expect(part1).toMatch(/The check can miss something/)
+    expect(part1).toMatch(/a shared family display asks for the PIN every time/)
   })
 })

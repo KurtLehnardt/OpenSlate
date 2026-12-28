@@ -113,9 +113,10 @@ Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 > new build.
 >
 > **AI with your own key is not in the description on purpose.** It is in Labs,
-> off by default, and in this version it only stores and tests a key. Do not
-> name AI in the description, the keywords or the screenshots until a build has
-> a feature that uses it. The review notes and the privacy answers do name it.
+> off by default, and in this version it only stores and tests a key. Recipes by
+> Apple's on-device model are not in it either: they are off by default and exist
+> only on devices with Apple Intelligence, so most readers would look for them in
+> vain. The review notes and the privacy answers do name both.
 >
 > **No Terms of service line.** `https://skylite.app/terms` did not resolve when
 > checked on 2026-12-22, and a dead link in the description invites a
@@ -247,9 +248,13 @@ rating 16+.
 ### Mature Themes / Medical or Wellness / Sexuality or Nudity / Violence / Chance-Based Activities
 All **None** or **No**. The app ships no editorial content of any kind: every
 word on screen is either interface text or something a household member
-typed. No AI writes or shows anything in this version: AI with your own key
-(Labs, off by default) only stores and tests a key. **Answer the questionnaire
-again before the first build in which an AI model writes something.** Stars and rewards are a chore
+typed, with one exception. On a device with Apple Intelligence, a parent can let
+Apple's on-device model write a recipe (off by default, each request by a
+parent). Its text is a recipe, it is checked against the family's food settings,
+and a person reads it before it is saved. It gives no health advice, and there is no
+chat. AI with your own key (Labs, off by default) only stores and tests a key.
+**This is the first build in which an AI model writes something: the owner answers the
+questionnaire again before submitting it, with this paragraph at hand.** Stars and rewards are a chore
 chart, not a contest, gambling or loot box: nothing is random and nothing is
 bought.
 

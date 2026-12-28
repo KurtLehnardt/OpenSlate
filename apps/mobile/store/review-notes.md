@@ -30,7 +30,8 @@ WHERE EACH FEATURE IS
 OFF BY DEFAULT
 - Weather (More > Calendars & weather > Weather): when turned on, the town the user types and a rounded location (about 1 km) are sent to Open-Meteo, a free weather service with no account.
 - Labs > Kroger grocery cart (More > Help & about > Labs): an experimental feature for Kroger shoppers in the United States. It needs a Kroger account, so it can be skipped; nothing else depends on it. If tested: turn it on, open More > Tasks & meals > Grocery store, tap Sign in with Kroger (Kroger's own sign-in page opens in a system sheet), choose a store by ZIP code, then open a shopping list and tap Send to Kroger. The app adds items to the user's Kroger cart and never checks out or takes payment. List item names go straight from the device to Kroger; the sign-in code and renewal token pass through the developer's token server, which stores nothing.
-- Labs > AI with your own key: an experimental setting for parents. It needs a Security PIN and the user's own Anthropic API key, so it can be skipped; nothing else depends on it. It opens More > Tasks & meals > AI with your own key, which first shows what is sent to Anthropic and asks for consent. In this version it only tests the key. No AI feature is in the app yet, and no recipe or family data is sent.
+- Labs > AI with your own key: an experimental setting for parents. It needs a Security PIN and the user's own Anthropic API key, so it can be skipped; nothing else depends on it. It opens More > Tasks & meals > AI with your own key, which first shows what is sent to Anthropic and asks for consent. In this version it only tests the key. No recipe or family data is sent.
+- Recipe ideas (More > Tasks & meals), on devices with Apple Intelligence: a parent can turn on recipes by Apple's on-device model. Nothing is sent.
 
 PERMISSIONS
 Notifications (only when a reminder is turned on), Calendars (only after tapping Allow calendar access), Camera (only for Take a photo when importing a recipe or events), Face ID (only for Forgot PIN), Microphone and Speech Recognition (only after tapping Speak on What can I make?; recognition runs on the device only, audio is never stored or sent, and the button is hidden where the device cannot do that). Photos use the system picker. Location is not used.
@@ -73,6 +74,8 @@ above** / **No** to proprietary or non-standard encryption.
   account, so it can be skipped; nothing else depends on it. List item names
   go straight from the device to Kroger, and nothing goes through the
   developer."
+- Recipes by Apple's model: the reviewer needs a device with Apple Intelligence. On any other
+  device there is no switch and no button, which is intended.
 - AI with your own key: the Notes say that this version only tests the key. When
   a build has a screen that sends recipe data, change that sentence, say how to
   reach the feature and that consent is asked first (Guideline 5.1.2(i)), and
