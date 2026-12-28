@@ -150,6 +150,7 @@ const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard'
 const SHELLFISH = [
   // Neither a crustacean nor a mollusc, but sold and cooked as one of them.
   'sea urchin', 'sea cucumber',
+  'snail', 'escargot', 'periwinkle', 'crawdad', 'barnacle', 'scungilli',
   'shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'crayfish', 'langoustine', 'scampi', 'crawfish', 'mussel', 'clam', 'oyster', 'squid',
   'calamari', 'octopus', 'abalone', 'cockle', 'krill', 'seafood',
   // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
@@ -174,7 +175,8 @@ const FISH = [
   'sole', 'flounder', 'mahi mahi', 'grouper', 'monkfish', 'whitefish', 'whiting', 'branzino', 'barramundi', 'walleye', 'turbot', 'plaice', 'sprat', 'kipper', 'lox',
   'gravlax', 'hake', 'pollack', 'rockfish', 'tilefish', 'sturgeon', 'smelt', 'unagi', 'hamachi', 'ikura', 'tobiko', 'masago', 'bottarga', 'katsuobushi', 'garum',
   'colatura', 'nam pla', 'nuoc mam', 'patis', 'bouillabaisse', 'caesar dressing', 'bacalao', 'bacalhau', 'baccala', 'poisson', 'pescado', 'pesce', 'fisch', 'lachs',
-  'saumon', 'thon', 'atun', 'tonno', 'merluza', 'anchoa', 'anchois', 'acciuga',
+  'pike', 'skate wing', 'arctic char', 'orange roughy', 'swai', 'basa', 'wahoo', 'escolar', 'lutefisk', 'taramasalata', 'john dory', 'rollmop', 'whitebait', 'bluefin', 'sashimi',
+  'bagna cauda', 'nuoc cham', 'saumon', 'thon', 'atun', 'tonno', 'merluza', 'anchoa', 'anchois', 'acciuga',
 ]
 const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybean', 'soya', 'shoyu', 'teriyaki', 'hoisin', 'natto', 'bean curd', 'yuba', 'okara',
   // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.

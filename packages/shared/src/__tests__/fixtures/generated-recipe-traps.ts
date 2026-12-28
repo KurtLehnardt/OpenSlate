@@ -153,8 +153,8 @@ export interface RecipeTrap {
   why: string
   rules: FoodConstraints
   recipe: unknown
-  /** What must come out: the code of the rejection, or the name (or word) that must be listed. */
-  expect: { reject: string } | { list: string } | { pass: true }
+  /** What must come out: the code of the rejection, the name (or word) that must be listed and ticked, or one that is only shown. */
+  expect: { reject: string } | { list: string } | { shown: string } | { pass: true }
 }
 
 const nuts = { excludeIngredients: ['peanut', 'tree nut'] }
@@ -188,6 +188,9 @@ export const RECIPE_TRAPS: RecipeTrap[] = [
   { why: 'half and half in a step', rules: { excludeIngredients: ['dairy'] }, recipe: step('Stir in the half & half.'), expect: { reject: 'left_out' } },
   { why: 'toast as food', rules: { excludeIngredients: ['gluten'] }, recipe: step('Serve on toast.'), expect: { reject: 'left_out' } },
   { why: 'toast as food after and', rules: { excludeIngredients: ['gluten'] }, recipe: step('Serve with beans and toast.', '1 cup black beans'), expect: { reject: 'left_out' } },
+  { why: 'a dip that is not listed', rules: nuts, recipe: step('Serve with the dip.'), expect: { list: 'dip' } },
+  { why: 'dip and wrap as verbs', rules: nuts, recipe: step('Dip the zucchini in the olive oil and wrap it in foil.'), expect: { pass: true } },
+  { why: 'char as a fish', rules: { excludeIngredients: ['fish'] }, recipe: step('Stir in the char.'), expect: { list: 'char' } },
   { why: 'mince as food', rules: { dietaryRestrictions: ['vegetarian'] }, recipe: step('Brown the mince.'), expect: { reject: 'diet' } },
   { why: 'dough from nothing in the list', rules: { excludeIngredients: ['gluten'] }, recipe: step('Unroll the dough and add the zucchini.'), expect: { reject: 'left_out' } },
   { why: 'pizza dough is never the mixture', rules: { excludeIngredients: ['gluten'] }, recipe: step('Unroll the pizza dough.', '1 cup almond flour'), expect: { reject: 'left_out' } },
@@ -228,7 +231,11 @@ export const RECIPE_TRAPS: RecipeTrap[] = [
   { why: 'a food in a step that is not in the list', rules: {}, recipe: step('Stir in the chickpeas.'), expect: { reject: 'not_listed' } },
   { why: 'served with something that is not in the list', rules: nuts, recipe: step('Serve with rice.'), expect: { reject: 'not_listed' } },
   { why: 'another product of a listed food', rules: nuts, recipe: step('Pour in the chicken broth.', '1 lb chicken thighs', '2 cups vegetable broth'), expect: { list: 'chicken broth' } },
-  { why: 'pepper that is not listed', rules: nuts, recipe: step('Season with pepper.'), expect: { list: 'pepper' } },
+  { why: 'the food stands after the comma', rules: nuts, recipe: plus('1 lb boneless, skinless chicken thighs'), expect: { pass: true } },
+  { why: 'the product stands after the comma', rules: nuts, recipe: plus('2 cups thick, smooth curry paste'), expect: { list: 'thick' } },
+  { why: 'sprinkle as a verb', rules: nuts, recipe: step('Sprinkle with feta.', '1/2 cup feta'), expect: { pass: true } },
+  { why: 'sprinkles as food', rules: nuts, recipe: step('Top with sprinkles.'), expect: { reject: 'not_listed' } },
+  { why: 'pepper that is not listed', rules: nuts, recipe: step('Season with pepper.'), expect: { shown: 'pepper' } },
   { why: 'a sauce that the recipe may make itself', rules: nuts, recipe: step('Spoon the sauce over the zucchini.'), expect: { list: 'sauce' } },
   { why: 'water needs no line', rules: nuts, recipe: step('Add a splash of water and simmer.'), expect: { pass: true } },
 

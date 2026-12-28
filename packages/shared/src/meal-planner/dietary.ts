@@ -109,6 +109,7 @@ export type GeneratedScan = WordScan | 'low-carb' | 'paleo'
 
 /** Pork, what is made from it, and gelatin (usually pork). Sausage is left out unless qualified: "turkey sausage" cannot be told from pork. */
 const PORK = [
+  'gammon',
   'pork', 'bacon', 'ham', 'lard', 'gelatin', 'gelatine', 'prosciutto', 'pancetta', 'pepperoni', 'salami', 'chorizo', 'guanciale', 'capicola', 'capocollo',
   'coppa', 'soppressata', 'nduja', 'jamon', 'speck', 'carnitas', 'lardon', 'lardo', 'chicharron', 'chicharrones', 'sausage', 'kielbasa', 'bratwurst',
   'andouille', 'mortadella', 'bologna', 'baloney', 'hot dog', 'hotdog', 'frankfurter', 'wiener', 'liverwurst', 'wurst', 'sobrasada', 'lap cheong', 'boudin',
@@ -121,19 +122,23 @@ const ALCOHOL = [
   'sangria', 'sambuca', 'limoncello', 'kahlua', 'baileys', 'triple sec', 'cointreau', 'grand marnier', 'campari', 'aperol', 'absinthe', 'pernod', 'ouzo', 'grappa', 'pisco', 'mezcal',
   'soju', 'shaoxing', 'riesling', 'chardonnay', 'merlot', 'cabernet', 'pinot noir', 'pinot grigio', 'sauvignon', 'chianti', 'madeira', 'pilsner', 'frangelico', 'nocino', 'hard cider',
 ]
-const NOT_KOSHER = ['catfish', 'eel', 'unagi', 'anago', 'rabbit', 'hare', 'shark', 'monkfish', 'sturgeon', 'caviar', 'camel', 'horse', 'frog', 'snail', 'escargot']
+const NOT_KOSHER = ['catfish', 'eel', 'unagi', 'anago', 'rabbit', 'hare', 'shark', 'monkfish', 'sturgeon', 'caviar', 'camel', 'horse', 'frog', 'snail', 'escargot', 'alligator', 'crocodile', 'gammon']
 const KETO = [
   'pasta', ...PASTA_SHAPES, 'noodle', 'bread', 'breadcrumb', 'crouton', 'panko', 'rice', 'sugar', 'potato', 'bun', 'bagel', 'tortilla', 'cracker',
   'flour', 'honey', 'maple syrup', 'agave', 'molasses', 'oat', 'oatmeal', 'granola', 'cereal', 'corn', 'cornstarch', 'corn starch', 'cornmeal', 'bean',
   'garbanzo', 'chickpea', 'lentil', 'quinoa', 'banana', 'ketchup', 'raisin',
+  'polenta', 'grit', 'corn syrup', 'grape', 'mango', 'date', 'pineapple', 'fruit juice', 'orange juice', 'apple juice', 'grape juice', 'french fry', 'hash brown', 'tater tot',
 ]
 
 const LOW_CARB = [
   'pasta', ...PASTA_SHAPES, 'noodle', 'bread', 'breadcrumb', 'crouton', 'panko', 'rice', 'sugar', 'potato', 'bun', 'bagel', 'tortilla', 'cracker', 'flour',
+  'agave', 'honey', 'maple syrup', 'corn syrup', 'french fry', 'hash brown', 'tater tot', 'fruit juice', 'orange juice', 'apple juice', 'grape juice',
   'oat', 'oatmeal', 'granola', 'cereal', 'corn', 'cornstarch', 'corn starch', 'cornmeal', 'polenta', 'grit', 'bulgur', 'barley', 'farro', 'millet', 'pita', 'naan',
 ]
+/** Few carbohydrates is another rule than no grain: potatoes, honey and fruit are paleo. */
+const PALEO_SWEET: ReadonlySet<string> = new Set(['potato', 'agave', 'honey', 'maple syrup', 'french fry', 'hash brown', 'tater tot', 'fruit juice', 'orange juice', 'apple juice', 'grape juice'])
 const PALEO = [
-  ...LOW_CARB.filter((w) => w !== 'potato'), 'quinoa', 'wheat', 'rye', 'spelt', 'sorghum', 'soy', 'soy sauce', 'tofu', 'tempeh', 'edamame', 'miso', 'tamari', 'bean', 'lentil', 'chickpea',
+  ...LOW_CARB.filter((w) => !PALEO_SWEET.has(w)), 'quinoa', 'wheat', 'rye', 'spelt', 'sorghum', 'soy', 'soy sauce', 'tofu', 'tempeh', 'edamame', 'miso', 'tamari', 'bean', 'lentil', 'chickpea',
   'garbanzo', 'peanut', 'hummus', 'milk', 'butter', 'cheese', 'cream', 'yogurt', 'corn syrup', 'canola oil', 'soybean oil',
 ]
 
@@ -145,6 +150,7 @@ const compile = (words: readonly string[], safe: readonly string[]) => ({
 })
 /** Low carb stand-ins that contain a staple's name. */
 const KETO_SAFE = [
+  'grape tomato', 'grape leaf', 'date night',
   'cauliflower rice', 'riced cauliflower', 'broccoli rice', 'cauli rice', 'shirataki rice', 'konjac rice', 'shirataki noodle', 'konjac noodle',
   'zucchini noodle', 'kelp noodle', 'sugar free', 'sugar snap', 'rice vinegar', 'rice wine vinegar', 'sugar substitute', 'spaghetti squash', 'no sugar added',
   'keto bread', 'keto pasta', 'keto noodle', 'keto tortilla', 'keto bun', 'keto bagel', 'keto wrap', 'keto cracker', 'low carb bread', 'low carb pasta',

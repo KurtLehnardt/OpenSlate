@@ -110,14 +110,16 @@ export interface RecipeCheckOptions {
   edited?: boolean
 }
 
-class Rejection extends Error {
-  constructor(readonly problem: RecipeProblem) {
-    super(problem.code)
-  }
+/** What `reject` throws. No class: `instanceof` of a class that extends Error depends on how the app is compiled. */
+interface Rejection {
+  rejected: RecipeProblem
 }
 const reject = (problem: RecipeProblem): never => {
-  throw new Rejection(problem)
+  const thrown: Rejection = { rejected: problem }
+  throw thrown
 }
+const problemOf = (thrown: unknown): RecipeProblem =>
+  typeof thrown === 'object' && thrown !== null && 'rejected' in thrown ? (thrown as Rejection).rejected : { code: 'failed' }
 
 /**
  * Check a recipe that a model wrote against the family's food settings. `recipe` is whatever the model
@@ -127,7 +129,7 @@ export function checkGeneratedRecipe(recipe: unknown, rules: FoodConstraints, op
   try {
     return check(recipe, familyRules(rules), options.edited === true)
   } catch (err) {
-    return { ok: false, problem: err instanceof Rejection ? err.problem : { code: 'failed' } }
+    return { ok: false, problem: problemOf(err) }
   }
 }
 
@@ -323,7 +325,7 @@ function piecesOf(folded: string): Piece[] {
 
 /** Words that can stand after a verb. "Toast the bread", not "toast with jam". */
 const AFTER_VERB = new Set('the a an each all it them your both this these until out up remaining together'.split(' '))
-const AFTER_FIRST_VERB = new Set([...AFTER_VERB, ...'in for over lightly gently about briefly some any half finely'.split(' ')])
+const AFTER_FIRST_VERB = new Set([...AFTER_VERB, ...'in for over tightly lightly gently about briefly some any half finely'.split(' ')])
 const BEFORE_VERB = new Set('and then to or gently lightly finely now just carefully'.split(' '))
 /** What a flour or a starch makes. In the steps these mean the mixture, when something in the list can make one. */
 const MIXTURES = new Set(['batter', 'dough', 'crust'])
@@ -343,7 +345,9 @@ function markWords(w: readonly string[], listed: ReadonlySet<string>): Mark[] {
     else if (ACTION_WORDS.has(x) && i + 1 < w.length) {
       const next = w[i + 1]
       const first = i === 0 && (AFTER_FIRST_VERB.has(next) || (!KITCHEN_WORDS.has(next) && KNOWN.has(next)))
-      if (first || (i > 0 && BEFORE_VERB.has(w[i - 1]) && AFTER_VERB.has(next))) marks[i] = 'kitchen'
+      const sprinkling = x === 'sprinkle' && next !== 'on' && (i === 0 || BEFORE_VERB.has(w[i - 1]))
+      const timed = next === 'for' && (i === 0 || BEFORE_VERB.has(w[i - 1])) && (i + 2 === w.length || w.includes('minute') || w.includes('second'))
+      if (first || sprinkling || timed || (i > 0 && BEFORE_VERB.has(w[i - 1]) && AFTER_VERB.has(next))) marks[i] = 'kitchen'
     }
     if (!whole[i] && MIXTURES.has(x) && [...MAKES_MIXTURE].some((m) => listed.has(m))) marks[i] = 'kitchen'
   })
@@ -446,7 +450,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
   if (named.length < MIN_GENERATED_INGREDIENTS) reject({ code: 'form', what: 'ingredients', text: '' })
 
   // 3. The description and the steps: the same rules, and every food must be in the list.
-  const review = new Review()
+  const review = createReview()
   for (const line of named) review.ingredient(line, family.watches)
   const listed = new Set(named.flatMap((l) => l.words))
   const sources = [...named.map((l) => l.pieces), piecesOf(fold(title)).map((p) => p.words)]
@@ -463,6 +467,7 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
       pairsInStep(run, named, review)
     }
     review.unknownWords(prose.pieces, listed)
+    review.unknownNouns(prose.nouns, listed)
   }
   lookAtProse(given.description, description, false)
   given.steps.forEach((s, i) => lookAtProse(s, steps[i], true))
@@ -486,7 +491,8 @@ function check(input: unknown, family: FamilyRules, edited: boolean): RecipeChec
     ok: true,
     recipe,
     review: items,
-    mustConfirm: family.restricted && items.length > 0,
+    // Salt and pepper that the list forgot hold nothing a family leaves out. They are shown, and ask for no tick.
+    mustConfirm: family.restricted && items.some((i) => i.kind !== 'unlisted' || !BASICS.has(i.name)),
     unconfirmed: [...family.unconfirmed],
     removed: [...removed],
     cookThrough: breaksVegDiet('vegetarian', title, ingredients) || lines.some((l) => l.set.has('egg') || l.set.has('yolk')),
@@ -499,7 +505,9 @@ function readLine(text: string): Line {
   const words = pieces.flat()
   const header = isSectionHeader(text)
   const item = header ? '' : parseIngredientLine(text).item.trim()
-  const itemWords = piecesOf(fold(item)).flatMap((p) => p.words)
+  const inItem = piecesOf(fold(item)).flatMap((p) => p.words)
+  // "Boneless, skinless chicken thighs": the part before the comma names no food, so the whole line is read.
+  const itemWords = inItem.length > 0 && !header && inItem.every((w) => (QUALIFIERS.has(w) || KITCHEN_WORDS.has(w)) && !FOODS.has(w)) ? words : inItem
   if (!header && itemWords.length === 0) reject({ code: 'unreadable', text: text.slice(0, 80) })
   return { text, words, pieces, set: new Set([...words, ...ingredientStorageKey(fold(item)).split(' ')]), item, itemWords }
 }
@@ -535,15 +543,18 @@ function meansListed(run: readonly string[], line: ReadonlyArray<readonly string
  * run of words is in one line: "whole milk" is not the oat milk, and "soy sauce" is not soy milk and
  * tomato sauce. `texts` keeps "gluten-free" from reaching further than its own few words.
  */
-function readProse(folded: string, listed: ReadonlySet<string>, sources: ReadonlyArray<ReadonlyArray<readonly string[]>>): { texts: string[]; runs: string[][]; pieces: string[][] } {
+function readProse(folded: string, listed: ReadonlySet<string>, sources: ReadonlyArray<ReadonlyArray<readonly string[]>>): { texts: string[]; runs: string[][]; pieces: string[][]; nouns: string[] } {
   const texts: string[] = []
   const runs: string[][] = []
   const pieces: string[][] = []
+  const nouns: string[] = []
   let text = ''
   for (const piece of piecesOf(folded)) {
     const w = piece.words
     const marks = markWords(w, listed)
     pieces.push(w)
+    // "Stir in the char": no verb stands there, so it is a food, and one that no list of foods has.
+    nouns.push(...w.filter((x, i) => ACTION_WORDS.has(x) && marks[i] === 'food' && !isNamed(x)))
     for (let i = 0; i < w.length; ) {
       if (marks[i] === 'kitchen' && !(w[i] === 'of' && i > 0 && marks[i - 1] === 'food' && marks[i + 1] === 'food')) {
         text += w[i] === 'or' ? ' or ' : ' ; xx ; '
@@ -566,7 +577,7 @@ function readProse(folded: string, listed: ReadonlySet<string>, sources: Readonl
     } else text += piece.end === '/' ? ' / ' : ' , '
   }
   texts.push(text)
-  return { texts, runs, pieces }
+  return { texts, runs, pieces, nouns }
 }
 
 /** Products that are a food made into something else, so the food alone in the list is not enough. */
@@ -588,15 +599,19 @@ function covered(name: string, lines: readonly Line[]): boolean {
   )
 }
 
-/** "Scoop out the seeds": the seeds of a vegetable, not seeds to add. */
-const TAKES_OUT = /\b(?:scrap|scoop|remov|discard|cor(?:e|ing)\b|deseed|seeded|halv|cut)/i
+/** Steps where such a name is no ingredient: the seeds taken out of a pepper, the seasoning that is tasted, the bars that are cut. */
+const SAYS_NO_FOOD: Readonly<Record<string, RegExp>> = {
+  seed: /\b(?:scrap|scoop|remov|discard|cor(?:e|ing)\b|deseed|seeded|halv|cut)/i,
+  seasoning: /\b(?:tast|adjust|check)/i,
+  bar: /\b(?:cut|slice|break|form|shape|press|cool)/i,
+}
 
 function usedInStep(name: string, step: string, lines: readonly Line[], review: Review): void {
   const product = VAGUE_IN_STEP.has(name) || MIXED_PRODUCTS.has(name) || FOODS.has(name) || (isAllergenName(name) && !PARTS.has(name))
   if ((!product && !DISHES.has(name)) || covered(name, lines)) return
   // A sauce or a stew can be what the recipe itself makes, so it is shown and not rejected.
   if (VAGUE_IN_STEP.has(name)) {
-    if (name !== 'seed' || !TAKES_OUT.test(step)) review.unlisted(name)
+    if (!SAYS_NO_FOOD[name]?.test(step)) review.unlisted(name)
   } else if (BASICS.has(name) || DISHES.has(name)) review.unlisted(name)
   else if (!PARTS.has(name)) reject({ code: 'not_listed', what: name, text: step.slice(0, 120) })
 }
@@ -610,49 +625,57 @@ function pairsInStep(run: readonly string[], lines: readonly Line[], review: Rev
 }
 
 /** Collects what a person has to look at, each thing once. */
-class Review {
-  private readonly found = new Map<string, ReviewItem>()
-  private readonly words = new Set<string>()
-
-  private add(item: Exclude<ReviewItem, { kind: 'words' }>): void {
-    const key = item.name.toLowerCase()
-    if (!this.found.has(key)) this.found.set(key, item)
-  }
-
-  ingredient(line: Line, watches: readonly Watch[]): void {
-    const names = namesIn(line.itemWords)
-    const isFood = names.some((n) => DISHES.has(n) || PARTS.has(n) || FOODS.has(n) || MIXED_PRODUCTS.has(n) || n === 'water' || n === 'ice' || GENERAL_NAMES[n] !== undefined || isAllergenName(n))
-    if (!isFood || strangersIn(line.itemWords).length > 0) this.add({ kind: 'unknown', name: line.item })
-    else if (names.some((n, i) => names[i + 1] !== 'free' && isProduct(n)) || isImitation(line.itemWords, names, watches)) this.add({ kind: 'label', name: line.item })
-  }
-
-  unlisted(name: string): void {
-    this.add({ kind: 'unlisted', name })
-  }
-
+interface Review {
+  ingredient(line: Line, watches: readonly Watch[]): void
+  unlisted(name: string): void
   /** Words that no list knows. The ones in `except` are shown with their ingredient. */
-  unknownWords(pieces: ReadonlyArray<readonly string[]>, except: ReadonlySet<string>): void {
-    for (const w of pieces.flatMap(strangersIn)) {
-      const taste = Object.prototype.hasOwnProperty.call(TASTES, w) ? TASTES[w] : undefined
-      const named = taste !== undefined && (except.has(taste) || [...(GENERAL_NAMES[taste] ?? [])].some((n) => except.has(n)))
-      if (!except.has(w) && !named) this.words.add(w)
-    }
-  }
+  unknownWords(pieces: ReadonlyArray<readonly string[]>, except: ReadonlySet<string>): void
+  unknownNouns(nouns: readonly string[], except: ReadonlySet<string>): void
+  items(): ReviewItem[]
+}
 
-  items(): ReviewItem[] {
-    const out: ReviewItem[] = [...this.found.values()]
-    if (this.words.size > 0) out.push({ kind: 'words', words: [...this.words] })
-    return out
+function createReview(): Review {
+  const found = new Map<string, ReviewItem>()
+  const words = new Set<string>()
+  const add = (item: Exclude<ReviewItem, { kind: 'words' }>): void => {
+    const key = item.name.toLowerCase()
+    if (!found.has(key)) found.set(key, item)
+  }
+  return {
+    ingredient(line, watches) {
+      const names = namesIn(line.itemWords)
+      const isFood = names.some((n) => isNamed(n) || n === 'water' || n === 'ice' || GENERAL_NAMES[n] !== undefined)
+      if (!isFood || strangersIn(line.itemWords).length > 0) add({ kind: 'unknown', name: line.item })
+      else if (names.some((n, i) => names[i + 1] !== 'free' && isProduct(n)) || isImitation(line.itemWords, names, watches)) add({ kind: 'label', name: line.item })
+    },
+    unlisted(name) {
+      add({ kind: 'unlisted', name })
+    },
+    unknownWords(pieces, except) {
+      for (const w of pieces.flatMap(strangersIn)) {
+        const taste = Object.prototype.hasOwnProperty.call(TASTES, w) ? TASTES[w] : undefined
+        const named = taste !== undefined && (except.has(taste) || [...(GENERAL_NAMES[taste] ?? [])].some((n) => except.has(n)))
+        if (!except.has(w) && !named) words.add(w)
+      }
+    },
+    unknownNouns(nouns, except) {
+      for (const w of nouns) if (!except.has(w)) words.add(w)
+    },
+    items() {
+      return words.size > 0 ? [...found.values(), { kind: 'words', words: [...words] }] : [...found.values()]
+    },
   }
 }
 
 /** Names from the allergen and diet lists: known foods, although a household without that rule may have them. */
 const ALLERGEN_NAMES: ReadonlySet<string> = new Set([...Object.entries(ALLERGEN_ALIASES).flat(2), ...ANIMAL_NAMES, ...SCANNED_DIETS.flatMap((s) => [...scanWords(s)])].map((n) => wordsIn(n).join(' ')))
 const isAllergenName = (name: string): boolean => ALLERGEN_NAMES.has(name)
+/** True when a list of foods, products, dishes or parts has the word. */
+const isNamed = (name: string): boolean => FOODS.has(name) || MIXED_PRODUCTS.has(name) || DISHES.has(name) || PARTS.has(name) || isAllergenName(name)
 
-/** Names that the allergen lists have for something made of the food: "marzipan", "lemon curd". Fish and shellfish are left out, their names are animals. */
+/** Names that the allergen lists, and the list of alcohol, have for something made: "marzipan", "lemon curd", "Irish cream". Fish and shellfish are left out, their names are animals. */
 const MADE_NAMES: ReadonlySet<string> = new Set(
-  ['peanut', 'sesame', 'dairy', 'gluten', 'egg', 'tree nut', 'soy'].flatMap((group) => ALLERGEN_ALIASES[group].map((n) => wordsIn(n).join(' '))).filter((n) => !FOODS.has(n) && !FOODS.has(n.split(' ').pop() ?? '')),
+  [...['peanut', 'sesame', 'dairy', 'gluten', 'egg', 'tree nut', 'soy'].flatMap((group) => ALLERGEN_ALIASES[group]), ...scanWords('halal')].map((n) => wordsIn(n).join(' ')).filter((n) => !FOODS.has(n) && !FOODS.has(n.split(' ').pop() ?? '')),
 )
 
 /** Something made of several things, which its name does not tell. */
