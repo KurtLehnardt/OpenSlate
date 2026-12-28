@@ -72,5 +72,3 @@ above** / **No** to proprietary or non-standard encryption.
   account, so it can be skipped; nothing else depends on it. List item names
   go straight from the device to Kroger, and nothing goes through the
   developer."
-- If household sync is turned on in a later build, add how to test it (two
-  devices, two Apple accounts) and say that it uses the user's own iCloud.

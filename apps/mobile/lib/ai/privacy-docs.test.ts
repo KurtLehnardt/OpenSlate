@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -24,12 +24,8 @@ const between = (text: string, from: string, to: string) => {
   return start < 0 || end < 0 ? '' : text.slice(start, end)
 }
 
-/**
- * What is wrong in the documents. While the app cannot send anything (there is no
- * components/ai/aiRuntime.ts) they must call the AI provider planned and not in this version. From the
- * moment it can, they must have their paragraphs, and may no longer call it planned.
- */
-export function aiDocumentProblems({ policy, dataSafety, appPrivacy }: Documents, canSend: boolean): string[] {
+/** What is missing in the documents of an app that can send something to an AI provider. */
+export function aiDocumentProblems({ policy, dataSafety, appPrivacy }: Documents): string[] {
   const network = between(policy, '### What the app sends over the network', '### Backups')
   const keychain = between(policy, '### Security PIN, Face ID and the Keychain', '### Notifications')
   const children = between(policy, '### Children', '### What the developer receives')
@@ -45,7 +41,7 @@ export function aiDocumentProblems({ policy, dataSafety, appPrivacy }: Documents
     ['PRIVACY.md no longer calls the AI provider planned', !/^- An AI provider/m.test(planned)],
     ['data-safety.md no longer says it is not in this version', !notDeclared],
   ]
-  return facts.filter(([, done]) => done !== canSend).map(([fact]) => (canSend ? `missing: ${fact}` : `too early: ${fact}`))
+  return facts.filter(([, done]) => !done).map(([fact]) => `missing: ${fact}`)
 }
 
 describe('the privacy documents and the AI provider', () => {
@@ -55,16 +51,38 @@ describe('the privacy documents and the AI provider', () => {
     appPrivacy: read('apps/mobile/store/app-privacy.md'),
   }
 
-  it('say what this version can do', () => {
-    const canSend = existsSync(join(repo, 'apps/mobile/components/ai/aiRuntime.ts'))
-    expect(aiDocumentProblems(documents, canSend)).toEqual([])
+  it('say that this version can send something', () => {
+    expect(aiDocumentProblems(documents)).toEqual([])
   })
 
-  it('would be wrong in every point if this version could send something', () => {
-    expect(aiDocumentProblems(documents, true)).toHaveLength(8)
+  it('would be wrong in every point with the texts from before', () => {
+    const before: Documents = { policy: '### Features that are planned\n- An AI provider\n## Part 2', dataSafety: 'Not in this version, so not declared here: an AI provider', appPrivacy: '' }
+    expect(aiDocumentProblems(before)).toHaveLength(8)
   })
 
-  it('says in the policy that the code exists and cannot send', () => {
-    expect(documents.policy).toMatch(/`apps\/mobile\/lib\/ai`[^\n]*cannot send anything to an AI provider/)
+  // The store build has no AI (lib/ai/build.ts), so the texts for the store do not speak of it. When the setting in
+  // eas.json goes, this fails until they do (SUBMIT.md, "When AI is switched on").
+  it('keep AI out of the review notes and the description exactly while the store build has none', () => {
+    const off = /"EXPO_PUBLIC_OPENSLATE_AI": "off"/.test(read('apps/mobile/eas.json'))
+    const notes = read('apps/mobile/store/review-notes.md').split('```')[1]
+    const listing = read('apps/mobile/store/app-store-listing.md')
+    const description = listing.slice(listing.indexOf('### Description')).split('```')[1]
+    expect(/\bAI\b|Anthropic/.test(notes)).toBe(!off)
+    if (off) expect(description).not.toMatch(/\bAI\b|Anthropic/)
+    expect(/\*\*Not in the App Store version:\*\*/.test(documents.policy)).toBe(off)
+    expect(/not in the store build/.test(documents.dataSafety)).toBe(off)
+    expect(/^## AI is not in this version$/m.test(documents.appPrivacy)).toBe(off)
+  })
+
+  // The documents promise that only the key is sent. The first screen that asks the guard for a writer must fail
+  // here, so that its pull request changes them.
+  it('say that only the key is sent, as long as no screen uses a writer', () => {
+    const mobile = join(repo, 'apps/mobile')
+    const users = ['app', 'components', 'hooks', 'lib', 'contexts']
+      .flatMap((dir) => readdirSync(join(mobile, dir), { recursive: true }).map((f) => join(dir, String(f))))
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('lib/ai/'))
+      .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
+    expect(users).toEqual([])
+    expect(documents.policy).toContain('No screen of this version sends anything else to Anthropic.')
   })
 })

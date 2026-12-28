@@ -17,6 +17,7 @@ const SCRIPT = join(ROOT, 'scripts/store-build-check.js')
 // Invented values: the real ones are only in the EAS environment.
 const SETTINGS = {
   OPENSLATE_ICLOUD_SYNC: '1',
+  EXPO_PUBLIC_OPENSLATE_AI: 'off',
   EXPO_PUBLIC_KROGER_CLIENT_ID: 'invented-client-id',
   EXPO_PUBLIC_KROGER_BROKER_URL: 'https://token-server.example',
 }
@@ -27,14 +28,17 @@ const eas = ts.parseConfigFileTextToJson('eas.json', readFileSync(join(ROOT, 'ea
 }
 
 describe('the production profile', () => {
-  it('turns Household sharing on and takes its other settings from the production environment on EAS', () => {
-    expect(eas.build.production.env).toEqual({ OPENSLATE_ICLOUD_SYNC: '1' })
+  it('turns Household sharing on, AI off, and takes its other settings from the production environment on EAS', () => {
+    expect(eas.build.production.env).toEqual({ OPENSLATE_ICLOUD_SYNC: '1', EXPO_PUBLIC_OPENSLATE_AI: 'off' })
     expect(eas.build.production.environment).toBe('production')
   })
 
   it('is the only profile that does, and no profile holds a Kroger setting', () => {
     for (const [name, profile] of Object.entries(eas.build)) {
-      if (name !== 'production') expect(profile.env ?? {}, name).not.toHaveProperty('OPENSLATE_ICLOUD_SYNC')
+      if (name !== 'production') {
+        expect(profile.env ?? {}, name).not.toHaveProperty('OPENSLATE_ICLOUD_SYNC')
+        expect(profile.env ?? {}, name).not.toHaveProperty('EXPO_PUBLIC_OPENSLATE_AI')
+      }
       expect(Object.keys(profile.env ?? {}).filter((k) => /KROGER/i.test(k)), name).toEqual([])
     }
   })
@@ -60,8 +64,8 @@ describe('the store build check', () => {
   })
 
   it('never says a value', () => {
-    const env = { ...STORE, OPENSLATE_ICLOUD_SYNC: 'secret-a', EXPO_PUBLIC_KROGER_CLIENT_ID: 'secret:b', EXPO_PUBLIC_KROGER_BROKER_URL: 'http://secret-c.example' }
-    expect(storeBuildProblems(env)).toHaveLength(3)
+    const env = { ...STORE, OPENSLATE_ICLOUD_SYNC: 'secret-a', EXPO_PUBLIC_OPENSLATE_AI: 'secret-d', EXPO_PUBLIC_KROGER_CLIENT_ID: 'secret:b', EXPO_PUBLIC_KROGER_BROKER_URL: 'http://secret-c.example' }
+    expect(storeBuildProblems(env)).toHaveLength(4)
     expect(storeBuildProblems(env).join(' ')).not.toMatch(/secret/)
   })
 
@@ -90,7 +94,7 @@ describe('the store build check', () => {
     ['x'.repeat(201), 'https://token-server.example'],
     [' invented-client-id ', ' https://token-server.example '],
   ])('agrees with the app on whether Sign in with Kroger is there: %s, %s', (clientId, brokerUrl) => {
-    const problems = storeBuildProblems({ OPENSLATE_ICLOUD_SYNC: '1', EXPO_PUBLIC_KROGER_CLIENT_ID: clientId, EXPO_PUBLIC_KROGER_BROKER_URL: brokerUrl })
+    const problems = storeBuildProblems({ ...SETTINGS, EXPO_PUBLIC_KROGER_CLIENT_ID: clientId, EXPO_PUBLIC_KROGER_BROKER_URL: brokerUrl })
     expect(problems.length === 0).toBe(parseProjectApp({ clientId, brokerUrl }) !== null)
   })
 })

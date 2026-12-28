@@ -57,7 +57,9 @@
       "environment": "production",
       "env": {
         // Household sharing is part of the store build (owner, 28 December 2026).
-        "OPENSLATE_ICLOUD_SYNC": "1"
+        "OPENSLATE_ICLOUD_SYNC": "1",
+        // The first version has no AI in Labs (lib/ai/build.ts).
+        "EXPO_PUBLIC_OPENSLATE_AI": "off"
       },
       // Pinned so store builds do not drift when EAS changes its default image.
       "ios": {

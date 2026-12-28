@@ -290,10 +290,13 @@ No list of words holds every way to say "we do not have it". So a food right beh
 
 ### 5.4 Photo of the fridge
 
+Vision did not pass its gate (6.1), so no build shows "Photo" yet. The screen and the handling of the files are built and tested (PR 9), and wait for a reader: Apple's model (PR 11) or a provider (PR 15).
+
 1. "Photo" offers "Take a photo" and "Choose a photo", up to 3 photos. The hint says "Open the door wide and take one photo per shelf."
-2. "Looking at your photo on this device."
-3. "Is this right? Tap what is wrong. Add what is missing." Every chip can be renamed or removed. Unsure ones are in a second group, "Maybe", and are not selected. The photo stays visible above the chips and is deleted when the screen closes.
+2. "Looking at your photo on this device." A reader that sends the photo somewhere has to say so instead: the sentence belongs to the reader. The photos are read one after the other. "Cancel" stops it.
+3. "Is this right? Tap what is wrong. Add what is missing." Every chip can be removed, and a field under the photo takes the right name and what is missing, so that the photo stays visible meanwhile. Unsure ones are in a second group, "Maybe", and are not selected. So are names that somebody said they don't have, with their kinds and parts ("whole milk" after "no milk"): their word counts more than a photo. A name that was removed does not come back with the next photo.
 4. A fixed line under the chips: "A photo cannot show whether food is still good or what is in a jar. Check labels."
+5. The photo is a copy in the app's caches. It is deleted when it cannot be read, on "Cancel", when another way of adding is chosen, when the app goes to the background, and when the screen closes. The names stay when the app was in the background. If the app is killed, the next launch deletes the copy, as it does for every picked picture. The screen shows the file itself and keeps no other copy.
 
 "Show ideas" stays the only way forward, so a person has always seen the list before anything is suggested.
 
@@ -360,13 +363,17 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Never suggested (list, "Suggest again") | kv `ideas.never` | empty | yes | no |
 | Dismissed today | kv `ideas.dismissed` | empty | no | no |
 | Write recipes with: Automatic, Apple Intelligence, your provider, Off | kv `ai.source` | Off | no | no |
-| Provider, model, address, consent version, calls and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl`, `ai.consent`, `ai.usage` | empty | no | no |
+| AI with your own key (Labs switch) | kv `labs.ai` | off | no | no |
+| Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl` (PR 16), `ai.consent`, `ai.usage` | empty | no | no |
+| Whether a key may be saved | kv `ai.keySaved.<provider>` | absent | no | no |
 | API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
 - "Write recipes with" needs a parent (section 7). "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
 - If neither source can exist on the device, the row is replaced by a sentence that is not a button: "This iPad cannot run Apple Intelligence. Recipes written on another device in your household appear here after they are saved."
 - If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to use it here." or "Apple Intelligence is still being prepared on this device."
-- The provider part appears only after "AI with your own key" is turned on in Labs.
+- The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove the key.
+- Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
+- The settings menu does not read the key to decide whether its row is there. It reads the note `ai.keySaved.<provider>`, which is set before a key is saved and removed after one is deleted, so a step that fails can leave a row too many but never a key that nobody sees.
 
 ## 6. What works on which device
 
@@ -376,8 +383,8 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | What can I make: pantry, typing | yes | yes | yes | |
 | Leftovers, favorites | yes | yes | yes | |
 | Speaking | yes, by Apple's statement for A9 and later [S2]. Checked at run time | yes | yes, only on the device | No "Speak" button. Typing |
-| Photo, recognized by Vision | yes, if PR 9 passes its quality gate | yes, used when Apple's model is not available | yes | No "Photo" button. Speaking and typing |
-| Photo, recognized by Apple's model | no | yes, from iOS 27 with Apple Intelligence on [S3, S4] | yes | Vision, if it passed |
+| Photo, recognized by Vision | no: it did not pass its gate (6.1) | no, for the same reason | | No "Photo" button. Speaking and typing |
+| Photo, recognized by Apple's model | no | yes, from iOS 27 with Apple Intelligence on [S3, S4] (PR 11) | yes | No "Photo" button. Speaking and typing |
 | Photo, recognized by a provider | yes, with a key on this iPad | yes, with a key on this iPhone | no | The result from the device stays |
 | New recipe by Apple's model | no | yes, from iOS 26 with Apple Intelligence on [S3, S5] | yes | The provider if chosen, otherwise the button is absent |
 | New recipe by a provider | yes, with a key | yes, with a key | no | Message, nothing lost |
@@ -409,11 +416,13 @@ Every value says "show", "absent" or "explain in the settings". Screens may not 
 
 **Speech.** `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true` keeps the audio on the device, but only where `supportsOnDeviceRecognition` is true [S16]. Without that check iOS would send the audio to Apple. Apple said in 2019 that iPhones and iPads with an A9 or later can do it, and that the server's limits on number and length then do not apply [S2]. The newer `SpeechAnalyzer` needs iOS 26 [S17], and its models have to be downloaded first. Its `DictationTranscriber` uses the same models as `SFSpeechRecognizer` on the device, by Apple's documentation. So it brings nothing here, the iPad on iPadOS 17 could not use it, and both devices run the same code (checked again on 2026-12-27: `SFSpeechRecognizer` is not deprecated in the iOS 27.1 SDK). Minimum versions: recognition on the device iOS 13, automatic punctuation iOS 16, the app itself iOS 15.1. Recognition is in English only, because the splitter knows the English words for "no". From iOS 18 on the text can start again after a pause, so `lib/recipe-ideas/heard.ts` joins the parts. Recognition on the device needs Dictation or Siri to be turned on in the Settings app; a message says so. Up to 100 short phrases can be given as hints [S18]. Both permission texts are required, also for recognition on the device [S19].
 
-**Vision.** `VNClassifyImageRequest` exists since iOS 13 [S20] and needs no permission of its own. On macOS 27.0 its list has 1,303 labels. Many are foods in the raw state (apple, bell pepper, carrot, egg, salmon, spinach, yogurt). Common ones are missing: milk, cream, cabbage, tofu, raw chicken. The list on iPadOS 17 may differ. It labels a whole picture, not the things in it, so a full fridge needs several overlapping cut-outs. It will miss a lot. The text recognition the app already has can read packages and helps with milk and cream. Whether both together are good enough is unknown, so PR 9 starts with a measurement and has a gate:
+**Vision.** `VNClassifyImageRequest` exists since iOS 13 [S20] and needs no permission of its own. On macOS 27.0 its list has 1,303 labels. Many are foods in the raw state (apple, bell pepper, carrot, egg, salmon, spinach, yogurt). Common ones are missing: milk, cream, cabbage, tofu, raw chicken. The list on iPadOS 17 may differ. It labels a whole picture, not the things in it, so a full fridge needs several overlapping cut-outs. It will miss a lot. The text recognition the app already has can read packages and helps with milk and cream. Whether both together are good enough was unknown, so PR 9 started with a measurement and had a gate:
 
 > At least half of the visible ingredients found, and at most one wrong name for every five right ones, on 30 photos of real and staged fridges that contain no people and may be published.
 
-If the gate is not passed, "Photo" is shown only where Apple's model or a provider can read the photo, and the wall iPad keeps speaking and typing.
+**The gate was not passed** (2026-12-28, 27 photos, on a Mac; `docs/research/fridge-photo`). The best method, overlapping cut-outs with labels and text, found 17 of the 114 visible ingredients in the half of the photos kept for the test (15 %), and named 12 that were not there. Without any regard to wrong names it found 29 (25 %), with 63 wrong ones. The whole picture without cut-outs found none by its labels. The numbers of iPadOS 17 may differ, but the distance is large. So the app has no function for Vision's labels and no list that turns them into foods.
+
+As decided for this case, "Photo" is shown only where Apple's model or a provider can read the photo, and the wall iPad keeps speaking and typing.
 
 ## 7. Who may do what
 
@@ -505,7 +514,7 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 |---|---|---|---|
 | Suggestions, typing, pantry, leftovers | nothing | | none needed |
 | Speaking | nothing. Without recognition on the device there is no button | | the two iOS permissions |
-| Photo, read by Vision or Apple's model on the device | nothing | | camera permission. The photo is deleted afterwards |
+| Photo, read by Apple's model on the device | nothing | | camera permission. The photo is deleted afterwards |
 | New recipe or plan with Apple's model on the device | nothing | | a parent turns it on |
 | Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
 | New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same |
@@ -513,9 +522,9 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 
 **The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
 
-**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address. A test compares the payload of a household full of such data with the fixed list.
+**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address, and iOS adds two headers to every request: the languages the device is set to (`Accept-Language`) and the name and version of the app and versions of iOS parts (`User-Agent`). A test compares the payload of a household full of such data with the fixed list.
 
-Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the provider's own policy and makes no promise in its place.
+Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the article [S27] and makes no promise in its place. It does not link to Anthropic's general privacy policy, because that says it does not cover what customers of the API send.
 
 ### 9.3 Keys
 
@@ -525,7 +534,7 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 - "Remove key" deletes it at once. Erase and restore delete it, as they do for the PIN.
 - Like the Kroger keys, an AI key must not count as a sign of an earlier install, or it would block setting a PIN.
 - The logger blanks anything that looks like a key or an `Authorization` or `x-api-key` header. A test logs such values.
-- iOS may keep answers to GET requests, together with the headers of the request, in the app's private web cache, and `expo/fetch` has no setting against it. The list of models is the only GET request. It asks for no caching (`cache-control: no-store`). PR 13 looks into the cache file on a device after such a request. If the key is there, the list needs a native request without a cache, or a fixed list of models.
+- iOS may keep answers to GET requests, together with the headers of the request, in the app's private web cache, and `expo/fetch` has no setting against it. The list of models is the only GET request. It asks for no caching (`cache-control: no-store`). A test with `URLSession` on macOS 27 (PR 13, a local server and a made-up key) showed that the system stores such an answer together with the `Authorization` header on disk when the request says nothing, and stores nothing when the request says `no-store`. **Still open:** the same look into the cache file on an iPhone or iPad after a real request. If the key is there, the list needs a native request without a cache, or a fixed list of models.
 - Provider calls refuse redirects and go only to the address of the chosen provider.
 
 ### 9.4 The consent sheet
@@ -533,10 +542,10 @@ Anthropic deletes inputs and outputs of the API within 30 days, with exceptions 
 App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so." [S29]
 
 > **Send recipe data to Anthropic?**\
-> When you ask for it, OpenSlate sends this from your iPad straight to Anthropic, the company that runs Claude.
+> When you ask for it, OpenSlate sends this from your device straight to Anthropic, the company that runs Claude.
 >
 > **To change your plan:**
-> - titles, main ingredients and general tags of up to 60 of your recipes, and how many of their ingredients you have
+> - titles, main ingredients and general tags of up to 60 of your recipes, each with a number, and how many of their ingredients you have
 > - which weekdays and meals to plan
 > - what you typed as a wish
 >
@@ -547,20 +556,32 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > - **your family's diets and the foods to leave out**, which can say something about allergies or health
 > - what you typed as a wish
 >
-> OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too. A photo is sent only after you see it and agree, each time.
+> **To find the foods in a photo:**
+> - that photo, only after you see it and agree, each time
 >
-> Anthropic bills your account and keeps the data for up to 30 days. OpenSlate's developer receives nothing.\
-> [See exactly what is sent] [Anthropic's privacy policy]\
-> [Not now] [Agree and send]
+> **With every request:**
+> - your API key, so that Anthropic knows whose account it is
+> - the name of the model, and OpenSlate's own instructions, which are the same for every family
+> - what your device adds to every request: the languages it is set to, this app's name and version, and versions of its system
+>
+> Anthropic also sees the internet address (IP address) of your device. To show the models and to test the key, OpenSlate sends only the key, together with what your device adds to every request.
+>
+> OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too.
+>
+> Anthropic bills your account. It says that it deletes what it received within 30 days, and that it can keep it longer in some cases, for example to enforce its rules or when the law asks for it. OpenSlate's developer receives nothing.
+>
+> You can withdraw this consent at any time in the settings.\
+> [See exactly what is sent] [How long Anthropic keeps data]\
+> [Not now] [Agree], or [Agree and send] where a request follows at once
 
-The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
+The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
 ### 9.5 Documents and store answers that change
 
 | Document | Change | With |
 |---|---|---|
 | `PRIVACY.md` and its copy `docs/privacy-policy.md` | "The app does not use your microphone" is no longer true. New rows for microphone and speech recognition | PR 8 |
-| The same | Camera and photo rows name the fridge photo | PR 9 |
+| The same, and the camera text in `app.config.ts` | Camera and photo rows name the fridge photo. PR 9 shows no "Photo", so nothing was untrue after it | PR 11, or 15 if that is first |
 | The same | A new network item for each provider, the exception to "never uploaded" for a photo a parent sends, the Keychain item, the part about children | PR 12 to 16 |
 | `app.config.ts` | Microphone and speech texts. The camera text ends with "It is never uploaded"; from PR 15 on it must say "unless a parent chooses to send it to an AI provider" | PR 8, 9, 15 |
 | `store/app-privacy.md`, `store/data-safety.md` | One row per new request | PR 12 to 16 |
@@ -588,7 +609,7 @@ interface RecipeWriter {
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which comes with PR 13. `lib/no-cloud-code.test.ts` checks this. The guard does not ask for the PIN: the screen does.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`.
 
 One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
@@ -702,7 +723,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | Speed budgets of 4.7 with 300 recipes | iPad 6 | 3 |
 | The tile from 1.5 m, with a long title | iPad 6 | 4 |
 | `supportsOnDeviceRecognition` is true, in airplane mode, in the household's language, from 1 m with a fan running | iPad 6 and iPhone 17 | 8 |
-| The 30 photos, the time per photo and the memory use | iPad 6 and iPhone 17 | 9 |
+| New photos of fridges with the gate of 6.1, the time per photo and the memory use | iPhone 17 | 11 |
 | Availability in all states, `contextSize`, 20 recipes, 10 plans, airplane mode | iPhone 17 | 11 |
 | The app starts with the new framework linked weakly | iPad 6 | 11 |
 | One real request of each kind, with the network traffic recorded and compared with 9.2 | both | 14, 15 |
@@ -723,13 +744,13 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 6. Leftovers | Save, offer first, used up, the adapter | `components/meals/SaveLeftoversSheet.tsx`, `lib/recipe-ideas/{leftovers,stock}.ts`, `lib/pantry-view.ts` | sonnet | no | no | Journey 5 |
 | 7. Reasons and Swap in Plan my week | The same sentences, "Other ideas for Thursday" | `components/meals/PlanWeekSheet.tsx`, `lib/meal-plan/review.ts` | sonnet | no | no | Swap never offers something the planner leaves out |
 | 8. Speaking | A local speech module that can only work on the device, the splitter, permissions, policy | `modules/openslate-speech`, `lib/recipe-ideas/spoken.ts`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Journey 8. Works in airplane mode on both devices. No code path without `requiresOnDeviceRecognition` |
-| 9. Photo of the fridge, on the device | First the measurement, then the screen if the gate is passed | `modules/openslate-text-recognition` (a labels function), `lib/recipe-ideas/{photo,food-labels}.ts`, `components/recipe-ideas/PhotoSource.tsx`, policy | opus | no | yes | Gate of 6.1. Journey 9. If the gate fails, only the measurement and the shared parts are merged |
+| 9. Photo of the fridge, on the device | The measurement. Its gate failed, so the rest is only what PRs 11 and 15 share: the screen and the files, with nobody to read a photo and no button | `docs/research/fridge-photo`, `lib/recipe-ideas/{photo,photo-words,photo-reader}.ts`, `hooks/useFridgePhotos.ts`, `components/recipe-ideas/{PhotoSource,pickPhotos}` | opus | no | no | Gate of 6.1. Journey 9 with a stand-in for the reader. "Photo" is absent in this build |
 | 10. The check for generated recipes | `checkGeneratedRecipe`, the review form, the mark, the PIN for every request, a fake writer. Nothing visible in a release | `packages/shared/src/meal-planner/recipe-check.ts`, `app/recipe/new.tsx`, `lib/recipe-import/review.ts`, `components/recipe-ideas/AiMark.tsx`, `lib/pin-guard.ts` | opus | no | no | All allergy traps and broken answers. An error inside the check rejects |
-| 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `app/recipe/ideas.tsx`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
+| 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/ideas.tsx`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
 | 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
-| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/consent.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
+| 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/{consent,settings,setup,providers}.ts`, `hooks/{useAiParent,useAiSettingsRow}.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
-| 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
+| 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
 | 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |
 | 17. Servings and minutes (optional) | Two columns, filled by imports, used for "Quick" and for amounts | `lib/db/{migrations,rows,backup}.ts`, `lib/sync/codec.ts`, `app/recipe/*` | opus | **yes, v15** | no | Bundled with the next change of the sync shape. Old backups restore |
 | 18. A downloaded model (not now) | Test set, then a decision | `docs/` first | opus | no | yes | See 10.5 |
@@ -769,7 +790,7 @@ If the family should get value from the iPhone first, 11 can come before 8 and 9
 | #89 policy, store answers, network settings | Split up. Each of 8, 9, 11 and 12 to 16 changes the documents it makes untrue. Closed by 16 |
 | #187 read a recipe photo with the AI key | 15 |
 | #252 meal planner depth | Not replaced. 1 fixes its history across weeks, 7 improves its review |
-| #152 share extension, #234 reading order of text in photos | Not affected. A better reading order (#234) also helps with packages in 9 |
+| #152 share extension, #234 reading order of text in photos | Not affected. 9 reads no text of packages in the app, because Vision missed its gate |
 
 ## 15. Risks
 

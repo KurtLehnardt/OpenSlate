@@ -100,6 +100,10 @@ Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 > no web dashboard and no AI feature in the copy, because this version has
 > neither.
 >
+> **No AI in the texts.** The store build has no AI (`EXPO_PUBLIC_OPENSLATE_AI`
+> is `off`, `lib/ai/build.ts`). Do not name AI in the description, the keywords,
+> the screenshots or the review notes until a store build has it.
+>
 > **No Terms of service line.** `https://skylite.app/terms` did not resolve when
 > checked on 2026-12-22, and a dead link in the description invites a
 > Guideline 2.1 rejection. Without a custom licence agreement, Apple's standard
@@ -191,8 +195,8 @@ is browsing "within the app", so the honest answer was Yes and the rating 16+.
 Since #216 every web link opens **outside** the app with `Linking.openURL`
 (Safari or the user's default browser): the recipe source link
 (`lib/open-source-url.ts`), Report an issue (`lib/open-issue.ts`), the privacy
-policy, the Kroger cart page, the Kroger developer site, the weather credit
-links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
+policy, the Kroger cart page, the Kroger developer site, the Anthropic pages
+for keys, prices and stored data, the weather credit links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
 in-app browser or a web view comes back. The remaining web surfaces are not
 browsing:
 
@@ -229,7 +233,8 @@ rating 16+.
 All **None** or **No**. The app ships no editorial content of any kind: every
 word on screen is either interface text or something a household member
 typed, plus 16 plain starter recipes. This version has no AI or generative
-feature. Stars and rewards are a chore
+feature: the store build leaves AI with your own key out. **Answer the questionnaire
+again before the first build with AI.** Stars and rewards are a chore
 chart, not a contest, gambling or loot box: nothing is random and nothing is
 bought.
 

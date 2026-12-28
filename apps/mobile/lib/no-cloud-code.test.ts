@@ -605,8 +605,8 @@ export function scanWeather(files: Files): string[] {
  *   - only guard.ts may import anthropic.ts, and it may not hand it on;
  *   - only components/ai/aiRuntime.ts may create a guard. It is the one file of the AI code that may bind
  *     expo/fetch and create the reader of the whole key, it must give the guard a readGate, and it may use the
- *     fetch and the reader only inside the call that creates the guard. It does not exist yet: it comes with the
- *     switch and the consent, so until then the app has no fetch for AI;
+ *     fetch and the reader only inside the call that creates the guard;
+ *   - the files that use lib/ai or the runtime are a closed list (AI_USERS), so a new one is a decision;
  *   - no other file that uses lib/ai may name fetch;
  *   - in lib/ai nothing may name fetch or the global object, and only the modules of AI_IMPORTS may be imported,
  *     so neither a network library nor a helper file elsewhere can send something;
@@ -620,8 +620,19 @@ const OTHER_AI_HOSTS = ['api.openai.com', 'api.x.ai', 'openrouter.ai', 'generati
 /** True when the text names one of the hosts, or a host below one. Whole names are compared, so look-alikes do not count. */
 const namesHost = (text: string, hosts: readonly string[]) =>
   (text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => hosts.some((h) => name === h || name.endsWith(`.${h}`)))
+/** The files outside lib/ai that may import it. */
+const AI_USERS = [
+  'app/settings/ai.tsx',
+  'app/settings/labs.tsx',
+  'components/ai/AiConsentSheet.tsx',
+  'components/ai/ProviderPicker.tsx',
+  AI_RUNTIME,
+  'hooks/useAiSettingsRow.ts',
+  // Types of the writer it is given. It cannot make one.
+  'lib/recipe-ideas/new-recipe.ts',
+]
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
-const AI_IMPORTS = new Set(['@skylite/shared', 'expo-secure-store', '../db/client', '../db/kv', '../logger', '../meal-prefs'])
+const AI_IMPORTS = new Set(['@skylite/shared', 'expo-secure-store', '../db/client', '../db/driver', '../db/kv', '../logger', '../meal-prefs'])
 const FETCH_WORD = /(?<![\w$])fetch(?![\w$])/
 const GLOBAL_OBJECT = /(?<![.\w$])(?:globalThis|window|global|self)(?![\w$])/
 const OTHER_NETWORK = /\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/
@@ -708,12 +719,20 @@ describe('the AI allowance (own key, Labs)', () => {
     expect([...new Set(stripComments(tree[AI_API_FILE]).match(/https?:\/\/[a-z0-9.-]+/gi))]).toEqual(['https://api.anthropic.com'])
   })
 
-  // This PR has no switch and no consent, so it has no fetch either. The PR that adds aiRuntime.ts replaces this
-  // test, and lib/ai/privacy-docs.test.ts then asks for the paragraphs in the privacy documents.
-  it('has no file yet that gives the guard a fetch, and no screen that uses lib/ai', () => {
-    expect(Object.keys(tree)).not.toContain(AI_RUNTIME)
-    const users = Object.keys(tree).filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && specsOf(tree[f]).some((s) => s.startsWith('.') && resolveInTree(tree, f, s)?.startsWith('lib/ai/')))
-    expect(users).toEqual([])
+  // Each new user of AI is a decision: does it ask for the PIN (hooks/useAiParent.ts), and does the consent text
+  // (lib/ai/consent.ts) say what it sends?
+  it('is used only by the files on this list', () => {
+    const usersOf = (hit: (target: string) => boolean) =>
+      Object.keys(tree)
+        .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
+        .sort()
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx'])
+    expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
+  })
+
+  it('accepts the real runtime file, and only because of what is in it', () => {
+    expect(runtimeProblems(stripComments(tree[AI_RUNTIME]))).toEqual([])
+    expect(runtimeProblems(stripComments(tree[AI_RUNTIME]).replace(/\breadGate\b/g, 'x'))).not.toEqual([])
   })
 
   describe('mutation tests', () => {

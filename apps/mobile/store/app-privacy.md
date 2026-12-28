@@ -118,6 +118,7 @@ applies.
 | Report an issue: the typed text and a diagnostics block | GitHub, in the browser | The user writes, reads and sends it on GitHub's page, and it becomes a public issue. The app sends nothing itself. |
 | Photos and videos of the albums chosen for the screensaver | Nowhere | Never transmitted by the app. iOS may download the user's own originals from the user's own iCloud. |
 | Speech, while the user says which ingredients they have (microphone and speech recognition) | Nowhere | Never transmitted, not even to Apple: every request demands recognition on the device, the sound is not stored, and the words stay in memory. Apple: "Data that is processed only on device is not 'collected'". So Audio Data is not declared. |
+| AI with your own key | Nowhere in the store build, which has no AI | Not in this version. See "AI is not in this version" below. |
 | Crash reports and usage statistics | Apple, if the user allows it | "You are not responsible for disclosing data collected by Apple." |
 
 ## What the owner confirms
@@ -138,6 +139,26 @@ applies.
 ## When this file must change
 
 - Any new network request, SDK, permission or Keychain item.
-- AI features, which are not part of the first version.
+- AI is switched on in a later version (the next section).
 - An error log with a Send report button (#268).
 - The token server moves to another host, or starts to keep anything.
+
+## AI is not in this version
+
+The code has a Labs feature, AI with your own key, which talks to Anthropic
+(`api.anthropic.com`) directly from the device. The production profile sets
+`EXPO_PUBLIC_OPENSLATE_AI` to `off`. The store build then has no switch and no
+screen for it, and the app refuses every such request (`lib/ai/build.ts`). A store
+build without that setting stops (`scripts/store-build-check.js`). So the answers
+above do not cover AI.
+
+Before a version with AI is submitted, the owner decides whether to declare more:
+
+- **While the app only tests a key**, it sends Anthropic the user's own API key and
+  what iOS adds to every request. That changes no answer.
+- **Once it sends recipes, diets, foods to leave out or a photo:** one reading is
+  that nothing is declared, because Apple's "third-party partners" are vendors whose
+  code is in the app, none of Anthropic's code is, and the family has its own contract
+  with Anthropic. The cautious reading is to declare Other User Content, Health if
+  diets and allergies are sent, and Photos or Videos if a photo is sent. Recommended:
+  the cautious one. The question is also in `docs/specs/recipe-ideas.md`, section 9.

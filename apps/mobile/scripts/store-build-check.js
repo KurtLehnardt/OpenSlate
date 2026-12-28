@@ -1,11 +1,14 @@
 /**
  * Stops a production build for iOS early when a setting of the store build is
- * missing. The owner decided on 28 December 2026 (issue #258) that the store build
+ * missing or wrong. The owner decided on 28 December 2026 (issue #258) that the store build
  * has Household sharing and Sign in with Kroger. Without this check such a build
  * would still succeed, and only lack the feature that the listing describes:
  *   - OPENSLATE_ICLOUD_SYNC comes from the production profile in eas.json;
  *   - the two Kroger settings come from the production environment on EAS. They are
- *     never written into this repository (Kroger's terms, section 4b).
+ *     never written into this repository (Kroger's terms, section 4b);
+ *   - EXPO_PUBLIC_OPENSLATE_AI is "off" in the production profile, because the first
+ *     version is submitted without AI (lib/ai/build.ts). A later version that has AI
+ *     removes this rule and the setting together (SUBMIT.md, "When AI is switched on").
  *
  * It runs twice on the EAS builder: first as the npm hook eas-build-pre-install
  * (package.json), before anything is installed, and again in app.config.ts. Every
@@ -15,7 +18,7 @@
  * environment, so a missing value would mean nothing.
  *
  * To check the EAS environment before a build is started:
- *   npx eas-cli@latest env:exec production "OPENSLATE_ICLOUD_SYNC=1 node scripts/store-build-check.js --now"
+ *   npx eas-cli@latest env:exec production "OPENSLATE_ICLOUD_SYNC=1 EXPO_PUBLIC_OPENSLATE_AI=off node scripts/store-build-check.js --now"
  *
  * It names settings and never prints a value. Plain JavaScript without a dependency,
  * because the hook runs before the install.
@@ -50,6 +53,9 @@ function storeBuildProblems(env) {
   const problems = []
   if (env.OPENSLATE_ICLOUD_SYNC !== '1') {
     problems.push('OPENSLATE_ICLOUD_SYNC is not 1, so Household sharing would be missing. Set it in the production profile of apps/mobile/eas.json.')
+  }
+  if (env.EXPO_PUBLIC_OPENSLATE_AI !== 'off') {
+    problems.push('EXPO_PUBLIC_OPENSLATE_AI is not "off", so AI with your own key would be in Labs, which the store texts do not cover. Set it in the production profile of apps/mobile/eas.json.')
   }
   const clientId = (env.EXPO_PUBLIC_KROGER_CLIENT_ID || '').trim()
   if (!clientId) {
@@ -86,6 +92,6 @@ if (require.main === module) {
       console.error(message(problems))
       process.exit(1)
     }
-    console.log('The store build has Household sharing and Sign in with Kroger.')
+    console.log('The store build has Household sharing and Sign in with Kroger, and no AI.')
   }
 }

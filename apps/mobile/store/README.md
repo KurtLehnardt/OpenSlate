@@ -57,7 +57,7 @@ against the mobile source on `main` on 2026-12-22 (#258, #296). These are
 |---|---|
 | The calendar, lists or chores shared across family members' devices | Household sync (`docs/specs/household-sync.md`) is not shipped and is off. Each device holds its own household. Add it to the copy when sync ships (#296). |
 | A web dashboard, wall-display pairing, Google Photos or Drive import, Instacart | Web app only (`apps/web`), a separate product. The mobile app points to none of them. |
-| AI recipe generation | Not in the mobile app. |
+| AI meal plans, AI recipes, AI with your own key | Not in the store build: the production profile sets `EXPO_PUBLIC_OPENSLATE_AI` to `off` (`lib/ai/build.ts`). |
 | Cloud backup | The only backup is a file the user saves and restores by hand. |
 
 And these are in the app and **claimed**, so keep them working:

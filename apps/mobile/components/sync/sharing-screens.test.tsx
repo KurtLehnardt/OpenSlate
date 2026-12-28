@@ -279,7 +279,7 @@ describe('Settings, Household sharing', () => {
     const m = mount(createElement(HouseholdSharingScreen))
     await settle()
     expect(text(m.host)).toContain('Off on this device.')
-    expect(text(m.host)).toContain('OpenSlate has no server and cannot see it')
+    expect(text(m.host)).toContain('It passes through no OpenSlate server, and OpenSlate cannot see it')
     await press(m.host, 'Turn on')
     expect(rt.calls).toEqual(['turnOn'])
     expect(state.admin).toEqual(['Turn on household sharing'])
