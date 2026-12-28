@@ -198,7 +198,9 @@ describe('journey 6: the heart', () => {
 
 describe('the history of an open or reopened sheet', () => {
   it('is waited for before the first plan, with Planning on screen', async () => {
-    const app = await renderApp({ seed: recipeSeed(10) })
+    // Without the suggestion above the week, which reads the same history as soon as the tab opens.
+    const noIdeas = async (_ids: string[], { driver }: Parameters<SeedFn>[0]) => void (await driver.run("INSERT INTO kv (key, value) VALUES ('ideas.enabled', '0')"))
+    const app = await renderApp({ seed: recipeSeed(10, noIdeas) })
     const meals = (await app.repos()).meals
     const listRange = meals.listRange.bind(meals)
     let release = () => {}

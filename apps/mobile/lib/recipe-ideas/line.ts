@@ -4,7 +4,7 @@
  */
 
 /** Side padding of the line, and the gap between its parts. */
-export const LINE = { side: 12, gap: 8 } as const
+export const LINE = { side: 10, gap: 8 } as const
 
 /** A button: its padding, both sides, and its words at 15 pt semibold, with some to spare. */
 const BUTTON_EDGE = 24

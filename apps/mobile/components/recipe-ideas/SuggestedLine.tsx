@@ -53,7 +53,7 @@ export function SuggestedLine({ idea, when, warning, busy, onOpen, onPlan, onMor
         ]}
         onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'plan' ? onPlan() : onNotNow())}
       >
-        <Text {...limit} style={styles.heading} numberOfLines={1}>
+        <Text {...limit} style={[styles.heading, roomy && styles.headingRoomy]} numberOfLines={1}>
           {ideasHeading(when)}
           {(reason || warning) && why ? <Text style={styles.reason}>{` · ${why}`}</Text> : null}
         </Text>
@@ -108,9 +108,10 @@ const makeStyles = (colors: Palette) =>
     // In a column the height comes from the words.
     dishStacked: { flex: 0 },
     heading: { fontSize: 12, fontWeight: '600', color: colors.textSecondary },
+    headingRoomy: { fontSize: 13 },
     reason: { fontWeight: '400' },
     title: { fontSize: 15, fontWeight: '700', color: colors.textPrimary },
-    titleRoomy: { fontSize: 17 },
+    titleRoomy: { fontSize: 19 },
     buttons: { flexDirection: 'row', gap: LINE.gap },
     button: {
       minHeight: MIN_TAP_TARGET,

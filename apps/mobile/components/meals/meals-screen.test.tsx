@@ -254,8 +254,9 @@ describe('the whole week on the wall iPad', () => {
     const { host } = mount(createElement(MealsScreen))
     const row = style(emptyCell(host).parentElement!)
     const lowest = style(emptyCell(host)).minHeight + 2 * row.paddingVertical + row.borderBottomWidth
-    // 748 under the status bar, less the week arrows (53), the member chips (61), the column names (32) and the cards (64).
-    expect(7 * lowest).toBeLessThanOrEqual(748 - 53 - 61 - 32 - 64)
+    // 748 under the status bar, less the week arrows (53), the member chips (61), the column names (32), the cards (64) and the
+    // suggested dinner (53, components/recipe-ideas/recipe-ideas.test.tsx).
+    expect(7 * lowest).toBeLessThanOrEqual(748 - 53 - 61 - 32 - 64 - 53)
   })
 
   it('the rows share the height that is left over', () => {
