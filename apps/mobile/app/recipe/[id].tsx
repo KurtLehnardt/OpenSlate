@@ -28,6 +28,7 @@ import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
+import { AiMark } from '../../components/recipe-ideas/AiMark';
 import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
 import { PantryToast } from '../../components/pantry/PantryToast';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
@@ -248,6 +249,7 @@ export default function RecipeDetailScreen() {
           label={`Photo of ${recipe.title}`}
         />
 
+        <AiMark recipe={recipe} />
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
         {recipe.source_url ? (

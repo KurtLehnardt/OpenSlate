@@ -29,6 +29,20 @@ export { ideaSentences, toBuyText, type ReasonFacts, type Sentence, type Sentenc
 export { type FoodConstraints, type VersionedRecipe } from './eligibility'
 export { DIETARY_RESTRICTIONS, dietaryRules, dietBreaker, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
 export { dietaryProblem } from './check'
+export {
+  checkGeneratedRecipe,
+  MAX_GENERATED_INGREDIENTS,
+  MAX_GENERATED_LINE,
+  MAX_GENERATED_STEPS,
+  MAX_GENERATED_TITLE,
+  MIN_GENERATED_INGREDIENTS,
+  type AiRecipe,
+  type RecipeCheck,
+  type RecipeCheckOptions,
+  type RecipeProblem,
+  type ReviewItem,
+} from './recipe-check'
+export { type RemovedAdvice } from './recipe-advice'
 export { buildShoppingList, type ShoppingSource } from './shopping'
 export { shoppingSources, type CoverageRequest } from './coverage'
 export { createRng, hashString, keyedRandom, seedToInt } from './rng'
