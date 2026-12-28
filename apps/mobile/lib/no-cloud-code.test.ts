@@ -620,6 +620,9 @@ const AI_USERS = [
   'components/ai/AiConsentSheet.tsx',
   'components/ai/ProviderPicker.tsx',
   AI_RUNTIME,
+  // "Ask AI to change this plan": the panel shows it, and the hook asks for the PIN before every request.
+  'components/meals/PlanAiPanel.tsx',
+  'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
   // Types of the writer it is given. It cannot make one.
   'lib/recipe-ideas/new-recipe.ts',
@@ -730,7 +733,7 @@ describe('the AI allowance (own key, Labs)', () => {
       Object.keys(tree)
         .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
         .sort()
-    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx'])
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts'])
     expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
   })
 

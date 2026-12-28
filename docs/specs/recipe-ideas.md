@@ -342,16 +342,20 @@ When the check fails (section 8), the recipe is not shown: "The recipe contained
 The sheet opens with the offline plan, as today. Below the options is one more row, only where AI is available:
 
 > **Ask AI to change this plan**\
-> *For example: two quick dinners, one soup, no pasta*\
-> [Ask]
+> *For example: one soup, and fish on Friday*\
+> See exactly what is sent\
+> [Ask Claude]
 
-- Before a provider is called for the first time, the consent sheet appears (section 9.4).
+- "Available" means: the Labs switch is on (`isAiLabsOn`), a parent has agreed to the present text, and a key is saved. Otherwise nothing is drawn, not even a hint. The consent sheet therefore does not appear here: a parent agrees in the settings (section 9.4).
+- "See exactly what is sent" shows the whole text of the request that Ask would send now, made by the same code.
+- Ask needs a parent for each request (section 7). The PIN pad cannot appear above an open sheet, so the sheet is hidden for that moment.
 - "Asking Claude..." with "Cancel". The offline plan stays on screen and can be used while waiting.
-- Changed rows are marked "Changed by AI". Their reasons are the app's own sentences from section 4.5. The model's words are not shown, because nobody could check them. "Undo AI changes" brings the offline plan back.
-- The model only chooses among the family's own recipes that code has allowed. It cannot invent one here. A day it left out, or filled with something invalid, keeps the offline choice.
-- Locked rows, meals that are already there and empty days are never changed.
+- Changed rows are marked "Changed by AI". Their reasons are the app's own sentences from section 4.5. The model's words are not shown, because nobody could check them. "Undo AI changes" brings back the entries that were replaced. When the week was planned again since, those can be out of date, so Undo then plans the week again with the same seed and without AI. A meal that was locked after the change stays.
+- The model only chooses among the family's own recipes that code has allowed. It cannot invent one here. A day it left out, or filled with something invalid, keeps the offline choice. Every recipe of the answer is checked again with the food settings and the recipes of that moment. A dish that would come twice within the days without a repeat is dropped too, unless there are fewer recipes than meals.
+- Locked rows, meals chosen with Swap, meals that are already there and empty days are never changed.
+- The request does not contain the present plan. The AI chooses for all open meals, and with more than 60 allowed recipes only the 60 that the suggestions rank first are offered, whatever the wish is.
 - Writing the plan is the same "Plan" button as before.
-- On any error: "Could not ask Claude. Your plan is unchanged." and the reason in plain words (no internet, the key was refused, no credit left, too many requests).
+- On any error: "Your plan is unchanged." and one sentence with the reason (`AI_ERRORS`: no internet, the key was refused, no credit left, too many requests). The same after Cancel, when the app went to the background, and when the consent, the switch or the key went away during the request. Closing the sheet and Apply stop a request too.
 
 ### 5.7 Settings
 
