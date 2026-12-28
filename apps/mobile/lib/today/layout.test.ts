@@ -64,6 +64,13 @@ describe('todayMetrics', () => {
     const roomy = metrics({ spacing: 'roomy' })
     expect([roomy.gap, roomy.row.minHeight, roomy.row.paddingVertical, roomy.chip.minHeight]).toEqual([12, 72, 9, 53])
   })
+  it('a countdown row is high enough to tap and grows with the text, but not with "roomy"', () => {
+    const rows = (over: Partial<MetricsInput>) => [metrics(over).countdownRow, metrics({ ...over, isPad: false }).countdownRow]
+    expect(rows({})).toEqual([48, 44])
+    expect(rows({ spacing: 'roomy' })).toEqual([48, 44])
+    expect(rows({ factor: 1.5 })).toEqual([72, 66])
+    expect(rows({ factor: 0.82 })).toEqual([48, 44])
+  })
   it('every target is at least 44 high, with the smallest Dynamic Type too', () => {
     for (const width of [320, 393, 507, 678, 768, 928, 1270]) for (const isPad of [true, false]) for (const factor of [0.82, 1, 2]) {
       const m = metrics({ width, isPad, factor })

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { StyleSheet, TouchableOpacity } from 'react-native'
-import { Text, useTextSize } from '../ui/Text'
+import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useHouseholdToday } from '../../hooks/useHouseholdToday'
 import { useWeather, useWeatherRefreshNow, type WeatherView } from '../../hooks/useWeather'
@@ -28,10 +28,11 @@ function useNowEveryMinute(on: boolean): number {
 /** Largest text scale the chip follows, so it stays inside the width the calendar header reserves for it. */
 export const CHIP_MAX_FONT_SCALE = 1.4
 
-/** Font size and icon size on the Today screen, before text scaling. */
+/** Font size and icon size on the Today screen before text scaling, and what both are multiplied by in the end. */
 export interface WallLook {
   icon: number
   text: number
+  factor: number
 }
 
 const BAR_ICON = 20
@@ -39,8 +40,8 @@ const CHIP_GAP = 6
 const CHIP_PADDING = 10
 
 /** How wide the chip is on the Today screen, near enough to give the date the rest of the header. */
-export function wallChipWidth(day: ForecastDay, look: WallLook, factor: number): number {
-  return 2 * CHIP_PADDING + CHIP_GAP + (look.icon + textWidth(chipText(day), look.text)) * factor
+export function wallChipWidth(day: ForecastDay, look: WallLook): number {
+  return 2 * CHIP_PADDING + CHIP_GAP + (look.icon + textWidth(chipText(day), look.text)) * look.factor
 }
 
 export interface Forecast {
@@ -94,7 +95,6 @@ function Chip({ forecast: { weather, todayKey, today }, shown, look }: { forecas
   const { settings, days, fetchedAt, failure } = weather
   const refreshNow = useWeatherRefreshNow()
   const { colors, accent } = useAppTheme()
-  const { factor } = useTextSize()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [open, setOpen] = useState(false)
   const visible = !!settings.place && shown
@@ -104,17 +104,17 @@ function Chip({ forecast: { weather, todayKey, today }, shown, look }: { forecas
   }, [visible])
   if (!visible || !settings.place) return null
   const muted = failure !== null
-  const iconSize = look ? Math.round(look.icon * factor) : BAR_ICON
+  const iconSize = look ? Math.round(look.icon * look.factor) : BAR_ICON
   const words = (text: string) =>
     look ? (
-      <TodayText style={[styles.wallText, { fontSize: look.text }]}>{text}</TodayText>
+      <TodayText tone={muted ? 'textSecondary' : 'textPrimary'} style={[styles.wallText, { fontSize: look.text }]}>{text}</TodayText>
     ) : (
-      <Text style={styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>{text}</Text>
+      <Text style={muted ? [styles.text, styles.mutedText] : styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>{text}</Text>
     )
   return (
     <>
       <TouchableOpacity
-        style={[styles.chip, look && styles.wallChip, muted && styles.muted]}
+        style={[styles.chip, look && styles.wallChip]}
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={today ? `${chipLabel(today)}${muted ? ', not up to date' : ''}` : 'Weather unavailable'}
@@ -160,6 +160,7 @@ const makeStyles = (colors: Palette) =>
     },
     wallChip: { borderRadius: 12 },
     wallText: { fontWeight: '600' },
-    muted: { opacity: 0.6 },
     text: { fontSize: 14, fontWeight: '600', color: colors.textPrimary },
+    // Out of date: by colour, not by opacity, which left too little contrast in the light themes.
+    mutedText: { color: colors.textSecondary },
   })
