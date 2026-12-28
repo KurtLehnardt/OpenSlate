@@ -26,7 +26,6 @@ function data(list: PlannerRecipe[], history: MealHistory = new Map(), existing:
 }
 
 const fresh = (): ReviewState => initialState(initialOptions(START))
-const planned = (d: ReviewData, state = fresh()) => reviewReducer(state, { type: 'planned', plan: planWeek(state, d) })
 const chosen = (d: ReviewData, state = fresh()) => planWeek(state, d).slots.map((s) => s.recipeId)
 const used = (recipeId: string, lastDate: string | null, upcoming: string[] = []): [string, RecipeHistory] => [recipeId, { lastDate, count: 1, upcoming }]
 

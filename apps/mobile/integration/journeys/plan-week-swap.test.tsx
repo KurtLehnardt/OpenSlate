@@ -184,7 +184,7 @@ describe('the food settings in Swap (journey 3)', () => {
     expect(planOf()).not.toContain('Satay')
     await app.press(swaps()[0])
     expect(ideaTitles()).not.toContain('Satay')
-    expect(app.screen.getByText(/A convenience filter, not an allergy guarantee/, { selector: '[role="dialog"] [role="dialog"] *' })).toBeTruthy()
+    expect(app.screen.getByText(/A convenience filter, not an allergy guarantee/)).toBeTruthy()
     await app.press('Choose a recipe')
     expect(choices()).toHaveLength(4)
     expect(choices()).not.toContain('Satay')

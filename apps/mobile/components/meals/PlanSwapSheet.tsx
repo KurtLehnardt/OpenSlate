@@ -92,6 +92,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
             data={found}
             keyExtractor={(r) => r.recipeId}
             keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
             contentContainerStyle={styles.content}
             ListHeaderComponent={
               <TextInput
@@ -99,7 +100,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search recipes"
-                placeholderTextColor={colors.textTertiary}
+                placeholderTextColor={colors.placeholder}
                 accessibilityLabel="Search recipes"
                 autoCorrect={false}
               />

@@ -214,6 +214,11 @@ The tile shows one idea and one sentence, because of its size. "Another idea" st
 
 **Plan my week.** The planner goes on choosing the week, because it looks at all days together. Two things change. Its rows use the sentences of section 4.5, and "Swap" opens "Other ideas for Thursday" with the three best recipes for that day, their reasons, and "Choose a recipe". Today "Swap" replaces the dish without saying why.
 
+- A row says the sentences and, on a second line, what is to buy. They take the place of the planner's reasons and of "Pantry covers 3 of 5". When the planner has to repeat a dish and no sentence says "Made 4 days ago.", its own line about the repeat stays. A dish that is planned before that day is not called rested, and a day that is over says nothing about the pantry or the past.
+- Neither list offers a dish that is in the week already: a proposal, a meal that stays, the meal that the row replaces, or a dish typed by name. Allergies, diets and foods to leave out are never relaxed.
+- "Choose a recipe" lists by name every other recipe that fits the meal and the food settings, and says how many the food settings leave out. It does not apply the no-repeat window, because the person asks for the dish.
+- A tap on a dish changes the proposal only. A later re-plan keeps the chosen dish, as it keeps a locked one, for as long as the food settings allow it. "Shuffle" lets it go.
+
 ### 5.2 "What can I make?"
 
 A new screen, `app/recipe/ideas.tsx`. It opens from the strip, from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
