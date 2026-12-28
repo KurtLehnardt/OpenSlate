@@ -42,6 +42,14 @@ describe('readIngredients', () => {
     expect(readIngredients([{ item: deep }])[0].unreadText).toEqual(['peanut'])
   })
 
+  it('reads an entry with text or nothing in its other fields, and only such a one', () => {
+    expect(readIngredients([{ ...FLOUR, note: 'sifted', id: null }, { ...FLOUR, id: 3 }, { ...FLOUR, tags: [] }]).map((e) => [e.lines, e.readable])).toEqual([
+      [['2 cups flour'], true],
+      [['2 cups flour'], false],
+      [['2 cups flour'], false],
+    ])
+  })
+
   it('counts each entry that cannot be read, and something that is no list as one', () => {
     expect(unreadableEntries([FLOUR, ...DAMAGED])).toBe(DAMAGED.length)
     for (const stored of ['peanuts', { item: 'peanuts' }, null, undefined, 7]) expect(unreadableEntries(stored)).toBe(1)

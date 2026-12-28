@@ -27,7 +27,7 @@ import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
-import { readIngredients, shownIngredient, type StoredIngredient } from '../../lib/recipe-form';
+import { hasItem, readIngredients, shownIngredient, type StoredIngredient } from '../../lib/recipe-form';
 import { AiMark } from '../../components/recipe-ideas/AiMark';
 import { keptChosen, keptMissing } from '../../lib/recipe-ideas/chosen';
 import { ideaStock, stillOnHand } from '../../lib/recipe-ideas/stock';
@@ -146,8 +146,8 @@ export default function RecipeDetailScreen() {
   };
 
   const handleAddIngredientsToList = () => {
-    // A line that cannot be read is nothing to buy. The screen shows it with its warning.
-    const ingredients = readIngredients(recipe?.ingredients).filter((e) => e.readable);
+    // An entry without an item is nothing to buy. The screen shows it with its warning.
+    const ingredients = readIngredients(recipe?.ingredients).filter(hasItem);
     if (ingredients.length === 0) {
       Alert.alert('No Ingredients', 'This recipe has no ingredients to add.');
       return;
@@ -312,7 +312,7 @@ export default function RecipeDetailScreen() {
             ) : null}
             {ingredients.map((ingredient, idx) => {
               const text = shownIngredient(ingredient);
-              const mark = stock && ingredient.readable ? stockOfIngredient(stock, ingredient.entry) : null;
+              const mark = stock ? stockOfIngredient(stock, ingredient.entry) : null;
               return (
                 <View
                   key={idx}
@@ -320,7 +320,11 @@ export default function RecipeDetailScreen() {
                   accessible={!!mark}
                   accessibilityLabel={mark ? `${text}, ${stockLabel(mark)}` : undefined}
                 >
-                  {mark ? (
+                  {!ingredient.readable ? (
+                    <View style={styles.stockMark}>
+                      <Ionicons name="warning" size={20} color={colors.textPrimary} />
+                    </View>
+                  ) : mark ? (
                     // An icon and a word, so the state never rests on colour alone.
                     <View style={styles.stockMark}>
                       <Ionicons
@@ -329,12 +333,8 @@ export default function RecipeDetailScreen() {
                         color={mark.status === 'in_pantry' ? colors.successText : colors.dangerText}
                       />
                     </View>
-                  ) : ingredient.readable ? (
-                    <Text style={styles.bullet}>-</Text>
                   ) : (
-                    <View style={styles.stockMark}>
-                      <Ionicons name="warning" size={20} color={colors.textPrimary} />
-                    </View>
+                    <Text style={styles.bullet}>-</Text>
                   )}
                   <Text style={styles.ingredientText}>{text}</Text>
                   {mark ? (

@@ -34,7 +34,10 @@ export interface StoredIngredient {
   lines: string[]
   /** Text elsewhere in the entry. The food rules must see it. It is no ingredient to buy. */
   unreadText: readonly string[]
-  /** False when the entry has no text where the ingredient belongs. What else was found is a guess, so a person must look. */
+  /**
+   * False when the entry has no text where the ingredient belongs, or holds more than texts: in `{ allergens: { peanut:
+   * true } }` the food is the name of a field. What was found is not all that the entry says, so a person must look.
+   */
   readable: boolean
 }
 
@@ -64,12 +67,14 @@ function readEntry(entry: unknown): StoredIngredient {
   const text = ingredientsToText([{ item, quantity: amountText(fields.quantity), unit: amountText(fields.unit) }])
   // Every ingredient of every recipe comes by here for each calculation, so a healthy one makes no lists that stay empty.
   let unreadText = NONE
+  let readable = isText(item)
   for (const key in fields) {
     const isAmount = key === 'quantity' || key === 'unit'
-    if (key !== 'item' && !(isAmount && typeof fields[key] === 'string')) unreadText = [...unreadText, ...textsIn(fields[key])]
+    const type = typeof fields[key]
+    if (type !== 'string' && fields[key] != null && !(isAmount && type === 'number')) readable = false
+    if (key !== 'item' && !(isAmount && type === 'string')) unreadText = [...unreadText, ...textsIn(fields[key])]
   }
-  const readable = isText(item)
-  return { entry, lines: readable && !text.includes('\n') ? [text] : text.split('\n').filter(isText), unreadText, readable }
+  return { entry, lines: isText(item) && !text.includes('\n') ? [text] : text.split('\n').filter(isText), unreadText, readable }
 }
 
 /**
@@ -83,6 +88,9 @@ export function readIngredients(stored: unknown): StoredIngredient[] {
 
 /** How many entries cannot be read. */
 export const unreadableEntries = (stored: unknown): number => readIngredients(stored).filter((e) => !e.readable).length
+
+/** True when an entry names something to buy, also when what stands beside it cannot be read. */
+export const hasItem = ({ entry }: StoredIngredient): boolean => isText(entry) || isText((entry as { item?: unknown } | null | undefined)?.item)
 
 /** An entry as the recipe screen shows it, with all the text that was found in it. */
 export function shownIngredient({ lines, unreadText, readable }: StoredIngredient): string {

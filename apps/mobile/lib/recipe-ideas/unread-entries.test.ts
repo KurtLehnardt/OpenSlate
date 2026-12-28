@@ -113,6 +113,11 @@ const WITHOUT_TEXT: [string, unknown][] = [
   ['null', null],
   ['a number', 7],
   ['blank text', ' '],
+  // The food is the name of a field, which is not read as text.
+  ['an object beside the item', { item: 'sauce', allergens: { peanut: true } }],
+  ['a number beside the item', { item: 'sauce', contains: { peanuts: 1 } }],
+  ['a yes beside the item', { item: 'sauce', 'peanut butter': true }],
+  ['an object for an amount', { item: 'sauce', quantity: { peanut: 2 }, unit: 'cups' }],
 ]
 const WARNING: Record<string, string> = { 'What can I make?': 'Not every line could be read.' }
 
