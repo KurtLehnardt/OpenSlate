@@ -142,7 +142,9 @@ describe('photos library: the final native config', () => {
       const microphone = String(c.ios.infoPlist.NSMicrophoneUsageDescription)
       const speech = String(c.ios.infoPlist.NSSpeechRecognitionUsageDescription)
       expect(microphone).toMatch(/only after you tap Speak.*on this device\. The sound is never stored or sent\./)
-      expect(speech).toMatch(/after you tap Speak.*on this device only\. Nothing you say is sent to Apple/)
+      expect(speech).toMatch(/after you tap Speak.*on this device only\. .*nothing you say is sent to Apple/)
+      // iOS may put its own sentence above this one, and the two must not contradict each other.
+      expect(speech).toContain('iOS may say here that speech is sent to Apple. OpenSlate has switched that off')
       for (const text of [microphone, speech]) expect(text).not.toMatch(/iPad|iPhone|\$\(PRODUCT_NAME\)/)
       // Nothing listens in the background.
       expect(c.ios.infoPlist.UIBackgroundModes ?? []).not.toContain('audio')

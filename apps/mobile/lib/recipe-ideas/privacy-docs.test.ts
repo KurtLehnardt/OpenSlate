@@ -29,6 +29,7 @@ describe('privacy documents: speaking ingredients', () => {
     expect(part1).toMatch(/\| Microphone \|[^|]*\| Only after you tap "Speak"/)
     expect(part1).toMatch(/\| Speech recognition \|[^|]*on the device only \|/)
     expect(part1).toMatch(/recognition \*\*on this device only\*\*/)
+    expect(part1).toMatch(/its question may say that speech data is sent to Apple\.[^.]*fixed sentence of iOS/)
     expect(part1).toMatch(/The sound is never recorded or stored\. The words are held in memory only and are never written to a log\./)
     expect(part1).toMatch(/\*\*Ingredients you speak \(What can I make\?\):\*\* nothing is stored/)
     expect(part1).toMatch(/it changes neither the pantry nor your food settings/)

@@ -153,8 +153,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       CFBundleAllowMixedLocalizations: true,
       NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
       // iOS needs this text for recognition on the device too, and terminates an app that asks without it.
+      // The question may carry a fixed sentence of iOS, that speech data is sent to Apple. This text stands
+      // below it, so it says why that does not happen here.
       NSSpeechRecognitionUsageDescription:
-        'OpenSlate turns what you say after you tap Speak into a list of ingredients. This happens on this device only. Nothing you say is sent to Apple or to anyone else.',
+        'OpenSlate turns what you say after you tap Speak into a list of ingredients, on this device only. iOS may say here that speech is sent to Apple. OpenSlate has switched that off: nothing you say is sent to Apple or to anyone else.',
     },
   },
   android: {
