@@ -313,15 +313,15 @@ describe('what the suggestions know too', () => {
     await app.advance(11_000)
   })
 
-  it('a diet that the app does not know is told in the plan, in Swap and in its list', async () => {
+  it('a diet and a food to leave out that the app does not know are told in the plan, in Swap and in its list', async () => {
     const app = await renderApp({
       seed: seed(dishes(12), async ({ driver }) => {
-        await driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_preferences: { dietary_restrictions: ['low-fodmap'] } })])
+        await driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_preferences: { dietary_restrictions: ['low-fodmap'] }, meal_plan: { exclude_ingredients: ['blorf'] } })])
       }),
     })
     await openPlan(app)
-    const told = 'Check your food settings. Unknown dietary restriction "low-fodmap" ignored.'
-    const times = () => labels().filter((l) => l === told).length
+    const told = ['Check your food settings.', 'Unknown dietary restriction "low-fodmap" ignored.', '"blorf" is not a food this app knows.']
+    const times = () => labels().filter((l) => told.every((text) => l.includes(text))).length
     expect(times()).toBe(1)
     await app.press(swaps()[0])
     expect(times()).toBe(2)

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Switch, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native'
 import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
-import { PLAN_SLOTS, normalizeTag } from '@skylite/shared'
+import { PLAN_SLOTS, normalizeTag, unknownFoodText, unknownFoods } from '@skylite/shared'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate, usePinSet } from '../../hooks/useAdminGate'
@@ -453,6 +453,11 @@ export default function MealPlanningSettingsScreen() {
             onChange={(next) => change({ excludeIngredients: names(next) })}
           />
         </Dimmed>
+        {unknownFoods(draft.excludeIngredients).map((name) => (
+          <Text key={name} style={styles.hint}>
+            {unknownFoodText(name)}
+          </Text>
+        ))}
         <Text style={styles.hint}>{ALLERGY_DISCLAIMER}</Text>
 
         <Text style={[styles.subLabel, styles.spaced]}>Skip tags</Text>

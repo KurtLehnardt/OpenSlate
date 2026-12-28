@@ -238,14 +238,20 @@ export interface AdminAccessOptions {
    * Pass the CURRENT member (read at the moment of the action).
    */
   destructive?: { member: WithRole | null | undefined }
+  /**
+   * Ask for the PIN although the unlock window is open, and leave the window as it is: neither opened nor
+   * extended. For an AI request on a shared display (docs/specs/recipe-ideas.md, section 7), where the next
+   * person at the wall may be a child, and where agreeing to one request must not open the admin areas.
+   */
+  everyTime?: boolean
 }
 
 /**
  * The gate for every admin area and action. Never throws; denies on cancel,
  * timeout or any error. With a PIN set: true while the unlock window is open
  * (and extends it), otherwise asks for the PIN and opens the window on
- * success. With no PIN set: true, except destructive actions, which need an
- * admin profile. The Keychain being unreadable counts as "PIN set".
+ * success. With `everyTime` it always asks and never touches the window. With no
+ * PIN set: true, except destructive actions, which need an admin profile. The Keychain being unreadable counts as "PIN set".
  */
 export async function requireAdminAccess(
   reason: string,
@@ -256,12 +262,12 @@ export async function requireAdminAccess(
   try {
     const pinSet = await (deps.isPinSet ?? hasPinOrUnknown)()
     if (!pinSet) return options.destructive ? isAdminMember(options.destructive.member) : true
-    if (win.isOpen()) {
+    if (win.isOpen() && !options.everyTime) {
       win.extend()
       return true
     }
     const ok = (await (deps.ask ?? ((r: string) => requestPin(r)))(reason)) === true
-    if (ok) win.grant()
+    if (ok && !options.everyTime) win.grant()
     return ok
   } catch {
     return false

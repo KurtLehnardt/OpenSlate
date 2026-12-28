@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   ScrollView,
@@ -51,10 +51,14 @@ import type { RecipeIngredient } from '@skylite/shared';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
 import { useAnnounce } from '../../hooks/useAnnounce';
-import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
+import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type GeneratedDraft, type ImportDraft } from '../../lib/recipe-import/review';
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
 import { batchDraft, markSaved, openBatch, nextInQueue, queuePlace, sameAsDraft } from '../../lib/recipe-import/batch';
 import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
+import { useHousehold } from '../../contexts/HouseholdContext';
+import { GeneratedConfirm, GeneratedReview } from '../../components/recipe-ideas/GeneratedReview';
+import { CONFIRM_LABEL, cannotSaveText } from '../../lib/recipe-ideas/check-text';
+import { checkForm, decideSave, reviewKey } from '../../lib/recipe-ideas/form-check';
 
 /**
  * The route. `item` is a recipe of a text with several (app/recipe/import-list.tsx): after Save, the next chosen
@@ -110,8 +114,6 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
   const [tagTyped, setTagTyped] = useState(false);
   const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
-  // Set at once, before React renders again, so a double tap saves one recipe.
-  const savingNow = useRef(false);
   const [openedAt] = useState(() => Date.now());
   const [loaded, setLoaded] = useState(false);
   // Import review: the form holds an imported draft that is not saved yet.
@@ -120,6 +122,13 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
   const [unparsedLines, setUnparsedLines] = useState<string[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [notices, setNotices] = useState<string[]>([]);
+  // A recipe that an AI wrote (docs/specs/recipe-ideas.md 5.5): checked again after every change and at Save.
+  const [generated, setGenerated] = useState<GeneratedDraft | null>(null);
+  const [tickedKey, setTickedKey] = useState<string | null>(null);
+  const { household } = useHousehold();
+  // Typing stays quick: the check follows when React has time. Save does not rely on it.
+  const formText = useDeferredValue(useMemo(() => ({ title, description, ingredients, instructions }), [title, description, ingredients, instructions]));
+  const check = useMemo(() => (generated ? checkForm(formText, household) : null), [generated, formText, household]);
   const savedRef = useRef(false);
   // One of several recipes from a list: it stays in the list, so leaving it unchanged loses nothing.
   const [listed] = useState(() => batchDraft(item));
@@ -139,6 +148,8 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
   useAnnounce(severalText);
   // Set when the list takes the place of this form, so that nothing asks a second time.
   const toList = useRef(false);
+  // `saving` reaches the button with the next render. A second tap before that must not store a second recipe.
+  const savingRef = useRef(false);
 
   const dropTempPhoto = () => {
     if (tempPhoto.current) deleteFileQuietly(tempPhoto.current);
@@ -215,6 +226,8 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
       setTruncated(draft.truncated);
       setNotices(draft.notices ?? []);
       setReceived(draft);
+      setGenerated(draft.generated ?? null);
+      setTickedKey(null);
       setImported(true);
     };
     // Only a screen opened as the review (import=1) takes a waiting draft on
@@ -237,14 +250,19 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
         { imported: true, saved: savedRef.current || toList.current },
         e,
         (discard) =>
-          Alert.alert(listed ? 'Discard your changes?' : 'Discard this recipe?', listed ? 'The recipe stays in the list as it was in the text.' : 'The imported recipe has not been saved.', [
-            { text: 'Keep editing', style: 'cancel' },
-            { text: 'Discard', style: 'destructive', onPress: discard },
-          ]),
+          generated
+            ? Alert.alert('Throw this recipe away?', 'It has not been saved.', [
+                { text: 'Keep it', style: 'cancel' },
+                { text: 'Throw away', style: 'destructive', onPress: discard },
+              ])
+            : Alert.alert(listed ? 'Discard your changes?' : 'Discard this recipe?', listed ? 'The recipe stays in the list as it was in the text.' : 'The imported recipe has not been saved.', [
+                { text: 'Keep editing', style: 'cancel' },
+                { text: 'Discard', style: 'destructive', onPress: discard },
+              ]),
         () => navigation.dispatch(e.data.action)
       );
     });
-  }, [guard, listed, navigation]);
+  }, [guard, generated, listed, navigation]);
 
   const showSeveral = () => {
     if (!several || saving || toList.current) return;
@@ -295,10 +313,12 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
     [allRecipes, tags]
   );
 
-  const canSave = title.trim().length > 0 && !saving && !pickRequested;
+  const mayBeSaved = check === null || decideSave(check, tickedKey) === 'save';
+  const canSave = title.trim().length > 0 && !saving && !pickRequested && mayBeSaved;
 
   const handleSave = async () => {
-    if (!canSave || savingNow.current) return;
+    // A stored new recipe is not stored again while the form closes. An edit writes the same row, so it may be saved again.
+    if (!canSave || savingRef.current || (savedRef.current && !edit)) return;
     if (follows && Date.now() - openedAt < DOUBLE_TAP_MS) return;
     const link = checkSourceUrl(sourceUrl);
     if (!link.ok) {
@@ -317,11 +337,20 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
       finalTags = commit.selected;
     }
 
-    savingNow.current = true;
+    savingRef.current = true;
     setSaving(true);
     let storedName: string | null = null;
     const plan = planPhotoSave(photo);
     try {
+      if (generated) {
+        // Exactly the text that is stored below, against the settings as they are in the database now.
+        const now = checkForm({ title, description, ingredients, instructions }, await (await getRepos()).households.get());
+        const decision = decideSave(now, tickedKey);
+        if (decision !== 'save') {
+          Alert.alert('Recipe not saved', now.ok ? `Read the ingredients and the steps, then tick "${CONFIRM_LABEL}".` : cannotSaveText(now.problem));
+          return;
+        }
+      }
       let image_url: string | null | undefined;
       if (plan.write === 'set' && plan.store) {
         storedName = storeRecipeImage(plan.store, recipeImageFileName(generateId()));
@@ -344,7 +373,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
       } else {
-        const created = await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
+        const created = await createRecipe.mutateAsync({ ...input, source: generated ? 'ai_generated' : imported ? 'imported' : 'manual' });
         if (item) markSaved(item, created.id);
       }
       // The row is written: the replaced or removed picture goes to the photos trash.
@@ -362,7 +391,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
       if (storedName) deleteRecipeImageFile(storedName);
       Alert.alert('Could not save recipe', err instanceof Error ? err.message : 'Please try again.');
     } finally {
-      savingNow.current = savedRef.current;
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -377,14 +406,14 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : imported ? 'Review Import' : 'New Recipe', gestureEnabled: !guard }} />
+      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : generated ? 'Review Recipe' : imported ? 'Review Import' : 'New Recipe', gestureEnabled: !guard }} />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[contentStyle, styles.scrollContent]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
-        {!edit && !listed ? (
+        {!edit && !listed && !generated ? (
           <View style={styles.importRow}>
             <ImportButton host="form" confirmStart={confirmReplace} />
           </View>
@@ -396,7 +425,9 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
           </TouchableOpacity>
         ) : null}
 
-        {imported ? (
+        {check && generated ? <GeneratedReview check={check} removed={generated.removed} /> : null}
+
+        {imported && !generated ? (
           <View style={styles.notice} accessibilityRole="summary">
             <Text style={styles.noticeTitle}>{place ? `Recipe ${place.place} of ${place.of}` : 'Imported recipe'}</Text>
             <Text style={styles.noticeText}>
@@ -532,6 +563,13 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
           accessibilityLabel="Instructions, one step per line"
           multiline
         />
+        {check ? (
+          <GeneratedConfirm
+            check={check}
+            ticked={check.ok && tickedKey === reviewKey(check)}
+            onTick={(on) => setTickedKey(on && check.ok ? reviewKey(check) : null)}
+          />
+        ) : null}
 
         <Text style={styles.label}>Tags (optional)</Text>
         <ChipSelect
@@ -562,7 +600,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
             style={styles.cancelButton}
             onPress={() => router.back()}
             accessibilityRole="button"
-            accessibilityLabel={listed ? 'Back to the list without saving' : 'Cancel import and discard'}
+            accessibilityLabel={generated ? 'Cancel and throw away' : listed ? 'Back to the list without saving' : 'Cancel import and discard'}
           >
             <Text style={styles.cancelButtonText}>{listed ? 'Back to the List' : 'Cancel'}</Text>
           </TouchableOpacity>

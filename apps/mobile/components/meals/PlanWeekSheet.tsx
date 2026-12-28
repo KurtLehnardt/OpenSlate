@@ -10,6 +10,7 @@ import { useMealPlanReview } from '../../hooks/useMealPlanReview';
 import { useAnnounce } from '../../hooks/useAnnounce';
 import { useApplyMealPlan } from '../../hooks/mutations/useMealPlan';
 import {
+  constraintsOf,
   excludedLines,
   formatSummary,
   groupRows,
@@ -153,7 +154,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           <Text style={styles.muted}>Planning...</Text>
         </View>
       ) : null}
-      <FoodSettingsWarning dietaryRestrictions={data.dietaryRestrictions} />
+      <FoodSettingsWarning rules={constraintsOf(state, data)} />
       {state.notice ? (
         <TouchableOpacity
           style={styles.noticeButton}

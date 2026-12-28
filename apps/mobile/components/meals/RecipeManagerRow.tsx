@@ -7,6 +7,8 @@ import type { Recipe } from '@skylite/shared';
 import { RecipeImage } from '../recipes/RecipeImage';
 import { FavoriteButton } from '../recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
+import { AiMark, isAiRecipe } from '../recipe-ideas/AiMark';
+import { AI_MARK } from '../../lib/recipe-ideas/check-text';
 
 interface RecipeManagerRowProps {
   recipe: Recipe;
@@ -31,7 +33,7 @@ function RecipeManagerRowComponent({ recipe, onOpen, onToggleFavorite, onEdit, o
         style={styles.body}
         onPress={() => onOpen(recipe)}
         accessibilityRole="button"
-        accessibilityLabel={`Open recipe: ${recipe.title}`}
+        accessibilityLabel={isAiRecipe(recipe) ? `Open recipe: ${recipe.title}. ${AI_MARK}` : `Open recipe: ${recipe.title}`}
         activeOpacity={0.7}
       >
         <RecipeImage
@@ -43,6 +45,7 @@ function RecipeManagerRowComponent({ recipe, onOpen, onToggleFavorite, onEdit, o
         <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={2}>
           {recipe.title}
         </Text>
+        <AiMark recipe={recipe} />
         {recipe.description ? (
           <Text style={[styles.description, { color: colors.textSecondary }]} numberOfLines={2}>
             {recipe.description}

@@ -68,7 +68,7 @@ describe('splitRecipeText: more files', () => {
     const split = splitRecipeText(text)!
     expect(split.recipes).toHaveLength(count)
     const out = [split.other, ...split.recipes.flatMap((r) => [r.title, r.body])].join('\n').toLowerCase()
-    for (const word of text.toLowerCase().replace(/^(?:recipe #?\d+:|title:|#+ \d+\.)/gm, '').match(/[\p{L}\d]+/gu) ?? []) expect(out).toContain(word)
+    for (const word of text.toLowerCase().replace(/^(?:recipe(?: #?\d+)?:|title:|#+ \d+\.)/gm, '').match(/[\p{L}\d]+/gu) ?? []) expect(out).toContain(word)
   })
 })
 

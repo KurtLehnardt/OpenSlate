@@ -1,0 +1,100 @@
+{
+ "whole picture, labels": {
+  "careful": {
+   "labels": {
+    "whole": 0.9
+   },
+   "text": {}
+  },
+  "greedy": {
+   "labels": {
+    "whole": 0.9
+   },
+   "text": {}
+  }
+ },
+ "cut-outs, labels": {
+  "careful": {
+   "labels": {
+    "whole": 0.45,
+    "half": 0.45,
+    "third": 0.45,
+    "fifth": 0.45
+   },
+   "text": {}
+  },
+  "greedy": {
+   "labels": {
+    "whole": 0.05,
+    "half": 0.05,
+    "third": 0.05,
+    "fifth": 0.05
+   },
+   "text": {}
+  }
+ },
+ "whole picture, labels and text": {
+  "careful": {
+   "labels": {
+    "whole": 0.9
+   },
+   "text": {
+    "whole": 0.3
+   }
+  },
+  "greedy": {
+   "labels": {
+    "whole": 0.9
+   },
+   "text": {
+    "whole": 0.3
+   }
+  }
+ },
+ "cut-outs, labels and text": {
+  "careful": {
+   "labels": {
+    "whole": 0.45,
+    "half": 0.45,
+    "third": 0.45,
+    "fifth": 0.45
+   },
+   "text": {
+    "whole": 0.3,
+    "half": 0.3,
+    "third": 0.3
+   }
+  },
+  "greedy": {
+   "labels": {
+    "whole": 0.05,
+    "half": 0.05,
+    "third": 0.05,
+    "fifth": 0.05
+   },
+   "text": {
+    "whole": 0.3,
+    "half": 0.3,
+    "third": 0.3
+   }
+  }
+ },
+ "cut-outs, text only": {
+  "careful": {
+   "labels": {},
+   "text": {
+    "whole": 0.3,
+    "half": 0.3,
+    "third": 0.3
+   }
+  },
+  "greedy": {
+   "labels": {},
+   "text": {
+    "whole": 0.3,
+    "half": 0.3,
+    "third": 0.3
+   }
+  }
+ }
+}

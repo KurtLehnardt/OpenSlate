@@ -1,6 +1,6 @@
 import { createAnalyzer, normalizeTag, type AnalyzedRecipe } from './analyze'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
-import { dietWarnings, fitsSlots, foodRules, recipesById, resolveNoRepeatDays, whyLeftOut } from './eligibility'
+import { fitsSlots, foodRules, recipesById, resolveNoRepeatDays, settingsWarnings, whyLeftOut } from './eligibility'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
 import {
@@ -218,8 +218,8 @@ function plan(input: PlanInput): MealPlan {
   const sortedIds = [...byId.keys()].sort()
 
   const rules = foodRules(constraints)
-  const { diet, includeTags } = rules
-  for (const w of dietWarnings(constraints.dietaryRestrictions, diet)) warn(w)
+  const { includeTags } = rules
+  for (const w of settingsWarnings(constraints, rules)) warn(w)
   const preferredCuisines = [...new Set((Array.isArray(input.preferredCuisines) ? input.preferredCuisines : []).map(normalizeTag).filter(Boolean))].sort()
   const maxPrep =
     typeof constraints.maxWeekdayPrepMinutes === 'number' && Number.isFinite(constraints.maxWeekdayPrepMinutes)
