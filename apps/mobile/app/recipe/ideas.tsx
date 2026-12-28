@@ -159,9 +159,15 @@ export default function WhatCanIMakeScreen() {
     setChosen((list) => removeChosen(list, name));
   }, []);
   const addMissing = useCallback((names: readonly string[]) => {
-    for (const name of names) fromPantry.current.delete(chosenKey(name));
+    // "No milk" also takes the pantry's "Whole milk" off, but not a chip that somebody typed or said.
+    const there = stillOnHand(names);
+    const pantryChips = new Set(fromPantry.current);
     setMissing((list) => addChosen(list, names));
-    setChosen((list) => (names.some((n) => isChosen(list, n)) ? list.filter((c) => !isChosen(names, c)) : list));
+    setChosen((list) => {
+      const kept = list.filter((c) => !isChosen(names, c) && (there(c) || !pantryChips.has(chosenKey(c))));
+      return kept.length === list.length ? list : kept;
+    });
+    for (const name of names) fromPantry.current.delete(chosenKey(name));
   }, []);
 
   const offerTapped = (name: string) => {

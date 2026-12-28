@@ -8,9 +8,11 @@ const PROBLEMS: Array<Extract<ListeningState, { at: 'refused' | 'failed' }>> = [
   { at: 'refused', what: 'microphone', restricted: false },
   { at: 'refused', what: 'speech', restricted: false },
   { at: 'refused', what: 'speech', restricted: true },
+  { at: 'refused', what: 'microphone', restricted: true },
   { at: 'failed', why: 'call' },
   { at: 'failed', why: 'dictation' },
   { at: 'failed', why: 'error' },
+  { at: 'failed', why: 'covered' },
 ]
 
 describe('the words of "Speak"', () => {
@@ -23,7 +25,7 @@ describe('the words of "Speak"', () => {
   it('a refusal says which permission, and offers Settings only where they can help', () => {
     expect(problemText(PROBLEMS[0]).text).toContain('the microphone')
     expect(problemText(PROBLEMS[1]).text).toContain('speech recognition')
-    expect(PROBLEMS.map((p) => problemText(p).settings)).toEqual([true, true, false, false, false, false])
+    expect(PROBLEMS.map((p) => problemText(p).settings)).toEqual([true, true, false, false, false, false, false, false])
     expect(new Set(PROBLEMS.map((p) => problemText(p).text)).size).toBe(PROBLEMS.length)
   })
 

@@ -7,6 +7,9 @@
  * open ("eggs, no, spinach") the food is `unclear`. A wrong "don't have" costs a tap. A wrong "have"
  * sends somebody to the stove without the milk.
  *
+ * The same goes for words that are not understood. English has more ways to say "we do not have it" than a list
+ * can hold ("the dog ate the bacon"), so a food right behind an unknown word is asked about, not chosen.
+ *
  * `dontHave` counts for this one search. It is not a food setting and says nothing about an allergy.
  */
 import { MAX_PANTRY_NAME } from '../db/repos/pantry'
@@ -22,7 +25,10 @@ export interface SpokenItem {
 export interface Spoken {
   have: SpokenItem[]
   dontHave: string[]
-  /** Words that name no known food ("that green stuff"), and foods whose "yes" or "no" was not clear. */
+  /**
+   * Words that name no known food ("that green stuff"), foods whose "yes" or "no" was not clear, and a "no" to a whole
+   * group ("no meat"), which begins with "no".
+   */
   unclear: string[]
 }
 
@@ -43,12 +49,14 @@ const phrases = (list: string): readonly string[][] =>
 /** Words that carry nothing, wherever they stand, also inside "do not really have". */
 const FILLER = words(`um umm uh uhh uhm er erm hmm hm mm mmm ah oh well okay ok so like basically actually really currently
   still just even yeah yes yep yup hey hi alright anyway please any probably definitely obviously literally honestly quite very
-  pretty fresh organic big large small medium huge tiny nice good great new normal regular done thanks finally`)
+  pretty fresh organic big large small medium huge tiny nice good great new normal regular done thanks finally anymore whatsoever`)
 /** The same as phrases. They go before anything else is read, so "no problem" is no "no". */
 const FILLER_PHRASES = phrases(`you know, i guess, i think, i believe, let me see, let us see, let me think, let me check, hold on, right now, for now, at the moment,
   in the fridge, in my fridge, in our fridge, in the freezer, in the pantry, in the cupboard, in the house, at home, on hand, running low on, low on, no problem, no worries, no doubt, no thanks, no thank you,
   thank you, that is it, that is all, that is everything, that is about it, and that is it, and that is all, and stuff, and stuff like that, and things like that, and so on, what else,
-  what can i make with, what can we make with, what can i cook with, what can we cook with, what can i make, what can we make, make something with, stop listening, done button`)
+  what can i make with, what can we make with, what can i cook with, what can we cook with, what can i make, what can we make, make something with, stop listening, done button,
+  at all, what do we have, what do i have, what else do we have, what have we got, what is there, give me ideas for, give me ideas with, show me ideas for, show me ideas with,
+  show me recipes for, show me recipes with, it looks like, looks like, ideas for, ideas with, recipes for, recipes with, picked up`)
 /** The person takes the last thing back. */
 const CORRECTIONS = phrases(`no wait, wait no, no sorry, sorry no, oh wait no, no hold on, i mean, i meant, scratch that, strike that, take that back, forget that, never mind, nevermind, make that,
   or rather, correction, sorry`)
@@ -58,7 +66,8 @@ const SOFT = words(`i we you he she they it is are was were am be been do did do
   from for left only more enough other another both each all too as well have has got see find own know wait now left over few using use used cook
   want would will can could should some a an lot lots bunch bit little much many couple several half quarter dozen dozens another please maybe also plus then
   what fridge freezer pantry cupboard house home percent by half's which who if whether when because again else about around almost nearly old
-  longer think ran run running bought buy seen looking look feel everything something anything`)
+  longer think ran run running bought buy seen looking look feel everything something anything plenty ton tons load loads splash
+  found either ripe single allowed today tonight yesterday`)
 /** Amounts and packs: "two cans of beans", "a head of lettuce". */
 const UNITS = words(`bag bags box boxes can cans tin tins jar jars bottle bottles carton cartons pack packs package packages packet packets loaf loaves stick sticks cup cups
   tablespoon tablespoons teaspoon teaspoons tbsp tsp ounce ounces oz pound pounds lb lbs gram grams g kilo kilos kilogram kilograms kg liter liters litre litres
@@ -70,15 +79,15 @@ const isAmount = (w: string): boolean => /^[\d./½¼¾⅓⅔%]+$/.test(w) || /^\
 
 /** They belong to the food after them: "frozen peas", "smoked ham". */
 const DESCRIBES = words(`frozen canned tinned dried smoked ground minced shredded sliced grated diced crushed chopped cooked raw roasted boneless skinless whole red green yellow white
-  black brown purple sweet sour spicy unsalted salted plain vanilla greek vegan vegetarian low fat free skim lean baby wild instant non dairy gluten sugar homemade pickled
-  marinated italian mexican thai chinese`)
+  black brown purple sweet sour spicy unsalted salted plain vanilla greek vegan vegetarian low sodium nonfat fat free skim lean baby wild instant non dairy gluten sugar homemade pickled
+  marinated seedless meatless cage range italian mexican thai chinese`)
 /** After a food they make another product: "mushroom soup". Said of one thing only, so not after a plural. */
 const PRODUCTS = words('broth stock paste sauce powder starch juice extract soup seasoning dressing')
 /** An unknown word before one of these names another product: "macadamia milk" is not "milk". */
 const KINDS = words('milk butter cream cheese yogurt flour oil sauce broth stock vinegar sugar rice noodles bread powder juice sausage paste syrup')
 
 /** "The milk is gone". */
-const GONE = words('gone empty expired spoiled moldy mouldy rotten none')
+const GONE = words('gone empty expired spoiled spoilt moldy mouldy rotten rancid stale none')
 
 // --- the known foods --------------------------------------------------------------------------------------------
 
@@ -95,6 +104,9 @@ function foods(): Lookup {
   }
   return fixed
 }
+
+/** Whether it is on the fixed list. */
+export const isCommonFood = (name: string): boolean => foods().has(chosenKey(name))
 
 const lastFamily: { known?: KnownNames; names: Lookup } = { names: new Map() }
 /** The family's own names. */
@@ -119,7 +131,7 @@ interface Token {
   before: '' | ',' | '.'
 }
 
-const SHORT: Record<string, string> = { "can't": 'can not', cannot: 'can not', "won't": 'will not', "ain't": 'is not', dont: 'do not', havent: 'have not', isnt: 'is not', arent: 'are not', didnt: 'did not', gotta: 'got to' }
+const SHORT: Record<string, string> = { "can't": 'can not', cannot: 'can not', "won't": 'will not', "ain't": 'is not', dont: 'do not', havent: 'have not', isnt: 'is not', arent: 'are not', didnt: 'did not', gotta: 'got to', gonna: 'going to', wanna: 'want to' }
 const ENDINGS: ReadonlyArray<[RegExp, string]> = [[/n't$/, ' not'], [/'re$/, ' are'], [/'ve$/, ' have'], [/'m$/, ' am'], [/'ll$/, ' will'], [/'d$/, ' would']]
 const IS_SHORT = words('it that there what here he she who everything')
 
@@ -181,11 +193,28 @@ function withoutFiller(tokens: readonly Token[]): Token[] {
 /** "know milk" is how recognition can write "no milk". "I know" and "do not know" are taken apart below. */
 const NEGATORS = words('no not nope nah without nor neither minus zero 0 know')
 
-const LACKING = phrases('out of, except for, except, apart from, other than, all but, everything but, anything but, need to buy, need to get, need, needs, missing, lacking, lack, used up, finished')
+const LACKING = phrases('buy, have to buy, have to get, got to buy, got to get, want to buy, want to get, going to buy, going to get, forgot to buy, forgot to get, out of, except for, except, apart from, other than, all but, everything but, anything but, need to buy, need to get, need, needs, missing, lacking, lack, used up, finished')
 /** They say yes although one of their words could say no. */
-const TO_USE = phrases('nothing but, need to use up, need to use, needs to be used, needs using, have to use, want to use, want to use up')
-const DOUBTS = phrases('running out of, almost out of, nearly out of, short on, short of, forget, skip, not sure, no idea, maybe, perhaps, possibly, might have, may have, might, if, whether, had')
-const RAN_OUT = phrases('out of date, is out, are out, ran out, run out, went bad, gone bad, is bad, are bad, is finished, are finished, all finished')
+const TO_USE = phrases('nothing but, use up, using up, have to eat, need to eat, needs to be eaten, need to be eaten, need to use up, need to use, needs to be used, needs using, have to use, want to use, want to use up')
+const DOUBTS = phrases(`running out of, almost out of, nearly out of, short on, short of, forget, skip, not sure, no idea, maybe, perhaps, possibly, might have, may have, might, if, whether, had,
+  there was, there were, used, used the last, used all, eat, eats, ate, eaten, drank, never, nobody, forgot, threw out, threw away, thrown out, thrown away, throw out, throw away, toss, tossed, hold the,
+  leave out, avoid, hate, instead of, could use, wish, usually, normally, sometimes, do we have, do i have, do you have, did we, is there, are there`)
+/** "I am allergic to eggs" says nothing about the fridge, and must never put the eggs on the list. It is not stored either: that is what the food settings are for. */
+const ALLERGY = /^(?:allerg|intoleran)/
+/** "Except" and its kind. After "nothing" they name what there is. */
+const EXCEPT = words('except apart other')
+/** Said of a food before it, with a word that is not understood: "the milk turned". */
+const IS_SAID = words('is are was were went goes smells smell tastes taste looks look makes make gives give became fell broke')
+const POINTS_BACK = words('it they them both')
+const SUBJECTS = words('i we you he she')
+/**
+ * Whole groups. "No meat" would have to take the chicken off the pantry, and which foods are meat is not known here. So a
+ * "no" to one of these is shown as not understood, and nobody relies on it.
+ */
+const GROUPS = new Set(
+  ['dairy', 'meat', 'fish', 'seafood', 'shellfish', 'poultry', 'vegetables', 'veggies', 'greens', 'fruit', 'produce', 'protein', 'nuts', 'berries', 'herbs', 'spices', 'grains', 'carbs', 'gluten', 'food', 'groceries', 'snacks', 'drinks', 'condiments'].map(chosenKey),
+)
+const RAN_OUT = phrases('out of date, is out, are out, ran out, run out, went bad, gone bad, is bad, are bad, went off, gone off, is off, are off, went sour, gone sour, turned sour, is sour, are sour, went stale, is finished, are finished, all finished')
 
 type Group = 'have' | 'dont' | 'unclear'
 
@@ -210,9 +239,14 @@ interface Mood {
   /** It began with a bare "no", which can also be an answer: "no, we have eggs". */
   bareNo: boolean
 }
+/** For a food right behind words that were not understood. */
+const PUZZLED: Mood = { group: 'unclear', list: false, used: false, bareNo: false }
 
 export function splitSpoken(text: string, known?: KnownNames): Spoken {
-  const tokens = withoutFiller(tokensOf(text.slice(0, MAX_TEXT)))
+  const all = tokensOf(text.slice(0, MAX_TEXT))
+  const tokens = withoutFiller(all)
+  /** Somebody goes through a list and answers it: "eggs yes, milk no". */
+  const answers = all.some(({ w, before }, i) => i > 0 && before === '' && (w === 'yes' || w === 'yep'))
   const own = familyNames(known)
   const list = foods()
 
@@ -238,17 +272,31 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
   }
   const last = (): Mention | undefined => mentions[mentions.length - 1]
 
-  /** Words that were not understood become one entry. Words that only stand around a food are dropped. */
-  const flushUnknown = () => {
+  /**
+   * Words that were not understood become one entry, and the answer is true. Words that only stand around a food are
+   * dropped. "The milk turned": what was said of a food before is not understood either, so the food is asked about.
+   */
+  const flushUnknown = (): boolean => {
     const run = unknown
     unknown = []
-    if (run.every((w) => SOFT.has(w) || UNITS.has(w) || isAmount(w))) return
+    if (run.every((w) => SOFT.has(w) || UNITS.has(w) || isAmount(w))) return false
+    // "The chicken is frozen" is chicken.
+    if (last()?.clause === clause && ['is', 'are'].includes(run[0]) && run.every((w) => SOFT.has(w) || DESCRIBES.has(w))) return false
+    const back = run.some((w) => POINTS_BACK.has(w))
+    const verb = run.findIndex((w) => IS_SAID.has(w) || /..ed$/.test(w))
+    // "Eggs, I want to make pancakes" says nothing of the eggs.
+    const ofFood = verb >= 0 && !joined && !run.slice(0, verb).some((w) => SUBJECTS.has(w))
+    if (back || ofFood) {
+      const here = mentions.filter((m) => m.clause === clause)
+      for (const m of here.length > 0 || !back ? here : mentions.slice(-1)) if (m.group === 'have') m.group = 'unclear'
+    }
     const noise = (w: string) => SOFT.has(w) && !['that', 'this', 'those', 'these'].includes(w)
     let [from, to] = [0, run.length]
     while (noise(run[from]) || UNITS.has(run[from]) || isAmount(run[from])) from++
     while (SOFT.has(run[to - 1])) to--
     const said = run.slice(from, to).join(' ')
     add(said, mood && !mood.used ? mood.group : 'unclear')
+    return true
   }
 
   /** The end of a clause while a "no" still waits for its food. */
@@ -316,8 +364,12 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
     if (denied) mood = null
   }
 
-  const food = (name: string) => {
-    if (mood && mood.used && !mood.list && !linked) mood = null
+  const food = (name: string, at: number, puzzled: boolean) => {
+    if (mood && mood.used && !mood.list && !linked) {
+      // "No milk eggs or cheese" is a list too, with no pause in it.
+      mood = mood.group === 'dont' && orFollows(tokens, at) ? { ...mood, list: true } : null
+    }
+    if (puzzled && !mood) mood = { ...PUZZLED }
     add(name, mood ? mood.group : 'have', leftover ? 'leftover' : undefined)
     if (mood) mood.used = true
     linked = false
@@ -368,12 +420,12 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
         i = next
         continue
       }
-      flushUnknown()
+      const puzzled = flushUnknown()
       if (after && after.before === '' && PRODUCTS.has(after.w) && chosenKey(name) === plainText(name)) {
         name = `${name} ${after.w}`
         next++
       }
-      food([...describing, name].join(' '))
+      food([...describing, name].join(' '), i, puzzled)
       describing = []
       i = next
       continue
@@ -391,10 +443,23 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
       i += toUse
       continue
     }
-    const doubt = phraseAt(tokens, i, DOUBTS)
-    if (doubt > 0) {
+    if (ALLERGY.test(w)) {
+      // Also "an egg allergy" and "eggs I am allergic to".
       flushUnknown()
-      negate('unclear', ['sure', 'idea', 'if', 'whether', 'of'].includes(tokens[i + doubt - 1].w))
+      for (const m of mentions) if (m.clause === clause && m.group === 'have') m.group = 'unclear'
+      mood = { ...PUZZLED, list: true }
+      linked = false
+      affirmed = false
+      i++
+      continue
+    }
+    const lacking = phraseAt(tokens, i, LACKING)
+    const doubt = phraseAt(tokens, i, DOUBTS)
+    // The longer one: "used up" is not "used".
+    if (doubt > 0 && doubt > lacking) {
+      flushUnknown()
+      // A question, "not sure", "if" and "out of" go on over commas.
+      negate('unclear', ['do', 'did', 'is', 'are'].includes(w) || ['sure', 'idea', 'if', 'whether', 'of'].includes(tokens[i + doubt - 1].w))
       i += doubt
       continue
     }
@@ -418,11 +483,20 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
       i++
       continue
     }
-    const lacking = phraseAt(tokens, i, LACKING)
+    if (lacking > 0 && EXCEPT.has(w) && (unknown.includes('nothing') || (mood && !mood.used && unknown.includes('anything')))) {
+      // "Nothing except potatoes", "we do not have anything except potatoes": there are potatoes.
+      unknown = []
+      mood = null
+      affirmed = true
+      i += lacking
+      continue
+    }
     if (lacking > 0) {
       flushUnknown()
       const about = last()
       if (about && saidOf(about, i)) mood = deny(about)
+      // "We did not buy milk" is no double "no".
+      else if (w === 'buy' && mood !== null && !mood.used) mood = { ...mood, list: true }
       else {
         questionLast(i)
         negate('dont', true)
@@ -434,7 +508,13 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
       flushUnknown()
       const about = last()
       const bare = w === 'no' || w === 'nope' || w === 'nah'
+      const zero = w === '0' || w === 'zero'
       if (about && saidOf(about, i)) mood = deny(about)
+      else if (about?.clause === clause && !joined && before === '' && ((bare && answers) || (zero && !countsFirst(tokens, i)))) {
+        // "Eggs yes milk no cheese yes", "eggs 2 milk 0 butter 1": it can belong to the food on either side.
+        if (about.group === 'have') about.group = 'unclear'
+        mood = { ...PUZZLED }
+      }
       // "No, we do not have eggs" is one "no" said twice.
       else if (mood !== null && !mood.used && mood.group === 'dont') mood = { ...mood, bareNo: mood.bareNo && bare }
       else {
@@ -479,9 +559,10 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
         // "Do not have", "have not got".
         if (!mood.bareNo) mood = { ...mood, list: true }
       } else if (!mood || mood.used || mood.group === 'dont') {
-        flushUnknown()
-        mood = null
-        affirmed = true
+        // "I doubt we have eggs", "we usually have eggs".
+        const puzzled = flushUnknown()
+        mood = puzzled ? { ...PUZZLED } : null
+        affirmed = !puzzled
       }
       i += there ? 2 : 1
       continue
@@ -491,7 +572,9 @@ export function splitSpoken(text: string, known?: KnownNames): Spoken {
       // "Eggs we don't have and rice".
       dangling(false)
       joined = true
-      linked = mood !== null && mood.used
+      // "0 eggs and 3 apples": the apples are counted.
+      const counted = tokens[i + 1] !== undefined && isAmount(tokens[i + 1].w) && !/^0|%$/.test(tokens[i + 1].w)
+      linked = mood !== null && mood.used && !(w === 'and' && counted)
       i++
       continue
     }
@@ -547,6 +630,13 @@ function saidSince(tokens: readonly Token[], i: number, word: string): boolean {
   return false
 }
 
+/** Whether the clause that `i` is in began with an amount: "3 eggs 0 milk", not "eggs 3 milk 0". */
+function countsFirst(tokens: readonly Token[], i: number): boolean {
+  let start = i
+  while (start > 0 && tokens[start].before === '') start--
+  return isAmount(tokens[start].w)
+}
+
 /** Whether an "or" comes before the sentence ends or takes another turn: "no milk, butter or eggs". */
 function orFollows(tokens: readonly Token[], from: number): boolean {
   for (let k = from; k < tokens.length; k++) {
@@ -558,6 +648,8 @@ function orFollows(tokens: readonly Token[], from: number): boolean {
   return false
 }
 
+const NO = 'no'
+
 /** Each ingredient once, in the order it was first said. */
 function grouped(mentions: readonly Mention[]): Spoken {
   const byKey = new Map<string, Mention[]>()
@@ -568,12 +660,13 @@ function grouped(mentions: readonly Mention[]): Spoken {
     const final = said[said.length - 1].group
     const denied = said.some((m) => m.group === 'dont')
     // "No milk, wait, we have milk": a "no" is never turned into a "have", only into a question.
-    if (denied) (final === 'dont' ? out.dontHave : out.unclear).push(name)
+    if (denied && GROUPS.has(said[0].key)) out.unclear.push(`${NO} ${name}`)
+    else if (denied) (final === 'dont' ? out.dontHave : out.unclear).push(name)
     else if (final === 'have') out.have.push(said.some((m) => m.note) ? { name, note: 'leftover' } : { name })
     else out.unclear.push(name)
   }
   return out
 }
 
-/** Whether "Add anyway" can take it: a long sentence is no ingredient. */
-export const canAddUnclear = (name: string): boolean => name.length <= MAX_PANTRY_NAME && name.split(' ').length <= MAX_WORDS
+/** Whether "Add anyway" can take it: a long sentence is no ingredient, and "no meat" is none at all. */
+export const canAddUnclear = (name: string): boolean => !name.startsWith(`${NO} `) && name.length <= MAX_PANTRY_NAME && name.split(' ').length <= MAX_WORDS

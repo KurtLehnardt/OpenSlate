@@ -139,7 +139,97 @@ const groups: Record<string, Array<[string, string]>> = {
     ['macadamia milk, eggs', '+eggs | ?macadamia milk'],
     ['no zorb milk, eggs', '+eggs | -zorb milk'],
     ['no zorbs, eggs', '+eggs | -zorbs'],
-    ['no dairy, eggs', '+eggs | -dairy'],
+  ],
+  // Which foods are dairy is not known here, so nothing could be taken off the pantry.
+  'a "no" to a whole group is shown, not relied on': [
+    ['no dairy, eggs', '+eggs | ?no dairy'],
+    ["we don't have any meat or eggs", '-eggs | ?no meat'],
+    ['meat and vegetables', '+meat | +vegetables'],
+  ],
+  'a list after "no" without a pause': [
+    ['no milk eggs or cheese', '-milk | -eggs | -cheese'],
+    ['without milk eggs or butter', '-milk | -eggs | -butter'],
+    ['eggs spinach no milk butter or cheese', '+eggs | +spinach | -milk | -butter | -cheese'],
+    ['no milk butter eggs or cheese but spinach', '+spinach | -milk | -butter | -eggs | -cheese'],
+    ['no milk eggs or cheese we have bread', '+bread | -milk | -eggs | -cheese'],
+    ['no milk eggs spinach', '+eggs | +spinach | -milk'],
+  ],
+  'still to buy': [
+    ['I have to buy eggs, milk', '-eggs | -milk'],
+    ["we want to buy eggs. Rice.", '+rice | -eggs'],
+    ['I forgot to buy tomatoes but I have peppers', '+peppers | -tomatoes'],
+    ["we didn't buy milk", '-milk'],
+    ["we don't need to buy milk", '?milk'],
+    ['we bought milk', '+milk'],
+  ],
+  'used, eaten or thrown away': [
+    ['I used the eggs, rice', '+rice | ?eggs'],
+    ['we used all the eggs and milk, rice', '+rice | ?eggs | ?milk'],
+    ['the eggs are used up, rice', '-eggs | ?rice'],
+    ['we ate all the cheese', '?cheese'],
+    ['I threw out the lettuce, rice', '+rice | ?lettuce'],
+    ["we can't eat eggs, rice", '+rice | ?eggs'],
+    ['we have to eat the salmon today', '+salmon'],
+    ['the milk went off, eggs', '+eggs | -milk'],
+    ['the milk is sour, sour cream', '+sour cream | -milk'],
+    ['the milk is spoilt', '-milk'],
+    ['chicken is frozen, rice is cooked', '+chicken | +rice'],
+    ['use up the spinach', '+spinach'],
+    ["we don't have milk, use up the eggs", '+eggs | -milk'],
+  ],
+  'a wish, a habit or a question is no "have"': [
+    ['I wish we had bacon', '?bacon'],
+    ['we never have cilantro', '?cilantro'],
+    ['we usually have eggs', '?eggs'],
+    ['do we have eggs', '?eggs'],
+    ['do we have milk no do we have eggs yes', '?milk | ?eggs'],
+    ['there was milk', '?milk'],
+    ['eggs instead of milk', '+eggs | ?milk'],
+    ['eggs yes milk no cheese yes', '+eggs | ?milk | ?cheese'],
+    ['eggs 2 milk 0 butter 1', '+eggs | ?milk | ?butter'],
+  ],
+  'an allergy is no "have"': [
+    ["I'm allergic to eggs", '?eggs'],
+    ["I'm allergic to eggs, milk and nuts. Rice.", '+rice | ?eggs | ?milk | ?nuts'],
+    ['my son is allergic to peanuts but we have rice', '+rice | ?son | ?peanuts'],
+    ['we have an egg allergy', '?egg'],
+    ["eggs I'm allergic to", '?eggs'],
+    ['eggs make me sick', '?eggs | ?make me sick'],
+  ],
+  'a food next to a word that is not understood': [
+    ['the zorb frobbed the bacon, eggs', '+eggs | ?zorb frobbed | ?bacon'],
+    ['zorbing the bacon and rice, eggs', '+eggs | ?zorbing | ?bacon | ?rice'],
+    ['the milk frobbed, eggs', '+eggs | ?milk | ?frobbed'],
+    ['I have milk but it frobs, eggs', '+eggs | ?milk | ?frobs'],
+    ['my aunt says we have milk', '?aunt says | ?milk'],
+    // Another turn or a pause ends it.
+    ['zorbs and eggs, zorbs, milk', '+eggs | +milk | ?zorbs'],
+    ['eggs, I want to make zorbs', '+eggs | ?make zorbs'],
+    ['eggs I want to make zorbs', '+eggs | ?make zorbs'],
+  ],
+  '"nothing except"': [
+    ['nothing except potatoes', '+potatoes'],
+    ['there is nothing in the fridge except eggs and cheese', '+eggs | +cheese'],
+    ["we don't have anything except eggs", '+eggs'],
+    ['everything except eggs', '-eggs'],
+  ],
+  'an amount after "and" ends the "no"': [
+    ['0 eggs and 3 apples', '+apples | -eggs'],
+    ['no eggs and two apples', '+apples | -eggs'],
+    ['no eggs and 0 apples', '-eggs | -apples'],
+    ['no eggs and 2% milk', '-eggs | -milk'],
+    ["we don't have eggs and 3 apples", '-eggs | -apples'],
+  ],
+  'where one turn ends and the next begins': [
+    ['it looks like we have eggs, I found some potatoes', '+eggs | +potatoes'],
+    ['either chicken or beef', '+chicken | +beef'],
+    ["not a single egg, nuts aren't allowed", '-egg | ?nuts'],
+    ["we don't have milk but eggs", '+eggs | -milk'],
+    ["we don't have milk. Um eggs", '+eggs | -milk'],
+    ["we don't have milk, there is rice", '+rice | -milk'],
+    ['I know eggs', '+eggs'],
+    ['milk, no, wait, eggs', '?milk | ?eggs'],
+    ["milk that we don't have and eggs", '-milk | ?eggs'],
   ],
   '"free" is no food': [
     ['egg-free noodles', '+egg free noodles'],
@@ -177,6 +267,7 @@ describe('splitSpoken', () => {
     const story = splitSpoken('and then my neighbour told me about the holiday they had in the mountains last summer with everyone')
     expect(story.have).toEqual([])
     expect(canAddUnclear('my neighbour told me about the holiday')).toBe(false)
+    expect([canAddUnclear('no meat'), canAddUnclear('nori rolls')]).toEqual([false, true])
   })
 
   it('every fixed food is read as itself', () => {
@@ -195,6 +286,8 @@ describe('a food said with a "no" is never in "have"', () => {
     'no X', 'no more X', 'not X', 'without X', "we don't have X", "I don't have any X", "we haven't got X", 'we have no X', 'out of X', 'we are out of X', 'ran out of X', 'and no X', 'but no X',
     'there is no X', "there isn't any X", "we don't really have X", 'the X is gone', 'X is gone', "X we don't have", "X, which we don't have", 'no um X', 'no frozen X', 'no leftover X', 'never mind, no X',
     'no wait, no X', 'everything except X', 'missing X', 'we need X', "I don't think we have X", 'know X',
+    'I have to buy X', 'forgot to buy X', 'we want to buy X', 'the dog ate the X', 'we threw out the X', 'I used the X', 'used all the X', 'the X went off', 'the X is sour', 'the X is spoilt', 'never have X', 'instead of X',
+    'I am allergic to X', 'we frobbed the X', 'the X frobbed', 'no rice, bread or X', 'no rice bread or X', 'do we have X', 'I wish we had X',
   ]
   const between = [', ', '. ', ' ', ' and ', ', and ', ', but ']
 
