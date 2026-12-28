@@ -19,16 +19,51 @@ import {
   TOMORROW_MINUTE,
   TOO_LATE_MINUTE,
   type SuggestCache,
+  type SuggestInput,
   type SuggestResult,
   type Suggestion,
   type VersionedRecipe,
 } from '@skylite/shared'
 import type { MealRecord, MealSeriesRecord, PantryItemRecord, RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from '../meal-plan/apply'
+import { categoriesFromOverrides, categoryName, isHidden } from '../meal-plan/categories'
+import { resolveMealPlanSettings } from '../meal-plan/settings'
+import { getMealPreferences } from '../meal-prefs'
 import { slotKeyOf } from '../meal-repeat'
-import { IDEA_SLOT, type FoodSettings } from './food-settings'
+import { storedFoodRules } from './food-check'
 import { mealHistorySteps, UPCOMING_DAYS, type MealHistoryRows } from './history'
 import { ideaStock } from './stock'
+
+/** The meal the suggestions are for. */
+export const IDEA_SLOT = 'dinner'
+
+// --- the food settings ----------------------------------------------------------------------------------------------
+
+export interface FoodSettings {
+  constraints: SuggestInput['constraints'] & { noRepeatDays: number }
+  cuisines: string[]
+  staples: string[]
+  /** The household's name for dinner. */
+  dinnerName: string
+  /** The dinner category is hidden: nothing is suggested. */
+  hidden: boolean
+  /** What decides which recipes the family may eat, as text. Two settings with the same text leave out the same recipes. */
+  rulesKey: string
+}
+
+export function foodSettings(settings: unknown): FoodSettings {
+  const plan = resolveMealPlanSettings(settings)
+  const rules = storedFoodRules(settings)
+  const categories = categoriesFromOverrides(plan.categories)
+  return {
+    constraints: { ...rules, noRepeatDays: plan.noRepeatDays },
+    cuisines: getMealPreferences(settings).cuisines,
+    staples: plan.staples,
+    dinnerName: categoryName(categories, IDEA_SLOT),
+    hidden: isHidden(categories, IDEA_SLOT),
+    rulesKey: JSON.stringify(rules),
+  }
+}
 
 // --- the time -------------------------------------------------------------------------------------------------------
 
@@ -158,6 +193,20 @@ export function ingredientsKnown(recipe: IdeaRecipe): boolean {
   if (!Array.isArray(stored) || !stored.every((e) => typeof e === 'string' || typeof (e as { item?: unknown } | null)?.item === 'string')) return false
   const lines = toPlannerRecipe(recipe).ingredients as string[]
   return lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== '')
+}
+
+/** The same by id, each recipe looked at once and only when it is asked for. A recipe that is not there is not known. */
+export function ingredientsKnownIn(recipes: readonly IdeaRecipe[]): (recipeId: string) => boolean {
+  const byId = new Map(recipes.map((r) => [r.id, r]))
+  const known = new Map<string, boolean>()
+  return (id) => {
+    let answer = known.get(id)
+    if (answer === undefined) {
+      const recipe = byId.get(id)
+      known.set(id, (answer = recipe !== undefined && ingredientsKnown(recipe)))
+    }
+    return answer
+  }
 }
 
 const foodText = (r: IdeaRecipe) => JSON.stringify([r.title, r.ingredients, r.tags])

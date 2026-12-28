@@ -30,11 +30,13 @@ interface Props {
   onShowAgain: () => void
   onAddRecipe: () => void
   onFoodSettings: () => void
+  /** "What can I make?" */
+  onMake: () => void
 }
 
 /** "More ideas" (docs/specs/recipe-ideas.md 5.1): the three ideas with their pictures and reasons, or why there are none. */
 export function IdeasSheet(props: Props) {
-  const { visible, when, ideas, empty, warnings, foodRules, onClose, onClosed, onShowAgain, onAddRecipe, onFoodSettings } = props
+  const { visible, when, ideas, empty, warnings, foodRules, onClose, onClosed, onShowAgain, onAddRecipe, onFoodSettings, onMake } = props
   const modalVisible = usePresented(visible)
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -78,7 +80,9 @@ export function IdeasSheet(props: Props) {
               ) : null}
             </View>
           ) : null}
-          {/* The place for "What can I make?" (docs/specs/recipe-ideas.md 5.2): below the ideas, also when there are none. */}
+          <TouchableOpacity style={styles.make} onPress={onMake} accessibilityRole="button" accessibilityLabel="What can I make?">
+            <Text style={[styles.makeText, { color: accent }]}>What can I make?</Text>
+          </TouchableOpacity>
           {foodRules ? <Text style={styles.note}>{ALLERGY_DISCLAIMER}</Text> : null}
         </ScrollView>
       </SafeAreaView>
@@ -194,5 +198,7 @@ const makeStyles = (colors: Palette) =>
     busy: { opacity: 0.5 },
     warning: { gap: spacing.sm, padding: spacing.md, borderRadius: 12, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surface },
     none: { gap: spacing.md, paddingVertical: spacing.lg },
+    make: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
+    makeText: { fontSize: 15, fontWeight: '600' },
     note: { fontSize: 13, color: colors.textSecondary },
   })

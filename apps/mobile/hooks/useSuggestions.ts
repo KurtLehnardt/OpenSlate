@@ -11,7 +11,6 @@ import { getRepos } from '../lib/db/client'
 import type { MealRecord } from '../lib/db/rows'
 import { logError } from '../lib/logger'
 import { occurrencesBySlot } from '../lib/meal-repeat'
-import { foodSettings, type FoodSettings } from '../lib/recipe-ideas/food-settings'
 import { runInPieces } from '../lib/recipe-ideas/pieces'
 import { planIdea, undoPlanIdea, type PlanIdeaResult } from '../lib/recipe-ideas/plan-idea'
 import { dismissedOn } from '../lib/recipe-ideas/store'
@@ -31,7 +30,6 @@ import {
   type IdeaSources,
   type IdeaTime,
 } from '../lib/recipe-ideas/suggestions'
-import { DAMAGED_SETTINGS } from '../lib/recipe-ideas/words'
 import { presentation } from '../lib/screensaver/presented'
 import { usableZone } from '../lib/taskDay'
 import { parseWallClock, toWallClock } from '../lib/wallclock'
@@ -40,6 +38,7 @@ import { useMealSeriesQuery } from './queries/useMealSeriesQuery'
 import { useMealsQuery } from './queries/useMealsQuery'
 import { usePantryQuery } from './queries/usePantryQuery'
 import { useRecipesQuery } from './queries/useRecipesQuery'
+import { useFoodSettings } from './useFoodSettings'
 import { useIdeaSettings } from './useIdeaSettings'
 
 // Kept for as long as the app runs, and for every screen: the parsed lines and the results of the food rules, and the
@@ -88,17 +87,6 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
     }, [timezone])
   )
   return state
-}
-
-/** The food settings, the same object until one of them changes: the household is read again for many other reasons. */
-function useFoodSettings(settings: unknown): FoodSettings {
-  const kept = useRef<{ text: string; food: FoodSettings } | null>(null)
-  return useMemo(() => {
-    const food = foodSettings(settings)
-    const text = JSON.stringify(food)
-    if (kept.current?.text !== text) kept.current = { text, food }
-    return kept.current!.food
-  }, [settings])
 }
 
 /** How long after a plan another tap counts as the same one. */
@@ -227,10 +215,7 @@ export function useSuggestions(active = true): Suggestions {
     [active, made, day, recipes, food, never, dismissed]
   )
   const answered = made !== null && sources !== null && sameSources(made.sources, sources)
-  const warnings = useMemo(
-    () => [...(food.damaged ? [DAMAGED_SETTINGS] : []), ...(made?.sources.food.rulesKey === food.rulesKey ? made.result.warnings.map((w) => w.message) : [])],
-    [made, food.rulesKey, food.damaged]
-  )
+  const warnings = useMemo(() => (made?.sources.food.rulesKey === food.rulesKey ? made.result.warnings.map((w) => w.message) : []), [made, food.rulesKey])
 
   const busy = useRef(false)
   // By the clock that only runs forward: the time of day can be set back.
@@ -276,7 +261,7 @@ export function useSuggestions(active = true): Suggestions {
     ideas,
     empty: recipes?.length === 0 ? 'no_recipes' : answered ? made.result.empty : null,
     warnings,
-    foodRules: food.damaged || constraints.excludeIngredients.length + constraints.dietaryRestrictions.length + constraints.includeTags.length + constraints.excludeTags.length > 0,
+    foodRules: constraints.excludeIngredients!.length + constraints.dietaryRestrictions!.length + constraints.includeTags!.length + constraints.excludeTags!.length > 0,
     dinnerName: food.dinnerName,
     planning,
     plan,

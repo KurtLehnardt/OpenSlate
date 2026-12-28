@@ -4,7 +4,7 @@
  */
 import { checkGeneratedRecipe, type RecipeCheck } from '@skylite/shared'
 import { splitLines } from '../recipe-form'
-import { rulesForCheck } from './food-settings'
+import { rulesForCheck } from './food-check'
 
 export interface FormText {
   title: string

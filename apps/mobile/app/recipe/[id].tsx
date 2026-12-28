@@ -29,6 +29,7 @@ import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
 import { AiMark } from '../../components/recipe-ideas/AiMark';
+import { keptChosen } from '../../lib/recipe-ideas/chosen';
 import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
 import { PantryToast } from '../../components/pantry/PantryToast';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
@@ -38,7 +39,9 @@ import { markRecipeStock, stockLabel, stockOfIngredient } from '../../lib/meal-p
 import { effectiveStaples, resolveMealPlanSettings } from '../../lib/meal-plan/settings';
 
 export default function RecipeDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
+  // Opened from "What can I make?": what was chosen there counts as on hand, so both screens show the same numbers.
+  const [chosen] = useState(() => (from === 'ideas' ? keptChosen() : undefined));
   const router = useRouter();
   const queryClient = useQueryClient();
   const { household, timezone } = useHousehold();
@@ -77,9 +80,10 @@ export default function RecipeDetailScreen() {
       recipe,
       pantry: pantry.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
       staples,
+      chosen,
       date: todayKey,
     });
-  }, [recipe, pantry, household?.settings, todayKey]);
+  }, [recipe, pantry, household?.settings, chosen, todayKey]);
 
   // The PIN first when one is set, on every device (issue #366, lib/delete-guard.ts), then the question.
   const handleDelete = () => {
@@ -300,7 +304,7 @@ export default function RecipeDetailScreen() {
                 <Text style={styles.stockSummary} accessibilityLiveRegion="polite">
                   {stock.lines.size === 0
                     ? 'No ingredients to check.'
-                    : `${stock.inPantry} in pantry, ${stock.missing} missing`}
+                    : `${stock.inPantry} ${chosen?.length ? 'on hand' : 'in pantry'}, ${stock.missing} missing`}
                 </Text>
                 <TouchableOpacity
                   style={styles.linkButton}
@@ -394,6 +398,7 @@ export default function RecipeDetailScreen() {
         visible={showMissing}
         onClose={() => setShowMissing(false)}
         recipeId={recipe.id}
+        chosen={chosen}
         onAdded={handleMissingAdded}
       />
       <PantryToast toast={toast} onDismiss={dismissToast} />

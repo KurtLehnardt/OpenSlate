@@ -5,9 +5,12 @@ import { Text } from '../ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { useHousehold } from '../../contexts/HouseholdContext';
 import { useMealPlanReview } from '../../hooks/useMealPlanReview';
+import { useAnnounce } from '../../hooks/useAnnounce';
 import { useApplyMealPlan } from '../../hooks/mutations/useMealPlan';
 import {
+  constraintsOf,
   excludedLines,
   formatSummary,
   groupRows,
@@ -19,7 +22,10 @@ import {
   weekHasPast,
   type SlotKey,
 } from '../../lib/meal-plan/review';
+import { minuteOfDayNow } from '../../lib/dates';
 import { PlanSlotRow } from './PlanSlotRow';
+import { FoodSettingsWarning } from './FoodSettingsWarning';
+import { PlanSwapSheet } from './PlanSwapSheet';
 import { PlanOptionsPanel } from './PlanOptionsPanel';
 import { PlanShoppingSummary } from './PlanShoppingSummary';
 import { PlanResultView } from './PlanResultView';
@@ -33,7 +39,7 @@ interface Props {
 
 /**
  * Plan my week (issue #80): options, a preview of the proposed meals with their
- * reasons, per-slot lock / swap / keep, Shuffle, the shopping summary and the
+ * reasons, per-slot lock / swap (other ideas, PlanSwapSheet) / keep, Shuffle, the shopping summary and the
  * target list, and Apply. Apply calls applyMealPlan once, shows what it did,
  * and the sheet closes when the user taps Done. Planning is not an admin
  * action, so there is no PIN.
@@ -49,10 +55,14 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   const { breakpoint } = useBreakpoint();
   const wide = breakpoint === 'expanded';
 
+  const { timezone } = useHousehold();
   const review = useMealPlanReview(startDate, visible);
-  const { state, dispatch, swap, rows, preview, shoppingLists, targetList, assembled, applyOptions, loaded, data } = review;
+  const { state, dispatch, choose, rows, rowsPending, preview, shoppingLists, targetList, assembled, applyOptions, loaded, data } = review;
   const apply = useApplyMealPlan();
 
+  // The slot whose other ideas are open.
+  const [swapping, setSwapping] = useState<{ slot: SlotKey; minute: number } | null>(null);
+  const closeSwap = useCallback(() => setSwapping(null), []);
   const [result, setResult] = useState<ResultLines | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A second tap before the first Apply finishes must not apply twice (isPending is a render value).
@@ -62,6 +72,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   useEffect(() => {
     setResult(null);
     setError(null);
+    setSwapping(null);
     submittingRef.current = false;
   }, [visible]);
 
@@ -78,7 +89,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           dispatch({ type: 'toggleLock', key });
           break;
         case 'swap':
-          void swap(key);
+          setSwapping({ slot: key, minute: minuteOfDayNow(timezone) });
           break;
         case 'keep':
         case 'replace':
@@ -90,7 +101,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           break;
       }
     },
-    [dispatch, swap]
+    [dispatch, timezone]
   );
 
   const onApply = async () => {
@@ -114,7 +125,9 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   const groups = useMemo(() => groupRows(rows), [rows]);
   const left = useMemo(() => excludedLines(state.plan, data.recipes), [state.plan, data.recipes]);
   const count = proposalCount(state, data);
-  const busy = state.busy || !loaded;
+  // Apply writes what is on the screen, so it waits for the rows too.
+  const busy = state.busy || !loaded || rowsPending;
+  useAnnounce(state.notice);
   const canApply = !busy && hasProposals(assembled) && !apply.isPending;
   const onChange = useCallback((patch: Partial<ReviewOptions>) => dispatch({ type: 'options', patch }), [dispatch]);
 
@@ -141,6 +154,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           <Text style={styles.muted}>Planning...</Text>
         </View>
       ) : null}
+      <FoodSettingsWarning rules={constraintsOf(state, data)} />
       {state.notice ? (
         <TouchableOpacity
           style={styles.noticeButton}
@@ -184,7 +198,12 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
     <PlanShoppingSummary options={state.options} onChange={onChange} lists={shoppingLists} preview={preview} busy={busy} />
   );
   const options = (
-    <PlanOptionsPanel options={state.options} onChange={onChange} showPastOption={weekHasPast(state.options.startDate, data.today)} />
+    <PlanOptionsPanel
+      options={state.options}
+      householdExclusions={data.food?.excludeIngredients}
+      onChange={onChange}
+      showPastOption={weekHasPast(state.options.startDate, data.today)}
+    />
   );
 
   const applyBar = (
@@ -263,6 +282,16 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
             {applyBar}
           </>
         )}
+        {swapping && visible && !result ? (
+          <PlanSwapSheet
+            slot={swapping.slot}
+            minuteOfDay={swapping.minute}
+            state={state}
+            data={data}
+            onChoose={choose}
+            onClose={closeSwap}
+          />
+        ) : null}
       </SafeAreaView>
     </Modal>
   );

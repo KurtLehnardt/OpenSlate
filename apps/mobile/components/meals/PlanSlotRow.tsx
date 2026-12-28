@@ -41,7 +41,6 @@ function PlanSlotRowComponent({ row, busy, onAction }: PlanSlotRowProps) {
         {row.replacesTitle ? (
           <Text style={styles.detail}>Replaces {row.replacesTitle}</Text>
         ) : null}
-        {row.coverage ? <Text style={styles.detail}>{row.coverage}</Text> : null}
         {row.status === 'proposal' || row.status === 'replacing' || row.status === 'empty'
           ? row.reasons.map((reason) => (
               <Text key={reason} style={styles.reason}>

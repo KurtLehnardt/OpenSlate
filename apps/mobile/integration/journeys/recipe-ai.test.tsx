@@ -31,7 +31,7 @@ const TICK = 'I checked the ingredients and the steps'
 /** What the coming screen does with the answer of a model. */
 async function open(app: App, answer: RecipeAnswer): Promise<NewRecipeResult> {
   const { writeNewRecipe } = await import('../../lib/recipe-ideas/new-recipe')
-  const { rulesForCheck } = await import('../../lib/recipe-ideas/food-settings')
+  const { rulesForCheck } = await import('../../lib/recipe-ideas/food-check')
   const { setPendingDraft } = await import('../../lib/recipe-import/draft')
   const repos = await app.repos()
   const result = await writeNewRecipe({

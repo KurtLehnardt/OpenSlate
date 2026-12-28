@@ -144,6 +144,7 @@ export function MealIdeas({ active, touching, showToast }: Props) {
           close()
         }}
         onFoodSettings={() => leave(() => router.push('/settings/meal-planning'))}
+        onMake={() => leave(() => router.push('/recipe/ideas'))}
       />
     </>
   )

@@ -106,6 +106,14 @@ export default function AllRecipesScreen() {
         </TouchableOpacity>
         <ImportButton host="manager" />
       </View>
+      <TouchableOpacity
+        style={styles.ideasLink}
+        onPress={() => router.push('/recipe/ideas')}
+        accessibilityRole="button"
+        accessibilityLabel="What can I make?"
+      >
+        <Text style={[styles.ideasText, { color: accent }]}>What can I make?</Text>
+      </TouchableOpacity>
       {tagOptions.length > 0 ? (
         <ChipSelect
           options={tagOptions}
@@ -180,4 +188,7 @@ const styles = StyleSheet.create({
   },
   newButtonText: { fontSize: 15, fontWeight: '600' },
   emptyText: { fontSize: 16 },
+  // Small and quiet: a line of text with a full-size target.
+  ideasLink: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
+  ideasText: { fontSize: 15, fontWeight: '600' },
 });

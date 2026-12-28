@@ -292,6 +292,7 @@ interface MasterProps {
 /** A separate component so useContentStyle and useTwoPane see the master pane's width. */
 function PantryMaster(props: MasterProps) {
   const { items, today, selectedId } = props;
+  const router = useRouter();
   const { accent, colors, isDark } = useAppTheme();
   const contentStyle = useContentStyle('list');
   const { isSplit } = useTwoPane();
@@ -352,6 +353,14 @@ function PantryMaster(props: MasterProps) {
           </Text>
         </TouchableOpacity>
       </View>
+      <TouchableOpacity
+        style={styles.ideasLink}
+        onPress={() => router.push('/recipe/ideas')}
+        accessibilityRole="button"
+        accessibilityLabel="What can I make?"
+      >
+        <Text style={[styles.ideasText, { color: accent }]}>What can I make?</Text>
+      </TouchableOpacity>
     </View>
   );
 
@@ -466,6 +475,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   filterText: { fontSize: 14, fontWeight: '600' },
+  // Small and quiet: a line of text with a full-size target.
+  ideasLink: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
+  ideasText: { fontSize: 15, fontWeight: '600' },
   sectionTitle: {
     fontSize: 13,
     fontWeight: '700',

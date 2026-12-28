@@ -979,7 +979,24 @@ export default function MealsScreen() {
           {pickerError ? (
             <Text style={styles.pickerError} accessibilityLiveRegion="polite">{pickerError}</Text>
           ) : null}
-          <Text style={styles.pickerSectionTitle}>Or pick a recipe:</Text>
+          <View style={styles.pickerSectionRow}>
+            <Text style={styles.pickerSectionTitle}>Or pick a recipe:</Text>
+            {/* For an empty dinner (docs/specs/recipe-ideas.md 5.2). */}
+            {!adding && panel?.mealType === 'dinner' ? (
+              <TouchableOpacity
+                style={styles.pickerMake}
+                onPress={() => {
+                  // The screen opens under the page sheet, so the sheet closes first.
+                  closePanel();
+                  router.push('/recipe/ideas');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="What can I make?"
+              >
+                <Text style={[styles.pickerMakeText, { color: accent }]}>What can I make?</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
           <FlatList
             key={pickerCols}
             numColumns={pickerCols}
@@ -1162,6 +1179,14 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.dangerText,
     paddingHorizontal: 16,
   },
+  pickerSectionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pickerMake: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 16 },
+  pickerMakeText: { fontSize: 14, fontWeight: '600' },
   pickerSectionTitle: {
     fontSize: 14,
     fontWeight: '600',

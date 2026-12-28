@@ -9,9 +9,14 @@ import { clearDismissed, loadIdeaSettings, saveDismissed, saveIdeasEnabled, save
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
 export const RECIPE_IDEAS_KEY = ['recipe-ideas'] as const
 
+/** `useIdeaSettings` with the state of the read, for a screen that must say when it failed. */
+export function useIdeaSettingsQuery() {
+  return useQuery({ queryKey: RECIPE_IDEAS_KEY, queryFn: async () => loadIdeaSettings(await getDb()) })
+}
+
 /** What is suggested on this device and what is not (kv; docs/specs/recipe-ideas.md 5.7). Undefined until read, and when it cannot be read. */
 export function useIdeaSettings(): IdeaSettings | undefined {
-  return useQuery({ queryKey: RECIPE_IDEAS_KEY, queryFn: async () => loadIdeaSettings(await getDb()) }).data
+  return useIdeaSettingsQuery().data
 }
 
 export interface IdeaSettingsActions {

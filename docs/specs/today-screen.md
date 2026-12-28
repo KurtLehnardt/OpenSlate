@@ -233,6 +233,7 @@ Each new key follows the existing recipe: `lib/db/kv-keys.ts` with a comment, `B
 | `event/external`, `rewards/index`, `settings/menu/[category]`, `settings/about` | Go to Today. They hold nothing a person entered |
 | `list/[id]` | Go to Today, unless its add field contains text. This is the screen that Groceries on Today opens, so it is the one most often left open on a wall |
 | `recipe/[id]` | Stays. Someone may be cooking from it |
+| `recipe/ideas` | Stays. It can hold a list of ingredients somebody is correcting (`recipe-ideas.md` 5.2) |
 | `event/import`, `recipe/import*`, `photos/index`, `photos/[albumId]`, `grocery/kroger-send` | Stay. An import or a transfer may be running |
 | `settings/sharing`, `settings/data`, `settings/household` and all other settings | Stay. A settings screen may move to the "leave" list when it is shown that it saves every change at once |
 | `event/[id]`, `task/[id]`, `recipe/new`, every sheet and dialog, the household sync questions (`HouseholdJoinHost`) | Cannot be open under the screensaver: `lib/screensaver/idle.ts` does not go idle while anything is presented or the keyboard is up. They are still not on the list, as a second guard |

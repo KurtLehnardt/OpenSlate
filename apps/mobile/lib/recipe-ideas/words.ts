@@ -15,9 +15,6 @@ export const ideaReason = (idea: Pick<Suggestion, 'sentences'>): string => idea.
 /** In place of a reason on the line, when food settings are not enforced. */
 export const CHECK_SETTINGS = 'Check your food settings.'
 
-/** A stored list of diets or foods cannot be read (`FoodSettings.damaged`). */
-export const DAMAGED_SETTINGS = 'Some of your food settings cannot be read, so they are not used. Open them, choose again and save.'
-
 /** What must be said of an idea when the family has food rules: without ingredients they had nothing to look at. */
 export const notKnownText = (idea: Pick<Idea, 'ingredientsKnown'>, foodRules: boolean): string | null =>
   foodRules && !idea.ingredientsKnown ? 'Ingredients not known.' : null
