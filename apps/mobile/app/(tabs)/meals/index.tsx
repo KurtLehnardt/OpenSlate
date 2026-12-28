@@ -14,10 +14,8 @@ import {
   ActionSheetIOS,
   Platform,
   findNodeHandle,
-  type ViewStyle,
 } from 'react-native';
 import { Text, TextInput, useTextSize } from '../../../components/ui/Text';
-import { TEXT_SCALE } from '../../../lib/text-size';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -40,6 +38,7 @@ import {
   type MealSeriesAction,
 } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
+import { MealsActionBar } from '../../../components/meals/MealsActionBar';
 import { MealSheet } from '../../../components/meals/MealSheet';
 import { MealRepeatRow, OccurrenceSection } from '../../../components/meals/RepeatSection';
 import { RepeatRuleSheet } from '../../../components/meals/RepeatRuleSheet';
@@ -132,9 +131,7 @@ export default function MealsScreen() {
   const styles = useMemo(() => airy(makeStyles(colors), ['weekNav', 'headerRow', 'dayRow']), [colors, airy]);
   const { breakpoint: bp } = useBreakpoint();
   const roomy = bp !== 'compact';
-  // With larger text (#255) four buttons under each other would leave the week no room: two by two where they fit.
   const larger = factor > 1;
-  const actionStyle = larger && [styles.actionLarger, roomy && styles.actionHalf];
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
   const pickerCols = getColumns(pickerWidth, 240, 2);
   // A ?week=YYYY-MM-DD param (a repeating meal tapped on the calendar, P7) shows the week holding that day. It is
@@ -735,6 +732,8 @@ export default function MealsScreen() {
       <ScrollView
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
         style={styles.grid}
+        // The rows share the height that is left over, so a week that fits fills the screen.
+        contentContainerStyle={styles.gridContent}
       >
         {/* Column headers */}
         <View style={styles.headerRow}>
@@ -784,47 +783,16 @@ export default function MealsScreen() {
         })}
       </ScrollView>
 
-      <ActionGrid grid={larger && roomy} style={styles.actionGrid}>
-        {/* Plan my week: proposals, review, then one apply (no PIN: planning is not an admin action) */}
-        <TouchableOpacity
-          style={[styles.generateButton, styles.planButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: accent }]}
-          onPress={() => setShowPlanWeek(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Plan my week"
-        >
-          <Text maxTextScale={TEXT_SCALE.large} style={styles.generateButtonText}>Plan my week</Text>
-        </TouchableOpacity>
-
-        {/* Add the week's ingredients to a shopping list: preview first, nothing written until confirmed */}
-        <TouchableOpacity
-          style={[styles.generateButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: colors.success }]}
-          onPress={() => setShowWeekToList(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Add week to shopping list"
-        >
-          <Text maxTextScale={TEXT_SCALE.large} style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Add week to shopping list</Text>
-        </TouchableOpacity>
-
-        {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
-        <TouchableOpacity
-          style={[styles.generateButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: colors.purple }]}
-          onPress={() => router.push('/recipe')}
-          accessibilityRole="button"
-          accessibilityLabel="All recipes"
-        >
-          <Text maxTextScale={TEXT_SCALE.large} style={styles.generateButtonText}>All recipes</Text>
-        </TouchableOpacity>
-
-        {/* Pantry: what is on hand, what expires soon (no PIN: not an admin action) */}
-        <TouchableOpacity
-          style={[styles.generateButton, !roomy && styles.generateButtonCompact, actionStyle, { backgroundColor: colors.success }]}
-          onPress={() => router.push('/pantry')}
-          accessibilityRole="button"
-          accessibilityLabel="Pantry"
-        >
-          <Text maxTextScale={TEXT_SCALE.large} style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Pantry</Text>
-        </TouchableOpacity>
-      </ActionGrid>
+      <MealsActionBar
+        // Plan my week: proposals, review, then one apply (no PIN: planning is not an admin action)
+        onPlanWeek={() => setShowPlanWeek(true)}
+        // The week's ingredients to a shopping list: preview first, nothing written until confirmed
+        onAddToList={() => setShowWeekToList(true)}
+        // All recipes manager: search, open, edit, delete, and + New recipe live there
+        onAllRecipes={() => router.push('/recipe')}
+        // Pantry: what is on hand, what expires soon (no PIN: not an admin action)
+        onPantry={() => router.push('/pantry')}
+      />
 
       {/* Mounted only while open, so nothing from a cancelled visit survives. */}
       {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
@@ -1014,26 +982,7 @@ export default function MealsScreen() {
   );
 }
 
-/** The four actions under the week: in a wrapping row, or just themselves. */
-function ActionGrid({ grid, style, children }: { grid: boolean; style: ViewStyle; children: React.ReactNode }) {
-  return grid ? <View style={style}>{children}</View> : <>{children}</>;
-}
-
 const makeStyles = (colors: Palette) => StyleSheet.create({
-  actionGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    columnGap: 12,
-    paddingVertical: 6,
-  },
-  actionLarger: {
-    marginVertical: 4,
-  },
-  actionHalf: {
-    width: '48%',
-    alignSelf: 'auto',
-  },
   noSidePadding: {
     paddingHorizontal: 0,
   },
@@ -1042,7 +991,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 4,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
@@ -1061,10 +1010,13 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   grid: {
     flex: 1,
   },
+  gridContent: {
+    flexGrow: 1,
+  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 4,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
@@ -1085,7 +1037,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   dayRow: {
     flexDirection: 'row',
-    paddingVertical: 6,
+    flexGrow: 1,
+    paddingVertical: 4,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderLight,
   },
@@ -1116,30 +1069,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   dayDateToday: {
     color: colors.textOnAccent,
-  },
-  generateButtonCompact: {
-    alignSelf: 'stretch',
-    marginHorizontal: 16,
-    width: 'auto',
-    maxWidth: undefined,
-  },
-  generateButton: {
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 480,
-    marginVertical: 12,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    minHeight: 48,
-  },
-  planButton: {
-    marginBottom: 0,
-  },
-  generateButtonText: {
-    color: colors.textOnAccent,
-    fontSize: 16,
-    fontWeight: '600',
   },
   pickerContainer: {
     flex: 1,

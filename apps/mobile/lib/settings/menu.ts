@@ -3,7 +3,7 @@
  * list (app/settings/menu/[category].tsx). Pure data, no react-native import,
  * so it stays unit-testable under plain node.
  *
- * Every route is an existing settings screen; the categories only group them.
+ * Every route is an existing screen, nearly all of them settings; the categories only group them.
  * The PIN gate stays where it always was, on each admin screen
  * (useAdminGate), so a row locked for a child is locked wherever it is listed.
  */
@@ -89,12 +89,13 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   {
     id: 'tasks-meals',
     title: 'Tasks & meals',
-    summary: 'Routines, meal planning, meal categories',
+    summary: 'Routines, meal planning, categories, recipes',
     icon: 'restaurant-outline',
     items: [
       { label: 'Routines', subtitle: 'When morning, afternoon and evening start', route: '/settings/routines' },
       { label: 'Meal planning', subtitle: 'Meal times, diet, staples', route: '/settings/meal-planning' },
       { label: 'Meal categories', subtitle: 'Names, colours and which ones show', route: '/settings/meal-categories' },
+      { label: 'All recipes', subtitle: 'Find, edit and add recipes', route: '/recipe' },
       // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
       { label: 'Grocery store', subtitle: 'Kroger cart (Labs)', route: '/settings/grocery', krogerLabs: true },
     ],

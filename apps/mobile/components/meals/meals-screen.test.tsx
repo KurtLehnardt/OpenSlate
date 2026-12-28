@@ -64,10 +64,12 @@ vi.mock('react-native', async () => {
       },
     },
     findNodeHandle: (ref: unknown) => (ref ? 7 : null),
+    useWindowDimensions: () => ({ width: 1000, height: 700, scale: 2, fontScale: 1 }),
   }
 })
 vi.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }))
 vi.mock('expo-router', () => ({
   useRouter: () => ROUTER,
@@ -141,11 +143,11 @@ vi.mock('./RecipeCard', () => ({
   RecipeCard: ({ recipe, onSelect }: { recipe: { title: string }; onSelect: (r: unknown) => void }) =>
     createElement('div', { role: 'button', 'aria-label': `Recipe ${recipe.title}`, onClick: () => onSelect(recipe) }),
 }))
-vi.mock('./PlanWeekSheet', () => ({ PlanWeekSheet: () => null }))
+vi.mock('./PlanWeekSheet', () => ({ PlanWeekSheet: () => createElement('div', { 'data-testid': 'plan-week' }) }))
 vi.mock('../../hooks/useCalendarDisplay', () => ({
   useCalendarDisplay: () => ({ weekStart: state.weekStart, dimPast: false, shadeWeekends: false, loaded: state.displayLoaded }),
 }))
-vi.mock('./AddWeekToListSheet', () => ({ AddWeekToListSheet: () => null }))
+vi.mock('./AddWeekToListSheet', () => ({ AddWeekToListSheet: () => createElement('div', { 'data-testid': 'week-to-list' }) }))
 vi.mock('../pantry/PantryToast', () => ({ PantryToast: () => null }))
 
 const RECIPES = vi.hoisted(() => [
@@ -207,6 +209,23 @@ beforeEach(() => {
 })
 afterEach(() => {
   document.body.innerHTML = ''
+})
+
+describe('the action cards under the week', () => {
+  const sheets = (host: HTMLElement) => Array.from(host.querySelectorAll('[data-testid="plan-week"], [data-testid="week-to-list"]')).map((e) => e.getAttribute('data-testid'))
+
+  it.each([
+    { card: 'Plan my week', opens: ['plan-week'], push: [] },
+    { card: 'Add week to shopping list', opens: ['week-to-list'], push: [] },
+    { card: 'All recipes', opens: [], push: ['/recipe'] },
+    { card: 'Pantry', opens: [], push: ['/pantry'] },
+  ])('"$card" does what its button did', ({ card, opens, push }) => {
+    const { host, act } = mount(createElement(MealsScreen))
+    expect(sheets(host)).toEqual([])
+    act(() => byLabel(host, card).click())
+    expect(sheets(host)).toEqual(opens)
+    expect(state.push).toEqual(push)
+  })
 })
 
 describe('the Meals tab with several dishes per meal', () => {
