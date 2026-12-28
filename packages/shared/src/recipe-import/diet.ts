@@ -113,23 +113,18 @@ const EVERY_VEGAN: ReadonlySet<string> = new Set([...EVERY_BOTH, ...VEGAN_ONLY, 
 /** The words and phrases that make a text not vegetarian, or not vegan. For `recipe-check.ts`, which also looks for them misspelled. */
 export const animalWords = (mode: 'vegetarian' | 'vegan'): ReadonlySet<string> => (mode === 'vegetarian' ? EVERY_BOTH : EVERY_VEGAN)
 
-/** The words of a text that belong to an exception ("sin carne", "leche de coco"). */
-function exceptedWords(t: readonly string[]): boolean[] {
-  const out = new Array<boolean>(t.length).fill(false)
-  for (const e of EXCEPT) {
-    for (let i = t.indexOf(e[0]); i >= 0; i = t.indexOf(e[0], i + 1)) if (e.every((w, j) => t[i + j] === w)) out.fill(true, i, i + e.length)
-  }
-  return out
-}
+/** Whether a word of a text belongs to an exception ("sin carne", "leche de coco"). */
+const isExcepted = (t: readonly string[], i: number): boolean =>
+  EXCEPT.some((e) => e.some((_, k) => k <= i && e.every((w, j) => t[i - k + j] === w)))
 
-/** Whether an added name starts at a word, and which diets it breaks. */
-function addedNameAt(t: readonly string[], i: number, excepted: readonly boolean[]): 'both' | 'vegan' | null {
-  if (excepted[i]) return null
+/** Whether an added name starts at a word, and which diets it breaks. `names` are the one, two and three words from there on. */
+function addedNameAt(t: readonly string[], i: number, names: readonly string[]): 'both' | 'vegan' | null {
+  const n = names.findIndex((name) => MORE_BOTH.has(name) || MORE_VEGAN.has(name))
+  if (n < 0 || isExcepted(t, i)) return null
   const before = t[i - 1] ?? ''
-  for (let n = 1; n <= 3 && i + n <= t.length; n++) {
-    const name = t.slice(i, i + n).join(' ')
-    if (MORE_BOTH.has(name) && !STAND_INS.noMeat.has(before)) return 'both'
-    if (MORE_VEGAN.has(name) && !STAND_INS.plants.has(before) && t[i + n] !== 'free') return 'vegan'
+  for (let k = n; k < names.length; k++) {
+    if (MORE_BOTH.has(names[k]) && !STAND_INS.noMeat.has(before)) return 'both'
+    if (MORE_VEGAN.has(names[k]) && !STAND_INS.plants.has(before) && t[i + k + 1] !== 'free') return 'vegan'
   }
   return null
 }
@@ -161,7 +156,6 @@ export function scanDiet(texts: readonly string[], titleCount = 1): DietEvidence
     budget -= text.length
     const inTitle = n < titleCount
     const t = tokens(text)
-    const excepted = exceptedWords(t)
     for (let i = 0; i < t.length; i++) {
       const w = t[i]
       const two = i + 1 < t.length ? `${w} ${t[i + 1]}` : ''
@@ -186,7 +180,7 @@ export function scanDiet(texts: readonly string[], titleCount = 1): DietEvidence
         result.blocksVegan = true
         return result
       }
-      const added = addedNameAt(t, i, excepted)
+      const added = addedNameAt(t, i, [w, two, three])
       if (added === 'both') return { blocksVegetarian: true, blocksVegan: true, overBudget: false }
       if (inTitle) continue
       if (t[i + 1] === 'free' && FREE_OF.has(w)) {

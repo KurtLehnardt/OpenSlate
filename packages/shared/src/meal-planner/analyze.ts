@@ -287,7 +287,7 @@ export function allergenGroup(term: string): string | undefined {
  * ingredient module gives them. It stops after every few names: "gluten" has about 200, which is too much
  * work for one frame on an old iPad.
  */
-function* exclusionVariantSteps(term: string): Steps<string[][]> {
+function* exclusionVariantSteps(term: string): Steps<Names> {
   const out = new Map<string, string[]>()
   for (const text of readings(term)) {
     const base = wordsOf(text).join(' ')
@@ -295,7 +295,7 @@ function* exclusionVariantSteps(term: string): Steps<string[][]> {
     for (const w of [wordsOf(text), ...keysOf(text)]) if (w.length > 0) out.set(w.join(' '), w)
     for (const group of [ALLERGEN_ALIASES, EXCLUSION_SYNONYMS]) yield* addNames(own(group, base) ?? [], out)
   }
-  return [...out.values()]
+  return byFirstWord(out.values())
 }
 
 /** The storage key and the match key of a name, as words. */
@@ -314,22 +314,57 @@ function* addNames(names: readonly string[], out: Map<string, string[]>): Steps<
 }
 
 /** The added names of a group (`more-names.ts`) as word sequences. */
-function* moreVariantSteps(group: string): Steps<string[][]> {
+function* moreVariantSteps(group: string): Steps<Names> {
   const out = new Map<string, string[]>()
   yield* addNames(moreNamesOf(group)?.names ?? [], out)
-  return [...out.values()]
+  return byFirstWord(out.values())
+}
+
+/** Names as word sequences, by their first word: a line of a few words is not compared with hundreds of names. */
+export type Names = ReadonlyMap<string, readonly string[][]>
+
+function byFirstWord(names: Iterable<string[]>): Names {
+  const out = new Map<string, string[][]>()
+  for (const name of names) {
+    const same = out.get(name[0])
+    if (same) same.push(name)
+    else out.set(name[0], [name])
+  }
+  return out
+}
+
+const wordsAt = (hay: readonly string[], i: number, needle: readonly string[]): boolean => {
+  for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) return false
+  return true
+}
+
+/** True when one of the names is in the text as a run of whole words, and not right after one of the words in `notAfter`. */
+function hasName(words: readonly string[], names: Names, notAfter?: ReadonlySet<string>): boolean {
+  for (let i = 0; i < words.length; i++) {
+    const starting = names.get(words[i])
+    if (starting !== undefined && !(i > 0 && notAfter?.has(words[i - 1])) && starting.some((name) => wordsAt(words, i, name))) return true
+  }
+  return false
 }
 
 // Compiled safe forms: word sequences and "free" words per group.
-const SAFE_COMPILED = new Map<string, { free: ReadonlySet<string>; phrases: string[][] }>()
+interface Phrases {
+  /** In the order in which they are blanked out. */
+  list: readonly string[][]
+  names: Names
+}
+const phrasesOf = (list: string[][]): Phrases => ({ list, names: byFirstWord(list) })
+const NO_PHRASES = phrasesOf([])
+
+const SAFE_COMPILED = new Map<string, { free: ReadonlySet<string>; phrases: Phrases }>()
 for (const [group, forms] of Object.entries(ALLERGEN_SAFE_FORMS)) {
-  SAFE_COMPILED.set(group, { free: new Set(forms.free), phrases: forms.phrases.map(wordsOf).filter((w) => w.length > 0) })
+  SAFE_COMPILED.set(group, { free: new Set(forms.free), phrases: phrasesOf(forms.phrases.map(wordsOf).filter((w) => w.length > 0)) })
 }
 
 // The exceptions of the added names, the longest first: "soy milk latte" before "soy milk".
-const EXCEPT_COMPILED = new Map<string, string[][]>()
+const EXCEPT_COMPILED = new Map<string, Phrases>()
 for (const group of Object.values(GROUP_OF)) {
-  EXCEPT_COMPILED.set(group, (moreNamesOf(group)?.except ?? []).map(wordsOf).filter((w) => w.length > 0).sort((a, b) => b.length - a.length))
+  EXCEPT_COMPILED.set(group, phrasesOf((moreNamesOf(group)?.except ?? []).map(wordsOf).filter((w) => w.length > 0).sort((a, b) => b.length - a.length)))
 }
 /** Words in front of an added name that say it is a stand-in without the food. */
 const STAND_IN_OF: Readonly<Record<string, ReadonlySet<string>>> = { dairy: STAND_INS.plants, lactose: STAND_INS.plants, egg: STAND_INS.plants, fish: STAND_INS.noMeat, shellfish: STAND_INS.noMeat }
@@ -365,15 +400,16 @@ function clausesOf(text: string): Clause[] {
 }
 
 /** Blank the phrases in a run of words, in the order they are given. */
-function blankOut(w: string[], phrases: readonly string[][]): void {
-  for (const phrase of phrases) {
+function blankOut(w: string[], { list, names }: Phrases): void {
+  if (!hasName(w, names)) return
+  for (const phrase of list) {
     for (let i = 0; i + phrase.length <= w.length; i++) if (wordsAt(w, i, phrase)) w.fill('', i, i + phrase.length)
   }
 }
 
 /** Clauses with the safe forms of a group blanked out (blank words match nothing), and before them the phrases in `first`. */
-function maskedClauses(clauses: readonly Clause[], group: string, first: readonly string[][] = []): string[][] {
-  const forms = SAFE_COMPILED.get(group) ?? { free: new Set<string>(), phrases: [] }
+function maskedClauses(clauses: readonly Clause[], group: string, first: Phrases = NO_PHRASES): string[][] {
+  const forms = SAFE_COMPILED.get(group) ?? { free: new Set<string>(), phrases: NO_PHRASES }
   const freeOnly: boolean[] = []
   const masked = clauses.map(({ words }) => {
     const w = words.slice()
@@ -462,14 +498,14 @@ interface GroupClauses {
 }
 
 function groupClauses(text: string, group: string): GroupClauses {
-  const except = EXCEPT_COMPILED.get(group) ?? []
+  const except = EXCEPT_COMPILED.get(group) ?? NO_PHRASES
   const out: GroupClauses = { first: [], more: [] }
   for (const reading of readings(text)) {
     const clauses = clausesOf(reading)
     const first = maskedClauses(clauses, group)
     out.first.push(...first)
     // The exceptions go first: "soy milk latte" is one of them, and "soy milk" is a safe form.
-    const excepted = clauses.some(({ words }) => except.some((e) => containsWords(words, e)))
+    const excepted = clauses.some(({ words }) => hasName(words, except.names))
     out.more.push(...(excepted ? maskedClauses(clauses, group, except) : first))
   }
   return out
@@ -478,19 +514,18 @@ function groupClauses(text: string, group: string): GroupClauses {
 /** An excluded term ready to scan for. `group` is set when the term names an allergen group. */
 export interface ExclusionTerm {
   term: string
-  variants: string[][]
+  variants: Names
   group?: string
   /** The added names of the group. They are looked for with their exceptions, and the first ones are not, so an exception allows nothing that a first name leaves out. */
-  more?: string[][]
+  more?: Names
 }
 
 /** True when a text shows a group: one of its first names, or an added one that is not meant otherwise there. */
 function showsGroup(clauses: GroupClauses, t: ExclusionTerm): boolean {
-  for (const clause of clauses.first) for (const v of t.variants) if (containsWords(clause, v)) return true
-  if (t.more === undefined || t.group === undefined) return false
-  const standIns = own(STAND_IN_OF, t.group)
-  for (const clause of clauses.more) for (const v of t.more) if (containsWords(clause, v, standIns)) return true
-  return false
+  if (clauses.first.some((clause) => hasName(clause, t.variants))) return true
+  const { more, group } = t
+  if (more === undefined || group === undefined) return false
+  return clauses.more.some((clause) => hasName(clause, more, own(STAND_IN_OF, group)))
 }
 
 /**
@@ -499,7 +534,7 @@ function showsGroup(clauses: GroupClauses, t: ExclusionTerm): boolean {
  */
 export function* exclusionTermSteps(term: string, shown = term): Steps<ExclusionTerm | null> {
   const variants = yield* exclusionVariantSteps(term)
-  if (variants.length === 0) return null
+  if (variants.size === 0) return null
   const group = allergenGroup(term)
   return group === undefined ? { term: shown, variants } : { term: shown, variants, group, more: yield* moreVariantSteps(group) }
 }
@@ -820,7 +855,7 @@ export function createAnalyzer(
       if (t.group) {
         if (showsGroup(groupClauses(title, t.group), t)) return { term: t.term, text: title }
       } else {
-        for (const v of t.variants) for (const words of titleReadings) if (containsWords(words, v)) return { term: t.term, text: title }
+        if (titleReadings.some((words) => hasName(words, t.variants))) return { term: t.term, text: title }
       }
     }
     for (const l of [...a.lines, ...a.headings]) {
@@ -840,7 +875,7 @@ export function createAnalyzer(
           if (src.scan === undefined) {
             src.scan = [...readings(src.line).map(wordsOf), src.keyWords, src.storageWords, src.unparseable ? [] : wordsOf(src.parsed.item)]
           }
-          for (const v of t.variants) for (const rep of src.scan) if (containsWords(rep, v)) return { term: t.term, text: l.line }
+          if (src.scan.some((words) => hasName(words, t.variants))) return { term: t.term, text: l.line }
         }
       }
     }
@@ -851,15 +886,3 @@ export function createAnalyzer(
 }
 
 export type Analyzer = ReturnType<typeof createAnalyzer>
-
-const wordsAt = (hay: readonly string[], i: number, needle: readonly string[]): boolean => {
-  for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) return false
-  return true
-}
-
-/** True when `needle` appears in `hay` as a run of whole words, and not right after one of the words in `notAfter`. */
-export function containsWords(hay: readonly string[], needle: readonly string[], notAfter?: ReadonlySet<string>): boolean {
-  if (needle.length === 0) return false
-  for (let i = 0; i + needle.length <= hay.length; i++) if (wordsAt(hay, i, needle) && !(i > 0 && notAfter?.has(hay[i - 1]))) return true
-  return false
-}

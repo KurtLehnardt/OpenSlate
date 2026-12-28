@@ -20,7 +20,7 @@
  * and why every screen that shows a result must say so (`ALLERGY_DISCLAIMER` in the app). It is a
  * convenience filter, not an allergy guarantee.
  */
-import { allergenGroup, createAnalyzer, normalizeTag, readings, type Analyzer, type ExclusionTerm } from './analyze'
+import { createAnalyzer, normalizeTag, readings, type Analyzer, type ExclusionTerm } from './analyze'
 import { singularizeWord } from '../ingredients'
 import { animalWords } from '../recipe-import/diet'
 import { breaksVegDiet, dietaryRules, dietBreaker, isDietaryRestriction, scanWords, type DietaryRestriction, type GeneratedScan } from './dietary'
@@ -206,7 +206,7 @@ function compileRules(wantedTags: string[], givenDiets: string[], leaveOut: stri
     // A name without a single letter or digit cannot be looked for, so nothing can be said about any recipe.
     if (terms.length === 0) return reject({ code: 'failed' })
     for (const term of terms) {
-      watch(problem, what ?? term.term, termHit(term), [...term.variants, ...(term.more ?? [])].map((v) => v.join(' ')))
+      watch(problem, what ?? term.term, termHit(term), [...term.variants.values(), ...(term.more?.values() ?? [])].flat().map((v) => v.join(' ')))
       if (term.group !== undefined) about.add(term.group === 'lactose' ? 'dairy' : term.group)
     }
   }
@@ -474,7 +474,8 @@ function createReview(context: Context): Review {
   return {
     line(line, family) {
       strangers(line.pieces, new Set(line.itemWords))
-      const text = line.text.trim()
+      // Without "safe for nut allergies": the review must not repeat what is taken out of the recipe.
+      const text = withoutClaims(line.text.trim()).text || line.item || line.text.trim()
       if (line.item === '') {
         // "For the dressing:" is what follows it. "For the nut topping:" names nuts.
         if (line.pieces.flatMap(namesIn).some((n) => (isProduct(n) || !(FOODS.has(n) || !isNamed(n))) && !SILENT_PARTS.has(n) && !covered(n, context.lines) && !(EXPLAINED_BY.has(n) && context.made.has(n)))) add({ kind: 'label', name: text })

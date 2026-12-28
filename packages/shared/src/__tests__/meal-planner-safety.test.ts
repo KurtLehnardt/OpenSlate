@@ -379,6 +379,8 @@ const MUST_EXCLUDE: Array<[string, string]> = [
   ['soy', '3 tbsp gluten-free soy sauce'],
   ['soy', '1 cup soy milk'],
   ['soya', '1 block tofu'],
+  ['lactose', '1 cup whole milk'],
+  ['lactose', '2 tbsp unsalted butter'],
   // other names for a group
   ['milk', '1/2 cup whipping cream'],
   ['wheat', '2 cups pastry flour'],
@@ -415,6 +417,8 @@ const MUST_STAY: Array<[string, string]> = [
   ['fish', '1 tsp fish-free seasoning'],
   ['shellfish', '2 cups vegetable broth'],
   ['milk', '1 cup oat milk'],
+  ['lactose', '1 cup lactose-free milk'],
+  ['lactose', '1 cup dairy-free yogurt'],
 ]
 
 describe('held-out allergen lines (hand-written, not derived from the table)', () => {

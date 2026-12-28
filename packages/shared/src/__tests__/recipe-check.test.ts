@@ -492,6 +492,15 @@ describe('advice that a model must not give', () => {
     expect(got.ok && got.recipe.ingredients[3]).toBe(want)
   })
 
+  it('does not repeat it in the things to look at', () => {
+    const items = (line: string) => {
+      const got = checkGeneratedRecipe(recipe({ ingredients: [...PLAIN.ingredients, line] }), { excludeIngredients: ['peanut'] })
+      return got.ok && got.review
+    }
+    expect(items('1 cup oats (safe for nut allergies)')).toEqual([{ kind: 'label', name: '1 cup oats' }])
+    expect(items('1 cup oats (nut-free, safe for allergies)')).toEqual([{ kind: 'label', name: '1 cup oats (nut-free)' }])
+  })
+
   it.each([
     ['Nut-Free Granola', 'Granola'], ['Dairy-Free Zucchini', 'Zucchini'], ['Gluten-free, dairy-free zucchini', 'zucchini'], ['Zucchini (nut free)', 'Zucchini'], ['Sugar-Free Zucchini', 'Sugar-Free Zucchini'],
   ])('takes "free" out of a title: %s', (title, want) => {
@@ -523,6 +532,9 @@ describe('advice that a model must not give', () => {
   })
 })
 
+// A machine for tests can be much slower than a laptop. The budgets are what these tests measure, so the limit is far above them.
+const SLOW_MS = 120_000
+
 describe('speed and engine', () => {
   const longest: AiRecipe = {
     title: 'Zucchini',
@@ -535,12 +547,12 @@ describe('speed and engine', () => {
   it('checks a usual recipe fast enough to run after every key', () => {
     const [rules, r] = GOOD_RECIPES[5]
     expect(timeMedian(() => checkGeneratedRecipe(r, rules))).toBeLessThan(perfBudget(25))
-  })
+  }, SLOW_MS)
 
   it('ends in a bounded time with the longest text that is allowed', () => {
     expect(timeMedian(() => checkGeneratedRecipe(longest, { excludeIngredients: ['kohlrabi', 'cilantro'] }))).toBeLessThan(perfBudget(1500))
     expect(checkGeneratedRecipe(longest, all).ok).toBe(false)
-  })
+  }, SLOW_MS)
 
   const hermes = findHermes()
   it.skipIf(!hermes)('says in Hermes what it says in Node', () => {
@@ -553,5 +565,5 @@ describe('speed and engine', () => {
     ]
     const out = runBodyInHermes(hermes!, srcPath('meal-planner/recipe-check.ts'), `print(JSON.stringify(${JSON.stringify(cases)}.map(function (c) { return __entry.checkGeneratedRecipe(c[0], c[1]); })));`)
     expect(JSON.parse(out[0])).toEqual(JSON.parse(JSON.stringify(cases.map(([r, rules]) => checkGeneratedRecipe(r, rules)))))
-  }, 120_000)
+  }, SLOW_MS)
 })
