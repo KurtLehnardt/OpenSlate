@@ -24,13 +24,17 @@ export function consentState(consent: AiConsent | null, provider: ProviderId): C
   return consent.provider === provider && consent.version === CONSENT_VERSION ? 'given' : 'outdated'
 }
 
-/** What the test found. The test only asks for the list of models, which is free and sends no recipe data. */
+/**
+ * What the test found. The test only asks for the list of models, which is free and sends no recipe data. The first
+ * words say whether it passed, so that this is not only in a color or a picture.
+ */
 export function testMessage(result: Result<ModelInfo[]>, chosen: ModelInfo): { works: boolean; text: string } {
+  const failed = (text: string) => ({ works: false, text: `Test failed. ${text}` })
   // The general sentences for these two speak of a bill. This request is free.
   if (!result.ok && result.code === 'cancelled') return { works: false, text: 'The test was stopped.' }
-  if (!result.ok && result.code === 'timeout') return { works: false, text: 'The AI provider took too long to answer. Please try again later.' }
-  if (!result.ok) return { works: false, text: result.message }
-  if (result.value.length === 0) return { works: false, text: 'The key works, but it cannot use any model that OpenSlate needs.' }
-  if (!result.value.some((m) => m.id === chosen.id)) return { works: false, text: `The key works, but it cannot use ${chosen.name}. Choose another model below.` }
-  return { works: true, text: `The key works, and it can use ${chosen.name}. This test does not show whether your account has credit.` }
+  if (!result.ok && result.code === 'timeout') return failed('The AI provider took too long to answer. Please try again later.')
+  if (!result.ok) return failed(result.message)
+  if (result.value.length === 0) return failed('The key works, but it cannot use any model that OpenSlate needs.')
+  if (!result.value.some((m) => m.id === chosen.id)) return failed(`The key works, but it cannot use ${chosen.name}. Choose another model below.`)
+  return { works: true, text: `Test passed. The key works, and it can use ${chosen.name}. This test does not show whether your account has credit.` }
 }

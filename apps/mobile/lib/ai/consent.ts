@@ -3,10 +3,11 @@
  *
  * It must say what lib/ai/payload.ts sends. Each line names in `covers` the parts of a request it speaks of.
  * consent.test.ts sends real requests to a fake fetch and fails when a part of one is in no line, when a line
- * speaks of something that is not sent, or when the text or the parts change and CONSENT_VERSION does not.
+ * speaks of something that is not sent, or when the text or the parts change and CONSENT_VERSION does not. What iOS
+ * adds to every request (`system.*`) is not in the fake fetch. It was read with URLSession and a local server.
  */
 import { PROVIDERS } from './providers'
-import { promptFor } from './payload'
+import { PHOTO_PROMPT, promptFor } from './payload'
 import type { PlanPayload, ProviderId, RecipePayload } from './types'
 
 export interface ConsentLine {
@@ -64,8 +65,12 @@ export function consentText(provider: ProviderId): ConsentText {
         lines: [
           { text: `your API key, so that ${company} knows whose account it is`, covers: ['request.key'] },
           { text: "the name of the model, and OpenSlate's own instructions, which are the same for every family", covers: ['request.model', 'request.instructions'] },
+          {
+            text: "what your device adds to every request: the languages it is set to, this app's name and version, and versions of its system",
+            covers: ['system.accept-language', 'system.user-agent'],
+          },
         ],
-        after: `${company} also sees the internet address (IP address) of your device. To show the models and to test the key, OpenSlate sends only the key.`,
+        after: `${company} also sees the internet address (IP address) of your device. To show the models and to test the key, OpenSlate sends only the key, together with what your device adds to every request.`,
       },
     ],
     notes: [
@@ -94,7 +99,7 @@ const EXAMPLE_RECIPE: RecipePayload = { use: ['eggs', 'spinach'], leaveOut: ['pe
 
 export interface RequestPreview {
   heading: string
-  /** The two texts of the request, as they are sent. */
+  /** The texts of the request, as they are sent. */
   text: string
 }
 
@@ -104,5 +109,10 @@ export function previewOf(heading: string, prompt: { system: string; user: strin
 }
 
 export function examplePreviews(): RequestPreview[] {
-  return [previewOf('To change your plan', promptFor('plan', EXAMPLE_PLAN)), previewOf('To write a new recipe', promptFor('recipe', EXAMPLE_RECIPE))]
+  return [
+    previewOf('To change your plan', promptFor('plan', EXAMPLE_PLAN)),
+    previewOf('To write a new recipe', promptFor('recipe', EXAMPLE_RECIPE)),
+    // The only text of a photo request. No example is needed: nothing of the family is in it.
+    { heading: 'To find the foods in a photo, sent with the photo', text: PHOTO_PROMPT },
+  ]
 }

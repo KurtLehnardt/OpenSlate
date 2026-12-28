@@ -9,7 +9,7 @@ import { fetch as expoFetch } from 'expo/fetch'
 import { createAiGuard } from '../../lib/ai/guard'
 import { createAiKeyReader, createAiKeyStore } from '../../lib/ai/keys'
 import { addAiUsage, readAiGate } from '../../lib/ai/settings'
-import type { AiFetch } from '../../lib/ai/types'
+import type { AiFetch, ProviderId, Result } from '../../lib/ai/types'
 import { ALL_TABLES, subscribe } from '../../lib/db/bus'
 import { getDb } from '../../lib/db/client'
 import { KV_TABLE } from '../../lib/db/kv'
@@ -38,3 +38,14 @@ export const aiGuard = createAiGuard({
     }
   },
 })
+
+/**
+ * "Remove key". The Keychain does not tell the guard of a change, so a running request is stopped here. It is
+ * stopped again after the key is gone, because a request can start in between with the key it has just read.
+ */
+export async function removeAiKey(provider: ProviderId): Promise<Result<null>> {
+  aiGuard.stop()
+  const removed = await aiKeys.remove(provider)
+  aiGuard.stop()
+  return removed
+}

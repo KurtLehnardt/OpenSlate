@@ -719,7 +719,7 @@ describe('the AI allowance (own key, Labs)', () => {
       Object.keys(tree)
         .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
         .sort()
-    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiSettingsRow.ts'])
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx'])
     expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
   })
 

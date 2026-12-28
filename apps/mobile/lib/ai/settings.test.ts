@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 
-vi.mock('expo-secure-store', () => ({}))
+vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItemAsync: async () => undefined }))
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
-const { BACKUP_KV_KEYS } = await import('../db/backup')
+const { BACKUP_KV_KEYS, eraseAll } = await import('../db/backup')
 const { CONSENT_VERSION } = await import('./guard')
 const s = await import('./settings')
 
@@ -81,6 +81,15 @@ describe('the provider and the model', () => {
 })
 
 describe('what was used this month', () => {
+  beforeEach(() => kvSet(d, KV_KEYS.onboardingComplete, '1'))
+
+  it('is not written once everything was erased, although the request is counted only then', async () => {
+    await s.addAiUsage(d, null, NOW)
+    await eraseAll(d)
+    await s.addAiUsage(d, { inputTokens: 100, outputTokens: 20 }, NOW)
+    expect(await kvGet(d, KV_KEYS.aiUsage)).toBeNull()
+  })
+
   it('adds up requests and tokens, and starts again in a new month', async () => {
     expect(await s.readAiUsage(d, NOW)).toEqual({ requests: 0, inputTokens: 0, outputTokens: 0 })
     await s.addAiUsage(d, { inputTokens: 100, outputTokens: 20 }, NOW)
@@ -100,6 +109,6 @@ describe('what was used this month', () => {
 
 it('no AI setting is in a backup', () => {
   const keys = Object.values(KV_KEYS).filter((k) => k.startsWith('ai.') || k === 'labs.ai')
-  expect(keys.sort()).toEqual(['ai.consent', 'ai.model', 'ai.provider', 'ai.usage', 'labs.ai'])
+  expect(keys.sort()).toEqual(['ai.consent', 'ai.keySaved.anthropic', 'ai.model', 'ai.provider', 'ai.usage', 'labs.ai'])
   expect(BACKUP_KV_KEYS.filter((k) => (keys as string[]).includes(k))).toEqual([])
 })

@@ -1,7 +1,7 @@
 /**
  * The AI settings of this device in kv (docs/specs/recipe-ideas.md, 5.7): the Labs switch, the provider, the
  * model, the consent and what was used this month. None of it is in a backup or synced. The key is not here:
- * it is in the Keychain (keys.ts).
+ * it is in the Keychain, and keys.ts keeps the note that there is one.
  *
  * Nothing here asks who is in front of the device. The screens do that first (spec, section 7).
  */
@@ -117,8 +117,13 @@ export async function readAiUsage(d: Driver, now: Date): Promise<AiUsageMonth> {
   return { requests: amount(u.requests), inputTokens: amount(u.inputTokens), outputTokens: amount(u.outputTokens) }
 }
 
+/**
+ * Adds one request. Erase all data stops a running request, which is counted a moment later: by then the household
+ * is gone, and nothing about its requests may be written again. No request can start without a household.
+ */
 export async function addAiUsage(d: Driver, usage: Usage | null, now: Date): Promise<void> {
   await d.tx(async (t) => {
+    if ((await kvGet(t, KV_KEYS.onboardingComplete)) !== '1') return
     const before = await readAiUsage(t, now)
     await kvSet(
       t,

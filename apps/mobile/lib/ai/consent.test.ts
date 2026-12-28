@@ -18,6 +18,12 @@ const live = () => new AbortController().signal
 /** Parts of a request that hold nothing of the family and that the line about the instructions speaks of. */
 const FIXED_BODY: Record<string, string> = { model: 'request.model', system: 'request.instructions', max_tokens: 'request.instructions', output_config: 'request.instructions' }
 const FIXED_HEADERS = ['accept', 'anthropic-version', 'cache-control', 'content-type']
+/**
+ * What iOS adds to every request of expo/fetch. A fake fetch does not see it. It was read with the request of
+ * ExpoURLSessionTask.swift, URLSession and a local server on macOS: Accept-Language holds the languages of the
+ * device, and User-Agent the name and version of the app and the versions of CFNetwork and Darwin.
+ */
+const ADDED_BY_THE_SYSTEM = ['system.accept-language', 'system.user-agent']
 
 function leaves(value: unknown, path: string): string[] {
   if (Array.isArray(value)) return value.flatMap((v) => leaves(v, path))
@@ -64,12 +70,17 @@ describe('the consent text', () => {
   it('names every part of every request, and nothing that is not sent', async () => {
     const sent = await sentBy()
     const parts = new Set(sent.flatMap((s, i) => partsOf(TASKS[i], s)))
-    expect([...parts].sort()).toEqual([...new Set(lines.flatMap((l) => l.covers))].sort())
+    expect([...parts, ...ADDED_BY_THE_SYSTEM].sort()).toEqual([...new Set(lines.flatMap((l) => l.covers))].sort())
   })
 
   it('would miss a field that is sent and not named', () => {
     const sent = { url: 'https://example.org/v1/messages', init: { headers: { 'X-Household': 'x' }, body: JSON.stringify({ metadata: 1, messages: [{ role: 'user', content: '<data>\n{"recipes":[{"notes":"x"}]}\n</data>\n<wish>\nx\n</wish>' }] }) } } as unknown as Sent
     expect(partsOf('plan', sent)).toEqual(['header.X-Household', 'body.metadata', 'plan.recipes.notes', 'plan.wish'])
+  })
+
+  it('names the languages, the app and the system, which the device adds to every request', () => {
+    expect(allText).toMatch(/every request: the languages it is set to, this app's name and version, and versions of its system/)
+    expect(allText).toContain('OpenSlate sends only the key, together with what your device adds to every request.')
   })
 
   it('says rightly that showing the models and testing the key sends only the key', async () => {
@@ -102,10 +113,14 @@ describe('the consent text', () => {
     const prompt = promptFor('plan', PLAN)
     expect([body.system, body.messages[0].content]).toEqual([prompt.system, prompt.user])
     const previews = examplePreviews()
-    expect(previews.map((p) => p.heading)).toEqual(['To change your plan', 'To write a new recipe'])
+    expect(previews.map((p) => p.heading)).toEqual(['To change your plan', 'To write a new recipe', 'To find the foods in a photo, sent with the photo'])
     expect(previews[0].text.startsWith(prompt.system)).toBe(true)
     expect(previews[0].text).toContain('"ingredientsOnHand":4')
     expect(previews[1].text).toContain('"leaveOut":["peanut"]')
+    // The photo request has the photo and one text, and no other instructions.
+    const photo = JSON.parse((await sentBy())[2].init.body as string) as { system?: string; messages: Array<{ content: Array<{ type: string; text?: string }> }> }
+    expect(photo.system).toBeUndefined()
+    expect(photo.messages.flatMap((m) => m.content).filter((b) => b.type !== 'image')).toEqual([{ type: 'text', text: previews[2].text }])
   })
 })
 
@@ -115,7 +130,7 @@ describe('the consent text', () => {
  * released app has shown may be changed in place.
  */
 const SHOWN: Record<number, string> = {
-  1: 'd1f0849d0f1cd194',
+  1: '46792401332d89f3',
 }
 it('a changed text has a new CONSENT_VERSION', () => {
   expect(createHash('sha256').update(JSON.stringify(text)).digest('hex').slice(0, 16)).toBe(SHOWN[CONSENT_VERSION])

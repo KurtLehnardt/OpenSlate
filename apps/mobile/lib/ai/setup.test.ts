@@ -27,13 +27,13 @@ it('tells a consent of now from an old one', () => {
 
 describe('the result of the test', () => {
   it('works only when the chosen model is there', () => {
-    expect(testMessage({ ok: true, value: [HAIKU, OPUS], usage: null }, OPUS)).toMatchObject({ works: true, text: expect.stringContaining('does not show whether your account has credit') })
-    expect(testMessage({ ok: true, value: [HAIKU], usage: null }, OPUS)).toMatchObject({ works: false, text: expect.stringContaining('cannot use Claude Opus 5.6') })
-    expect(testMessage({ ok: true, value: [], usage: null }, OPUS)).toMatchObject({ works: false })
+    expect(testMessage({ ok: true, value: [HAIKU, OPUS], usage: null }, OPUS)).toMatchObject({ works: true, text: expect.stringMatching(/^Test passed\..*does not show whether your account has credit/) })
+    expect(testMessage({ ok: true, value: [HAIKU], usage: null }, OPUS)).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\..*cannot use Claude Opus 5\.6/) })
+    expect(testMessage({ ok: true, value: [], usage: null }, OPUS)).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\./) })
   })
   it('says a failure in its fixed sentence', () => {
     const failure = fail('key_refused')
-    expect(testMessage(failure, OPUS)).toEqual({ works: false, text: failure.message })
+    expect(testMessage(failure, OPUS)).toEqual({ works: false, text: `Test failed. ${failure.message}` })
     // The test is free, so nothing about a bill.
     for (const code of ['cancelled', 'timeout'] as const) expect(testMessage(fail(code), OPUS).text).not.toMatch(/bill/)
   })

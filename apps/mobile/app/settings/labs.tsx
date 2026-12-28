@@ -3,7 +3,7 @@ import { View, Switch, StyleSheet, ScrollView, Alert, Platform } from 'react-nat
 import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useFocusEffect } from 'expo-router'
-import { aiGuard, aiKeys } from '../../components/ai/aiRuntime'
+import { aiKeys, removeAiKey } from '../../components/ai/aiRuntime'
 import { krogerStorage, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useAdminGate } from '../../hooks/useAdminGate'
@@ -102,12 +102,10 @@ export default function LabsSettingsScreen() {
           {
             text: 'Remove key',
             style: 'destructive',
-            onPress: () => {
-              aiGuard.stop()
-              void aiKeys.remove(provider).then((removed) => {
+            onPress: () =>
+              void removeAiKey(provider).then((removed) => {
                 if (!removed.ok) Alert.alert('The key was not removed', removed.message)
-              })
-            },
+              }),
           },
         ])
       } catch (err) {

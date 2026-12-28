@@ -3468,6 +3468,8 @@ export class SyncEngine {
             await kvDelete(t, KV_KEYS.currentMemberId)
             await kvDelete(t, KV_KEYS.tappedMemberId)
           }
+          // A parent agreed to send the data of the household that was here, not of this one.
+          if (!sameHousehold) await kvDelete(t, KV_KEYS.aiConsent)
           await writeStatus(t, { lastSuccessAt: this.nowIso(), ...(await this.counts(t)) })
           return r
         })
