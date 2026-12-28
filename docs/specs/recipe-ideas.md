@@ -641,7 +641,7 @@ For a plan it gets the 20 best recipes of flavor A, or fewer when `tokenCount(fo
 | Claude Sonnet 5.6 (`claude-sonnet-5-6`) | $2 and $10 | about $0.02 | about $0.02 | about $0.01 |
 | Claude Haiku 5.5 (`claude-haiku-5-5`) | $0.10 and $0.50 | under $0.01 | under $0.01 | under $0.01 |
 
-The costs are estimates from assumed sizes (3,500 tokens in and 1,500 out for a plan, 900 and 2,000 for a recipe, 2,850 and 600 for a photo). PR 14 replaces them with measured ones. The settings show the real tokens of the month, and prices only with the date they were read.
+The costs are estimates from assumed sizes (3,500 tokens in and 1,500 out for a plan, 900 and 2,000 for a recipe, 2,850 and 600 for a photo). Measured ones are still open: they need one real request with the owner's own key (#88). The settings show the real tokens of the month, and prices only with the date they were read.
 
 - A photo is sent as a JPEG of at most 1568 pixels on its longer side. An image costs one token for each block of 28 × 28 pixels, so a 1568 × 1176 photo costs 2,352 tokens [S34]. All current Claude models accept images [S35].
 
