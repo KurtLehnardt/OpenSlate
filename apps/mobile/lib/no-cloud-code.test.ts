@@ -567,7 +567,8 @@ const AI_API_FILE = 'lib/ai/anthropic.ts'
 const AI_GUARD = 'lib/ai/guard.ts'
 const AI_RUNTIME = 'components/ai/aiRuntime.ts'
 const AI_HOST = /\bapi\.anthropic\.com\b/i
-const OTHER_AI_HOST = /\b(?:api\.openai\.com|api\.x\.ai|openrouter\.ai|generativelanguage\.googleapis\.com|api\.mistral\.ai|api\.groq\.com|api\.deepseek\.com)\b/i
+const OTHER_AI_HOSTS = ['api.openai.com', 'api.x.ai', 'openrouter.ai', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.groq.com', 'api.deepseek.com']
+const OTHER_AI_HOST = new RegExp(`(?<![\\w.-])(?:${OTHER_AI_HOSTS.map((h) => h.replace(/\./g, '\\.')).join('|')})(?![\\w-])`, 'i')
 const OWN_NETWORK = /(?<![.\w])fetch\s*\(|(?:globalThis|window|global|self)\s*(?:\.\s*fetch\b|\[)|['"]expo\/fetch['"]|\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/
 
 /** Every rule for the AI requests that is broken in the given source files. Empty means clean. */
