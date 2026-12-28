@@ -98,6 +98,28 @@ describe('a favorite in Plan my week', () => {
   })
 })
 
+describe('a history that cannot be read', () => {
+  it('leaves Plan my week working from the week alone', async () => {
+    const app = await renderApp({ seed: recipeSeed(10) })
+    const meals = (await app.repos()).meals
+    const listRange = meals.listRange.bind(meals)
+    // Only the history reads more than a week.
+    meals.listRange = async (householdId, from, to) => {
+      if (from < '2026-01-01') throw new Error('unreadable')
+      return listRange(householdId, from, to)
+    }
+    // No second try: the harness cannot wait out the delay before it.
+    const client = app.natives.queryClients[0]
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
+    app.allowConsoleError(/unreadable/)
+    await app.press('Meals tab')
+    await app.press('Plan my week')
+    await app.press(/^Apply plan, \d meals$/)
+
+    expect(plannedAfter(app, '2026-11-30').length).toBeGreaterThan(0)
+  })
+})
+
 describe('journey 6: the heart', () => {
   it('is given on the recipe and in the list, and a backup, a restore and an edit of the tags keep it', async () => {
     const app = await renderApp({
