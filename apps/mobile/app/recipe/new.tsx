@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   ScrollView,
@@ -49,9 +49,13 @@ import { pickRecipePhoto } from '../../components/recipes/recipePhoto';
 import type { RecipeIngredient } from '@skylite/shared';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
-import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
+import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type GeneratedDraft, type ImportDraft } from '../../lib/recipe-import/review';
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
 import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
+import { useHousehold } from '../../contexts/HouseholdContext';
+import { GeneratedReview } from '../../components/recipe-ideas/GeneratedReview';
+import { CHECK_THESE, CONFIRM_LABEL, cannotSaveText } from '../../lib/recipe-ideas/check-text';
+import { checkForm, decideSave, reviewKey } from '../../lib/recipe-ideas/form-check';
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
@@ -100,6 +104,13 @@ export default function RecipeFormScreen() {
   const [unparsedLines, setUnparsedLines] = useState<string[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [notices, setNotices] = useState<string[]>([]);
+  // A recipe that an AI wrote (docs/specs/recipe-ideas.md 5.5): checked again after every change and at Save.
+  const [generated, setGenerated] = useState<GeneratedDraft | null>(null);
+  const [tickedKey, setTickedKey] = useState<string | null>(null);
+  const { household } = useHousehold();
+  // Typing stays quick: the check follows when React has time. Save does not rely on it.
+  const formText = useDeferredValue(useMemo(() => ({ title, description, ingredients, instructions }), [title, description, ingredients, instructions]));
+  const check = useMemo(() => (generated ? checkForm(formText, household) : null), [generated, formText, household]);
   const savedRef = useRef(false);
   const guard = imported;
 
@@ -178,6 +189,8 @@ export default function RecipeFormScreen() {
       setUnparsedLines(draft.unparsedLines);
       setTruncated(draft.truncated);
       setNotices(draft.notices ?? []);
+      setGenerated(draft.generated ?? null);
+      setTickedKey(null);
       setImported(true);
     };
     // Only a screen opened as the review (import=1) takes a waiting draft on
@@ -196,14 +209,19 @@ export default function RecipeFormScreen() {
         { imported: true, saved: savedRef.current },
         e,
         (discard) =>
-          Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
-            { text: 'Keep editing', style: 'cancel' },
-            { text: 'Discard', style: 'destructive', onPress: discard },
-          ]),
+          generated
+            ? Alert.alert('Throw this recipe away?', 'It has not been saved.', [
+                { text: 'Keep it', style: 'cancel' },
+                { text: 'Throw away', style: 'destructive', onPress: discard },
+              ])
+            : Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
+                { text: 'Keep editing', style: 'cancel' },
+                { text: 'Discard', style: 'destructive', onPress: discard },
+              ]),
         () => navigation.dispatch(e.data.action)
       );
     });
-  }, [guard, navigation]);
+  }, [guard, generated, navigation]);
 
   const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
 
@@ -237,7 +255,8 @@ export default function RecipeFormScreen() {
     [allRecipes, tags]
   );
 
-  const canSave = title.trim().length > 0 && !saving && !pickRequested;
+  const mayBeSaved = check === null || decideSave(check, tickedKey) === 'save';
+  const canSave = title.trim().length > 0 && !saving && !pickRequested && mayBeSaved;
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -262,6 +281,15 @@ export default function RecipeFormScreen() {
     let storedName: string | null = null;
     const plan = planPhotoSave(photo);
     try {
+      if (generated) {
+        // Exactly the text that is stored below, against the settings as they are in the database now.
+        const now = checkForm({ title, description, ingredients, instructions }, await (await getRepos()).households.get());
+        const decision = decideSave(now, tickedKey);
+        if (decision !== 'save') {
+          Alert.alert('Recipe not saved', now.ok ? `${CHECK_THESE}, then tick "${CONFIRM_LABEL}".` : cannotSaveText(now.problem));
+          return;
+        }
+      }
       let image_url: string | null | undefined;
       if (plan.write === 'set' && plan.store) {
         storedName = storeRecipeImage(plan.store, recipeImageFileName(generateId()));
@@ -284,7 +312,7 @@ export default function RecipeFormScreen() {
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
       } else {
-        await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
+        await createRecipe.mutateAsync({ ...input, source: generated ? 'ai_generated' : imported ? 'imported' : 'manual' });
       }
       // The row is written: the replaced or removed picture goes to the photos trash.
       await trashRecipeImageValueIfUnused(await getDb(), plan.release);
@@ -310,20 +338,29 @@ export default function RecipeFormScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : imported ? 'Review Import' : 'New Recipe', gestureEnabled: !guard }} />
+      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : generated ? 'Review Recipe' : imported ? 'Review Import' : 'New Recipe', gestureEnabled: !guard }} />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[contentStyle, styles.scrollContent]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
-        {!edit ? (
+        {!edit && !generated ? (
           <View style={styles.importRow}>
             <ImportButton host="form" confirmStart={confirmReplace} />
           </View>
         ) : null}
 
-        {imported ? (
+        {check && generated ? (
+          <GeneratedReview
+            check={check}
+            removed={generated.removed}
+            ticked={check.ok && tickedKey === reviewKey(check.review)}
+            onTick={(on) => setTickedKey(on && check.ok ? reviewKey(check.review) : null)}
+          />
+        ) : null}
+
+        {imported && !generated ? (
           <View style={styles.notice} accessibilityRole="summary">
             <Text style={styles.noticeTitle}>Imported recipe</Text>
             <Text style={styles.noticeText}>
@@ -486,7 +523,7 @@ export default function RecipeFormScreen() {
             style={styles.cancelButton}
             onPress={() => router.back()}
             accessibilityRole="button"
-            accessibilityLabel="Cancel import and discard"
+            accessibilityLabel={generated ? 'Cancel and throw away' : 'Cancel import and discard'}
           >
             <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
