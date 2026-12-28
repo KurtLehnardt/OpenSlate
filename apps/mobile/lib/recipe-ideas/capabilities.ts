@@ -15,7 +15,7 @@ export interface IdeaFacts {
   speech: boolean
   /** Vision can label a photo (PR 9). */
   vision: boolean
-  /** The labels passed the quality gate of 6.1 on this kind of device (PR 9). */
+  /** The labels passed the quality gate of 6.1. They did not (docs/research/fridge-photo), so nothing sets it. */
   visionGate: boolean
   appleText: AppleTextModel
   /** Apple's model can read a photo (iOS 27, PR 11). */
@@ -59,8 +59,8 @@ export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
 }
 
 /**
- * What holds before anybody asked the device, and for what this build does not have yet: a photo source and a model
- * (PRs 9, 11 and 13). hooks/useIdeaFacts.ts adds the speech recognition that the device reports.
+ * What holds before anybody asked the device, and for what this build does not have yet: something that can read a photo,
+ * and a model (PRs 11 and 13). hooks/useIdeaFacts.ts adds the speech recognition that the device reports.
  */
 export const DEVICE_FACTS: Readonly<IdeaFacts> = Object.freeze({
   speech: false,
