@@ -246,6 +246,69 @@ describe('journey 7: what can I make', () => {
     expect(app.screen.getByText('Unknown dietary restriction "no-sugar" ignored.')).toBeTruthy()
   })
 
+  it('drops a chip whose item leaves the pantry, keeps a typed one, and works the list out again', async () => {
+    const app = await renderApp({ seed: seed(STOCKED), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.press('eggs, not chosen')
+    await app.press('Type')
+    await app.type('Add an ingredient', 'cheddar cheese')
+    await app.press('Show ideas')
+    expect(chips(app)).toEqual(['spinach', 'eggs', 'cheddar cheese'])
+    expect(app.screen.text()).toContain('Ready to cook')
+
+    // Another device finishes the eggs and the cheese.
+    const repos = await app.repos()
+    const gone = app.db.all<{ id: string }>("SELECT id FROM pantry_items WHERE name IN ('eggs', 'cheddar cheese')")
+    await act(async () => {
+      for (const { id } of gone) await repos.pantry.remove(id)
+    })
+    await app.waitForIdle()
+
+    expect(chips(app)).toEqual(['spinach', 'cheddar cheese'])
+    expect(app.screen.text()).not.toContain('Ready to cook')
+    expect(ideas(app)[0]).toContain('To buy: eggs.')
+  })
+
+  it('splits two known names, explains what it cannot take, and names a food that is left out', async () => {
+    const app = await renderApp({ seed: seed([]), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', '\u{1F95A}')
+    expect(app.screen.getByText('No food name in that. Type one, for example "eggs".')).toBeTruthy()
+    await app.submit('Add an ingredient')
+    expect(fieldValue(app)).toBe('\u{1F95A}')
+
+    await app.type('Add an ingredient', 'eggs and shrimp')
+    await app.press('Show ideas')
+    expect(chips(app)).toEqual(['eggs', 'shrimp'])
+    expect(app.screen.getByText('Shrimp is left out by your food settings.')).toBeTruthy()
+  })
+
+  it('scrolls to the list and says it when it starts below the screen', async () => {
+    const app = await renderApp({ seed: seed(STOCKED), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.press('eggs, not chosen')
+    await app.press('Show ideas')
+    app.natives.scrolls.length = 0
+    app.natives.announcements.length = 0
+
+    // Nothing is laid out here: report the screen's height and where the list starts, as the device would.
+    type Laid = HTMLElement & { __onLayout?: (e: unknown) => void }
+    const laidOut = (from: HTMLElement) => {
+      let el = from.parentElement as Laid
+      while (!el.__onLayout) el = el.parentElement as Laid
+      return el
+    }
+    const list = laidOut(app.screen.getByLabel(ideas(app)[0]) as HTMLElement)
+    const screen = laidOut(list)
+    const put = (el: Laid, y: number, height: number) => act(async () => el.__onLayout!({ nativeEvent: { layout: { x: 0, y, width: 390, height } } }))
+    await put(screen, 0, 500)
+    await put(list, 700, 900)
+    await app.press('Show ideas')
+
+    expect(app.natives.scrolls.map((c) => (c.args[0] as { y: number }).y)).toEqual([700])
+    expect(app.natives.announcements).toEqual(['3 recipes listed below.'])
+  })
+
   it('says when the food settings leave nothing', async () => {
     const app = await renderApp({ seed: seed([], [RECIPES[3]]), now: NOW })
     await app.navigate('/recipe/ideas')

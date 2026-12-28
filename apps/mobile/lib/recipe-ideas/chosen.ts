@@ -99,12 +99,14 @@ export function isChosen(list: readonly string[], name: string): boolean {
 
 /** What a person typed, part by part, each with its amount taken off: an amount is not part of the name, or nothing would match it. */
 function typedParts(text: string, known?: KnownNames): string[] {
+  const item = (typed: string): string => parseIngredientLine(typed).item.trim() || typed
   const names = (part: string): string[] => {
     const typed = part.trim().replace(/\s+/g, ' ')
     if (typed === '') return []
-    const name = parseIngredientLine(typed).item.trim() || typed
-    // "eggs and spinach" is two ingredients when both are known and the whole is not.
-    const both = name.split(/ (?:and|&) /i)
+    const name = item(typed)
+    // "eggs and spinach" is two ingredients when both are known and the whole is not. Split before
+    // the amounts are taken off, which drops an "&".
+    const both = typed.split(/ (?:and|&) /i).map(item)
     if (both.length > 1 && known && !known.has(keyOf(name)) && both.every((n) => known.has(keyOf(n)))) return both
     return [name]
   }
@@ -253,7 +255,7 @@ export interface IdeaGroup {
 }
 
 /** Every line could be read and is on hand. "½" or "to taste" is not on hand, although there is nothing to buy for it. */
-const allThere = (idea: Suggestion): boolean => idea.unreadable === 0 && (idea.stock === null || idea.stock.have >= idea.stock.total)
+const allThere = (idea: Suggestion): boolean => idea.unreadable === 0 && (!idea.stock || idea.stock.have >= idea.stock.total)
 
 /**
  * "Ready to cook", "1 to 3 things to buy", "More to buy", in the order of the ideas. A recipe with

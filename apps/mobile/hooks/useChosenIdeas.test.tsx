@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+/**
+ * What useChosenIdeas shows while a list is worked out again, and what it gives the engine. The
+ * engine is the real one; the queries are stand-ins. The screen is integration/journeys/recipe-ideas-make.
+ */
+import { act, createElement } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createSuggestCache } from '@skylite/shared'
+import { mount } from '../components/testing/mount'
+import type { AskedIdeas } from './useChosenIdeas'
+
+const h = vi.hoisted(() => ({
+  settings: {} as object,
+  recipes: [] as object[],
+  pantry: [] as object[],
+  history: { meals: [] as object[], series: [] as object[] },
+  jobs: 0,
+  broken: false,
+}))
+vi.mock('@skylite/shared', async (original) => {
+  const shared = await original<typeof import('@skylite/shared')>()
+  return {
+    ...shared,
+    startSuggestMeals: (...args: Parameters<typeof shared.startSuggestMeals>) => {
+      h.jobs++
+      if (h.broken) throw new Error('no engine')
+      return shared.startSuggestMeals(...args)
+    },
+  }
+})
+vi.mock('../contexts/HouseholdContext', () => ({ useHousehold: () => ({ household: { id: 'h1', settings: h.settings } }) }))
+vi.mock('./queries/useRecipesQuery', () => ({ useRecipesQuery: () => ({ data: h.recipes, isError: false }) }))
+vi.mock('./queries/usePantryQuery', () => ({ usePantryQuery: () => ({ data: h.pantry, isError: false }) }))
+vi.mock('./queries/useMealHistoryQuery', () => ({ useMealHistoryQuery: () => ({ data: h.history, isError: false }) }))
+vi.mock('./useHouseholdToday', () => ({ useHouseholdToday: () => '2026-10-14' }))
+const { useChosenIdeas } = await import('./useChosenIdeas')
+
+const recipe = (id: string, title: string, items: unknown[]) => ({
+  id, title, updated_at: '1', tags: [], ingredients: items.map((item) => (typeof item === 'string' ? { item, quantity: '', unit: '' } : item)),
+})
+
+const cache = createSuggestCache()
+let asked: AskedIdeas | null = null
+let found: ReturnType<typeof useChosenIdeas>
+function Probe() {
+  found = useChosenIdeas(asked, cache)
+  return null
+}
+const titles = () => found.ideas?.map((i) => i.title) ?? null
+/** Run the history timer and every piece: React starts the pieces only after the history's timer. */
+const finish = () => {
+  do act(() => void vi.runAllTimers())
+  while (vi.getTimerCount() > 0)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  h.settings = {}
+  h.recipes = [recipe('a', 'Omelet', ['2 eggs', '1 cup spinach']), recipe('b', 'Fried rice', ['2 eggs', '1 cup rice'])]
+  h.pantry = []
+  h.history = { meals: [], series: [] }
+  h.jobs = 0
+  h.broken = false
+  asked = { chosen: ['eggs'], minute: 600 }
+})
+afterEach(() => vi.useRealTimers())
+
+describe('while the list is worked out again', () => {
+  it('shows nothing of a list made under other food settings', () => {
+    const view = mount(createElement(Probe))
+    finish()
+    expect(titles()).toEqual(['Fried rice', 'Omelet'])
+
+    h.settings = { meal_plan: { exclude_ingredients: ['spinach'] } }
+    view.rerender(createElement(Probe))
+    expect([titles(), found.working]).toEqual([null, true])
+    finish()
+    expect(titles()).toEqual(['Fried rice'])
+  })
+
+  it('leaves out a recipe that changed', () => {
+    const view = mount(createElement(Probe))
+    finish()
+
+    h.recipes = [recipe('a', 'Omelet', ['2 eggs', '200 g shrimp']), h.recipes[1]]
+    view.rerender(createElement(Probe))
+    expect([titles(), found.working]).toEqual([['Fried rice'], true])
+    finish()
+    expect(titles()).toEqual(['Fried rice', 'Omelet'])
+  })
+})
+
+describe('what goes to the engine', () => {
+  const listed = () => {
+    mount(createElement(Probe))
+    finish()
+    return found
+  }
+
+  it('counts the staples of the meal settings as on hand', () => {
+    h.settings = { meal_plan: { staples: ['rice'] } }
+    expect(listed().ideas?.find((i) => i.title === 'Fried rice')?.stock).toEqual({ have: 2, total: 2 })
+  })
+
+  it('leaves out a recipe that is planned, and says so', () => {
+    h.history = {
+      meals: [{ id: 'm', date: '2026-10-15', meal_type: 'dinner', title: 'Omelet', recipe_id: 'a', extra_dishes: [] }],
+      series: [],
+    }
+    expect([listed().ideas?.map((i) => i.title), found.hasPlanned]).toEqual([['Fried rice'], true])
+  })
+
+  it('counts an ingredient entry that cannot be read as an unreadable line', () => {
+    h.recipes = [recipe('a', 'Omelet', ['2 eggs', { name: 'spinach' }])]
+    expect(listed().ideas?.map((i) => [i.unreadable, i.stock, i.sentences.map((s) => s.text).join(' ')])).toEqual([
+      [1, { have: 1, total: 1 }, expect.not.stringContaining('everything')],
+    ])
+  })
+
+  it('names a chosen food that the food settings leave out', () => {
+    h.settings = { meal_plan: { exclude_ingredients: ['shellfish'] } }
+    asked = { chosen: ['eggs', 'shrimp'], minute: 600 }
+    expect(listed().leftOutFoods).toEqual(['shrimp'])
+  })
+
+  it('says that it failed when the engine does', () => {
+    h.broken = true
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect([listed().empty, found.ideas, found.working]).toEqual(['error', [], false])
+    expect(logged).toHaveBeenCalled()
+    logged.mockRestore()
+  })
+})
+
+it('stops working when the screen is left', () => {
+  const view = mount(createElement(Probe))
+  // The history is read; the pieces of the ideas wait for their turn.
+  act(() => void vi.advanceTimersToNextTimer())
+  expect([vi.getTimerCount(), h.jobs]).toEqual([1, 0])
+  view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { suggestMeals, type Suggestion } from '@skylite/shared'
+import { ingredientStorageKey, suggestMeals, type Suggestion } from '@skylite/shared'
 import {
   addChosen,
+  dropGone,
+  foodCheck,
+  foundText,
+  leftOutFoods,
+  leftOutText,
+  startsBelow,
+  typedProblem,
   ideaGroups,
   ideaLines,
   ideaRules,
@@ -51,6 +58,70 @@ describe('what the pantry offers', () => {
     }
     expect(pantryInUse(pantry, ['olive oil'], TODAY)).toBe(true)
     expect(pantryInUse(pantry.slice(0, 5), [], TODAY)).toBe(false)
+  })
+})
+
+describe('a pantry of staples only', () => {
+  it('is not in use, so that the screen opens with typing', () => {
+    expect(pantryInUse(['salt', 'oil', 'flour', 'sugar', 'rice'].map((n) => item(n, null, true)), [], TODAY)).toBe(false)
+  })
+})
+
+describe('a chip from the pantry', () => {
+  const list = ['milk', 'eggs', 'rice', 'leeks']
+  const fromPantry = new Set(['milk', 'eggs', 'rice'].map((n) => ingredientStorageKey(n)))
+
+  it('goes when its item expires or is no longer there, and a typed one stays', () => {
+    expect(dropGone(list, fromPantry, [item('milk', '2026-10-29'), item('Egg', TODAY)], TODAY)).toEqual(['eggs', 'leeks'])
+  })
+
+  it('leaves the list as it is while everything is there', () => {
+    expect(dropGone(list, fromPantry, [item('milk'), item('eggs'), item('rice')], TODAY)).toBe(list)
+  })
+})
+
+describe('what cannot be taken as typed', () => {
+  const known: KnownNames = new Map(['eggs', 'spinach', 'macaroni and cheese', 'macaroni', 'cheese'].map((n) => [ingredientStorageKey(n), { name: n, uses: 1 }]))
+
+  it('is two ingredients joined by "and" when both are known and the whole is not', () => {
+    expect(typedNames('eggs and spinach', known)).toEqual(['eggs', 'spinach'])
+    expect(typedNames('2 eggs & spinach', known)).toEqual(['eggs', 'spinach'])
+    expect(typedNames('macaroni and cheese', known)).toEqual(['macaroni and cheese'])
+    expect(typedNames('salt and vinegar', known)).toEqual(['salt and vinegar'])
+    expect(typedNames('eggs and spinach')).toEqual(['eggs and spinach'])
+  })
+
+  it('is said for a picture alone and for a name over 200 characters', () => {
+    expect(typedProblem('\u{1F95A}')).toBe('No food name in that. Type one, for example "eggs".')
+    expect(typedProblem('x'.repeat(201))).toBe('That name is too long. Keep it to 200 characters or fewer.')
+    for (const fine of ['', '  ', 'eggs,', 'eggs, \u{1F95A}', 'x'.repeat(200)]) expect(typedProblem(fine), fine).toBeNull()
+  })
+})
+
+describe('a chosen food that the food settings leave out', () => {
+  const left = (chosen: string[], constraints: Parameters<typeof foodCheck>[1]) => leftOutFoods(chosen, suggestMeals(foodCheck(chosen, constraints, TODAY)))
+
+  it('is found among the foods to leave out and the diets, and nowhere else', () => {
+    expect(left(['eggs', 'shrimp'], { excludeIngredients: ['shellfish'] })).toEqual(['shrimp'])
+    expect(left(['chicken thighs', 'rice', 'shrimp'], { dietaryRestrictions: ['vegetarian'] })).toEqual(['chicken thighs', 'shrimp'])
+    // A rule about tags says nothing about a food.
+    expect(left(['eggs'], { includeTags: ['quick'], excludeTags: ['fried'] })).toEqual([])
+  })
+
+  it('is said in one sentence', () => {
+    expect(leftOutText(['shrimp'])).toBe('Shrimp is left out by your food settings.')
+    expect(leftOutText(['shrimp', 'crab', 'eggs'])).toBe('Shrimp, crab and eggs are left out by your food settings.')
+  })
+})
+
+describe('a list below the screen', () => {
+  it('is scrolled to when fewer than two rows of it would show', () => {
+    const view = { offset: 100, height: 500 }
+    expect([startsBelow(504, view, 48), startsBelow(505, view, 48), startsBelow(900, { offset: 0, height: 0 }, 48)]).toEqual([false, true, false])
+  })
+
+  it('is said with its length', () => {
+    expect([foundText(0), foundText(1), foundText(3)]).toEqual(['No recipes to list.', '1 recipe listed below.', '3 recipes listed below.'])
   })
 })
 
