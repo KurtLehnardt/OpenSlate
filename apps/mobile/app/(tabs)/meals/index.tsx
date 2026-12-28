@@ -184,6 +184,8 @@ export default function MealsScreen() {
   const [showPlanWeek, setShowPlanWeek] = useState(false);
   const [showWeekToList, setShowWeekToList] = useState(false);
   const { toast, dismiss: dismissToast, onAdded: handleWeekAdded } = useAddedToast();
+  // The toast floats above the action cards, not over them.
+  const [actionBarHeight, setActionBarHeight] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const pickerVisible = usePresented(panel !== null);
   const [customTitle, setCustomTitle] = useState('');
@@ -792,6 +794,7 @@ export default function MealsScreen() {
         onAllRecipes={() => router.push('/recipe')}
         // Pantry: what is on hand, what expires soon (no PIN: not an admin action)
         onPantry={() => router.push('/pantry')}
+        onHeight={setActionBarHeight}
       />
 
       {/* Mounted only while open, so nothing from a cancelled visit survives. */}
@@ -800,7 +803,7 @@ export default function MealsScreen() {
       {showWeekToList ? (
         <AddWeekToListSheet visible onClose={() => setShowWeekToList(false)} startDate={startDate} endDate={endDate} onAdded={handleWeekAdded} />
       ) : null}
-      <PantryToast toast={toast} onDismiss={dismissToast} />
+      <PantryToast toast={toast} onDismiss={dismissToast} bottomOffset={actionBarHeight} />
 
       {/* One page sheet: the meal sheet of a planned meal, or the picker (plan an empty slot, or add a dish) */}
       <Modal

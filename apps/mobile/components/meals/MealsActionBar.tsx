@@ -14,15 +14,17 @@ interface Props {
   onAddToList: () => void
   onAllRecipes: () => void
   onPantry: () => void
+  /** The bar's height as laid out, for what has to stay above it. */
+  onHeight?: (height: number) => void
 }
 
 /**
  * The Meals screen's four actions as small cards in one row under the week, two
- * by two only where a label's word would not fit a quarter of the row. A card
- * shows a short label and is read with the action's full name; a label wraps and
- * is never cut.
+ * by two only where a label's word would not fit a quarter of the row. A card is
+ * named by the short label it shows, so Voice Control finds it by what is on
+ * screen; the action's full name is its hint. A label wraps and is never cut.
  */
-export function MealsActionBar({ onPlanWeek, onAddToList, onAllRecipes, onPantry }: Props) {
+export function MealsActionBar({ onPlanWeek, onAddToList, onAllRecipes, onPantry, onHeight }: Props) {
   const { accent, colors } = useAppTheme()
   const { factorFor, roomy: airy } = useTextSize()
   const styles = useMemo(() => airy(makeStyles(colors), ['bar', 'card']), [colors, airy])
@@ -43,7 +45,13 @@ export function MealsActionBar({ onPlanWeek, onAddToList, onAllRecipes, onPantry
   const rows = actionColumns(width, textScale) === 4 ? [actions] : [actions.slice(0, 2), actions.slice(2)]
 
   return (
-    <View style={[styles.bar, beside && insets.bottom > 0 && { paddingBottom: insets.bottom }]} onLayout={onLayout}>
+    <View
+      style={[styles.bar, beside && insets.bottom > 0 && { paddingBottom: insets.bottom }]}
+      onLayout={(e) => {
+        onLayout(e)
+        onHeight?.(e.nativeEvent.layout.height)
+      }}
+    >
       {rows.map((row) => (
         <View key={row[0]!.name} style={styles.row}>
           {row.map((action) => (
@@ -52,7 +60,8 @@ export function MealsActionBar({ onPlanWeek, onAddToList, onAllRecipes, onPantry
               style={[styles.card, action.primary && [styles.primary, { borderColor: accent }]]}
               onPress={action.onPress}
               accessibilityRole="button"
-              accessibilityLabel={action.name}
+              accessibilityLabel={action.label}
+              accessibilityHint={action.name === action.label ? undefined : action.name}
             >
               <Ionicons name={action.icon} size={22} color={action.primary ? accent : colors.textSecondary} />
               <Text maxFontSizeMultiplier={MAX_TOTAL_TEXT_SCALE} style={styles.label}>

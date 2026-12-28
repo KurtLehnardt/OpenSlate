@@ -37,7 +37,7 @@ vi.mock('../../theme', () => ({
 const { MealsActionBar } = await import('./MealsActionBar')
 const { TextSizeContext } = await import('../ui/Text')
 
-const NAMES = ['Plan my week', 'Add week to shopping list', 'All recipes', 'Pantry']
+const NAMES = ['Plan week', 'Add to list', 'Recipes', 'Pantry']
 const pressed: string[] = []
 const bar = (textScale = 1) =>
   createElement(
@@ -63,10 +63,20 @@ beforeEach(() => {
 })
 
 describe('the Meals action cards', () => {
-  it('are one row of four in the order of the old buttons, with short labels and the full names for VoiceOver', () => {
+  it('are one row of four in the order of the old buttons, each named by the label it shows, the full name as its hint', () => {
     const { host } = mount(bar())
     expect(rows(host)).toEqual([NAMES])
-    expect(cards(host).map((c) => c.textContent)).toEqual(['Plan week', 'Add to list', 'Recipes', 'Pantry'])
+    expect(cards(host).map((c) => c.textContent)).toEqual(NAMES)
+    expect(cards(host).map((c) => c.getAttribute('data-hint'))).toEqual(['Plan my week', 'Add week to shopping list', 'All recipes', null])
+  })
+
+  it('report their height as laid out', () => {
+    const heights: number[] = []
+    const { host, act } = mount(
+      createElement(MealsActionBar, { onPlanWeek() {}, onAddToList() {}, onAllRecipes() {}, onPantry() {}, onHeight: (h) => void heights.push(h) })
+    )
+    act(() => layout(host.firstElementChild as HTMLElement, 700, 84))
+    expect(heights).toEqual([84])
   })
 
   it('each does its own action', () => {

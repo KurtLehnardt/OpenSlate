@@ -10,8 +10,11 @@ export const ACTION_ROW = { side: 8, gap: 6 } as const
 /** What a card takes beside its label: border and side padding, both sides. */
 export const ACTION_CARD_EDGE = 6
 
-/** "Recipes", the widest word of a label, at the card's 13pt semibold. A word cannot wrap. */
-const LONGEST_WORD = 50
+/**
+ * Room for "Recipes", the widest word of a label, at the card's 13pt: 50 in
+ * semibold and 51 with iOS Bold Text, with some to spare. A word cannot wrap.
+ */
+const LONGEST_WORD = 54
 
 /**
  * Cards side by side in a row `rowWidth` wide with text `textScale` times its

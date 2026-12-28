@@ -89,7 +89,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   {
     id: 'tasks-meals',
     title: 'Tasks & meals',
-    summary: 'Routines, meal planning, categories, recipes',
+    summary: 'Routines, meal planning, recipes',
     icon: 'restaurant-outline',
     items: [
       { label: 'Routines', subtitle: 'When morning, afternoon and evening start', route: '/settings/routines' },

@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { mount } from '../testing/mount'
+import { layout } from '../testing/rn-dom-mock'
 import { weekDateKeys, weekRangeLabel } from '../../lib/meal-week'
 
 const state = vi.hoisted(() => ({
@@ -43,6 +44,11 @@ vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
   return {
     ...reactNativeMock,
+    // The content style too, so a test can see that the week's rows are given the whole height.
+    ScrollView: ({ contentContainerStyle, ...props }: { contentContainerStyle?: unknown; children?: ReactNode }) =>
+      contentContainerStyle
+        ? h('div', { 'data-content-style': JSON.stringify(reactNativeMock.StyleSheet.flatten(contentContainerStyle)) }, h(reactNativeMock.ScrollView, props))
+        : h(reactNativeMock.ScrollView, props),
     ActivityIndicator: () => null,
     RefreshControl: () => null,
     FlatList: ({ data, renderItem, ListEmptyComponent }: { data: unknown[]; renderItem: (x: { item: unknown }) => ReactNode; ListEmptyComponent?: ReactNode }) =>
@@ -148,7 +154,9 @@ vi.mock('../../hooks/useCalendarDisplay', () => ({
   useCalendarDisplay: () => ({ weekStart: state.weekStart, dimPast: false, shadeWeekends: false, loaded: state.displayLoaded }),
 }))
 vi.mock('./AddWeekToListSheet', () => ({ AddWeekToListSheet: () => createElement('div', { 'data-testid': 'week-to-list' }) }))
-vi.mock('../pantry/PantryToast', () => ({ PantryToast: () => null }))
+vi.mock('../pantry/PantryToast', () => ({
+  PantryToast: ({ bottomOffset }: { bottomOffset?: number }) => createElement('div', { 'data-testid': 'toast', 'data-offset': String(bottomOffset) }),
+}))
 
 const RECIPES = vi.hoisted(() => [
   { id: 'tacos', household_id: 'h1', title: 'Tacos', ingredients: ['8 tortillas'], tags: [] },
@@ -215,9 +223,9 @@ describe('the action cards under the week', () => {
   const sheets = (host: HTMLElement) => Array.from(host.querySelectorAll('[data-testid="plan-week"], [data-testid="week-to-list"]')).map((e) => e.getAttribute('data-testid'))
 
   it.each([
-    { card: 'Plan my week', opens: ['plan-week'], push: [] },
-    { card: 'Add week to shopping list', opens: ['week-to-list'], push: [] },
-    { card: 'All recipes', opens: [], push: ['/recipe'] },
+    { card: 'Plan week', opens: ['plan-week'], push: [] },
+    { card: 'Add to list', opens: ['week-to-list'], push: [] },
+    { card: 'Recipes', opens: [], push: ['/recipe'] },
     { card: 'Pantry', opens: [], push: ['/pantry'] },
   ])('"$card" does what its button did', ({ card, opens, push }) => {
     const { host, act } = mount(createElement(MealsScreen))
@@ -225,6 +233,33 @@ describe('the action cards under the week', () => {
     act(() => byLabel(host, card).click())
     expect(sheets(host)).toEqual(opens)
     expect(state.push).toEqual(push)
+  })
+
+  it('keeps the toast above the cards, by their height as laid out', () => {
+    const { host, act } = mount(createElement(MealsScreen))
+    const toast = () => host.querySelector('[data-testid="toast"]')!.getAttribute('data-offset')
+    expect(toast()).toBe('0')
+    act(() => layout(byLabel(host, 'Pantry').parentElement!.parentElement!, 856, 64))
+    expect(toast()).toBe('64')
+  })
+})
+
+describe('the whole week on the wall iPad', () => {
+  const style = (el: Element, name = 'data-style') => JSON.parse(el.getAttribute(name) ?? '{}') as Record<string, number>
+  const emptyCell = (host: HTMLElement) => byLabel(host, `Add Lunch for ${DAY}`)
+
+  it('seven rows at their lowest fit what a 1024x768 iPad leaves them', () => {
+    const { host } = mount(createElement(MealsScreen))
+    const row = style(emptyCell(host).parentElement!)
+    const lowest = style(emptyCell(host)).minHeight + 2 * row.paddingVertical + row.borderBottomWidth
+    // 748 under the status bar, less the week arrows (53), the member chips (61), the column names (32) and the cards (64).
+    expect(7 * lowest).toBeLessThanOrEqual(748 - 53 - 61 - 32 - 64)
+  })
+
+  it('the rows share the height that is left over', () => {
+    const { host } = mount(createElement(MealsScreen))
+    expect(style(host.querySelector('[data-content-style]')!, 'data-content-style').flexGrow).toBe(1)
+    expect(style(emptyCell(host).parentElement!).flexGrow).toBe(1)
   })
 })
 

@@ -7,20 +7,21 @@ describe('actionColumns: the Meals action cards', () => {
   })
 
   it('stay in one row with larger text where a quarter of the row holds the widest word', () => {
-    expect(actionColumns(320, 1.25)).toBe(4)
+    expect(actionColumns(375, 1.25)).toBe(4)
     expect(actionColumns(393, 1.5)).toBe(4)
     expect(actionColumns(720, 2)).toBe(4)
   })
 
   it('go two by two only where it does not', () => {
+    expect(actionColumns(320, 1.25)).toBe(2)
     expect(actionColumns(320, 1.5)).toBe(2)
     expect(actionColumns(393, 2)).toBe(2)
     expect(actionColumns(280, 1.25)).toBe(2)
   })
 
   it('change over at the width that just holds the word', () => {
-    // Four cards of 56pt (6 of it border and padding, 50 for the word), three gaps of 6 and 8 on each side.
-    expect(actionColumns(258, 1)).toBe(4)
-    expect(actionColumns(257, 1)).toBe(2)
+    // Four cards of 60pt (6 of it border and padding, 54 for the word), three gaps of 6 and 8 on each side.
+    expect(actionColumns(274, 1)).toBe(4)
+    expect(actionColumns(273, 1)).toBe(2)
   })
 })
