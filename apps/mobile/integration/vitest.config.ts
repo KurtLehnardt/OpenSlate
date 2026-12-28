@@ -15,9 +15,9 @@ const demoRequires: Plugin = {
   name: 'demo-requires',
   enforce: 'pre',
   transform(code, id) {
-    if (!id.startsWith(mobile) || id.includes('/node_modules/') || !/\brequire\('[./]+\/demo\//.test(code)) return
+    if (!id.startsWith(mobile) || id.includes('/node_modules/') || !/\brequire\('\.[^']*\/demo\//.test(code)) return
     const imports: string[] = []
-    const body = code.replace(/\brequire\(('[./]+\/demo\/[^']+')\)/g, (_call, path: string) => `__demo${imports.push(`import * as __demo${imports.length + 1} from ${path}`)}`)
+    const body = code.replace(/\brequire\(('\.[^']*\/demo\/[^']+')\)/g, (_call, path: string) => `__demo${imports.push(`import * as __demo${imports.length + 1} from ${path}`)}`)
     // On the first line, so that no line number changes.
     return { code: `${imports.join(';')};${body}`, map: null }
   },

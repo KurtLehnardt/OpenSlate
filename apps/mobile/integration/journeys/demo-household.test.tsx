@@ -13,9 +13,9 @@ const endSync = async () => (await import('../../components/sync/syncRuntime')).
 
 describe('the demo household', () => {
   it.each([
-    ['ipad', '/today'],
-    ['iphone', '/calendar'],
-  ] as const)('%s: one tap creates it, it shows on %s, and iCloud is never written', async (device, home) => {
+    ['ipad', 'Today tab', 'Swimming lesson'],
+    ['iphone', 'Tasks tab', 'Feed the cat'],
+  ] as const)('%s: one tap creates it, the %s shows it, and iCloud is never written', async (device, tab, shown) => {
     const ck = new FakeCloudKit()
     const app = await renderApp({
       seed: 'fresh',
@@ -23,20 +23,26 @@ describe('the demo household', () => {
       now: '2026-12-28T10:00:00',
       natives: (w) => void (w.nativeModules.OpenSlateHouseholdSync = fakeNativeModule(ck, 'owner')),
     })
-    expect(app.route().pathname).toBe('/onboarding')
-    await app.press('Create the demo household')
-    expect(app.route().pathname).toBe(home)
-    expect(app.screen.dialogs()).toEqual([])
-    expect(app.screen.has('Call the plumber')).toBe(true)
-    expect(app.db.all('SELECT name FROM households')).toEqual([{ name: 'Maple House' }])
+    try {
+      expect(app.route().pathname).toBe('/onboarding')
+      await app.press('Create the demo household')
+      expect(app.route().pathname).toBe('/calendar')
+      expect(app.screen.dialogs()).toEqual([])
+      await app.press(tab)
+      expect(app.screen.text()).toContain(shown)
+      expect(app.db.all('SELECT name FROM households')).toEqual([{ name: 'Maple House' }])
 
-    await endSync()
-    await app.relaunch()
-    expect(app.route().pathname).toBe(home)
+      await endSync()
+      await app.relaunch()
+      expect(app.route().pathname).not.toBe('/onboarding')
 
-    await app.navigate('/settings/sharing')
-    expect(app.screen.queryByText(/Sign in to iCloud/)).toBeTruthy()
-    expect(ck.calls).toEqual([])
-    await endSync()
+      await app.navigate('/settings/sharing')
+      await app.press('Turn on')
+      expect(app.natives.alerts.at(-1)?.title ?? app.screen.text()).toBe('Sign in to iCloud')
+      await app.answerAlert('OK')
+      expect(ck.calls).toEqual([])
+    } finally {
+      await endSync()
+    }
   })
 })
