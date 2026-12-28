@@ -614,7 +614,7 @@ const OTHER_AI_HOSTS = ['api.openai.com', 'api.x.ai', 'openrouter.ai', 'generati
 const namesHost = (text: string, hosts: readonly string[]) =>
   (text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => hosts.some((h) => name === h || name.endsWith(`.${h}`)))
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
-const AI_IMPORTS = new Set(['@skylite/shared', 'expo-secure-store', '../db/client', '../db/kv', '../logger', '../meal-prefs'])
+const AI_IMPORTS = new Set(['@skylite/shared', 'expo-secure-store', '../db/client', '../db/driver', '../db/kv', '../logger', '../meal-prefs'])
 const FETCH_WORD = /(?<![\w$])fetch(?![\w$])/
 const GLOBAL_OBJECT = /(?<![.\w$])(?:globalThis|window|global|self)(?![\w$])/
 const OTHER_NETWORK = /\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/

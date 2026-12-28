@@ -26,6 +26,8 @@ export interface SettingsItem {
   live?: 'member' | 'household' | 'version'
   /** Labs: shown only while useKrogerGroceryRow() is true. */
   krogerLabs?: boolean
+  /** Labs: shown only while useAiSettingsRow() is true. */
+  aiLabs?: boolean
   /** Household sharing: shown only in a build that has household sync (OPENSLATE_ICLOUD_SYNC=1). */
   householdSync?: boolean
   /** Shown on iPads only. */
@@ -99,6 +101,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       { label: 'All recipes', subtitle: 'Find, edit and add recipes', route: '/recipe' },
       // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
       { label: 'Grocery store', subtitle: 'Kroger cart (Labs)', route: '/settings/grocery', krogerLabs: true },
+      // Labs: while the AI switch is on, and while a key is still saved after it was turned off.
+      { label: 'AI with your own key', subtitle: 'Consent, key and model (Labs)', route: '/settings/ai', aiLabs: true },
     ],
   },
   {
@@ -151,15 +155,17 @@ export interface ItemContext {
   householdName: string
   appVersion: string
   krogerGroceryRow: boolean
+  aiRow: boolean
   /** The build has household sync (components/sync/syncStore.ts). */
   householdSyncRow: boolean
   isPad: boolean
 }
 
-/** A category's rows as this device shows them: live subtitles filled in, the Kroger, sharing and iPad rows only where allowed. */
+/** A category's rows as this device shows them: live subtitles filled in, the Labs, sharing and iPad rows only where allowed. */
 export function visibleItems(category: SettingsCategory, ctx: ItemContext): SettingsItem[] {
   return category.items
     .filter((item) => !item.krogerLabs || ctx.krogerGroceryRow)
+    .filter((item) => !item.aiLabs || ctx.aiRow)
     .filter((item) => !item.householdSync || ctx.householdSyncRow)
     .filter((item) => !item.iPadOnly || ctx.isPad)
     .map((item) => {
