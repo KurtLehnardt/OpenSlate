@@ -6,6 +6,7 @@ import React, { memo, useMemo } from 'react'
 import { View } from 'react-native'
 import type { TodayClock } from '../../lib/today/clock'
 import { tileOn, type TodayTileSettings } from '../../lib/today/settings'
+import { choresTile } from './ChoresTile'
 import { dinnerTile } from './DinnerTile'
 import { groceriesTile } from './GroceriesTile'
 import { countdownTile } from './CountdownTile'
@@ -14,6 +15,7 @@ import type { ShownTile, TileProps, TodayTile } from './tile'
 /** In the order of the spec, which is the order on screen and for VoiceOver: dinner, chores, groceries, countdowns. */
 export const TODAY_TILES: readonly TodayTile[] = [
   dinnerTile,
+  choresTile,
   groceriesTile,
   countdownTile,
 ]
