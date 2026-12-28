@@ -46,9 +46,10 @@ const OVERLAPS = `(e.start_time < ? AND (e.start_time >= ? OR (e.end_time IS NOT
 /** Every event column plus its members (one correlated subquery, so a list stays one query). */
 const SELECT_WITH_MEMBERS = `SELECT p.*, ${assignedMembersSql(A)} AS assigned FROM events p`
 
-/** Every column of the event views (toView, viewsOf): the event, its primary member, its members and its meal's category. */
+/** Every column of the event views (toView, viewsOf): the event, its primary member, its members and its meal's category, day and dishes. */
 const SELECT_VIEW = `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color, ${assignedMembersSql(A, 'e')} AS assigned,
-                ml.meal_type AS ml_meal_type
+                ml.meal_type AS ml_meal_type, ml.date AS ml_date,
+                ml.title AS ml_title, ml.extra_dishes AS ml_extra_dishes
            FROM events e
            LEFT JOIN members m ON m.id = e.member_id
            LEFT JOIN meals ml ON ml.id = e.meal_id`
@@ -64,9 +65,18 @@ function toView(raw: Raw): EventView {
   return { ...decodeRow('events', raw), member, memberIds: members.map((m) => m.id), members }
 }
 
-/** With the linked meal's category (meal planner depth 10.4): the calendar hides a hidden category's meal events. */
+/**
+ * With the linked meal's category (meal planner depth 10.4): the calendar hides a hidden category's meal events. And
+ * with its day and dishes: an event can be changed on the calendar, and Today's dinner tile shows the meal.
+ */
 const viewsOf = (raws: Raw[]): EventView[] =>
-  raws.map((raw) => ({ ...toView(raw), mealType: (raw.ml_meal_type as string | null | undefined) ?? null }))
+  raws.map((raw) => ({
+    ...toView(raw),
+    mealType: (raw.ml_meal_type as string | null | undefined) ?? null,
+    mealDate: (raw.ml_date as string | null | undefined) ?? null,
+    mealDishes:
+      raw.ml_meal_type == null ? null : { title: raw.ml_title as string, extra_dishes: parseJson(raw.ml_extra_dishes as string | null, []) },
+  }))
 
 /** The columns of a create/patch, without the member set (which is not a column). */
 function columnsOnly<T extends { memberIds?: unknown }>(input: T): Omit<T, 'memberIds'> {

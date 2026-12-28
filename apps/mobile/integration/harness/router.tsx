@@ -19,13 +19,15 @@
  * Hooks: useRouter (push, replace, navigate, back, canGoBack, dismiss,
  * dismissAll, dismissTo, setParams, home), useLocalSearchParams,
  * useGlobalSearchParams, useSegments, usePathname, useFocusEffect,
- * useIsFocused, useNavigation (setOptions, addListener incl. beforeRemove,
+ * useIsFocused, useNavigation (setOptions, addListener incl. beforeRemove and tabPress,
  * dispatch, navigate, goBack), Redirect and Link.
  *
  * Semantics follow expo-router 6 (React Navigation 7): `navigate` pushes unless
  * the route is already the focused one (then it updates its params), and
  * `dismissTo` pops back to an earlier screen, merging params, or replaces when
  * the route is not in the stack.
+ *
+ * router.setParams throws until the root navigator has mounted, as before a navigation container is ready.
  *
  * Differences from expo-router, none of which app/ depends on today:
  *   - `unstable_settings.initialRouteName` is not read. It only decides which
@@ -315,6 +317,9 @@ export class RouterStore {
   /** Options set from inside screens (Stack.Screen, navigation.setOptions), by entry key. */
   readonly screenOptions = new Map<string, Record<string, unknown>>()
   readonly beforeRemove = new Map<string, Set<BeforeRemove>>()
+  readonly tabPress = new Map<string, Set<() => void>>()
+  /** Set once the root navigator has mounted, as with a navigation container: router.setParams throws before. */
+  ready = false
   /** Navigations made, for a test to read (e.g. that a modal was presented). */
   readonly log: string[] = []
 
@@ -424,6 +429,7 @@ export class RouterStore {
   }
 
   setParams(params: Record<string, unknown>) {
+    if (!this.ready) throw new Error('Attempted to navigate before mounting the Root Layout component.')
     const apply = (s: NavState): NavState => {
       const e = s.entries[s.index]
       const entries = s.entries.slice()
@@ -601,6 +607,12 @@ function StackNavigator({ screenOptions, children }: { screenOptions?: OptionsAr
   const nav = useContext(NavContext)
   if (!nav) throw new Error('integration router: <Stack> outside a layout')
   nav.state.kind ??= 'stack'
+  const store = useStore()
+  // A parent's effect runs after its children's: the screens that mount with the root navigator run theirs first.
+  const root = nav.path.length === 0
+  useEffect(() => {
+    if (root) store.ready = true
+  }, [store, root])
   const configs = screenConfigs(children)
   const top = nav.state.entries.length - 1
   return (
@@ -642,7 +654,10 @@ function DefaultTabBar({ state, descriptors, navigation }: TabBarProps) {
             accessibilityRole="button"
             accessibilityLabel={(o.tabBarAccessibilityLabel as string | undefined) ?? label}
             accessibilityState={{ selected: i === state.index }}
-            onPress={() => navigation.navigate(route.name, route.params)}
+            onPress={() => {
+              navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true })
+              navigation.navigate(route.name, route.params)
+            }}
           >
             <Text>{label}</Text>
           </TouchableOpacity>
@@ -687,7 +702,12 @@ function TabsNavigator({ screenOptions, tabBar, children }: { screenOptions?: Op
     descriptors,
     navigation: {
       navigate: (name) => store.navigate(`/${prefix}/${name}`, 'navigate'),
-      emit: () => ({ defaultPrevented: false }),
+      emit: ({ type, target }) => {
+        const name = routes.find((r) => r.key === target)?.name
+        const entry = nav.state.entries.find((e) => e.node.name === name)
+        if (type === 'tabPress' && entry) for (const fn of store.tabPress.get(entry.key) ?? []) fn()
+        return { defaultPrevented: false }
+      },
     },
     insets: world().device.insets,
   }
@@ -772,6 +792,13 @@ export function useNavigation() {
       setOptions: (options: Record<string, unknown>) => route && store.setOptions(route.entry.key, options),
       setParams: (params: Record<string, unknown>) => route && store.setEntryParams(route.entry.key, params),
       addListener: (type: string, fn: BeforeRemove) => {
+        if (type === 'tabPress' && route) {
+          const set = store.tabPress.get(route.entry.key) ?? new Set()
+          const press = fn as unknown as () => void
+          set.add(press)
+          store.tabPress.set(route.entry.key, set)
+          return () => void set.delete(press)
+        }
         if (type !== 'beforeRemove' || !route) return () => {}
         const set = store.beforeRemove.get(route.entry.key) ?? new Set()
         set.add(fn)
