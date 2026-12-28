@@ -163,7 +163,7 @@ const UNIT_FIRST = /^(?:a\s+)?(?:pinch|dash|splash|handful|knob|sprig|drizzle|sq
 const TASTE_LINE = /\b(?:to taste|as needed|for serving|for garnish|for frying|for dusting|for greasing|for the pan|optional)\b/i
 
 const BULLET_RE = /^(?:[\u2022*>+\u00BB\u00AB\u00A2\u00A9@\u00B0~]|-(?=\s)|[eo](?=\s+\S)|\[\s?[xX]?\s?\]|\u2610|\u2611|\u2612)\s*/
-const NUMBERED_RE = /^(?:\(?(\d{1,2})\)|(\d{1,2})[.)]|#\s?(\d{1,2})[.):]?|step\s*(\d{1,2})\s*[:.)-]?)(?:\s+|$)/i
+export const NUMBERED_RE = /^(?:\(?(\d{1,2})\)|(\d{1,2})[.)]|#\s?(\d{1,2})[.):]?|step\s*(\d{1,2})\s*[:.)-]?)(?:\s+|$)/i
 
 const DURATION_ITEM = `(?:${NUM}|\\d+\\s*${FRACTION_CLASS}|${FRACTION_CLASS})(?:\\s*(?:-|to)\\s*(?:${NUM}))?\\s*(?:hours?|hrs?\\b\\.?|minutes?|mins?\\b\\.?)`
 // Separator is either (spaces, a joiner, spaces) or plain spaces: never two adjacent optional space runs.
@@ -238,7 +238,7 @@ const KEEP_HYPHEN_PREFIX = new Set([
   'gluten', 'dairy', 'sugar', 'fat', 'sea', 'long', 'short', 'thin', 'thick', 'high', 'day', 'air',
 ])
 
-function cleanLine(raw: string): string {
+export function cleanLine(raw: string): string {
   let s = normalizePunctuation(raw)
   // Markdown bold: "**Prep time:** 5 minutes" -> "Prep time: 5 minutes"
   if (s.indexOf('**') >= 0) s = s.replace(/\*\*([^*]{1,200})\*\*/g, '$1')
@@ -252,7 +252,7 @@ function cleanLine(raw: string): string {
   return s
 }
 
-function isNoise(line: string): boolean {
+export function isNoise(line: string): boolean {
   if (!line) return false
   if (!hasLetterOrDigit(line)) return true
   // Real noise lines (page numbers, URLs, ratings) are short; skip the patterns on long text.
@@ -344,7 +344,7 @@ function prepareLines(text: string): { lines: Line[]; truncated: boolean } {
 // Line classification
 // ---------------------------------------------------------------------------
 
-function stripBullet(line: string): string {
+export function stripBullet(line: string): string {
   let s = line
   // A letter "e" or "o" as an OCR bullet needs a following word; BULLET_RE guards that.
   const m = s.match(BULLET_RE)
@@ -397,11 +397,11 @@ function quantityThenUnit(line: string): boolean {
   return UNIT_RE.test(rest) || /^\(\d/.test(rest)
 }
 
-function wordCount(s: string): number {
+export function wordCount(s: string): number {
   return s.split(/\s+/).filter(Boolean).length
 }
 
-function looksLikeIngredient(line: string): boolean {
+export function looksLikeIngredient(line: string): boolean {
   const s = normalizeFractions(fixOcrQuantity(line))
   if (/^\d{1,2}[.)]\s+[A-Za-z]/.test(s) && !quantityThenUnit(s.replace(/^\d{1,2}[.)]\s+/, ''))) {
     // "1. Preheat the oven": a numbered step unless a quantity follows the number.
@@ -420,7 +420,7 @@ function looksLikeIngredient(line: string): boolean {
 }
 
 /** First words of a method step. A line that starts with one is never a bare ingredient. */
-const STEP_VERBS = new Set(
+export const STEP_VERBS = new Set(
   ('add bake beat blend boil bring broil brown brush chill chop combine cook cool cover cream cube cut dice dissolve divide drain drizzle ' +
     'drop enjoy fill finish flip fold freeze fry garnish grate grease grill heat knead let line marinate mash melt microwave mince mix peel ' +
     'pierce place pour preheat press prick put reduce refrigerate remove repeat rest rinse roast roll rub saute sear season serve set shape ' +
@@ -440,7 +440,7 @@ function looksLikeBareIngredient(line: string): boolean {
   return !STEP_VERBS.has(first) && hasLetterOrDigit(line)
 }
 
-function looksLikeStepSentence(line: string): boolean {
+export function looksLikeStepSentence(line: string): boolean {
   const s = line
   if (hasLeadingQuantity(s) && quantityThenUnit(s)) return false
   const num = s.match(NUMBERED_RE)
@@ -456,12 +456,12 @@ function isGroupLabel(line: string): boolean {
   return /^[A-Za-z][A-Za-z '&/-]{0,40}:$/.test(line) && wordCount(line) <= 6 && !hasLeadingQuantity(line)
 }
 
-type Heading = 'ingredients' | 'steps' | 'other'
+export type Heading = 'ingredients' | 'steps' | 'other'
 
 /** A short bracketed group at the end of a heading, in ASCII, fullwidth or CJK brackets. */
 const HEADING_SUFFIX = /[(\uFF08[\u3010\u300C][^()\uFF08\uFF09[\]\u3010\u3011\u300C\u300D]{0,40}[)\uFF09\]\u3011\u300D]\s*$/
 
-function headingOf(line: string): { kind: Heading; rest: string } | null {
+export function headingOf(line: string): { kind: Heading; rest: string } | null {
   const bare = trimEndChars(
     line
       .replace(/^[#*_=\-~\s]+/, '')
@@ -495,7 +495,7 @@ interface Meta {
   totalTime?: string
 }
 
-const LABEL_START_RE = new RegExp(`^(?:${TIME_LABEL}|${SERVE_LABEL})\\b`, 'i')
+export const LABEL_START_RE = new RegExp(`^(?:${TIME_LABEL}|${SERVE_LABEL})\\b`, 'i')
 const TIME_FIELD_RE = new RegExp(`\\b${TIME_LABEL}\\s*(?:[:\\-]\\s*)?(${DURATION})`, 'gi')
 const SERVE_FIELD_RE = new RegExp(
   `\\b${SERVE_LABEL}\\s*(?:[:\\-]\\s*)?(\\d+(?:\\s*(?:-|to)\\s*\\d+)?(?:\\s+(?!(?:prep|cook|total|bake)\\b)[A-Za-z][A-Za-z-]*(?:\\s+[A-Za-z-]+)?)?|(?:a|one|two|three|four|five|six|eight|ten|twelve)\\s+dozen(?:\\s+[A-Za-z]+)?)`,
@@ -577,14 +577,14 @@ function titleCaseIfShouting(title: string): string {
     .join('')
 }
 
-function cleanTitle(raw: string): string {
+export function cleanTitle(raw: string): string {
   let t = raw.replace(/^(?:title|recipe(?: name)?|name)\s*:\s*/i, '')
   t = trimEndChars(t.replace(/^[\s"'*#_=~\u2022-]+/, ''), WS + '"\'*#_=~:.,;\u2022-')
   t = t.replace(/\s+/g, ' ').trim()
   return titleCaseIfShouting(t)
 }
 
-function looksLikeTitle(line: string): boolean {
+export function looksLikeTitle(line: string): boolean {
   if (line.length < 3 || line.length > 100) return false
   if ((line.match(WORD_CHARS_RE) ?? []).length < 3) return false
   if (SKIP_TITLE_LINE.test(line)) return false
@@ -650,7 +650,7 @@ function ingredientContinues(prev: string, line: string): boolean {
 }
 
 /** True when the text ends a sentence: . ! ? : or a closing quote or bracket. */
-function endsTerminal(s: string): boolean {
+export function endsTerminal(s: string): boolean {
   return '.!?:"\')]'.indexOf(s.charAt(s.length - 1)) >= 0
 }
 
