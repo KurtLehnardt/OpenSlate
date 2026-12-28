@@ -566,9 +566,11 @@ export function scanWeather(files: Files): string[] {
 const AI_API_FILE = 'lib/ai/anthropic.ts'
 const AI_GUARD = 'lib/ai/guard.ts'
 const AI_RUNTIME = 'components/ai/aiRuntime.ts'
-const AI_HOST = /\bapi\.anthropic\.com\b/i
+const AI_HOSTS = ['api.anthropic.com']
 const OTHER_AI_HOSTS = ['api.openai.com', 'api.x.ai', 'openrouter.ai', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.groq.com', 'api.deepseek.com']
-const OTHER_AI_HOST = new RegExp(`(?<![\\w.-])(?:${OTHER_AI_HOSTS.map((h) => h.replace(/\./g, '\\.')).join('|')})(?![\\w-])`, 'i')
+/** True when the text names one of the hosts, or a host below one. Whole names are compared, so look-alikes do not count. */
+const namesHost = (text: string, hosts: readonly string[]) =>
+  (text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => hosts.some((h) => name === h || name.endsWith(`.${h}`)))
 const OWN_NETWORK = /(?<![.\w])fetch\s*\(|(?:globalThis|window|global|self)\s*(?:\.\s*fetch\b|\[)|['"]expo\/fetch['"]|\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/
 
 /** Every rule for the AI requests that is broken in the given source files. Empty means clean. */
@@ -580,8 +582,8 @@ export function scanAi(files: Files): string[] {
     const specs = specsOf(text)
     const targets = specs.map((spec) => (spec.startsWith('.') ? resolveInTree(files, file, spec) : null))
     const inAi = file.startsWith('lib/ai/')
-    if (AI_HOST.test(text) && file !== AI_API_FILE) problems.push(`${file} names the Claude API host; only ${AI_API_FILE} may`)
-    if (OTHER_AI_HOST.test(text)) problems.push(`${file} names the host of another AI provider, which is not on the closed list`)
+    if (namesHost(text, AI_HOSTS) && file !== AI_API_FILE) problems.push(`${file} names the Claude API host; only ${AI_API_FILE} may`)
+    if (namesHost(text, OTHER_AI_HOSTS)) problems.push(`${file} names the host of another AI provider, which is not on the closed list`)
     if (targets.includes(AI_API_FILE) && file !== AI_GUARD) problems.push(`${file} imports ${AI_API_FILE}; only ${AI_GUARD} may, so no request goes around the guard`)
     if (file === AI_GUARD && /export\s[^;]*?from\s*['"]\.\/anthropic['"]/.test(text)) problems.push(`${file} hands on ${AI_API_FILE}`)
     if (/\bcreateAiGuard\b/.test(text) && file !== AI_GUARD && file !== AI_RUNTIME) problems.push(`${file} creates a guard; only ${AI_RUNTIME} may`)
@@ -628,6 +630,7 @@ describe('the AI allowance (own key, Labs)', () => {
     it.each([
       ['app/settings/ai.tsx', "const u = 'https://api.anthropic.com/v1/messages'"],
       ['lib/ai/openai.ts', "const u = 'https://api.openai.com/v1/responses'"],
+      ['lib/ai/openai2.ts', "const h = 'EU.api.openai.com'"],
       ['app/x.tsx', "import { anthropicJson } from '../lib/ai/anthropic'"],
       ['lib/ai/meal-plan-ai.ts', "import { anthropicJson } from './anthropic'"],
       ['lib/ai/index.ts', "export * from './anthropic'"],
@@ -656,6 +659,7 @@ describe('the AI allowance (own key, Labs)', () => {
     it('allows the runtime file as it is meant, comments and tests', () => {
       expect(scanAi(withFile(AI_RUNTIME, RUNTIME))).toEqual([])
       expect(scanAi(withFile('app/x.tsx', '// see https://api.anthropic.com and createAiGuard\nexport const x = 1'))).toEqual([])
+      expect(scanAi(withFile('lib/a.ts', "const n = 'notapi.x.ai'"))).toEqual([])
       expect(scanAi(withFile('lib/ai/x.test.ts', "import { anthropicJson } from './anthropic'"))).toEqual([])
     })
   })
