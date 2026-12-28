@@ -1,8 +1,8 @@
 /**
- * Nothing in the app can write a recipe with AI yet (docs/specs/recipe-ideas.md, row 10 of section 14). The
- * settings (row 13) reach lib/ai: they set up the key and ask for the list of models, and that is all.
- * This follows every import from the app's entry and all its routes. The PR that adds the screen "New recipe"
- * changes the first test on purpose; the other ones stay.
+ * One path in the app leads to a model that writes a recipe: "New recipe from these", for Apple's model on this
+ * device (docs/specs/recipe-ideas.md, row 11 of section 14). The settings (row 13) reach lib/ai too: they set up the key and
+ * ask for the list of models, and that is all. This follows every import from the app's entry and all its
+ * routes. A PR that adds another way changes the first test on purpose; the other ones stay.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -46,28 +46,45 @@ const all = sources()
 const name = (file: string) => relative(ROOT, file)
 const routes = all.filter((f) => name(f).startsWith('app/') || /^(index|App)\.tsx?$/.test(name(f)))
 const using = (pattern: RegExp) => all.filter((f) => !isTest(name(f)) && pattern.test(readFileSync(f, 'utf8'))).map(name).sort()
+/** The files that import `file`, tests aside. */
+const importers = (file: string) => all.filter((f) => !isTest(name(f)) && importsOf(f).includes(join(ROOT, file))).map(name).sort()
 
 describe('AI recipes in a release', () => {
-  it('no route reaches the code that asks a model', () => {
+  it('one path leads to the code that asks a model: the panel on "What can I make?", for the model on this device', () => {
     const files = [...reachable(routes)].map(name)
-    expect(files.filter((f) => /^lib\/recipe-ideas\/(new-recipe|testing\/.*)\.ts$/.test(f) || f.startsWith('lib/ai/testing/'))).toEqual([])
-    // The guard gives a writer to whoever asks for one, and nobody does.
-    expect(using(/\.writer\s*(?:\?\.)?\(|\bwriteNewRecipe\b/)).toEqual(['lib/recipe-ideas/new-recipe.ts'])
+    expect(files.filter((f) => f.startsWith('lib/recipe-ideas/testing/') || f.startsWith('lib/ai/testing/'))).toEqual([])
+    // Who imports whom, from the request to the screen. A second name in one of these lists is a second way in.
+    expect(importers('lib/recipe-ideas/new-recipe.ts')).toEqual(['hooks/useNewRecipe.ts'])
+    expect(importers('lib/ai/apple.ts')).toEqual(['hooks/useNewRecipe.ts', 'lib/ai/measure-apple.ts'])
+    expect(importers('hooks/useNewRecipe.ts')).toEqual(['components/recipe-ideas/NewRecipe.tsx'])
+    expect(importers('components/recipe-ideas/NewRecipe.tsx')).toEqual(['components/recipe-ideas/sources.ts'])
+    expect(using(/\bLATER_SOURCES\b/)).toEqual(['app/recipe/ideas.tsx', 'components/recipe-ideas/sources.ts'])
+    // The guard gives a writer for a provider to whoever asks for one, and nobody does.
+    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual([])
+    expect(using(/\bcreateAppleWriter\b/)).toEqual(['hooks/useNewRecipe.ts', 'lib/ai/apple.ts', 'lib/ai/measure-apple.ts'])
     // The walk works: it finds the form, what the form imports, and most of the app.
-    expect(files).toEqual(expect.arrayContaining(['app/recipe/new.tsx', 'lib/recipe-ideas/form-check.ts', 'components/recipe-ideas/AiMark.tsx', 'lib/db/client.ts']))
+    expect(files).toEqual(expect.arrayContaining(['app/recipe/new.tsx', 'lib/recipe-ideas/form-check.ts', 'components/recipe-ideas/AiMark.tsx', 'lib/db/client.ts', 'lib/recipe-ideas/new-recipe.ts']))
     expect(files.length).toBeGreaterThan(300)
+  })
+
+  it('and that path asks for the switch and for a parent first, and is shown only where the model is', () => {
+    const hook = readFileSync(join(ROOT, 'hooks/useNewRecipe.ts'), 'utf8').replace(/\s+/g, ' ')
+    expect(hook).toContain("if ((await loadRecipeSource(await getDb())) !== 'apple' || !(await parent.request(REQUEST_PIN_TITLE))) return 'denied'")
+    expect(hook).toContain('rules: storedRules,')
+    expect(using(/\bNewRecipe\s+chosen=/)).toEqual(['app/recipe/ideas.tsx'])
+    expect(readFileSync(join(ROOT, 'app/recipe/ideas.tsx'), 'utf8').match(/.*<NewRecipe\b.*/g)).toEqual([expect.stringContaining("{can.newRecipe === 'show' && NewRecipe && ")])
   })
 
   it('and the walk would find a route that did', () => {
     const screen = join(ROOT, 'app/recipe/index.tsx')
-    const read = (f: string) => readFileSync(f, 'utf8') + (f === screen ? "\nvoid import('../../lib/recipe-ideas/new-recipe')\n" : '')
-    expect([...reachable(routes, read)].map(name)).toContain('lib/recipe-ideas/new-recipe.ts')
+    const read = (f: string) => readFileSync(f, 'utf8') + (f === screen ? "\nvoid import('../../lib/recipe-ideas/testing/fake-writer')\n" : '')
+    expect([...reachable(routes, read)].map(name)).toContain('lib/recipe-ideas/testing/fake-writer.ts')
   })
 
   it('only the checked answer of a request becomes a generated draft', () => {
     expect(using(/\bdraftFromGenerated\b/)).toEqual(['lib/recipe-ideas/new-recipe.ts', 'lib/recipe-import/review.ts'])
     expect(using(/\bgenerated:/)).toEqual(['lib/recipe-import/review.ts'])
-    expect(using(/\bwriteNewRecipe\b/)).toEqual(['lib/recipe-ideas/new-recipe.ts'])
+    expect(using(/\bwriteNewRecipe\b/)).toEqual(['hooks/useNewRecipe.ts', 'lib/recipe-ideas/new-recipe.ts'])
   })
 
   it('only the form writes the mark', () => {

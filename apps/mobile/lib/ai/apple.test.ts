@@ -1,11 +1,11 @@
 /** The writer for Apple's model on the device, with a stand-in for the native module (docs/specs/recipe-ideas.md, 10.2). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelFailure, ModelOutcome } from '../../modules/openslate-foundation-models'
-import { APPLE_INSTRUCTIONS, APPLE_TIMEOUT_MS, applePrompt, createAppleWriter, ingredientLine, readAppleRecipe, type RecipeModel } from './apple'
+import { APPLE_INSTRUCTIONS, APPLE_TIMEOUT_MS, applePrompt, createAppleWriter, ingredientLine, readAppleRecipe, type KitchenNotes, type RecipeModel } from './apple'
 import type { RecipePayload } from './types'
 
 const PAYLOAD: RecipePayload = { use: ['eggs', 'spinach'], leaveOut: ['peanut'], diets: ['vegetarian'], wish: 'in one pan' }
-const NOTES = { notThere: ['milk'], leftovers: [] }
+const NOTES: KitchenNotes = { notThere: ['milk'], leftovers: [] }
 const ANSWER = {
   title: 'Spinach omelette',
   description: 'A quick omelette.',

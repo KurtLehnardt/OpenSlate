@@ -2,8 +2,8 @@
  * One request for a new recipe, from the PIN to the review form (docs/specs/recipe-ideas.md 5.5, 7 and
  * 8.1). Nothing is stored here: what comes back is a draft for the form, and only Save stores it.
  *
- * NO SCREEN CALLS THIS YET, so the app cannot write a recipe with AI. The screen "New recipe" comes with
- * a later PR. lib/recipe-ideas/not-reachable.test.ts proves it for every route.
+ * Only hooks/useNewRecipe.ts calls this, for Apple's model on this device.
+ * lib/recipe-ideas/not-reachable.test.ts proves it for every route.
  */
 import { checkGeneratedRecipe, type FoodConstraints, type RecipeProblem } from '@skylite/shared'
 import type { AiErrorCode } from '../ai/errors'
