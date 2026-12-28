@@ -115,7 +115,77 @@ export const MORE_MEAT: MoreNames = Object.freeze({
 })
 
 /** In front of a name of this file these say that it is a stand-in without the food: "vegan toffee", "vegetarian pollo". */
-export const STAND_INS: Readonly<Record<'plants' | 'noMeat', ReadonlySet<string>>> = Object.freeze({
+export const STAND_INS: Readonly<Record<'plants' | 'noMeat' | 'between', ReadonlySet<string>>> = Object.freeze({
   plants: new Set(['vegan']),
   noMeat: new Set(['vegan', 'vegetarian', 'veggie', 'meatless']),
+  /** What may stand between such a word and the name of a food in `KINDS_OF`: "turkey Italian sausage", "chicken apple sausage". */
+  between: new Set(['italian', 'smoked', 'breakfast', 'apple', 'sweet', 'hot', 'spicy', 'mild', 'lean', 'cured', 'uncured', 'style', 'deli', 'polish', 'summer', 'andouille', 'kielbasa', 'chorizo', 'ground', 'cooked', 'raw', 'maple', 'hickory', 'reduced', 'sodium', 'fat', 'low']),
+})
+
+/**
+ * Foods that are no allergen group and that a recipe often names by a kind only: bacon is pork, and a
+ * family that leaves out pork must not have to list the hams. As with the groups, an exception takes back
+ * a name of this table only, never the food itself: "1 lb pork" is left out whatever stands beside it.
+ *
+ * Only a food that is this food in nearly every recipe belongs here. Gelatin is mostly from pigs and does
+ * not say so, and a family without pork that wants it left out has the diets halal and kosher for it.
+ */
+export interface FoodKinds extends MoreNames {
+  /** In front of a name these say that it is made of something else: "turkey bacon". */
+  notAfter?: ReadonlySet<string>
+}
+
+const NO_MEAT = ['vegan', 'vegetarian', 'veggie', 'meatless', 'plant', 'based', 'impossible', 'beyond', 'mock', 'faux', 'tofu', 'tempeh', 'seitan', 'soy', 'soya', 'mushroom', 'shiitake', 'portobello', 'jackfruit', 'coconut', 'carrot', 'eggplant', 'cauliflower', 'cabbage', 'lentil', 'bean', 'chickpea']
+const OTHER_MEAT = ['turkey', 'chicken', 'duck', 'goose', 'lamb', 'venison', 'elk', 'bison', 'ostrich', 'salmon', 'tuna', 'trout', 'halibut', 'swordfish', 'fish', 'shrimp']
+
+/** Pork by its cuts and products. `dietary.ts` has them for halal and kosher too. */
+export const PORK_MEATS: readonly string[] = [
+  'bacon', 'ham', 'lard', 'prosciutto', 'pancetta', 'pepperoni', 'salami', 'chorizo', 'guanciale', 'capicola', 'capocollo',
+  'coppa', 'soppressata', 'nduja', 'jamon', 'speck', 'carnitas', 'lardon', 'lardo', 'chicharron', 'chicharrones', 'sausage', 'kielbasa', 'bratwurst',
+  'andouille', 'mortadella', 'bologna', 'baloney', 'hot dog', 'hotdog', 'frankfurter', 'wiener', 'liverwurst', 'wurst', 'sobrasada', 'lap cheong', 'boudin',
+  'linguica', 'longaniza', 'saucisson', 'salumi', 'fatback', 'trotter', 'pig', 'hog', 'spam',
+  'gammon', 'cerdo', 'porc', 'jambon', 'schinken', 'tocino',
+]
+
+export const KINDS_OF: Readonly<Record<string, FoodKinds>> = Object.freeze({
+  pork: {
+    names: [...PORK_MEATS, 'porchetta', 'char siu', 'spare rib', 'sparerib', 'baby back rib', 'tonkatsu', 'scrapple', 'culatello', 'morcilla', 'black pudding'],
+    except: ['hot dog bun', 'hot dog roll', 'hotdog bun', 'tonkatsu sauce', 'char siu sauce', 'spam musubi mold', 'pig out'],
+    notAfter: new Set([...NO_MEAT, ...OTHER_MEAT, 'beef', 'veal', 'halal', 'kosher']),
+  },
+  beef: {
+    names: ['steak', 'sirloin', 'ribeye', 'rib eye', 'brisket', 'filet mignon', 'porterhouse', 't bone', 'new york strip', 'ground chuck', 'chuck roast', 'pot roast', 'rump roast', 'prime rib', 'tri tip', 'oxtail', 'pastrami', 'bresaola', 'hamburger', 'veal', 'boeuf'],
+    except: ['steak sauce', 'steak seasoning', 'steak spice', 'steak rub', 'steak fry', 'steak knife', 'hamburger bun', 'hamburger roll', 'pork steak', 'ham steak', 'pork brisket', 'pork pot roast', 'pork sirloin'],
+    notAfter: new Set([...NO_MEAT, ...OTHER_MEAT, 'pork', 'ham']),
+  },
+  corn: {
+    names: ['cornstarch', 'cornflour', 'cornmeal', 'cornbread', 'cornflake', 'sweetcorn', 'popcorn', 'maize', 'maiz', 'maseca', 'masa', 'polenta', 'grits', 'hominy', 'posole', 'pozole', 'elote', 'esquite', 'tortilla chip', 'taco shell', 'tamale', 'arepa', 'pupusa', 'succotash'],
+    except: ['popcorn shrimp', 'popcorn chicken', 'popcorn cauliflower', 'popcorn tofu', 'soft taco shell', 'flour taco shell'],
+    notAfter: new Set(['cauliflower', 'cassava']),
+  },
+  celery: {
+    names: ['celeriac', 'mirepoix', 'mire poix', 'sellerie', 'celeri', 'apio', 'old bay'],
+    except: [],
+  },
+  cheese: {
+    names: [
+      'cheddar', 'mozzarella', 'parmesan', 'parmigiano', 'reggiano', 'pecorino', 'romano', 'feta', 'ricotta', 'gouda', 'gruyere', 'provolone', 'brie', 'mascarpone', 'paneer', 'halloumi', 'burrata', 'queso', 'asiago', 'gorgonzola',
+      'camembert', 'stilton', 'emmental', 'manchego', 'monterey jack', 'pepper jack', 'colby', 'cotija', 'velveeta', 'havarti', 'fontina', 'muenster', 'jarlsberg', 'edam', 'taleggio', 'grana padano', 'neufchatel', 'boursin', 'roquefort',
+      'chevre', 'mizithra', 'raclette', 'comte', 'bocconcini', 'quesillo', 'limburger', 'kasseri', 'formaggio', 'fromage', 'queijo',
+    ],
+    except: ['romano bean'],
+    notAfter: new Set(['vegan', 'tofu', 'almond', 'cashew', 'plant', 'based']),
+  },
+  pasta: {
+    names: [
+      'spaghetti', 'penne', 'macaroni', 'linguine', 'fettuccine', 'rigatoni', 'lasagna', 'lasagne', 'ravioli', 'orzo', 'fusilli', 'rotini', 'ziti', 'farfalle', 'tortellini', 'tortelloni', 'pappardelle', 'capellini', 'angel hair', 'tagliatelle',
+      'tagliolini', 'cavatappi', 'bucatini', 'gemelli', 'conchiglie', 'cannelloni', 'manicotti', 'paccheri', 'orecchiette', 'radiatori', 'campanelle', 'cavatelli', 'ditalini', 'stelline', 'pastina',
+    ],
+    except: ['spaghetti squash', 'spaghetti sauce', 'angel hair coleslaw', 'angel hair slaw', 'angel hair cabbage'],
+    notAfter: new Set(['zucchini', 'squash', 'eggplant', 'cabbage']),
+  },
+  mushroom: {
+    names: ['shiitake', 'cremini', 'crimini', 'portobello', 'portabella', 'chanterelle', 'porcini', 'enoki', 'maitake', 'shimeji', 'morel', 'champignon'],
+    except: [],
+  },
 })

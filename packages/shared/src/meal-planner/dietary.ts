@@ -1,6 +1,7 @@
 import { singularizeWord } from '../ingredients'
 import { scanDiet } from '../recipe-import/diet'
 import { PASTA_SHAPES, normalizeTag, readings } from './analyze'
+import { PORK_MEATS } from './more-names'
 
 /**
  * Household dietary restrictions (meal preferences, issue #173) as filters for
@@ -109,13 +110,7 @@ const WORD_SCANS: readonly WordScan[] = ['halal', 'kosher', 'keto']
 export type GeneratedScan = WordScan | 'low-carb' | 'paleo' | 'keto-more'
 
 /** Pork, what is made from it, and gelatin (usually pork). Sausage is left out unless qualified: "turkey sausage" cannot be told from pork. */
-const PORK = [
-  'pork', 'bacon', 'ham', 'lard', 'gelatin', 'gelatine', 'prosciutto', 'pancetta', 'pepperoni', 'salami', 'chorizo', 'guanciale', 'capicola', 'capocollo',
-  'coppa', 'soppressata', 'nduja', 'jamon', 'speck', 'carnitas', 'lardon', 'lardo', 'chicharron', 'chicharrones', 'sausage', 'kielbasa', 'bratwurst',
-  'andouille', 'mortadella', 'bologna', 'baloney', 'hot dog', 'hotdog', 'frankfurter', 'wiener', 'liverwurst', 'wurst', 'sobrasada', 'lap cheong', 'boudin',
-  'linguica', 'longaniza', 'saucisson', 'salumi', 'fatback', 'trotter', 'pig', 'hog', 'spam',
-  'gammon', 'marshmallow', 'jello', 'jell o', 'aspic', 'gummy', 'cerdo', 'porc', 'jambon', 'schinken', 'tocino',
-]
+const PORK = ['pork', ...PORK_MEATS, 'gelatin', 'gelatine', 'marshmallow', 'jello', 'jell o', 'aspic', 'gummy']
 /** Sweets that are made without gelatin from a pig. None of these phrases holds one of the names above that is about something else. */
 const NO_PORK = ['vegan', 'vegetarian', 'kosher', 'halal'].flatMap((w) => ['marshmallow', 'jello', 'gummy'].map((s) => `${w} ${s}`))
 const ALCOHOL = [

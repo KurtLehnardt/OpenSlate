@@ -208,6 +208,7 @@ function compileRules(wantedTags: string[], givenDiets: string[], leaveOut: stri
     for (const term of terms) {
       watch(problem, what ?? term.term, termHit(term), [...term.variants.values(), ...(term.more?.values() ?? [])].flat().map((v) => v.join(' ')))
       if (term.group !== undefined) about.add(term.group === 'lactose' ? 'dairy' : term.group)
+      if (term.kindsOf === 'pork' || term.kindsOf === 'beef') about.add('meat')
     }
   }
   // The tests of a watch are made by functions and not in a loop: Hermes has one variable for all rounds of a
