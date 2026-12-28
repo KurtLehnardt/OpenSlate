@@ -1,6 +1,7 @@
 /** The words of "Suggested for tonight" (docs/specs/recipe-ideas.md 4.5, 4.6 and 5.1). Pure. */
 import type { EmptyReason, Suggestion } from '@skylite/shared'
-import type { IdeaDay } from './suggestions'
+import type { PlanIdeaResult } from './plan-idea'
+import type { Idea, IdeaDay } from './suggestions'
 
 type When = IdeaDay['when']
 
@@ -11,14 +12,34 @@ export const notNowLabel = (when: When): string => `Not ${whenWord(when)}`
 /** Why, in one line: "You have 7 of 9 ingredients. Use the spinach by tomorrow." */
 export const ideaReason = (idea: Pick<Suggestion, 'sentences'>): string => idea.sentences.map((s) => s.text).join(' ')
 
-/** What VoiceOver reads for an idea. */
-export const ideaLabel = (idea: Pick<Suggestion, 'title' | 'sentences' | 'toBuy'>): string =>
-  [`${idea.title}.`, ideaReason(idea), idea.toBuy ?? ''].filter(Boolean).join(' ')
+/** In place of a reason on the line, when food settings are not enforced. */
+export const CHECK_SETTINGS = 'Check your food settings.'
+
+/** What must be said of an idea when the family has food rules: without ingredients they had nothing to look at. */
+export const notKnownText = (idea: Pick<Idea, 'ingredientsKnown'>, foodRules: boolean): string | null =>
+  foodRules && !idea.ingredientsKnown ? 'Ingredients not known.' : null
+
+/** What VoiceOver reads for an idea. `notes`: what the family must know before it plans the dish. */
+export const ideaLabel = (idea: Pick<Suggestion, 'title' | 'sentences' | 'toBuy'>, ...notes: (string | null)[]): string =>
+  [`${idea.title}.`, ideaReason(idea), idea.toBuy, ...notes].filter(Boolean).join(' ')
 
 export const plannedText = (title: string, when: When): string => `${title} is planned for ${whenWord(when)}.`
 export const takenText = (dinner: string, when: When): string => `${dinner} for ${whenWord(when)} is planned already.`
-export const unsuitableText = (title: string): string => `${title} does not fit your food settings any more, so it was not planned.`
-export const goneText = (title: string): string => `${title} is no longer among your recipes.`
+/** Why "Plan it" planned nothing. */
+export function notPlannedText(outcome: Exclude<PlanIdeaResult['outcome'], 'planned'>, title: string, dinner: string, when: When): string {
+  switch (outcome) {
+    case 'taken':
+      return takenText(dinner, when)
+    case 'over':
+      return 'That day is over, so nothing was planned.'
+    case 'other_meal':
+      return `${title} is not a dinner recipe any more, so it was not planned.`
+    case 'unsuitable':
+      return `${title} does not fit your food settings any more, so it was not planned.`
+    case 'gone':
+      return `${title} is no longer among your recipes.`
+  }
+}
 
 /** What the sheet says when it has no idea to show, and the button that helps. */
 export function emptyWords(empty: EmptyReason | null, when: When): { text: string; button?: { label: string; does: 'recipe' | 'settings' | 'again' } } {

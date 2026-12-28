@@ -7,6 +7,7 @@ import {
   ideaDay,
   ideaSteps,
   ideaTime,
+  ingredientsKnown,
   nextIdeaTime,
   sameSources,
   suitableIdeas,
@@ -59,6 +60,12 @@ describe('the food settings', () => {
     expect(idsOf(sources({ food: foodSettings({ meal_plan: { exclude_ingredients: ['beef', 'salmon'] } }) }))).toEqual(['a', 'b'])
   })
 
+  it('leave out an excluded tag, and a recipe without a required one', () => {
+    const recipes = [recipe('a', 'rice', { tags: ['Spicy', 'Vegetarian'] }), recipe('b', 'corn', { tags: ['Vegetarian'] }), recipe('c', 'beef')]
+    expect(idsOf(sources({ recipes, food: foodSettings({ meal_plan: { exclude_tags: ['spicy'] } }) }))).toEqual(['b', 'c'])
+    expect(idsOf(sources({ recipes, food: foodSettings({ meal_plan: { diet: ['vegetarian'] } }) }))).toEqual(['a', 'b'])
+  })
+
   it('a diet that nobody knows is said, not dropped', () => {
     const { result } = calculate(sources({ food: foodSettings({ meal_preferences: { dietary_restrictions: ['nut-free', 'moon-free'] } }) }))
     expect(result.warnings.map((w) => w.message).join()).toContain('moon-free')
@@ -71,6 +78,8 @@ describe('the food settings', () => {
     expect(key({ meal_plan: { staples: ['salt'] } })).toBe(key({ meal_plan: { no_repeat_days: 30 } }))
     expect(key({ meal_dietary_restrictions: ['nut-free'] })).not.toBe(key({}))
     expect(key({ meal_plan: { exclude_ingredients: ['beef'] } })).not.toBe(key({}))
+    expect(key({ meal_plan: { exclude_tags: ['spicy'] } })).not.toBe(key({}))
+    expect(key({ meal_plan: { diet: ['vegetarian'] } })).not.toBe(key({}))
   })
 })
 
@@ -148,5 +157,32 @@ describe('suitableIdeas: what is still true of a result', () => {
     expect(left({ recipes: three.slice(1) })).toEqual(['b', 'c'])
     expect(left({ never: ['b'] })).toEqual(['a', 'c'])
     expect(left({ dismissed: ['c'] })).toEqual(['a', 'b'])
+  })
+})
+
+describe('ingredientsKnown', () => {
+  const known = (ingredients: unknown) => ingredientsKnown(recipe('a', 'x', { ingredients: ingredients as IdeaRecipe['ingredients'] }))
+
+  it('is true with an ingredient that can be read, also beside a heading or a line without a food', () => {
+    expect(known([{ item: 'peanuts', quantity: '', unit: '' }])).toBe(true)
+    expect(known(['For the sauce:', '2 cups', '1 cup rice'])).toBe(true)
+  })
+
+  it.each([
+    ['none', []],
+    ['only a heading', [{ item: 'For the sauce:', quantity: '', unit: '' }]],
+    ['only an amount', [{ item: '', quantity: '2', unit: 'cups' }]],
+    ['text in place of a list', 'peanuts'],
+    ['nothing at all', null],
+    ['an entry in another form, which the food rules never see', [{ item: 'rice', quantity: '', unit: '' }, { name: 'peanuts' }]],
+    ['an empty entry', [{ item: 'rice', quantity: '', unit: '' }, null]],
+  ])('is false with %s', (_what, ingredients) => {
+    expect(known(ingredients)).toBe(false)
+  })
+
+  it('comes with each idea, for the recipe as it is now', () => {
+    const recipes = [recipe('a', 'rice'), recipe('b', 'x', { ingredients: [] })]
+    const made = calculate(sources({ recipes }))
+    expect(suitableIdeas(made, made.sources).map((i) => [i.recipeId, i.ingredientsKnown]).sort()).toEqual([['a', true], ['b', false]])
   })
 })

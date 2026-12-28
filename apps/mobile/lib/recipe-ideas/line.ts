@@ -15,8 +15,8 @@ const ICON_BUTTON = 44
 
 /** The least room the dish keeps: about two words. */
 const DISH = 140
-/** The heading with a reason beside it that says something. */
-const REASON = 280
+/** The heading with a reason beside it. The longest one that must be read whole, "Check your food settings.", fits. */
+const REASON = 320
 
 export interface LineLayout {
   /** "More ideas" in words, or three dots where the words would push the dish away. */

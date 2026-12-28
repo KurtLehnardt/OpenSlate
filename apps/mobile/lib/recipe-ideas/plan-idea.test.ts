@@ -63,11 +63,25 @@ describe('planIdea', () => {
     expect(await dinners()).toEqual([])
   })
 
-  it('plans nothing when the check itself cannot be made', async () => {
+  it('plans nothing for a day that is over, and does not blame the food settings', async () => {
+    expect(await planIdea(repos, { recipeId, date: DAY, today: '2026-12-02' })).toEqual({ outcome: 'over' })
+    expect(await dinners()).toEqual([])
+  })
+
+  it('plans nothing for a recipe that is a dessert now, and does not blame the food settings', async () => {
+    await repos.recipes.update(recipeId, { tags: ['Dessert'] })
+    expect(await plan()).toEqual({ outcome: 'other_meal' })
+    expect(await dinners()).toEqual([])
+    // An allergy comes first.
+    await settings({ meal_preferences: { dietary_restrictions: ['nut-free'] } })
+    expect(await plan()).toEqual({ outcome: 'unsuitable' })
+  })
+
+  it('plans nothing when the check itself cannot be made, and says so by an error', async () => {
     const broken = createRepos(db)
     broken.tx = ((fn: (r: typeof repos) => Promise<unknown>) =>
       repos.tx((r) => fn({ meals: r.meals, mealSeries: r.mealSeries, households: r.households, recipes: { get: async (id: string) => ({ ...(await r.recipes.get(id))!, get tags(): string[] { throw new Error('unreadable') } }) } } as never))) as never
-    await planIdea(broken, { recipeId, date: DAY, today: DAY }).catch(() => null)
+    await expect(planIdea(broken, { recipeId, date: DAY, today: DAY })).rejects.toThrow('unreadable')
     expect(await dinners()).toEqual([])
   })
 
@@ -96,5 +110,20 @@ describe('undoPlanIdea', () => {
     expect(await dinners()).toEqual([{ title: 'Soup', recipe_id: null }])
     await repos.meals.remove(meal.id)
     expect(await undoPlanIdea(repos, meal)).toBe(false)
+  })
+
+  it.each([
+    ['a side dish', () => ({ extra_dishes: JSON.stringify([{ id: 'x', title: 'Salad', recipe_id: null }]) })],
+    ['the people who eat', async () => ({ member_ids: JSON.stringify([(await repos.members.list(household_id))[0]!.id]) })],
+    ['the recipe', () => ({ recipe_id: null })],
+    ['the day', () => ({ date: '2026-12-03' })],
+    ['the meal', () => ({ meal_type: 'lunch' })],
+    ['the title', () => ({ title: 'Satay, mild' })],
+  ])('leaves it when only %s was changed', async (_what, change) => {
+    const meal = await planned()
+    const [[column, value]] = Object.entries(await change())
+    await db.run(`UPDATE meals SET ${column} = ? WHERE id = ?`, [value as string | null, meal.id])
+    expect(await undoPlanIdea(repos, meal)).toBe(false)
+    expect(await repos.meals.get(meal.id)).not.toBeNull()
   })
 })

@@ -17,6 +17,7 @@ import { dismissedOn } from '../lib/recipe-ideas/store'
 import {
   dayAfter,
   foodSettings,
+  hasDinner,
   historyThrough,
   ideaDay,
   ideaSteps,
@@ -109,6 +110,8 @@ const NO_RECIPES: IdeaSources['recipes'] = []
 export interface Suggestions {
   /** The dinner that is missing. Null when nothing is to be suggested: it is planned, suggestions are off or dinner is hidden. */
   day: IdeaDay | null
+  /** Whether a day of the two has a dinner. Null until that is known, for a moment after midnight too. */
+  dinnerOn: ((date: string) => boolean) | null
   /** The household's date. */
   today: string
   /** Up to three, the best first. Each fits the food settings as they are now. */
@@ -148,10 +151,14 @@ export function useSuggestions(active = true): Suggestions {
   // Two days, read whether the screen is in front or not: a dinner planned elsewhere must not find an idea here.
   const mealsQuery = useMealsQuery(today, dayAfter(today))
   const seriesQuery = useMealSeriesQuery(today, dayAfter(today))
-  const day = useMemo(() => {
-    if (!settings?.enabled || !mealsQuery.data || !seriesQuery.data) return null
-    return ideaDay({ today, minute }, food.hidden, { meals: mealsQuery.data, repeats: occurrencesBySlot(seriesQuery.data, today, dayAfter(today)) })
-  }, [settings?.enabled, mealsQuery.data, seriesQuery.data, today, minute, food.hidden])
+  const dinners = useMemo(
+    () => (mealsQuery.data && seriesQuery.data ? { meals: mealsQuery.data, repeats: occurrencesBySlot(seriesQuery.data, today, dayAfter(today)) } : null),
+    [mealsQuery.data, seriesQuery.data, today]
+  )
+  const day = useMemo(
+    () => (settings?.enabled && dinners ? ideaDay({ today, minute }, food.hidden, dinners) : null),
+    [settings?.enabled, dinners, today, minute, food.hidden]
+  )
   const date = day?.date ?? today
 
   const [planning, setPlanning] = useState(false)
@@ -223,24 +230,25 @@ export function useSuggestions(active = true): Suggestions {
   const warnings = useMemo(() => (made?.sources.food.rulesKey === food.rulesKey ? made.result.warnings.map((w) => w.message) : []), [made, food.rulesKey])
 
   const busy = useRef(false)
-  const plannedAt = useRef(0)
+  // By the clock that only runs forward: the time of day can be set back.
+  const plannedAt = useRef(-Infinity)
   const householdId = household?.id
   const plannedDate = day?.date
   const plan = useCallback(
     async (recipeId: string): Promise<PlanIdeaResult | { outcome: 'busy' }> => {
       // Once a dinner is planned the idea for the next day takes its place, under the same finger.
-      if (busy.current || plannedDate === undefined || Date.now() - plannedAt.current < SETTLE_MS) return { outcome: 'busy' }
+      if (busy.current || plannedDate === undefined || performance.now() - plannedAt.current < SETTLE_MS) return { outcome: 'busy' }
       busy.current = true
       setPlanning(true)
       try {
         const result = await planIdea(await getRepos(), { recipeId, date: plannedDate, today: householdTodayKey(timezone) })
         // Waits until the screen has read the new dinner, so that no third tap meets the old idea.
         await queryClient.invalidateQueries({ queryKey: ['meals', householdId] })
-        if (result.outcome === 'gone' || result.outcome === 'unsuitable') await queryClient.invalidateQueries({ queryKey: ['recipes', householdId] })
+        if (result.outcome === 'gone' || result.outcome === 'unsuitable' || result.outcome === 'other_meal') await queryClient.invalidateQueries({ queryKey: ['recipes', householdId] })
         return result
       } finally {
         busy.current = false
-        plannedAt.current = Date.now()
+        plannedAt.current = performance.now()
         setPlanning(false)
       }
     },
@@ -255,9 +263,12 @@ export function useSuggestions(active = true): Suggestions {
     [queryClient, householdId]
   )
 
+  const dinnerOn = useMemo(() => dinners && ((on: string) => hasDinner(dinners, on)), [dinners])
+
   const { constraints } = food
   return {
     day: active ? day : null,
+    dinnerOn,
     today,
     ideas,
     empty: recipes?.length === 0 ? 'no_recipes' : answered ? made.result.empty : null,

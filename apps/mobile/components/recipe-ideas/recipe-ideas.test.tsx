@@ -30,9 +30,9 @@ vi.mock('../../hooks/useSuggestions', () => ({ useSuggestions: () => state.sugge
 
 const { MealIdeas } = await import('./MealIdeas')
 
-const idea = { recipeId: 'r1', title: 'Beef stew', sentences: [{ code: 'stock', text: 'You have everything.' }], toBuy: 'To buy: lemon.', recipe: { image_url: null } }
+const idea = { recipeId: 'r1', title: 'Beef stew', sentences: [{ code: 'stock', text: 'You have everything.' }], toBuy: 'To buy: lemon.', recipe: { image_url: null }, ingredientsKnown: true }
 const suggest = (more: Partial<Suggestions> | { ideas: unknown[] } = {}) => {
-  state.suggestions = { day: { date: '2026-12-01', when: 'today' }, today: '2026-12-01', ideas: [idea], empty: null, warnings: [], foodRules: false, dinnerName: 'Dinner', planning: false, ...more }
+  state.suggestions = { day: { date: '2026-12-01', when: 'today' }, dinnerOn: () => false, today: '2026-12-01', ideas: [idea], empty: null, warnings: [], foodRules: false, dinnerName: 'Dinner', planning: false, ...more }
 }
 const touching = { current: false }
 const element = () => createElement(MealIdeas, { active: true, touching, showToast: (t) => void state.toasts.push(t) })
@@ -67,10 +67,27 @@ describe('the line', () => {
     expect(labelled(host, 'Suggested for tonight. Beef stew. You have everything. To buy: lemon.')).toBeTruthy()
   })
 
-  it('says it when food settings are not enforced', () => {
-    suggest({ warnings: ['moon-free is not enforced.'] })
-    state.width = 320
-    expect(line(mount(element()).host)!.textContent).toContain('Check your food settings.')
+  it.each([
+    ['food settings are not enforced', { warnings: ['moon-free is not enforced.'] }, 'Check your food settings.'],
+    ['the food rules had no ingredients to look at', { foodRules: true, ideas: [{ ...idea, ingredientsKnown: false }] }, 'Ingredients not known.'],
+    ['both', { foodRules: true, warnings: ['x'], ideas: [{ ...idea, ingredientsKnown: false }] }, 'Check your food settings.'],
+  ])('%s: says so beside the heading, and on a phone in its place, where both do not fit', (_what, more, text) => {
+    suggest(more)
+    const wall = mount(element())
+    expect(line(wall.host)!.textContent).toBe(`Suggested for tonight · ${text}Beef stewPlan itMore ideas`)
+    wall.unmount()
+    for (const width of [320, 393, 440]) {
+      state.width = width
+      const phone = mount(element())
+      expect(line(phone.host)!.textContent).toMatch(new RegExp(`^${text}Beef stewPlan it`))
+      expect(phone.host.querySelector(`[aria-label^="Suggested for tonight. Beef stew."][aria-label$="${text}"]`)).toBeTruthy()
+      phone.unmount()
+    }
+  })
+
+  it('says nothing about unknown ingredients to a family without food rules', () => {
+    suggest({ ideas: [{ ...idea, ingredientsKnown: false }] })
+    expect(line(mount(element()).host)!.textContent).toBe('Suggested for tonight · You have everything.Beef stewPlan itMore ideas')
   })
 
   it('waits for the finger on the week before it comes, and goes at once', () => {
@@ -104,13 +121,17 @@ describe('the sheet', () => {
     ['dismissed', 'No more ideas for tonight.', 'Show them again', null],
     ['error', 'No ideas for tonight.', null, null],
   ] as const)('%s: says why there is nothing, with the button that helps', (empty, text, button, route) => {
+    vi.useFakeTimers()
     const { host, act } = opened({ ideas: [], empty })
     expect(document.body.textContent).toContain(text)
     if (button) expect(labelled(document.body, button)).toBeTruthy()
     if (button && route) {
       act(() => labelled(document.body, button).click())
-      expect(state.push).toEqual([route])
       expect(host.textContent).not.toContain(text)
+      // The recipe form is a modal: iOS shows it only once the sheet is gone.
+      expect(state.push).toEqual(route === '/recipe/new' ? [] : [route])
+      act(() => void vi.advanceTimersByTime(1000))
+      expect(state.push).toEqual([route])
     }
   })
 
@@ -123,13 +144,39 @@ describe('the sheet', () => {
     expect(m.host.textContent).toContain('not an allergy guarantee')
   })
 
+  it('says on the card that the ingredients are not known, when the family has food rules', () => {
+    const ideas = [{ ...idea, ingredientsKnown: false }]
+    const { host, rerender } = opened({ ideas, foodRules: true })
+    const card = () => host.querySelector('[data-modal]')!
+    expect(card().textContent).toContain('Ingredients not known.')
+    expect(card().querySelector('[aria-label="Beef stew. You have everything. To buy: lemon. Ingredients not known."]')).toBeTruthy()
+    suggest({ ideas })
+    rerender(element())
+    expect(card().textContent).not.toContain('not known')
+  })
+
   it.each([
     ['today', 'Dinner for tonight is planned already.'],
     ['tomorrow', 'Dinner for tomorrow is planned already.'],
   ] as const)('closes, and says so, when the dinner of %s was planned meanwhile', (when, text) => {
     suggest({ day: { date: 'x', when } })
-    const { host } = opened({ day: null, ideas: [] })
+    const { host } = opened({ day: null, dinnerOn: (date) => date === 'x', ideas: [] })
     expect(host.textContent).toBe('')
     expect(state.toasts.map((t) => t.text)).toEqual([text])
+  })
+
+  it('closes without a word when there is nothing to choose for another reason', () => {
+    const { host } = opened({ day: null, ideas: [] })
+    expect(host.textContent).toBe('')
+    expect(state.toasts).toEqual([])
+  })
+
+  it('stays while the days are read anew, after midnight', () => {
+    const { host, rerender } = opened({ day: null, dinnerOn: null, ideas: [] })
+    expect(host.textContent).toContain('Suggested for tonight')
+    suggest()
+    rerender(element())
+    expect(host.querySelector('[data-modal]')!.textContent).toContain('Beef stew')
+    expect(state.toasts).toEqual([])
   })
 })

@@ -12,7 +12,10 @@ import {
   dayToDate,
   dayNumber,
   isDietaryRestriction,
+  isSectionHeader,
+  normalizeIngredientName,
   normalizeTag,
+  parseIngredientLine,
   startSuggestMeals,
   suggestionDay,
   TOMORROW_MINUTE,
@@ -28,6 +31,7 @@ import { toPlannerRecipe } from '../meal-plan/apply'
 import { categoriesFromOverrides, categoryName, isHidden } from '../meal-plan/categories'
 import { resolveMealPlanSettings } from '../meal-plan/settings'
 import { getMealPreferences } from '../meal-prefs'
+import { slotKeyOf } from '../meal-repeat'
 import { mealHistorySteps, UPCOMING_DAYS, type MealHistoryRows } from './history'
 import { ideaStock } from './stock'
 
@@ -117,14 +121,18 @@ export interface IdeaDay {
   when: 'today' | 'tomorrow'
 }
 
+export interface Dinners {
+  meals: readonly Pick<MealRecord, 'date' | 'meal_type'>[]
+  repeats: ReadonlyMap<string, readonly MealSeriesRecord[]>
+}
+
+/** Whether the day has a dinner, written or repeating. */
+export const hasDinner = ({ meals, repeats }: Dinners, date: string): boolean =>
+  meals.some((m) => m.meal_type === IDEA_SLOT && m.date === date) || (repeats.get(slotKeyOf(date, IDEA_SLOT))?.length ?? 0) > 0
+
 /** The dinner that is missing: today until 20:00, else tomorrow. Null when both are planned or dinner is hidden. */
-export function ideaDay(
-  { today, minute }: IdeaTime,
-  hidden: boolean,
-  dinners: { meals: readonly Pick<MealRecord, 'date' | 'meal_type'>[]; repeats: ReadonlyMap<string, readonly MealSeriesRecord[]> }
-): IdeaDay | null {
-  const planned = dinners.meals.filter((m) => m.meal_type === IDEA_SLOT).map((m) => m.date)
-  for (const day of [today, dayAfter(today)]) if ((dinners.repeats.get(`${day}|${IDEA_SLOT}`)?.length ?? 0) > 0) planned.push(day)
+export function ideaDay({ today, minute }: IdeaTime, hidden: boolean, dinners: Dinners): IdeaDay | null {
+  const planned = [today, dayAfter(today)].filter((day) => hasDinner(dinners, day))
   return suggestionDay({ today, minuteOfDay: minute, planned, hidden })
 }
 
@@ -199,6 +207,16 @@ export interface IdeaResult {
 export interface Idea extends Suggestion {
   /** The recipe as it is now. */
   recipe: IdeaRecipe
+  /** False when the food rules had no ingredients to look at, or not all of them. */
+  ingredientsKnown: boolean
+}
+
+/** At least one ingredient can be read, and none is stored in a form that never reaches the food rules (toPlannerRecipe). */
+export function ingredientsKnown(recipe: IdeaRecipe): boolean {
+  const stored: unknown = recipe.ingredients
+  if (!Array.isArray(stored) || !stored.every((e) => typeof e === 'string' || typeof (e as { item?: unknown } | null)?.item === 'string')) return false
+  const lines = toPlannerRecipe(recipe).ingredients as string[]
+  return lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== '')
 }
 
 const foodText = (r: IdeaRecipe) => JSON.stringify([r.title, r.ingredients, r.tags])
@@ -215,6 +233,6 @@ export function suitableIdeas(made: IdeaResult | null, now: Pick<IdeaSources, 'd
     const recipe = now.recipes.find((r) => r.id === idea.recipeId)
     if (!recipe) return []
     const before = made.sources.recipes === now.recipes ? recipe : made.sources.recipes.find((r) => r.id === idea.recipeId)
-    return before === recipe || (before && foodText(before) === foodText(recipe)) ? [{ ...idea, recipe }] : []
+    return before === recipe || (before && foodText(before) === foodText(recipe)) ? [{ ...idea, recipe, ingredientsKnown: ingredientsKnown(recipe) }] : []
   })
 }

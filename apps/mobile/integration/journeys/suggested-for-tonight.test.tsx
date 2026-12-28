@@ -3,7 +3,7 @@
  * Tuesday 1 December 2026, in America/New_York.
  */
 import { act } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { onHistoryRead, writeDuringHistoryRead } from '../harness/meal-history'
 import { seedHousehold, type SeedFn } from '../harness/seed'
@@ -142,6 +142,50 @@ describe('journey 1: an empty dinner', () => {
     expect(line('tomorrow')).toBeNull()
     await app.press('Previous week')
     expect(line('tomorrow')).not.toBeNull()
+  })
+
+  const nobodySaidPlanned = (app: App) => expect(app.screen.queryByText(/is planned already/)).toBeNull()
+
+  it('at 20:00 with a dinner tomorrow the open sheet closes, and does not say that tonight is planned', async () => {
+    const app = await openMeals(
+      seed(4, async ({ repos }, household_id) => void (await repos.meals.upsertSlot({ household_id, date: '2026-12-02', meal_type: 'dinner', title: 'Pizza' }))),
+      '2026-12-01T19:58:00'
+    )
+    await app.press('More ideas')
+    expect(cards()).toHaveLength(3)
+    await app.advance(3 * 60_000)
+    await app.waitForIdle()
+    expect(cards()).toEqual([])
+    nobodySaidPlanned(app)
+  })
+
+  it('at midnight the open sheet stays, now for tonight', async () => {
+    const app = await openMeals(seed(), '2026-12-01T23:57:00')
+    await app.press('More ideas')
+    expect(app.screen.getAllByText('Suggested for tomorrow').length).toBeGreaterThan(0)
+    await app.advance(5 * 60_000)
+    await app.waitForIdle()
+    await settle(app)
+    expect(line()).not.toBeNull()
+    expect(cards()).toHaveLength(3)
+    nobodySaidPlanned(app)
+  })
+
+  it('when dinner is hidden the open sheet closes, and does not say that tonight is planned', async () => {
+    const app = await openMeals()
+    await app.press('More ideas')
+    await writeSettings(app, { meal_plan: { categories: { dinner: { hidden: true } } } })
+    expect([line(), ...cards()]).toEqual([null])
+    nobodySaidPlanned(app)
+  })
+
+  it('a clock that is set back after a plan does not lock "Plan it"', async () => {
+    const app = await openMeals()
+    await app.press('Plan it')
+    await settle(app)
+    vi.setSystemTime(new Date(Date.now() - 3_600_000))
+    await app.press('Plan it')
+    expect(dinners(app).map((d) => d.date)).toEqual(['2026-12-01', '2026-12-02'])
   })
 
   it('opens the recipe', async () => {

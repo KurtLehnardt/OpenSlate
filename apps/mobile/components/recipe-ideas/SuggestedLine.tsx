@@ -5,7 +5,7 @@ import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { LINE, lineLayout } from '../../lib/recipe-ideas/line'
 import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
-import { ideaLabel, ideaReason, ideasHeading, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
+import { CHECK_SETTINGS, ideaLabel, ideaReason, ideasHeading, notKnownText, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { Text, useTextSize } from '../ui/Text'
@@ -15,6 +15,7 @@ interface Props {
   when: IdeaDay['when']
   /** Food settings that nobody enforces: said in place of the reason. */
   warning: boolean
+  foodRules: boolean
   busy: boolean
   onOpen: () => void
   onPlan: () => void
@@ -26,7 +27,7 @@ interface Props {
  * One slim line above the week (docs/specs/recipe-ideas.md 5.1): the best idea for the dinner that is missing, "Plan it"
  * and "More ideas". It takes one row, because the wall iPad shows the whole week below it.
  */
-export function SuggestedLine({ idea, when, warning, busy, onOpen, onPlan, onMore, onNotNow }: Props) {
+export function SuggestedLine({ idea, when, warning, foodRules, busy, onOpen, onPlan, onMore, onNotNow }: Props) {
   const { accent, colors } = useAppTheme()
   const { factorFor } = useTextSize()
   const { breakpoint } = useBreakpoint()
@@ -37,7 +38,11 @@ export function SuggestedLine({ idea, when, warning, busy, onOpen, onPlan, onMor
   const limit = { maxFontSizeMultiplier: MAX_TOTAL_TEXT_SCALE }
   const { more, reason, stacked } = lineLayout(width, factorFor(limit) * Math.min(fontScale, MAX_TOTAL_TEXT_SCALE))
   const button = [styles.button, roomy && styles.buttonRoomy]
-  const why = warning ? 'Check your food settings.' : ideaReason(idea)
+  // What the family must know before it plans the dish. It takes the place of the reason, and of the heading where there
+  // is no room for both.
+  const notKnown = notKnownText(idea, foodRules)
+  const note = warning ? CHECK_SETTINGS : notKnown
+  const why = note ?? ideaReason(idea)
 
   return (
     <View style={[styles.line, stacked && styles.stacked]} onLayout={onLayout} testID="suggested-line">
@@ -45,7 +50,7 @@ export function SuggestedLine({ idea, when, warning, busy, onOpen, onPlan, onMor
         style={[styles.dish, stacked && styles.dishStacked]}
         onPress={onOpen}
         accessibilityRole="button"
-        accessibilityLabel={`${ideasHeading(when)}. ${ideaLabel(idea)}${warning ? ' Check your food settings.' : ''}`}
+        accessibilityLabel={`${ideasHeading(when)}. ${ideaLabel(idea, notKnown, warning ? CHECK_SETTINGS : null)}`}
         accessibilityHint="Opens the recipe"
         accessibilityActions={[
           { name: 'plan', label: 'Plan it' },
@@ -53,9 +58,9 @@ export function SuggestedLine({ idea, when, warning, busy, onOpen, onPlan, onMor
         ]}
         onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'plan' ? onPlan() : onNotNow())}
       >
-        <Text {...limit} style={[styles.heading, roomy && styles.headingRoomy]} numberOfLines={1}>
-          {ideasHeading(when)}
-          {(reason || warning) && why ? <Text style={styles.reason}>{` · ${why}`}</Text> : null}
+        <Text {...limit} style={[styles.heading, roomy && styles.headingRoomy]} numberOfLines={note ? 2 : 1}>
+          {reason || !note ? ideasHeading(when) : note}
+          {reason && why ? <Text style={styles.reason}>{` · ${why}`}</Text> : null}
         </Text>
         <Text {...limit} style={[styles.title, roomy && styles.titleRoomy]} numberOfLines={stacked ? 2 : 1}>
           {idea.title}

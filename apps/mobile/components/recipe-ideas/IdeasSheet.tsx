@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { usePresented } from '../../hooks/usePresented'
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings'
 import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
-import { emptyWords, ideaLabel, ideaReason, ideasHeading, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
+import { emptyWords, ideaLabel, ideaReason, ideasHeading, notKnownText, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { RecipeImage } from '../recipes/RecipeImage'
 import { Text } from '../ui/Text'
@@ -20,6 +20,8 @@ interface Props {
   foodRules: boolean
   busy: boolean
   onClose: () => void
+  /** The sheet has gone from the screen (iOS). */
+  onClosed: () => void
   onOpen: (idea: Idea) => void
   onPlan: (idea: Idea) => void
   onNotNow: (idea: Idea) => void
@@ -32,7 +34,7 @@ interface Props {
 
 /** "More ideas" (docs/specs/recipe-ideas.md 5.1): the three ideas with their pictures and reasons, or why there are none. */
 export function IdeasSheet(props: Props) {
-  const { visible, when, ideas, empty, warnings, foodRules, onClose, onShowAgain, onAddRecipe, onFoodSettings } = props
+  const { visible, when, ideas, empty, warnings, foodRules, onClose, onClosed, onShowAgain, onAddRecipe, onFoodSettings } = props
   const modalVisible = usePresented(visible)
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -40,7 +42,7 @@ export function IdeasSheet(props: Props) {
   const help = { recipe: onAddRecipe, settings: onFoodSettings, again: onShowAgain }
 
   return (
-    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} onDismiss={onClosed}>
       <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
         <View style={styles.header}>
           <Text style={styles.heading} accessibilityRole="header">
@@ -84,9 +86,10 @@ export function IdeasSheet(props: Props) {
   )
 }
 
-function IdeaCard({ idea, when, busy, onOpen, onPlan, onNotNow, onNever, onHide }: Props & { idea: Idea }) {
+function IdeaCard({ idea, when, foodRules, busy, onOpen, onPlan, onNotNow, onNever, onHide }: Props & { idea: Idea }) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  const notKnown = notKnownText(idea, foodRules)
   const menuRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null)
 
   const openMenu = () => {
@@ -117,12 +120,13 @@ function IdeaCard({ idea, when, busy, onOpen, onPlan, onNotNow, onNever, onHide 
         style={styles.dish}
         onPress={() => onOpen(idea)}
         accessibilityRole="button"
-        accessibilityLabel={ideaLabel(idea)}
+        accessibilityLabel={ideaLabel(idea, notKnown)}
         accessibilityHint="Opens the recipe"
       >
         <RecipeImage value={idea.recipe.image_url} style={styles.picture} label={`Photo of ${idea.title}`} />
         <View style={styles.words}>
           <Text style={styles.title}>{idea.title}</Text>
+          {notKnown ? <Text style={styles.text}>{notKnown}</Text> : null}
           {idea.sentences.length > 0 ? <Text style={styles.text}>{ideaReason(idea)}</Text> : null}
           {idea.toBuy ? <Text style={styles.toBuy}>{idea.toBuy}</Text> : null}
         </View>

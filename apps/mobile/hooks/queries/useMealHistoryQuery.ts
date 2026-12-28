@@ -27,7 +27,7 @@ export function useMealHistoryQuery(reader: 'plan' | 'ideas', today: string, thr
         const began = Date.now();
         const rows = await readHistoryRows(r, id, today, to);
         // Every other read and write waits this long.
-        calTrace('history', { reader, meals: rows.meals.length, series: rows.series.length, ms: Date.now() - began });
+        calTrace('history', { forPlan: reader === 'plan', meals: rows.meals.length, series: rows.series.length, ms: Date.now() - began });
         return rows;
       });
     },
