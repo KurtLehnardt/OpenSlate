@@ -43,7 +43,7 @@ describe('the App Store texts', () => {
     const words = keywords.split(',')
     expect(keywords).not.toMatch(/\s/)
     expect(new Set(words).size).toBe(words.length)
-    const shown = `${row('App Name').value} ${row('Subtitle').value}`.toLowerCase().match(/[a-z]+/g) ?? []
+    const shown: string[] = `${row('App Name').value} ${row('Subtitle').value}`.toLowerCase().match(/[a-z]+/g) ?? []
     expect(words.filter((w) => shown.includes(w))).toEqual([])
   })
 

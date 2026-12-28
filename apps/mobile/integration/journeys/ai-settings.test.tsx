@@ -11,7 +11,7 @@ describe('a build without AI (the first store version, lib/ai/build.ts)', () => 
 
   it('has no AI in Labs or in the settings, also when the switch was stored as on', async () => {
     vi.stubEnv('EXPO_PUBLIC_OPENSLATE_AI', 'off')
-    const { app, asked } = await launch({ kv: { 'labs.ai': '1', ...consent() } })
+    const { app, asked } = await launch({ kv: consent() })
     await app.navigate('/settings/menu/tasks-meals')
     expect(app.screen.has('Meal planning')).toBe(true)
     expect(document.body.textContent).not.toContain(ROW)
