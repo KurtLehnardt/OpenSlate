@@ -226,18 +226,21 @@ describe('countdowns', () => {
 
   it.each([
     ['two lines', {}, {}, ['One, in 2 days', 'Two, in 3 days']],
-    ['one line with more than four people', { people: 5 }, {}, ['One, in 2 days']],
-    ['two lines with four', { people: 4 }, {}, ['One, in 2 days', 'Two, in 3 days']],
+    ['two lines with three people', { people: 3 }, {}, ['One, in 2 days', 'Two, in 3 days']],
+    ['one line from four people up', { people: 4 }, {}, ['One, in 2 days']],
     ['one line below the agenda', {}, { device: { ...DEVICES.ipad, width: 810, height: 1080 } }, ['One, in 2 days']],
   ] as const)('%s', async (_what, setup, options, expected) => {
     const app = await today({ countdowns: MANY, ...setup }, options)
     expect(counted(app)).toEqual(expected)
   })
 
-  it('VoiceOver says the whole of a long title', async () => {
+  it('a long title takes up to two lines, and VoiceOver says all of it', async () => {
     const title = 'Kindergarten graduation with Grandma and Grandpa in the old gymnasium by the river'
     const app = await today({ countdowns: [allDay(title, day(3))] })
     expect(counted(app)).toEqual([`${title}, in 2 days`])
+    // The calendar's band, behind Today, names it too.
+    const lines = Array.from(todayScreen(app).querySelectorAll('[data-lines]')).filter((el) => el.textContent === title)
+    expect(lines.map((el) => el.getAttribute('data-lines'))).toEqual(['2'])
   })
 
   it('follows the household when it moves to another zone', async () => {

@@ -77,7 +77,7 @@ function CountdownRow({ countdown, metrics, width, onOpen }: RowProps) {
 function CountdownTileView({ clock, metrics, width }: TileProps) {
   const router = useRouter()
   const { members } = useHousehold()
-  const limit = metrics.form === 'medium' || members.length > MANY_PEOPLE ? 1 : MOST
+  const limit = metrics.form === 'medium' || members.length >= MANY_PEOPLE ? 1 : MOST
   const { items, query } = useTodayCountdowns(clock, limit, true)
   const read = useTileRead([query])
   const inner = width - 2 * (metrics.tile.paddingHorizontal + TILE_EDGE.border)

@@ -82,6 +82,11 @@ describe('todayMetrics', () => {
     expect(metrics({ width: 320, factor: 1.25 })).toMatchObject({ stacked: true, uncut: true })
     expect(metrics({ width: 768, factor: 2 })).toMatchObject({ stacked: false, uncut: true })
   })
+  it("a tile's padding is smaller beside the agenda on the wall, so that four tiles fit", () => {
+    const padding = (width: number, height: number) => metrics({ width, height }).tile.paddingVertical
+    expect([padding(928, 744), padding(768, 954), padding(393, 710)]).toEqual([12, 14, 12])
+  })
+
   it('the tiles get the column of the design', () => {
     expect([metrics().tileColumn, metrics({ width: 1199 }).tileColumn, metrics({ width: 1200 }).tileColumn]).toEqual([332, 332, 400])
   })

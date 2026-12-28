@@ -142,7 +142,11 @@ export function todayMetrics({ width, height, factor, spacing, isPad, times }: M
       card: near ? { paddingTop: 12, paddingBottom: 14 } : { paddingTop: 14, paddingBottom: 16 },
       calm: { padding: near ? 16 : 24, gap: 8 },
       day: { marginTop: 6, marginBottom: 2 },
-      tile: near ? { paddingVertical: 12, paddingHorizontal: 14, gap: 4 } : { paddingVertical: 14, paddingHorizontal: 16, gap: 6 },
+      // Beside the agenda the tiles have the screen's height only, so their padding is smaller there: with four of them,
+      // four people and a long dinner the column has to fit a 1024 x 768 wall.
+      tile: near
+        ? { paddingVertical: 12, paddingHorizontal: 14, gap: 4 }
+        : { paddingVertical: form === 'wide' ? 12 : 14, paddingHorizontal: 16, gap: 6 },
       chore: { minHeight: near ? 44 : 48 },
       chorePair: { minHeight: near ? 44 : 52 },
     },
