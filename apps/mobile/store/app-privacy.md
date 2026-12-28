@@ -54,7 +54,7 @@ used for tracking, purposes), so there is nothing else to fill in.
 | Weather: a typed town, then rounded coordinates (2 decimal places, about 1 km) | Open-Meteo, directly from the device. Off by default. | Open-Meteo is an API the app calls, not a vendor whose code is in the app, and the developer never receives the data. See the open point below. |
 | Kroger (Labs, off by default): list item names, words typed to search for an item, store id, ZIP code, product codes | Kroger, directly from the device | A service the user turned on and signs in to on Kroger's own page. The developer never receives it. |
 | Sign in with Kroger: one-time sign-in code, code verifier, refresh token, device IP address | The OpenSlate token server (`apps/web/src/app/api/grocery/kroger/token`), then Kroger | Processed in real time and not stored by the server. The server has no database, logs only fixed words and numbers (`apps/web/src/lib/kroger-broker/server.ts`), and holds the IP address only in memory as a rate-limit key that is never logged (`broker.ts`, `clientKeyFrom`). Its host's logs and Firewall records are a separate question: see the decision rule below. |
-| AI with your own key (Labs, off by default): the user's own API key, to test it and list the models. No recipe or family data in this version | Anthropic (`api.anthropic.com`), directly from the device | A service the user has their own account and contract with, used only after a parent read what is sent and agreed. No Anthropic code is in the app, and the developer never receives anything. See point 4 below. |
+| AI with your own key (Labs, off by default): the user's own API key, to test it and list the models, with the device's languages and the names and versions of the app and the system, which iOS adds to every request. No recipe or family data in this version | Anthropic (`api.anthropic.com`), directly from the device | A service the user has their own account and contract with, used only after a parent read what is sent and agreed. No Anthropic code is in the app, and the developer never receives anything. See point 4 below. |
 | Crash reports and usage statistics | Apple, if the user turned on Share With App Developers | Apple's own mechanism, not code in the app. Not declared by developers. |
 
 ---
@@ -93,7 +93,9 @@ code cannot prove.
    `ITMS-91053` warning if one is missing. Build 3 was accepted; check the
    email for that build for any `ITMS-9105x` warning before submitting.
 4. **AI with your own key (Labs).** In this version the app sends Anthropic only
-   the user's own API key, so the recommended answer stays **Data Not
+   the user's own API key, together with the languages of the device and the
+   names and versions of the app and the system, which iOS adds to every
+   request, so the recommended answer stays **Data Not
    Collected**. The first version that sends recipe data, the family's diets and
    foods to leave out (which can be about health) or a photo needs a decision by
    the owner before it is submitted. Reasons to keep the answer: Apple's

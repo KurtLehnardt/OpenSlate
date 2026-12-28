@@ -353,6 +353,7 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Write recipes with: Automatic, Apple Intelligence, your provider, Off | kv `ai.source` | Off | no | no |
 | AI with your own key (Labs switch) | kv `labs.ai` | off | no | no |
 | Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl` (PR 16), `ai.consent`, `ai.usage` | empty | no | no |
+| Whether a key may be saved | kv `ai.keySaved.<provider>` | absent | no | no |
 | API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
 - "Write recipes with" needs a parent (section 7). "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
@@ -360,6 +361,7 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 - If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to use it here." or "Apple Intelligence is still being prepared on this device."
 - The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove the key.
 - Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
+- The settings menu does not read the key to decide whether its row is there. It reads the note `ai.keySaved.<provider>`, which is set before a key is saved and removed after one is deleted, so a step that fails can leave a row too many but never a key that nobody sees.
 
 ## 6. What works on which device
 
@@ -506,7 +508,7 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 
 **The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
 
-**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address. A test compares the payload of a household full of such data with the fixed list.
+**Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address, and iOS adds two headers to every request: the languages the device is set to (`Accept-Language`) and the name and version of the app and versions of iOS parts (`User-Agent`). A test compares the payload of a household full of such data with the fixed list.
 
 Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the article [S27] and makes no promise in its place. It does not link to Anthropic's general privacy policy, because that says it does not cover what customers of the API send.
 
@@ -546,8 +548,9 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > **With every request:**
 > - your API key, so that Anthropic knows whose account it is
 > - the name of the model, and OpenSlate's own instructions, which are the same for every family
+> - what your device adds to every request: the languages it is set to, this app's name and version, and versions of its system
 >
-> Anthropic also sees the internet address (IP address) of your device. To show the models and to test the key, OpenSlate sends only the key.
+> Anthropic also sees the internet address (IP address) of your device. To show the models and to test the key, OpenSlate sends only the key, together with what your device adds to every request.
 >
 > OpenSlate does not add names of family members, your calendar, dates or your location. But recipe titles and your wish are sent as they were typed. If a name is in them, such as "Grandma Rosa's soup", it is sent too.
 >
@@ -557,7 +560,7 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > [See exactly what is sent] [How long Anthropic keeps data]\
 > [Not now] [Agree], or [Agree and send] where a request follows at once
 
-The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key.
+The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
 ### 9.5 Documents and store answers that change
 
