@@ -287,11 +287,14 @@ describe('countdowns', () => {
         await repos.households.patchSettings({ meal_plan: { add_to_calendar: true } })
         const meal = await repos.meals.upsertSlot({ household_id: hid, date: day(1), meal_type: 'dinner', title: 'Feast', dishes: [{ title: 'Feast' }] })
         const event = (await repos.events.upsertForMeal(meal.id))!
-        await repos.events.update(event.id, { countdown: true, start_time: `${day(1)}T16:00:00`, end_time: `${day(1)}T16:30:00` })
+        // Only the countdown is added: at the meal's own time (6:00 to 6:45 PM) the event is left out of the agenda.
+        await repos.events.update(event.id, { countdown: true })
       },
     })
     expect(counted(app)).toEqual(['Feast, today'])
-    await app.advance(78 * MINUTE)
+    // The dinner tile and the countdown name it; the agenda does not.
+    expect(app.screen.getAllByLabel(/Feast/)).toHaveLength(2)
+    await app.advance(3 * HOUR + 33 * MINUTE)
     expect(hasTile(app)).toBe(false)
   })
 
