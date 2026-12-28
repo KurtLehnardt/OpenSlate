@@ -156,6 +156,8 @@ from today, so the pictures always show a full week. The code is in `lib/demo/`.
 - A release does not contain it. `lib/demo/not-in-release.test.ts` proves that with
   the app's own Metro transformer.
 - To remove it: More > Security & data > Backup & Restore > Erase all data.
+- Do not restore a backup of it on a family's device: a release treats it like any other
+  household, and Household sharing would then be possible.
 
 App Review does not need it. A reviewer sets up a household in the app, as
 [`review-notes.md`](./review-notes.md) describes.
