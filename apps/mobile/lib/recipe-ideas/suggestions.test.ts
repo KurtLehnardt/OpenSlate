@@ -8,6 +8,7 @@ import {
   ideaSteps,
   ideaTime,
   ingredientsKnown,
+  ingredientsKnownIn,
   nextIdeaTime,
   sameSources,
   suitableIdeas,
@@ -157,6 +158,23 @@ describe('suitableIdeas: what is still true of a result', () => {
     expect(left({ recipes: three.slice(1) })).toEqual(['b', 'c'])
     expect(left({ never: ['b'] })).toEqual(['a', 'c'])
     expect(left({ dismissed: ['c'] })).toEqual(['a', 'b'])
+  })
+})
+
+describe('ingredientsKnownIn', () => {
+  it('answers by id, looks at a recipe once, and does not vouch for one that is not there', () => {
+    let reads = 0
+    const good = { ...recipe('a', 'x', { ingredients: [{ item: 'rice', quantity: '1', unit: 'cup' }] }) }
+    const lines = good.ingredients
+    Object.defineProperty(good, 'ingredients', { get: () => (reads++, lines) })
+    const known = ingredientsKnownIn([good, recipe('b', 'y', { ingredients: [] })])
+    expect(reads).toBe(0)
+    expect(known('a')).toBe(true)
+    const once = reads
+    expect(known('a')).toBe(true)
+    expect(reads).toBe(once)
+    expect(known('b')).toBe(false)
+    expect(known('gone')).toBe(false)
   })
 })
 

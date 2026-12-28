@@ -34,6 +34,17 @@ export function storedFoodRules(settings: unknown) {
   }
 }
 
+/** Whether the family leaves anything out. Something that is no list counts: a person has to look at it. */
+export const hasFoodRules = (rules: FoodConstraints): boolean =>
+  [rules.includeTags, rules.excludeTags, rules.excludeIngredients, rules.dietaryRestrictions].some((r) => r != null && !(Array.isArray(r) && r.length === 0))
+
+/** What the engine did not understand in the stored diets, one sentence each. It enforces nothing for these, so somebody must be told. */
+export function dietProblems(dietaryRestrictions: FoodConstraints['dietaryRestrictions'] | undefined): string[] {
+  // The engine does not throw: its error is in the result, without warnings.
+  const { warnings, error } = suggestMeals({ recipes: [], pantry: [], today: '2000-01-01', slot: 'dinner', constraints: { dietaryRestrictions } })
+  return error === undefined ? warnings.map((w) => w.message) : ['The diets could not be read.']
+}
+
 export type Refusal =
   /** The food settings leave the recipe out. */
   | 'unsuitable'

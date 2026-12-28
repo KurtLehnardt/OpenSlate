@@ -195,6 +195,20 @@ export function ingredientsKnown(recipe: IdeaRecipe): boolean {
   return lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== '')
 }
 
+/** The same by id, each recipe looked at once and only when it is asked for. A recipe that is not there is not known. */
+export function ingredientsKnownIn(recipes: readonly IdeaRecipe[]): (recipeId: string) => boolean {
+  const byId = new Map(recipes.map((r) => [r.id, r]))
+  const known = new Map<string, boolean>()
+  return (id) => {
+    let answer = known.get(id)
+    if (answer === undefined) {
+      const recipe = byId.get(id)
+      known.set(id, (answer = recipe !== undefined && ingredientsKnown(recipe)))
+    }
+    return answer
+  }
+}
+
 const foodText = (r: IdeaRecipe) => JSON.stringify([r.title, r.ingredients, r.tags])
 
 /**

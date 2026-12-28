@@ -12,7 +12,7 @@ import { dayKeyLabel } from '../dates'
 import { ideaReason, ideaLabel } from '../recipe-ideas/words'
 import { checkRecipe } from '../recipe-ideas/food-check'
 import { heardSentences } from './idea-words'
-import { constraintsOf, historyMeals, linkedOf, slotKey, weekEnd, type ReviewData, type ReviewState, type SlotKey } from './review'
+import { constraintsOf, historyMeals, linkedOf, notKnownNote, slotKey, weekEnd, type ReviewData, type ReviewState, type SlotKey } from './review'
 
 /** The proposal a Swap is about, or null when the slot has none that may be changed. */
 export function swapTarget(state: ReviewState, key: SlotKey): PlannedSlot | null {
@@ -89,6 +89,8 @@ export function otherIdeasInput(state: ReviewState, key: SlotKey, data: ReviewDa
     minuteOfDay,
     history: weekHistory(state, key, data),
     preferredCuisines: data.preferredCuisines,
+    // Not among the excluded ids: the engine then says which of them would have fitted (noIdeasText).
+    dismissedRecipeIds: data.putAside,
   }
 }
 
@@ -104,27 +106,32 @@ export interface SwapIdea {
   title: string
   reason: string
   toBuy: string | null
+  /** "Ingredients not known." */
+  notKnown: string | null
   /** For VoiceOver. */
   label: string
 }
 
 /** The ideas as the sheet shows them. Without a history, or for a past day, nothing is said about the past. */
-export function swapIdeas(result: SuggestResult, input: SuggestInput, data: Pick<ReviewData, 'history' | 'today'>): SwapIdea[] {
+export function swapIdeas(result: SuggestResult, input: SuggestInput, state: ReviewState, data: ReviewData): SwapIdea[] {
   const past = !!data.today && (input.date ?? input.today) < data.today
   return result.ideas.map((idea) => {
     const heard = { ...idea, sentences: heardSentences(idea.sentences, { history: data.history !== undefined && !past, rest: true }) }
-    return { recipeId: idea.recipeId, title: idea.title, reason: ideaReason(heard), toBuy: idea.toBuy, label: ideaLabel(heard) }
+    const notKnown = notKnownNote(state, data, idea.recipeId)
+    return { recipeId: idea.recipeId, title: idea.title, reason: ideaReason(heard), toBuy: idea.toBuy, notKnown, label: ideaLabel(heard, notKnown) }
   })
 }
 
 /**
- * What the sheet says without an idea. The engine leaves out a dish that is planned soon before or after the day, and
- * "Choose a recipe" lists it all the same, so "no other recipe fits" would be wrong then.
+ * What the sheet says without an idea. The engine leaves out a dish that is planned soon before or after the day or was
+ * put aside, and "Choose a recipe" lists it all the same, so "no other recipe fits" would be wrong then.
  */
 export function noIdeasText(result: SuggestResult, where: string): string {
   if (result.error) return 'Could not look for other ideas.'
-  return result.leftOut.some((l) => l.code === 'planned')
-    ? `The other recipes that fit ${where} are planned for another day already. You can still choose one.`
+  const has = (code: string) => result.leftOut.some((l) => l.code === code)
+  const why = [has('planned') ? 'planned for another day already' : null, has('dismissed') ? 'put aside' : null].filter(Boolean)
+  return why.length > 0
+    ? `The other recipes that fit ${where} are ${why.join(' or ')}. You can still choose one.`
     : `No other recipe fits ${where}.`
 }
 

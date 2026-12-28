@@ -23,6 +23,7 @@ import {
 } from '../../lib/meal-plan/review';
 import { minuteOfDayNow } from '../../lib/dates';
 import { PlanSlotRow } from './PlanSlotRow';
+import { FoodSettingsWarning } from './FoodSettingsWarning';
 import { PlanSwapSheet } from './PlanSwapSheet';
 import { PlanOptionsPanel } from './PlanOptionsPanel';
 import { PlanShoppingSummary } from './PlanShoppingSummary';
@@ -152,6 +153,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           <Text style={styles.muted}>Planning...</Text>
         </View>
       ) : null}
+      <FoodSettingsWarning dietaryRestrictions={data.dietaryRestrictions} />
       {state.notice ? (
         <TouchableOpacity
           style={styles.noticeButton}

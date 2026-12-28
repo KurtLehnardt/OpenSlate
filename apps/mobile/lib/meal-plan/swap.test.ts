@@ -119,6 +119,39 @@ describe('the other ideas for a day', () => {
     expect(choosable(s, d)).toContain('r13')
   })
 
+  it('leaves out what was put aside, which can still be chosen by name', () => {
+    const plain = data(many(12))
+    const s = planned(plain)
+    const [first, second] = offered(s, plain)
+    const d = { ...plain, putAside: [first] }
+    expect(offered(s, d)).not.toContain(first)
+    expect(offered(s, d)).toContain(second)
+    expect(choosable(s, d)).toContain(first)
+    expect(canChoose(s, THU, first, d)).toBe(true)
+
+    const all = { ...plain, putAside: many(12).map((r) => r.id) }
+    expect(offered(s, all)).toEqual([])
+    expect(noIdeasText(ideasFor(s, all).result, 'Thu 10 dinner')).toBe('The other recipes that fit Thu 10 dinner are put aside. You can still choose one.')
+    const soon = { ...all, putAside: all.putAside.slice(0, -1), history: new Map([used(all.putAside.at(-1)!, null, ['2026-12-15'])]) }
+    if (!inPlan(s).includes(all.putAside.at(-1)!)) {
+      expect(noIdeasText(ideasFor(s, soon).result, 'x')).toBe('The other recipes that fit x are planned for another day already or put aside. You can still choose one.')
+    }
+  })
+
+  it('does not call a dish that was put aside fitting when the food settings leave it out', () => {
+    const d = { ...data([...many(7), recipe('satay', ['1 cup peanut butter'])], { dietaryRestrictions: ['nut-free'] }), putAside: ['satay'] }
+    expect(noIdeasText(ideasFor(planned(d), d).result, 'Thu 10 dinner')).toBe('No other recipe fits Thu 10 dinner.')
+  })
+
+  it('says of an idea when the food rules had no ingredients to look at', () => {
+    const d = data(many(20), { dietaryRestrictions: ['nut-free'], ingredientsKnown: () => false })
+    const s = planned(d)
+    const { input, result } = ideasFor(s, d)
+    expect(swapIdeas(result, input, s, d)[0]).toMatchObject({ notKnown: 'Ingredients not known.', label: expect.stringMatching(/Ingredients not known\.$/) })
+    expect(swapIdeas(result, input, s, { ...d, ingredientsKnown: () => true })[0].notKnown).toBeNull()
+    expect(swapIdeas(result, input, s, { ...d, dietaryRestrictions: [] })[0].notKnown).toBeNull()
+  })
+
   it('says that nothing fits only when the list by name is empty too', () => {
     const none = data(many(7))
     const full = planned(none)
@@ -152,8 +185,8 @@ describe('the other ideas for a day', () => {
     const d = data(many(20))
     const s = planned(d)
     const { input, result } = ideasFor(s, d)
-    expect(swapIdeas(result, input, d)[0]).toMatchObject({ reason: 'Not planned in the last year.' })
-    expect(swapIdeas(result, input, { ...d, history: undefined })[0].reason).toBe('')
+    expect(swapIdeas(result, input, s, d)[0]).toMatchObject({ reason: 'Not planned in the last year.' })
+    expect(swapIdeas(result, input, s, { ...d, history: undefined })[0].reason).toBe('')
   })
 
   it('counts the time of day for tonight', () => {
@@ -170,7 +203,7 @@ describe('the other ideas for a day', () => {
     expect(input).toMatchObject({ date: '2026-12-07', today: '2026-12-07', pantry: [], staples: [] })
     const result = suggestMeals(input)
     expect(result.ideas).toHaveLength(3)
-    expect(swapIdeas(result, input, d).map((i) => i.reason)).toEqual(['', '', ''])
+    expect(swapIdeas(result, input, s, d).map((i) => i.reason)).toEqual(['', '', ''])
   })
 
   it('offers a recipe that the engine cannot read, without a word about the stock', () => {
@@ -182,7 +215,7 @@ describe('the other ideas for a day', () => {
     })
     const { input, result } = ideasFor(s, d)
     expect(result.ideas[0]).toMatchObject({ recipeId: 'odd', unreadable: 1 })
-    expect(swapIdeas(result, input, d)[0].reason).toBe('Not planned in the last year.')
+    expect(swapIdeas(result, input, s, d)[0].reason).toBe('Not planned in the last year.')
   })
 })
 

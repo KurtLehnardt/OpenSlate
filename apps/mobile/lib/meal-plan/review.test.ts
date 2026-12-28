@@ -551,6 +551,24 @@ describe('rows', () => {
     for (const row of buildRows(planned(d, { slots: ['dinner'] }), d)) expect(row.reasons.join(' ')).not.toContain('Not planned')
   })
 
+  it('says first when the food rules had no ingredients to look at, and nothing without food rules', () => {
+    const d = data({}, { ingredientsKnown: (id) => id !== 'veg', dietaryRestrictions: ['nut-free'] })
+    const s = planned(d)
+    for (const row of buildRows(s, d)) {
+      const id = s.plan!.slots.find((x) => slotKey(x.date, x.slot) === row.key)!.recipeId
+      expect(row.reasons.indexOf('Ingredients not known.'), row.day).toBe(id === 'veg' ? 0 : -1)
+    }
+    const row = buildRows(s, d).find((r) => r.title === 'Veggie bowl')!
+    expect(rowA11ySummary(row)).toContain('Ingredients not known.')
+    const free = { ...d, dietaryRestrictions: [] }
+    expect(buildRows(s, free).flatMap((r) => r.reasons)).not.toContain('Ingredients not known.')
+  })
+
+  it('hands diets that are no list to the engine, which warns', () => {
+    const broken = data({}, { dietaryRestrictions: { nuts: true } as never })
+    expect(planned(broken).plan!.warnings.map((w) => w.message)).toContainEqual(expect.stringContaining('is not a list'))
+  })
+
   it('says to use up an item on one row only', () => {
     const pantry = [{ name: 'lettuce', expiresOn: '2026-12-13' }, ...['flour', 'eggs', 'rice', 'onions'].map((name) => ({ name }))]
     const recipes = Array.from({ length: 9 }, (_, i) => recipe(`s${i}`, `Salad ${i}`, ['1 head lettuce', `1 cup thing${i}`]))

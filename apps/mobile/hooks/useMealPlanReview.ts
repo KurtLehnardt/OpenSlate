@@ -10,6 +10,7 @@ import { buildMealHistory, UPCOMING_DAYS, type MealHistory } from '../lib/recipe
 import { ideaStock } from '../lib/recipe-ideas/stock';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
+import { useIdeaSettings } from './useIdeaSettings';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
 import { addDaysToKey } from '../lib/meal-week';
 import { shoppingListsOnly } from '../lib/list-types';
@@ -41,6 +42,8 @@ import {
 } from '../lib/meal-plan/review';
 import { canChoose } from '../lib/meal-plan/swap';
 import { storedFoodRules } from '../lib/recipe-ideas/food-check';
+import { dismissedOn } from '../lib/recipe-ideas/store';
+import { ingredientsKnownIn } from '../lib/recipe-ideas/suggestions';
 import { runInPieces } from '../lib/recipe-ideas/pieces';
 import { logError } from '../lib/logger';
 
@@ -102,6 +105,13 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const shoppingLists = useMemo(() => shoppingListsOnly(listsQuery.data ?? []), [listsQuery.data]);
 
   const recipes = useMemo(() => (recipesQuery.data ?? []).map(toPlannerRecipe), [recipesQuery.data]);
+  const ingredientsKnown = useMemo(() => ingredientsKnownIn(recipesQuery.data ?? []), [recipesQuery.data]);
+  // "Never suggest" and "Not tonight" hold for the ideas of Swap as for the suggestions above the week.
+  const ideaSettings = useIdeaSettings();
+  const putAside = useMemo(
+    () => (ideaSettings ? [...ideaSettings.never, ...dismissedOn(ideaSettings.dismissed, today)] : []),
+    [ideaSettings?.never, ideaSettings?.dismissed, today]
+  );
   const pantry = pantryQuery.data;
   // Staples: the names saved in the settings plus pantry items flagged as staples (one concept, two places).
   const { pantry: pantryItems, staples } = useMemo(() => ideaStock(pantry ?? [], settings.staples), [pantry, settings.staples]);
@@ -145,6 +155,8 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       householdSize,
       dietaryRestrictions: food.dietaryRestrictions,
       food,
+      ingredientsKnown,
+      putAside,
       preferredCuisines: prefs.cuisines,
       noRepeatDays: settings.noRepeatDays,
       today,
@@ -154,7 +166,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       categoryNames,
       hiddenSlots,
     }),
-    [recipes, pantryItems, staples, existing, history, householdSize, food, prefs, settings.noRepeatDays, today, ideaCache, rowWords, categoryNames, hiddenSlots]
+    [recipes, pantryItems, staples, existing, history, householdSize, food, ingredientsKnown, putAside, prefs, settings.noRepeatDays, today, ideaCache, rowWords, categoryNames, hiddenSlots]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && seriesQuery.data !== undefined && listsQuery.data !== undefined &&

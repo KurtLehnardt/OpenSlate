@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSuggestCache, type PlannerRecipe } from '@skylite/shared'
-import { checkRecipe, storedFoodRules } from './food-check'
+import { checkRecipe, dietProblems, hasFoodRules, storedFoodRules } from './food-check'
 
 const recipe = (more: Partial<PlannerRecipe> = {}): PlannerRecipe => ({ id: 'r', title: 'Noodles', ingredients: ['8 oz noodles', '1 tbsp peanut butter'], tags: [], ...more })
 const DAY = '2026-12-01'
@@ -30,5 +30,30 @@ describe('checkRecipe', () => {
     expect(checkRecipe(recipe(), 'dinner', DAY, nutFree, cache).refused).toBe('unsuitable')
     expect(checkRecipe(recipe(), 'dinner', DAY, {}, cache).refused).toBeNull()
     expect(checkRecipe(recipe(), 'dinner', DAY, { excludeIngredients: ['noodles'] }, cache).refused).toBe('unsuitable')
+  })
+})
+
+describe('dietProblems', () => {
+  const of = (dietary_restrictions: unknown) => dietProblems(storedFoodRules({ meal_preferences: { dietary_restrictions } }).dietaryRestrictions)
+
+  it('names each stored diet for which nothing is enforced', () => {
+    expect(of(['nut-free', 'vegan'])).toEqual([])
+    expect(of(undefined)).toEqual([])
+    expect(of(['nut-free', 'low-fodmap'])).toEqual(['Unknown dietary restriction "low-fodmap" ignored.'])
+    expect(of({ nuts: true })).toEqual([expect.stringContaining('is not a list')])
+  })
+
+  it('says so when the diets cannot be read at all', () => {
+    const list = new Proxy([], { get: () => { throw new Error('unreadable') } })
+    expect(dietProblems(list)).toEqual(['The diets could not be read.'])
+  })
+})
+
+describe('hasFoodRules', () => {
+  it('is true for any of the four lists, and for something that is no list', () => {
+    expect(hasFoodRules(storedFoodRules({}))).toBe(false)
+    expect(hasFoodRules({})).toBe(false)
+    for (const key of ['includeTags', 'excludeTags', 'excludeIngredients', 'dietaryRestrictions']) expect(hasFoodRules({ [key]: ['x'] })).toBe(true)
+    expect(hasFoodRules({ dietaryRestrictions: { nuts: true } as never })).toBe(true)
   })
 })

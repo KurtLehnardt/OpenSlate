@@ -57,7 +57,8 @@ import { dishesOf, linkedRecipeIds } from '../meal-dishes'
 import { occurrencesBySlot } from '../meal-repeat'
 import { joinNames } from '../member-assign'
 import type { MealHistory } from '../recipe-ideas/history'
-import { checkRecipe, type Refusal } from '../recipe-ideas/food-check'
+import { checkRecipe, hasFoodRules, type Refusal } from '../recipe-ideas/food-check'
+import { notKnownText } from '../recipe-ideas/words'
 import { planLines, rowWordSteps, type RowFacts, type RowWords } from './idea-words'
 
 // --- Keys and labels -------------------------------------------------------------------------------
@@ -168,6 +169,13 @@ export interface ReviewData {
    * once; the diet and the tags are what the sheet's own options followed last (the 'stored' action).
    */
   food?: VisitFood['known'] & { excludeIngredients: readonly string[] }
+  /**
+   * Whether the food rules had the ingredients of a recipe to look at (lib/recipe-ideas/suggestions.ts). Where they had
+   * not, the rows and Swap say so. Absent: nothing is said.
+   */
+  ingredientsKnown?: (recipeId: string) => boolean
+  /** Recipes with "Never suggest" or "Not tonight": Swap does not offer them as ideas. "Choose a recipe" lists them. */
+  putAside?: readonly string[]
   /** Preferred cuisines: a soft score bonus in the planner. Absent means none. */
   preferredCuisines?: readonly string[]
   /** Household no-repeat window in days (settings.noRepeatDays). Undefined: the planner's default. */
@@ -655,7 +663,8 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
 
 export const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays' | 'dietaryRestrictions' | 'food'>) => ({
   includeTags: state.options.diet,
-  ...(data.dietaryRestrictions && data.dietaryRestrictions.length > 0 ? { dietaryRestrictions: data.dietaryRestrictions } : {}),
+  // Something that is not a list goes to the engine as it is, which says so.
+  ...(data.dietaryRestrictions && !(Array.isArray(data.dietaryRestrictions) && data.dietaryRestrictions.length === 0) ? { dietaryRestrictions: data.dietaryRestrictions } : {}),
   excludeIngredients: mergeExclusions(data.food?.excludeIngredients ?? [], state.options.excludeIngredients),
   excludeTags: state.options.excludeTags,
   ...(data.noRepeatDays !== undefined ? { noRepeatDays: data.noRepeatDays } : {}),
@@ -758,6 +767,10 @@ export interface PlanRow {
   /** Buttons in `actions` that are shown but cannot be pressed now (Swap and Leave empty while locked), so focus stays put. */
   disabled: RowAction[]
 }
+
+/** "Ingredients not known." when the family has food rules and they had nothing to look at in the recipe. */
+export const notKnownNote = (state: ReviewState, data: ReviewData, recipeId: string): string | null =>
+  notKnownText({ ingredientsKnown: data.ingredientsKnown?.(recipeId) ?? true }, hasFoodRules(constraintsOf(state, data)))
 
 /** The words under the rows between two drawings. Make one with `keepRowWords` and leave it to the functions here. */
 export interface KeptRowWords {
@@ -934,7 +947,9 @@ function rowsWith(state: ReviewState, data: ReviewData, wordsOf: (entry: Planned
     }
     const words = wordsOf(proposal)
     // Without words the engine says nothing about the dish: the planner's own reasons, as before.
-    const reasons = words ? lines.of(proposal.recipeId!, words) : proposal.reasons.map((r) => r.text)
+    const why = words ? lines.of(proposal.recipeId!, words) : proposal.reasons.map((r) => r.text)
+    const notKnown = notKnownNote(state, data, proposal.recipeId!)
+    const reasons = notKnown ? [notKnown, ...why] : why
     lines.dish(proposal.recipeId!)
     const locked = !!state.pinned[key]
     const same = existing && existing.recipeId === proposal.recipeId

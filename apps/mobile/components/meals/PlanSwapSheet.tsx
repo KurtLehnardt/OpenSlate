@@ -6,9 +6,11 @@ import { Text, TextInput } from '../ui/Text';
 import { usePresented } from '../../hooks/usePresented';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useAnnounce } from '../../hooks/useAnnounce';
+import { hasFoodRules } from '../../lib/recipe-ideas/food-check';
+import { FoodSettingsWarning } from './FoodSettingsWarning';
 import { useIdeasInPieces } from '../../hooks/useIdeasInPieces';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
-import { constraintsOf, slotName, type ReviewData, type ReviewState, type SlotKey } from '../../lib/meal-plan/review';
+import { constraintsOf, notKnownNote, slotName, type ReviewData, type ReviewState, type SlotKey } from '../../lib/meal-plan/review';
 import { chooserInput, choicesOf, noIdeasText, otherIdeasInput, swapIdeas, swapTarget, weekdayName } from '../../lib/meal-plan/swap';
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings';
 
@@ -75,15 +77,13 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
 
   const wanted = search.trim().toLowerCase();
   const found = choices?.recipes.filter((r) => r.title.toLowerCase().includes(wanted)) ?? [];
-  const rules = constraintsOf(state, data);
-  const excludes = rules.includeTags.length + rules.excludeIngredients.length + rules.excludeTags.length + (rules.dietaryRestrictions?.length ?? 0) > 0;
 
   const wait = (
     <Text style={styles.text} accessibilityLiveRegion="polite">
       {LOOKING}
     </Text>
   );
-  const footnote = excludes ? <Text style={styles.note}>{ALLERGY_DISCLAIMER}</Text> : null;
+  const footnote = hasFoodRules(constraintsOf(state, data)) ? <Text style={styles.note}>{ALLERGY_DISCLAIMER}</Text> : null;
 
   return (
     <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -110,26 +110,33 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
             automaticallyAdjustKeyboardInsets
             contentContainerStyle={styles.content}
             ListHeaderComponent={
-              <TextInput
-                style={[styles.search, tall]}
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search recipes"
-                placeholderTextColor={colors.placeholder}
-                accessibilityLabel="Search recipes"
-                autoCorrect={false}
-              />
+              <View style={styles.listHeader}>
+                <FoodSettingsWarning dietaryRestrictions={data.dietaryRestrictions} />
+                <TextInput
+                  style={[styles.search, tall]}
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search recipes"
+                  placeholderTextColor={colors.placeholder}
+                  accessibilityLabel="Search recipes"
+                  autoCorrect={false}
+                />
+              </View>
             }
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={[styles.choice, tall]}
-                onPress={() => pick(item.recipeId)}
-                accessibilityRole="button"
-                accessibilityLabel={`Choose ${item.title}`}
-              >
-                <Text style={styles.choiceText}>{item.title}</Text>
-              </TouchableOpacity>
-            )}
+            renderItem={({ item }) => {
+              const notKnown = notKnownNote(state, data, item.recipeId);
+              return (
+                <TouchableOpacity
+                  style={[styles.choice, tall]}
+                  onPress={() => pick(item.recipeId)}
+                  accessibilityRole="button"
+                  accessibilityLabel={notKnown ? `Choose ${item.title}. ${notKnown}` : `Choose ${item.title}`}
+                >
+                  <Text style={styles.choiceText}>{item.title}</Text>
+                  {notKnown ? <Text style={styles.note}>{notKnown}</Text> : null}
+                </TouchableOpacity>
+              );
+            }}
             ListEmptyComponent={choices ? <Text style={styles.text}>{wanted ? 'No recipe has that name.' : NONE_FITS}</Text> : wait}
             ListFooterComponent={
               choices ? (
@@ -149,6 +156,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
           />
         ) : (
           <ScrollView contentContainerStyle={styles.content}>
+            <FoodSettingsWarning dietaryRestrictions={data.dietaryRestrictions} />
             <Text style={styles.note}>
               {where}
               {current ? `, now ${current}` : ''}
@@ -160,7 +168,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
                 {none}
               </Text>
             ) : (
-              swapIdeas(ideas, ideasInput, data).map((idea) => (
+              swapIdeas(ideas, ideasInput, state, data).map((idea) => (
                 <TouchableOpacity
                   key={idea.recipeId}
                   style={[styles.idea, tall]}
@@ -171,6 +179,7 @@ export function PlanSwapSheet({ slot, minuteOfDay, state, data, onChoose, onClos
                 >
                   <View style={styles.words}>
                     <Text style={styles.title}>{idea.title}</Text>
+                    {idea.notKnown ? <Text style={styles.text}>{idea.notKnown}</Text> : null}
                     {idea.reason ? <Text style={styles.text}>{idea.reason}</Text> : null}
                     {idea.toBuy ? <Text style={styles.note}>{idea.toBuy}</Text> : null}
                   </View>
@@ -244,6 +253,7 @@ const makeStyles = (colors: Palette) =>
     buttonText: { fontSize: 15, fontWeight: '600' },
     tall: { minHeight: 48 },
     wideButton: { minWidth: 48 },
+    listHeader: { gap: spacing.sm },
     search: {
       minHeight: MIN_TAP_TARGET,
       paddingHorizontal: spacing.md,

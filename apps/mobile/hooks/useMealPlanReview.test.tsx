@@ -11,9 +11,11 @@ import { mount } from '../components/testing/mount'
 interface Row { id: string; title: string; ingredients: { item: string; quantity: string; unit: string }[]; tags: string[] }
 const dish = (i: number): Row => ({ id: `d${i}`, title: `Dish ${i}`, ingredients: [{ item: `thing${i}`, quantity: '1', unit: 'cup' }], tags: [] })
 
-const state = vi.hoisted(() => ({ settings: {} as object, recipes: [] as object[], household: null as object | null, history: [] as unknown[][] }))
+const state = vi.hoisted(() => ({ settings: {} as object, recipes: [] as object[], household: null as object | null, history: [] as unknown[][], ideas: undefined as object | undefined }))
 const read = (data: unknown) => ({ data, isError: false })
 const nothing = vi.hoisted(() => ({ rows: [] as object[], history: { meals: [], series: [] } }))
+vi.mock('react-native', () => ({}))
+vi.mock('expo-secure-store', () => ({}))
 vi.mock('../lib/logger', () => ({ logError: () => {} }))
 vi.mock('../contexts/HouseholdContext', () => ({ useHousehold: () => state.household }))
 vi.mock('./queries/useMealsQuery', () => ({ useMealsQuery: () => read(nothing.rows) }))
@@ -21,6 +23,7 @@ vi.mock('./queries/useMealSeriesQuery', () => ({ useMealSeriesQuery: () => read(
 vi.mock('./queries/useRecipesQuery', () => ({ useRecipesQuery: () => read(state.recipes) }))
 vi.mock('./queries/usePantryQuery', () => ({ usePantryQuery: () => read(nothing.rows) }))
 vi.mock('./queries/useListsQuery', () => ({ useListsQuery: () => read(nothing.rows) }))
+vi.mock('./useIdeaSettings', () => ({ useIdeaSettings: () => state.ideas }))
 vi.mock('./queries/useMealHistoryQuery', () => ({
   useMealHistoryQuery: (...args: unknown[]) => {
     state.history.push(args)
@@ -57,6 +60,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-07T09:00:00Z') })
   state.recipes = Array.from({ length: 12 }, (_, i) => dish(i))
   state.history = []
+  state.ideas = undefined
   set({})
 })
 afterEach(() => void vi.useRealTimers())
@@ -84,6 +88,17 @@ describe('choose', () => {
     expect(ids()).toEqual(before)
     expect(review.state.chosen).toEqual({})
     expect(review.state.notice).toBe('That recipe cannot be planned any more.')
+    unmount()
+  })
+})
+
+describe('what was put aside', () => {
+  it('goes to Swap: "Never suggest", and "Not tonight" until its day is over', async () => {
+    const { rerender, unmount } = await open()
+    expect(review.data.putAside).toEqual([])
+    state.ideas = { enabled: true, never: ['d1'], dismissed: { d2: '2026-12-07', d3: '2026-12-06' } }
+    rerender(createElement(Sheet))
+    expect(review.data.putAside).toEqual(['d1', 'd2'])
     unmount()
   })
 })

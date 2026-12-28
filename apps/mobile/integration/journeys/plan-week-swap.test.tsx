@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
+import { saveDismissed, saveNeverSuggest } from '../../lib/recipe-ideas/store'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
 interface Dish {
@@ -288,6 +289,64 @@ describe('a change that arrives while the sheet is open', () => {
     await app.press(/^Apply plan/)
     expect(stored(app).map((m) => m.title)).not.toContain(satay)
     expect(app.screen.getByText(`Tue 1 Dinner: not added, does not fit your food settings any more (${satay})`)).toBeTruthy()
+    await app.advance(11_000)
+  })
+})
+
+describe('what the suggestions know too', () => {
+  it('"Never suggest" and "Not tonight" hold in the ideas, not in the list by name', async () => {
+    const app = await renderApp({
+      seed: seed(dishes(9), async ({ driver }) => {
+        const all = dishes(9).map((_, i) => `dish-${i}`)
+        await saveNeverSuggest(driver, all[0]!, true)
+        for (const id of all.slice(1)) await saveDismissed(driver, id, '2026-12-01', '2026-12-01')
+      }),
+    })
+    await openPlan(app)
+    await app.press(swaps()[2])
+    expect(ideas()).toEqual([])
+    expect(app.screen.getByText('The other recipes that fit Thu 3 Dinner are put aside. You can still choose one.')).toBeTruthy()
+    await app.press('Choose a recipe')
+    expect(choices()).toHaveLength(3)
+    await app.press(`Choose ${choices()[0]}`)
+    expect(planOf()).toHaveLength(6)
+    await app.advance(11_000)
+  })
+
+  it('a diet that the app does not know is told in the plan, in Swap and in its list', async () => {
+    const app = await renderApp({
+      seed: seed(dishes(12), async ({ driver }) => {
+        await driver.run('UPDATE households SET settings = ?', [JSON.stringify({ meal_preferences: { dietary_restrictions: ['low-fodmap'] } })])
+      }),
+    })
+    await openPlan(app)
+    const told = 'Check your food settings. Unknown dietary restriction "low-fodmap" ignored.'
+    const times = () => labels().filter((l) => l === told).length
+    expect(times()).toBe(1)
+    await app.press(swaps()[0])
+    expect(times()).toBe(2)
+    await app.press('Choose a recipe')
+    expect(times()).toBe(2)
+    await app.press('Back to the ideas')
+    await app.press('Close the ideas')
+    await app.advance(11_000)
+  })
+
+  it('a recipe without ingredients says so when the family has food rules', async () => {
+    const app = await renderApp({
+      seed: seed(Array.from({ length: 10 }, (_, i) => ({ title: `Dish ${String(i).padStart(2, '0')}`, ingredients: [] })), async ({ repos }) => {
+        await repos.households.patchSettings({ meal_preferences: { dietary_restrictions: ['nut-free'] } })
+      }),
+    })
+    await openPlan(app)
+    expect(app.screen.getAllByText('Ingredients not known.')).toHaveLength(6)
+    await app.press(swaps()[0])
+    expect(ideas()).toHaveLength(3)
+    for (const label of ideas()) expect(label).toMatch(/Ingredients not known\.$/)
+    await app.press('Choose a recipe')
+    expect(labels().filter((l) => /^Choose Dish \d\d\. Ingredients not known\.$/.test(l))).toHaveLength(4)
+    await app.press('Back to the ideas')
+    await app.press('Close the ideas')
     await app.advance(11_000)
   })
 })
