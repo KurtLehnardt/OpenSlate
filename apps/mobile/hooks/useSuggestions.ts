@@ -158,7 +158,7 @@ export function useSuggestions(active = true): Suggestions {
   // Not while a dinner is written: most likely nothing is missing afterwards.
   const wanted = active && inFront && !planning && day !== null && recipes !== undefined && recipes.length > 0
   const pantryQuery = usePantryQuery(wanted)
-  const historyQuery = useMealHistoryQuery(today, historyThrough(date, food.constraints.noRepeatDays), wanted)
+  const historyQuery = useMealHistoryQuery('ideas', today, historyThrough(date, food.constraints.noRepeatDays), wanted)
   const never = settings?.never ?? NONE
   const dismissed = useMemo(() => (settings ? dismissedOn(settings.dismissed, today) : NONE), [settings?.dismissed, today])
 

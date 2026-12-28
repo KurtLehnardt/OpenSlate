@@ -5,6 +5,7 @@
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
+import { onHistoryRead, writeDuringHistoryRead } from '../harness/meal-history'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
 const TITLES = ['Rice bowl', 'Peanut noodles', 'Beef stew', 'Baked salmon']
@@ -255,13 +256,8 @@ describe('journey 3: an allergy', () => {
 
 describe('no line and no work', () => {
   const yearReads = async (app: App) => {
-    const { meals } = await app.repos()
-    const listRange = meals.listRange.bind(meals)
     const reads: string[] = []
-    meals.listRange = async (householdId, from, to) => {
-      if (from < '2026-06-01') reads.push(from)
-      return listRange(householdId, from, to)
-    }
+    await onHistoryRead(app, (from) => void reads.push(from))
     return reads
   }
 
@@ -312,14 +308,26 @@ describe('no line and no work', () => {
     expect(reads.length).toBe(read)
   })
 
+  it('a dinner written while the year is read counts', async () => {
+    const app = await renderApp({ seed: seed(2) })
+    const { mealSeries } = await app.repos()
+    const { id: household_id } = app.db.get<{ id: string }>('SELECT id FROM households')!
+    await writeDuringHistoryRead(app, () =>
+      mealSeries.create({ household_id, meal_type: 'lunch', dishes: [{ title: TITLES[0]!, recipe_id: 'r0' }], recurrence: 'RRULE:FREQ=DAILY', start_date: '2026-11-28', end_date: '2026-11-30' })
+    )
+    await app.press('Meals tab')
+    await started(app)
+    expect(app.db.get<{ n: number }>('SELECT count(*) AS n FROM meal_series')!.n).toBe(1)
+    await app.press('More ideas')
+    // Made yesterday, so inside the no-repeat window; it is only there because there are so few recipes.
+    expect(labels().filter((l) => l.startsWith(`${TITLES[0]}.`))).toEqual([expect.stringContaining('Made yesterday.')])
+  })
+
   it('a history that cannot be read leaves the screen as it was, without a line', async () => {
     const app = await renderApp({ seed: seed() })
-    const { meals } = await app.repos()
-    const listRange = meals.listRange.bind(meals)
-    meals.listRange = async (householdId, from, to) => {
-      if (from < '2026-06-01') throw new Error('unreadable')
-      return listRange(householdId, from, to)
-    }
+    await onHistoryRead(app, () => {
+      throw new Error('unreadable')
+    })
     const client = app.natives.queryClients[0]
     client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
     app.allowConsoleError(/unreadable/)

@@ -58,8 +58,10 @@ export const TRACE_STEPS = [
   'prefetch',
   'prefetch.month',
   'js.stall',
-  // Not the calendar: one calculation of the recipe ideas (hooks/useSuggestions.ts), in the same file.
+  // Not the calendar, but in the same file: one calculation of the recipe ideas (hooks/useSuggestions.ts), and one
+  // reading of the meal history (hooks/queries/useMealHistoryQuery.ts).
   'ideas',
+  'history',
 ] as const
 export type TraceStep = (typeof TRACE_STEPS)[number]
 
