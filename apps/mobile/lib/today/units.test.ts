@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Agenda, AgendaCard } from './agenda'
 import { SCROLL_LATER, SCROLL_ROWS, todayMetrics } from './layout'
-import { agendaView, cardKey, CHIPS_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type ViewInput } from './units'
+import { agendaView, cardKey, CHIPS_KEY, HEADER_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type ViewInput } from './units'
 
 type E = { id: string; title: string; start_time: string; end_time: string; all_day: boolean }
 const event = (id: string, title = 'Swim class'): E => ({ id, title, start_time: `2026-12-01T1${id.length}:00:00`, end_time: '2026-12-01T20:00:00', all_day: false })
@@ -120,7 +120,7 @@ describe('pruneHeights', () => {
   it('keeps what the agenda has, seen or not, and forgets the rest', () => {
     const now = agenda({ running: many(4, 'r'), allDay: many(2, 'c').map((e) => ({ event: e, day: 1, days: 1 })) })
     const v = view({ agenda: { ...now, later: many(30, 'l') } })
-    const keys = [TILES_KEY, CHIPS_KEY, UNREAD_LINE_KEY, cardKey(now), ...v.running.map((r) => r.key), ...view({ agenda: now }).rows.map((r) => r.key)]
+    const keys = [TILES_KEY, CHIPS_KEY, HEADER_KEY, UNREAD_LINE_KEY, cardKey(now), ...v.running.map((r) => r.key), ...view({ agenda: now }).rows.map((r) => r.key)]
     const heights = new Map(keys.map((key, i) => [key, i]))
     const before = new Map(heights)
     pruneHeights(heights, now)

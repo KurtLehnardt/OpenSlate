@@ -8,8 +8,8 @@ import { openNodeDriver } from '../db/testing/node-driver'
 import { householdTodayKey } from '../dates'
 import { addDaysToKey } from '../meal-week'
 import type { Repos } from '../db/repos/types'
-import { buildMealHistory, historyRange, readHistoryRows, repeatDays, type MealHistory } from './history'
-import type { MealSeriesRecord } from '../db/rows'
+import { buildMealHistory, historyRange, readHistoryRows, repeatDays, sameHistoryRows, type MealHistory } from './history'
+import type { MealRecord, MealSeriesRecord } from '../db/rows'
 import { buildMealRule, seriesDays } from '../meal-series'
 import { MAX_MEAL_REPEAT_WEEKS } from '../db/row-validator'
 import { WEEKDAY_CODES } from '../event-repeat'
@@ -224,7 +224,7 @@ describe('repeating meals, counted by day number', () => {
 })
 
 describe('reads', () => {
-  it('takes two statements for a year of meals', async () => {
+  it('takes six statements for a year of meals, and finds each once', async () => {
     for (let n = -366; n < 7; n++) await meal(day(n), [{ title: 'Tacos', recipe: 'Tacos' }])
     await repeat(day(-300), 'RRULE:FREQ=WEEKLY;BYDAY=' + 'SU,MO,TU,WE,TH,FR,SA'.split(',')[new Date(`${day(-300)}T12:00:00Z`).getUTCDay()], 'Soup')
     const statements: string[] = []
@@ -233,7 +233,33 @@ describe('reads', () => {
     db.all = ((sql: string, params?: never) => (statements.push(sql), all(sql, params))) as typeof db.all
     db.get = ((sql: string, params?: never) => (statements.push(sql), get(sql, params))) as typeof db.get
     const rows = await readHistoryRows(createRepos(db), 'h1', TODAY)
-    expect(statements).toHaveLength(2)
+    expect(statements).toHaveLength(6) // the repeating meals, and the meals in five parts
+    expect(new Set(rows.meals.map((m) => m.date)).size).toBe(373)
     expect(rows.meals).toHaveLength(373)
+  })
+})
+
+describe('sameHistoryRows', () => {
+  const row = { id: 'a', updated_at: '1', title: 'Soup', recipe_id: null }
+  const rows = (...meals: object[]) => ({ meals: meals as MealRecord[], series: [] })
+  const repeats = (...series: object[]) => ({ meals: [], series: series as MealSeriesRecord[] })
+
+  it('is true for the same rows read again', () => {
+    expect(sameHistoryRows(rows(row, { ...row, id: 'b' }), rows({ ...row }, { ...row, id: 'b' }))).toBe(true)
+  })
+
+  it.each([
+    ['another row', { id: 'b' }],
+    ['a newer version', { updated_at: '2' }],
+    ['another title', { title: 'Stew' }],
+    ['another recipe', { recipe_id: 'r' }],
+  ])('is false for as many rows with %s', (_what, change) => {
+    expect(sameHistoryRows(rows(row), rows({ ...row, ...change }))).toBe(false)
+    expect(sameHistoryRows(repeats(row), repeats({ ...row, ...change }))).toBe(false)
+  })
+
+  it('is false for another number of rows', () => {
+    expect(sameHistoryRows(rows(row), rows(row, { ...row, id: 'b' }))).toBe(false)
+    expect(sameHistoryRows(rows(row, { ...row, id: 'b' }), rows(row))).toBe(false)
   })
 })
