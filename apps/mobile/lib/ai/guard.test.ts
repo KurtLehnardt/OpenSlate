@@ -140,6 +140,12 @@ describe('Cancel and the 60 seconds cover the reads of the guard', () => {
     expect(await REQUESTS['writer.generateJson plan'](setup().guard)).toMatchObject({ ok: true })
   })
 
+  it('a request that is already cancelled does not even read the key', async () => {
+    const read = vi.fn(async () => DUMMY_KEY)
+    expect(await REQUESTS.listModels(setup({ keys: { read } }).guard, AbortSignal.abort())).toMatchObject({ code: 'cancelled' })
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('a read that finishes after Cancel sends nothing', async () => {
     let finish: (key: string) => void = () => undefined
     const c = new AbortController()

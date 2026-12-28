@@ -78,7 +78,7 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
     try {
       // A read that never ends must not keep the app busy, and one that ends too late must not send anything.
       const opened = await deadline.race(open(provider)).catch(() => null)
-      if (!opened || deadline.over()) return fail(deadline.over() === 'cancelled' ? 'cancelled' : 'storage_not_ready')
+      if (!opened) return fail(deadline.over() === 'cancelled' ? 'cancelled' : 'storage_not_ready')
       if ('closed' in opened) return fail(opened.closed === 'storage_not_ready' ? 'storage_not_ready' : 'not_allowed')
       return await call({ fetchImpl, key: opened.key, deadline })
     } catch {

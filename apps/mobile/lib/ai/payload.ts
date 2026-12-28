@@ -37,7 +37,7 @@ export const SENT_TAGS: ReadonlyMap<string, string> = new Map(
  * Characters that show nothing: format characters (soft hyphen, zero width space, joiners, tags), variation
  * selectors and fillers. They are deleted, not replaced by a space, so a soft hyphen in "peanut" leaves "peanut".
  */
-const INVISIBLE = /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0\ufe00-\ufe0f\u{e0000}-\u{e0fff}]/gu
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 /** Line ends, other control characters and the empty Braille cell, which looks like a space. */
 const LIKE_A_SPACE = /[\p{Cc}\p{Zl}\p{Zp}\u2800]/gu
 /** Angle brackets, also in their full width and small forms. */
