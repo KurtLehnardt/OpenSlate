@@ -261,7 +261,8 @@ export default function RecipeFormScreen() {
   const canSave = title.trim().length > 0 && !saving && !pickRequested && mayBeSaved;
 
   const handleSave = async () => {
-    if (!canSave || savingRef.current || savedRef.current) return;
+    // A stored new recipe is not stored again while the form closes. An edit writes the same row, so it may be saved again.
+    if (!canSave || savingRef.current || (savedRef.current && !edit)) return;
     const link = checkSourceUrl(sourceUrl);
     if (!link.ok) {
       setSourceUrlError(link.message);
