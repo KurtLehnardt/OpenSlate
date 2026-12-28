@@ -72,10 +72,10 @@ Even smaller cut-outs (an eighth and a twelfth) were tried on the tuning half. T
 ## How far the numbers can be trusted
 
 - They were measured on a Mac (macOS 27, revision 2 of the classifier, 1,303 labels). The labels and results of iPadOS 17 can differ, and nothing was measured on an iPad or an iPhone.
-- The pictures have fewer pixels than a photo from the device, so text would be read better there. The two larger pictures in the tuning half (`cm035`, `cm119`) did no better than the rest: 3 of 9 and 2 of 14.
+- The pictures have fewer pixels than a photo from the device, so text would be read better there. The two larger pictures in the tuning half (`cm035`, `cm119`) did not do clearly better than the rest: 3 of 9 and 2 of 14.
 - The list of brands and words was written by somebody who had already seen all the pictures while writing the truth. That favours the method.
 - 27 pictures are few. The distance to the gate is much larger than such a sample can explain.
-- The time on an M1 Max, everything together, is about 10 seconds for each picture, nearly all of it for text in cut-outs. The whole picture alone takes 0.3 seconds. The process used at most about 310 MB. An iPad (6th generation) is much slower.
+- The time on an M1 Max, everything together, was about 10 seconds for each picture in the test run and 14 in the tuning run, about four fifths of it or more for text in cut-outs. The whole picture alone takes 0.3 seconds. The process used at most about 310 MB. An iPad (6th generation) is much slower.
 
 ## What follows
 
