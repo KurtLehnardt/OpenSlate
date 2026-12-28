@@ -48,7 +48,7 @@ export default function ImportListScreen() {
 
   useEffect(() => () => closeBatch(), [])
 
-  // Back and the swipe ask first while chosen recipes are not saved.
+  // Back asks first while chosen recipes are not saved.
   const ask = chosen.length > 0
   useEffect(() => {
     if (!ask) return
@@ -141,7 +141,22 @@ export default function ImportListScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: 'Choose recipes', gestureEnabled: !ask }} />
+      {/* iOS closes a screen from its own back button and the edge swipe without asking beforeRemove. While there is
+          something to ask, both are off and this button takes their place. */}
+      <Stack.Screen
+        options={{
+          title: 'Choose recipes',
+          gestureEnabled: !ask,
+          headerBackVisible: !ask,
+          headerLeft: ask
+            ? () => (
+                <TouchableOpacity style={styles.back} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back">
+                  <MaterialCommunityIcons name="chevron-left" size={32} color={accent} />
+                </TouchableOpacity>
+              )
+            : undefined,
+        }}
+      />
       <FlatList
         style={styles.list}
         data={items}
@@ -233,6 +248,7 @@ const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     list: { flex: 1 },
+    back: { minWidth: MIN_TAP_TARGET, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
     content: { paddingVertical: spacing.lg, gap: spacing.sm },
     header: { gap: spacing.sm },
     help: { fontSize: 14, color: colors.textSecondary },

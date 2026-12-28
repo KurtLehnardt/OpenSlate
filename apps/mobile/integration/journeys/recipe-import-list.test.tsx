@@ -55,6 +55,9 @@ it.each(['ipad', 'iphone'] as const)('a file with three recipes: two are saved o
   expect(app.screen.getByLabel('Open Pancakes, Saved')).toBeTruthy()
   expect(app.screen.getByLabel('Open Waffles, Saved')).toBeTruthy()
 
+  // The native back button and the swipe cannot ask, so they are off while there is something to lose.
+  expect(app.screen.getByTestId('stack-header').textContent).not.toContain('Back')
+  expect(app.screen.getByTestId('stack-header').getAttribute('data-value')).toBe('no swipe back')
   await app.press('Back')
   const alert = app.natives.alerts.find((a) => a.open)!
   expect(alert.title).toBe('Leave 1 recipe out?')
@@ -76,6 +79,7 @@ it('all chosen recipes are saved: the list says so and closes without a question
   await app.press('Save recipe')
   expect(app.route().pathname).toBe('/recipe/import-list')
   expect(app.screen.text()).toContain('2 of 3 saved')
+  expect(app.screen.getByTestId('stack-header').textContent).toContain('Back')
   await app.press('Done')
   expect(app.route().pathname).toBe('/recipe')
   expect(saved(app)).toEqual(['Pancakes', 'Crepes'])

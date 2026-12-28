@@ -312,7 +312,12 @@ function headingTree(rows: Row[]): Node[] {
   const top: Node[] = []
   const open: Node[] = []
   rows.forEach((row, i) => {
-    if (row.level === 0 || row.section) return
+    if (row.level === 0) return
+    if (row.section) {
+      // "## Method" ends the "### Rice" above it and belongs to the dish that holds both.
+      while (open.length > 1 && open[open.length - 1].level > row.level) open.pop()!.end = i
+      return
+    }
     const title = nameOf(row.text)
     if (!title) return
     while (open.length > 0 && open[open.length - 1].level >= row.level) open.pop()!.end = i
@@ -327,6 +332,17 @@ function byHeadings(rows: Row[]): Outcome {
   const top = headingTree(rows)
   if (top.length === 0) return 'none'
   const part = (n: Node) => rows.slice(n.start, n.end)
+  /** The rows of a heading that are in none of the headings below it. */
+  const directOf = (n: Node) => {
+    const own: Row[] = []
+    let at = n.start
+    for (const c of n.children) {
+      for (; at < c.start; at++) own.push(rows[at])
+      at = c.end
+    }
+    for (; at < n.end; at++) own.push(rows[at])
+    return own
+  }
   /** True when a heading holds recipes, false when it is one recipe with its pieces. */
   const holdsRecipes = (title: string, direct: Row[], children: Node[]): boolean => {
     if (children.length === 0) return false
@@ -351,7 +367,7 @@ function byHeadings(rows: Row[]): Outcome {
         if (!attach(parts, own)) unclear = true
         continue
       }
-      const direct = rows.slice(n.start, n.children[0]?.start ?? n.end)
+      const direct = directOf(n)
       if (holdsRecipes(n.title, direct, n.children)) {
         other.push(...direct)
         visit(n.children)

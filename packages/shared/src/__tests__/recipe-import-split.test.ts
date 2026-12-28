@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_SPLIT_CHARS, parseRecipeText, splitRecipeAsText, splitRecipeText } from '../recipe-import'
 import { SPLIT_FIXTURES } from './fixtures/recipe-split'
+import { RECIPE_FIXTURES } from './fixtures/recipe-text'
 import { EXTRA_FIXTURES } from './fixtures/recipe-text-extra'
 import { perfBudget, timeMedian } from './perf-budget'
 
@@ -53,7 +54,7 @@ describe('splitRecipeText: files', () => {
   }
 
   it('leaves every single recipe of the parser fixtures alone', () => {
-    for (const f of EXTRA_FIXTURES) expect([f.name, titles(f.text)]).toEqual([f.name, null])
+    for (const f of [...RECIPE_FIXTURES, ...EXTRA_FIXTURES]) expect([f.name, titles(f.text)]).toEqual([f.name, null])
   })
 })
 
@@ -151,6 +152,16 @@ describe('splitRecipeText: doubt gives one recipe', () => {
     expect(titles(`${lost}${recipe('Pancakes', '# ')}\n${recipe('Waffles', '# ')}`)).toBeNull()
     expect(titles(`${lost}${recipe('Recipe: Pancakes')}\n${recipe('Recipe: Waffles')}`)).toBeNull()
     expect(titles(`${lost}---\n${recipe('Pancakes')}\n---\n${recipe('Waffles')}`)).toBeNull()
+  })
+
+  it('for a dish whose ingredients and steps are grouped, also when its name could be a collection', () => {
+    const grouped = (title: string) =>
+      `# ${title}\n## Ingredients\n### Eggs\n4 eggs\n1 tbsp milk\n### Salsa\n2 tomatoes\n1 onion\n## Method\n### Eggs\n1. Scramble the eggs in a hot pan.\n### Salsa\n1. Chop it all and mix it well.\n`
+    expect(titles(grouped('Breakfast burritos'))).toBeNull()
+    expect(titles(grouped('Burritos'))).toBeNull()
+    expect(titles(`${grouped('Breakfast burritos')}\n${grouped('Tacos')}`)).toEqual(['Breakfast burritos', 'Tacos'])
+    const split = splitRecipeText(`# Dinner\n${recipe('Pancakes', '### ')}\n${recipe('Waffles', '### ')}\n## Tips\nUse old eggs.\n`)
+    expect(split === null || contentLines([split.other, ...split.recipes.map((r) => r.body)].join('\n')).includes('use old eggs.')).toBe(true)
   })
 
   it('for two Ingredients headings under one title', () => {
