@@ -174,6 +174,24 @@ export const KV_KEYS = {
    */
   krogerStore: 'grocery.kroger.store',
   /**
+   * '1' when Settings > Labs > AI with your own key is on (lib/ai/settings.ts). Absent means off, the default.
+   * Without it lib/ai/guard.ts sends nothing. This device only, like every `ai.*` key: not in BACKUP_KV_KEYS
+   * and never synced.
+   */
+  aiLabs: 'labs.ai',
+  /**
+   * A parent's consent to send recipe data to an AI provider: JSON { provider, version, at }, where version is the
+   * CONSENT_VERSION that was shown (lib/ai/guard.ts). Removed by Withdraw consent, by a change of the provider and
+   * by a restore. Not in BACKUP_KV_KEYS.
+   */
+  aiConsent: 'ai.consent',
+  /** The chosen AI provider: 'anthropic'. Absent means the default. Not in BACKUP_KV_KEYS. */
+  aiProvider: 'ai.provider',
+  /** The chosen model: JSON { provider, id, name, images }. Absent means the default. Not in BACKUP_KV_KEYS. */
+  aiModel: 'ai.model',
+  /** AI requests and tokens of the current month: JSON { month, requests, inputTokens, outputTokens }. Not in BACKUP_KV_KEYS. */
+  aiUsage: 'ai.usage',
+  /**
    * Settings > Weather: JSON { enabled, unit, place } where place is { name, lat, lon } with the
    * coordinates rounded to 2 decimals (lib/weather/settings.ts). Absent means off. In BACKUP_KV_KEYS;
    * a restored value is parsed defensively when read.
