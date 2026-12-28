@@ -8,7 +8,7 @@ import { useTabContentWidth } from '../../contexts/TabContentWidthContext'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
-import { useTodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
+import { useNewTodayClock, useTodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
 import { routeForExternalEvent } from '../../lib/external-calendar/providers'
 import { isExternalCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
@@ -17,7 +17,7 @@ import type { TodayClock } from '../../lib/today/clock'
 import { tileColumnRoom, todayMetrics, totalTextFactor } from '../../lib/today/layout'
 import type { TodayTileSettings } from '../../lib/today/settings'
 import { firstThatFits } from '../../lib/today/text-width'
-import { agendaView, cardKey, CHIPS_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type AgendaView } from '../../lib/today/units'
+import { agendaView, cardKey, CHIPS_KEY, HEADER_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type AgendaView } from '../../lib/today/units'
 import { footerForms, UNREAD_WORDS, type FooterCounts } from '../../lib/today/words'
 import { useAppTheme } from '../../theme'
 import { AgendaCard } from './AgendaCard'
@@ -66,8 +66,9 @@ export function TodayView({ tileSettings }: TodayViewProps) {
   const router = useRouter()
   const { colors } = useAppTheme()
   const { formatHHmm } = useTimeFormat()
-  const { tiles, leftOut } = useShownTiles(tileSettings)
-  const { clock, today, content } = useTodayAgenda(leftOut)
+  const clock = useNewTodayClock()
+  const { tiles, leftOut } = useShownTiles(tileSettings, clock)
+  const { today, content } = useTodayAgenda(clock, leftOut)
 
   // The size of the content: beside the rail, or above the tab bar.
   const window = useWindowDimensions()
@@ -104,7 +105,9 @@ export function TodayView({ tileSettings }: TodayViewProps) {
   const footer = metrics.footerHeight + 1
   const tilesHeight = hasTiles ? (heights.get(TILES_KEY) ?? 0) : 0
   const tilesBelow = !wide && hasTiles ? tilesHeight + metrics.gap : 0
-  const available = height - metrics.top - metrics.headerHeight - metrics.gap - metrics.gap - footer - tilesBelow - bottom
+  // Higher than planned with the forecast on a line below the date.
+  const headerHeight = heights.get(HEADER_KEY) ?? metrics.headerHeight
+  const available = height - metrics.top - headerHeight - metrics.gap - metrics.gap - footer - tilesBelow - bottom
 
   const isUnread = unread !== null
   const view = useMemo(
@@ -114,7 +117,7 @@ export function TodayView({ tileSettings }: TodayViewProps) {
   const scroll = view ? view.scroll : metrics.form === 'narrow'
   // Tiles beside the agenda that are higher than the screen leaves them make the page scroll, so that none is cut. The
   // agenda keeps the height of the screen, and its footer stays where it was.
-  const tall = tileColumnRoom(metrics, height, bottom, tilesHeight)
+  const tall = tileColumnRoom({ ...metrics, headerHeight }, height, bottom, tilesHeight)
   const over = !scroll && wide ? tall.over : 0
 
   const onOpen = useCallback(
@@ -132,7 +135,7 @@ export function TodayView({ tileSettings }: TodayViewProps) {
 
   const column = hasTiles ? (
     <View onLayout={measure(TILES_KEY)}>
-      <TodayTiles tiles={tiles} today={today} metrics={metrics} width={wide ? metrics.tileColumn : pageWidth} />
+      <TodayTiles tiles={tiles} clock={clock} today={today} metrics={metrics} width={wide ? metrics.tileColumn : pageWidth} />
     </View>
   ) : null
   return (
@@ -146,7 +149,9 @@ export function TodayView({ tileSettings }: TodayViewProps) {
           !scroll && { height: height + over },
         ]}
       >
-        <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
+        <View onLayout={measure(HEADER_KEY)}>
+          <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
+        </View>
         <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
           <View style={[{ flex: 1, gap: metrics.gap }, over > 0 && { maxHeight: tall.room }]}>
             {agenda && view ? (

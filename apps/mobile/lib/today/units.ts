@@ -67,6 +67,7 @@ export interface ViewInput<E extends AgendaEvent> {
 }
 
 export const CHIPS_KEY = 'chips'
+export const HEADER_KEY = 'header'
 export const TILES_KEY = 'tiles'
 export const UNREAD_LINE_KEY = 'unread-line'
 const UNREAD_CARD_KEY = 'unread-card'
@@ -76,7 +77,7 @@ export const cardKey = (agenda: Agenda<AgendaEvent>, unread = false): string =>
 /** Forgets the heights of events that are no longer in the agenda: on a wall it would otherwise gather them for months. */
 export function pruneHeights(heights: Map<string, number>, agenda: Agenda<AgendaEvent>): void {
   const keep = new Set([
-    TILES_KEY, CHIPS_KEY, UNREAD_LINE_KEY, cardKey(agenda), cardKey(agenda, true),
+    TILES_KEY, CHIPS_KEY, HEADER_KEY, UNREAD_LINE_KEY, cardKey(agenda), cardKey(agenda, true),
     ...agenda.running.map((event) => rowKey(event, 'now')),
     ...rowsOf(agenda).map(({ key }) => key),
   ])

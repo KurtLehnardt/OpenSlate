@@ -77,16 +77,19 @@ function continues(later: EventView, earlier: EventView): boolean {
  * The next countdowns at `now` (wall clock, household zone), nearest first
  * among those still to come, from the rows of events.listCountdowns. Each event or series is there once.
  * `visible` is what the calendar shows (its member filter): a hidden entry is
- * passed over, for a series in favour of its next visible one.
+ * passed over, for a series in favour of its next visible one. With
+ * `upcomingOnly` a timed one of today that has ended is passed over in the same
+ * way (the Today screen; the calendar's band still says "today" of it).
  */
 export function nextCountdowns(
   rows: readonly EventView[],
-  opts: { now: string; visible?: (event: EventView) => boolean; limit?: number }
+  opts: { now: string; visible?: (event: EventView) => boolean; limit?: number; upcomingOnly?: boolean }
 ): Countdowns {
-  const { now, visible = () => true, limit = MAX_COUNTDOWNS } = opts
+  const { now, visible = () => true, limit = MAX_COUNTDOWNS, upcomingOnly = false } = opts
   const today = dayOf(now)
   const from = `${today}T00:00:00`
-  const isOver = (e: Occurrence<EventView>) => dayOf(e.start_time) < today && !(e.end_time && e.end_time > now)
+  const isOver = (e: Occurrence<EventView>) =>
+    (dayOf(e.start_time) < today && !(e.end_time && e.end_time > now)) || (upcomingOnly && !e.all_day && endOf(e) <= now)
   const next = (group: readonly EventView[], days: number) =>
     expandEventRows(group, from, `${addDays(today, days)}T00:00:00`).find((e) => e.countdown && !isOver(e) && visible(e))
 

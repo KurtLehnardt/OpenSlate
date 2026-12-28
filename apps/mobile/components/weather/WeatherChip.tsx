@@ -1,12 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { StyleSheet, TouchableOpacity } from 'react-native'
-import { Text } from '../ui/Text'
+import { Text, useTextSize } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useHouseholdToday } from '../../hooks/useHouseholdToday'
-import { useWeather, useWeatherRefreshNow } from '../../hooks/useWeather'
+import { useWeather, useWeatherRefreshNow, type WeatherView } from '../../hooks/useWeather'
+import { textWidth } from '../../lib/today/text-width'
 import { chipLabel, chipText, todayEntry } from '../../lib/weather/labels'
+import type { ForecastDay } from '../../lib/weather/parse'
 import { zoneToday } from '../../lib/weather/today'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
+import { TodayText } from '../today/TodayText'
 import { ForecastSheet } from './ForecastSheet'
 import { WeatherIcon } from './WeatherIcon'
 
@@ -22,6 +25,47 @@ function useNowEveryMinute(on: boolean): number {
   return now
 }
 
+/** Largest text scale the chip follows, so it stays inside the width the calendar header reserves for it. */
+export const CHIP_MAX_FONT_SCALE = 1.4
+
+/** Font size and icon size on the Today screen, before text scaling. */
+export interface WallLook {
+  icon: number
+  text: number
+}
+
+const BAR_ICON = 20
+const CHIP_GAP = 6
+const CHIP_PADDING = 10
+
+/** How wide the chip is on the Today screen, near enough to give the date the rest of the header. */
+export function wallChipWidth(day: ForecastDay, look: WallLook, factor: number): number {
+  return 2 * CHIP_PADDING + CHIP_GAP + (look.icon + textWidth(chipText(day), look.text)) * factor
+}
+
+export interface Forecast {
+  weather: WeatherView
+  todayKey: string
+  /** The saved forecast for today, or null: weather off, no place, or none that covers today. */
+  today: ForecastDay | null
+}
+
+const forecastFor = (weather: WeatherView, todayKey: string): Forecast => ({
+  weather,
+  todayKey,
+  today: weather.settings.enabled ? todayEntry(weather.days, todayKey) : null,
+})
+
+/**
+ * The forecast on the Today screen, by the screen's own clock: no timer, and drawn again only when the day at the
+ * forecast's place changes. `householdToday` stands in for a forecast saved without a zone.
+ */
+export function useWallForecast(clock: { minute(): number; subscribeMinute(listener: () => void): () => void }, householdToday: string): Forecast {
+  const weather = useWeather()
+  const todayKey = useSyncExternalStore(clock.subscribeMinute, () => zoneToday(weather.zone, clock.minute()) ?? householdToday)
+  return forecastFor(weather, todayKey)
+}
+
 /**
  * Today's icon and high/low in the calendar header; tap for the 7 day forecast. "Today" is the date at
  * the forecast's own place (its time zone comes with the forecast), falling back to the household's
@@ -29,31 +73,48 @@ function useNowEveryMinute(on: boolean): number {
  * no forecast for today and nothing went wrong. When the last update failed it stays, muted: with the
  * saved forecast if it still covers today, or as a "Weather unavailable" chip if it does not.
  */
-/** Largest text scale the chip follows, so it stays inside the width the calendar header reserves for it. */
-export const CHIP_MAX_FONT_SCALE = 1.4
-
 export function WeatherChip() {
-  const { settings, days, fetchedAt, zone, failure } = useWeather()
-  const refreshNow = useWeatherRefreshNow()
+  const weather = useWeather()
   const householdToday = useHouseholdToday()
+  const now = useNowEveryMinute(weather.settings.enabled && weather.settings.place !== null && weather.days.length > 0)
+  const forecast = forecastFor(weather, zoneToday(weather.zone, now) ?? householdToday)
+  return <Chip forecast={forecast} shown={forecast.today !== null || weather.failure !== null} />
+}
+
+/**
+ * The larger chip of the Today screen (docs/specs/today-screen.md 3.3). Muted like the calendar's when the last update
+ * failed, but absent without a forecast for today: the date gets the space.
+ */
+export function WallWeatherChip({ forecast, look }: { forecast: Forecast; look: WallLook }) {
+  return <Chip forecast={forecast} shown={forecast.today !== null} look={look} />
+}
+
+/** The chip and its sheet; `look` is the Today screen's, without it the calendar header's. */
+function Chip({ forecast: { weather, todayKey, today }, shown, look }: { forecast: Forecast; shown: boolean; look?: WallLook }) {
+  const { settings, days, fetchedAt, failure } = weather
+  const refreshNow = useWeatherRefreshNow()
   const { colors, accent } = useAppTheme()
+  const { factor } = useTextSize()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [open, setOpen] = useState(false)
-  const shown = settings.enabled && settings.place !== null && days.length > 0
-  const now = useNowEveryMinute(shown)
-  const todayKey = zoneToday(zone, now) ?? householdToday
-  const today = settings.enabled ? todayEntry(days, todayKey) : null
-  const visible = !!settings.place && (today !== null || failure !== null)
+  const visible = !!settings.place && shown
   // A chip that goes away takes its sheet with it.
   useEffect(() => {
     if (!visible) setOpen(false)
   }, [visible])
   if (!visible || !settings.place) return null
   const muted = failure !== null
+  const iconSize = look ? Math.round(look.icon * factor) : BAR_ICON
+  const words = (text: string) =>
+    look ? (
+      <TodayText style={[styles.wallText, { fontSize: look.text }]}>{text}</TodayText>
+    ) : (
+      <Text style={styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>{text}</Text>
+    )
   return (
     <>
       <TouchableOpacity
-        style={[styles.chip, muted && styles.muted]}
+        style={[styles.chip, look && styles.wallChip, muted && styles.muted]}
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={today ? `${chipLabel(today)}${muted ? ', not up to date' : ''}` : 'Weather unavailable'}
@@ -61,13 +122,13 @@ export function WeatherChip() {
       >
         {today ? (
           <>
-            <WeatherIcon code={today.code} size={20} color={muted ? colors.textSecondary : accent} />
-            <Text style={styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>{chipText(today)}</Text>
+            <WeatherIcon code={today.code} size={iconSize} color={muted ? colors.textSecondary : accent} />
+            {words(chipText(today))}
           </>
         ) : (
           <>
-            <Ionicons name="cloud-offline-outline" size={20} color={colors.textSecondary} accessible={false} importantForAccessibility="no" accessibilityElementsHidden />
-            <Text style={styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>Weather</Text>
+            <Ionicons name="cloud-offline-outline" size={iconSize} color={colors.textSecondary} accessible={false} importantForAccessibility="no" accessibilityElementsHidden />
+            {words('Weather')}
           </>
         )}
       </TouchableOpacity>
@@ -90,13 +151,15 @@ const makeStyles = (colors: Palette) =>
     chip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: CHIP_GAP,
       minHeight: MIN_TAP_TARGET,
       minWidth: MIN_TAP_TARGET,
-      paddingHorizontal: 10,
+      paddingHorizontal: CHIP_PADDING,
       borderRadius: 8,
       backgroundColor: colors.surfaceSecondary,
     },
+    wallChip: { borderRadius: 12 },
+    wallText: { fontWeight: '600' },
     muted: { opacity: 0.6 },
     text: { fontSize: 14, fontWeight: '600', color: colors.textPrimary },
   })
