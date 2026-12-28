@@ -489,6 +489,7 @@ describe('bad input gives an empty result with an error, never an exception', ()
   it('the error is the message, also of something thrown that is no Error', () => {
     const thrown = (what: unknown) => suggestMeals({ ...EXAMPLE, chosen: ['x'], closeMatch: () => { throw what } }).error
     expect([thrown(new Error('no')), thrown('text')]).toEqual(['no', 'text'])
+    expect(suggestMeals({ ...EXAMPLE, constraints: null } as unknown as SuggestInput).error).toBe('constraints are missing')
   })
 
   it('numbers that are none give the default', () => {
@@ -726,7 +727,7 @@ describe('invisible characters hide nothing from the food rules', () => {
   it.each<[string, VersionedRecipe, SuggestInput['constraints']]>([
     ['a zero-width space in an allergen', dish('x', [], ['1 cup pe\u200banuts']), { excludeIngredients: ['peanut'] }],
     ['a soft hyphen', dish('x', [], ['1 cup pea\u00adnuts']), { excludeIngredients: ['peanut'] }],
-    ['a word joiner, for a term that is no group', dish('x', [], ['1 cup mush\u2060rooms']), { excludeIngredients: ['mushroom'] }],
+    ['a word joiner, for a term that is no group', dish('x', [], ['1 cup beans or mush\u2060rooms']), { excludeIngredients: ['mushroom'] }],
     ['a zero-width space that stands between two words', dish('x', [], ['1 cup wheat\u200bflour']), { excludeIngredients: ['gluten'] }],
     ['the title', { ...dish('x', [], ['1 egg']), title: 'Pe\u200banut stew' }, { excludeIngredients: ['peanut'] }],
     ['the title, for a term that is no group', { ...dish('x', [], ['1 egg']), title: 'Mush\u200broom stew' }, { excludeIngredients: ['mushroom'] }],
@@ -745,6 +746,7 @@ describe('invisible characters hide nothing from the food rules', () => {
   it('and remove no recipe that is fine: a vegan title may name what it replaces', () => {
     expect(plan({ ...dish('x', [], ['1 cup to\u00adfu']), title: 'No-egg\u200b salad' }, { dietaryRestrictions: ['vegan'] })).toEqual([])
     expect(plan(dish('x', [], ['1 cup gluten\u200b-free flour']), { excludeIngredients: ['gluten'] })).toEqual([])
+    expect(plan(dish('x', [], ['1 cup gluten-free flour']), { excludeIngredients: ['glu\u200bten'] })).toEqual([])
   })
 })
 
@@ -761,6 +763,12 @@ describe('the parts of the planner that the suggestions share', () => {
   it('an item that expires on the last day of the horizon still counts', () => {
     const expiring = (days: number) => plan([dish('a', [], ['1 lb beef'])], { pantry: [{ name: 'beef', expiresOn: daysBefore(-days) }] }, 1).slots[0].score!.expiring
     expect([expiring(5) > 0, expiring(6)]).toEqual([true, 0])
+  })
+
+  it('an item with a date that cannot be read has not expired', () => {
+    const pantry = [...PANTRY, { name: 'beef', expiresOn: 'soon' }]
+    expect(plan([dish('a', [], ['1 lb beef'])], { pantry }, 1).slots[0].score).toMatchObject({ pantry: 3, expiring: 0 })
+    expect(one(dish('a', [], ['1 lb beef']), { pantry }).parts).toMatchObject({ stock: 3, expiring: 0 })
   })
 
   it('a preferred cuisine and a required tag are no repeat', () => {
