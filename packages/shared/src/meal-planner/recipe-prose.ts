@@ -253,6 +253,8 @@ const LITTLE = new Set('and or but to in on with for until till over from into o
 const SUBJECTS = new Set('it that which they'.split(' '))
 /** A thing follows these: "over mash", "with the spread". */
 const PLACES = new Set('with of over on onto into in under between alongside'.split(' '))
+/** What a step does next: "the grated and bake". */
+const GOES_ON = new Set('bake broil stir simmer cook serve mix toss whisk add let heat bring cover fold blend roast fry pour place set swirl warm grill boil return keep chill'.split(' '))
 /** What a flour or a starch makes. In the steps these mean the mixture. */
 const MIXTURES = new Set(['batter', 'dough', 'crust'])
 
@@ -289,8 +291,11 @@ function standsAsThing(p: Piece, i: number): boolean {
   const w = p.words
   const next = w[i + 1]
   if (LITTLE.has(w[i]) || (next !== undefined && !LITTLE.has(next))) return false
-  // "The crunchy and sweet carrots": before "and" only a plural is surely a thing.
-  if ((next === 'and' || next === 'or') && p.raw[i] === w[i] && !EXPLAINED_BY.has(w[i])) return false
+  // "The crunchy and sweet carrots" describes the carrots. "Top with the grated and bake" and "the roasted and salted" do not.
+  if ((next === 'and' || next === 'or') && p.raw[i] === w[i] && !EXPLAINED_BY.has(w[i])) {
+    const [after, then] = [w[i + 2], w[i + 3]]
+    if (!GOES_ON.has(after) && !(KITCHEN_WORDS.has(after) && (then === undefined || LITTLE.has(then)))) return false
+  }
   let j = i - 1
   const describes = (x: string) => KITCHEN_WORDS.has(x) && !LITTLE.has(x) && !ARTICLES.has(x) && !PLACES.has(x)
   while (j > i - 4 && j >= 0 && describes(w[j])) j--
@@ -300,15 +305,21 @@ function standsAsThing(p: Piece, i: number): boolean {
 const CUT_INTO = /\b(?:slic|cut|carv)\w*\b/
 const ADDED = /^(?:add|stir|mix|pour|empty|dump|tip|whisk|beat|fold|sprinkle|use)/
 
+const COUNTS = new Set('one two three four five six seven eight nine ten twelve'.split(' '))
+/** "Beat two and pour over", "boil four for 7 minutes": this is done to a food, and the step does not say which. */
+const HANDLED = /^(?:beat|whisk|separate|boil|fry|crack|break|poach|scramble|toast|shell|shuck|peel|grate|melt|grind)$/
+const standsAlone = (p: Piece, i: number): boolean => p.words[i + 1] === undefined || LITTLE.has(p.words[i + 1])
+
 /** A kitchen word that can be a food nobody named, where it stands: "add a knob", "melt the crunchy spread". */
 function hidesFood(p: Piece, i: number): boolean {
   const x = p.words[i]
-  if (KITCHEN_THINGS.has(x) || KITCHEN_ENDS.has(x) || x.length < 3) return false
-  if (/ed$/.test(x)) {
+  if (COUNTS.has(x) && HANDLED.test(p.words[i - 1]) && p.words[i + 1] !== 'at' && standsAlone(p, i)) return true
+  if (KITCHEN_THINGS.has(x) || (KITCHEN_ENDS.has(x) && p.words[i - 1] !== 'of') || x.length < 3) return false
+  if (/(?:ed|ing)$/.test(x) && !EXPLAINED_BY.has(x)) {
     // "A soft-boiled one" and "whisk in the evaporated" leave the food out. "Until the liquid has evaporated" does not.
     return p.words[i + 1] === 'one' || (ARTICLES.has(p.words[i - 1]) && standsAsThing(p, i))
   }
-  if ((/ing$/.test(x) && !EXPLAINED_BY.has(x)) || !standsAsThing(p, i)) return false
+  if (!standsAsThing(p, i)) return false
   // "Serve the slices warm", "let the rest cool": the word before is the thing.
   if (i > 0 && (KITCHEN_THINGS.has(p.words[i - 1]) || (p.raw[i - 1] !== p.words[i - 1] && KITCHEN_WORDS.has(p.words[i - 1])))) return false
   if (!CONTAINERS.has(x)) return true

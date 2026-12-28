@@ -330,6 +330,12 @@ describe('a word that nothing explains is never passed over', () => {
     ['tree nut', 'Press the zucchini into the crushed nuts.', 'rejected: left_out'],
     ['dairy', 'Whisk in the evaporated until silky.', 'evaporated'],
     ['egg', 'Top with a soft-boiled one.', 'boiled'],
+    ['egg', 'Beat two and pour over.', 'two'],
+    ['egg', 'Boil four for 7 minutes, then peel and halve them.', 'four'],
+    ['dairy', 'Top with the grated and bake.', 'grated'],
+    ['dairy', 'Stir in a cup of whole.', 'whole'],
+    ['dairy', 'Add the skim and simmer.', 'skim'],
+    ['egg', 'Add the beaten and stir.', 'beaten'],
   ])('%s, in a step: %s', (group, step, want) => {
     expect(seen(withStep(step), { excludeIngredients: [group] })).toContain(want)
   })
@@ -338,6 +344,7 @@ describe('a word that nothing explains is never passed over', () => {
     'Cream the butter and sugar.', 'Bread the zucchini, then char it in a hot pan.', 'Heat the oil in the pan and stir with a fork.', 'Place on a baking sheet and bake for the last 5 minutes.', 'Whisk with a splash of water on low.',
     'Pour into a jar, seal the jar and shake.', 'Cut into thin slices and serve the slices warm.', 'Crack the eggs, separate the whites and beat the whites.', 'Slice against the grain.', 'Let the rest cool on a rack for the weekend.',
     'Cook until the liquid has evaporated.', 'Leave the pan covered.', 'Turn them until browned on all sides.', 'Shape into patties.', 'Press the mixture into 8 bars.',
+    'Fry two at a time.', 'Season the warm and tender zucchini.', 'Stir in half of the oil, then the remaining.', 'Cook until the edges are golden and crisp.',
   ])('and an ordinary sentence asks nothing: %s', (step) => {
     expect(seen(withStep(step, '2 tbsp butter', '1 cup sugar', '2 eggs'), { excludeIngredients: ['peanut'] })).toEqual([])
   })
