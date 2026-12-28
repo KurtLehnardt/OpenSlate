@@ -39,6 +39,9 @@ interface Saved {
   usage: AiUsageMonth
 }
 
+/** The part of the page a message belongs to. It is shown there, next to the button that was tapped. */
+type Part = 'consent' | 'key' | 'model'
+
 const number = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',')
 
 /**
@@ -60,7 +63,7 @@ export default function AiSettingsScreen() {
   const [pasted, setPasted] = useState('')
   const [models, setModels] = useState<ModelInfo[] | null>(null)
   const [busy, setBusy] = useState<null | 'save' | 'test'>(null)
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<{ part: Part; text: string } | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   const testing = useRef<AbortController | null>(null)
 
@@ -106,14 +109,14 @@ export default function AiSettingsScreen() {
   }, [saved, router])
 
   /** Runs one change after the check, tells about a failure, and reads everything again. An empty text leaves the message as it is. */
-  const change = async (check: Promise<boolean>, action: () => Promise<string>) => {
+  const change = async (part: Part, check: Promise<boolean>, action: () => Promise<string>) => {
     if (!(await check)) return
     try {
       const text = await action()
-      if (text) setMessage(text)
+      if (text) setMessage({ part, text })
     } catch (err) {
       logError('ai-settings', err)
-      setMessage('Something went wrong. Please try again.')
+      setMessage({ part, text: 'Something went wrong. Please try again.' })
     }
     await refresh().catch((err) => logError('ai-settings', err))
   }
@@ -126,7 +129,7 @@ export default function AiSettingsScreen() {
   const open = (url: string) => void Linking.openURL(url).catch((err) => logError('ai-settings', err))
 
   const agree = () =>
-    void change(parent.setUp(`PIN to agree to send data to ${info.company}`), async () => {
+    void change('consent', parent.setUp(`PIN to agree to send data to ${info.company}`), async () => {
       await giveAiConsent(await getDb(), provider, new Date())
       return 'Saved. You can withdraw your consent here at any time.'
     })
@@ -142,7 +145,7 @@ export default function AiSettingsScreen() {
   const withdraw = async () => {
     if (!(await parent.takeBack('PIN to withdraw your consent'))) return
     const now = (alsoKey: boolean) =>
-      void change(Promise.resolve(true), async () => {
+      void change('consent', Promise.resolve(true), async () => {
         await withdrawAiConsent(await getDb())
         return alsoKey ? `Your consent is withdrawn. ${await removeKey()}` : 'Your consent is withdrawn. Nothing is sent any more.'
       })
@@ -161,12 +164,12 @@ export default function AiSettingsScreen() {
     if (!(await parent.takeBack('PIN to remove the key'))) return
     Alert.alert('Remove the key?', `The key for ${info.company} is deleted from this device.`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove key', style: 'destructive', onPress: () => void change(Promise.resolve(true), removeKey) },
+      { text: 'Remove key', style: 'destructive', onPress: () => void change('key', Promise.resolve(true), removeKey) },
     ])
   }
 
   const saveKey = () =>
-    void change(parent.setUp('PIN to save the key'), async () => {
+    void change('key', parent.setUp('PIN to save the key'), async () => {
       setBusy('save')
       try {
         const result = await aiKeys.save(provider, pasted)
@@ -181,7 +184,7 @@ export default function AiSettingsScreen() {
     })
 
   const test = () =>
-    void change(parent.request('PIN to test the key'), async () => {
+    void change('model', parent.request('PIN to test the key'), async () => {
       const cancel = new AbortController()
       testing.current = cancel
       setBusy('test')
@@ -198,13 +201,13 @@ export default function AiSettingsScreen() {
     })
 
   const chooseModel = (next: ModelInfo) =>
-    void change(parent.setUp('PIN to choose the model'), async () => {
+    void change('model', parent.setUp('PIN to choose the model'), async () => {
       await setAiModel(await getDb(), provider, next)
       return `${next.name} is chosen.`
     })
 
   const chooseProvider = (next: ProviderId) =>
-    void change(parent.setUp('PIN to change the provider'), async () => {
+    void change('consent', parent.setUp('PIN to change the provider'), async () => {
       await setAiProvider(await getDb(), next)
       setModels(null)
       return `${PROVIDERS[next].company} is chosen. Read what is sent, and agree again.`
@@ -229,11 +232,12 @@ export default function AiSettingsScreen() {
   )
   const status = (text: string) => <Text style={styles.status}>{text}</Text>
   const keyStatus = saved.keyProblem ?? (saved.keyEnd ? `A key that ends in ${saved.keyEnd} is saved on this device.` : 'No key is saved on this device.')
-  const messageBox = message ? (
-    <Text style={styles.message} accessibilityLiveRegion="polite" accessibilityRole="alert">
-      {message}
-    </Text>
-  ) : null
+  const messageIn = (part: Part) =>
+    message?.part === part ? (
+      <Text style={styles.message} accessibilityLiveRegion="polite" accessibilityRole="alert">
+        {message.text}
+      </Text>
+    ) : null
 
   if (aiSections({ labsOn: saved.labsOn }) === 'remove_only') {
     return (
@@ -241,9 +245,9 @@ export default function AiSettingsScreen() {
         <Text style={styles.notice}>
           AI with your own key is turned off in Labs, so nothing is sent. Your key is still saved on this device. Remove it here, or turn Labs back on to use it.
         </Text>
-        {messageBox}
         <View style={styles.section}>
           {status(keyStatus)}
+          {messageIn('key')}
           {button('Remove key', () => void askRemoveKey(), 'danger')}
         </View>
       </ScrollView>
@@ -255,7 +259,6 @@ export default function AiSettingsScreen() {
       <Text style={styles.notice}>
         Experimental. You use your own API key, and the provider bills you. In this version you can set up and test the key. The features that use it come later.
       </Text>
-      {messageBox}
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle} accessibilityRole="header">
@@ -269,6 +272,7 @@ export default function AiSettingsScreen() {
               ? 'What is sent has changed since you agreed. Nothing is sent until you agree again.'
               : 'Nothing is sent until you have read what is sent and agreed.'
         )}
+        {messageIn('consent')}
         {button(agreed ? 'Read what is sent' : 'Read and agree', () => setSheetOpen(true), agreed ? 'secondary' : 'primary')}
         {saved.consent === 'none' ? null : button('Withdraw consent', () => void withdraw(), 'danger')}
       </View>
@@ -284,6 +288,7 @@ export default function AiSettingsScreen() {
         ))}
         {link('Open platform.claude.com', info.keysUrl)}
         {status(keyStatus)}
+        {messageIn('key')}
         <TextInput
           style={styles.input}
           value={pasted}
@@ -319,6 +324,7 @@ export default function AiSettingsScreen() {
         ) : (
           button('Test key and show models', test, 'primary', busy !== null || !agreed || !saved.keyEnd)
         )}
+        {messageIn('model')}
         {!agreed || !saved.keyEnd ? <Text style={styles.hint}>First agree and save a key.</Text> : null}
         <ModelPicker provider={provider} models={models} chosen={model} disabled={busy !== null} onChoose={chooseModel} />
         {link(`Prices of ${info.company}`, info.pricesUrl)}
@@ -382,5 +388,5 @@ const makeStyles = (colors: Palette) =>
     linkText: { fontSize: 15, fontWeight: '600' },
     running: { gap: 8, marginTop: 12 },
     runningText: { fontSize: 15, color: colors.textPrimary, textAlign: 'center' },
-    message: { fontSize: 14, color: colors.textPrimary, backgroundColor: colors.surfaceSecondary, padding: 12, borderRadius: 10, marginBottom: 16 },
+    message: { fontSize: 14, color: colors.textPrimary, backgroundColor: colors.surfaceSecondary, padding: 12, borderRadius: 10, marginVertical: 8 },
   })
