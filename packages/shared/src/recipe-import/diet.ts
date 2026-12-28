@@ -43,6 +43,8 @@ const BLOCKS_BOTH = [
   'pig', 'hog', 'piglet', 'haggis', 'black pudding', 'scrapple', 'biltong', 'sweetbread', 'tongue', 'cutlet', 'consomme', 'liverwurst', 'braunschweiger',
   'merguez', 'morcilla', 'boudin', 'saucisson', 'sobrasada', 'linguica', 'longaniza', 'lap cheong', 'wurst', 'salumi',
   'bottarga', 'uni', 'sea urchin', 'ikura', 'patis', 'colatura', 'garum', 'gummy bear', 'gummy worm', 'gummy candy', 'gummies', 'fish stock', 'fish bone',
+  // the word in other languages, as dishes and foreign packages have it
+  'carne', 'pollo', 'poulet', 'boeuf', 'cerdo', 'porc', 'jambon', 'schinken', 'tocino', 'birria',
 ]
 
 /** Dairy, egg and honey: not vegan (vegetarian is fine). */
@@ -101,6 +103,9 @@ const VEGAN_ONLY = wordSet([...BLOCKS_VEGAN, ...aliasTerms('dairy', 'egg')])
 /** Pastry doughs whose name contains "pâte", which would read as "pâté" once the accents are gone. */
 const NOT_PATE = ['pate brisee', 'pate sucree', 'pate sablee', 'pate a choux', 'pate feuilletee', 'pate brisee', 'pate de fruit', 'pate de fruits']
 const SAFE = wordSet([...ALLERGEN_SAFE_FORMS.dairy.phrases, ...NOT_PATE])
+
+/** The words and phrases that make a text not vegetarian, or not vegan. For `recipe-check.ts`, which also looks for them misspelled. */
+export const animalWords = (mode: 'vegetarian' | 'vegan'): ReadonlySet<string> => (mode === 'vegetarian' ? BOTH : new Set([...BOTH, ...VEGAN_ONLY]))
 
 export interface DietEvidence {
   /** Meat, fish or a hidden animal ingredient was found: neither Vegetarian nor Vegan. */

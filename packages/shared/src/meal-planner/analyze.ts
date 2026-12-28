@@ -80,8 +80,14 @@ export const NON_MEAL_TAGS: ReadonlySet<string> = new Set([
 const PEANUT = [
   'groundnut', 'arachis', 'satay', 'mixed nut', 'trail mix', 'pb', 'mole', 'pad thai', 'kung pao', 'gado gado', 'massaman', 'panang',
   'snickers', "reese's pieces", "reese's", 'nutter butter', 'goober', 'goober pea', 'butterfinger', 'peanut',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'monkey nut', 'beer nut', 'skippy', 'jif', 'nutrageous', 'maafe', 'mafe', 'dan dan', 'cacahuete', 'cacahuate', 'cacahouete', 'erdnuss', 'amendoim', 'arachide',
 ]
-const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil']
+const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'baba ganoush', 'baba ghanoush', 'baganoush', 'furikake', 'everything bagel', 'gomashio', 'togarashi', 'shichimi', 'dukkah', 'duqqa', 'benniseed', 'sesamo',
+  'ajonjoli', 'tarator',
+]
 const DAIRY = [
   'milk', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'ghee', 'whey', 'buttermilk', 'half-and-half', 'creme fraiche', 'crème fraîche',
   'mascarpone', 'pecorino', 'parmesan', 'ricotta', 'mozzarella', 'cheddar', 'feta', 'brie', 'sour cream', 'custard', 'ice cream', 'kefir',
@@ -97,6 +103,11 @@ const DAIRY = [
   'cool whip', 'whipped topping', 'cajeta', 'dahi', 'khoya', 'khoa', 'malai', 'oaxaca', 'comte', 'comté', 'raclette', 'carbonara', 'tikka masala',
   'butter chicken', 'makhani', 'korma', 'kheer', 'rasmalai', 'kulfi', 'gulab jamun', 'caramel', 'fudge', 'kraft singles', 'poutine', 'fondue', 'ganache',
   'tiramisu', 'quiche', 'cannoli', 'souffle', 'milk powder', 'dry milk', 'clotted cream', 'american cheese',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'half half', 'half n half', 'latte', 'cappuccino', 'quesadilla', 'quesillo', 'ayran', 'kashk', 'bocconcini', 'stracciatella', 'saganaki', 'kasseri',
+  'limburger', 'reggiano', 'babybel', 'tres leches', 'creme brulee', 'creme anglaise', 'creme caramel', 'toffee', 'nutella', 'mac and cheese',
+  'leche', 'lait', 'milch', 'leite', 'mantequilla', 'manteiga', 'formaggio', 'queijo', 'kase', 'kaese', 'sahne', 'yaourt',
+  'joghurt',
 ]
 /** Pasta, noodle and dumpling shapes that never say "pasta" (gluten, and high carb for keto). */
 export const PASTA_SHAPES: readonly string[] = [
@@ -126,12 +137,22 @@ const GLUTEN = [
   'bisquick', 'tonkatsu', 'black bean sauce', 'bao', 'baozi', 'mantou', 'tabbouleh', 'tabouleh', 'kibbeh', 'panzanella', 'gnudi', 'cheerios', 'crispbread',
   'licorice', 'liquorice', 'corn flake', 'rice krispies', 'muesli', 'shredded wheat', 'toast', 'tiramisu', 'streusel', 'cobbler', 'crumble', 'stollen',
   'panettone', 'babka', 'blini', 'dim sum', 'shumai', 'siu mai', 'xiaolongbao', 'imitation crab', 'kvass',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'fregola', 'breadstick', 'bruschetta', 'crostini', 'crostino', 'panade', 'schnitzel', 'katsu', 'fillo', 'wholemeal', 'wholewheat', 'trigo', 'weizen', 'mehl', 'harina',
+  'farine', 'brot', 'gerste', 'cebada', 'orge', 'roggen', 'centeno', 'seigle', 'froment', 'dinkel',
 ]
 const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard', 'eggnog', 'souffle', 'quiche', 'frittata', 'omelet', 'omelette',
-  'brioche', 'challah', 'ladyfinger', 'savoiardi', 'bearnaise', 'béarnaise', 'carbonara', 'caesar dressing', 'pavlova', 'tiramisu', 'macaron', 'macaroon']
+  'brioche', 'challah', 'ladyfinger', 'savoiardi', 'bearnaise', 'béarnaise', 'carbonara', 'caesar dressing', 'pavlova', 'tiramisu', 'macaron', 'macaroon',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'yolk', 'albumen', 'albumin', 'remoulade', 'tartar sauce', 'tartare sauce', 'thousand island', 'miracle whip', 'zabaglione', 'sabayon', 'advocaat', 'creme brulee',
+  'creme anglaise', 'creme caramel', 'flan', 'clafoutis', 'shakshuka', 'tamagoyaki', 'tamago', 'huevo', 'oeuf', 'uovo', 'uova', 'eier',
+]
 const SHELLFISH = [
   'shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'crayfish', 'langoustine', 'scampi', 'crawfish', 'mussel', 'clam', 'oyster', 'squid',
   'calamari', 'octopus', 'abalone', 'cockle', 'krill', 'seafood',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'cuttlefish', 'conch', 'whelk', 'geoduck', 'langostino', 'langostine', 'langouste', 'xo sauce', 'belacan', 'bagoong', 'crabmeat', 'crabstick', 'cioppino',
+  'bouillabaisse', 'gamba', 'camaron', 'crevette', 'garnele', 'gambero', 'homard', 'langosta', 'moule', 'mejillon', 'muschel', 'almeja', 'vongole',
 ]
 const TREE_NUT = [
   'nut', 'almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'praline', 'marzipan',
@@ -140,12 +161,24 @@ const TREE_NUT = [
   'marcona', 'gianduia', 'trail mix',
   'muhammara', 'nogada', 'waldorf', 'picada', 'financier', 'amandine', 'almondine', 'turron', 'turrón', 'duqqa', 'tarator', 'snickers', 'nutter butter',
   'mandelbrot', 'florentine', 'korma', 'rocky road', 'toblerone', 'ferrero rocher', 'bakewell', 'mazapan', 'stollen', 'kinder bueno',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'candlenut', 'kukui', 'hickory', 'pignolia', 'pinyon', 'marron', 'almondmilk', 'noix', 'nuez', 'nueces', 'nuss', 'nusse', 'walnuss', 'haselnuss', 'mandel', 'mandeln',
+  'almendra', 'amande', 'mandorla', 'avellana', 'noisette', 'nocciola', 'anacardo', 'cajou', 'pistacho', 'pistache', 'pistacchio', 'marzapane',
 ]
 const FISH = [
   'salmon', 'tuna', 'cod', 'anchovy', 'sardine', 'tilapia', 'halibut', 'trout', 'mackerel', 'haddock', 'fish sauce', 'worcestershire',
   'swordfish', 'pollock', 'snapper', 'catfish', 'herring', 'bass', 'perch', 'eel', 'caviar', 'roe', 'surimi', 'seafood', 'bonito', 'dashi',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'sole', 'flounder', 'mahi mahi', 'grouper', 'monkfish', 'whitefish', 'whiting', 'branzino', 'barramundi', 'walleye', 'turbot', 'plaice', 'sprat', 'kipper', 'lox',
+  'gravlax', 'hake', 'pollack', 'rockfish', 'tilefish', 'sturgeon', 'smelt', 'unagi', 'hamachi', 'ikura', 'tobiko', 'masago', 'bottarga', 'katsuobushi', 'garum',
+  'colatura', 'nam pla', 'nuoc mam', 'patis', 'bouillabaisse', 'caesar dressing', 'bacalao', 'bacalhau', 'baccala', 'poisson', 'pescado', 'pesce', 'fisch', 'lachs',
+  'saumon', 'thon', 'atun', 'tonno', 'merluza', 'anchoa', 'anchois', 'acciuga',
 ]
-const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybean', 'soya', 'shoyu', 'teriyaki', 'hoisin', 'natto', 'bean curd', 'yuba', 'okara']
+const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybean', 'soya', 'shoyu', 'teriyaki', 'hoisin', 'natto', 'bean curd', 'yuba', 'okara',
+  // Found with the traps for generated recipes: kinds and brands that do not name it, and the word on foreign packages.
+  'soymilk', 'gochujang', 'doenjang', 'doubanjiang', 'ponzu', 'black bean sauce', 'kecap manis', 'koji', 'inari', 'aburaage', 'atsuage', 'yakisoba', 'bulgogi',
+  'sukiyaki', 'tonkatsu', 'textured vegetable protein', 'tvp', 'liquid amino', 'soja',
+]
 
 /**
  * What an excluded term also means. The tables are explicit, and nothing is

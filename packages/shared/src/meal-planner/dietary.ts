@@ -101,6 +101,11 @@ export function breaksVegDiet(mode: 'vegan' | 'vegetarian', title: string, ingre
 
 export type WordScan = 'halal' | 'kosher' | 'keto'
 const WORD_SCANS: readonly WordScan[] = ['halal', 'kosher', 'keto']
+/**
+ * Low-carb and paleo have word lists too, but only for a recipe that a model wrote (recipe-check.ts).
+ * For the family's own recipes the tag alone decides, as before: who tagged a recipe low-carb knows it.
+ */
+export type GeneratedScan = WordScan | 'low-carb' | 'paleo'
 
 /** Pork, what is made from it, and gelatin (usually pork). Sausage is left out unless qualified: "turkey sausage" cannot be told from pork. */
 const PORK = [
@@ -108,10 +113,13 @@ const PORK = [
   'coppa', 'soppressata', 'nduja', 'jamon', 'speck', 'carnitas', 'lardon', 'lardo', 'chicharron', 'chicharrones', 'sausage', 'kielbasa', 'bratwurst',
   'andouille', 'mortadella', 'bologna', 'baloney', 'hot dog', 'hotdog', 'frankfurter', 'wiener', 'liverwurst', 'wurst', 'sobrasada', 'lap cheong', 'boudin',
   'linguica', 'longaniza', 'saucisson', 'salumi', 'fatback', 'trotter', 'pig', 'hog', 'spam',
+  'marshmallow', 'jello', 'jell o', 'aspic', 'gummy', 'cerdo', 'porc', 'jambon', 'schinken', 'tocino',
 ]
 const ALCOHOL = [
   'wine', 'mirin', 'rum', 'sake', 'bourbon', 'beer', 'ale', 'lager', 'stout', 'whiskey', 'whisky', 'vodka', 'brandy', 'cognac', 'liqueur', 'sherry', 'vermouth',
   'marsala', 'champagne', 'prosecco', 'tequila', 'gin', 'schnapps', 'kirsch', 'amaretto',
+  'sangria', 'sambuca', 'limoncello', 'kahlua', 'baileys', 'triple sec', 'cointreau', 'grand marnier', 'campari', 'aperol', 'absinthe', 'pernod', 'ouzo', 'grappa', 'pisco', 'mezcal',
+  'soju', 'shaoxing', 'riesling', 'chardonnay', 'merlot', 'cabernet', 'pinot noir', 'pinot grigio', 'sauvignon', 'chianti', 'madeira', 'pilsner', 'frangelico', 'nocino', 'hard cider',
 ]
 const NOT_KOSHER = ['catfish', 'eel', 'unagi', 'anago', 'rabbit', 'hare', 'shark', 'monkfish', 'sturgeon', 'caviar', 'camel', 'horse', 'frog', 'snail', 'escargot']
 const KETO = [
@@ -120,32 +128,51 @@ const KETO = [
   'garbanzo', 'chickpea', 'lentil', 'quinoa', 'banana', 'ketchup', 'raisin',
 ]
 
+const LOW_CARB = [
+  'pasta', ...PASTA_SHAPES, 'noodle', 'bread', 'breadcrumb', 'crouton', 'panko', 'rice', 'sugar', 'potato', 'bun', 'bagel', 'tortilla', 'cracker', 'flour',
+  'oat', 'oatmeal', 'granola', 'cereal', 'corn', 'cornstarch', 'corn starch', 'cornmeal', 'polenta', 'grit', 'bulgur', 'barley', 'farro', 'millet', 'pita', 'naan',
+]
+const PALEO = [
+  ...LOW_CARB.filter((w) => w !== 'potato'), 'quinoa', 'wheat', 'rye', 'spelt', 'sorghum', 'soy', 'soy sauce', 'tofu', 'tempeh', 'edamame', 'miso', 'tamari', 'bean', 'lentil', 'chickpea',
+  'garbanzo', 'peanut', 'hummus', 'milk', 'butter', 'cheese', 'cream', 'yogurt', 'corn syrup', 'canola oil', 'soybean oil',
+]
+
 const norm = (phrase: string): string[] => phrase.split(' ').map(singularizeWord)
 const compile = (words: readonly string[], safe: readonly string[]) => ({
   words: new Set(words.map((w) => norm(w).join(' '))),
   safe: safe.map(norm),
   max: Math.max(...words.map((w) => w.split(' ').length)),
 })
-const SCANS: Readonly<Record<WordScan, ReturnType<typeof compile>>> = {
+/** Low carb stand-ins that contain a staple's name. */
+const KETO_SAFE = [
+  'cauliflower rice', 'riced cauliflower', 'broccoli rice', 'cauli rice', 'shirataki rice', 'konjac rice', 'shirataki noodle', 'konjac noodle',
+  'zucchini noodle', 'kelp noodle', 'sugar free', 'sugar snap', 'rice vinegar', 'rice wine vinegar', 'sugar substitute', 'spaghetti squash', 'no sugar added',
+  'keto bread', 'keto pasta', 'keto noodle', 'keto tortilla', 'keto bun', 'keto bagel', 'keto wrap', 'keto cracker', 'low carb bread', 'low carb pasta',
+  'low carb tortilla', 'almond flour', 'coconut flour', 'flax flour', 'lupin flour', 'sunflower flour', 'hazelnut flour', 'walnut flour', 'pecan flour',
+  'peanut flour', 'soy flour', 'sesame flour', 'green bean', 'string bean', 'vanilla bean', 'coffee bean', 'cocoa bean', 'cacao bean', 'bean sprout', 'wax bean',
+  'long bean', 'haricot vert',
+]
+const SCANS: Readonly<Record<GeneratedScan, ReturnType<typeof compile>>> = {
   halal: compile([...PORK, ...ALCOHOL], ['wine vinegar', 'rice wine vinegar', 'ginger ale', 'ginger beer', 'root beer', 'non alcoholic', 'alcohol free', 'vanilla extract']),
   kosher: compile([...PORK, ...NOT_KOSHER], []),
-  keto: compile(KETO, [
-    // Low carb stand-ins that contain a keto staple word.
-    'cauliflower rice', 'riced cauliflower', 'broccoli rice', 'cauli rice', 'shirataki rice', 'konjac rice', 'shirataki noodle', 'konjac noodle',
-    'zucchini noodle', 'kelp noodle', 'sugar free', 'sugar snap', 'rice vinegar', 'rice wine vinegar', 'sugar substitute', 'spaghetti squash', 'no sugar added',
-    'keto bread', 'keto pasta', 'keto noodle', 'keto tortilla', 'keto bun', 'keto bagel', 'keto wrap', 'keto cracker', 'low carb bread', 'low carb pasta',
-    'low carb tortilla', 'almond flour', 'coconut flour', 'flax flour', 'lupin flour', 'sunflower flour', 'hazelnut flour', 'walnut flour', 'pecan flour',
-    'peanut flour', 'soy flour', 'sesame flour', 'green bean', 'string bean', 'vanilla bean', 'coffee bean', 'cocoa bean', 'cacao bean', 'bean sprout', 'wax bean',
-    'long bean', 'haricot vert',
+  keto: compile(KETO, KETO_SAFE),
+  'low-carb': compile(LOW_CARB, KETO_SAFE),
+  paleo: compile(PALEO, [
+    ...KETO_SAFE.filter((p) => !/^(peanut|soy) flour$/.test(p)), 'almond butter', 'cashew butter', 'nut butter', 'cocoa butter', 'coconut butter', 'sunflower butter', 'apple butter',
+    'almond milk', 'coconut milk', 'cashew milk', 'coconut cream', 'cashew cream', 'cashew cheese', 'coconut yogurt', 'cassava flour', 'tapioca flour', 'arrowroot flour', 'coconut sugar',
+    'coconut amino', 'cream of tartar', 'butter lettuce', 'dairy free',
   ]),
 }
+
+/** The words and phrases a scan looks for, singular. For `recipe-check.ts`, which also looks for them misspelled. */
+export const scanWords = (kind: GeneratedScan): ReadonlySet<string> => SCANS[kind].words
 
 function tokensOf(text: string): string[] {
   return (text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[a-z]+/g) ?? []).map(singularizeWord)
 }
 
 /** The first word of the kind a recipe's title or ingredient lines show (a recipe that fits has none), or null. Safe phrases are skipped. */
-export function dietBreaker(kind: WordScan, title: string, ingredients: readonly string[]): string | null {
+export function dietBreaker(kind: GeneratedScan, title: string, ingredients: readonly string[]): string | null {
   const rule = SCANS[kind]
   for (const text of [title, ...ingredients].flatMap(readings)) {
     const t = tokensOf(text)
