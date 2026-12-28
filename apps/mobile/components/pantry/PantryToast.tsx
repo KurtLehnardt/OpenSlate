@@ -13,14 +13,17 @@ export interface ToastMessage {
 interface PantryToastProps {
   toast: ToastMessage | null;
   onDismiss: () => void;
+  /** The height of what stands at the bottom of the screen and must stay uncovered. */
+  bottomOffset?: number;
 }
 
 /**
  * A message that floats over the screen (not inside the list, where it would
- * scroll away before Undo could be tapped). Sits above the bottom safe area
+ * scroll away before Undo could be tapped). Sits above the bottom safe area,
+ * or above `bottomOffset` where that is higher (a bar already holds the inset),
  * and is a polite live region; the owner times it out and announces it.
  */
-export function PantryToast({ toast, onDismiss }: PantryToastProps) {
+export function PantryToast({ toast, onDismiss, bottomOffset = 0 }: PantryToastProps) {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   if (!toast) return null;
@@ -29,7 +32,7 @@ export function PantryToast({ toast, onDismiss }: PantryToastProps) {
       style={[
         styles.toast,
         {
-          bottom: insets.bottom + spacing.md,
+          bottom: Math.max(insets.bottom, bottomOffset) + spacing.md,
           backgroundColor: colors.surface,
           borderColor: colors.border,
           shadowColor: colors.black,

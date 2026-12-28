@@ -21,8 +21,9 @@ import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/r
 import type { Recipe } from '@skylite/shared';
 
 /**
- * All recipes manager (opened from the Meals tab). Search + tag filter, open,
- * edit and delete (with confirmation). The meal picker never offers these.
+ * All recipes manager (opened from the Meals tab and from Settings, Tasks &
+ * meals). Search + tag filter, open, edit and delete (with confirmation). The
+ * meal picker never offers these.
  * No PIN gate: deleting a recipe is ungated everywhere else too.
  */
 export default function AllRecipesScreen() {
