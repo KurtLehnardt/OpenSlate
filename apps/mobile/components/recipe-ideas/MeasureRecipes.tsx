@@ -1,14 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Share, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { CASES, measurementText, measureRecipes } from '../../lib/ai/measure-apple';
 import { logError } from '../../lib/logger';
 import { getOnDeviceModel } from '../../modules/openslate-foundation-models';
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme';
 import { Text } from '../ui/Text';
-
-const AWAKE = 'measure-recipes';
 
 /**
  * Development builds only: asks Apple's model for the recipes of 20 made-up families and counts what passes the check
@@ -42,15 +39,12 @@ export function MeasureRecipes() {
     setBusy(true);
     setText('');
     try {
-      // It takes some minutes, and a locked phone stops it.
-      await activateKeepAwakeAsync(AWAKE);
       const status = await model.statusAsync();
       const system = `${Platform.OS} ${Platform.Version}`;
       await measureRecipes(model, () => performance.now(), request.signal, (results) => setText(measurementText(results, status, system)));
     } catch (error) {
       logError('recipe-ideas', error, { op: 'measure' });
     } finally {
-      deactivateKeepAwake(AWAKE).catch(() => undefined);
       if (running.current === request) stop();
     }
   };
@@ -65,7 +59,7 @@ export function MeasureRecipes() {
       <Text style={styles.title} accessibilityRole="header">
         Measure the model (development builds)
       </Text>
-      <Text style={styles.note}>{`${CASES.length} recipes for made-up families. Only numbers are shown, and nothing is stored.`}</Text>
+      <Text style={styles.note}>{`${CASES.length} recipes for made-up families. Only numbers are shown, and nothing is stored. It takes some minutes and stops when the device locks itself.`}</Text>
       {busy ? button('Stop measuring', stop) : button('Measure', () => void start())}
       {text !== '' ? (
         <>

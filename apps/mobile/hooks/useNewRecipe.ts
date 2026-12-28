@@ -66,9 +66,8 @@ export function useNewRecipe() {
     });
     return () => app.remove();
   }, [stop]);
-  // Another screen on top, or this one gone.
+  // Another screen on top, or this panel gone: the focus effect cleans up on both.
   useFocusEffect(useCallback(() => cancel, [cancel]));
-  useEffect(() => cancel, [cancel]);
 
   const write = useCallback(
     async ({ chosen, missing, wish }: NewRecipeWish) => {

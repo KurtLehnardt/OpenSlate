@@ -4,10 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
 import { loadRecipeSource, saveRecipeSource, type RecipeSource } from '../lib/recipe-ideas/source'
-import { RECIPE_IDEAS_KEY } from './useIdeaSettings'
 
-/** Below the key of the other settings, so the db bus invalidates it with them. */
-const RECIPE_SOURCE_KEY = [...RECIPE_IDEAS_KEY, 'source'] as const
+/** Below RECIPE_IDEAS_KEY, so the db bus invalidates it with the other settings. */
+const RECIPE_SOURCE_KEY = ['recipe-ideas', 'source'] as const
 
 /** What writes new recipes on this device. 'off' until read, and when it cannot be read. */
 export function useRecipeSource(): { source: RecipeSource; setSource: (source: RecipeSource) => Promise<void> } {
