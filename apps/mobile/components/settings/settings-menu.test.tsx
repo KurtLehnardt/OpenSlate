@@ -415,7 +415,7 @@ describe('More: split layout', () => {
     state.kroger = false
     const off = mount(createElement(MoreScreen))
     off.act(() => button(masterOf(off.host), 'Tasks & meals').click())
-    expect(labels(masterOf(off.host))).toEqual(['Back to More', 'Routines', 'Meal planning', 'Meal categories', 'All recipes'])
+    expect(labels(masterOf(off.host))).toEqual(['Back to More', 'Routines', 'Meal planning', 'Meal categories', 'Recipe ideas', 'All recipes'])
     off.unmount()
 
     state.kroger = true

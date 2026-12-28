@@ -147,6 +147,8 @@ When one to three things are missing, a second line names them: "To buy: chicken
 
 ### 4.6 Empty and small cases
 
+On the Meals tab an empty case never takes room above the week: there is no line. The sheet "More ideas" shows the text when it is open while the case arises, and "Show them again" is also in the settings.
+
 | Case | What is shown |
 |---|---|
 | No recipes | "Add a few recipes and OpenSlate can suggest dinner." with "Add a recipe" |
@@ -157,7 +159,7 @@ When one to three things are missing, a second line names them: "To buy: chicken
 | Dinner is planned already | No suggestion for that day |
 | The dinner category is hidden | No suggestion at all |
 | A recipe has no readable ingredients | Can appear, without a stock sentence |
-| An error in the engine | No suggestion strip. The error goes to the log. The screen works as before |
+| An error in the engine | No suggestion line. The error goes to the log. The screen works as before |
 
 ### 4.7 Speed on the 6th generation iPad
 
@@ -183,7 +185,23 @@ Four rules follow:
 1. Staples go into the analyzer as pantry entries. They are never compared line by line for all recipes. The keys of every pantry item are kept, and a line is compared by its keys: parsing the line again for each pantry item took 894 ms with 150 items and everything else kept.
 2. The parse cache and the result of the allergy scan are kept in memory, keyed by the recipe's id and `updated_at` and by the diet settings. A change to one recipe recalculates one recipe.
 3. The kept lines and names start new above a limit, so that edits do not pile up.
-4. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the strip is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
+4. The first calculation runs after the screen has been drawn, in pieces of at most 8 ms, and gives way to touches. Until it is done the line is absent. It does not show a spinner and it does not push other content down while somebody is touching the screen.
+
+PR 3 adds the history and the reading of the rows. Same tool, 300 recipes with 2,962 different ingredient lines, 1,116 meals and two repeats in the past year, median of 5 runs on a busy Mac, 60 to 300 pantry items:
+
+| What | Work | Pieces | Longest piece |
+|---|---|---|---|
+| First time | about 700 ms | about 125 | 8 ms |
+| Again, everything kept | about 30 ms | | 7 ms |
+| Other food settings | about 330 ms | | |
+| One recipe changed | about 30 ms | | |
+| Nothing changed | nothing is calculated | | |
+
+A piece stops at 6 ms, which leaves room for one longer step. An earlier version of this table said 160 ms for the first time. Its recipes shared a few hundred lines, and nearly all of the work is the parsing of lines that were not seen before. A single step took up to 3 ms on the Mac, so on the iPad one step can be longer than a piece should be. That is what the measurement there must show.
+
+Every calculation on a device writes one line, step `ideas`, to `Documents/calendar-trace.log`: `work` (ms), `longest` (ms, the longest piece), `pieces`, `ms` (from the start to the result, with the pauses), `first`, and the numbers of recipes and pantry items. Read it with `xcrun devicectl device copy from --device <id> --domain-type appDataContainer --domain-identifier <bundle id> --source Documents/calendar-trace.log --destination <file>`. The file is written about a second after the line and holds the current start of the app.
+
+The meal history is read in five parts, so that no part holds up the screen, and all of them in one transaction, so that a meal written meanwhile is not missed. Until the transaction ends every other read and write of the app waits: about 8 ms on the Mac for 1,116 meals (5 ms for the statements, 3 ms for reading the rows in Hermes). The step `history` in the same file has this time as `ms`, with `meals`, `series` and `forPlan` (Plan my week, not the suggestions).
 
 Budgets, measured on the real iPad before PR 3 is merged with 300 recipes: no frame longer than 32 ms because of this work, a warm result within 300 ms, the first result within 5 s of the first drawing. If the first result takes longer, PR 3 stores the parsed lines in a cache file.
 
@@ -195,13 +213,17 @@ All wording is final unless the owner changes it. "Wall" is the iPad in landscap
 
 It appears in three places, and always means the same list.
 
-**Meals tab.** A strip above the week, only in the current week, for the first empty dinner of today or tomorrow. Today counts until 20:00. The heading is "Suggested for tonight" or "Suggested for tomorrow".
+**Meals tab.** One slim line above the week, only in the current week, for the first empty dinner of today or tomorrow. Today counts until 20:00. An earlier version of this section had three large cards here. The owner decided on 2026-12-27 against anything large above the week: the wall iPad shows all seven days, and the line must leave them there.
 
-- Wall: three cards side by side, each with the picture if there is one, the title (22 pt, two lines), the reason, and "Plan it".
-- iPhone: one card with "1 of 3", swiped or moved with "Another idea". VoiceOver gets the button, not the swipe.
-- A tap on the card opens the recipe. "Plan it" writes the dinner through the same code as the picker, so the calendar event and the rules for existing meals stay the same. A toast says "Beef stew is planned for tonight." with "Undo".
-- The menu "..." has "Not tonight" (gone until tomorrow, on this device), "Never suggest" (adds the recipe to a list on this device, reversible in the settings) and "Hide suggestions".
-- Below the cards: "What can I make?"
+- The line has the heading "Suggested for tonight" or "Suggested for tomorrow" with the reason beside it, the dish below it, and the buttons "Plan it" and "More ideas". It is 53 pt high on an iPad and 49 pt on an iPhone. The wall iPad (1024x768) still shows seven whole days with compact spacing, and six with roomy spacing. The line is the first row inside the scrolling week.
+- Where the room is small, the reason goes first (VoiceOver still reads it, and the sheet shows it), then "More ideas" becomes three dots. Only with very large text on a phone do the buttons stand below the dish.
+- A tap on the dish opens the recipe.
+- "More ideas" opens a sheet with the three ideas as cards: the picture if there is one, the title, the reasons, what is to buy, and "Plan it". The menu "..." of a card has "Not tonight" ("Not tomorrow"; gone until the day of that dinner is over, on this device), "Never suggest" (adds the recipe to a list on this device, reversible in the settings) and "Hide suggestions", with "Undo". Below the cards: "What can I make?" (PR 5).
+- "Plan it" writes the dinner through the same code as the picker, which makes no calendar event. In the same transaction it looks again at what is stored: a dinner or a repeating dinner on that day stays, and a recipe that no longer fits the food settings, or is no dinner any more, is not planned, nor is anything for a day that is over. The toast names the reason. The check fails closed. A toast says "Beef stew is planned for tonight." with "Undo", which leaves a dinner alone that somebody changed since. For one second after a plan another tap does nothing, because the idea for tomorrow takes the place of the one for tonight.
+- An idea is held against the food settings, its recipe and the day at every drawing. When one of them changes, the idea leaves in the same drawing, before the new calculation is done.
+- When a diet in the settings is unknown and so not enforced, the line says "Check your food settings." in place of the reason, and the sheet says which one. When the family has food rules and a suggested recipe has no ingredients, or some that cannot be read, the line and the card say "Ingredients not known.", because the rules had nothing to look at. Where the reason has no room beside the heading, these two sentences take the place of the heading: they are never cut off.
+- When the dinner is planned elsewhere while the sheet is open, the sheet closes and a toast says so. It closes without a toast when dinner is hidden, when suggestions are turned off, or at 20:00 when tomorrow has a dinner. At midnight it stays.
+- There is no line when the dinners of today and tomorrow are planned, when nothing can be suggested, when suggestions are off, or in another week. Then neither the history of the year nor the pantry is read for it, and nothing is calculated.
 
 **Today, dinner tile.** Today shows "Not planned" with "Plan" when there is no dinner (PR #502). With this feature that state becomes:
 
@@ -216,7 +238,7 @@ The tile shows one idea and one sentence, because of its size. "Another idea" st
 
 ### 5.2 "What can I make?"
 
-A new screen, `app/recipe/ideas.tsx`. It opens from the strip, from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
+A new screen, `app/recipe/ideas.tsx`. It opens from the sheet "More ideas", from the Recipes screen, from the Pantry screen, and from an empty dinner in the picker. In the table of routes of the Today spec (section 7) it is a screen where the return to Today must wait, because it can hold a list somebody is correcting.
 
 > **What can I make?**\
 > [From the pantry] [Type] [Speak] [Photo]
@@ -623,7 +645,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 **Journeys** (`integration/journeys/recipe-ideas.test.tsx` and `recipe-ai.test.tsx`):
 1. An empty dinner: three ideas, "Plan it", the dinner is there, Undo removes it.
 2. "Not tonight" on one device: gone until tomorrow, back after midnight.
-3. Allergy on: the recipe disappears from the strip, the tile, the ideas and Swap.
+3. Allergy on: the recipe disappears from the line, the sheet, the tile, the ideas and Swap.
 4. Next week is planned on Sunday: nothing of this week is repeated.
 5. Leftovers are saved, offered first, planned, used up. They never appear as an ingredient or on a shopping list.
 6. Heart: a backup and a restore keep it. A device with the older version keeps the tag.
@@ -658,7 +680,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 |---|---|---|---|---|---|---|
 | 1. The planner knows the past, and favorites | Load the history once and give it to Plan my week. A heart on the recipe, stored as a tag | `lib/recipe-ideas/history.ts`, `hooks/useMealPlanReview.ts`, `lib/meal-plan/{apply,review}.ts`, `app/recipe/{[id],index}.tsx`, `packages/shared/src/meal-planner/planner.ts` (one tag) | sonnet | no | no | Journeys 4 and 6. A favorite is preferred in Plan my week |
 | 2. The scoring | `suggestMeals`, `eligibility.ts`, the sentences, the example as a test. Nothing visible | `packages/shared/src/meal-planner/{suggest,eligibility,reasons}.ts`, `planner.ts` | opus | no | no | All planner tests pass unchanged. The numbers of 4.4. Same output in Hermes |
-| 3. Suggested for tonight, on Meals | The strip, Plan it, Not tonight, the settings page, work in small pieces | `lib/recipe-ideas/{stock,suggestions,store}.ts`, `hooks/useSuggestions.ts`, `components/recipe-ideas/*`, `app/(tabs)/meals/index.tsx`, `app/settings/recipe-ideas.tsx`, `lib/settings/menu.ts` | opus | no | no | Journeys 1 to 3. Every row of 4.6. Speed on the real iPad |
+| 3. Suggested for tonight, on Meals | The line and its sheet, Plan it, Not tonight, the settings page, work in small pieces | `lib/recipe-ideas/{stock,suggestions,store}.ts`, `hooks/useSuggestions.ts`, `components/recipe-ideas/*`, `app/(tabs)/meals/index.tsx`, `app/settings/recipe-ideas.tsx`, `lib/settings/menu.ts` | opus | no | no | Journeys 1 to 3. Every row of 4.6. Speed on the real iPad |
 | 4. Suggested for tonight, on Today | The "Not planned" state of the dinner tile | `components/today/DinnerTile.tsx`, `lib/today/dinner.ts`, `docs/specs/today-screen.md` | sonnet | no | no | Readable from 1.5 m. With suggestions off, the tile is as before |
 | 5. What can I make? | The screen, chips, pantry and typing, close matches, `ideaCapabilities` | `app/recipe/ideas.tsx`, `components/recipe-ideas/IngredientChips.tsx`, `lib/recipe-ideas/{chosen,capabilities}.ts`, `packages/shared/src/meal-planner/close-match.ts` | sonnet | no | no | Journey 7. The route is in the list of the Today spec once that list exists |
 | 6. Leftovers | Save, offer first, used up, the adapter | `components/meals/SaveLeftoversSheet.tsx`, `lib/recipe-ideas/{leftovers,stock}.ts`, `lib/pantry-view.ts` | sonnet | no | no | Journey 5 |
