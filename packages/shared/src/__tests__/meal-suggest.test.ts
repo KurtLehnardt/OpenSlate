@@ -20,6 +20,7 @@ import {
   type VersionedRecipe,
 } from '../meal-planner'
 import { pantryCoversIngredient } from '../ingredients'
+import { ingredientKeys, keysCover } from '../ingredients/parse'
 import { createAnalyzer } from '../meal-planner/analyze'
 import { findHermes, runBodyInHermes, srcPath } from './fixtures/hermes-harness'
 import { household, lcg, shuffled } from './fixtures/households'
@@ -791,6 +792,9 @@ describe('the parts of the planner that the suggestions share', () => {
       if (found.length > 0) covered++
     }
     expect(covered).toBeGreaterThan(100)
+    // Whole words only: both are "tomato" when matched, and "deseeded" holds the letters of "seeded".
+    const covers = (pantryName: string, name: string) => keysCover(ingredientKeys(pantryName), ingredientKeys(name))
+    expect([covers('seeded tomatoes', 'tomatoes'), covers('deseeded tomatoes', 'seeded tomatoes')]).toEqual([true, false])
   })
 })
 
