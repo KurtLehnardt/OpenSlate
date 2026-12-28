@@ -355,6 +355,18 @@ describe('journey 7: what can I make', () => {
     expect(app.screen.queryByText('Or pick a recipe:')).toBeNull()
   })
 
+  it('does not say that shopping is needed, or that it is ready, for a line that only a person can check', async () => {
+    const app = await renderApp({ seed: seed([['eggs']], [['Nog', ['2 eggs', '½']], ['Custard', ['2 eggs', '2 cups']]]), now: NOW })
+    await app.navigate('/recipe/ideas')
+    await app.type('Add an ingredient', 'eggs')
+    await app.press('Show ideas')
+
+    expect(app.screen.getByText('Check first')).toBeTruthy()
+    expect(app.screen.getByText(/Not every ingredient is on hand\./)).toBeTruthy()
+    expect(app.screen.getByText(/Not every line could be read\./)).toBeTruthy()
+    for (const heading of ['Ready to cook', '1 to 3 things to buy']) expect(app.screen.queryByText(heading)).toBeNull()
+  })
+
   it('says when the food settings leave nothing', async () => {
     const app = await renderApp({ seed: seed([], [RECIPES[3]]), now: NOW })
     await app.navigate('/recipe/ideas')

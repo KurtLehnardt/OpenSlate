@@ -189,7 +189,7 @@ describe('the ideas', () => {
     ])
     expect(groups.map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
       ['Ready to cook', ['b', 'f']],
-      ['Check the ingredients', ['e']],
+      ['Check first', ['e']],
       ['1 to 3 things to buy', ['c', 'd']],
       ['More to buy', ['a']],
     ])
@@ -197,11 +197,11 @@ describe('the ideas', () => {
   })
 
   it('are not ready while a line is not on hand, and are not said to need shopping either', () => {
-    // "salt to taste" is not on hand, and nobody can buy "to taste".
+    // A line of only "½" is not on hand, and there is nothing to buy for it.
     const short = idea('a', [], { stock: { have: 1, total: 2 } })
     expect(ideaGroups([short, idea('b', [], { stock: { have: 2, total: 2 } })]).map((g) => [g.title, g.ideas.map((i) => i.recipeId)])).toEqual([
       ['Ready to cook', ['b']],
-      ['Check the ingredients', ['a']],
+      ['Check first', ['a']],
     ])
     expect(ideaLines(short)).toEqual(['Not every ingredient is on hand.'])
   })
