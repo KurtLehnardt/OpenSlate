@@ -131,12 +131,14 @@ describe('starting', () => {
     expect(s.now().at).toBe('listening')
   })
 
-  it('the microphone stays off when the app does not come back or the screen is covered', async () => {
+  it('the microphone stays off when the app does not come back or the screen is covered, and that is said', async () => {
     const s = setUp()
     s.app.clear = false
     s.listening.start()
-    await pass(5000)
-    expect(s.now()).toEqual({ at: 'idle' })
+    await pass(1400)
+    expect(s.now()).toEqual({ at: 'starting' })
+    await pass(200)
+    expect(s.now()).toEqual({ at: 'failed', why: 'covered' })
     expect(s.speech.calls).not.toContain('start')
     await isOver(s)
   })

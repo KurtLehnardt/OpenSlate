@@ -22,6 +22,7 @@ export function problemText(state: Extract<ListeningState, { at: 'refused' | 'fa
     return { text: `OpenSlate may not use ${what}. Allow it in the Settings app to speak, or type instead.`, settings: true }
   }
   if (state.why === 'call') return { text: 'The microphone is in use, perhaps by a call. Try again after it.', settings: false }
+  if (state.why === 'covered') return { text: 'The microphone is off, because OpenSlate was not in front. Tap Speak to try again.', settings: false }
   if (state.why === 'dictation') {
     return { text: 'Speech recognition on this device is off. In the Settings app, open General, Keyboard, and turn on Dictation. Then try again.', settings: false }
   }

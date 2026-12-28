@@ -5,6 +5,7 @@
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 import { FakeSpeech } from '../../components/testing/fake-speech'
+import type { SpeechPermissions } from '../../modules/openslate-speech'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 import type { AppStateName, World } from '../harness/world'
@@ -16,13 +17,16 @@ const RECIPES: Array<[string, string[]]> = [
   ['Milk soup', ['4 cups milk', '2 eggs']],
   ['Shrimp eggs', ['2 eggs', '200 g shrimp']],
 ]
+const FULL = ['Flour', 'Rice', 'Beans', 'Pasta', 'Onions', 'Potatoes', 'Carrots', 'Apples', 'Bananas', 'Oats']
 const SETTINGS = JSON.stringify({ meal_plan: { exclude_ingredients: ['shellfish'] } })
 
+/** "Whole milk|2026-10-15" expires on that day. */
 const seed =
   (pantry: string[] = []): SeedFn =>
   async (ctx) => {
     await seedHousehold(ctx)
     const household_id = (await ctx.repos.households.get())!.id
+    await ctx.repos.lists.create({ household_id, name: 'Groceries', list_type: 'shopping' })
     await ctx.driver.run('UPDATE households SET settings = ?', [SETTINGS])
     for (const [title, lines] of RECIPES) {
       await ctx.repos.recipes.create({
@@ -35,7 +39,10 @@ const seed =
         source: 'manual',
       })
     }
-    for (const name of pantry) await ctx.repos.pantry.upsert({ household_id, name })
+    for (const item of pantry) {
+      const [name, expires_on] = item.split('|')
+      await ctx.repos.pantry.upsert({ household_id, name, ...(expires_on ? { expires_on } : {}) })
+    }
   }
 
 async function openScreen(speech: FakeSpeech, opts: { pantry?: string[]; natives?: (w: World) => void } = {}): Promise<App> {
@@ -142,6 +149,77 @@ describe('journey 8: speaking', () => {
     expect([chosen(app), missing(app)]).toEqual([['that green stuff', 'rice', 'eggs'], []])
   })
 
+  it('"no milk" also takes a chip from the pantry off, but none that a person typed', async () => {
+    const speech = new FakeSpeech()
+    const app = await openScreen(speech, { pantry: ['Whole milk|2026-10-15', 'Oat milk|2026-10-15', ...FULL] })
+    expect(chosen(app).sort()).toEqual(['Oat milk', 'Whole milk'])
+    await app.press('Type')
+    await app.type('Add an ingredient', 'skim milk')
+    await app.press('Add')
+    await app.press('Speak')
+    await say(app, speech, 'eggs, no milk')
+    await app.press('Done')
+    expect(chosen(app).sort()).toEqual(['Oat milk', 'eggs', 'skim milk'])
+    expect(missing(app)).toEqual(['milk'])
+  })
+
+  it('the pantry is opened later: what is missing is not chosen, and a tap on it brings it back', async () => {
+    const speech = new FakeSpeech()
+    const app = await openScreen(speech, { pantry: ['Milk|2026-10-15', 'Rice|2026-10-15'] })
+    await app.press('Speak')
+    await say(app, speech, 'eggs, no milk')
+    await app.press('Done')
+    await app.press('From the pantry')
+    expect([chosen(app), missing(app)]).toEqual([['eggs', 'Rice'], ['Milk']])
+    await app.press('Milk, not chosen')
+    expect([chosen(app), missing(app)]).toEqual([['eggs', 'Rice', 'Milk'], []])
+  })
+
+  it('text that is still in the field counts at "Show ideas", and is no longer missing', async () => {
+    const speech = new FakeSpeech()
+    const app = await openScreen(speech)
+    await app.press('Speak')
+    await say(app, speech, 'eggs, no spinach')
+    await app.press('Done')
+    await app.press('Type')
+    await app.type('Add an ingredient', 'spinach')
+    await app.press('Show ideas')
+    expect([chosen(app), missing(app)]).toEqual([['eggs', 'spinach'], []])
+    expect(ideas(app)[0]).toMatch(/^Omelet\. You have everything/)
+  })
+
+  it('a chip that was corrected stays corrected when the recipes or the pantry change', async () => {
+    const speech = new FakeSpeech()
+    const app = await openScreen(speech)
+    await app.press('Speak')
+    await say(app, speech, 'eggs, flour, no milk')
+    await app.press('Done')
+    await app.press('flour, chosen')
+    await app.press("milk, you don't have it")
+    await app.press('Show ideas')
+    // The names that the app knows are read again.
+    await app.press('Add these to the pantry')
+    await app.waitForIdle()
+    expect(app.db.all('SELECT name FROM pantry_items')).toEqual([{ name: 'eggs' }])
+    expect([chosen(app), missing(app)]).toEqual([['eggs'], []])
+  })
+
+  it('what was said to be missing is added to the shopping list, although the pantry has it', async () => {
+    const speech = new FakeSpeech()
+    const app = await openScreen(speech, { pantry: ['Milk'] })
+    await app.press('Speak')
+    await say(app, speech, 'eggs, flour, no milk')
+    await app.press('Done')
+    await app.press('Show ideas')
+    await app.press(/^Pancakes\./)
+    await app.press('Add missing to list')
+    await app.waitForIdle()
+    expect(app.screen.text()).toContain('Left out: 2 on hand')
+    await app.press('Add 1 item to the list')
+    await app.waitForIdle()
+    expect(app.db.all('SELECT text FROM list_items')).toEqual([{ text: '1 cup milk' }])
+  })
+
   it('it stops after 3 seconds of silence, and says when it heard nothing', async () => {
     const speech = new FakeSpeech()
     const app = await openScreen(speech)
@@ -186,6 +264,58 @@ describe('permission', () => {
     expect(app.natives.openedUrls).toHaveLength(1)
     await app.press('Type')
     expect(app.screen.text()).not.toContain('OpenSlate may not use the microphone.')
+  })
+})
+
+describe('the microphone stays off', () => {
+  /** The permission question is up. What happens then, and then it is answered. */
+  const answeredAfter = async (happens: (app: App) => Promise<void>): Promise<[App, FakeSpeech]> => {
+    let answer = (_: SpeechPermissions) => {}
+    const speech = Object.assign(new FakeSpeech(), { permissions: new Promise<SpeechPermissions>((resolve) => (answer = resolve)) })
+    const app = await openScreen(speech, { natives: (w) => void (w.screenReader = false) })
+    await app.press('Speak')
+    expect(speech.calls).toEqual(['ask'])
+    await happens(app)
+    await act(async () => answer({ microphone: 'granted', speech: 'granted' }))
+    return [app, speech]
+  }
+
+  it('when the app does not come back after the question, and that is said', async () => {
+    const [app, speech] = await answeredAfter((app) => appState(app, 'inactive'))
+    await app.advance(1000)
+    expect(app.screen.text()).toContain('One moment...')
+    await app.advance(1000)
+    expect(speech.calls).toEqual(['ask'])
+    expect(app.screen.text()).toContain('The microphone is off, because OpenSlate was not in front.')
+    expect(app.natives.announcements).toEqual(['The microphone is off, because OpenSlate was not in front. Tap Speak to try again.'])
+    await appState(app, 'active')
+    expect(speech.microphone).toBeNull()
+    await calendarSettles(app)
+  })
+
+  it('when something covers the screen already', async () => {
+    const speech = new FakeSpeech()
+    const app = await openScreen(speech)
+    const { presentation } = await import('../../lib/screensaver/presented')
+    let close = () => {}
+    await act(async () => void (close = presentation.register()))
+    await app.press('Speak')
+    await app.advance(2000)
+    expect(speech.calls).toEqual(['ask'])
+    expect(app.screen.text()).toContain('The microphone is off')
+    await act(async () => close())
+    await calendarSettles(app)
+  })
+
+  it('but goes on when the app is back in time', async () => {
+    const [app, speech] = await answeredAfter((app) => appState(app, 'inactive'))
+    await app.advance(500)
+    expect(speech.microphone).toBeNull()
+    await appState(app, 'active')
+    await app.advance(200)
+    expect(speech.microphone).not.toBeNull()
+    await app.press('Done')
+    await calendarSettles(app)
   })
 })
 

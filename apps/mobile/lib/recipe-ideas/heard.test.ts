@@ -25,6 +25,33 @@ describe('the words heard so far', () => {
     expect(all(["We don't have any milk"], ['Eggs'], ['Eggs and rice'])).toBe("We don't have any milk, Eggs and rice")
   })
 
+  it('a "no" is never lost when the text starts again without the sign for it', () => {
+    expect(all(['No milk'], ['Eggs'], ['Eggs and rice'])).toBe('No milk, Eggs and rice')
+    expect(all(['No milk'], ['Eggs and spinach'])).toBe('No milk, Eggs and spinach')
+    expect(all(['No milk, no cheese'], ['No butter'])).toBe('No milk, no cheese, No butter')
+    expect(all(['Eggs, no milk'], ['Eggs and rice'])).toBe('Eggs, no milk, Eggs and rice')
+    expect(all(["We don't have"], ['Milk'])).toBe("We don't have, Milk")
+    expect(all(["We don't have"], ['Milk and eggs and rice'])).toBe("We don't have, Milk and eggs and rice")
+    expect(all(['Eggs and rice'], ['Milk'])).toBe('Eggs and rice, Milk')
+    expect(all(['Eggs, no milk'], ['Eggs and milk'])).toBe('Eggs, no milk, Eggs and milk')
+    for (const said of [['No milk', 'Eggs'], ['No milk', 'Milk'], ['Eggs no milk', 'Eggs milk'], ["We don't have", 'Milk'], ['Without milk or cheese', 'Rice and eggs']]) {
+      const { have } = splitSpoken(all(...said.map((s): [string] => [s])))
+      expect(have.map((h) => h.name.toLowerCase()), said.join(' / ')).not.toContain('milk')
+    }
+  })
+
+  it('a second thought about the same words is no new start', () => {
+    expect(all(['No'], ['Noodles'], ['Noodles and rice'])).toBe('Noodles and rice')
+    expect(all(['Know milk'], ['No milk'])).toBe('No milk')
+    expect(all(['No mill'], ['No milk'])).toBe('No milk')
+    expect(all(['No bread'], ['No breadcrumbs'])).toBe('No breadcrumbs')
+    expect(all(['Eggs no milk'], ['Eggs, no milk, rice'])).toBe('Eggs, no milk, rice')
+    // Three or four words, half of them left, and the same first word.
+    expect(all(['Eggs and spin itch'], ['Eggs spinach'])).toBe('Eggs spinach')
+    // Three words are long enough for a new start with another first word.
+    expect(all(['Rice and beans'], ['Beans'])).toBe('Rice and beans, Beans')
+  })
+
   it('an empty text changes nothing, and an empty end closes the part', () => {
     expect(all(['Eggs'], [''], ['Eggs and rice'])).toBe('Eggs and rice')
     expect(all(['Eggs'], ['', true], ['Rice'])).toBe('Eggs, Rice')

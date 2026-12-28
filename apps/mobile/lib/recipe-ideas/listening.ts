@@ -32,7 +32,7 @@ export type ListeningState =
   | { at: 'finishing'; text: string }
   | { at: 'heard'; text: string }
   | { at: 'refused'; what: 'microphone' | 'speech'; restricted: boolean }
-  | { at: 'failed'; why: 'call' | 'dictation' | 'error' }
+  | { at: 'failed'; why: 'call' | 'dictation' | 'covered' | 'error' }
 
 /** Why a listening ends from outside: `inactive` is Control Center, a call or the app switcher, `covered` the screensaver or a sheet. */
 export type Interruption = 'inactive' | 'background' | 'covered'
@@ -150,7 +150,8 @@ export function createListening(deps: ListeningDeps): Listening {
     await deps.sayFirst()
     const clear = await untilClear()
     if (id !== mine) return
-    if (!clear) return settle({ at: 'idle' })
+    // The person allowed it and waits. Without a word they would talk to a microphone that is off.
+    if (!clear) return settle({ at: 'failed', why: 'covered' })
 
     events = [
       speech.addListener('onSpeechText', (e) => {

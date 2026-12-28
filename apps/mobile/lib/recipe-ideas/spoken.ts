@@ -104,6 +104,9 @@ function foods(): Lookup {
   return fixed
 }
 
+/** Whether it is on the fixed list. */
+export const isCommonFood = (name: string): boolean => foods().has(chosenKey(name))
+
 const lastFamily: { known?: KnownNames; names: Lookup } = { names: new Map() }
 /** The family's own names. */
 function familyNames(known: KnownNames | undefined): Lookup {
