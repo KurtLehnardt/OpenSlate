@@ -11,10 +11,12 @@ const native = vi.hoisted(() => ({ module: null as null | { recognizeAsync: Retu
 
 vi.mock('expo-image-picker', () => picker)
 vi.mock('react-native', () => ({ Linking: linking }))
+vi.mock('expo-file-system', async () => (await import('../../lib/db/testing/fake-fs')).fakeExpoFileSystem)
 vi.mock('../../lib/backup/cache-files', () => cache)
 vi.mock('../../modules/openslate-text-recognition', () => ({ getTextRecognition: () => native.module }))
 
-import { currentImportFeatures, openAppSettings, photoRecognitionAvailable, pickRecipePhotoText } from './importPhoto'
+import { currentImportFeatures, openAppSettings, openPhotoPages, photoRecognitionAvailable, pickPagePhotos, pickRecipePhotoText } from './importPhoto'
+import { fakeFs } from '../../lib/db/testing/fake-fs'
 
 const asset = (uri = 'file:///cache/ImagePicker/p.jpg') => ({ canceled: false, assets: [{ uri }] })
 const recognised = { width: 100, height: 100, blocks: [{ text: 'Soup', x: 0.1, y: 0.1, width: 0.5, height: 0.05, confidence: 1 }] }
@@ -71,6 +73,80 @@ describe('pickRecipePhotoText', () => {
 
   it('reports availability when the module is present', () => {
     expect(photoRecognitionAvailable()).toBe(true)
+  })
+})
+
+describe('pickPagePhotos', () => {
+  const several = (...uris: string[]) => ({ canceled: false, assets: uris.map((uri) => ({ uri })) })
+
+  it('lets the library give as many photos as there is room for, in the order they are tapped', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue(several('file:///a.jpg', 'file:///b.jpg'))
+    expect(await pickPagePhotos('library', 4)).toEqual({ kind: 'picked', uris: ['file:///a.jpg', 'file:///b.jpg'] })
+    expect(picker.launchImageLibraryAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 4, orderedSelection: true, allowsEditing: false, exif: false })
+    )
+    // The files belong to the caller now.
+    expect(cache.deleteFileQuietly).not.toHaveBeenCalled()
+  })
+
+  it('takes one photo when there is room for one, or with the camera', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue(asset())
+    await pickPagePhotos('library', 1)
+    expect(picker.launchImageLibraryAsync).toHaveBeenCalledWith(expect.objectContaining({ allowsMultipleSelection: false }))
+    picker.launchCameraAsync.mockResolvedValue(asset('file:///c.jpg'))
+    expect(await pickPagePhotos('camera', 4)).toEqual({ kind: 'picked', uris: ['file:///c.jpg'] })
+    expect(picker.launchCameraAsync).toHaveBeenCalledWith(expect.objectContaining({ allowsMultipleSelection: false }))
+  })
+
+  it('says why there is no photo', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue({ canceled: true, assets: null })
+    expect(await pickPagePhotos('library', 4)).toEqual({ kind: 'cancelled' })
+    picker.requestCameraPermissionsAsync.mockResolvedValue({ granted: false })
+    expect((await pickPagePhotos('camera', 4)).kind).toBe('denied')
+    expect(picker.launchCameraAsync).not.toHaveBeenCalled()
+    native.module = null
+    expect((await pickPagePhotos('library', 4)).kind).toBe('unavailable')
+    expect(picker.launchImageLibraryAsync).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes the copies of a picker that failed halfway', async () => {
+    fakeFs.reset()
+    fakeFs.dirs.add('/cache/ImagePicker')
+    picker.launchImageLibraryAsync.mockImplementation(async () => {
+      fakeFs.files.set('/cache/ImagePicker/half.jpg', 1)
+      throw new Error('no copy')
+    })
+    expect((await pickPagePhotos('library', 4)).kind).toBe('error')
+    expect(cache.deleteFileQuietly.mock.calls.map(([f]) => f.uri)).toEqual(['/cache/ImagePicker/half.jpg'])
+  })
+})
+
+describe('openPhotoPages', () => {
+  it('reads with the native recogniser and removes the file', async () => {
+    const pages = openPhotoPages()
+    pages.add(['file:///a.jpg'])
+    await pages.readWaiting()
+    expect(pages.get()[0]).toMatchObject({ state: 'read', text: 'Soup', uri: null })
+    expect(cache.deleteFileQuietly).toHaveBeenCalledWith('file:///a.jpg')
+  })
+
+  it('waits for a picture that a closed screen is still reading', async () => {
+    let end = () => {}
+    native.module!.recognizeAsync.mockImplementationOnce(() => new Promise((resolve) => (end = () => resolve(recognised))))
+    const first = openPhotoPages()
+    first.add(['file:///a.jpg'])
+    const left = first.readWaiting()
+    await new Promise((r) => setImmediate(r))
+    first.close()
+    const second = openPhotoPages()
+    second.add(['file:///b.jpg'])
+    const read = second.readWaiting()
+    await new Promise((r) => setImmediate(r))
+    expect(native.module!.recognizeAsync).toHaveBeenCalledTimes(1)
+    end()
+    await Promise.all([left, read])
+    expect(native.module!.recognizeAsync).toHaveBeenCalledTimes(2)
+    expect(second.get()[0].state).toBe('read')
   })
 })
 

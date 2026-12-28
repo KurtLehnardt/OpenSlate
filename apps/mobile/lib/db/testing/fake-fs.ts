@@ -7,6 +7,8 @@
 export const fakeFs = {
   /** File uri -> size. */
   files: new Map<string, number>(),
+  /** File uri -> what text() reads. */
+  texts: new Map<string, string>(),
   dirs: new Set<string>(),
   /** Directory uris whose delete() throws. */
   failDirDelete: new Set<string>(),
@@ -18,6 +20,7 @@ export const fakeFs = {
   mtimes: new Map<string, number>(),
   reset(): void {
     this.files.clear()
+    this.texts.clear()
     this.dirs.clear()
     this.failDirDelete.clear()
     this.failMove.clear()
@@ -50,6 +53,10 @@ class File {
   }
   get modificationTime() {
     return fakeFs.files.has(this.uri) ? (fakeFs.mtimes.get(this.uri) ?? 0) : null
+  }
+  async text() {
+    if (!fakeFs.files.has(this.uri)) throw new Error('missing')
+    return fakeFs.texts.get(this.uri) ?? ''
   }
   copy(dest: File) {
     if (!fakeFs.files.has(this.uri)) throw new Error('missing source')

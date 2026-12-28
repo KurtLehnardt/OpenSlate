@@ -17,9 +17,9 @@ export interface ImportSource {
 /** Every entry in menu order, shown or not. */
 export const IMPORT_SOURCES: readonly ImportSource[] = [
   { id: 'paste', label: 'Paste text', hint: 'Paste a recipe you copied' },
-  { id: 'file', label: 'From a file', hint: 'Choose a plain text or Markdown file' },
+  { id: 'file', label: 'From a file', hint: 'Choose a plain text or Markdown file, with one recipe or several' },
   { id: 'web', label: 'From a web page', hint: 'Fetch a recipe from a link' },
-  { id: 'photo', label: 'From a photo', hint: 'Read a recipe from a picture, on this device' },
+  { id: 'photo', label: 'From a photo', hint: 'Read a recipe from pictures of its pages, on this device' },
 ]
 
 export type ImportFeatures = Readonly<Record<ImportSourceId, boolean>>
