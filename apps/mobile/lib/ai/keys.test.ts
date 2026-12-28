@@ -63,10 +63,12 @@ describe('the key of an AI provider', () => {
 
   it('is in no result and no log when the Keychain fails', async () => {
     secure.failSet = true
-    const result = await store.save('anthropic', DUMMY_KEY)
+    // In a form the logger does not know, so this does not pass only because the logger blanked it.
+    const plain = 'dummy.not.a.real.key.5555'
+    const result = await store.save('anthropic', plain)
     expect(result).toMatchObject({ code: 'storage_not_ready' })
     expect(warn).toHaveBeenCalled()
-    expect(JSON.stringify([result, warn.mock.calls])).not.toContain(DUMMY_KEY)
+    expect(JSON.stringify([result, warn.mock.calls])).not.toContain(plain)
   })
 })
 

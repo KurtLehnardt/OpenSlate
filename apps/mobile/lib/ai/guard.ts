@@ -75,7 +75,6 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
     running = true
     try {
       const opened = await open(provider)
-      if (signal.aborted) return fail('cancelled')
       if ('closed' in opened) return fail(opened.closed === 'storage_not_ready' ? 'storage_not_ready' : 'not_allowed')
       return await call({ fetchImpl, key: opened.key })
     } catch {
