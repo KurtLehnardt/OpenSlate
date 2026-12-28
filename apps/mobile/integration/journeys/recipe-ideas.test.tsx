@@ -6,6 +6,7 @@
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderApp, type App } from '../harness/app'
+import { onHistoryRead, writeDuringHistoryRead } from '../harness/meal-history'
 import { seedHousehold, type SeedFn } from '../harness/seed'
 
 const recipeSeed =
@@ -125,13 +126,9 @@ describe('a favorite in Plan my week', () => {
 describe('a history that cannot be read', () => {
   it('leaves Plan my week working from the week alone', async () => {
     const app = await renderApp({ seed: recipeSeed(10) })
-    const meals = (await app.repos()).meals
-    const listRange = meals.listRange.bind(meals)
-    // Only the history reads more than a week.
-    meals.listRange = async (householdId, from, to) => {
-      if (from < '2026-01-01') throw new Error('unreadable')
-      return listRange(householdId, from, to)
-    }
+    await onHistoryRead(app, () => {
+      throw new Error('unreadable')
+    })
     noRetry(app)
     app.allowConsoleError(/unreadable/)
     await app.press('Meals tab')
@@ -199,15 +196,11 @@ describe('journey 6: the heart', () => {
 describe('the history of an open or reopened sheet', () => {
   it('is waited for before the first plan, with Planning on screen', async () => {
     const app = await renderApp({ seed: recipeSeed(10) })
-    const meals = (await app.repos()).meals
-    const listRange = meals.listRange.bind(meals)
+    // The suggestion above the week has read its own history by now.
+    await app.press('Meals tab')
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
-    meals.listRange = async (householdId, from, to) => {
-      if (from < '2026-01-01') await held
-      return listRange(householdId, from, to)
-    }
-    await app.press('Meals tab')
+    await onHistoryRead(app, () => held)
     // Not app.press: it waits for every read, and the history read is held.
     await act(async () => (app.screen.getByLabel('Plan week') as HTMLElement).click())
     await inSteps()
@@ -236,6 +229,23 @@ describe('the history of an open or reopened sheet', () => {
     await app.advance(11_000) // the calendar's read-ahead of app start ends
   })
 
+  it('has a repeating meal that is written while it is read', async () => {
+    const app = await renderApp({ seed: recipeSeed(14, async (_ids, ctx) => noRepeatMonth(ctx)) })
+    await app.press('Meals tab')
+    const { mealSeries } = await app.repos()
+    const { id: household_id } = app.db.get<{ id: string }>('SELECT id FROM households')!
+    const dishes = Array.from({ length: 6 }, (_, i) => ({ title: `Dish 0${i}`, recipe_id: `dish-${i}` }))
+    await writeDuringHistoryRead(app, () =>
+      mealSeries.create({ household_id, meal_type: 'lunch', dishes, recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=MO', start_date: '2026-11-16', end_date: '2026-11-23' })
+    )
+    await app.press('Plan week')
+    await inSteps()
+    await app.advance(11_000) // the calendar's read-ahead of app start ends
+    expect(app.db.get<{ n: number }>('SELECT count(*) AS n FROM meal_series')!.n).toBe(1)
+    expect(proposals().length).toBeGreaterThan(0)
+    expect(proposals().filter((p) => /Dish 0[0-5]/.test(p))).toEqual([])
+  })
+
   it('is read again when the sheet is opened again: no plan from the old one', async () => {
     const app = await renderApp({ seed: recipeSeed(14, async (_ids, ctx) => noRepeatMonth(ctx)) })
     await app.press('Meals tab')
@@ -257,6 +267,34 @@ describe('the history of an open or reopened sheet', () => {
 
     expect(drawn.size).toBeGreaterThan(0)
     expect([...drawn].filter((p) => /Dish 0[0-5]/.test(p))).toEqual([])
+  })
+
+  it('does not come from the suggestions, which read the same days and stop reading in another week', async () => {
+    const app = await renderApp({ seed: recipeSeed(14), now: '2026-12-06T09:00:00' })
+    await app.press('Meals tab')
+    await app.advance(11_000)
+    expect(app.screen.getByLabel('More ideas')).toBeTruthy()
+    // The week after next: Plan my week and the suggestions both look at the days up to 13 December.
+    await app.press('Next week')
+    await app.press('Next week')
+    const { meals } = await app.repos()
+    const { id: household_id } = app.db.get<{ id: string }>('SELECT id FROM households')!
+    const dishes = Array.from({ length: 7 }, (_, i) => ({ title: `Dish 0${i}`, recipe_id: `dish-${i}` }))
+    await act(async () => void (await meals.upsertSlot({ household_id, date: '2026-12-13', meal_type: 'dinner', title: 'Dish 00', dishes })))
+    await app.waitForIdle()
+
+    const drawn = new Set<string>()
+    const watch = new MutationObserver(() => proposals().forEach((p) => drawn.add(p)))
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true })
+    // The reading takes longer than drawing a plan, as on a device.
+    await onHistoryRead(app, () => new Promise((resolve) => setTimeout(resolve, 100)))
+    await act(async () => (app.screen.getByLabel('Plan week') as HTMLElement).click())
+    await inSteps()
+    watch.disconnect()
+
+    expect(drawn.size).toBeGreaterThan(0)
+    // Within the seven days in which nothing is repeated.
+    expect([...drawn].filter((p) => /^Swap (Mon 14|Tue 15|Wed 16|Thu 17|Fri 18|Sat 19) dinner, Dish 0[0-6]/.test(p))).toEqual([])
   })
 })
 

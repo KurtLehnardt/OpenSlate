@@ -18,7 +18,8 @@ let installed = false
 /**
  * Sends the calendar trace (lib/calendar-trace.ts) to Documents/calendar-trace.log,
  * after moving the previous launch's file to calendar-trace.prev.log (replacing
- * an older one). Called once, when the Calendar screen's module loads. Never
+ * an older one). Called when the module of the Calendar or the Meals screen loads; the
+ * first call counts. Never
  * throws: without expo-file-system the trace stays in memory. The module is
  * required inside the try, as in lib/startup/trace-file.ts, so a missing native
  * module cannot stop the screen from loading.

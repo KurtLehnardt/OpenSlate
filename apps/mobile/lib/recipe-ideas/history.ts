@@ -4,7 +4,7 @@
  * counts as made. Plan my week reads it, so the no-repeat window does not stop at
  * the edge of the week on screen.
  *
- * Two reads, whatever the number of meals: meals.listRange and the repeating
+ * A few reads, whatever the number of meals: meals.listRange, a season at a time, and the repeating
  * meals (mealSeries.listRange, expanded by repeatDays below). The recipes are the ones the
  * caller already has. Days are `YYYY-MM-DD` keys of the household's calendar; the
  * device's time zone plays no part.
@@ -49,6 +49,16 @@ export function historyRange(today: string, through?: string): { from: string; t
   return { from: addDaysToKey(today, -HISTORY_DAYS), to: through && through > week ? through : week }
 }
 
+/** Days read at once: the rows of a whole year hold up the screen of an old iPad for longer than a frame. */
+const PAGE_DAYS = 92
+
+/** The same rows as before, by what a change of one alters, so that a history that was read again and says the same stays the same object. */
+export function sameHistoryRows(a: MealHistoryRows, b: MealHistoryRows): boolean {
+  const same = <R extends MealRecord | MealSeriesRecord>(x: readonly R[], y: readonly R[]) =>
+    x.length === y.length && x.every((r, i) => r.id === y[i].id && r.updated_at === y[i].updated_at && r.title === y[i].title && r.recipe_id === y[i].recipe_id)
+  return same(a.meals, b.meals) && same(a.series, b.series)
+}
+
 export async function readHistoryRows(
   repos: Pick<Repos, 'meals' | 'mealSeries'>,
   householdId: string,
@@ -56,10 +66,12 @@ export async function readHistoryRows(
   through?: string
 ): Promise<MealHistoryRows> {
   const { from, to } = historyRange(today, through)
-  const [meals, series] = await Promise.all([
-    repos.meals.listRange(householdId, from, to),
-    repos.mealSeries.listRange(householdId, from, to),
-  ])
+  const series = await repos.mealSeries.listRange(householdId, from, to)
+  const meals: MealRecord[] = []
+  for (let start = from; start <= to; start = addDaysToKey(start, PAGE_DAYS)) {
+    const end = addDaysToKey(start, PAGE_DAYS - 1)
+    meals.push(...(await repos.meals.listRange(householdId, start, end < to ? end : to)))
+  }
   return { meals, series }
 }
 
@@ -131,11 +143,25 @@ export interface MealHistoryInput extends MealHistoryRows {
  * dish counts when exactly one recipe has its title. A recipe counts once per
  * meal (day and slot), however many of its dishes name it.
  */
-export function buildMealHistory({ today, through, meals, series, recipes }: MealHistoryInput): MealHistory {
+export function buildMealHistory(input: MealHistoryInput): MealHistory {
+  const steps = mealHistorySteps(input)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+/** Rows between two looks at the clock. */
+const ROWS_A_STEP = 32
+
+/** `buildMealHistory` in steps: a caller that must not hold up the screen may stop at each. */
+export function* mealHistorySteps({ today, through, meals, series, recipes }: MealHistoryInput): Generator<undefined, MealHistory> {
   const { from, to } = historyRange(today, through)
   const ids = new Set<string>()
   const byTitle = new Map<string, string | null>() // null: more than one recipe has the title
+  let row = 0
   for (const r of recipes) {
+    if (++row % ROWS_A_STEP === 0) yield
     ids.add(r.id)
     const key = titleKey(r.title)
     if (key !== '') byTitle.set(key, byTitle.has(key) ? null : r.id)
@@ -157,8 +183,13 @@ export function buildMealHistory({ today, through, meals, series, recipes }: Mea
       days.set(`${date}|${slot}`, date)
     }
   }
-  for (const meal of meals) if (meal.date >= from && meal.date <= to) add(recipesOf(meal), meal.meal_type, meal.date)
+  for (const meal of meals) {
+    if (++row % ROWS_A_STEP === 0) yield
+    if (meal.date >= from && meal.date <= to) add(recipesOf(meal), meal.meal_type, meal.date)
+  }
+  yield
   for (const { series: repeat, days } of repeatDays(series, from, to)) {
+    yield
     const recipeIds = recipesOf(repeat) // once per series, not once per day
     for (const date of days) add(recipeIds, repeat.meal_type, date)
   }
@@ -166,6 +197,7 @@ export function buildMealHistory({ today, through, meals, series, recipes }: Mea
   const countFrom = addDaysToKey(today, -COUNT_DAYS)
   const out = new Map<string, RecipeHistory>()
   for (const [id, days] of uses) {
+    if (++row % ROWS_A_STEP === 0) yield
     let lastDate: string | null = null
     let count = 0
     const upcoming = new Set<string>()

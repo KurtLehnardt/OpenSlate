@@ -140,6 +140,18 @@ export const KV_KEYS = {
    */
   todayTiles: 'today.tiles',
   /**
+   * '0' when Settings > Recipe ideas > Suggest meals is off (lib/recipe-ideas/store.ts). Absent means on, the
+   * default. This device's own, never synced. In BACKUP_KV_KEYS.
+   */
+  ideasEnabled: 'ideas.enabled',
+  /** The recipes that are never suggested: a JSON array of recipe ids. This device's own, never synced. In BACKUP_KV_KEYS. */
+  ideasNever: 'ideas.never',
+  /**
+   * "Not tonight": JSON { "<recipe id>": "YYYY-MM-DD" }, the last day on which the recipe is not suggested. This
+   * device's own, never synced and not in BACKUP_KV_KEYS.
+   */
+  ideasDismissed: 'ideas.dismissed',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once

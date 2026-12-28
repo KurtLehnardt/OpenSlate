@@ -5,6 +5,8 @@
  * its meal (repos.meals.upsertSlot), so there is nothing to clear first.
  */
 import type { MealType } from '@skylite/shared'
+import type { Repos } from './db/repos/types'
+import type { MealRecord } from './db/rows'
 
 export interface PickerSlot {
   date: string
@@ -14,6 +16,15 @@ export interface PickerSlot {
 export interface PlanMealInput extends PickerSlot {
   title: string
   recipeId?: string
+}
+
+/**
+ * Writes one planned meal: upsert into the (household, date, meal_type) slot, so
+ * re-planning a slot replaces its meal and keeps the row id. The picker and
+ * "Plan it" on a suggestion (lib/recipe-ideas/plan-idea.ts) both write here.
+ */
+export function planSlot(repos: Pick<Repos, 'meals'>, householdId: string, { date, mealType, title, recipeId }: PlanMealInput): Promise<MealRecord> {
+  return repos.meals.upsertSlot({ household_id: householdId, date, meal_type: mealType, title, recipe_id: recipeId ?? null })
 }
 
 /** The usePlanMeal input for a tapped recipe. */
