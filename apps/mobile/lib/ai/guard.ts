@@ -11,8 +11,9 @@
  * The guard does not ask for the PIN. The screen that starts a request does that first (spec, section 7).
  */
 import { anthropicJson, anthropicModels, anthropicPhoto, isModelId, type AnthropicAccess } from './anthropic'
+import { startDeadline } from './deadline'
 import { fail } from './errors'
-import type { AiKeyStore } from './keys'
+import type { AiKeyReader } from './keys'
 import type { AiFetch, ModelInfo, ProviderId, RecipeWriter, Result } from './types'
 
 /** The version of the consent text. Raise it whenever the text or what is sent changes: everybody is asked again. */
@@ -38,7 +39,7 @@ export type ClosedReason = 'labs_off' | 'no_consent' | 'no_key' | 'storage_not_r
 
 export interface AiGuardDeps {
   fetchImpl: AiFetch
-  keys: Pick<AiKeyStore, 'read'>
+  keys: AiKeyReader
   /** Reads the switch and the consent. It is called again for every request, right before it is sent. */
   readGate?: () => Promise<AiGate>
 }
@@ -69,17 +70,21 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
   }
 
   /** Every request goes through here. A second one is refused, not queued, and nothing is ever sent twice. */
-  async function run<T>(provider: ProviderId, signal: AbortSignal, call: (access: AnthropicAccess) => Promise<Result<T>>): Promise<Result<T>> {
-    if (signal.aborted) return fail('cancelled')
+  async function run<T>(provider: ProviderId, cancel: AbortSignal, call: (access: AnthropicAccess) => Promise<Result<T>>): Promise<Result<T>> {
+    if (cancel.aborted) return fail('cancelled')
     if (running) return fail('busy')
     running = true
+    const deadline = startDeadline(cancel)
     try {
-      const opened = await open(provider)
+      // A read that never ends must not keep the app busy, and one that ends too late must not send anything.
+      const opened = await deadline.race(open(provider)).catch(() => null)
+      if (!opened || deadline.over()) return fail(deadline.over() === 'cancelled' ? 'cancelled' : 'storage_not_ready')
       if ('closed' in opened) return fail(opened.closed === 'storage_not_ready' ? 'storage_not_ready' : 'not_allowed')
-      return await call({ fetchImpl, key: opened.key })
+      return await call({ fetchImpl, key: opened.key, deadline })
     } catch {
-      return fail('provider_problem')
+      return fail('invalid_answer')
     } finally {
+      deadline.end()
       running = false
     }
   }
@@ -94,10 +99,10 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
         isModelId(model) ? run(provider, signal, call) : Promise.resolve(fail('rejected'))
       return {
         id: provider,
-        generateJson: (task, input, signal) => withModel(signal, (access) => anthropicJson(access, model, task, input, signal)),
-        readPhoto: (photo, signal) => withModel(signal, (access) => anthropicPhoto(access, model, photo, signal)),
+        generateJson: (task, input, signal) => withModel(signal, (access) => anthropicJson(access, model, task, input)),
+        readPhoto: (photo, signal) => withModel(signal, (access) => anthropicPhoto(access, model, photo)),
       }
     },
-    listModels: (provider, signal) => run(provider, signal, (access) => anthropicModels(access, signal)),
+    listModels: (provider, signal) => run(provider, signal, (access) => anthropicModels(access)),
   }
 }

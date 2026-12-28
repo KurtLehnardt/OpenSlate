@@ -14,7 +14,7 @@
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
  */
 import { PLAN_SLOTS } from '@skylite/shared'
-import { WEEKDAYS, type PlanAnswer, type RecipeAnswer, type Task, type Tasks } from './types'
+import { WEEKDAYS, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
 
 export const MAX_ALIASES = 60
 export const ALIASES: readonly string[] = Array.from({ length: MAX_ALIASES }, (_, i) => `r${i + 1}`)
@@ -100,7 +100,21 @@ const readRecipe: Reader<RecipeAnswer> = (v) => {
   return title && description && ingredients && steps ? { title, description, ingredients, steps } : undefined
 }
 
-const READERS: { [K in Task]: Reader<Tasks[K]['answer']> } = { plan: readPlan, recipe: readRecipe }
+/** From this many meals on, the same recipe for all of them is no plan. */
+const MIN_FOR_VARIETY = 3
+
+/** One recipe for every meal, although there was a different one for each. */
+function isOneRecipeOnly({ choices }: PlanAnswer, { recipes }: PlanPayload): boolean {
+  return choices.length >= MIN_FOR_VARIETY && recipes.length >= choices.length && new Set(choices.map((c) => c.recipe)).size === 1
+}
+
+const READERS: { [K in Task]: (v: unknown, input: Tasks[K]['input']) => Tasks[K]['answer'] | undefined } = {
+  plan: (v, input) => {
+    const plan = readPlan(v)
+    return plan && !isOneRecipeOnly(plan, input) ? plan : undefined
+  },
+  recipe: readRecipe,
+}
 
 function json(raw: string): unknown {
   try {
@@ -110,9 +124,9 @@ function json(raw: string): unknown {
   }
 }
 
-/** The answer to a task, or undefined when it is not exactly valid. */
-export function readAnswer<K extends Task>(task: K, raw: string): Tasks[K]['answer'] | undefined {
-  return READERS[task](json(raw))
+/** The answer to a task, or undefined when it is not exactly valid. `input` is what was asked. */
+export function readAnswer<K extends Task>(task: K, raw: string, input: Tasks[K]['input']): Tasks[K]['answer'] | undefined {
+  return READERS[task](json(raw), input)
 }
 
 /** The foods seen in a photo, or undefined when the answer is not exactly valid. An empty list is valid. */

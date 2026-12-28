@@ -20,22 +20,20 @@
  * (RCTHTTPRequestHandler.mm). In expo/fetch, `redirect: 'manual'` stops the redirect in native code and
  * gives back the 3xx answer, and aborting cancels the native request. But after the answer has started,
  * a cancelled or broken connection leaves its text() waiting for ever, and it has no time limit of its
- * own. That is why every wait here also ends with the abort signal, and why there is always a timer.
+ * own. That is why every wait here also ends with the deadline.
  *
  * What JavaScript cannot do: stop a request that has already reached the provider (it may be billed),
  * limit how much of an answer the native code takes into memory, choose the certificates that are
  * trusted, or forbid the system to cache an answer (`cache-control: no-store` only asks).
  */
+import type { Deadline } from './deadline'
 import { fail, type AiErrorCode } from './errors'
-import { PHOTO_PROMPT, isSendablePhoto, promptFor } from './payload'
+import { PHOTO_PROMPT, isSendablePhoto, promptFor, type Prompt } from './payload'
 import { SCHEMAS, readAnswer, readFoods } from './schemas'
 import type { AiFetch, AiResponse, Failure, ModelInfo, PreparedPhoto, Result, Task, Tasks, Usage } from './types'
 
 const ORIGIN = 'https://api.anthropic.com'
 const VERSION = '2026-10-21'
-
-/** For the whole request, the answer's body included. */
-export const AI_TIMEOUT_MS = 60_000
 
 /** The most tokens an answer may cost, thinking included. */
 export const MAX_TOKENS: Readonly<Record<Task | 'photo', number>> = { plan: 8000, recipe: 8000, photo: 4000 }
@@ -47,6 +45,8 @@ const MAX_ANSWER_CHARS = 2_000_000
 export interface AnthropicAccess {
   fetchImpl: AiFetch
   key: string
+  /** Started by the guard before its own reads, so Cancel and the time limit cover everything. */
+  deadline: Deadline
 }
 
 type Answer = { ok: true; body: Record<string, unknown> } | Failure
@@ -86,26 +86,15 @@ function codeFor(status: number, text: string): AiErrorCode {
 const strayed = (r: AiResponse) => r.redirected === true || (!!r.url && !r.url.startsWith(`${ORIGIN}/`))
 
 /** Sends one request, once. `path` is always one of the fixed paths below. */
-async function send(access: AnthropicAccess, method: 'GET' | 'POST', path: string, body: object | undefined, signal: AbortSignal): Promise<Answer> {
-  if (signal.aborted) return fail('cancelled')
-  const controller = new AbortController()
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, AI_TIMEOUT_MS)
-  const onCancel = () => controller.abort()
-  signal.addEventListener('abort', onCancel)
-  const aborted = new Promise<never>((_, reject) => {
-    controller.signal.addEventListener('abort', () => reject(new Error('aborted')))
-  })
-  aborted.catch(() => undefined)
+async function send({ fetchImpl, key, deadline }: AnthropicAccess, method: 'GET' | 'POST', path: string, body?: object): Promise<Answer> {
+  const before = deadline.over()
+  if (before) return fail(before)
   try {
-    const response = await Promise.race([
-      access.fetchImpl(ORIGIN + path, {
+    const response = await deadline.race(
+      fetchImpl(ORIGIN + path, {
         method,
         headers: {
-          Authorization: `Bearer ${access.key}`,
+          Authorization: `Bearer ${key}`,
           'anthropic-version': VERSION,
           'cache-control': 'no-store',
           ...(body ? { 'content-type': 'application/json' } : {}),
@@ -113,25 +102,21 @@ async function send(access: AnthropicAccess, method: 'GET' | 'POST', path: strin
         ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: 'manual',
         credentials: 'omit',
-        signal: controller.signal,
-      }),
-      aborted,
-    ])
+        signal: deadline.signal,
+      })
+    )
     if (strayed(response)) {
-      controller.abort()
+      deadline.stop()
       return fail('provider_problem')
     }
-    const text = await Promise.race([response.text(), aborted])
-    if (controller.signal.aborted) return fail(timedOut ? 'timeout' : 'cancelled')
+    const text = await deadline.race(response.text())
+    const over = deadline.over()
+    if (over) return fail(over)
     if (response.status !== 200) return fail(codeFor(response.status, text))
     if (text.length > MAX_ANSWER_CHARS) return fail('invalid_answer')
     return { ok: true, body: parse(text) }
   } catch {
-    if (controller.signal.aborted) return fail(timedOut ? 'timeout' : 'cancelled')
-    return fail('no_internet')
-  } finally {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', onCancel)
+    return fail(deadline.over() ?? 'no_internet')
   }
 }
 
@@ -151,8 +136,7 @@ async function ask<T>(
   model: string,
   task: Task | 'photo',
   message: { system?: string; content: unknown },
-  read: (raw: string) => T | undefined,
-  signal: AbortSignal
+  read: (raw: string) => T | undefined
 ): Promise<Result<T>> {
   const answer = await send(
     access,
@@ -164,8 +148,7 @@ async function ask<T>(
       ...(message.system ? { system: message.system } : {}),
       messages: [{ role: 'user', content: message.content }],
       output_config: { format: { type: 'json_schema', schema: SCHEMAS[task] } },
-    },
-    signal
+    }
   )
   if (!answer.ok) return answer
   const { body } = answer
@@ -187,29 +170,28 @@ async function ask<T>(
   return value === undefined ? fail('invalid_answer', usage) : { ok: true, value, usage }
 }
 
-export function anthropicJson<K extends Task>(
-  access: AnthropicAccess,
-  model: string,
-  task: K,
-  input: Tasks[K]['input'],
-  signal: AbortSignal
-): Promise<Result<Tasks[K]['answer']>> {
-  const { system, user } = promptFor(task, input)
-  return ask(access, model, task, { system, content: user }, (raw) => readAnswer(task, raw), signal)
+export async function anthropicJson<K extends Task>(access: AnthropicAccess, model: string, task: K, input: Tasks[K]['input']): Promise<Result<Tasks[K]['answer']>> {
+  let prompt: Prompt
+  try {
+    prompt = promptFor(task, input)
+  } catch {
+    return fail('not_prepared')
+  }
+  return ask(access, model, task, { system: prompt.system, content: prompt.user }, (raw) => readAnswer(task, raw, input))
 }
 
-export async function anthropicPhoto(access: AnthropicAccess, model: string, photo: PreparedPhoto, signal: AbortSignal): Promise<Result<string[]>> {
+export async function anthropicPhoto(access: AnthropicAccess, model: string, photo: PreparedPhoto): Promise<Result<string[]>> {
   if (!isSendablePhoto(photo)) return fail('photo_not_sendable')
   const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photo.jpegBase64 } }
-  return ask(access, model, 'photo', { content: [image, { type: 'text', text: PHOTO_PROMPT }] }, readFoods, signal)
+  return ask(access, model, 'photo', { content: [image, { type: 'text', text: PHOTO_PROMPT }] }, readFoods)
 }
 
 /** The form of a model id. A name that does not fit is not put into a request. */
 export const isModelId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9][a-z0-9.-]{0,99}$/.test(id)
 
 /** The models the key can use that support JSON answers. It costs nothing, so it is also the test of a key. */
-export async function anthropicModels(access: AnthropicAccess, signal: AbortSignal): Promise<Result<ModelInfo[]>> {
-  const answer = await send(access, 'GET', '/v1/models?limit=1000', undefined, signal)
+export async function anthropicModels(access: AnthropicAccess): Promise<Result<ModelInfo[]>> {
+  const answer = await send(access, 'GET', '/v1/models?limit=1000')
   if (!answer.ok) return answer
   const { data } = answer.body
   if (!Array.isArray(data)) return fail('invalid_answer')
