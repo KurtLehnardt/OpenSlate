@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  AccessibilityInfo,
 } from 'react-native';
 import { Text, TextInput } from '../../components/ui/Text';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -51,13 +52,24 @@ import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
 import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
+import { batchDraft, markSaved, nextInQueue, queuePlace, sameAsDraft } from '../../lib/recipe-import/batch';
 import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
+
+/**
+ * The route. `item` is a recipe of a text with several (app/recipe/import-list.tsx): after Save, the next chosen
+ * one opens here in a fresh form (the key), without closing and opening the sheet.
+ */
+export default function RecipeFormRoute() {
+  const { item } = useLocalSearchParams<{ item?: string }>();
+  const [current, setCurrent] = useState(item);
+  return <RecipeFormScreen key={current ?? 'form'} item={current} onNext={setCurrent} />;
+}
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
  * existing recipe (reached from the Edit button on the recipe screen).
  */
-export default function RecipeFormScreen() {
+function RecipeFormScreen({ item, onNext }: { item?: string; onNext: (item: string) => void }) {
   const { edit, import: importParam } = useLocalSearchParams<{ edit?: string; import?: string }>();
   const router = useRouter();
   const { accent, colors } = useAppTheme();
@@ -101,7 +113,15 @@ export default function RecipeFormScreen() {
   const [truncated, setTruncated] = useState(false);
   const [notices, setNotices] = useState<string[]>([]);
   const savedRef = useRef(false);
-  const guard = imported;
+  // One of several recipes from a list: it stays in the list, so leaving it unchanged loses nothing.
+  const [listed] = useState(() => batchDraft(item));
+  const place = queuePlace(item);
+  const next = nextInQueue(item);
+  const unchanged =
+    listed !== null &&
+    photoView(photo).kind === 'none' &&
+    sameAsDraft(listed, { title, description, sourceUrl, ingredients, instructions, tags });
+  const guard = imported && !unchanged;
 
   const dropTempPhoto = () => {
     if (tempPhoto.current) deleteFileQuietly(tempPhoto.current);
@@ -165,8 +185,7 @@ export default function RecipeFormScreen() {
   // Import button. Nothing is stored until Save.
   useEffect(() => {
     if (edit) return;
-    const apply = () => {
-      const draft: ImportDraft | null = takePendingDraft();
+    const apply = (draft: ImportDraft | null) => {
       if (!draft) return;
       setTitle(draft.title);
       setDescription(draft.description);
@@ -183,9 +202,13 @@ export default function RecipeFormScreen() {
     // Only a screen opened as the review (import=1) takes a waiting draft on
     // mount; a plain New recipe never turns into a review by itself. Drafts set
     // while the form is open (paste screen, file picker) arrive by subscription.
-    if (importParam === '1' && hasPendingDraft()) apply();
-    return subscribePendingDraft(apply);
-  }, [edit, importParam]);
+    if (listed) {
+      apply(listed);
+      return;
+    }
+    if (importParam === '1' && hasPendingDraft()) apply(takePendingDraft());
+    return subscribePendingDraft(() => apply(takePendingDraft()));
+  }, [edit, importParam, listed]);
 
   // Back, the Cancel button and the swipe down all ask before an imported
   // recipe is thrown away.
@@ -196,14 +219,14 @@ export default function RecipeFormScreen() {
         { imported: true, saved: savedRef.current },
         e,
         (discard) =>
-          Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
+          Alert.alert(listed ? 'Discard your changes?' : 'Discard this recipe?', listed ? 'The recipe stays in the list as it was in the text.' : 'The imported recipe has not been saved.', [
             { text: 'Keep editing', style: 'cancel' },
             { text: 'Discard', style: 'destructive', onPress: discard },
           ]),
         () => navigation.dispatch(e.data.action)
       );
     });
-  }, [guard, navigation]);
+  }, [guard, listed, navigation]);
 
   const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
 
@@ -284,13 +307,19 @@ export default function RecipeFormScreen() {
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
       } else {
-        await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
+        const created = await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
+        if (item) markSaved(item, created.id);
       }
       // The row is written: the replaced or removed picture goes to the photos trash.
       await trashRecipeImageValueIfUnused(await getDb(), plan.release);
       dropTempPhoto();
       savedRef.current = true;
-      router.back();
+      if (next) {
+        AccessibilityInfo.announceForAccessibility?.(`${input.title} saved. Here is the next recipe.`);
+        onNext(next);
+      } else {
+        router.back();
+      }
     } catch (err) {
       // The recipe was not saved, so its copied picture would be orphaned.
       if (storedName) deleteRecipeImageFile(storedName);
@@ -317,7 +346,7 @@ export default function RecipeFormScreen() {
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
-        {!edit ? (
+        {!edit && !listed ? (
           <View style={styles.importRow}>
             <ImportButton host="form" confirmStart={confirmReplace} />
           </View>
@@ -325,9 +354,11 @@ export default function RecipeFormScreen() {
 
         {imported ? (
           <View style={styles.notice} accessibilityRole="summary">
-            <Text style={styles.noticeTitle}>Imported recipe</Text>
+            <Text style={styles.noticeTitle}>{place ? `Recipe ${place.place} of ${place.of}` : 'Imported recipe'}</Text>
             <Text style={styles.noticeText}>
-              Check everything below. Nothing is saved until you tap Save Recipe; Cancel discards it.
+              {listed
+                ? 'Check everything below. This recipe is not saved until you tap the save button.'
+                : 'Check everything below. Nothing is saved until you tap Save Recipe; Cancel discards it.'}
             </Text>
             {truncated ? <Text style={styles.noticeWarn}>{TRUNCATED_NOTICE}</Text> : null}
             {notices.map((n, i) => (
@@ -476,19 +507,19 @@ export default function RecipeFormScreen() {
           onPress={handleSave}
           disabled={!canSave}
           accessibilityRole="button"
-          accessibilityLabel="Save recipe"
+          accessibilityLabel={next ? 'Save recipe and show the next one' : 'Save recipe'}
           accessibilityState={{ disabled: !canSave, busy: saving }}
         >
-          {saving ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.saveButtonText}>Save Recipe</Text>}
+          {saving ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.saveButtonText}>{next ? 'Save and Show Next' : 'Save Recipe'}</Text>}
         </TouchableOpacity>
         {imported ? (
           <TouchableOpacity
             style={styles.cancelButton}
             onPress={() => router.back()}
             accessibilityRole="button"
-            accessibilityLabel="Cancel import and discard"
+            accessibilityLabel={listed ? 'Back to the list without saving' : 'Cancel import and discard'}
           >
-            <Text style={styles.cancelButtonText}>Cancel</Text>
+            <Text style={styles.cancelButtonText}>{listed ? 'Back to the List' : 'Cancel'}</Text>
           </TouchableOpacity>
         ) : null}
       </ScrollView>

@@ -7,6 +7,7 @@ import { spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromText } from '../../lib/recipe-import/review'
+import { openBatch } from '../../lib/recipe-import/batch'
 import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
 
 /**
@@ -38,6 +39,10 @@ export default function ImportPasteScreen() {
 
   const handleContinue = () => {
     if (!canContinue) return
+    if (openBatch(text)) {
+      router.replace({ pathname: '/recipe/import-list', params: { host } })
+      return
+    }
     const draft = draftFromText(text)
     if (draft.empty) {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')

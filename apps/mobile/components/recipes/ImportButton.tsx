@@ -7,6 +7,7 @@ import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { visibleImportSources, type ImportSourceId } from '../../lib/recipe-import/sources'
 import { setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromText } from '../../lib/recipe-import/review'
+import { openBatch } from '../../lib/recipe-import/batch'
 import { runAfterMenuClosed } from '../../lib/recipe-import/menu-flow'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { pickRecipeText } from './importFile'
@@ -36,6 +37,10 @@ export function ImportButton({ host, confirmStart, text = 'Import', style }: Imp
   const sources = visibleImportSources(currentImportFeatures())
 
   const deliver = (text: string) => {
+    if (openBatch(text)) {
+      router.push({ pathname: '/recipe/import-list', params: { host } })
+      return
+    }
     const draft = draftFromText(text)
     if (draft.empty) {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
