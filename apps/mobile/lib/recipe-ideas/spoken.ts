@@ -83,11 +83,8 @@ const GONE = words('gone empty expired spoiled moldy mouldy rotten none')
 // --- the known foods --------------------------------------------------------------------------------------------
 
 type Lookup = ReadonlyMap<string, string>
-const sayable = (name: string): boolean => {
-  const said = tokensOf(name)
-  // A name with a "no" in it must not swallow the "no" that somebody says, and one of filler words only is no food.
-  return !said.some((t) => t.end || NEGATORS.has(t.w)) && said.some((t) => !SOFT.has(t.w) && !FILLER.has(t.w) && !UNITS.has(t.w) && !isAmount(t.w))
-}
+/** A stored name of filler words only is no food. */
+const sayable = (name: string): boolean => tokensOf(name).some(({ w }) => !SOFT.has(w) && !FILLER.has(w) && !UNITS.has(w) && !isAmount(w))
 
 let fixed: Map<string, string> | undefined
 /** The fixed list by key. Built once, when somebody speaks for the first time. */
@@ -100,7 +97,7 @@ function foods(): Lookup {
 }
 
 const lastFamily: { known?: KnownNames; names: Lookup } = { names: new Map() }
-/** The family's own names, without those that would hide a "no". */
+/** The family's own names. */
 function familyNames(known: KnownNames | undefined): Lookup {
   if (!known) return new Map()
   if (lastFamily.known !== known) {
@@ -120,8 +117,6 @@ interface Token {
   w: string
   /** A pause, a comma or the end of a sentence comes before this word. */
   before: '' | ',' | '.'
-  /** The end of the text. */
-  end?: boolean
 }
 
 const SHORT: Record<string, string> = { "can't": 'can not', cannot: 'can not', "won't": 'will not', "ain't": 'is not', dont: 'do not', havent: 'have not', isnt: 'is not', arent: 'are not', didnt: 'did not', gotta: 'got to' }
@@ -172,7 +167,7 @@ function withoutFiller(tokens: readonly Token[]): Token[] {
   }
   for (let i = 0; i < tokens.length; ) {
     const long = phraseAt(tokens, i, CORRECTIONS)
-    const drop = long > 0 ? 0 : phraseAt(tokens, i, FILLER_PHRASES) || (FILLER.has(tokens[i].w) ? 1 : 0)
+    const drop = phraseAt(tokens, i, FILLER_PHRASES) || (FILLER.has(tokens[i].w) ? 1 : 0)
     if (drop > 0) {
       if (tokens[i].before === '.' || pause === '') pause = tokens[i].before
       i += drop
@@ -532,6 +527,7 @@ function longestFood(all: readonly Token[], at: number, family: Lookup, common: 
   for (let n = 1; n <= MAX_WORDS && at + n <= all.length; n++) {
     const t = all[at + n - 1]
     if (n > 1 && t.before !== '') break
+    // A stored name with a "no" in it ("no salt butter") must not swallow the "no" that somebody says.
     if (NEGATORS.has(t.w)) break
     said = n === 1 ? t.w : `${said} ${t.w}`
     const key = chosenKey(said)

@@ -171,3 +171,27 @@ it('stops working when the screen is left', () => {
   view.unmount()
   expect(vi.getTimerCount()).toBe(0)
 })
+
+describe('"You said you don\'t have"', () => {
+  it('counts against the pantry, and neither replaces nor loosens an allergy', () => {
+    h.settings = { meal_plan: { exclude_ingredients: ['shellfish'] } }
+    h.recipes = [...h.recipes, recipe('c', 'Shrimp eggs', ['2 eggs', '200 g shrimp']), recipe('d', 'Milk eggs', ['2 eggs', '1 cup milk'])]
+    h.pantry = [{ name: 'Milk', expires_on: null, is_staple: false }]
+    const toBuy = () => found.ideas?.find((i) => i.title === 'Milk eggs')?.missing
+    const view = mount(createElement(Probe))
+    finish()
+    expect(titles()).not.toContain('Shrimp eggs')
+    expect(toBuy()).toEqual([])
+
+    asked = { chosen: ['eggs'], missing: ['shrimp', 'milk'], minute: 600 }
+    view.rerender(createElement(Probe))
+    finish()
+    // The recipe with milk is still listed: somebody may buy it. Without the food setting, so would the shrimp be.
+    expect(toBuy()).toEqual(['milk'])
+    expect(titles()).not.toContain('Shrimp eggs')
+    h.settings = {}
+    view.rerender(createElement(Probe))
+    finish()
+    expect(titles()).toContain('Shrimp eggs')
+  })
+})

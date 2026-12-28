@@ -99,6 +99,9 @@ const groups: Record<string, Array<[string, string]>> = {
     ["eggs we don't have, spinach", '-eggs | ?spinach'],
     ["milk, which we don't have, and eggs", '+eggs | -milk'],
     ["milk that we don't have, eggs", '+eggs | -milk'],
+    ['milk, gone, eggs', '+eggs | -milk'],
+    ["the milk isn't gone, eggs", '+eggs | ?milk'],
+    ["eggs and we don't have milk", '+eggs | -milk'],
     ["eggs we don't have and rice", '-eggs | ?rice'],
     // Without a pause it can be about either.
     ["spinach we don't have tomatoes", '-tomatoes | ?spinach'],
@@ -108,6 +111,7 @@ const groups: Record<string, Array<[string, string]>> = {
   'corrections': [
     ['eggs, no wait, spinach', '+spinach | ?eggs'],
     ['eggs no wait spinach', '+spinach | ?eggs'],
+    ['eggs, no hold on, spinach', '+spinach | ?eggs'],
     ['tomatoes, wait no, cherry tomatoes', '+cherry tomatoes | ?tomatoes'],
     ['eggs, I mean egg noodles', '+egg noodles | ?eggs'],
     ["milk, no wait, we don't have milk", '-milk'],
@@ -169,6 +173,7 @@ describe('splitSpoken', () => {
     expect(splitSpoken(text).have.length).toBeGreaterThan(130)
     // Far more than 30 seconds of speech is cut, not worked through.
     expect(splitSpoken('eggs, '.repeat(50_000)).have).toEqual([{ name: 'eggs' }])
+    expect(splitSpoken(`${'um '.repeat(2000)}eggs`).have).toEqual([])
     const story = splitSpoken('and then my neighbour told me about the holiday they had in the mountains last summer with everyone')
     expect(story.have).toEqual([])
     expect(canAddUnclear('my neighbour told me about the holiday')).toBe(false)

@@ -160,6 +160,12 @@ describe('leaving while it starts', () => {
     expect(s.speech.calls).not.toContain('start')
   })
 
+  it('a refusal that comes after the person left is no message', async () => {
+    let answer = (_: SpeechPermissions) => {}
+    const s = setUp({ permissions: new Promise((resolve) => (answer = resolve)) })
+    await leaveDuring(s, () => answer({ microphone: 'denied', speech: 'undetermined' }))
+  })
+
   it.each(['background', 'covered'] as const)('%s counts as leaving', async (by) => {
     let answer = (_: SpeechPermissions) => {}
     const s = setUp({ permissions: new Promise((resolve) => (answer = resolve)) })

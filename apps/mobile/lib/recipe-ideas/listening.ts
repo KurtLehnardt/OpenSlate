@@ -148,7 +148,6 @@ export function createListening(deps: ListeningDeps): Listening {
       if (allowed[what] !== 'granted') return settle({ at: 'refused', what, restricted: allowed[what] === 'restricted' })
     }
     await deps.sayFirst()
-    if (id !== mine) return
     const clear = await untilClear()
     if (id !== mine) return
     if (!clear) return settle({ at: 'idle' })
