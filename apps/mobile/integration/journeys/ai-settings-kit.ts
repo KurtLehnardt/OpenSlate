@@ -8,7 +8,6 @@ import { bytesToHex } from '@noble/hashes/utils'
 import type { FakeModel } from '../../components/testing/fake-model'
 import type { FakeSpeech } from '../../components/testing/fake-speech'
 import { AI_SECURE_KEYS, SECURE_KEYS } from '../../lib/db/kv'
-import { CONSENT_VERSION } from '../../lib/ai/guard'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold } from '../harness/seed'
 import { world } from '../harness/world'
@@ -97,7 +96,7 @@ export async function launch({ pin = true, mode = 'personal' as 'personal' | 'sh
   return fake
 }
 
-export const consent = (over: object = {}) => ({ 'labs.ai': '1', 'ai.consent': JSON.stringify({ provider: 'anthropic', version: CONSENT_VERSION, at: '2026-12-01T10:00:00.000Z', ...over }) })
+export const consent = (over: object = {}) => ({ 'labs.ai': '1', 'ai.consent': JSON.stringify({ provider: 'anthropic', version: 2, at: '2026-12-01T10:00:00.000Z', ...over }) })
 export const kv = (app: App, key: string) => app.db.get<{ value: string }>('SELECT value FROM kv WHERE key = ?', key)?.value ?? null
 
 /** Enters the PIN when the pad is up, and says whether it was. */

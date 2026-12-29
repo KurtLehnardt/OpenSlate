@@ -81,7 +81,8 @@ describe('photos library: the final native config', () => {
   it('without household sync: one photo library text that names the screensaver albums, read on the device, and never uploaded', () => {
     const text = String(off.ios.infoPlist.NSPhotoLibraryUsageDescription)
     expect(text).toContain(SCREENSAVER_OFF)
-    expect(text).toContain('They stay on this device and are never uploaded.')
+    // This build has AI, so a parent can send a photo. lib/store-build.test.ts has the text without it.
+    expect(text).toContain('They stay on this device and are never uploaded, unless a parent chooses to send one to an AI provider.')
     expect(text).not.toMatch(/iCloud|sharing/i)
     // Still names the photo picker uses.
     expect(text).toContain('recipe')

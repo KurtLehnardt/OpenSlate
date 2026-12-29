@@ -1582,7 +1582,7 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
     expect(on.infoPlist.OpenSlateICloudContainer).toBe('iCloud.com.openslate.app')
     // Phase 5 (#281): only the flagged build's photo text names Household sharing; the unflagged one keeps its words.
     expect(on.infoPlist.NSPhotoLibraryUsageDescription).toContain("Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud")
-    expect(off.infoPlist.NSPhotoLibraryUsageDescription).toContain('They stay on this device and are never uploaded.')
+    expect(off.infoPlist.NSPhotoLibraryUsageDescription).toContain('They stay on this device and are never uploaded, unless a parent chooses to send one to an AI provider.')
     expect(off.infoPlist.NSPhotoLibraryUsageDescription).not.toMatch(/iCloud|sharing/i)
     expect(without(on.infoPlist, ['CKSharingSupported', 'OpenSlateICloudContainer', 'NSPhotoLibraryUsageDescription'])).toEqual(
       without(off.infoPlist, ['NSPhotoLibraryUsageDescription'])

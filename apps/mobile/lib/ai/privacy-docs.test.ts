@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { MAX_PHOTO_SIDE } from './payload'
 
 vi.mock('expo-secure-store', () => ({}))
 const { AI_SECURE_KEYS } = await import('../db/kv')
@@ -79,25 +80,34 @@ describe('the privacy documents and the AI provider', () => {
 
   // The documents name each request. The next screen that asks the guard for a writer must fail here, so that its pull
   // request changes them.
-  it('name the two uses of a writer, a meal plan and a new recipe, and say that there is no other', () => {
+  it('name the three uses of a writer, a meal plan, a new recipe and a photo of the fridge, and say that there is no other', () => {
     const mobile = join(repo, 'apps/mobile')
     const users = ['app', 'components', 'hooks', 'lib', 'contexts']
       .flatMap((dir) => readdirSync(join(mobile, dir), { recursive: true }).map((f) => join(dir, String(f))))
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('lib/ai/'))
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
-    expect(users).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts'])
-    expect(documents.policy).toContain('These three are the only requests that this version sends to an AI provider.')
+    expect(users).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useSendPhotos.ts'])
+    expect(documents.policy).toContain('These four are the only requests that this version sends to an AI provider.')
     // What the consent text says about a plan (lib/ai/consent.ts).
     for (const text of [documents.policy, documents.dataSafety]) {
       expect(text).toMatch(/titles, main ingredients and general tags of up to 60/)
       expect(text).toMatch(/[Aa]llergy and diet settings[^.]* are not sent/)
     }
     // And about a new recipe: the diets and foods to leave out go out, and that they can speak of health.
-    for (const text of [between(documents.policy, '**To write a new recipe:**', 'These three are'), between(documents.dataSafety, '"Write a recipe" on "What can I make?"', 'iOS adds')]) {
+    for (const text of [between(documents.policy, '**To write a new recipe:**', '**To find the foods in a photo:**'), between(documents.dataSafety, '"Write a recipe" on "What can I make?"', '"Photo" on')]) {
       for (const part of [/the ingredients (?:you chose|that were chosen)/, /family's diets and (?:the )?foods to leave out/, /can say something about allergies or health/, /don't have, as foods to leave out/, /the wish/]) {
         expect(text).toMatch(part)
       }
     }
+    // And about a photo of the fridge: it is shown first, each time, and it is smaller and without its metadata.
+    for (const text of [between(documents.policy, '**To find the foods in a photo:**', 'These four are'), between(documents.dataSafety, '"Photo" on "What can I make?"', 'iOS adds')]) {
+      for (const part of [/one (?:request for each photo|photo of the fridge or pantry in each request)/, new RegExp(`at most ${MAX_PHOTO_SIDE} pixels`), /the place, the time and the camera/, /Only when a parent taps Send photo|only after a parent has seen this copy and tapped Send photo, every time/]) {
+        expect(text).toMatch(part)
+      }
+    }
+    expect(documents.appPrivacy).toMatch(/Finding the foods in a photo on "What can I make\?"\*\* \(#187\) sends a photo/)
+    // What is not sent yet. The pull request that sends a photographed recipe changes these sentences.
+    expect(documents.policy).toContain('copy a recipe from photos: those photos, only after you see them and agree, each time. No screen of this version does that.')
     expect(between(documents.policy, '## Part 1: the iPhone and iPad app\n', '### What the app stores')).toMatch(/new recipe, which sends[^.]*diets and foods to leave out/)
     expect(documents.appPrivacy).toMatch(/A new recipe on "What can I make\?"\*\* \(#187\) sends[^.]*diets and foods to leave out/)
     expect(read('docs/privacy-policy.md')).toBe(documents.policy)

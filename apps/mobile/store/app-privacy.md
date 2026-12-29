@@ -172,7 +172,10 @@ Before a version with AI is submitted, the owner decides whether to declare more
   photos.
 - **A new recipe on "What can I make?"** (#187) sends the ingredients that were chosen,
   the family's diets and foods to leave out, and the wish that was typed. It sends no
-  photos. A later feature may.
+  photos.
+- **Finding the foods in a photo on "What can I make?"** (#187) sends a photo of the
+  fridge or pantry, made smaller and without its place, time and camera, after a parent
+  has seen it and agreed, for each photo. Whatever can be seen in it goes with it.
 - **For recipes, diets, foods to leave out or a photo:** one reading is
   that nothing is declared, because Apple's "third-party partners" are vendors whose
   code is in the app, no provider's code is, and the family has its own contract
