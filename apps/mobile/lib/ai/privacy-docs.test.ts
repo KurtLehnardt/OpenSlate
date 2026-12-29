@@ -101,6 +101,8 @@ describe('the privacy documents and the AI provider', () => {
     expect(between(documents.policy, '## Part 1: the iPhone and iPad app\n', '### What the app stores')).toMatch(/new recipe, which sends[^.]*diets and foods to leave out/)
     expect(documents.appPrivacy).toMatch(/A new recipe on "What can I make\?"\*\* \(#187\) sends[^.]*diets and foods to leave out/)
     expect(read('docs/privacy-policy.md')).toBe(documents.policy)
+    // An own address works without a key, so removing the key does not stop it.
+    expect(between(documents.policy, '**Taking it back:**', '**What Anthropic keeps')).toContain('An address of your own can work without a key, so withdraw the consent or remove the address to stop it.')
     // The permission for a computer at home is in the policy, and the texts say that the store build does not have it.
     expect(read('apps/mobile/app.config.ts')).toContain('NSLocalNetworkUsageDescription')
     expect(documents.policy).toMatch(/\| Local network \|[^|]*Not in the App Store version \|/)
