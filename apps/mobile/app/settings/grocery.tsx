@@ -226,7 +226,7 @@ export default function GrocerySettingsScreen() {
           </TouchableOpacity>
         </View>
         <Text style={styles.status} accessibilityLiveRegion="polite">
-          {hasCredentials ? 'Client id and secret are saved on this device.' : 'No client id or secret saved yet.'}
+          {hasCredentials ? 'Client id and secret are saved.' : 'No client id or secret saved yet.'}
         </Text>
         <Text style={styles.fieldLabel}>Client id</Text>
         <TextInput
@@ -269,7 +269,7 @@ export default function GrocerySettingsScreen() {
         <Text style={styles.status} accessibilityLiveRegion="polite">
           {connected ? connectedLabel(mode) : 'Not connected.'}
         </Text>
-        <Text style={styles.hint}>Kroger's own sign-in page opens. The app never sees your Kroger password.</Text>
+        <Text style={styles.hint}>Kroger's own sign-in page opens.</Text>
         <TouchableOpacity
           style={[styles.primary, { backgroundColor: accent }, (!hasCredentials || busy !== null) && styles.dim]}
           onPress={connect}
@@ -295,7 +295,7 @@ export default function GrocerySettingsScreen() {
         {store ? store.name : 'No store chosen.'}
       </Text>
       {store && !store.chain && !store.chainChecked ? <Text style={styles.hint}>{CHOOSE_STORE_AGAIN_HINT}</Text> : null}
-      <Text style={styles.hint}>Enter a ZIP code to see nearby stores. The ZIP code is used for this search only and is not saved.</Text>
+      <Text style={styles.hint}>Enter a ZIP code to see nearby Kroger stores.</Text>
       <View style={styles.zipRow}>
         <TextInput
           style={[styles.input, styles.zipInput]}
@@ -354,9 +354,7 @@ export default function GrocerySettingsScreen() {
                 {connected ? connectedLabel(mode) : 'Not connected.'}
               </Text>
               <Text style={styles.hint}>
-                Kroger's own sign-in page opens. The app never sees your Kroger password. The one-time sign-in code and the renewal token pass through
-                OpenSlate's token server, which stores none of them. The server sees this device's IP address, and its host may keep it in request logs.
-                Your list items go straight from this device to Kroger.
+                Kroger's own sign-in page opens. The sign-in passes through OpenSlate's server.
               </Text>
               <TouchableOpacity
                 style={[styles.primary, { backgroundColor: accent }, busy !== null && styles.dim]}
@@ -390,7 +388,7 @@ export default function GrocerySettingsScreen() {
             {advancedShown ? (
               <>
                 <Text style={styles.hint}>
-                  For people who registered their own app at developer.kroger.com. Your own app has its own daily limits, and the app then talks only to Kroger.
+                  For people who registered their own app at developer.kroger.com. Your own app has its own daily limits.
                 </Text>
                 {ownAppSections}
               </>
@@ -399,8 +397,7 @@ export default function GrocerySettingsScreen() {
         ) : (
           <>
             <Text style={styles.notice}>
-              Send a shopping list to your own Kroger cart. You use a Kroger developer app that you register yourself, so no one else shares your limits or your
-              credentials. The app never checks out and never adds anything you have not confirmed.
+              Send a shopping list to your own Kroger cart. You use a Kroger developer app that you register yourself, so no one else shares your limits. The app never checks out and never adds anything you have not confirmed.
             </Text>
 
             {ownAppSections}
@@ -410,7 +407,7 @@ export default function GrocerySettingsScreen() {
         )
       ) : (
         <Text style={styles.notice}>
-          Kroger grocery cart is turned off in Labs, but your Kroger details are still saved on this device. Disconnect removes them. Turn Labs back on to
+          Kroger grocery cart is turned off in Labs, but your Kroger details are still saved. Disconnect removes them. Turn Labs back on to
           connect or choose a store.
         </Text>
       )}

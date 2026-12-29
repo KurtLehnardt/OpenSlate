@@ -34,9 +34,9 @@ export const SHARED_DATA =
 /** The explanation at the top of the screen (7.2 step 1, 15). */
 export const SHARING_EXPLANATION = [
   `Household sharing keeps ${SHARED_DATA} the same on your devices.`,
-  "It stores the household in your own iCloud account and shares it only with your devices on the same Apple Account and the people you invite. Everyone you invite can see and change the whole household. Apple stores it. It passes through no OpenSlate server, and OpenSlate cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
-  'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too.',
-  "Photos and videos are stored in the household's iCloud too, and count against the owner's iCloud storage, also the ones the people you invite add. Turn off Include photos and videos on a device to keep its files on it. A file over 100 MB stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
+  "It uses your own iCloud. Your devices on the same Apple Account and the people you invite can see and change the whole household.",
+  'Each device has its own PIN and settings. Secret calendar subscription addresses are shared too.',
+  "Photos and videos count against the owner's iCloud storage, also the ones the people you invite add. Turn off Include photos and videos on a device to stop sharing its files. Files over 100 MB are not shared. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
 ]
 
 /** The Back up first button that opens Backup & Restore with Include photos turned on (#345 round 2). */
@@ -50,7 +50,7 @@ export const INCLUDE_FILES_LABEL = 'Include photos and videos'
 
 /** What the setting does, with the iCloud storage note (section 9). */
 export const INCLUDE_FILES_NOTE =
-  "Shares this device's photos and videos, and its reward and recipe pictures, with the household. They are stored in the owner's iCloud and count against that iCloud storage, also the ones the people you invite add. Turned off, this device's new files stay on it and the other devices show \u201cNot shared yet\u201d; files it already shared stay in iCloud, and photos from the other devices still come to this one. Turning sharing off and on again turns this back on."
+  "Shares this device's photos and videos, and its reward and recipe pictures, with the household. They count against the owner's iCloud storage, also the ones the people you invite add. Turned off, this device's new files stay on it and the other devices show \u201cNot shared yet\u201d; files it already shared stay in iCloud, and photos from the other devices still come to this one. Turning sharing off and on again turns this back on."
 
 /** The file lines of the status (section 9): files waiting to go up or come down, and files too large to share. */
 export function fileCountLines(c: { uploading: number; downloading: number; tooLarge: number }, includeFiles: boolean): string[] {
@@ -556,7 +556,7 @@ export function turnOffQuestion(info: { pending: number; uploading: false | Uplo
 
 /** What the owner reads above the people and the invite buttons (7.1, 7.3). */
 export const PEOPLE_EXPLANATION =
-  "Invite the other parent by the email address or phone number of their Apple Account. Apple's sharing sheet sends the invitation from your own Messages or Mail; OpenSlate sends nothing. They need OpenSlate on their device, signed in to that Apple Account, and tap the link. Only the people you add can open the household: a forwarded link or a photographed QR code lets nobody else in."
+  "Invite the other parent by the email address or phone number of their Apple Account. Apple's sharing sheet sends the invitation from your own Messages or Mail. They need OpenSlate on their device, signed in to that Apple Account, and tap the link. Only the people you add can open the household: a forwarded link or a photographed QR code lets nobody else in."
 
 /** Above Invite a parent (#479). */
 export const OWN_DEVICES_HINT = 'Your own devices on the same Apple Account need no invitation.'

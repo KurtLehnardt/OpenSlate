@@ -185,9 +185,10 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     const screens = readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.tsx'))
     expect(screens).toEqual(expect.arrayContaining(['about.tsx', 'grocery.tsx']))
     for (const f of screens) expect(unqualifiedClaims(screenStrings(readFileSync(join(dir, f), 'utf8'))), f).toEqual([])
-    // The grocery screen says what the token server sees and that its host may log it.
+    // The grocery screen says, before the sign-in, that it passes through the developer's server. What that server and
+    // its host see is in the privacy documents (#545).
     const grocery = screenStrings(read('apps/mobile/app/settings/grocery.tsx'))
-    expect(grocery).toMatch(/token server, which stores none of them\. The server sees this device's IP address, and its host may keep it in request logs\./)
+    expect(grocery).toMatch(/The sign-in passes through OpenSlate's server\./)
   })
 
   it('flags the old Settings wording', () => {

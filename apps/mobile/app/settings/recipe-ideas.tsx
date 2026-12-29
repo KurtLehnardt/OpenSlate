@@ -109,7 +109,7 @@ export default function RecipeIdeasSettingsScreen() {
           ))}
         </View>
       )}
-      <Text style={styles.note}>These settings are for this device. They are kept in backups, but not what is put aside for now{settingsRow === 'show' ? ' and not what writes new recipes' : ''}.</Text>
+      <Text style={styles.note}>These settings are for this device.</Text>
       {isDevBuild && writers.includes('apple') ? <MeasureRecipes /> : null}
     </ScrollView>
   )

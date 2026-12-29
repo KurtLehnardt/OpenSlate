@@ -56,7 +56,6 @@ vi.mock('./PhotoViewer', () => ({ PhotoViewer: () => null }))
 vi.mock('./AlbumChooser', () => ({ AlbumChooserSheet: () => null }))
 vi.mock('./AlbumNameModal', () => ({ AlbumNameModal: () => null }))
 vi.mock('./ImportProgressBar', () => ({ ImportProgressBar: () => null }))
-vi.mock('./PhotosNotes', () => ({ PhotosNotes: () => null }))
 
 const photo = (id: string) => ({
   id,

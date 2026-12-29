@@ -156,7 +156,7 @@ export default function AppearanceScreen() {
       <Text style={styles.footnote}>
         {mode === 'auto'
           ? `Following the device appearance. Showing ${THEMES[themeName].label}.`
-          : 'The theme applies immediately and is remembered on this device.'}
+          : 'The theme applies immediately, to this device only.'}
       </Text>
 
       <TextSizeSettings />

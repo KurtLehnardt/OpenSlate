@@ -60,10 +60,11 @@ describe('getLibraryAccess and requestLibraryAccess', () => {
 })
 
 describe('describeLibraryAccess', () => {
-  it('says the albums are read on this device only and sent nowhere, before iOS asks', () => {
+  // That the albums are read on the device only is in PRIVACY.md (privacy-docs.test.ts), not here (#545).
+  it('says what the access is for, and that iOS asks, before it asks', () => {
     const c = describeLibraryAccess('undetermined')
-    expect(c.body).toContain('on this device only')
-    expect(c.body).toContain('nothing is sent anywhere')
+    expect(c.body).toContain('albums you choose from the Photos app on its screensaver')
+    expect(c.body).toContain('iOS asks you first')
   })
 
   it('Selected Photos access names Manage selection and Full Access', () => {

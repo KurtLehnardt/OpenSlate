@@ -4,7 +4,7 @@ import type { Problem } from './speak-words'
 
 export const PHOTO_HINT = 'Open the door wide and take one photo per shelf.'
 /** For a reader that works on the device. Another one says where it sends the photo. */
-export const READING_ON_DEVICE = 'Looking at your photo on this device.'
+export const READING_ON_DEVICE = 'Looking at your photo.'
 export const PHOTO_LIMITS = 'A photo cannot show whether food is still good or what is in a jar. Check labels.'
 export const MAYBE_TITLE = 'Maybe'
 export const MAYBE_NOTE = 'Tap what you have.'

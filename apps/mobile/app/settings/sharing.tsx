@@ -702,7 +702,7 @@ export default function HouseholdSharingScreen() {
         <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
           <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Shared with you</Text>
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
-            This household belongs to another Apple Account, which invited this device. It is stored in the owner&apos;s iCloud, and only the owner can invite or remove people.
+            This household belongs to another Apple Account, which invited this device. Only the owner can invite or remove people.
           </Text>
           {button('Leave the household', leave, 'danger', 'leave')}
         </View>

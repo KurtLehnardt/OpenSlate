@@ -4,12 +4,12 @@ vi.mock('expo-secure-store', () => ({}))
 const { sourceChoices, sourceHint, sourceLabel, usesLines, writerWords } = await import('./new-recipe-words')
 
 describe('the words for who writes', () => {
-  it("say that nothing is sent only for Apple's model", () => {
+  it("name Apple's model, with no preview, no bill and nothing to stop", () => {
     const apple = writerWords('apple')
-    expect(apple.writtenBy).toBe('Written by Apple Intelligence on this device. Nothing is sent.')
+    expect(apple.writtenBy).toBe('Written by Apple Intelligence.')
     expect([apple.preview, apple.stopped, apple.cancelled(true)]).toEqual([null, null, null])
     expect(apple.leftApp(true)).not.toMatch(/billed|sent/)
-    expect(sourceHint('apple')).toContain('nothing is sent')
+    expect(sourceHint('apple')).not.toContain('bills you')
   })
 
   it('name the provider and who bills', () => {
@@ -21,10 +21,11 @@ describe('the words for who writes', () => {
   })
 
   // What is sent and stored stands in PRIVACY.md and on the consent sheet, not in the panel or the settings.
-  it('say nothing about what is sent to a provider', () => {
+  it('say nothing about what is sent', () => {
     const claude = writerWords('anthropic')
-    const panel = [claude.writtenBy, claude.writing, claude.leftApp(false)]
-    const settings = [sourceHint('anthropic'), ...sourceChoices(['apple', 'anthropic']).map((c) => c.hint ?? '')]
+    const apple = writerWords('apple')
+    const panel = [claude.writtenBy, claude.writing, claude.leftApp(false), apple.writtenBy, apple.writing]
+    const settings = [sourceHint('apple'), sourceHint('anthropic'), ...sourceChoices(['apple', 'anthropic']).map((c) => c.hint ?? '')]
     for (const text of [...panel, ...settings]) expect(text).not.toMatch(/\bsent\b|stored|leaves? (?:the|this) device/i)
   })
 

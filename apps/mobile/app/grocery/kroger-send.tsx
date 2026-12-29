@@ -297,8 +297,7 @@ export default function KrogerSendScreen() {
             Prices for: {ready.store.name}
           </Text>
           <Text style={styles.hint}>
-            When you tap Search, the names of the unchecked items below and your store are sent to {STORE_NAME}, and so are words you type under Change
-            search. Then tap the products you want, set the quantities, and confirm.
+            Search sends these item names and your store to {STORE_NAME}. Then tap the products you want, set the quantities, and confirm.
           </Text>
           {skipped > 0 ? <Text style={styles.hint}>Only the first {MAX_ITEMS_PER_VISIT} items are searched. {skipped} more are left out this time.</Text> : null}
           {rows.length === 0 ? <Text style={styles.hint}>No unchecked items.</Text> : null}

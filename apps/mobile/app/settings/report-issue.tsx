@@ -158,11 +158,8 @@ export default function ReportIssueScreen() {
             textAlignVertical="top"
             autoCapitalize="none"
             autoCorrect={false}
-            accessibilityLabel="Diagnostics, editable. No names, events or recipes are included."
+            accessibilityLabel="Diagnostics, editable"
           />
-          <Text style={[styles.hint, { color: colors.textTertiary }]}>
-            Versions and settings only. No family data.
-          </Text>
 
           <TouchableOpacity
             style={[styles.primary, { backgroundColor: accent }]}
@@ -203,7 +200,6 @@ const styles = StyleSheet.create({
   },
   multiline: { minHeight: 88 },
   mono: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13, minHeight: 130 },
-  hint: { fontSize: 12, marginTop: 6 },
   primary: {
     marginTop: 24,
     minHeight: 48,

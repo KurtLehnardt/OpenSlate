@@ -175,13 +175,13 @@ export default function AiSettingsScreen() {
     const now = (alsoKey: boolean) =>
       void change('consent', Promise.resolve(true), async () => {
         await withdrawAiConsent(await getDb())
-        if (!alsoKey) return done('Your consent is withdrawn. Nothing is sent any more.')
+        if (!alsoKey) return done('Your consent is withdrawn.')
         const key = await removeKey()
         return { ok: key.ok, text: `Your consent is withdrawn. ${key.text}` }
       })
     Alert.alert(
       'Withdraw your consent?',
-      `OpenSlate then sends nothing to ${info.company} any more, and a running request is stopped. What was already sent stays with ${info.company} under its own rules.`,
+      `A running request is stopped. What was already sent stays with ${info.company} under its own rules.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: saved.keyEnd ? 'Withdraw, keep the key' : 'Withdraw', onPress: () => now(false) },
@@ -209,7 +209,7 @@ export default function AiSettingsScreen() {
           const result = await saveAiKey(provider, pasted)
           if (!result.ok) return problem(result.code === 'key_refused' ? 'This does not look like an API key. Copy the whole key and paste it again.' : result.message)
           setModels(null)
-          return done('The key is saved on this device.')
+          return done('The key is saved.')
         } finally {
           // Also after a failure: a key does not stay in a field that nobody can read.
           setPasted('')
@@ -276,7 +276,7 @@ export default function AiSettingsScreen() {
     </TouchableOpacity>
   )
   const status = (text: string) => <Text style={styles.status}>{text}</Text>
-  const keyStatus = saved.keyProblem ?? (saved.keyEnd ? `A key that ends in ${saved.keyEnd} is saved on this device.` : 'No key is saved on this device.')
+  const keyStatus = saved.keyProblem ?? (saved.keyEnd ? `A key that ends in ${saved.keyEnd} is saved.` : 'No key is saved.')
   const messageIn = (part: Part) =>
     message?.part === part ? (
       <View style={styles.message} accessible accessibilityLiveRegion="polite" accessibilityRole="alert" accessibilityLabel={message.text}>
@@ -290,8 +290,8 @@ export default function AiSettingsScreen() {
       <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
         <Text style={styles.notice}>
           {aiInThisBuild()
-            ? 'AI with your own key is turned off in Labs, so nothing is sent. Your key is still saved on this device. Remove it here, or turn Labs back on to use it.'
-            : 'This version of OpenSlate has no AI, so nothing is sent. A key from another version is still saved on this device. You can remove it here.'}
+            ? 'AI with your own key is turned off in Labs. Your key is still saved. Remove it here, or turn Labs back on to use it.'
+            : 'This version of OpenSlate has no AI. A key from another version is still saved. You can remove it here.'}
         </Text>
         <View style={styles.section}>
           {status(keyStatus)}
@@ -317,8 +317,8 @@ export default function AiSettingsScreen() {
           agreed
             ? `You agreed to send recipe data to ${info.company}.`
             : saved.consent === 'outdated'
-              ? 'What is sent has changed since you agreed. Nothing is sent until you agree again.'
-              : 'Nothing is sent until you have read what is sent and agreed.'
+              ? 'What is sent has changed since you agreed. Read it and agree again.'
+              : 'You have not agreed yet.'
         )}
         {messageIn('consent')}
         {button(agreed ? 'Read what is sent' : 'Read and agree', () => setSheetOpen(true), agreed ? 'secondary' : 'primary')}
@@ -354,7 +354,7 @@ export default function AiSettingsScreen() {
         <Text style={styles.hint}>After you paste the key, it stays on the clipboard until you copy something else.</Text>
         {button('Save key', () => void saveKey(), 'primary', busy !== null || pasted.trim() === '')}
         {saved.keyEnd || saved.keyProblem ? button('Remove key', () => void askRemoveKey(), 'danger') : null}
-        <Text style={styles.hint}>The key is kept in the iOS Keychain of this device only. It is in no backup, and other devices of your household do not get it.</Text>
+        <Text style={styles.hint}>This key is for this device only.</Text>
       </View>
 
       <View style={styles.section}>
@@ -362,7 +362,7 @@ export default function AiSettingsScreen() {
           3. Model and test
         </Text>
         <Text style={styles.hint}>
-          {`The test asks ${info.company} which models your key can use. It is free. OpenSlate sends only the key, together with what your device adds to every request. The list of models appears here after it.`}
+          {`The test asks ${info.company} which models your key can use. It is free. The list of models appears here after it.`}
         </Text>
         {busy === 'test' ? (
           <View style={styles.running}>

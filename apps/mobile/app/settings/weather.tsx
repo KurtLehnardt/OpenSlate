@@ -106,9 +106,7 @@ export default function WeatherSettingsScreen() {
           <View style={styles.rowText}>
             <Text style={styles.label}>Show weather</Text>
             <Text style={styles.hint}>
-              Adds today's forecast to the Calendar. Off by default. When it is on, the coordinates of your chosen place, rounded to about 1 km,
-              are sent from this device to Open-Meteo, a free weather service with no account. Open-Meteo also sees this device's IP address.
-              Nothing goes through OpenSlate or its developer. The app does not use your device's location.
+              Adds today's forecast to the Calendar. Off by default.
             </Text>
           </View>
           <Switch
@@ -126,7 +124,7 @@ export default function WeatherSettingsScreen() {
         <Text style={styles.value} accessibilityLabel={settings.place ? `Chosen place: ${settings.place.name}` : 'No place chosen'}>
           {settings.place ? settings.place.name : 'No place chosen'}
         </Text>
-        <Text style={styles.hint}>Type a town or postal code and tap Search. The text is sent to Open-Meteo only when you tap Search.</Text>
+        <Text style={styles.hint}>Type a town or postal code. Search sends it to Open-Meteo, a weather service.</Text>
         <View style={styles.searchRow}>
           <TextInput
             style={styles.input}

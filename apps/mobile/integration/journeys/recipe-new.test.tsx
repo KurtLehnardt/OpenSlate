@@ -172,7 +172,7 @@ describe('journey 11: from the button to the review form', () => {
     const model = new FakeModel()
     const app = await launch({ model })
     await openPanel(app)
-    for (const text of ['Uses: eggs, spinach', 'Leaves out: peanut', 'Written by Apple Intelligence on this device. Nothing is sent.']) expect(app.screen.has(text)).toBe(true)
+    for (const text of ['Uses: eggs, spinach', 'Leaves out: peanut', 'Written by Apple Intelligence.']) expect(app.screen.has(text)).toBe(true)
     await app.type('Anything else?', 'in one pan')
     const button = app.screen.getByLabel('Write a recipe')
     await act(async () => {

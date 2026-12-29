@@ -15,7 +15,7 @@ import { answerOf, consent, KEY, KEY_NAME, kv, launch, pinIfAsked, type Fake, ty
 const NEW = 'New recipe from these'
 const WRITING = 'Asking Claude for a recipe. This can take up to a minute.'
 const WRITTEN_BY = 'Written by Claude.'
-const BY_APPLE = 'Written by Apple Intelligence on this device. Nothing is sent.'
+const BY_APPLE = 'Written by Apple Intelligence.'
 const CLAUDE_SWITCH = 'Write new recipes with Claude'
 const APPLE_SWITCH = 'Write new recipes with Apple Intelligence'
 const CONSENT_TITLE = 'Send recipe data to Anthropic?'

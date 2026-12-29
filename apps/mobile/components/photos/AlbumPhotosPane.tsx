@@ -29,7 +29,6 @@ import { AlbumNameModal } from './AlbumNameModal'
 import { ImportProgressBar } from './ImportProgressBar'
 import { PhotoThumb } from './PhotoThumb'
 import { PhotoViewer } from './PhotoViewer'
-import { PhotosNotes } from './PhotosNotes'
 
 interface AlbumPhotosPaneProps {
   /** ALL_PHOTOS or an album id. */
@@ -344,8 +343,7 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
           <View style={styles.empty}>
             <Ionicons name="images-outline" size={48} color={colors.textTertiary} />
             <Text style={styles.emptyTitle}>{isAll ? 'No photos yet' : 'This album is empty'}</Text>
-            <Text style={styles.emptyText}>Tap Add photos to copy pictures and short videos from your photo library onto this device.</Text>
-            <PhotosNotes />
+            <Text style={styles.emptyText}>Tap Add photos to add pictures and short videos from your photo library.</Text>
           </View>
         ) : (
           <FlatList
@@ -375,7 +373,6 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
             windowSize={7}
             removeClippedSubviews
             contentContainerStyle={styles.gridContent}
-            ListFooterComponent={<PhotosNotes />}
           />
         )}
       </View>

@@ -46,7 +46,7 @@ export function StartupErrorScreen({
       </Text>
       <Text style={[styles.message, { color: colors.textSecondary }]}>
         {updating
-          ? 'OpenSlate is updating the data stored on this device. This can take a few minutes. Keep OpenSlate open: it starts by itself when the update is done.'
+          ? 'OpenSlate is updating your data. This can take a few minutes. Keep OpenSlate open: it starts by itself when the update is done.'
           : 'Your data is stored on this device. Close OpenSlate from the app switcher and open it again. If this keeps happening, copy the details below into a bug report.'}
       </Text>
       <ScrollView style={styles.detailScroll}>

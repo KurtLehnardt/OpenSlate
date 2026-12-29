@@ -757,8 +757,7 @@ export default function OnboardingScreen() {
   const renderNotifications = () => (
     <>
       <Text style={styles.body}>
-        OpenSlate can remind you about events and send a daily task digest. Everything is scheduled on this
-        device. This step is optional.
+        OpenSlate can remind you about events and send a daily task digest. This step is optional.
       </Text>
       {permission && permissionText[permission] ? <Text style={styles.hint}>{permissionText[permission]}</Text> : null}
       {permission === 'undetermined' ? (
