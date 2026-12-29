@@ -17,7 +17,7 @@ export type Action =
   /** "Where is everyone": not built before its privacy review. */
   | 'everyone'
 
-/** One's own device unlocked or locked, a HomePod, and the wall display. */
+/** One's own device unlocked, a locked device, a HomePod that uses a locked device, and the wall display while it is unlocked. */
 export type Place = 'unlocked' | 'locked' | 'homepod' | 'wall'
 
 export type Verdict =
@@ -54,15 +54,17 @@ export interface Circumstances {
 }
 
 /**
- * Which column counts. What is not known counts as the stricter one: an unknown lock as locked, and a request on a personal
- * device that may come from a HomePod as one from a HomePod. A wall display is an exception to the second: what
- * is said there is on its screen, and a HomePod runs its requests on the phone of the person who speaks. Its rule is only
- * for a screen that can be seen, so a locked wall display counts as locked.
+ * Which column counts. The lock decides, not the speaker: somebody is using an unlocked device, and what it may show it may
+ * also say. A lock that is not known counts as locked. On a locked device a request that is known to be voice only gets the
+ * column of the HomePod, which is never milder than the one of a locked device.
+ *
+ * A HomePod can use the wall display as its device, when a family has set My Location to it, and before iOS 27 the app
+ * cannot know that. A change and a delete are therefore never a plain "yes" in the column of the wall: they are read back
+ * or confirmed, whoever asked.
  */
 export function placeOf({ mode, locked, voiceOnly }: Circumstances): Place {
-  if (voiceOnly === true || (voiceOnly === null && mode === 'personal')) return 'homepod'
-  if (locked !== false) return 'locked'
-  return mode === 'shared' ? 'wall' : 'unlocked'
+  if (locked === false) return mode === 'shared' ? 'wall' : 'unlocked'
+  return voiceOnly === true ? 'homepod' : 'locked'
 }
 
 export const ruleFor = (action: Action, circumstances: Circumstances): Verdict => RULES[action][placeOf(circumstances)]

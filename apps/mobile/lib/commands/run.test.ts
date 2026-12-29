@@ -13,8 +13,10 @@ vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, ge
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')
 const { RULES } = await import('./rules')
+const { groceryAdd } = await import('./groceries')
 
 const NOW = Date.parse('2026-12-29T15:00:00Z')
+const SAVED = 'I saved that. OpenSlate will add it when it opens next.'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 let conn: ReturnType<typeof openNodeConnection>
@@ -80,9 +82,9 @@ const names = async () => (await db.all<{ name: string }>('SELECT name FROM list
 
 describe('grocery.add', () => {
   it.each([
-    ['Milk and eggs', ['Milk', 'Eggs'], 'Added milk and eggs to Groceries.'],
-    ['milk, eggs and bread', ['Milk', 'Eggs', 'Bread'], 'Added milk, eggs and bread to Groceries.'],
-    ['macaroni and cheese', ['Macaroni and cheese'], 'Added macaroni and cheese to Groceries.'],
+    ['Milk and eggs', ['Milk', 'Eggs'], 'Added 2 things to Groceries: milk and eggs.'],
+    ['milk, eggs and bread', ['Milk', 'Eggs', 'Bread'], 'Added 3 things to Groceries: milk, eggs and bread.'],
+    ['macaroni and cheese', ['Macaroni and cheese'], 'Added one thing to Groceries: macaroni and cheese.'],
   ])('%s', async (said, items, sentence) => {
     await makeList('Groceries')
     expect(await add(said)).toEqual({ outcome: { kind: 'done', sentence }, wrote: true, queue: 'delete' })
@@ -154,8 +156,8 @@ describe('grocery.add', () => {
     await add('milk')
     await new Promise((done) => setTimeout(done, 5))
     stop()
-    expect(heard).toContain('list_items')
-    expect(heard).not.toContain('lists')
+    // Not kv: its readers are the settings, and they have not changed.
+    expect(heard).toEqual(['list_items'])
     expect(await texts(list.id)).toEqual(['Milk'])
   })
 
@@ -280,7 +282,7 @@ describe('the claim', () => {
   ])('writes nothing when it %s, and the command can come again', async (_name, answer) => {
     claim.mockImplementationOnce(answer as () => boolean)
     expect(await add('milk', { id: id(1) })).toEqual({
-      outcome: { kind: 'failed', sentence: "That didn't work. Nothing was changed." },
+      outcome: { kind: 'failed', sentence: SAVED },
       wrote: false,
       queue: 'keep',
     })
@@ -299,7 +301,7 @@ describe('the transaction', () => {
   ])('an error at %s leaves neither an item nor a note, and the next run does it', async (_name, at) => {
     failAt = at
     const result = await add('milk and eggs', { id: id(1) })
-    expect(result).toEqual({ outcome: { kind: 'failed', sentence: "That didn't work. Nothing was changed." }, wrote: false, queue: 'keep' })
+    expect(result).toEqual({ outcome: { kind: 'failed', sentence: SAVED }, wrote: false, queue: 'keep' })
     failAt = null
     expect(await names()).toEqual([])
     expect(await texts()).toEqual([])
@@ -311,14 +313,133 @@ describe('the transaction', () => {
 
   it('a database that cannot be opened ends with a sentence', async () => {
     const closed = { ...deps(), db: () => Promise.reject(new Error('unable to open database file')) }
-    expect(await runCommand(envelope({ kind: 'grocery.add', items: 'milk' }), closed)).toMatchObject({ outcome: { kind: 'failed' }, wrote: false, queue: 'keep' })
-    expect(await runCommand(envelope({ kind: 'grocery.read' }), closed)).toMatchObject({ outcome: { kind: 'failed' }, wrote: false, queue: 'delete' })
+    expect(await runCommand(envelope({ kind: 'grocery.add', items: 'milk' }), closed)).toEqual({ outcome: { kind: 'failed', sentence: SAVED }, wrote: false, queue: 'keep' })
+    expect(await runCommand(envelope({ kind: 'grocery.read' }), closed)).toEqual({
+      outcome: { kind: 'failed', sentence: "That didn't work. Nothing was changed." }, wrote: false, queue: 'delete',
+    })
   })
 
   it('without a household there is nothing to add to', async () => {
     await db.run('DELETE FROM households')
-    expect(await add('milk')).toEqual({ outcome: { kind: 'failed', sentence: 'Please set up OpenSlate first.' }, wrote: false, queue: 'keep' })
+    expect(await add('milk')).toEqual({ outcome: { kind: 'failed', sentence: SAVED }, wrote: false, queue: 'keep' })
+    // Nothing is kept of a question.
+    expect(await read()).toEqual({ outcome: { kind: 'failed', sentence: 'Please set up OpenSlate first.' }, wrote: false, queue: 'delete' })
     expect(claim).not.toHaveBeenCalled()
+  })
+})
+
+describe('beside everything else that writes', () => {
+  /** A real gap between statements, as with the native thread of expo-sqlite. */
+  const slow = async () => {
+    const d = createDriver({
+      ...conn,
+      run: async (sql, params) => {
+        await new Promise((done) => setTimeout(done, 1))
+        if (failAt && params.includes(failAt)) throw new Error('disk')
+        return conn.run(sql, params)
+      },
+    }, { watchdogMs: false })
+    return { ...deps(), db: async () => d, d }
+  }
+
+  it('a command that rolls back takes nothing of a screen or of the sync with it', async () => {
+    const list = await makeList('Groceries')
+    const { d, ...slowDeps } = await slow()
+    const both = envelope({ kind: 'grocery.add', items: 'milk and eggs' })
+    failAt = 'Eggs'
+    const [result] = await Promise.all([
+      runCommand(both, slowDeps),
+      createRepos(d).listItems.create({ list_id: list.id, text: 'Typed' }),
+      d.tx((t) => createRepos(t).listItems.create({ list_id: list.id, text: 'Synced' })),
+    ])
+    expect(result).toMatchObject({ wrote: false, queue: 'keep' })
+    failAt = null
+    expect(await texts()).toEqual(['Typed', 'Synced'])
+    expect((await runCommand(both, slowDeps)).wrote).toBe(true)
+    expect(await texts()).toEqual(['Typed', 'Synced', 'Milk', 'Eggs'])
+  })
+
+  it('ten commands, each twice, all at once: ten items and one list', async () => {
+    const { d: _d, ...slowDeps } = await slow()
+    const ten = Array.from({ length: 10 }, (_, i) => envelope({ kind: 'grocery.add', items: `x${i}` }))
+    const results = await Promise.all([...ten, ...ten].map((e) => runCommand(e, slowDeps)))
+    expect(results.filter((r) => r.wrote)).toHaveLength(10)
+    expect(await texts()).toHaveLength(10)
+    expect(await names()).toEqual(['Groceries'])
+  })
+
+  it('a referee that gives each command out once must release it when the advice is keep', async () => {
+    const given = new Set<string>()
+    const once = { ...deps(), claim: (i: string) => !given.has(i) && !!given.add(i) }
+    const milk = envelope({ kind: 'grocery.add', items: 'milk' })
+    failAt = 'COMMIT'
+    expect(await runCommand(milk, once)).toMatchObject({ wrote: false, queue: 'keep' })
+    failAt = null
+    expect(await runCommand(milk, once)).toMatchObject({ wrote: false, queue: 'keep' })
+    given.delete(milk.id)
+    expect(await runCommand(milk, once)).toMatchObject({ wrote: true, queue: 'delete' })
+    expect(await texts()).toEqual(['Milk'])
+  })
+
+  it('a clock that was far ahead for a while does not bring a command back', async () => {
+    await add('milk', { id: id(1) })
+    const later = NOW + 40 * 86_400_000
+    await runCommand(envelope({ kind: 'grocery.add', items: 'tea' }, { createdAt: new Date(later).toISOString() }), { ...deps(), now: () => later })
+    expect(await add('milk', { id: id(1) })).toMatchObject({ wrote: false, queue: 'delete' })
+    expect(await texts()).toEqual(['Milk', 'Tea'])
+  })
+})
+
+describe('it never throws', () => {
+  const oneOf = expect.stringMatching(/^(delete|keep|ask|aside)$/)
+
+  it('when a handler breaks while it reads what was said: that would happen again, so the command is set aside', async () => {
+    const spy = vi.spyOn(groceryAdd, 'understand').mockImplementation(() => { throw new RangeError('butter') })
+    expect(await add('butter')).toEqual({ outcome: { kind: 'failed', sentence: "I couldn't read that. Nothing was changed." }, wrote: false, queue: 'aside' })
+    spy.mockRestore()
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).toContain('"step":"understand","error":"RangeError"')
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('butter')
+  })
+
+  it('gives a handler the time and the zone of the command', async () => {
+    const spy = vi.spyOn(groceryAdd, 'understand')
+    await add('milk', { timeZone: 'Pacific/Auckland' })
+    expect(spy.mock.calls[0][1]).toEqual({ createdAt: '2026-12-29T14:59:58Z', timeZone: 'Pacific/Auckland' })
+    spy.mockRestore()
+  })
+
+  it('what is not given is taken from the app', async () => {
+    const said = envelope({ kind: 'grocery.add', items: 'milk' }, { createdAt: new Date().toISOString() })
+    expect(await runCommand(said, { ...deps(), now: undefined, newId: undefined, allowOld: undefined })).toMatchObject({ wrote: true })
+    expect((await db.get<{ id: string }>('SELECT id FROM list_items'))?.id).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it.each<[string, unknown]>([
+    ['none', undefined],
+    ['null', null],
+    ['no database', { claim: () => true }],
+    ['a clock that breaks', { db: async () => db, claim: () => true, now: () => { throw new Error('butter') } }],
+    ['no claim', { db: async () => db }],
+    ['ids that break', { db: async () => db, claim: () => true, now: () => NOW, newId: () => { throw new Error('butter') } }],
+  ])('with odd dependencies: %s', async (_name, odd) => {
+    for (const input of [envelope({ kind: 'grocery.add', items: 'butter' }), envelope({ kind: 'grocery.read' }), 'junk']) {
+      const result = await runCommand(input, odd as never)
+      expect(result).toEqual({ outcome: expect.objectContaining({ sentence: expect.any(String) }), wrote: false, queue: oneOf })
+    }
+    expect(await names()).toEqual([])
+    expect(JSON.stringify([console.log, console.warn].flatMap((f) => vi.mocked(f).mock.calls))).not.toContain('butter')
+  })
+
+  it('a log or a clock that breaks after the commit does not turn a done command into a failed one', async () => {
+    vi.mocked(console.log).mockImplementation(() => { throw new Error('no console') })
+    expect(await add('milk')).toMatchObject({ outcome: { kind: 'done' }, wrote: true, queue: 'delete' })
+    vi.stubGlobal('__DEV__', undefined)
+    let committed = false
+    const clock = () => { if (committed) throw new Error('gone'); return NOW }
+    const watched: Driver = { ...db, tx: async (fn) => { const r = await db.tx(fn); committed = true; return r } }
+    const result = await runCommand(envelope({ kind: 'grocery.add', items: 'tea' }), { ...deps(), db: async () => watched, now: clock })
+    expect(result).toMatchObject({ outcome: { kind: 'done' }, wrote: true, queue: 'delete' })
+    expect(await texts()).toEqual(['Milk', 'Tea'])
   })
 })
 
@@ -352,7 +473,8 @@ describe('the rules', () => {
   it.each([
     ['personal', false, false, 'unlocked'],
     ['personal', true, false, 'locked'],
-    ['personal', false, true, 'homepod'],
+    ['personal', false, true, 'unlocked'],
+    ['personal', true, true, 'homepod'],
     ['shared', false, null, 'wall'],
   ] as const)('a rule for a %s device (locked %s, voice only %s) is followed', async (mode, locked, voiceOnly, place) => {
     await kvSet(db, KV_KEYS.deviceMode, mode)
@@ -360,10 +482,18 @@ describe('the rules', () => {
     expect(await add('milk', { locked, voiceOnly })).toEqual({
       outcome: { kind: 'refused', sentence: 'Please use your phone for that.' },
       wrote: false,
-      queue: 'delete',
+      queue: 'ask',
     })
     expect(await names()).toEqual([])
     expect(claim).not.toHaveBeenCalled()
+  })
+
+  it('a refused question is over, a refused add is not lost', async () => {
+    Object.assign(RULES['grocery.read'], { unlocked: 'unlock' })
+    await makeList('Groceries')
+    const refused = await read()
+    Object.assign(RULES['grocery.read'], { unlocked: 'allow' })
+    expect(refused).toEqual({ outcome: { kind: 'refused', sentence: 'Please unlock your device for that.' }, wrote: false, queue: 'delete' })
   })
 
   it('a device without a chosen mode counts as a personal one', async () => {

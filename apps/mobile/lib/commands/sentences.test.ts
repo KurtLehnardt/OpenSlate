@@ -30,13 +30,27 @@ describe('spokenName', () => {
 describe('addedSentence', () => {
   it.each([
     [['Milk'], 'Added milk to Groceries.'],
-    [['Milk', 'Eggs'], 'Added milk and eggs to Groceries.'],
-    [['Milk', 'Eggs', 'Bread'], 'Added milk, eggs and bread to Groceries.'],
-    [['Macaroni and cheese'], 'Added macaroni and cheese to Groceries.'],
-    [['Macaroni and cheese', 'Milk'], 'Added macaroni and cheese, and milk to Groceries.'],
-    [['Milk', 'Half and half', 'Tea'], 'Added milk, half and half, and tea to Groceries.'],
+    [['Milk', 'Eggs'], 'Added 2 things to Groceries: milk and eggs.'],
+    [['Milk', 'Eggs', 'Bread'], 'Added 3 things to Groceries: milk, eggs and bread.'],
+    [['Macaroni and cheese'], 'Added one thing to Groceries: macaroni and cheese.'],
+    // It is heard as "and".
+    [['Milk & eggs'], 'Added one thing to Groceries: milk & eggs.'],
+    [['Macaroni and cheese', 'Milk'], 'Added 2 things to Groceries: macaroni and cheese, and milk.'],
+    [['Milk', 'Half and half', 'Tea'], 'Added 3 things to Groceries: milk, half and half, and tea.'],
+    [['Hand soap'], 'Added hand soap to Groceries.'],
   ])('%j', (items, sentence) => {
     expect(addedSentence(items, 'Groceries')).toBe(sentence)
+  })
+
+  it.each([
+    'milk and eggs', 'macaroni and cheese', 'fish and chips', 'milk & eggs', 'peanut butter and jelly', 'ham and cheese hot pockets',
+    'orange and red peppers', 'milk and honey soap', 'a and w root beer', "M&M's and milk", 'salt & vinegar chips and milk',
+  ])('"%s" sounds different as one thing and as two', (said) => {
+    const sound = (items: string[]) => addedSentence(items, 'Groceries').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ')
+    for (let at = said.indexOf(' and '); at >= 0; at = said.indexOf(' and ', at + 1)) {
+      expect(sound([said.slice(0, at), said.slice(at + 5)])).not.toBe(sound([said]))
+    }
+    expect(sound(['Milk & eggs'])).not.toBe(sound(['Milk', 'Eggs']))
   })
 
   it('names every item, however many there are', () => {

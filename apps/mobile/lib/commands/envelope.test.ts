@@ -47,6 +47,8 @@ describe('readEnvelope', () => {
     ['a day that does not exist', { ...good, createdAt: '2026-13-41T15:04:05Z' }],
     ['a time without its zone', { ...good, createdAt: '2026-12-29T15:04:05' }],
     ['a time zone with other characters', { ...good, timeZone: 'America/New York; x' }],
+    ['a time zone that does not exist', { ...good, timeZone: 'Foo/Bar' }],
+    ['a time zone that is empty', { ...good, timeZone: '' }],
     ['a time zone that is too long', { ...good, timeZone: 'A'.repeat(65) }],
     ['an unknown source', { ...good, source: 'telnet' }],
     ['a lock state that is text', { ...good, locked: 'false' }],

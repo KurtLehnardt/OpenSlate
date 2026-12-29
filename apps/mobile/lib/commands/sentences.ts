@@ -38,9 +38,19 @@ function joinSpoken(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')}${comma} and ${names[names.length - 1]}`
 }
 
-/** Names everything that was added, so that a wrong split of "and" is heard. */
-export const addedSentence = (items: readonly string[], list: string): string =>
-  `Added ${joinSpoken(items.map(spokenName))} to ${listName(list)}.`
+/** Said as "and": then a listener cannot tell one name from two. */
+const SOUNDS_LIKE_TWO = /\band\b|&/i
+
+/**
+ * Names everything that was added. The names alone do not tell how "and" was understood: "milk and eggs" sounds the same as
+ * one thing and as two. So the number is said, except for one name in which nothing could be split.
+ */
+export function addedSentence(items: readonly string[], list: string): string {
+  const names = joinSpoken(items.map(spokenName))
+  const on = listName(list)
+  if (items.length === 1 && !SOUNDS_LIKE_TWO.test(names)) return `Added ${names} to ${on}.`
+  return `Added ${items.length === 1 ? 'one thing' : `${items.length} things`} to ${on}: ${names}.`
+}
 
 /** What is still to buy, in the order of the screen. */
 export function listSentence(open: readonly string[], list: string): string {
@@ -61,6 +71,9 @@ export const SAY = {
   old: 'That was said more than a week ago. Please open OpenSlate to decide about it.',
   notSetUp: 'Please set up OpenSlate first.',
   noList: 'There is no grocery list yet.',
+  /** For everything that stays in the queue. "Nothing was changed" would make a person say it again, and add it twice. */
+  saved: 'I saved that. OpenSlate will add it when it opens next.',
+  /** For everything that does not. */
   failed: "That didn't work. Nothing was changed.",
 } as const
 

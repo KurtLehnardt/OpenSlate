@@ -28,31 +28,21 @@ describe('the rules table', () => {
 describe('placeOf', () => {
   const at = (mode: 'shared' | 'personal', locked: boolean | null, voiceOnly: boolean | null) => placeOf({ mode, locked, voiceOnly })
 
-  it('tells the four places apart', () => {
-    expect(at('personal', false, false)).toBe('unlocked')
-    expect(at('personal', true, false)).toBe('locked')
-    expect(at('personal', false, true)).toBe('homepod')
-    expect(at('shared', false, false)).toBe('wall')
+  it('an unlocked device is in use, whatever speaker asked', () => {
+    for (const voiceOnly of [true, false, null]) {
+      expect(at('personal', false, voiceOnly)).toBe('unlocked')
+      expect(at('shared', false, voiceOnly)).toBe('wall')
+    }
   })
 
-  it('takes a HomePod for a HomePod, whatever device runs the request', () => {
-    expect(at('personal', true, true)).toBe('homepod')
-    expect(at('shared', false, true)).toBe('homepod')
-  })
-
-  it('takes a lock that is not known for a locked device', () => {
-    expect(at('personal', null, false)).toBe('locked')
-    expect(at('shared', null, false)).toBe('locked')
-  })
-
-  it('a wall display that is locked shows nothing, so it counts as locked', () => {
-    expect(at('shared', true, false)).toBe('locked')
-  })
-
-  it('without a sign of a HomePod, a personal device gets the stricter rule and a wall display its own', () => {
-    expect(at('personal', false, null)).toBe('homepod')
-    expect(at('personal', true, null)).toBe('homepod')
-    expect(at('shared', false, null)).toBe('wall')
+  it('a locked device is locked, and a lock that is not known counts as one', () => {
+    for (const mode of ['personal', 'shared'] as const) {
+      for (const locked of [true, null]) {
+        expect(at(mode, locked, false)).toBe('locked')
+        expect(at(mode, locked, null)).toBe('locked')
+        expect(at(mode, locked, true)).toBe('homepod')
+      }
+    }
   })
 })
 
@@ -62,7 +52,23 @@ describe('ruleFor', () => {
     expect(ruleFor('grocery.add', { mode: 'personal', locked: null, voiceOnly: null })).toBe('allow')
   })
 
-  it('the place that counts for an unknown one is never the milder', () => {
+  it('the calendar and dinner: said by an unlocked device, by the setting on a locked one', () => {
+    for (const mode of ['personal', 'shared'] as const) {
+      for (const voiceOnly of [true, false, null]) {
+        expect(ruleFor('family.read', { mode, locked: false, voiceOnly })).toBe('allow')
+        expect(ruleFor('family.read', { mode, locked: true, voiceOnly })).toBe('setting')
+        expect(ruleFor('family.read', { mode, locked: null, voiceOnly })).toBe('setting')
+      }
+    }
+  })
+
+  it('a change or a delete is never a plain yes, also at the wall when nobody knows which speaker asked', () => {
+    const wall = { mode: 'shared', locked: false, voiceOnly: null } as const
+    expect((['event.change', 'delete', 'delete.pin'] as const).map((a) => ruleFor(a, wall))).toEqual(['readBack', 'confirm', 'app'])
+    for (const action of ['event.change', 'delete', 'delete.pin'] as const) expect(Object.values(RULES[action])).not.toContain('allow')
+  })
+
+  it('the place that counts for an unknown lock is never the milder', () => {
     // From the mildest to the strictest.
     const order: Verdict[] = ['allow', 'readBack', 'confirm', 'app', 'setting', 'unlock', 'phone', 'never']
     for (const row of Object.values(RULES)) {

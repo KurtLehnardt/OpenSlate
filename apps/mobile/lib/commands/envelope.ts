@@ -3,6 +3,7 @@
  * the app or made by somebody else, so each field is checked and only the known ones are passed on. The values of the
  * command itself are checked by its handler, with `readText` for everything that was said.
  */
+import { isValidTimeZone } from '../timezones'
 import { COMMAND_KINDS, COMMAND_SOURCES, COMMAND_VERSION, type CommandKind, type Envelope } from './types'
 
 /** Far more than the longest command needs. Longer text is not even parsed. */
@@ -49,6 +50,7 @@ export function readEnvelope(input: unknown): EnvelopeResult {
     !matches(createdAt, INSTANT) ||
     Number.isNaN(Date.parse(createdAt)) ||
     !matches(timeZone, ZONE) ||
+    !isValidTimeZone(timeZone) ||
     !oneOf(source, COMMAND_SOURCES) ||
     locked === undefined ||
     voiceOnly === undefined ||

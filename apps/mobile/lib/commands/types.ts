@@ -33,7 +33,7 @@ export interface Envelope {
   source: CommandSource
   /** Whether the device is locked. null or absent: not known, which counts as locked. */
   locked?: boolean | null
-  /** Whether the answer is only heard, as on a HomePod. null or absent: not known (./rules.ts). */
+  /** Whether the answer is only heard, as on a HomePod. null or absent: not known. It matters only on a locked device (./rules.ts). */
   voiceOnly?: boolean | null
 }
 
@@ -48,8 +48,10 @@ export type Outcome =
 /**
  * What to do with the command's file in the queue (section 4.4):
  * - `delete`: it is finished, now or in an earlier run;
- * - `keep`: nothing was written, and a later run can still do it;
- * - `ask`: it is too old to be done silently. A person decides; then run it with `allowOld`;
+ * - `keep`: nothing was written, and a later run does it. The sentence says that it was saved. The native side must let the
+ *   command be claimed again;
+ * - `ask`: it adds something, and it is too old to be done silently (after a person agreed, run it with `allowOld`) or a
+ *   rule refused it. It is not lost: a person decides in the app;
  * - `aside`: it can never be done as it is.
  */
 export type QueueAdvice = 'delete' | 'keep' | 'ask' | 'aside'

@@ -26,14 +26,14 @@ describe('a spoken grocery command', () => {
     await app.press('Lists tab')
     expect(app.screen.has('No lists yet')).toBe(true)
 
-    expect(await say(app, envelope(1, { kind: 'grocery.add', items: 'milk and eggs' }))).toBe('Added milk and eggs to Groceries.')
+    expect(await say(app, envelope(1, { kind: 'grocery.add', items: 'milk and eggs' }))).toBe('Added 2 things to Groceries: milk and eggs.')
     expect(app.screen.getByLabel('Groceries, Shopping list, 0/2 done')).toBeTruthy()
     expect(app.screen.getByLabel('Milk, unchecked')).toBeTruthy()
 
     await app.type('Add item to list', 'Tea')
     await app.press('Add item')
     await app.press('Milk, unchecked')
-    expect(await say(app, envelope(2, { kind: 'grocery.add', items: 'mac and cheese' }))).toBe('Added mac and cheese to Groceries.')
+    expect(await say(app, envelope(2, { kind: 'grocery.add', items: 'mac and cheese' }))).toBe('Added one thing to Groceries: mac and cheese.')
     expect(await say(app, envelope(2, { kind: 'grocery.add', items: 'mac and cheese' }))).toBe('That was already done.')
     expect(app.screen.getByLabel('Mac and cheese, unchecked')).toBeTruthy()
     expect(app.screen.getByLabel('Groceries, Shopping list, 1/4 done')).toBeTruthy()
