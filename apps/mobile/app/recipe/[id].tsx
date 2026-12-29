@@ -27,7 +27,7 @@ import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
-import { hasItem, readIngredients, shownIngredient, type StoredIngredient } from '../../lib/recipe-form';
+import { hasItem, isWhole, readIngredients, shownIngredient, type StoredIngredient } from '../../lib/recipe-form';
 import { AiMark } from '../../components/recipe-ideas/AiMark';
 import { keptChosen, keptMissing } from '../../lib/recipe-ideas/chosen';
 import { ideaStock, stillOnHand } from '../../lib/recipe-ideas/stock';
@@ -313,14 +313,17 @@ export default function RecipeDetailScreen() {
             {ingredients.map((ingredient, idx) => {
               const text = shownIngredient(ingredient);
               const mark = stock ? stockOfIngredient(stock, ingredient.entry) : null;
+              const whole = isWhole(ingredient);
+              // Without it VoiceOver reads "[?]" as a question. An entry that cannot be read says so in its text.
+              const spoken = ingredient.readable && !whole ? `${text}, not every word could be read` : text;
               return (
                 <View
                   key={idx}
                   style={styles.ingredientRow}
-                  accessible={!!mark}
-                  accessibilityLabel={mark ? `${text}, ${stockLabel(mark)}` : undefined}
+                  accessible={!!mark || spoken !== text}
+                  accessibilityLabel={mark ? `${spoken}, ${stockLabel(mark)}` : spoken === text ? undefined : spoken}
                 >
-                  {!ingredient.readable ? (
+                  {!whole ? (
                     <View style={styles.stockMark}>
                       <Ionicons name="warning" size={20} color={colors.textPrimary} />
                     </View>

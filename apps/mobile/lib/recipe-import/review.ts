@@ -9,6 +9,7 @@
  * fills `sourceUrl` (recipes.source_url, schema v6).
  */
 import { parseIngredientLine, parseRecipeText, suggestTags, type ParsedRecipeText, type RecipeCheck, type RemovedAdvice } from '@skylite/shared'
+import { UNREAD_WORD } from '../recipe-form'
 
 export interface ImportDraft {
   title: string
@@ -104,9 +105,6 @@ export function draftFromGenerated(check: Extract<RecipeCheck, { ok: true }>, mi
   }
 }
 
-/** What a service writes for a word that it cannot read (lib/ai/payload.ts asks for it). */
-const UNREADABLE = '[?]'
-
 /**
  * A recipe that the family's AI service copied from photos -> form state. It is the family's own recipe, like every other
  * import, and not one that an AI made up: so it is not `generated`. Lines with an unreadable word are listed for review.
@@ -114,7 +112,7 @@ const UNREADABLE = '[?]'
  */
 export function draftFromCopy(recipe: { title: string; description: string; ingredients: readonly string[]; steps: readonly string[] }, reader: string): ImportDraft {
   const ingredients = [...recipe.ingredients]
-  const unclear = [recipe.title, recipe.description, ...ingredients, ...recipe.steps].some((l) => l.includes(UNREADABLE))
+  const unclear = [recipe.title, recipe.description, ...ingredients, ...recipe.steps].some((l) => l.includes(UNREAD_WORD))
   const draft = draftFromParsed({
     title: recipe.title,
     ingredients,
@@ -126,9 +124,9 @@ export function draftFromCopy(recipe: { title: string; description: string; ingr
   return {
     ...draft,
     description: recipe.description,
-    unparsedLines: ingredients.filter((l) => l.includes(UNREADABLE) || draft.unparsedLines.includes(l.trim())),
+    unparsedLines: ingredients.filter((l) => l.includes(UNREAD_WORD) || draft.unparsedLines.includes(l.trim())),
     truncated: false,
-    notices: [`Read by ${reader}. It can make mistakes, so check every line against the original, above all the amounts.`, ...(unclear ? [`${UNREADABLE} stands for a word that could not be read.`] : [])],
+    notices: [`Read by ${reader}. It can make mistakes, so check every line against the original, above all the amounts.`, ...(unclear ? [`${UNREAD_WORD} stands for a word that could not be read.`] : [])],
   }
 }
 
