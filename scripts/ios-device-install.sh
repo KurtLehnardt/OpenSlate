@@ -34,6 +34,9 @@
 #                  OPENSLATE_ICLOUD_SYNC=1 and a custom BUNDLE_ID: the default
 #                  container iCloud.com.openslate.app belongs to
 #                  com.openslate.app.
+#   OPENSLATE_TEST_INTENT  (optional) Set to 1 to add the shortcut action
+#                  "OpenSlate start test", which measures how fast the app
+#                  answers without a screen (modules/openslate-commands).
 #   OPENSLATE_BUILD_NUMBER  (optional) The build number (CFBundleVersion).
 #                  Default: the commit count, `git rev-list --count HEAD`. The
 #                  script also records the short commit (with "-dirty" when the

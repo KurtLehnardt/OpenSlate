@@ -1,5 +1,5 @@
 import { ExpoConfig, ConfigContext } from 'expo/config'
-import { assertStoreBuild, storeBuildProblems } from './scripts/store-build-check'
+import { assertStoreBuild, isStoreBuild, storeBuildProblems } from './scripts/store-build-check'
 
 // A production build on EAS without Household sharing or Sign in with Kroger stops here. No other build is checked.
 assertStoreBuild(process.env)
@@ -60,6 +60,19 @@ function householdSync(): { enabled: boolean; container?: string } {
   }
   const container = process.env.OPENSLATE_ICLOUD_CONTAINER || undefined
   return container ? { enabled: flag === '1', container } : { enabled: flag === '1' }
+}
+
+/**
+ * The test intent of modules/openslate-commands (issue #556): only in a build made with OPENSLATE_TEST_INTENT=1, never
+ * in the store build. A change needs a native rebuild.
+ */
+function commands(): { testIntent: boolean } {
+  const flag = process.env.OPENSLATE_TEST_INTENT ?? ''
+  if (flag !== '' && flag !== '0' && flag !== '1') {
+    throw new Error(`OPENSLATE_TEST_INTENT must be 1 (add the test intent) or 0 (off), got "${flag}".`)
+  }
+  if (flag === '1' && isStoreBuild(process.env)) throw new Error('OPENSLATE_TEST_INTENT=1 is for development builds, not for the store build.')
+  return { testIntent: flag === '1' }
 }
 
 /**
@@ -389,6 +402,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * plugin listed runs first, and that one adds the invitation to this one's class.
      */
     './modules/openslate-scene-delegate/app.plugin.js',
+    /** App Intents in the main app target (issue #556). They call AppDelegate.startReactHost() of the plugin above. */
+    ['./modules/openslate-commands/app.plugin.js', commands()],
   ],
   experiments: {
     typedRoutes: true,

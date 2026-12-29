@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -75,15 +75,28 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
     })
   })
 
-  it('the scene delegate, and only it, makes the window and starts React Native', async () => {
+  it('the scene delegate, and only it, makes the window and shows React Native in it', async () => {
     const { appDelegate } = await generated(flag)
     expect(code(appDelegate).match(/class SceneDelegate\b/g)).toHaveLength(1)
     const before = code(appDelegate).slice(0, code(appDelegate).indexOf('class SceneDelegate'))
-    expect(before).not.toMatch(/startReactNative|UIWindow\(/)
-    expect(sceneClass(appDelegate).match(/startReactNative\(/g)).toHaveLength(1)
+    expect(before).not.toMatch(/UIWindow\(/)
+    expect(sceneClass(appDelegate).match(/showReact\(/g)).toHaveLength(1)
     expect(sceneClass(appDelegate)).toMatch(
-      /let window = UIWindow\(windowScene: windowScene\)\s*self\.window = window\s*appDelegate\.window = window\s*appDelegate\.reactNativeFactory\?\.startReactNative\(/
+      /let window = UIWindow\(windowScene: windowScene\)\s*self\.window = window\s*appDelegate\.window = window\s*appDelegate\.showReact\(in: window,/
     )
+  })
+
+  it('React Native starts in one function without a view, at most once, and a scene attaches its view to that host (#556)', async () => {
+    const swift = code((await generated(flag)).appDelegate)
+    // Expo's own way starts the host and the view together and stops a Debug build when a host exists.
+    expect(swift).not.toMatch(/startReactNative\(|recreateRootView\(/)
+    expect(swift.match(/initializeReactHost\(/g)).toHaveLength(1)
+    expect(swift).toMatch(
+      /func startReactHost\([^{]*\{\s*guard let rootViewFactory = reactNativeFactory\?\.rootViewFactory, rootViewFactory\.value\(forKey: "reactHost"\) == nil else \{\s*return false\s*\}\s*rootViewFactory\.initializeReactHost\(launchOptions: launchOptions\)\s*return true/
+    )
+    const show = swift.slice(swift.indexOf('func showReact('), swift.indexOf('class SceneDelegate'))
+    expect(show).toMatch(/startReactHost\(launchOptions: launchOptions\)\s*let rootView = rootViewFactory\.superView\(withModuleName: "main"/)
+    expect(show).toMatch(/window\.rootViewController = controller\s*window\.makeKeyAndVisible\(\)/)
   })
 
   it('shows the running window again, in the new scene, when iOS connects one while the app runs', async () => {
@@ -103,8 +116,11 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
     expect(scene).toMatch(
       /userActivities\.first\(where: \{ \$0\.activityType == NSUserActivityTypeBrowsingWeb \}\) \{\s*launchOptions\[\.userActivityDictionary\] = \[\s*"UIApplicationLaunchOptionsUserActivityTypeKey": activity\.activityType,\s*"UIApplicationLaunchOptionsUserActivityKey": activity,\s*\]\s*\}/
     )
-    expect(scene).toContain('connectionOptions.urlContexts.forEach { open($0) }')
-    expect(scene).toContain('connectionOptions.userActivities.forEach { self.scene(scene, continue: $0) }')
+    // Before the view: after a start in the background JavaScript runs already and reads the link at once.
+    for (const call of ['connectionOptions.urlContexts.forEach { open($0) }', 'connectionOptions.userActivities.forEach { self.scene(scene, continue: $0) }']) {
+      expect(scene).toContain(call)
+      expect(scene.indexOf(call)).toBeLessThan(scene.indexOf('if let running = appDelegate.window'))
+    }
     expect(scene).toMatch(/openURLContexts URLContexts: Set<UIOpenURLContext>\) \{\s*URLContexts\.forEach \{ open\(\$0\) \}\s*\}\s*func /)
     expect(scene).toContain('application(UIApplication.shared, open: context.url)')
     expect(scene).toContain('application(UIApplication.shared, continue: userActivity')
@@ -143,7 +159,7 @@ describe('the household invitation in the generated scene delegate', () => {
     const cold = scene.search(/if let invitation = connectionOptions\.cloudKitShareMetadata \{\s*HouseholdSyncInvitations\.hold\(invitation\)\s*\}/)
     expect(cold).toBeGreaterThan(scene.indexOf('willConnectTo'))
     expect(cold).toBeLessThan(scene.indexOf('if let running = appDelegate.window'))
-    expect(cold).toBeLessThan(scene.indexOf('startReactNative('))
+    expect(cold).toBeLessThan(scene.indexOf('showReact('))
   })
 
   it('without the flag: no CloudKit, no sync module', async () => {
@@ -154,6 +170,38 @@ describe('the household invitation in the generated scene delegate', () => {
     await expect(generated('1', SCENE)).rejects.toThrow(/no SceneDelegate/)
     const names = await import('../../app.config').then((m) => (m.default({ config: {} } as never).plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p)))
     expect(names.indexOf(SCENE)).toBeGreaterThan(names.indexOf(HOUSEHOLD))
+  })
+})
+
+describe('what the start relies on in Expo and React Native', () => {
+  const packages = [join(import.meta.dirname, '../../node_modules'), join(import.meta.dirname, '../../../../node_modules')].filter((dir) => existsSync(dir))
+  const source = (file: string) => readFileSync(packages.map((dir) => join(dir, file)).find((path) => existsSync(path))!, 'utf8')
+
+  it('no installed package makes the root view itself: showReact does not ask them', () => {
+    // expo-updates and expo-dev-client would. With one of them, showReact must go through their handlers.
+    const { dependencies } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8')) as { dependencies: Record<string, string> }
+    const names = Object.keys(dependencies)
+    expect(names).toContain('expo-router')
+    const asking = names.filter((name) =>
+      packages.some((dir) => {
+        const config = join(dir, name, 'expo-module.config.json')
+        return existsSync(config) && readFileSync(config, 'utf8').includes('reactDelegateHandlers')
+      })
+    )
+    expect(asking).toEqual([])
+  })
+
+  it('a host is made once, and a view uses the host that runs', () => {
+    const factory = source('react-native/Libraries/AppDelegate/RCTRootViewFactory.mm')
+    expect(factory).toMatch(/createReactHostIfNeeded:\(NSDictionary \*\)launchOptions\s*\{\s*if \(self\.reactHost\) \{\s*return;/)
+    expect(source('expo/ios/AppDelegates/EXReactRootViewFactory.h')).toContain('superViewWithModuleName:')
+    // The reason for showReact. When this is gone, startReactNative can be used again.
+    expect(source('expo/ios/AppDelegates/ExpoAppDelegate.swift')).toContain('assert(rootViewFactory.value(forKey: "reactHost") == nil')
+  })
+
+  it('the router reads the first link from expo-linking, which knows it also when the host ran before the scene', () => {
+    expect(source('expo-router/build/link/linking.js')).toMatch(/Platform\.OS === 'ios'\) \{[^}]*Linking\.getLinkingURL\(\)/)
+    expect(source('expo-linking/ios/LinkingAppDelegateSubscriber.swift')).toMatch(/open url: URL[^{]*\{\s*ExpoLinkingRegistry\.shared\.initialURL = url/)
   })
 })
 
