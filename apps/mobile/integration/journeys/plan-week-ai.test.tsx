@@ -164,6 +164,21 @@ describe('who sees it', () => {
     expect(fake.asked).toEqual([])
   })
 
+  it('nothing at all on another system than iOS, where the key would not be in the Keychain', async () => {
+    const { app } = await launch({ kv: consent(), key: KEY, recipes: dishes(20) })
+    const { Platform } = (await import('react-native')) as unknown as { Platform: { OS: string } }
+    Platform.OS = 'android'
+    try {
+      await app.press('Meals tab')
+      await app.press('Plan week')
+      await app.advance(1000)
+      expect(planOf()).toHaveLength(6)
+      expect(app.screen.has(TITLE)).toBe(false)
+    } finally {
+      Platform.OS = 'ios'
+    }
+  })
+
   it.each<[string, Record<string, string>]>([
     ['the Labs switch is off', { ...consent(), 'labs.ai': '0' }],
     ['no parent has agreed', { 'labs.ai': '1' }],
@@ -395,6 +410,54 @@ describe('every failure leaves the plan and says why', () => {
     await late()
     expect(app.screen.has(`${UNCHANGED}3 choices were left out, because they do not fit your food settings.`)).toBe(true)
     expect(planOf()).toEqual(before)
+  })
+
+  it('a food that is left out only for this visit while the request runs: the answer is held against it too', async () => {
+    const recipes = dishes(20).map((d, i) => (i % 2 === 0 ? d : { ...d, ingredients: ['peanuts'] }))
+    const { app, fake } = await waiting({ recipes })
+    const peanuts = recipes.filter((r) => r.ingredients).map((r) => r.title)
+    await app.press('Leave out Peanut')
+    for (let i = 0; i < 3; i++) await app.advance(500)
+    const before = planOf()
+    for (const title of before) expect(peanuts).not.toContain(title)
+    const { recipes: offered, fill } = sentData(JSON.parse(String(messages(fake)[0].body)) as MessagesBody)
+    const bad = offered.filter((r) => peanuts.includes(r.title))
+    fake.hold.answer!(answerOf({ choices: fill.slice(0, 3).map((f, i) => ({ ...f, recipe: bad[i].alias })) }))
+    await app.advance(1000)
+    expect(planOf()).toEqual(before)
+    expect(marked()).toEqual([])
+    expect(app.screen.has(`${UNCHANGED}3 choices were left out, because they do not fit your food settings.`)).toBe(true)
+  })
+
+  const DAMAGED: Array<[string, object]> = [
+    ['diets that are no list', { meal_preferences: { dietary_restrictions: { 0: 'vegetarian' } } }],
+    ['planning settings that are a text', { meal_plan: 'no peanuts' }],
+    ['a food to leave out that is no text', { meal_plan: { exclude_ingredients: [{ food: 'peanut' }] } }],
+  ]
+  const damage = (app: App, settings: object) => {
+    const other = new DatabaseSync(app.natives.dbPath)
+    other.prepare('UPDATE households SET settings = ?').run(JSON.stringify(settings))
+    other.close()
+  }
+
+  it.each(DAMAGED)('damaged food settings (%s): nothing is sent', async (_, settings) => {
+    const fake = await open()
+    const before = planOf()
+    damage(fake.app, settings)
+    await ask(fake.app)
+    await pinIfAsked(fake.app)
+    await fake.app.advance(1000)
+    expect(messages(fake)).toEqual([])
+    expect(planOf()).toEqual(before)
+    expect(fake.app.screen.has(`${UNCHANGED}Your food settings could not be read, so nothing was sent.`)).toBe(true)
+  })
+
+  it.each(DAMAGED)('food settings that are damaged during the request (%s): the answer is thrown away', async (_, settings) => {
+    const { app, before, late } = await waiting()
+    damage(app, settings)
+    await late()
+    expect(planOf()).toEqual(before)
+    expect(app.screen.has(`${UNCHANGED}The answer could not be checked against your food settings, so it was thrown away.`)).toBe(true)
   })
 
   it('food settings that change while the request runs: the answer is checked with the new ones', async () => {

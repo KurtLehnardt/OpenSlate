@@ -5,7 +5,7 @@ import { useHousehold } from '../contexts/HouseholdContext'
 import { createAfterDismiss } from '../lib/after-dismiss'
 import { previewOf, type RequestPreview } from '../lib/ai/consent'
 import { mayHaveAiKey } from '../lib/ai/keys'
-import { askForPlan, failed, IN_BACKGROUND, IN_BACKGROUND_BEFORE, NO_PARENT, NOTHING_OFFERED, offerSteps, planUnchanged, type PlanAiResult, type PlanNow, type PlanOffer } from '../lib/ai/meal-plan-ai'
+import { askForPlan, failed, IN_BACKGROUND, IN_BACKGROUND_BEFORE, NO_PARENT, NOTHING_OFFERED, offerSteps, planUnchanged, SETTINGS_UNREADABLE, type PlanAiResult, type PlanNow, type PlanOffer } from '../lib/ai/meal-plan-ai'
 import { buildPlanRequest, clean, MAX_WISH_CHARS, promptFor } from '../lib/ai/payload'
 import { isAiLabsOn, readAiConsent, readAiModel, readAiProvider } from '../lib/ai/settings'
 import { aiSupported, consentState } from '../lib/ai/setup'
@@ -17,6 +17,7 @@ import { logError } from '../lib/logger'
 import { rulesToApply, toPlannerRecipe } from '../lib/meal-plan/apply'
 import { aiPlaces, undoableAi, visitFood, type ReviewAction, type ReviewData, type ReviewState } from '../lib/meal-plan/review'
 import { showsAiButtons } from '../lib/recipe-ideas/ai-access'
+import { rulesForCheck } from '../lib/recipe-ideas/food-check'
 import { runInPieces } from '../lib/recipe-ideas/pieces'
 import { useAiParent } from './useAiParent'
 import { useDeviceMode } from './useDeviceMode'
@@ -72,6 +73,22 @@ async function readAvailable(): Promise<ProviderId | null> {
   // The mark first: without it the Keychain is not touched.
   if (!(await mayHaveAiKey(d, provider)) || (await aiGuard.closedReason(provider)) !== null) return null
   return provider
+}
+
+/** The stored food settings are damaged, so nobody knows what the family leaves out. */
+class SettingsUnreadable extends Error {}
+
+/**
+ * The rules of this moment. The planner passes over a list that it cannot read, and a warning in the sheet says so. A
+ * request is refused then, as it is for a new recipe (`rulesForCheck` throws).
+ */
+function rulesNow(settings: unknown, state: ReviewState, data: ReviewData): PlanNow['rules'] {
+  try {
+    rulesForCheck(settings)
+  } catch {
+    throw new SettingsUnreadable('The food settings cannot be read')
+  }
+  return rulesToApply(settings, visitFood(state, data))
 }
 
 /** `offerSteps` in small pieces, so that the sheet stays quick. */
@@ -145,7 +162,7 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
     if (!household) throw new Error('There is no household')
     const recipes = (await repos.recipes.list(household.id)).map(toPlannerRecipe)
     const { state: s, data: d } = latest.current
-    return { state: s, data: { ...d, recipes }, rules: rulesToApply(household.settings, visitFood(s, d)) }
+    return { state: s, data: { ...d, recipes }, rules: rulesNow(household.settings, s, d) }
   }, [latest])
 
   const run = async (mine: NonNullable<typeof running.current>, typed: string): Promise<PlanAiResult> => {
@@ -183,6 +200,7 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
     setMessage(null)
     void run(mine, wish)
       .catch((err): PlanAiResult => {
+        if (err instanceof SettingsUnreadable) return planUnchanged(SETTINGS_UNREADABLE)
         logError('ai-plan', err)
         return failed('not_prepared')
       })
