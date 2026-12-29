@@ -7,7 +7,7 @@ import { namedRules, type FoodConstraints, type NamedRules } from '@skylite/shar
 import { chosenFoods } from '../recipe-ideas/food-check'
 import { previewOf, type RequestPreview } from './consent'
 import { buildRecipePayload, promptFor } from './payload'
-import type { RecipePayload } from './types'
+import { providerOf, type Receiver, type RecipePayload } from './types'
 
 export interface RecipeSourceData {
   /** The ingredients somebody chose. */
@@ -36,10 +36,10 @@ export function recipeRequest({ chosen, missing, rules, wish }: RecipeSourceData
  * The whole text of the request, made by the code that makes the real one. Null when it cannot be sent: a food to leave
  * out or a diet does not fit into it whole, or no chosen ingredient is left after cleaning.
  */
-export function recipePreview(payload: RecipePayload): RequestPreview | null {
+export function recipePreview(payload: RecipePayload, to: Receiver): RequestPreview | null {
   if (payload.use.length === 0) return null
   try {
-    return previewOf('To write a new recipe', promptFor('recipe', payload))
+    return previewOf('To write a new recipe', promptFor('recipe', payload, providerOf(to)))
   } catch {
     return null
   }

@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { aiKeys } from '../components/ai/aiRuntime';
 import { mayHaveAiKey } from '../lib/ai/keys';
-import { isAiLabsOn, readAiConsent, readAiProvider } from '../lib/ai/settings';
-import { aiSupported, consentState } from '../lib/ai/setup';
+import { isAiLabsOn, readAiConsent, readAiModel, readAiReceiver } from '../lib/ai/settings';
+import { aiSupported, consentState, needsKey } from '../lib/ai/setup';
+import { providerOf } from '../lib/ai/types';
 import { ALL_TABLES, subscribe } from '../lib/db/bus';
 import { getDb } from '../lib/db/client';
 import { KV_TABLE } from '../lib/db/kv';
@@ -17,12 +18,15 @@ const NONE: ProviderFacts = Object.freeze({ provider: null, labs: false, consent
 async function readFacts(): Promise<ProviderFacts> {
   const d = await getDb();
   if (!(await isAiLabsOn(d))) return NONE;
-  const provider = await readAiProvider(d);
-  const consent = consentState(await readAiConsent(d), provider) === 'given';
+  const to = await readAiReceiver(d);
+  if (!to) return { ...NONE, labs: true };
+  const consent = consentState(await readAiConsent(d), to) === 'given';
+  // An own address may have no key. It is ready when a model is chosen.
+  if (!needsKey(to)) return { labs: true, consent, provider: (await readAiModel(d, to)) ? to : null };
   // The note first: without it the Keychain is not touched. A key that did not come along to a new phone leaves only the note.
-  if (!(await mayHaveAiKey(d, provider))) return { ...NONE, labs: true, consent };
-  const key = await aiKeys.lastFour(provider);
-  return { labs: true, consent, provider: key.ok && key.value !== null ? provider : null };
+  if (!(await mayHaveAiKey(d, providerOf(to)))) return { ...NONE, labs: true, consent };
+  const key = await aiKeys.lastFour(to);
+  return { labs: true, consent, provider: key.ok && key.value !== null ? to : null };
 }
 
 /**

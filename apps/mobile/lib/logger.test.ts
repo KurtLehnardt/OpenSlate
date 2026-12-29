@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logError, logInfo, logWarn, redact } from './logger'
 
 /** None of these is a key. They only have the form of one. */
-const SECRETS = ['sk-ant-dummy-not-a-real-key-0000', 'sk-dummy-not-a-real-key-1111', 'xai-dummy-not-a-real-key-2222', 'dummy.token/3333+aaaa==', 'dummyplainvalue4444']
+const SECRETS = ['sk-ant-dummy-not-a-real-key-0000', 'sk-dummy-not-a-real-key-1111', 'xai-dummy-not-a-real-key-2222', 'gsk_dummynotarealkey5555', 'nvapi-dummy-not-a-real-key-6666', 'dummy.token/3333+aaaa==', 'dummyplainvalue4444']
 const [ANTHROPIC, OPENAI, XAI, TOKEN, PLAIN] = SECRETS
 
 const spies = { error: vi.spyOn(console, 'error'), warn: vi.spyOn(console, 'warn'), log: vi.spyOn(console, 'log') }

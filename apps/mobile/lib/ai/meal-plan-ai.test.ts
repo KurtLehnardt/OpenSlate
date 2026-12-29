@@ -66,7 +66,7 @@ describe('what is offered', () => {
     const s = planned(d)
     const offer = offerOf(nowOf(s, d))
     expect(offer.recipes.map((r) => r.id).sort()).toEqual(many(12).map((r) => r.id))
-    expect(JSON.stringify(promptFor('plan', buildPlanRequest({ ...offer, wish: 'x' }).payload))).not.toMatch(/peanut|vegetarian|beef/i)
+    expect(JSON.stringify(promptFor('plan', buildPlanRequest({ ...offer, wish: 'x' }).payload, 'anthropic'))).not.toMatch(/peanut|vegetarian|beef/i)
   })
 
   it('leaves out a dish of the plan that is not allowed any more', () => {
@@ -350,7 +350,7 @@ describe('one request', () => {
 
   it('sends a title with orders as cleaned data, and never shows it as words of the AI', async () => {
     const { request, now, aliasOf } = setUp()
-    const { user, system } = promptFor('plan', request.payload)
+    const { user, system } = promptFor('plan', request.payload, 'anthropic')
     expect(system).not.toContain('Ignore')
     expect(user.match(/<\/data>/g)).toHaveLength(1)
     for (const word of ['evil', '<script']) expect(user).not.toContain(word)

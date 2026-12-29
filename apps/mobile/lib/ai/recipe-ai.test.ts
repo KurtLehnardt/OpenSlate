@@ -22,13 +22,13 @@ describe('the request for a new recipe', () => {
   it('never has a tag to skip, which can hold a name; a food that is also such a tag stays', () => {
     const payload = recipeRequest({ ...data, rules: { ...rules, excludeTags: ['bo-hates-it', 'peanut'] } })
     expect(payload.leaveOut).toEqual(['peanut', 'milk'])
-    expect(recipePreview(payload)!.text).not.toContain('bo-hates-it')
+    expect(recipePreview(payload, 'anthropic')!.text).not.toContain('bo-hates-it')
     expect(rulesForProvider({ excludeTags: ['bo-hates-it'] })).toEqual({ leaveOut: [], diets: [] })
   })
 
   it('does not ask for a chosen food that the family leaves out', () => {
     expect(recipeRequest({ ...data, chosen: ['eggs', 'peanuts', 'chicken'] }).use).toEqual(['eggs'])
-    expect(recipePreview(recipeRequest({ ...data, chosen: ['peanut butter'] }))).toBeNull()
+    expect(recipePreview(recipeRequest({ ...data, chosen: ['peanut butter'] }), 'anthropic')).toBeNull()
   })
 
   it('is shown word for word as it is sent', async () => {
@@ -38,7 +38,7 @@ describe('the request for a new recipe', () => {
     await anthropicJson({ fetchImpl, key: DUMMY_KEY, deadline }, 'claude-opus-5-6', 'recipe', payload)
     deadline.end()
     const body = JSON.parse(sent[0].init.body!) as { system: string; messages: Array<{ content: string }> }
-    expect(recipePreview(payload)).toEqual({ heading: 'To write a new recipe', text: `${body.system}\n\n${body.messages[0].content}` })
+    expect(recipePreview(payload, 'anthropic')).toEqual({ heading: 'To write a new recipe', text: `${body.system}\n\n${body.messages[0].content}` })
   })
 
   it.each([
@@ -47,6 +47,6 @@ describe('the request for a new recipe', () => {
     ['a food that is not there', { missing: ['www.example.org'] }],
     ['every chosen food', { chosen: ['www.example.org'] }],
   ])('has no preview when %s cannot be sent, so nothing goes out without it', (_, over) => {
-    expect(recipePreview(recipeRequest({ ...data, ...over }))).toBeNull()
+    expect(recipePreview(recipeRequest({ ...data, ...over }), 'anthropic')).toBeNull()
   })
 })

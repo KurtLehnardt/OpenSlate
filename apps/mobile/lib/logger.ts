@@ -34,9 +34,11 @@ const SECRETS_IN_TEXT: ReadonlyArray<[RegExp, string]> = [
   // `{"name":"x-api-key","value":"abc"}`, the form of a request log.
   [/((?:authorization|api[-_]?key)\\?["']\s*,\s*\\?["']?value\\?["']?\s*:\s*\\?["'])[^"'\\]+/gi, `$1${REMOVED}`],
   [/\b(Bearer)(?:\s|%20)+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REMOVED}`],
-  // Keys of Anthropic and OpenAI, whatever stands before them, then the shorter forms, also of xAI, as whole words.
+  // Keys of Anthropic and OpenAI, whatever stands before them, then the shorter forms, also of xAI and NVIDIA, as whole words.
   [/sk-(?:ant|proj)-[A-Za-z0-9_-]{8,}/g, REMOVED],
-  [/\b(?:sk|xai)-[A-Za-z0-9_-]{8,}/g, REMOVED],
+  [/\b(?:sk|xai|nvapi)-[A-Za-z0-9_-]{8,}/g, REMOVED],
+  // Keys of Groq.
+  [/\bgsk_[A-Za-z0-9_-]{8,}/g, REMOVED],
 ]
 
 function redactText(text: unknown): string {

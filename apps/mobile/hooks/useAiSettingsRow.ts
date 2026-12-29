@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react'
 import { Platform } from 'react-native'
 import { useFocusEffect } from 'expo-router'
-import { mayHaveAiKey } from '../lib/ai/keys'
-import { isAiLabsOn, readAiProvider } from '../lib/ai/settings'
+import { providersWithKey } from '../lib/ai/keys'
+import { isAiLabsOn } from '../lib/ai/settings'
 import { aiSettingsVisible, aiSupported } from '../lib/ai/setup'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
@@ -20,7 +20,7 @@ export function useAiSettingsRow(): boolean {
       void (async () => {
         const d = await getDb()
         const labsOn = await isAiLabsOn(d)
-        const hasKey = await mayHaveAiKey(d, await readAiProvider(d))
+        const hasKey = (await providersWithKey(d)).length > 0
         if (current) setState({ labsOn, hasKey })
       })().catch((err) => logError('ai-settings-row', err))
       return () => {

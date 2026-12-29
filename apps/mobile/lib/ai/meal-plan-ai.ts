@@ -209,6 +209,8 @@ export const IN_BACKGROUND_BEFORE = 'The app went to the background, so nothing 
 /** The guard stopped the request, and nobody tapped Cancel. */
 export const CLOSED_MEANWHILE = 'AI is no longer set up on this device, so the request was stopped, and it may still be billed.'
 export const SETTINGS_UNREADABLE = 'Your food settings could not be read, so nothing was sent.'
+/** The settings were changed after the panel was drawn. */
+export const OTHER_RECEIVER = 'Who is asked has changed in the settings, so nothing was sent.'
 export const NOT_CHECKED = 'The answer could not be checked against your food settings, so it was thrown away.'
 export const NOTHING_OFFERED = 'There is no recipe or no meal that AI could change, so nothing was sent.'
 

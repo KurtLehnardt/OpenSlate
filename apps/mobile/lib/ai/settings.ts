@@ -1,6 +1,6 @@
 /**
- * The AI settings of this device in kv (docs/specs/recipe-ideas.md, 5.7): the Labs switch, the provider, the
- * model, the consent and what was used this month. None of it is in a backup or synced. The key is not here:
+ * The AI settings of this device in kv (docs/specs/recipe-ideas.md, 5.7): the Labs switch, the provider, an own
+ * address, the model, the consent and what was used this month. None of it is in a backup or synced. The key is not here:
  * it is in the Keychain, and keys.ts keeps the note that there is one.
  *
  * Nothing here asks who is in front of the device. The screens do that first (spec, section 7).
@@ -8,15 +8,17 @@
 import type { Driver } from '../db/driver'
 import { KV_KEYS, kvGet, kvRemove, kvSet } from '../db/kv'
 import { aiInThisBuild } from './build'
+import { readAddress, type OwnAddress } from './address'
 import { CONSENT_VERSION, type AiConsent, type AiGate } from './guard'
-import type { ModelInfo, ProviderId, Usage } from './types'
+import { PROVIDER_IDS } from './keys'
+import { ANSWER_FORMS, originOf, providerOf, type AnswerForm, type CompanyId, type ModelInfo, type ProviderId, type Receiver, type Usage } from './types'
 
-export const PROVIDER_IDS: readonly ProviderId[] = ['anthropic']
 export const DEFAULT_PROVIDER: ProviderId = 'anthropic'
 
-/** Used until a parent picks another one (spec 10.3). */
-export const DEFAULT_MODELS: Readonly<Record<ProviderId, ModelInfo>> = {
+/** Used until a parent picks another one (spec 10.3). An own address has none: nobody knows what is there. */
+export const DEFAULT_MODELS: Readonly<Record<CompanyId, ModelInfo>> = {
   anthropic: { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: true },
+  openai: { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol', images: true },
 }
 
 const isProvider = (v: unknown): v is ProviderId => PROVIDER_IDS.includes(v as ProviderId)
@@ -51,12 +53,13 @@ export async function setAiLabs(d: Driver, on: boolean): Promise<void> {
 export async function readAiConsent(d: Driver): Promise<AiConsent | null> {
   const c = await readObject(d, KV_KEYS.aiConsent)
   if (!c || !isProvider(c.provider) || typeof c.version !== 'number' || typeof c.at !== 'string') return null
-  return { provider: c.provider, version: c.version, at: c.at }
+  return { provider: c.provider, version: c.version, at: c.at, ...(typeof c.origin === 'string' ? { origin: c.origin } : {}) }
 }
 
 /** A parent read the text of this version of the app and agreed. */
-export async function giveAiConsent(d: Driver, provider: ProviderId, now: Date): Promise<void> {
-  const consent: AiConsent = { provider, version: CONSENT_VERSION, at: now.toISOString() }
+export async function giveAiConsent(d: Driver, to: Receiver, now: Date): Promise<void> {
+  const origin = originOf(to)
+  const consent: AiConsent = { provider: providerOf(to), version: CONSENT_VERSION, at: now.toISOString(), ...(origin === null ? {} : { origin }) }
   await kvSet(d, KV_KEYS.aiConsent, JSON.stringify(consent))
 }
 
@@ -67,10 +70,13 @@ export async function withdrawAiConsent(d: Driver): Promise<void> {
 
 /** What the guard asks right before each request, and again whenever kv changes while one is running. */
 export async function readAiGate(d: Driver): Promise<AiGate> {
-  return { labsOn: await isAiLabsOn(d), consent: await readAiConsent(d) }
+  const gate: AiGate = { labsOn: await isAiLabsOn(d), consent: await readAiConsent(d) }
+  const to = await readAiReceiver(d)
+  if (to === null || typeof to === 'string') return gate
+  return { ...gate, own: { address: to, simpler: await readAnswerForm(d) } }
 }
 
-// --- The provider and the model ----------------------------------------------------------------------
+// --- The provider -------------------------------------------------------------------------------------
 
 export async function readAiProvider(d: Driver): Promise<ProviderId> {
   const stored = await kvGet(d, KV_KEYS.aiProvider)
@@ -87,10 +93,63 @@ export async function setAiProvider(d: Driver, provider: ProviderId): Promise<vo
   })
 }
 
-/** The chosen model of this provider, or the default one. */
-export async function readAiModel(d: Driver, provider: ProviderId): Promise<ModelInfo> {
+// --- An address of the family's own ---------------------------------------------------------------------
+
+/** The stored address, or null when there is none. It is checked as if somebody had just typed it. */
+export async function readAiAddress(d: Driver): Promise<OwnAddress | null> {
+  const stored = await kvGet(d, KV_KEYS.aiAddress)
+  const read = stored === null ? null : readAddress(stored)
+  return read?.ok ? read.address : null
+}
+
+/** Who would get a request now. Null while an own address is chosen and there is none. */
+export async function readAiReceiver(d: Driver): Promise<Receiver | null> {
+  const provider = await readAiProvider(d)
+  return provider === 'compatible' ? readAiAddress(d) : provider
+}
+
+/**
+ * Stores the address, or removes it. Another scheme, host or port is somebody else, so the consent does not carry over;
+ * another path on the same host is not. The key has to be gone before (components/ai/aiRuntime.ts).
+ */
+export async function setAiAddress(d: Driver, address: OwnAddress | null): Promise<void> {
+  await d.tx(async (t) => {
+    const before = await readAiAddress(t)
+    if (before && before.base === address?.base) return
+    await kvRemove(t, KV_KEYS.aiAnswerForm)
+    if ((await readAiProvider(t)) === 'compatible') {
+      await kvRemove(t, KV_KEYS.aiModel)
+      if (before?.origin !== address?.origin) await kvRemove(t, KV_KEYS.aiConsent)
+    }
+    if (address) await kvSet(t, KV_KEYS.aiAddress, address.base)
+    else await kvRemove(t, KV_KEYS.aiAddress)
+  })
+}
+
+async function readAnswerForm(d: Driver): Promise<{ model: string; form: AnswerForm } | null> {
+  const f = await readObject(d, KV_KEYS.aiAnswerForm)
+  const form = ANSWER_FORMS.find((known) => known === f?.form)
+  return f && form && typeof f.model === 'string' ? { model: f.model, form } : null
+}
+
+/** The service at this address does not know how it was asked for JSON: the next request to this model asks in the next simpler way. */
+export async function simplifyAnswerForm(d: Driver, to: OwnAddress, model: string): Promise<void> {
+  await d.tx(async (t) => {
+    if ((await readAiAddress(t))?.base !== to.base) return
+    const now = await readAnswerForm(t)
+    const next = ANSWER_FORMS[ANSWER_FORMS.indexOf(now?.model === model ? now.form : 'schema') + 1]
+    if (next) await kvSet(t, KV_KEYS.aiAnswerForm, JSON.stringify({ model, form: next }))
+  })
+}
+
+// --- The model ----------------------------------------------------------------------------------------
+
+/** The chosen model of this receiver, or the default one of a company. Null when none was chosen for an own address. */
+export async function readAiModel(d: Driver, to: CompanyId): Promise<ModelInfo>
+export async function readAiModel(d: Driver, to: Receiver): Promise<ModelInfo | null>
+export async function readAiModel(d: Driver, to: Receiver): Promise<ModelInfo | null> {
   const m = await readObject(d, KV_KEYS.aiModel)
-  if (!m || m.provider !== provider || typeof m.id !== 'string' || typeof m.name !== 'string') return DEFAULT_MODELS[provider]
+  if (!m || m.provider !== providerOf(to) || typeof m.id !== 'string' || typeof m.name !== 'string') return typeof to === 'string' ? DEFAULT_MODELS[to] : null
   return { id: m.id, name: m.name, images: m.images === true }
 }
 

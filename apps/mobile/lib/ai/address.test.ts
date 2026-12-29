@@ -137,9 +137,19 @@ describe('what is refused with both schemes', () => {
   })
 
   it('an address that the platform reads in another way, or cannot read', () => {
-    const Real = URL
     for (const hostname of ['evil.example', 'ai.example.org.']) {
-      vi.stubGlobal('URL', class { constructor(text: string) { return Object.assign(Object.create(null), { protocol: 'https:', port: '', username: '', password: '', search: '', hash: '', hostname: new Real(text) && hostname }) } })
+      vi.stubGlobal(
+        'URL',
+        class {
+          protocol = 'https:'
+          hostname = hostname
+          port = ''
+          username = ''
+          password = ''
+          search = ''
+          hash = ''
+        }
+      )
       expect(base('https://ai.example.org/v1')).toBe('form')
     }
     vi.stubGlobal('URL', undefined)

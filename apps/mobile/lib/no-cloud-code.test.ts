@@ -600,9 +600,11 @@ export function scanWeather(files: Files): string[] {
 /**
  * AI with the family's own key (docs/specs/recipe-ideas.md, Labs, off by default). A request may leave the
  * device only through lib/ai/guard.ts, which wants the Labs switch, a consent and a key for each one:
- *   - the closed list of hosts is api.anthropic.com, written only in lib/ai/anthropic.ts. The hosts of other
- *     AI providers may not be written anywhere;
- *   - only guard.ts may import anthropic.ts, and it may not hand it on;
+ *   - the closed list of hosts is AI_API_FILES: api.anthropic.com, written only in lib/ai/anthropic.ts, and
+ *     api.openai.com, written only in lib/ai/openai-compatible.ts. The hosts of other AI providers may not be written
+ *     anywhere: a family types the address of another service itself (lib/ai/address.ts);
+ *   - only these two files may import transport.ts, which sends, and only guard.ts may import them, and it may not
+ *     hand them on;
  *   - only components/ai/aiRuntime.ts may create a guard. It is the one file of the AI code that may bind
  *     expo/fetch and create the reader of the whole key, it must give the guard a readGate, and it may use the
  *     fetch and the reader only inside the call that creates the guard;
@@ -610,13 +612,14 @@ export function scanWeather(files: Files): string[] {
  *   - no other file that uses lib/ai may name fetch;
  *   - in lib/ai nothing may name fetch or the global object, and only the modules of AI_IMPORTS may be imported,
  *     so neither a network library nor a helper file elsewhere can send something;
- *   - the Keychain name of the key is written only in lib/db/kv.ts and used only in lib/ai/keys.ts.
+ *   - the Keychain names of the keys are written only in lib/db/kv.ts and used only in lib/ai/keys.ts.
  */
-const AI_API_FILE = 'lib/ai/anthropic.ts'
+const AI_API_FILES: Readonly<Record<string, string>> = { 'lib/ai/anthropic.ts': 'api.anthropic.com', 'lib/ai/openai-compatible.ts': 'api.openai.com' }
+const AI_TRANSPORT = 'lib/ai/transport.ts'
+const AI_ADDRESS = 'lib/ai/address.ts'
 const AI_GUARD = 'lib/ai/guard.ts'
 const AI_RUNTIME = 'components/ai/aiRuntime.ts'
-const AI_HOSTS = ['api.anthropic.com']
-const OTHER_AI_HOSTS = ['api.openai.com', 'api.x.ai', 'openrouter.ai', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.groq.com', 'api.deepseek.com']
+const OTHER_AI_HOSTS = ['api.x.ai', 'integrate.api.nvidia.com', 'openrouter.ai', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.groq.com', 'api.deepseek.com']
 /** True when the text names one of the hosts, or a host below one. Whole names are compared, so look-alikes do not count. */
 const namesHost = (text: string, hosts: readonly string[]) =>
   (text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => hosts.some((h) => name === h || name.endsWith(`.${h}`)))
@@ -625,6 +628,7 @@ const AI_USERS = [
   'app/settings/ai.tsx',
   'app/settings/labs.tsx',
   'components/ai/AiConsentSheet.tsx',
+  'components/ai/OwnAddressField.tsx',
   'components/ai/ProviderPicker.tsx',
   AI_RUNTIME,
   // "Ask AI to change this plan": the panel shows it, and the hook asks for the PIN before every request.
@@ -633,8 +637,6 @@ const AI_USERS = [
   'components/recipe-ideas/MeasureRecipes.tsx',
   // "New recipe from these": the panel shows the request and the consent sheet. It sends nothing itself.
   'components/recipe-ideas/NewRecipe.tsx',
-  // The type of who writes.
-  'components/recipe-ideas/sources.ts',
   'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
   // Only whether this build has AI (lib/ai/build.ts).
@@ -708,10 +710,13 @@ export function scanAi(files: Files): string[] {
     const specs = specsOf(text)
     const targets = specs.map((spec) => (spec.startsWith('.') ? resolveInTree(files, file, spec) : null))
     const inAi = file.startsWith('lib/ai/')
-    if (namesHost(text, AI_HOSTS) && file !== AI_API_FILE) problems.push(`${file} names the Claude API host; only ${AI_API_FILE} may`)
+    for (const [api, host] of Object.entries(AI_API_FILES)) {
+      if (namesHost(text, [host]) && file !== api) problems.push(`${file} names ${host}; only ${api} may`)
+      if (targets.includes(api) && file !== AI_GUARD) problems.push(`${file} imports ${api}; only ${AI_GUARD} may, so no request goes around the guard`)
+    }
+    if (targets.includes(AI_TRANSPORT) && !(file in AI_API_FILES)) problems.push(`${file} imports ${AI_TRANSPORT}; only the files with the requests may`)
     if (namesHost(text, OTHER_AI_HOSTS)) problems.push(`${file} names the host of another AI provider, which is not on the closed list`)
-    if (targets.includes(AI_API_FILE) && file !== AI_GUARD) problems.push(`${file} imports ${AI_API_FILE}; only ${AI_GUARD} may, so no request goes around the guard`)
-    if (file === AI_GUARD && /export\s[^;]*?from\s*['"]\.\/anthropic['"]/.test(text)) problems.push(`${file} hands on ${AI_API_FILE}`)
+    if (file === AI_GUARD && /export\s[^;]*?from\s*['"]\.\/(?:anthropic|openai-compatible)['"]/.test(text)) problems.push(`${file} hands on the requests`)
     if (/\bcreateAiGuard\b/.test(text) && file !== AI_GUARD && file !== AI_RUNTIME) problems.push(`${file} creates a guard; only ${AI_RUNTIME} may`)
     if (inAi && (FETCH_WORD.test(text) || GLOBAL_OBJECT.test(text) || OTHER_NETWORK.test(text))) {
       problems.push(`${file} uses the network itself; the AI code takes an injected fetch`)
@@ -728,7 +733,7 @@ export function scanAi(files: Files): string[] {
     }
     if (file === AI_RUNTIME) problems.push(...runtimeProblems(text))
     if (/['"`]openslate\.ai_key_/.test(text) && file !== 'lib/db/kv.ts') problems.push(`${file} writes the Keychain name of an AI key; only lib/db/kv.ts may`)
-    if (/\baiKeyAnthropic\b/.test(text) && file !== 'lib/db/kv.ts' && file !== 'lib/ai/keys.ts') problems.push(`${file} uses the Keychain name of an AI key; only lib/ai/keys.ts may`)
+    if (/\baiKey(?:Anthropic|Openai|Compatible)\b/.test(text) && file !== 'lib/db/kv.ts' && file !== 'lib/ai/keys.ts') problems.push(`${file} uses the Keychain name of an AI key; only lib/ai/keys.ts may`)
   }
   return problems
 }
@@ -745,12 +750,12 @@ describe('the AI allowance (own key, Labs)', () => {
   ].join('\n')
 
   it('finds the files it is supposed to guard, and no rule is broken', () => {
-    for (const f of [AI_API_FILE, AI_GUARD, 'lib/ai/keys.ts', 'lib/ai/payload.ts']) expect(Object.keys(tree)).toContain(f)
+    for (const f of [...Object.keys(AI_API_FILES), AI_TRANSPORT, AI_ADDRESS, AI_GUARD, 'lib/ai/keys.ts', 'lib/ai/payload.ts']) expect(Object.keys(tree)).toContain(f)
     expect(scanAi(tree)).toEqual([])
   })
 
-  it('names exactly one host in anthropic.ts', () => {
-    expect([...new Set(stripComments(tree[AI_API_FILE]).match(/https?:\/\/[a-z0-9.-]+/gi))]).toEqual(['https://api.anthropic.com'])
+  it.each(Object.entries(AI_API_FILES))('names exactly one host in %s', (file, host) => {
+    expect([...new Set(stripComments(tree[file]).match(/https?:\/\/[a-z0-9.-]+/gi))]).toEqual([`https://${host}`])
   })
 
   // Each new user of AI is a decision: does it ask for the PIN (hooks/useAiParent.ts), and does the consent text
@@ -773,6 +778,13 @@ describe('the AI allowance (own key, Labs)', () => {
     it.each([
       ['app/settings/ai.tsx', "const u = 'https://api.anthropic.com/v1/messages'"],
       ['lib/ai/openai.ts', "const u = 'https://api.openai.com/v1/responses'"],
+      ['lib/ai/anthropic.ts', "const u = 'https://api.openai.com/v1/responses'"],
+      ['lib/ai/openai-compatible.ts', "const u = 'https://api.groq.com/openai/v1'"],
+      ['components/ai/OwnAddressField.tsx', "const example = 'https://integrate.api.nvidia.com/v1'"],
+      ['app/y.tsx', "import { openAiJson } from '../lib/ai/openai-compatible'"],
+      ['lib/ai/meal-plan-ai.ts', "import { openAiJson } from './openai-compatible'"],
+      ['lib/ai/meal-plan-ai.ts', "import { send } from './transport'"],
+      ['lib/ai/guard.ts', `${tree[AI_GUARD]}\nimport { send } from './transport'`],
       ['lib/ai/openai2.ts', "const h = 'EU.api.openai.com'"],
       ['app/x.tsx', "import { anthropicJson } from '../lib/ai/anthropic'"],
       ['lib/ai/meal-plan-ai.ts', "import { anthropicJson } from './anthropic'"],
@@ -799,6 +811,8 @@ describe('the AI allowance (own key, Labs)', () => {
       ['app/recipe/ideas.tsx', "import { buildPlanRequest } from '../../lib/ai/payload'\nfetch(u, { body: JSON.stringify(buildPlanRequest(x)) })"],
       ['lib/keys.ts', "import { SECURE_KEYS } from './db/kv'\nconst k = SECURE_KEYS.aiKeyAnthropic"],
       ['lib/keys2.ts', "const k = 'openslate.ai_key_anthropic'"],
+      ['lib/keys3.ts', 'const k = SECURE_KEYS.aiKeyOpenai'],
+      ['lib/keys4.ts', 'const k = SECURE_KEYS.aiKeyCompatible'],
       [AI_RUNTIME, "import { fetch } from 'expo/fetch'\nexport const x = 1"],
       [AI_RUNTIME, RUNTIME.replace(', readGate', '')],
       [AI_RUNTIME, `${RUNTIME}\nexport const aiFetch = expoFetch`],
@@ -813,7 +827,7 @@ describe('the AI allowance (own key, Labs)', () => {
     })
 
     it('fails when the guard hands on the requests', () => {
-      expect(scanAi(withFile(AI_GUARD, `${tree[AI_GUARD]}\nexport { anthropicJson } from './anthropic'`)).join('\n')).toContain('hands on')
+      for (const line of ["export { anthropicJson } from './anthropic'", "export * from './openai-compatible'"]) expect(scanAi(withFile(AI_GUARD, `${tree[AI_GUARD]}\n${line}`)).join('\n')).toContain('hands on')
     })
 
     it('allows the runtime file as it is meant, comments and tests', () => {

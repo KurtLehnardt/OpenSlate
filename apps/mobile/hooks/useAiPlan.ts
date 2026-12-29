@@ -5,11 +5,11 @@ import { useHousehold } from '../contexts/HouseholdContext'
 import { createAfterDismiss } from '../lib/after-dismiss'
 import { previewOf, type RequestPreview } from '../lib/ai/consent'
 import { mayHaveAiKey } from '../lib/ai/keys'
-import { askForPlan, failed, IN_BACKGROUND, IN_BACKGROUND_BEFORE, NO_PARENT, NOTHING_OFFERED, offerSteps, planUnchanged, SETTINGS_UNREADABLE, type PlanAiResult, type PlanNow, type PlanOffer } from '../lib/ai/meal-plan-ai'
+import { askForPlan, failed, IN_BACKGROUND, IN_BACKGROUND_BEFORE, NO_PARENT, NOTHING_OFFERED, offerSteps, OTHER_RECEIVER, planUnchanged, SETTINGS_UNREADABLE, type PlanAiResult, type PlanNow, type PlanOffer } from '../lib/ai/meal-plan-ai'
 import { buildPlanRequest, clean, MAX_WISH_CHARS, promptFor } from '../lib/ai/payload'
-import { isAiLabsOn, readAiConsent, readAiModel, readAiProvider } from '../lib/ai/settings'
-import { aiSupported, consentState } from '../lib/ai/setup'
-import type { ProviderId } from '../lib/ai/types'
+import { isAiLabsOn, readAiConsent, readAiModel, readAiReceiver } from '../lib/ai/settings'
+import { aiSupported, consentState, needsKey } from '../lib/ai/setup'
+import { providerOf, sameReceiver, type Receiver } from '../lib/ai/types'
 import { ALL_TABLES, subscribe } from '../lib/db/bus'
 import { getDb, getRepos } from '../lib/db/client'
 import { KV_TABLE } from '../lib/db/kv'
@@ -40,7 +40,8 @@ interface Options {
 export interface AiPlan {
   /** AI is set up on this device and this person may see it. Otherwise nothing of it is drawn. */
   available: boolean
-  provider: ProviderId
+  /** Who would be asked. */
+  to: Receiver
   /** The PIN pad cannot appear above the sheet, so the sheet is hidden while this is true. */
   aside: boolean
   /** For the sheet's Modal. */
@@ -64,15 +65,15 @@ export interface AiPlan {
   preview: RequestPreview | 'none' | null
 }
 
-/** Whether AI can be asked: the Labs switch, the consent of now and a saved key. The guard decides again at every request. */
-async function readAvailable(): Promise<ProviderId | null> {
+/** Who can be asked: the Labs switch, the consent of now, and a saved key or, for an own address, a chosen model. The guard decides again at every request. */
+async function readAvailable(): Promise<Receiver | null> {
   const d = await getDb()
   if (!(await isAiLabsOn(d))) return null
-  const provider = await readAiProvider(d)
-  if (consentState(await readAiConsent(d), provider) !== 'given') return null
+  const to = await readAiReceiver(d)
+  if (!to || consentState(await readAiConsent(d), to) !== 'given' || !(await readAiModel(d, to))) return null
   // The mark first: without it the Keychain is not touched.
-  if (!(await mayHaveAiKey(d, provider)) || (await aiGuard.closedReason(provider)) !== null) return null
-  return provider
+  if ((needsKey(to) && !(await mayHaveAiKey(d, providerOf(to)))) || (await aiGuard.closedReason(to)) !== null) return null
+  return to
 }
 
 /** The stored food settings are damaged, so nobody knows what the family leaves out. */
@@ -102,7 +103,7 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
   const parent = useAiParent()
   const { currentMember } = useHousehold()
   const { mode } = useDeviceMode()
-  const [provider, setProvider] = useState<ProviderId | null>(null)
+  const [to, setTo] = useState<Receiver | null>(null)
   const [wish, setWish] = useState('')
   const [asking, setAsking] = useState(false)
   const [aside, setAside] = useState(false)
@@ -121,9 +122,9 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
     const read = () => {
       const mine = ++newest
       readAvailable().then(
-        (found) => void (current && mine === newest && setProvider(found)),
+        (found) => void (current && mine === newest && setTo(found)),
         (err) => {
-          if (current && mine === newest) setProvider(null)
+          if (current && mine === newest) setTo(null)
           logError('ai-plan', err)
         }
       )
@@ -165,7 +166,7 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
     return { state: s, data: { ...d, recipes }, rules: rulesNow(household.settings, s, d) }
   }, [latest])
 
-  const run = async (mine: NonNullable<typeof running.current>, typed: string): Promise<PlanAiResult> => {
+  const run = async (mine: NonNullable<typeof running.current>, typed: string, asked: Receiver): Promise<PlanAiResult> => {
     const { signal } = mine.controller
     if (!(await parent.needsNoPin())) {
       const gone = new Promise<void>((resolve) => after.arm(resolve))
@@ -177,28 +178,29 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
     if (mounted.current) setAside(false)
     if (!allowed) return planUnchanged(NO_PARENT)
     const d = await getDb()
-    const chosen = await readAiProvider(d)
-    const { id: model } = await readAiModel(d, chosen)
+    // The panel named who is asked. When the settings have changed since, nobody else gets the request.
+    const model = await readAiModel(d, asked)
+    if (!model || !sameReceiver(await readAiReceiver(d), asked)) return planUnchanged(OTHER_RECEIVER)
     const offer = await buildOffer(await readNow())
     if (offer.fill.length === 0 || offer.recipes.length === 0) return planUnchanged(NOTHING_OFFERED)
     const request = buildPlanRequest({ ...offer, wish: typed })
     if (signal.aborted) return failed('cancelled')
     mine.sent = true
-    return askForPlan({ writer: aiGuard.writer(chosen, model), request, signal, now: readNow })
+    return askForPlan({ writer: aiGuard.writer(asked, model.id), request, signal, now: readNow })
   }
 
   const wished = clean(wish, MAX_WISH_CHARS) !== ''
   const hasPlaces = data.recipes.length > 0 && aiPlaces(state, data).length > 0
-  const available = provider !== null && showsAiButtons(currentMember, mode)
+  const available = to !== null && showsAiButtons(currentMember, mode)
   const canAsk = available && active && ready && wished && hasPlaces && !asking
 
   const ask = () => {
-    if (!canAsk || running.current) return
+    if (!canAsk || !to || running.current) return
     const mine = { controller: new AbortController(), background: false, sent: false }
     running.current = mine
     setAsking(true)
     setMessage(null)
-    void run(mine, wish)
+    void run(mine, wish, to)
       .catch((err): PlanAiResult => {
         if (err instanceof SettingsUnreadable) return planUnchanged(SETTINGS_UNREADABLE)
         logError('ai-plan', err)
@@ -226,14 +228,14 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
   // The preview is made by the code that makes the request, from the same data.
   const wantsPreview = previewOpen && available && active && state.plan !== null
   useEffect(() => {
-    if (!wantsPreview) return setPreview(null)
+    if (!wantsPreview || !to) return setPreview(null)
     let current = true
     let stop: (() => void) | undefined
     readNow()
       .then((now) => {
         if (!current) return
         stop = runInPieces(offerSteps(now), {
-          done: (offer) => setPreview(offer.fill.length > 0 && offer.recipes.length > 0 ? previewOf('To change your plan', promptFor('plan', buildPlanRequest({ ...offer, wish }).payload)) : 'none'),
+          done: (offer) => setPreview(offer.fill.length > 0 && offer.recipes.length > 0 ? previewOf('To change your plan', promptFor('plan', buildPlanRequest({ ...offer, wish }).payload, providerOf(to))) : 'none'),
           failed: () => setPreview('none'),
         })
       })
@@ -242,11 +244,11 @@ export function useAiPlan({ active, ready, state, data, latest, dispatch, onLeav
       current = false
       stop?.()
     }
-  }, [wantsPreview, readNow, state.plan, state.pinned, state.chosen, state.skipped, state.opened, data, wish])
+  }, [wantsPreview, to, readNow, state.plan, state.pinned, state.chosen, state.skipped, state.opened, data, wish])
 
   return {
     available,
-    provider: provider ?? 'anthropic',
+    to: to ?? 'anthropic',
     aside,
     onDismiss: after.dismissed,
     wish,

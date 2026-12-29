@@ -9,7 +9,7 @@ import { useAnnounce } from '../../hooks/useAnnounce';
 import { useNewRecipe } from '../../hooks/useNewRecipe';
 import type { RequestPreview } from '../../lib/ai/consent';
 import { recipePreview, recipeRequest, rulesForProvider } from '../../lib/ai/recipe-ai';
-import type { ProviderId } from '../../lib/ai/types';
+import type { Receiver } from '../../lib/ai/types';
 import { chosenFoods, rulesForCheck } from '../../lib/recipe-ideas/food-check';
 import { MAX_WISH, NEW_RECIPE, NO_REQUEST, NOTHING_LEFT, RULES_UNREADABLE, SEE_REQUEST, usesLines, WISH_EXAMPLE, WISH_LABEL, writerWords } from '../../lib/recipe-ideas/new-recipe-words';
 import { spacing, useAppTheme, type Palette } from '../../theme';
@@ -46,13 +46,13 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
   const canWrite = kitchen !== null && !nothingLeft;
   // Made by the code that makes the request, from what the panel shows.
   const preview = useMemo(
-    () => (previewOpen && kitchen && by !== 'apple' ? recipePreview(recipeRequest({ chosen, missing, rules: kitchen.rules, wish })) : null),
+    () => (previewOpen && kitchen && by !== 'apple' ? recipePreview(recipeRequest({ chosen, missing, rules: kitchen.rules, wish }), by) : null),
     [previewOpen, kitchen, by, chosen, missing, wish],
   );
   // The sheet keeps its text while it slides away.
-  const [consent, setConsent] = useState<{ provider: ProviderId; previews: RequestPreview[] } | null>(null);
+  const [consent, setConsent] = useState<{ to: Receiver; previews: RequestPreview[] } | null>(null);
   useEffect(() => {
-    if (state.at === 'consent') setConsent({ provider: state.provider, previews: [state.preview] });
+    if (state.at === 'consent') setConsent({ to: state.to, previews: [state.preview] });
   }, [state]);
   useAnnounce(state.at === 'writing' ? words.writing : null);
 
@@ -145,7 +145,7 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
       {consent ? (
         <AiConsentSheet
           visible={state.at === 'consent'}
-          provider={consent.provider}
+          to={consent.to}
           previews={consent.previews}
           agreeLabel="Agree and send"
           onAgree={() => answerConsent(true)}

@@ -79,6 +79,10 @@ export const SECURE_KEYS = {
    * in no backup file and no sync, and is wiped by erase and restore.
    */
   aiKeyAnthropic: 'openslate.ai_key_anthropic',
+  /** The same for OpenAI. */
+  aiKeyOpenai: 'openslate.ai_key_openai',
+  /** The same for an AI service at an address of the family's own: JSON { origin, key }. It is used for that origin only. */
+  aiKeyCompatible: 'openslate.ai_key_compatible',
 } as const
 
 /**
@@ -96,7 +100,10 @@ export const KROGER_SECURE_KEYS = [
 ] as const
 
 /** The AI provider keys in SECURE_KEYS. Like the Kroger entries, they are no sign of an earlier install. */
-export const AI_SECURE_KEYS = [SECURE_KEYS.aiKeyAnthropic] as const
+export const AI_SECURE_KEYS = [SECURE_KEYS.aiKeyAnthropic, SECURE_KEYS.aiKeyOpenai, SECURE_KEYS.aiKeyCompatible] as const
+
+/** The notes in kv that one of these keys may be there (lib/ai/keys.ts). */
+export const AI_KEY_MARKS = [KV_KEYS.aiKeySavedAnthropic, KV_KEYS.aiKeySavedOpenai, KV_KEYS.aiKeySavedCompatible] as const
 
 /** The entries that say nothing about an earlier install when the household is already in use. */
 const USER_SECURE_KEYS: readonly string[] = [...KROGER_SECURE_KEYS, ...AI_SECURE_KEYS]
@@ -182,7 +189,7 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
       return false
     }
     // The key is gone, and only now: a wipe that failed leaves the key where a parent can still find it.
-    if (!inUse) await kvRemove(d, KV_KEYS.aiKeySavedAnthropic)
+    if (!inUse) for (const mark of AI_KEY_MARKS) await kvRemove(d, mark)
   } catch (err) {
     logError('kv', err, { op: 'ensureFreshInstallSecureReset' })
     return false

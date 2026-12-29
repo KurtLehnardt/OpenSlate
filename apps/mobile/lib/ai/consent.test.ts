@@ -5,18 +5,23 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('expo-secure-store', () => ({}))
 const { CONSENT_VERSION, createAiGuard } = await import('./guard')
 const { consentText, examplePreviews } = await import('./consent')
-const { PHOTO_PROMPT, promptFor } = await import('./payload')
-const { DUMMY_KEY, OPEN_GATE, PHOTO, PLAN, RECIPE, fakeFetch, message } = await import('./testing/fakes')
-import type { Sent } from './testing/fakes'
-import type { PlanPayload, RecipePayload } from './types'
+const { photoPrompt, promptFor } = await import('./payload')
+const { HOME, OWN, PHOTO, PLAN, RECIPE, SERVICES, fakeFetch, openGate } = await import('./testing/fakes')
+import type { FakeService, Sent } from './testing/fakes'
+import { providerOf, type PlanPayload, type Receiver, type RecipePayload } from './types'
 
-const text = consentText('anthropic')
-const lines = text.sections.flatMap((s) => s.lines)
-const allText = [text.title, text.intro, ...text.sections.flatMap((s) => [s.heading, ...s.lines.map((l) => l.text), s.after ?? '']), ...text.notes].join('\n')
+const linesOf = (to: Receiver) => consentText(to).sections.flatMap((s) => s.lines)
+const wordsOf = (to: Receiver) => {
+  const text = consentText(to)
+  return [text.title, text.intro, ...text.sections.flatMap((s) => [s.heading, ...s.lines.map((l) => l.text), s.after ?? '']), ...text.notes].join('\n')
+}
 const live = () => new AbortController().signal
 
 /** Parts of a request that hold nothing of the family and that the line about the instructions speaks of. */
-const FIXED_BODY: Record<string, string> = { model: 'request.model', system: 'request.instructions', max_tokens: 'request.instructions', output_config: 'request.instructions' }
+const FIXED_BODY: Record<string, string> = {
+  model: 'request.model',
+  ...Object.fromEntries(['system', 'max_tokens', 'max_completion_tokens', 'store', 'output_config', 'response_format'].map((k) => [k, 'request.instructions'])),
+}
 const FIXED_HEADERS = ['accept', 'anthropic-version', 'cache-control', 'content-type']
 /**
  * What iOS adds to every request of expo/fetch. A fake fetch does not see it. It was read with the request of
@@ -39,10 +44,14 @@ function partsOf(task: string, { url, init }: Sent): string[] {
   const body = JSON.parse(init.body as string) as Record<string, unknown>
   for (const key of Object.keys(body)) if (key !== 'messages') parts.push(FIXED_BODY[key] ?? `body.${key}`)
   for (const m of body.messages as Array<{ role: string; content: unknown }>) {
+    if (m.role === 'system') {
+      parts.push('request.instructions')
+      continue
+    }
     const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content as Array<{ type: string; text?: string }>)
     for (const b of blocks) {
-      if (b.type === 'image') parts.push(`${task}.image`)
-      else if (b.text === PHOTO_PROMPT) parts.push('request.instructions')
+      if (b.type === 'image' || b.type === 'image_url') parts.push(`${task}.image`)
+      else if (b.text === photoPrompt('anthropic') || b.text === photoPrompt('compatible')) parts.push('request.instructions')
       else {
         const found = /^<data>\n(.*)\n<\/data>\n<wish>\n(.*)\n<\/wish>$/.exec(b.text ?? '')
         if (found) parts.push(...leaves(JSON.parse(found[1]), task), `${task}.wish`)
@@ -53,74 +62,107 @@ function partsOf(task: string, { url, init }: Sent): string[] {
   return parts
 }
 
-async function sentBy(plan: PlanPayload = PLAN, recipe: RecipePayload = RECIPE) {
-  const { fetchImpl, sent } = fakeFetch(message({}))
-  const guard = createAiGuard({ fetchImpl, keys: { read: async () => DUMMY_KEY }, readGate: async () => OPEN_GATE })
-  const writer = guard.writer('anthropic', 'claude-opus-5-6')
+async function sentBy({ to, model, key, answer }: FakeService, plan: PlanPayload = PLAN, recipe: RecipePayload = RECIPE) {
+  const { fetchImpl, sent } = fakeFetch(answer({}))
+  const guard = createAiGuard({ fetchImpl, keys: { read: async () => key }, readGate: async () => openGate(to) })
+  const writer = guard.writer(to, model)
   await writer.generateJson('plan', plan, live())
   await writer.generateJson('recipe', recipe, live())
   await writer.readPhoto!(PHOTO, live())
-  await guard.listModels('anthropic', live())
+  await guard.listModels(to, live())
   expect(sent).toHaveLength(4)
   return sent
 }
 const TASKS = ['plan', 'recipe', 'photo', 'models']
 
-describe('the consent text', () => {
-  it('names every part of every request, and nothing that is not sent', async () => {
-    const sent = await sentBy()
-    const parts = new Set(sent.flatMap((s, i) => partsOf(TASKS[i], s)))
-    expect([...parts, ...ADDED_BY_THE_SYSTEM].sort()).toEqual([...new Set(lines.flatMap((l) => l.covers))].sort())
-  })
+describe.each(SERVICES)('the consent text for $name', (service) => {
+  const { to, key, texts } = service
+  const allText = wordsOf(to)
 
-  it('would miss a field that is sent and not named', () => {
-    const sent = { url: 'https://example.org/v1/messages', init: { headers: { 'X-Household': 'x' }, body: JSON.stringify({ metadata: 1, messages: [{ role: 'user', content: '<data>\n{"recipes":[{"notes":"x"}]}\n</data>\n<wish>\nx\n</wish>' }] }) } } as unknown as Sent
-    expect(partsOf('plan', sent)).toEqual(['header.X-Household', 'body.metadata', 'plan.recipes.notes', 'plan.wish'])
+  it('names every part of every request, and nothing that is not sent', async () => {
+    const sent = await sentBy({ ...service, key: key ?? 'a-key' })
+    const parts = new Set(sent.flatMap((s, i) => partsOf(TASKS[i], s)))
+    expect([...parts, ...ADDED_BY_THE_SYSTEM].sort()).toEqual([...new Set(linesOf(to).flatMap((l) => l.covers))].sort())
   })
 
   it('names the languages, the app and the system, which the device adds to every request', () => {
     expect(allText).toMatch(/every request: the languages it is set to, this app's name and version, and versions of its system/)
-    expect(allText).toContain('OpenSlate sends only the key, together with what your device adds to every request.')
+    expect(allText).toMatch(/OpenSlate sends only the key, (?:if you saved one, )?together with what your device adds to every request\./)
   })
 
-  it('says rightly that showing the models and testing the key sends only the key', async () => {
-    const sent = (await sentBy())[3]
+  it('says rightly that showing the models and the test send only the key', async () => {
+    const sent = (await sentBy(service))[3]
     expect(sent.init.method).toBe('GET')
-    expect(partsOf('models', sent)).toEqual(['request.key'])
+    expect(partsOf('models', sent)).toEqual(key === null ? [] : ['request.key'])
   })
 
   it('says rightly that the instructions are the same for every family', async () => {
     const other = await sentBy(
+      service,
       { recipes: [{ alias: 'r1', title: 'Curry', mainIngredient: 'lentils', tags: [], ingredientsOnHand: 0 }], fill: [{ weekday: 'friday', meal: 'lunch' }], wish: '' },
       { use: ['rice'], leaveOut: ['egg'], diets: ['vegan'], wish: '' }
     )
-    const fixed = (all: Sent[]) => all.slice(0, 3).map((s) => ({ ...(JSON.parse(s.init.body as string) as object), messages: null }))
-    expect(fixed(other)).toEqual(fixed(await sentBy()))
+    const fixed = (all: Sent[]) =>
+      all.slice(0, 3).map((s) => {
+        const body = JSON.parse(s.init.body as string) as { messages: Array<{ role: string }> }
+        return { ...body, messages: body.messages.filter((m) => m.role === 'system') }
+      })
+    expect(fixed(other)).toEqual(fixed(await sentBy(service)))
   })
 
   it('says that diets and foods to leave out can be about health, in bold', () => {
-    expect(lines.filter((l) => l.strong).map((l) => l.covers)).toEqual([['recipe.diets', 'recipe.leaveOut']])
+    expect(linesOf(to).filter((l) => l.strong).map((l) => l.covers)).toEqual([['recipe.diets', 'recipe.leaveOut']])
     expect(allText).toContain('allergies or health')
   })
 
-  it('names the company, the bill, the way back and the names in titles', () => {
-    for (const words of ['Send recipe data to Anthropic?', 'bills your account', 'withdraw this consent at any time', 'If a name is in them', "OpenSlate's developer receives nothing", 'within 30 days']) expect(allText).toContain(words)
+  it('names the way back and the names in titles', () => {
+    for (const words of ['withdraw this consent at any time', 'If a name is in them', "OpenSlate's developer receives nothing"]) expect(allText).toContain(words)
   })
 
   it('shows as preview exactly the text of real requests', async () => {
-    const [plan] = await sentBy()
-    const body = JSON.parse(plan.init.body as string) as { system: string; messages: Array<{ content: string }> }
-    const prompt = promptFor('plan', PLAN)
-    expect([body.system, body.messages[0].content]).toEqual([prompt.system, prompt.user])
-    const previews = examplePreviews()
+    const [plan, , photo] = await sentBy(service)
+    const prompt = promptFor('plan', PLAN, providerOf(to))
+    expect(texts(plan.init.body!)).toEqual([prompt.system, prompt.user])
+    const previews = examplePreviews(to)
     expect(previews.map((p) => p.heading)).toEqual(['To change your plan', 'To write a new recipe', 'To find the foods in a photo, sent with the photo'])
     expect(previews[0].text.startsWith(prompt.system)).toBe(true)
     expect(previews[0].text).toContain('"ingredientsOnHand":4')
     expect(previews[1].text).toContain('"leaveOut":["peanut"]')
     // The photo request has the photo and one text, and no other instructions.
-    const photo = JSON.parse((await sentBy())[2].init.body as string) as { system?: string; messages: Array<{ content: Array<{ type: string; text?: string }> }> }
-    expect(photo.system).toBeUndefined()
-    expect(photo.messages.flatMap((m) => m.content).filter((b) => b.type !== 'image')).toEqual([{ type: 'text', text: previews[2].text }])
+    expect(texts(photo.init.body!)).toEqual([previews[2].text])
+  })
+})
+
+it('a field that is sent and not named would be found', () => {
+  const sent = { url: 'https://example.org/v1/messages', init: { headers: { 'X-Household': 'x' }, body: JSON.stringify({ metadata: 1, messages: [{ role: 'user', content: '<data>\n{"recipes":[{"notes":"x"}]}\n</data>\n<wish>\nx\n</wish>' }] }) } } as unknown as Sent
+  expect(partsOf('plan', sent)).toEqual(['header.X-Household', 'body.metadata', 'plan.recipes.notes', 'plan.wish'])
+})
+
+describe('who gets it', () => {
+  it('a company is named with its bill and what it says about keeping data', () => {
+    for (const words of ['Send recipe data to Anthropic?', 'Anthropic bills your account', 'within 30 days']) expect(wordsOf('anthropic')).toContain(words)
+    for (const words of ['Send recipe data to OpenAI?', 'the company that runs ChatGPT', 'OpenAI bills your account', 'up to 30 days']) expect(wordsOf('openai')).toContain(words)
+    expect(wordsOf('openai')).not.toMatch(/Anthropic|Claude/)
+  })
+
+  it('an own address is named by its host and port, and nothing is promised for it', () => {
+    for (const [to, host] of [[OWN, 'ai.example.org'], [HOME, '192.168.1.20:11434']] as const) {
+      const words = wordsOf(to)
+      expect(consentText(to).title).toBe(`Send recipe data to ${host}?`)
+      expect(consentText(to).intro).toContain(`straight to ${host}, the address you entered.`)
+      expect(words).toContain(`Whoever runs ${host} may keep it, use it or pass it on, depending on their terms.`)
+      expect(words).not.toMatch(/Anthropic|Claude|OpenAI|ChatGPT|30 days|bills your account/)
+    }
+  })
+
+  it('a connection without encryption is named, and only there', () => {
+    expect(wordsOf(HOME)).toContain('The connection to this address is not encrypted')
+    expect([wordsOf(OWN), wordsOf('openai'), wordsOf('anthropic')].join()).not.toContain('not encrypted')
+  })
+
+  it('everything about what is sent is the same as for Anthropic', () => {
+    const whatIsSent = (to: Receiver) => consentText(to).sections.slice(0, 3)
+    for (const { to } of SERVICES) expect(whatIsSent(to)).toEqual(whatIsSent('anthropic'))
   })
 })
 
@@ -129,10 +171,11 @@ describe('the consent text', () => {
  * CONSENT_VERSION in guard.ts, so that everybody is asked again, and add a line here. Only a version that no
  * released app has shown may be changed in place.
  */
-const SHOWN: Record<number, string> = {
-  1: '46792401332d89f3',
+const SHOWN: Record<number, Record<string, string>> = {
+  1: { anthropic: '46792401332d89f3', openai: '3ed52f13829a4341', own: '1eaff906448c36a4', home: 'd4791a7c0e0b8881' },
 }
 it('a changed text has a new CONSENT_VERSION', () => {
-  expect(createHash('sha256').update(JSON.stringify(text)).digest('hex').slice(0, 16)).toBe(SHOWN[CONSENT_VERSION])
+  const hash = (to: Receiver) => createHash('sha256').update(JSON.stringify(consentText(to))).digest('hex').slice(0, 16)
+  expect({ anthropic: hash('anthropic'), openai: hash('openai'), own: hash(OWN), home: hash(HOME) }).toEqual(SHOWN[CONSENT_VERSION])
   expect(Math.max(...Object.keys(SHOWN).map(Number))).toBe(CONSENT_VERSION)
 })

@@ -199,12 +199,19 @@ export const KV_KEYS = {
   aiSource: 'ai.source',
   /**
    * A parent's consent to send recipe data to an AI provider: JSON { provider, version, at }, where version is the
-   * CONSENT_VERSION that was shown (lib/ai/guard.ts). Removed by Withdraw consent, by a change of the provider,
-   * by a restore and by joining another household. Not in BACKUP_KV_KEYS.
+   * CONSENT_VERSION that was shown (lib/ai/guard.ts), and for an own address also its origin (scheme, host and port).
+   * Removed by Withdraw consent, by a change of the provider or of that origin, by a restore and by joining another household. Not in BACKUP_KV_KEYS.
    */
   aiConsent: 'ai.consent',
-  /** The chosen AI provider: 'anthropic'. Absent means the default. Not in BACKUP_KV_KEYS. */
+  /** The chosen AI provider: 'anthropic', 'openai' or 'compatible' (an own address). Absent means the default. Not in BACKUP_KV_KEYS. */
   aiProvider: 'ai.provider',
+  /**
+   * The address of the family's own AI service, such as https://ai.example.org/v1 (lib/ai/address.ts). It has no key in
+   * it, and it is checked again each time it is read. Not in BACKUP_KV_KEYS.
+   */
+  aiAddress: 'ai.address',
+  /** How the service at that address has to be asked for JSON: JSON { model, form }. Absent means with the schema. Not in BACKUP_KV_KEYS. */
+  aiAnswerForm: 'ai.answerForm',
   /** The chosen model: JSON { provider, id, name, images }. Absent means the default. Not in BACKUP_KV_KEYS. */
   aiModel: 'ai.model',
   /** AI requests and tokens of the current month: JSON { month, requests, inputTokens, outputTokens }. Not in BACKUP_KV_KEYS. */
@@ -215,6 +222,9 @@ export const KV_KEYS = {
    * key but a key is never there without it. This device only, like the key: not in BACKUP_KV_KEYS and never synced.
    */
   aiKeySavedAnthropic: 'ai.keySaved.anthropic',
+  /** The same for the key of OpenAI, and for the key of an own address. */
+  aiKeySavedOpenai: 'ai.keySaved.openai',
+  aiKeySavedCompatible: 'ai.keySaved.compatible',
   /**
    * Settings > Weather: JSON { enabled, unit, place } where place is { name, lat, lon } with the
    * coordinates rounded to 2 decimals (lib/weather/settings.ts). Absent means off. In BACKUP_KV_KEYS;

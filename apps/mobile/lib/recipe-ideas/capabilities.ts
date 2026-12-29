@@ -7,7 +7,7 @@
  * without it, and its failure is a message that changes nothing.
  */
 
-import type { ProviderId, WriterId } from '../ai/types'
+import type { Receiver } from '../ai/types'
 
 /** Apple's model on the device (`SystemLanguageModel.availability`); `unsupported` where the framework is missing. */
 export type AppleTextModel = 'available' | 'unsupported' | 'not_eligible' | 'not_enabled' | 'not_ready'
@@ -16,6 +16,8 @@ export type AppleTextModel = 'available' | 'unsupported' | 'not_eligible' | 'not
 export type RecipeSource = 'off' | 'auto' | 'apple' | 'provider'
 /** Who writes a recipe: Apple's model on this device, or the provider with the family's own key. */
 export type RecipeBy = 'apple' | 'provider'
+/** The same with the provider itself, or with the family's own address. */
+export type NamedWriter = 'apple' | Receiver
 
 /**
  * Who writes, or null when nobody does. "Automatic" is Apple's model while it is available and the provider otherwise.
@@ -37,8 +39,8 @@ export interface IdeaFacts {
   recipeSource: RecipeSource
   /** Apple's model can read a photo (iOS 27, PR 11). */
   appleImage: boolean
-  /** The provider whose key is on this device, or null (PR 12 and 13). */
-  provider: ProviderId | null
+  /** The provider whose key is on this device, or the own address with a model, or null (PR 12, 13 and 16). */
+  provider: Receiver | null
   /** Somebody built the reading of a photo by that provider (PR 15, part B). */
   providerPhoto: boolean
   /** The family agreed to send data to that provider. It hides nothing: the consent sheet comes before the first request. */
@@ -58,10 +60,10 @@ export interface IdeaCapabilities {
   photo: Shown
   newRecipe: Shown
   /** Who writes a new recipe. The panel says it before a request, and the request goes to nobody else. */
-  newRecipeBy: WriterId | null
+  newRecipeBy: NamedWriter | null
   askAi: Shown
   /** What a parent can choose to write new recipes with. */
-  writers: readonly WriterId[]
+  writers: readonly NamedWriter[]
   /**
    * What writes new recipes: a row to choose, or a sentence that says what to do first. 'absent' for a device that
    * can have neither Apple's model nor a provider, and for a child: nobody is told about something that is not there.

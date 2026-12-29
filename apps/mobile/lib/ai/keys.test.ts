@@ -24,8 +24,8 @@ const { openNodeDriver } = await import('../db/testing/node-driver')
 const { BACKUP_KV_KEYS, eraseAll, exportJson, importBackup } = await import('../db/backup')
 const { completeOnboarding } = await import('../onboarding/setup')
 const { createRepos } = await import('../db/repos')
-const { aiKeyMark, createAiKeyReader, createAiKeyStore, mayHaveAiKey } = await import('./keys')
-const { DUMMY_KEY } = await import('./testing/fakes')
+const { aiKeyMark, createAiKeyReader, createAiKeyStore, mayHaveAiKey, providersWithKey } = await import('./keys')
+const { DUMMY_KEY, HOME, OWN, addressOf } = await import('./testing/fakes')
 
 const NAME = SECURE_KEYS.aiKeyAnthropic
 const noMark = { set: async () => undefined, clear: async () => undefined }
@@ -87,6 +87,49 @@ describe('the key of an AI provider', () => {
     expect(result).toMatchObject({ code: 'storage_not_ready' })
     expect(warn).toHaveBeenCalled()
     expect(JSON.stringify([result, warn.mock.calls])).not.toContain(plain)
+  })
+})
+
+describe('one key for each provider, and for one address', () => {
+  const GROQ = 'gsk_dummynotarealkey2222'
+
+  it('each provider has its own entry, and no other one gets the key', async () => {
+    await store.save('anthropic', DUMMY_KEY)
+    await store.save('openai', 'sk-proj-dummy-not-a-real-key-1111')
+    await store.save(OWN, GROQ)
+    expect([await reader.read('anthropic'), await reader.read('openai'), await reader.read(OWN)]).toEqual([DUMMY_KEY, 'sk-proj-dummy-not-a-real-key-1111', GROQ])
+    expect([...secure.store.keys()].sort()).toEqual([...AI_SECURE_KEYS].sort())
+    for (const k of AI_SECURE_KEYS) expect(secure.options.get(k)).toEqual({ keychainAccessible: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY' })
+    await store.remove('openai')
+    expect([await reader.read('anthropic'), await reader.read('openai'), await reader.read(OWN)]).toEqual([DUMMY_KEY, null, GROQ])
+  })
+
+  it.each(['https://ai.example.org:8443/v1', 'http://192.168.1.20/v1', 'https://example.org/v1', 'https://ai.example.org.evil.example/v1', 'https://x.ai.example.org/v1'])('the key for one address is not given out for %s', async (other) => {
+    await store.save(OWN, GROQ)
+    expect(await reader.read(addressOf(other))).toBeNull()
+    expect(await store.lastFour(addressOf(other))).toEqual(last(null))
+    // For "Remove key" it is there, whatever the address is.
+    expect(await store.lastFour('compatible')).toEqual(last('2222'))
+  })
+
+  it('is given out for another path on the same host', async () => {
+    await store.save(OWN, GROQ)
+    expect(await reader.read(addressOf('https://ai.example.org/v2'))).toBe(GROQ)
+  })
+
+  it.each(['not JSON', '{"key":"abcdefghijklmnop"}', '{"origin":"https://ai.example.org"}', 'null'])('an entry that cannot be read (%s) goes nowhere, and can be removed', async (entry) => {
+    secure.store.set(SECURE_KEYS.aiKeyCompatible, entry)
+    expect(await reader.read(OWN)).toBeNull()
+    expect(await store.lastFour('compatible')).toEqual(last(''))
+    expect(await store.remove('compatible')).toMatchObject({ ok: true })
+    expect(secure.store.size).toBe(0)
+  })
+
+  it('a short key is fine for an own address, and most of it is never shown', async () => {
+    expect(await store.save(HOME, 'ollama')).toEqual(last(''))
+    expect(await reader.read(HOME)).toBe('ollama')
+    for (const bad of ['', 'a b', 'a\nb', 'é', 'a'.repeat(501)]) expect(await store.save(HOME, bad)).toMatchObject({ code: 'key_refused' })
+    expect(await store.save('openai', 'ollama')).toMatchObject({ code: 'key_refused' })
   })
 })
 
@@ -231,9 +274,13 @@ describe('the note that a key is saved', () => {
     expect([secure.store.has(NAME), await noted()]).toEqual([true, true])
   })
 
-  it('goes with Erase all data', async () => {
+  it('goes with Erase all data, for every provider', async () => {
     await marked().save('anthropic', DUMMY_KEY)
+    await marked().save('openai', DUMMY_KEY)
+    await marked().save(OWN, DUMMY_KEY)
+    expect(await providersWithKey(db)).toEqual(['anthropic', 'openai', 'compatible'])
     await eraseAll(db)
-    expect([secure.store.has(NAME), await noted()]).toEqual([false, false])
+    expect(secure.store.size).toBe(0)
+    expect(await providersWithKey(db)).toEqual([])
   })
 })

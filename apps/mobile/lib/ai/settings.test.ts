@@ -6,6 +6,7 @@ vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItem
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { BACKUP_KV_KEYS, eraseAll } = await import('../db/backup')
 const { CONSENT_VERSION } = await import('./guard')
+const { HOME, OWN, addressOf } = await import('./testing/fakes')
 const s = await import('./settings')
 
 const NOW = new Date('2026-12-27T10:00:00.000Z')
@@ -52,7 +53,7 @@ describe('the gate', () => {
     'null',
     '[]',
     '{}',
-    '{"provider":"openai","version":1,"at":"2026-12-27T10:00:00.000Z"}',
+    '{"provider":"somebody","version":1,"at":"2026-12-27T10:00:00.000Z"}',
     '{"provider":"anthropic","version":"1","at":"2026-12-27T10:00:00.000Z"}',
     '{"provider":"anthropic","version":1}',
   ])('takes the stored consent %s as none', async (value) => {
@@ -82,12 +83,114 @@ describe('the provider and the model', () => {
     await s.setAiModel(d, 'anthropic', { id: 'claude-haiku-5-5', name: 'x', images: false })
     await s.setAiProvider(d, 'anthropic')
     expect(await s.readAiConsent(d)).not.toBeNull()
-    // There is only one provider today. The next one must not inherit anything.
-    await s.setAiProvider(d, 'openai' as never)
+    // The next one must not inherit anything.
+    await s.setAiProvider(d, 'openai')
     expect(await kvGet(d, KV_KEYS.aiConsent)).toBeNull()
     expect(await kvGet(d, KV_KEYS.aiModel)).toBeNull()
     expect(await kvGet(d, KV_KEYS.aiProvider)).toBe('openai')
   })
+})
+
+describe('an address of the family’s own', () => {
+  const OTHER_PATH = addressOf('https://ai.example.org/v2')
+  const MODEL = { id: 'a-model', name: 'a-model', images: false }
+  beforeEach(() => s.setAiProvider(d, 'compatible'))
+  /** Everything a parent sets up for an address. */
+  async function setUp(to = OWN) {
+    await s.setAiLabs(d, true)
+    await s.setAiAddress(d, to)
+    await s.giveAiConsent(d, to, NOW)
+    await s.setAiModel(d, 'compatible', MODEL)
+    await s.simplifyAnswerForm(d, to, MODEL.id)
+  }
+
+  it('is nobody until it is saved, and then the receiver', async () => {
+    expect(await s.readAiReceiver(d)).toBeNull()
+    expect(await s.readAiGate(d)).toEqual({ labsOn: false, consent: null })
+    await setUp()
+    expect(await s.readAiReceiver(d)).toEqual(OWN)
+    expect(await s.readAiGate(d)).toEqual({
+      labsOn: true,
+      consent: { provider: 'compatible', version: CONSENT_VERSION, at: NOW.toISOString(), origin: 'https://ai.example.org' },
+      own: { address: OWN, simpler: { model: 'a-model', form: 'json' } },
+    })
+    await s.setAiProvider(d, 'openai')
+    expect(await s.readAiReceiver(d)).toBe('openai')
+    expect((await s.readAiGate(d)).own).toBeUndefined()
+  })
+
+  it('has no model until one is chosen', async () => {
+    await s.setAiAddress(d, OWN)
+    expect(await s.readAiModel(d, OWN)).toBeNull()
+    expect(await s.readAiModel(d, 'openai')).toEqual(s.DEFAULT_MODELS.openai)
+    await s.setAiModel(d, 'compatible', MODEL)
+    expect(await s.readAiModel(d, OWN)).toEqual(MODEL)
+  })
+
+  it.each(['http://ai.example.org/v1', 'https://x@ai.example.org/v1', 'ai.example.org', ''])('that is stored as %j and may not be used counts as none', async (stored) => {
+    await setUp()
+    await kvSet(d, KV_KEYS.aiAddress, stored)
+    expect(await s.readAiAddress(d)).toBeNull()
+    expect(await s.readAiReceiver(d)).toBeNull()
+    expect((await s.readAiGate(d)).own).toBeUndefined()
+  })
+
+  it.each([
+    ['another host', HOME],
+    ['another port', addressOf('https://ai.example.org:8443/openai/v1')],
+    ['the same host without encryption', { ...OWN, base: 'http://ai.local/v1', origin: 'http://ai.local' }],
+  ])('%s asks for the consent and the model again', async (_name, next) => {
+    await setUp()
+    await s.setAiAddress(d, next)
+    expect(await s.readAiConsent(d)).toBeNull()
+    expect(await s.readAiModel(d, next)).toBeNull()
+    expect(await kvGet(d, KV_KEYS.aiAnswerForm)).toBeNull()
+  })
+
+  it('another path on the same host keeps the consent, and the same address keeps everything', async () => {
+    await setUp()
+    await s.setAiAddress(d, OWN)
+    expect(await s.readAiModel(d, OWN)).toEqual(MODEL)
+    await s.setAiAddress(d, OTHER_PATH)
+    expect(await s.readAiConsent(d)).not.toBeNull()
+    expect(await s.readAiModel(d, OTHER_PATH)).toBeNull()
+  })
+
+  it('goes with everything that belongs to it', async () => {
+    await setUp()
+    await s.setAiAddress(d, null)
+    const left = (await d.all<{ key: string }>("SELECT key FROM kv WHERE key LIKE 'ai.%'")).map((r) => r.key)
+    expect(left).toEqual(['ai.provider'])
+  })
+
+  it('leaves the consent of a company alone', async () => {
+    await s.setAiProvider(d, 'anthropic')
+    await s.giveAiConsent(d, 'anthropic', NOW)
+    await s.setAiAddress(d, HOME)
+    expect(await s.readAiConsent(d)).toMatchObject({ provider: 'anthropic' })
+  })
+
+  it('is asked for JSON in a simpler way each time it does not know the last one, for this model and address only', async () => {
+    await s.setAiAddress(d, OWN)
+    const simpler = async () => (await s.readAiGate(d)).own?.simpler
+    expect(await simpler()).toBeNull()
+    for (const form of ['json', 'text', 'text']) {
+      await s.simplifyAnswerForm(d, OWN, 'a-model')
+      expect(await simpler()).toEqual({ model: 'a-model', form })
+    }
+    await s.simplifyAnswerForm(d, HOME, 'a-model')
+    await s.simplifyAnswerForm(d, OWN, 'another')
+    expect(await simpler()).toEqual({ model: 'another', form: 'json' })
+    await kvSet(d, KV_KEYS.aiAnswerForm, '{"model":"another","form":"poem"}')
+    expect(await simpler()).toBeNull()
+  })
+})
+
+it('a consent from before there were addresses still counts for Anthropic', async () => {
+  await kvSet(d, KV_KEYS.aiConsent, '{"provider":"anthropic","version":1,"at":"2026-12-01T10:00:00.000Z"}')
+  const { isConsentFor } = await import('./guard')
+  const consent = (await s.readAiConsent(d))!
+  expect([isConsentFor(consent, 'anthropic'), isConsentFor(consent, 'openai'), isConsentFor(consent, OWN)]).toEqual([true, false, false])
 })
 
 describe('what was used this month', () => {
@@ -119,6 +222,6 @@ describe('what was used this month', () => {
 
 it('no AI setting is in a backup', () => {
   const keys = Object.values(KV_KEYS).filter((k) => k.startsWith('ai.') || k === 'labs.ai')
-  expect(keys.sort()).toEqual(['ai.consent', 'ai.keySaved.anthropic', 'ai.model', 'ai.provider', 'ai.source', 'ai.usage', 'labs.ai'])
+  expect(keys.sort()).toEqual(['ai.address', 'ai.answerForm', 'ai.consent', 'ai.keySaved.anthropic', 'ai.keySaved.compatible', 'ai.keySaved.openai', 'ai.model', 'ai.provider', 'ai.source', 'ai.usage', 'labs.ai'])
   expect(BACKUP_KV_KEYS.filter((k) => (keys as string[]).includes(k))).toEqual([])
 })
