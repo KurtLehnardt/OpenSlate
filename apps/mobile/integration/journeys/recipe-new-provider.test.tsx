@@ -198,7 +198,11 @@ describe('from the button to the review form', () => {
     await app.press('Show ideas')
     await app.press(NEW)
     expect(app.screen.has('Without: milk')).toBe(true)
+    await app.press('See exactly what is sent')
+    const shown = app.screen.getByText(/"use":\["eggs","spinach"\]/).textContent!
+    expect(shown).toContain('"leaveOut":["peanut","milk"]')
     await write(app)
+    expect(shown).toBe(`${bodyOf(fake).system}\n\n${bodyOf(fake).messages[0].content}`)
     expect(dataOf(bodyOf(fake))).toMatchObject({ use: ['eggs', 'spinach'], leaveOut: ['peanut', 'milk'] })
   })
 
@@ -290,6 +294,18 @@ describe('the consent', () => {
     expect(fake.asked).toEqual([])
   })
 
+  it('the sheet holds the screensaver back while it is up, and only then', async () => {
+    const { app } = await openPanel({ agreed: false })
+    // After the start of the app, which loads its modules anew.
+    const { presentation } = await import('../../lib/screensaver/presented')
+    const before = presentation.registeredCount()
+    await app.press('Write a recipe')
+    expect(presentation.registeredCount()).toBe(before + 1)
+    await app.press('Not now')
+    await app.advance(1000)
+    expect(presentation.registeredCount()).toBe(before)
+  })
+
   it('to an earlier text does not count', async () => {
     const fake = await openPanel({ kv: consent({ version: 0 }) })
     await fake.app.press('Write a recipe')
@@ -334,6 +350,28 @@ describe('who may see and use it', () => {
   it('there is no "Photo" button: nobody reads a photo yet', async () => {
     const fake = await openPanel()
     expect(fake.app.screen.queryByLabel('Photo')).toBeNull()
+  })
+
+  it('one failed look into the Keychain hides the button only until the app comes back', async () => {
+    const { app } = await openPanel()
+    app.allowConsoleError(/Keychain/)
+    const { keychain } = app.natives
+    const real = keychain.get.bind(keychain)
+    keychain.get = (name) => {
+      if (name === KEY_NAME) throw new Error('errSecInteractionNotAllowed')
+      return real(name)
+    }
+    const { addAiUsage } = await import('../../lib/ai/settings')
+    const { getDb } = await import('../../lib/db/client')
+    await act(async () => addAiUsage(await getDb(), null, new Date()))
+    await app.advance(1000)
+    expect(app.screen.queryByLabel('Write a recipe')).toBeNull()
+    expect(app.screen.queryByLabel(NEW)).toBeNull()
+    keychain.get = real
+    await appState(app, 'background')
+    await appState(app, 'active')
+    await app.advance(1000)
+    expect(app.screen.queryByLabel(NEW)).not.toBeNull()
   })
 
   it('the button goes when the key is removed', async () => {
@@ -454,6 +492,77 @@ describe("the choice between Apple's model and the provider", () => {
     expect(fake.app.screen.has(BY_APPLE)).toBe(true)
   })
 
+  it('Automatic names nobody when the device cannot say whether the model is there, and asks again later', async () => {
+    const model = new FakeModel()
+    const status = model.statusAsync
+    model.statusAsync = async () => {
+      throw new Error('no status')
+    }
+    const fake = await start({ source: 'auto', appleModel: model })
+    const { app } = fake
+    app.allowConsoleError(/no status/)
+    await choose(app)
+    expect(app.screen.queryByLabel(NEW)).toBeNull()
+    model.statusAsync = status
+    await appState(app, 'background')
+    await appState(app, 'active')
+    await app.advance(1000)
+    await app.press(NEW)
+    expect(app.screen.has(BY_APPLE)).toBe(true)
+    expect(fake.asked).toEqual([])
+  })
+
+  it('another writer closes the open panel: nobody taps "Write a recipe" for one and gets the other', async () => {
+    const fake = await openPanel({ source: 'auto', appleModel: new FakeModel() })
+    const { app } = fake
+    expect(app.screen.has(BY_APPLE)).toBe(true)
+    const { saveRecipeSource } = await import('../../lib/recipe-ideas/source')
+    const { getDb } = await import('../../lib/db/client')
+    await act(async () => saveRecipeSource(await getDb(), 'provider'))
+    await app.advance(1000)
+    expect(app.screen.queryByLabel('Write a recipe')).toBeNull()
+    await app.press(NEW)
+    expect(app.screen.has(WRITTEN_BY)).toBe(true)
+  })
+
+  const newKey = async (app: App) => {
+    const { saveAiKey } = await import('../../components/ai/aiRuntime')
+    await act(async () => expect(await saveAiKey('anthropic', KEY)).toMatchObject({ ok: true }))
+    await app.advance(1000)
+  }
+
+  it.each([
+    ['provider', 'off'],
+    ['auto', 'apple'],
+    ['apple', 'apple'],
+  ])('goes with the key: %s is %s after it, and a new key alone brings no button', async (source, after) => {
+    const fake = await start({ source })
+    const { app } = fake
+    const { removeAiKey } = await import('../../components/ai/aiRuntime')
+    await act(async () => void (await removeAiKey('anthropic')))
+    expect(kv(app, 'ai.source')).toBe(after)
+    await newKey(app)
+    expect(app.natives.keychain.get(KEY_NAME)).toBe(KEY)
+    expect(kv(app, 'ai.source')).toBe(after)
+    await choose(app)
+    expect(app.screen.queryByLabel(NEW)).toBeNull()
+    expect(fake.asked).toEqual([])
+  })
+
+  it('from an earlier key that is not on this device does not count for a new key', async () => {
+    const { app } = await start({ key: null, kv: { 'ai.keySaved.anthropic': '1' } })
+    await newKey(app)
+    expect(kv(app, 'ai.source')).toBe('off')
+    await choose(app)
+    expect(app.screen.queryByLabel(NEW)).toBeNull()
+  })
+
+  it('stays when a key is replaced by another one', async () => {
+    const { app } = await start()
+    await newKey(app)
+    expect(kv(app, 'ai.source')).toBe('provider')
+  })
+
   it('only the provider can write: one switch, which a parent turns on and off', async () => {
     const fake = await start({ source: 'off' })
     const { app } = fake
@@ -539,14 +648,17 @@ describe('nobody waits any more', () => {
 
   const CLOSES: Array<[string, () => Promise<unknown>]> = [
     ['the consent is withdrawn', async () => (await import('../../lib/ai/settings')).withdrawAiConsent(await (await import('../../lib/db/client')).getDb())],
-    ['the key is removed', async () => (await import('../../components/ai/aiRuntime')).aiGuard.stop()],
+    ['the key is removed', async () => (await import('../../components/ai/aiRuntime')).removeAiKey('anthropic')],
   ]
   it.each(CLOSES)('%s while it runs: it stops and says so', async (_name, close) => {
     const { app, late } = await waiting()
     await act(async () => void (await close()))
     await app.advance(1000)
-    expect(app.screen.has(CLOSED)).toBe(true)
+    // Without a key the panel is gone a moment later, so it is what was said that counts.
+    expect(app.natives.announcements).toContain(CLOSED)
+    expect(app.screen.has(WRITING)).toBe(false)
     await late()
+    expect(app.route().file).toBe('app/recipe/ideas.tsx')
     await nothingOfIt(app)
   })
 

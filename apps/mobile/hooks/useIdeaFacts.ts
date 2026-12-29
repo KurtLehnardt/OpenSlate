@@ -50,16 +50,19 @@ export function useIdeaFacts(): IdeaFacts {
 
   useEffect(() => {
     const model = aiInThisBuild() ? getOnDeviceModel() : null;
+    // No such module is an answer too: this device cannot have the model.
     if (!model) return setAppleAnswered(true);
     if (!active) return;
     let current = true;
-    model
-      .statusAsync()
-      .then(
-        ({ state, language }) => void (current && setApple({ appleText: APPLE_TEXT[state] ?? 'unsupported', language: language === true })),
-        (error) => logError('recipe-ideas', error, { op: 'model-status' }),
-      )
-      .finally(() => void (current && setAppleAnswered(true)));
+    model.statusAsync().then(
+      ({ state, language }) => {
+        if (!current) return;
+        setApple({ appleText: APPLE_TEXT[state] ?? 'unsupported', language: language === true });
+        setAppleAnswered(true);
+      },
+      // No answer. The model can be there all the same, so nobody steps in for it.
+      (error) => logError('recipe-ideas', error, { op: 'model-status' }),
+    );
     return () => {
       current = false;
     };

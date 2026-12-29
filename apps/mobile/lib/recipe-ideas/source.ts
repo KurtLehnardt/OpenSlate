@@ -22,3 +22,15 @@ export async function loadRecipeSource(d: Driver): Promise<RecipeSource> {
 export async function saveRecipeSource(d: Driver, source: RecipeSource): Promise<void> {
   await kvSet(d, KV_KEYS.aiSource, source)
 }
+
+/**
+ * Takes the provider out of the choice, because its key goes or there was none: a key alone lets nobody write a recipe,
+ * so with a new one a parent chooses again. "Automatic" becomes Apple's model, which it was as well.
+ */
+export async function forgetProviderChoice(d: Driver): Promise<void> {
+  await d.tx(async (t) => {
+    const stored = await kvGet(t, KV_KEYS.aiSource)
+    if (stored === 'provider') await saveRecipeSource(t, 'off')
+    if (stored === 'auto') await saveRecipeSource(t, 'apple')
+  })
+}

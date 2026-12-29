@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { aiKeys } from '../components/ai/aiRuntime';
 import { mayHaveAiKey } from '../lib/ai/keys';
 import { isAiLabsOn, readAiConsent, readAiProvider } from '../lib/ai/settings';
@@ -27,7 +27,8 @@ async function readFacts(): Promise<ProviderFacts> {
 
 /**
  * The provider that this device could ask, for `ideaCapabilities`. It is only for what is shown: the guard decides
- * again at every request. It is read again whenever the settings change, and says "none" while it cannot be read.
+ * again at every request. It is read again whenever the settings change and when the app comes back, and says "none" while
+ * it cannot be read: the Keychain can fail once, and that must not hide the button for good.
  */
 export function useRecipeProvider(): ProviderFacts {
   const [facts, setFacts] = useState<ProviderFacts>(NONE);
@@ -48,8 +49,10 @@ export function useRecipeProvider(): ProviderFacts {
     };
     read();
     const unsubscribe = subscribe((table) => void ((table === KV_TABLE || table === ALL_TABLES) && read()));
+    const app = AppState.addEventListener('change', (next) => void (next === 'active' && read()));
     return () => {
       current = false;
+      app.remove();
       unsubscribe();
     };
   }, []);
