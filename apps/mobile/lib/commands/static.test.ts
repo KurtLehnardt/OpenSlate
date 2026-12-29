@@ -3,14 +3,14 @@
  * loads, however far away, may be React, a hook, a component, a context or a screen. It also has no SQL of its own, does
  * not open the database by itself, and logs only through ./run.ts, which leaves out what was said.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const FOLDER = 'lib/commands'
-const SOURCES = readdirSync(join(ROOT, FOLDER)).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => `${FOLDER}/${f}`)
+const SOURCES = readdirSync(join(ROOT, FOLDER), { recursive: true }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => `${FOLDER}/${f}`)
 
 /** React, anything made for it, and React Native. The polyfill for random values is a plain module. */
 const VIEW_PACKAGE = /^(?:react|react-dom|react-native(?!-get-random-values$)(?:-.*)?|expo-router|@react-native.*|@react-navigation|@tanstack)(?:\/|$)/
@@ -23,8 +23,12 @@ const ALLOWED = new Set(['lib/wallclock.ts loads react-native'])
 
 type Files = (path: string) => string | null
 const onDisk: Files = (path) => {
-  const abs = join(ROOT, path)
-  return existsSync(abs) && statSync(abs).isFile() ? readFileSync(abs, 'utf8') : null
+  try {
+    return readFileSync(join(ROOT, path), 'utf8')
+  } catch {
+    // No such file, or a folder.
+    return null
+  }
 }
 
 /** What a file loads when it runs: types are gone by then. */
