@@ -32,6 +32,16 @@ describe('the gate', () => {
     expect(await kvGet(d, KV_KEYS.aiLabs)).toBeNull()
   })
 
+  it('stays closed in a build without AI, although the switch is stored as on and a parent agreed', async () => {
+    await s.setAiLabs(d, true)
+    await s.giveAiConsent(d, 'anthropic', NOW)
+    vi.stubEnv('EXPO_PUBLIC_OPENSLATE_AI', 'off')
+    expect(await s.isAiLabsOn(d)).toBe(false)
+    expect((await s.readAiGate(d)).labsOn).toBe(false)
+    vi.unstubAllEnvs()
+    expect((await s.readAiGate(d)).labsOn).toBe(true)
+  })
+
   it.each(['true', 'on', '0', ' 1'])('takes the stored switch %j as off', async (value) => {
     await kvSet(d, KV_KEYS.aiLabs, value)
     expect(await s.isAiLabsOn(d)).toBe(false)

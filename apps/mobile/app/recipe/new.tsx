@@ -481,7 +481,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
             disabled={pickRequested || saving}
             accessibilityRole="button"
             accessibilityLabel={photoButtonLabel(photo)}
-            accessibilityHint="Chooses a picture from your photos. It stays on this device."
+            accessibilityHint="Chooses a picture from your photos. It is kept with the recipe."
             accessibilityState={{ disabled: pickRequested || saving, busy: pickRequested }}
           >
             {pickRequested ? (

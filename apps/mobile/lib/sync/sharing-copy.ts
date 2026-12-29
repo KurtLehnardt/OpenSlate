@@ -34,7 +34,7 @@ export const SHARED_DATA =
 /** The explanation at the top of the screen (7.2 step 1, 15). */
 export const SHARING_EXPLANATION = [
   `Household sharing keeps ${SHARED_DATA} the same on your devices.`,
-  "It stores the household in your own iCloud account and shares it only with your devices on the same Apple Account and the people you invite. Everyone you invite can see and change the whole household. Apple stores it. OpenSlate has no server and cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
+  "It stores the household in your own iCloud account and shares it only with your devices on the same Apple Account and the people you invite. Everyone you invite can see and change the whole household. Apple stores it. It passes through no OpenSlate server, and OpenSlate cannot see it; the contents of each change are encrypted with keys in your iCloud Keychain.",
   'Sync is off until you turn it on. The PIN and the settings of each device stay on that device. Secret calendar subscription addresses are shared too.',
   "Photos and videos are stored in the household's iCloud too, and count against the owner's iCloud storage, also the ones the people you invite add. Turn off Include photos and videos on a device to keep its files on it. A file over 100 MB stays on the device that has it. Using a household from iCloud that is not this device's own household removes this device's household, its albums and photos included; you are asked first.",
 ]

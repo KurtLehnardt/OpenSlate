@@ -31,7 +31,7 @@ function hermeticProject(): string {
   const cache = join(ROOT, '..', '..', 'node_modules', '.cache')
   mkdirSync(cache, { recursive: true })
   const dir = mkdtempSync(join(cache, 'openslate-photos-library-'))
-  for (const name of ['app.config.ts', 'package.json', 'tsconfig.json', 'modules', 'assets']) symlinkSync(join(ROOT, name), join(dir, name))
+  for (const name of ['app.config.ts', 'package.json', 'tsconfig.json', 'modules', 'assets', 'scripts']) symlinkSync(join(ROOT, name), join(dir, name))
   return dir
 }
 

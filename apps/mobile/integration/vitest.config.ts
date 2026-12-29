@@ -1,11 +1,27 @@
 import { resolve } from 'node:path'
-import { defineConfig } from 'vitest/config'
+import { defineConfig, type Plugin } from 'vitest/config'
 
 // Journeys format dates in the household zone and the process zone alike; pin both. Set before the
 // workers start, so every worker inherits it.
 process.env.TZ = 'America/New_York'
 
 const mobile = resolve(import.meta.dirname, '..')
+
+/**
+ * The app loads its development-only demo household with require() behind __DEV__, so that Metro leaves it out of a
+ * release. Node's own require() cannot load a .tsx file, so these calls become imports here, in the app's module graph.
+ */
+const demoRequires: Plugin = {
+  name: 'demo-requires',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.startsWith(mobile) || id.includes('/node_modules/') || !/\brequire\('\.[^']*\/demo\//.test(code)) return
+    const imports: string[] = []
+    const body = code.replace(/\brequire\(('\.[^']*\/demo\/[^']+')\)/g, (_call, path: string) => `__demo${imports.push(`import * as __demo${imports.length + 1} from ${path}`)}`)
+    // On the first line, so that no line number changes.
+    return { code: `${imports.join(';')};${body}`, map: null }
+  },
+}
 
 /**
  * The integration project: the real app (app/_layout.tsx, the routes, repositories, the change
@@ -16,6 +32,7 @@ const mobile = resolve(import.meta.dirname, '..')
  */
 export default defineConfig({
   root: mobile,
+  plugins: [demoRequires],
   resolve: {
     alias: {
       // Repos import lib/utils (generateId), which imports the RN polyfill (as in vitest.config.ts).

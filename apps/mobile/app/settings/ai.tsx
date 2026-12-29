@@ -9,6 +9,7 @@ import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { Text, TextInput } from '../../components/ui/Text'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { useAiParent } from '../../hooks/useAiParent'
+import { aiInThisBuild } from '../../lib/ai/build'
 import { aiKeyMark, mayHaveAiKey } from '../../lib/ai/keys'
 import { PROVIDERS } from '../../lib/ai/providers'
 import {
@@ -288,7 +289,9 @@ export default function AiSettingsScreen() {
     return (
       <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
         <Text style={styles.notice}>
-          AI with your own key is turned off in Labs, so nothing is sent. Your key is still saved on this device. Remove it here, or turn Labs back on to use it.
+          {aiInThisBuild()
+            ? 'AI with your own key is turned off in Labs, so nothing is sent. Your key is still saved on this device. Remove it here, or turn Labs back on to use it.'
+            : 'This version of OpenSlate has no AI, so nothing is sent. A key from another version is still saved on this device. You can remove it here.'}
         </Text>
         <View style={styles.section}>
           {status(keyStatus)}

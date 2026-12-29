@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "eas-build-pre-install": "node scripts/store-build-check.js",
     "test:integration": "vitest run --config integration/vitest.config.ts"
   },
   "dependencies": {

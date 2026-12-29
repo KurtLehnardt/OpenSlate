@@ -44,11 +44,11 @@ describe('privacy documents: speaking ingredients', () => {
     expect(read('docs/privacy-policy.md')).toBe(policy)
   })
 
-  it('the store answers: on the device, not declared, and the label stays Data Not Collected', () => {
+  it('the store answers: on the device, and nothing to declare', () => {
     expect(safety).toMatch(/\*\*Microphone and speech recognition \(iOS only\):\*\*[^\n]*requiresOnDeviceRecognition = true/)
-    expect(safety).toMatch(/- \*\*Speaking ingredients\.\*\* No network request[^\n]*The answer stays "Data Not Collected"/)
+    expect(safety).toMatch(/- \*\*Speaking ingredients\.\*\* No network request[^\n]*Nothing to declare\./)
     expect(label).toMatch(/\| Speech, while the user says which ingredients they have[^\n]*Never transmitted/)
-    expect(label).toMatch(/\*\*Data Not Collected\*\*/)
+    expect(label).not.toMatch(/\| \*\*Audio Data\*\* \|/)
     expect(review).toMatch(/Microphone and Speech Recognition \(only after tapping Speak/)
     // App Store Connect takes 4,000 characters.
     expect(review.split('```')[1].length).toBeLessThan(4000)

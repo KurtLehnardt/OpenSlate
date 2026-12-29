@@ -60,6 +60,20 @@ describe('the privacy documents and the AI provider', () => {
     expect(aiDocumentProblems(before)).toHaveLength(8)
   })
 
+  // The store build has no AI (lib/ai/build.ts), so the texts for the store do not speak of it. When the setting in
+  // eas.json goes, this fails until they do (SUBMIT.md, "When AI is switched on").
+  it('keep AI out of the review notes and the description exactly while the store build has none', () => {
+    const off = /"EXPO_PUBLIC_OPENSLATE_AI": "off"/.test(read('apps/mobile/eas.json'))
+    const notes = read('apps/mobile/store/review-notes.md').split('```')[1]
+    const listing = read('apps/mobile/store/app-store-listing.md')
+    const description = listing.slice(listing.indexOf('### Description')).split('```')[1]
+    expect(/\bAI\b|Anthropic/.test(notes)).toBe(!off)
+    if (off) expect(description).not.toMatch(/\bAI\b|Anthropic/)
+    expect(/\*\*Not in the App Store version:\*\*/.test(documents.policy)).toBe(off)
+    expect(/not in the store build/.test(documents.dataSafety)).toBe(off)
+    expect(/^## AI is not in this version$/m.test(documents.appPrivacy)).toBe(off)
+  })
+
   // The documents promise that only the key is sent. The first screen that asks the guard for a writer must fail
   // here, so that its pull request changes them.
   it('say that only the key is sent, as long as no screen uses a writer', () => {
@@ -70,6 +84,5 @@ describe('the privacy documents and the AI provider', () => {
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
     expect(users).toEqual([])
     expect(documents.policy).toContain('No screen of this version sends anything else to Anthropic.')
-    expect(read('apps/mobile/store/review-notes.md')).toContain('No AI feature is in the app yet')
   })
 })

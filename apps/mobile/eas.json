@@ -50,6 +50,17 @@
       // Every store upload needs a build number strictly greater than the last
       // one accepted; App Store Connect rejects a duplicate outright.
       "autoIncrement": true,
+      // The two Kroger settings (EXPO_PUBLIC_KROGER_CLIENT_ID and
+      // EXPO_PUBLIC_KROGER_BROKER_URL) come from this environment on EAS and
+      // never from this file: Kroger's terms, section 4b, forbid it.
+      // scripts/store-build-check.js stops the build when one is missing.
+      "environment": "production",
+      "env": {
+        // Household sharing is part of the store build (owner, 28 December 2026).
+        "OPENSLATE_ICLOUD_SYNC": "1",
+        // The first version has no AI in Labs (lib/ai/build.ts).
+        "EXPO_PUBLIC_OPENSLATE_AI": "off"
+      },
       // Pinned so store builds do not drift when EAS changes its default image.
       "ios": {
         "image": "sdk-54"
@@ -70,7 +81,7 @@
     "production": {
       // `appleId` (the Apple ID email) is deliberately not stored in this file.
       // Export EXPO_APPLE_ID in your shell before `eas submit`, or let the EAS
-      // CLI prompt for it (SUBMIT.md, "2.4 Collect the values" and "Phase 5 — Submit").
+      // CLI prompt for it (SUBMIT.md, "Accounts and settings").
       //   ascAppId    — App Store Connect > your app > App Information >
       //                 "Apple ID" (a ~10-digit number, not the email).
       //   appleTeamId — developer.apple.com/account > Membership details >

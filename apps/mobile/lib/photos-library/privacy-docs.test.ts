@@ -1,7 +1,7 @@
 /**
  * The privacy documents cover the screensaver's albums from the Photos library
  * (docs/specs/photos-library-albums.md): read on the device only, nothing sent,
- * only the references kept, and "Data Not Collected" unchanged. That the
+ * only the references kept, and nothing to declare in App Privacy. That the
  * screensaver settings are not in backups is checked in lib/screensaver/persist.test.ts.
  */
 import { readFileSync } from 'node:fs'
@@ -30,11 +30,11 @@ describe('privacy documents: albums from Photos on the screensaver', () => {
     expect(policy).toMatch(/not in backups and not synced/)
   })
 
-  it('data-safety.md and app-privacy.md: the same facts, and the label stays Data Not Collected', () => {
+  it('data-safety.md and app-privacy.md: the same facts, and nothing to declare', () => {
     expect(safety).toMatch(/\*\*Albums from Photos on the screensaver \(iOS only\):\*\*/)
     expect(safety).toMatch(/Nothing from the library is copied into the app's storage, put in a backup, synced or sent anywhere/)
-    expect(safety).toMatch(/Albums from Photos on the screensaver\.\*\* No network request by the app[^\n]*The answer stays "Data Not Collected"/)
+    expect(safety).toMatch(/Albums from Photos on the screensaver\.\*\* No network request by the app[^\n]*Nothing to declare\./)
     expect(label).toMatch(/Photos and videos of the albums chosen for the screensaver[^\n]*Never transmitted by the app/)
-    expect(label).toMatch(/\*\*Data Not Collected\*\*/)
+    expect(label).not.toMatch(/\| \*\*Photos or Videos\*\* \|/)
   })
 })
