@@ -1,0 +1,621 @@
+# Smart home and voice: decision document and build plan
+
+Issue: #512. Status: phase 1, a plan. Nothing in this document is built yet.
+
+The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
+
+All outside facts were read on **2026-12-29** in the sources of section 16. A number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Statements about our own code were read in this repository at commit `cbeef69a`.
+
+## 1. The decision in short
+
+1. Siri comes first, through Apple's App Intents. It needs no server, no new account and no new permission from Apple.
+2. Every platform uses **one command layer** in TypeScript. Siri, a widget, and later Alexa or Google only deliver a typed command and speak the sentence that comes back.
+3. Swift **never** writes to the database. It hands the command to the JavaScript of the app, which writes through the same repositories as the screens. The change log, the sync clock and the PIN rules therefore keep working without a second copy of them.
+4. The first useful thing is small: add a grocery item, add an event, ask what is on today and what is for dinner.
+5. A small server is **not** built now. It would be needed only for Alexa and for free-form Google requests, and it would end "nothing goes through a server of ours" for the families that use it.
+6. For Google and Alexa, a calendar that both sides already know (a Google or iCloud calendar) works today without new code. For groceries no such bridge was found.
+
+## 2. What each platform can do
+
+| Platform | What works | Needs a server of ours | What leaves the device | Who can use it | Limits |
+|---|---|---|---|---|---|
+| **Siri on iPhone and iPad, App Shortcuts** (iOS 16 and later; we support 17 and later) | Fixed phrases with the app name. Siri asks for the open part afterwards. No set-up by the user [1] | No | Nothing to us. Apple handles the speech under its own terms, and may extract anonymized phrases of the App Shortcuts [2] | Everybody who can use Siri on that device | At most 10 App Shortcuts and 1,000 phrases [3]. The phrase must contain "OpenSlate" [3]. Free text cannot be part of the first sentence [1] |
+| **Siri AI with App Schemas** (iOS 27) | Natural sentences for calendar and reminders actions, without fixed phrases [4][5][6] | No | As above. Names that we index stay in the index of the device | iPhone 15 Pro and later, iPad with M1 and later or iPad mini with A17 Pro [7] | Not on the 6th generation iPad. Not in the EU on iPhone and iPad, not under the age of 13, certain languages only [7]. No domain for recipes or meals was found |
+| **Shortcuts app** | The same actions as building blocks: automations, a button on the Home Screen, own names | No | Nothing to us | Everybody on that device | The user builds the shortcut |
+| **HomePod** | App Shortcuts run on the iPhone or iPad of the person who speaks; the HomePod speaks the answer [3] | No | As for Siri | People whose voice is recognized, at most six [8]. Others are guests | It cannot open the app [3]. Personal Requests must be on [8]. Siri AI only on HomePod mini 2 [9] |
+| **Widgets and controls** | A button that runs the same intent, and a view of today | No | Nothing | Everybody who sees the screen | Needs an extension with an App Group. Belongs to #253 |
+| **Google Home and Gemini** (#553) | Google's own calendar and lists by voice [10] | Yes, for anything of our own | With the bridge: only what the family already keeps at Google | People with a linked voice | New integrations of App Actions and Conversational Actions are not accepted [11]. So no custom voice request to OpenSlate from a Google speaker |
+| **Alexa** (#554) | Alexa's own calendar function with a linked calendar [12]. A custom skill for our own commands | Yes, for a skill | With the bridge: the calendar, which Amazon copies to its cloud [12]. With a skill: every request in plain text | Everybody near the speaker, unless a voice ID is used | The list skills and the list interface have not been supported since 1 July 2024, and no new Alexa-hosted skills since 8 December 2026 [13] |
+| **Home Assistant** | Its own to-do lists, calendars, webhooks and voice assistant [14][15] | No server of ours, but the family must run one at home | Stays at home, unless the family uses the Home Assistant cloud | Families that already run it | Its list of what Google Home can see contains no to-do list and no calendar [16] |
+| **Matter** | Nothing for us. It connects lights, locks, climate, cameras, appliances [17] | - | - | - | No device type for a calendar or a list was found |
+
+Two questions were asked and have a clear answer:
+
+- **Can a Google or Alexa speaker talk to OpenSlate directly, without a server?** No.
+- **Can Siri?** Yes, because Siri runs our code on the family's own device.
+
+## 3. What the family can say
+
+These are the phrases of the first phases. The words in *italics* are a second step, because classic Siri cannot take free text in the first sentence.
+
+| Phase | Said | Answer |
+|---|---|---|
+| 2 | "Add to groceries in OpenSlate" - "What should I add?" - *"Milk and eggs"* | "Added milk and eggs to Groceries." |
+| 2 | "Add an event in OpenSlate" - "What and when?" - *"Dentist tomorrow at three"* | "Dentist, tomorrow at 3 PM. Shall I add it?" - *"Yes"* - "Added." |
+| 2 | "What's on today in OpenSlate" | "Three things today. Next is soccer at 4 PM." |
+| 2 | "What's for dinner in OpenSlate" | "Tacos, with green salad." |
+| 3 | "Add milk to my groceries in OpenSlate" in one sentence, on a device with Siri AI | "Added milk to Groceries." |
+| 3 | "Move the dentist to four", "Delete the dentist" | The change is read back. A delete is always confirmed |
+| 4 | "What is Sam doing right now in OpenSlate" | "Sam has soccer until 5 PM." or "I don't see anything on the calendar for Sam right now." |
+| 6 | "Where is everyone" | Only after its own privacy review |
+
+A family that finds the app name in the phrase tiresome can make its own shortcut in the Shortcuts app from the same action and give it a short name.
+
+## 4. The way an intent writes safely
+
+### 4.1 The three ways that were compared
+
+| Way | For | Against | Decision |
+|---|---|---|---|
+| **A. Swift writes SQLite**, in an App Group or in the app | Fast, works without JavaScript | expo-sqlite brings its own copy of SQLite. Two copies in one process on one file can corrupt it [18]. In an App Group a second process joins, and iOS ends an app that holds a lock on a shared file while it is suspended [19]. The write rules (validation, series, PIN, change log) would exist twice. The database would have to move | **Rejected** |
+| **B. Swift only puts the command in a queue** and the app applies it when it is opened next | Very simple and safe | Siri could only say "saved". Questions could not be answered. The wall iPad would see the item only after somebody opens the app | **Kept as the safety net** |
+| **C. iOS starts the app in the background**, JavaScript starts without a screen and runs the command | One set of rules. Siri can say truthfully "added". Questions work | React Native must be able to start without a scene, which our app does not do today (4.3). Starting takes time | **Chosen**, on top of B |
+
+### 4.2 The path of one command
+
+1. iOS runs the intent in the process of the main app. The intents are compiled into the **main app target**: no extension, no App Group, no second process.
+2. Swift collects the values (Siri asks for what is missing) and builds a **command envelope**: version, random id, kind, values, time of creation, time zone, source, and whether the device is locked.
+3. Commands that only add something are first written as one small file each to a queue folder in the app's own container, with an atomic write. The files are readable after the first unlock since the device was started, like the database [20], and are excluded from device backups, so that a copied device does not run them again.
+4. Swift starts the JavaScript host if it is not running, and waits until the command handler has registered.
+5. JavaScript runs the command layer (section 5): understand, find, decide, check the rules, write, make the sentence.
+6. Directly before the write, JavaScript **claims** the command. The native side is the only referee: a command can be claimed once, and not after Swift has given up on it.
+7. The write and the note "this id has been applied" happen in **one transaction**. The note lives in the `kv` table under a new key, `commands.applied`. That needs no migration, does not sync and is not in backups.
+8. The result goes back to Swift, the queue file is deleted, and Siri speaks the sentence.
+9. After a write, one short sync run follows (4.5).
+
+### 4.3 Starting React Native without a screen
+
+Today `modules/openslate-scene-delegate` starts React Native when a scene connects. Apple says that an app that is started in the background for an intent comes up "without scenes being brought up" [21]. Our JavaScript would therefore never start, and the intent would wait for nothing.
+
+React Native 0.81 has a public method that starts the JavaScript host without a view: `initializeReactHostWithLaunchOptions:` of `RCTRootViewFactory`. A view that is created later uses the same host. The plan is:
+
+- One Swift function "make sure the host runs", used by the scene delegate and by the intents.
+- `index.ts` registers the command handler when the bundle loads, outside of the React tree. No screen, no context and no hook is needed for a command.
+- When a scene connects later, the scene delegate attaches a view to the running host. The Expo path that creates a root view asserts in Debug builds that no host exists yet, so the scene delegate must not take that path a second time.
+- The startup watchdog must not report a stall while there is no scene.
+
+This is the largest technical risk of the plan. Therefore it is the first issue, it is proven on real devices before anything else is built on it, and it has a way out: if it fails, way B remains. Siri then says that the item is saved, and questions open the app.
+
+### 4.4 Exactly once, and never a wrong "done"
+
+| What happens | What is done | What Siri says |
+|---|---|---|
+| Everything works | Applied, noted, queue file deleted | "Added milk to Groceries." |
+| JavaScript does not answer in time, not yet claimed, the command **adds** something | It stays in the queue and is applied at the next start or return to the foreground | "I saved that. OpenSlate will add it when it opens next." |
+| The same, but it is a **question, a change or a delete** | It is withdrawn. It can no longer be claimed | "OpenSlate didn't answer. Nothing was changed." |
+| Claimed, but no result in time | The queue file stays for an add. The note in `commands.applied` prevents a second write | "I'm not sure that worked. Please check in OpenSlate." |
+| The app is ended after the commit and before the queue file is deleted | The next run finds the id in `commands.applied` and only deletes the file. This holds even if somebody deleted the item in the meantime | - |
+| An add is older than seven days when it is found | It is not applied silently. The app shows it and asks | - |
+| A backup, restore, erase or joining of a household is running | The command does not run. An add stays in the queue. A restore, an erase and joining a household empty the queue first | "OpenSlate is busy. Please try again." |
+
+An intent has 30 seconds [22]. Our limit is much lower and is set by the measurement of the first issue. iOS 27 has a way to extend the time [22]. We do not use it: nobody waits that long in front of a speaker.
+
+**One exception.** If the new-event default of the device is a calendar of iOS and not OpenSlate, the event is written by EventKit and not by our database, so one transaction is impossible. Such a command is marked as started before the write, and a started one is never repeated by itself. The app shows it with "Was this added?".
+
+### 4.5 The other devices of the household
+
+Sync runs only while the app is open, and PRIVACY.md says so. An item that is spoken to a locked iPhone would therefore reach the wall iPad only after somebody opens OpenSlate on the phone. For the main use, that is not good enough.
+
+Proposal: a **write by voice**, and only that, is followed by one sync run through `syncNow()` of the existing runtime, protected by a background task of iOS. It starts after Siri's answer, so that a slow network never delays the answer. If iOS ends it early, the normal sync finishes the work later. The sync marker in the Keychain is already readable on a locked device after the first unlock. The wall iPad asks iCloud about once a minute, or every five minutes while the screensaver or sleep mode is on, so the item appears there within that time.
+
+This changes a promise in PRIVACY.md ("never in the background"), so it is an open decision (section 15) and the text changes in the same pull request.
+
+### 4.6 Locked devices
+
+- By default an intent may run on a locked device [23]. The database is readable after the first unlock.
+- The PIN, the Kroger tokens and the AI keys are readable only while the device is unlocked. That stays as it is. `hasPinOrUnknown` already treats an unreadable PIN as "a PIN is set", so a locked device refuses instead of allowing too much.
+- Before the first unlock after a restart the database cannot be read. The command must fail with a sentence and must not report a broken database. To be measured.
+
+### 4.7 Entitlements, profiles and App Store builds
+
+- Apple describes the Siri entitlement for Intents extensions that handle SiriKit requests [24]. App Intents in the main app do not need it. No new capability and no new provisioning profile is therefore expected for phases 2 to 4. The first issue proves this with the present signing.
+- An extension (widgets, #253) has its own bundle identifier and its own profile, and needs an App Group to share data. App Groups are available to a free developer account; Siri, CloudKit and push are not [25].
+- The deployment target of the project is iOS 15.1. All intent code is marked `@available(iOS 17.0, *)`, and code for schemas `@available(iOS 27.0, *)`, so the app still starts on older systems.
+- App Store rule 2.5.11: only intents that people expect from the app, phrases without foreign app names, the direct way to the result, no advertising in between [26].
+- Every issue that adds or changes an intent needs a **native rebuild**. Changes of the command layer alone do not.
+- Expo has an `expo-app-intents` package, in alpha and documented for SDK 58 [27]. The app is on SDK 54. The package hands an intent over without waiting for the result, so Siri could not say truthfully that something was added. We build a small module of our own now and look at it again when the SDK is upgraded.
+
+## 5. One command layer for all platforms
+
+Folder: `apps/mobile/lib/commands/`. It is plain TypeScript without React, and it can be tested in Node with the existing database harness.
+
+```ts
+type Command =
+  | { kind: 'grocery.add'; items: string }
+  | { kind: 'grocery.read' }
+  | { kind: 'event.add'; text?: string; title?: string; start?: string; end?: string; allDay?: boolean }
+  | { kind: 'agenda.read'; day: string }
+  | { kind: 'dinner.read'; day: string }
+  // later: event.change, event.delete, grocery.remove, meal.plan, recipe.add, member.now
+
+type Outcome =
+  | { kind: 'done' | 'answer'; sentence: string }
+  | { kind: 'choose'; sentence: string; options: { id: string; label: string }[] }
+  | { kind: 'confirm'; sentence: string; token: string }
+  | { kind: 'open'; sentence: string; route: string }
+  | { kind: 'refused' | 'failed'; sentence: string }
+```
+
+| Step | What it does | What it reuses |
+|---|---|---|
+| 1. Understand | Turns text into a typed command. "Milk and eggs" becomes two items. "Dentist tomorrow at three" becomes a title and a time. Without AI | `lib/event-import/{dates,times,title}.ts` |
+| 2. Find | Finds the list, event or person that is meant | `resolveTargetListId`, `groceryList`, the agenda of Today |
+| 3. Decide | One match: go on. Several: `choose`, with at most five options. None: say so | - |
+| 4. Check the rules | Section 6 | `lib/device-mode.ts`, `lib/pin-guard.ts`, `lib/delete-guard.ts` |
+| 5. Confirm | Always for a delete and for an event that was read from free text. The token holds what was shown; if the row has changed since, it asks again | - |
+| 6. Write | In one transaction, then `emit` so that open screens refresh | `getRepos()`, `createEvent`, `updateEvent`, `deleteEvent` |
+| 7. Answer | One sentence that can be heard without seeing a screen, in the time format of the household | `lib/today/words.ts`, `lib/meal-sheet.ts` |
+
+Rules of the layer:
+
+- A platform never decides about a rule, a match or a sentence. It only asks and speaks.
+- The layer imports neither React nor a screen. A static test guards this.
+- Nothing that was said is logged. The log gets the kind of the command, the outcome and the time it took.
+- Groceries go to the list that the app already uses for meal plans. If there is none, `Groceries` is created, as the app does today.
+- "Add to the store cart" is a grocery item first. Choosing the product and sending it to Kroger stays in the app, because it needs a choice of a person and a sign-in that is readable only on an unlocked device. The answer says so.
+
+## 6. Who may do what
+
+A speaker hears everybody in the room. The rules are therefore about the **device**, not about the voice.
+
+| Action | Own iPhone, unlocked | Own iPhone, locked | HomePod | Wall iPad |
+|---|---|---|---|---|
+| Add a grocery item | yes | yes | yes, recognized voice | yes |
+| Add an event | yes, after a confirmation | yes, after a confirmation | the same | the same |
+| Hear the grocery list | yes | yes | yes | yes |
+| Hear the calendar, dinner, "what is X doing" | yes | only if the setting allows it | only if the setting allows it | yes, because the same is on its screen |
+| Change an event | yes, read back | after unlocking | no, "please use your phone" | yes, read back |
+| Delete, no PIN set | after a confirmation | after unlocking | no | after a confirmation |
+| Delete, PIN set | continues in the app, which asks for the PIN | after unlocking, then the same | no | continues in the app, which asks for the PIN |
+| "Where is everyone" | phase 6 | phase 6 | phase 6, own setting, off by default | phase 6 |
+
+- **PIN.** Today a delete needs the PIN on every device where one is set, and everyday changes do not. Voice follows exactly that. A PIN is never spoken.
+- **Children.** On the wall iPad a child can add by voice what it can add by touch, and no more. With their own iPhone, the rules of a personal device apply.
+- **Guests.** The HomePod treats a voice that it does not know as a guest, without Personal Requests [8]. Apple's guide also has a page about access for unrecognized people, which was not read. The device test must include a voice that is not recognized.
+- **The setting "Say calendar and meals out loud".** It is per device and lies in Settings, Siri. The choices are "Only when this device is unlocked" (the default on personal devices) and "Also when it is locked and on HomePod". Groceries are not affected.
+- **How the app knows.** `isProtectedDataAvailable` tells whether the device is locked, if it has a passcode [28]. `isVoiceOnly` exists from iOS 27 [29]. Whether a request came from a HomePod is not told to the app by any interface that was found. If it cannot be known, the stricter rule applies.
+- **No private flag.** Events have no "private" mark in OpenSlate. A family that turns the setting on hears all titles. The setting says this in plain words.
+
+## 7. Questions about people
+
+**"What is Sam doing right now"** (phase 4) is answered only from the calendar: events of that member that are going on now, or else the next one today. The answer never claims more than the calendar knows. "I don't see anything on the calendar for Sam right now" is right; "Sam is free" is wrong. Two members with similar names lead to a question. It falls under the setting of section 6.
+
+**"Where is everyone"** (phase 6) is a project of its own and starts with a privacy review as a document, before any code. Fixed points from #512: off by default; every person turns it on for themselves on their own device; only the latest position is kept, no history; an old position is called old; speaking it on a shared device has a separate setting, off by default. The review must answer: how the position leaves the phone and who can read it, what happens for children, background location and its battery cost, the App Privacy label, the App Review notes, and whether a link to Apple's Find My would do the job without any of this.
+
+## 8. Offline
+
+| Situation | Behavior |
+|---|---|
+| The device has no internet | Our part works completely: the database is on the device. Whether Siri understands the sentence without internet depends on the device and the language. To be measured on both devices |
+| iCloud cannot be reached | The item is added on this device and Siri says so. Sync catches up later |
+| The iPhone is off or not at home, and the request goes to the HomePod | The HomePod cannot run it. The words come from Siri, not from us |
+| The app was closed by swiping it away | To be measured in the first issue |
+
+## 9. Privacy
+
+- Phases 2 to 5 send nothing to the developer and nothing to a new party. No new App Privacy type is expected. `store/app-privacy.md` gets a sentence that explains why.
+- PRIVACY.md and `docs/privacy-policy.md` change in the **same** pull request as each feature: what Siri can add and read, that Apple processes the speech under its own terms, that Apple may extract anonymized App Shortcut phrases [2], the setting for speaking, and the sync run after a voice write.
+- iOS 27 schemas work best when events and lists are known to the search index of the device. That puts titles into an index outside of our database. It is an open decision (section 15). If the family says no, Siri can still search through our code at the moment of the request.
+- The command queue holds spoken text for a moment. It is deleted when it is applied and when the app's data is erased.
+
+## 10. Google, Alexa and others, for later
+
+### 10.1 Bridges without a server
+
+| Bridge | Works | Does not work |
+|---|---|---|
+| **Google Calendar as the shared calendar.** Google speaker to Google Calendar to the iOS account to OpenSlate through EventKit | "Hey Google, add dentist on Friday at three" appears in OpenSlate, and an event that OpenSlate writes into that calendar can be asked for at the speaker. A shared calendar with write access can be the default for new events [30] | Events that live only in OpenSlate are not in it. Google's pages disagree about changing and deleting by voice: one says it is not possible [30], the newer one says events can be edited [10]. Subscribed and Workspace calendars are not supported [30] |
+| **The same with Alexa.** The calendar is linked in the Alexa app | Alexa adds, deletes and updates events in it [12] | Amazon keeps a copy of the calendar in its cloud, and its content may be available to anyone who uses the Alexa devices of the home [12] |
+| **Groceries through Apple Reminders** | A list in Reminders could be read with EventKit after a new permission. Siri fills it in one sentence, also on devices without Siri AI | It helps Siri only, not Google or Alexa. Two lists must be kept in step. Not planned; it is the reserve if phase 2 feels too slow |
+| **Groceries through Google Keep** | - | The Keep interface is for administrators of companies [31] |
+| **Groceries through Alexa's list** | - | The interface was ended [13] |
+| **IFTTT** | - | Its Alexa page was opened, but no usable statement about lists was found. It would also be another cloud service with the family's data |
+| **Home Assistant** | It has to-do lists, calendars and webhooks [14][15]. OpenSlate could read and write a to-do list on the home network | The family must run it. Its to-do lists are not in the list of what it shows to Google Home [16]. A separate small project if a family asks for it |
+
+The calendar bridge needs **no code**. It needs one help page (issue S14).
+
+### 10.2 What Alexa and Google would need
+
+- **Alexa:** a custom skill with our own hosting, because no new Alexa-hosted skills are possible [13]. It must be reachable by HTTPS and verify that requests come from Alexa [32]. The Alexa app also shows a developer their own skills that are still in development [33], so one family could use it without publishing. Alexa+ has add-ons, which take requests without an invocation name [34]. According to a search summary of Amazon's documentation they are open to selected partners only; the sentence was not found again on the pages that were opened.
+- **Google:** no way was found for a third party to receive a custom voice request from a speaker. Google points developers to AppFunctions on Android [11], which does not help an iPad.
+
+### 10.3 If a small server is ever built
+
+| Question | Answer |
+|---|---|
+| Can it read the household in iCloud? | Not by itself. A server key of CloudKit reaches only the public database. The private one needs a sign-in token of the user [35]. Whether our encrypted fields can be read this way was not found |
+| What would work | A relay. The server takes a request, encrypts it for the household and keeps it for a short time. The wall iPad, which is always on, asks for it, runs the command layer and sends an encrypted answer back |
+| What it would hold | A link between an Alexa account and a household, a public key, and waiting messages with a short life. No calendar and no list |
+| What it cannot hide | Amazon and the entrance of the server see the request and the spoken answer in plain text. End-to-end encryption protects only the way behind that |
+| Speed | The answer must arrive within a few seconds, so the iPad must ask all the time or keep a connection open. If the iPad sleeps, there is no answer |
+| Precedent | The Kroger token server (`docs/specs/kroger-token-broker.md`) holds one secret and stores nothing. A relay would store data of families and is a different class of responsibility: account linking, deletion on request, abuse, monitoring |
+| Cost | Small for one family. No numbers here, because the service is not chosen |
+| "Local first" | Would still hold for everybody who does not turn it on. The sentence "nothing goes through a server of ours" would need an exception, and the App Privacy label would probably need new entries |
+
+**Recommendation:** do not build it now. Use the calendar bridge, and look at it again when Siri has been in use in the family and the wish for Alexa is still there.
+
+## 11. Phases
+
+| Phase | Content | What the family has afterwards | Issues |
+|---|---|---|---|
+| 1 | This document | A decision | #512 |
+| **2. The smallest useful Siri** | Groceries, add an event, today, dinner | Hands-free groceries in the kitchen, on the iPhone, the wall iPad and the HomePod. The wall iPad shows a spoken item within minutes | S1 to S7 |
+| **3. Natural sentences, changing and deleting** | iOS 27 schemas for groceries and calendar, change and delete, meals | On an iPhone with Siri AI, one sentence is enough. Spoken deletes with confirmation and PIN | S8 to S12 |
+| **4. "What is X doing"** | Answer from the calendar | A question about each member of the family | S13 |
+| 5. Widgets and controls | Buttons and a view of today, on the same intents | #253, which reuses the command layer | #253 |
+| 6. "Where is everyone" | Privacy review first, then a decision | Nothing until the owner has approved the review | S15 |
+| Any time | The calendar bridge for Google and Alexa, a help page without code | Google and Alexa speakers read and add events of a shared calendar | S14 |
+| Later | Google Home (#553), Alexa (#554), Home Assistant | See section 10 | #553, #554 |
+
+### What each device gets
+
+| Device | Phase 2 | Phase 3 | Phase 4 |
+|---|---|---|---|
+| iPhone with iOS 27 | All phrases, also locked (family matters by setting) | One-sentence groceries and events, change, delete | "What is X doing" |
+| Wall iPad, 6th generation, iPadOS 17 | All phrases. Whether Siri answers during a Guided Access session was not found and must be tried | Change and delete with fixed phrases. No Siri AI on this device | The same phrase |
+| HomePod | Groceries and adding events. Reading the calendar only by setting | No change and no delete. Natural sentences on HomePod mini 2: not found for apps of others | Only by setting |
+| Shortcuts app | All actions as building blocks | More actions | The action |
+| Google and Alexa speakers | The calendar bridge (S14) | - | - |
+
+## 12. The issues, ready to paste
+
+"Tier" is the kind of worker: haiku, sonnet or opus. Every issue is one pull request. Nothing here needs a database migration or a change of the sync shape. Every pull request keeps `PRIVACY.md`, `docs/privacy-policy.md` and `store/*` true.
+
+### Overview
+
+| Issue | Title | Tier | Migration | Native rebuild | Needs |
+|---|---|---|---|---|---|
+| S1 | Start the app's JavaScript without a screen, from an intent (proof on devices) | opus | no | yes | - |
+| S2 | The command layer, with groceries | opus | no | no | - |
+| S3 | Commands: add an event, today, dinner | opus | no | no | S2 |
+| S4 | The native bridge: queue, claim, answer | opus | no | yes | S1, S2 |
+| S5 | Siri: add to and read the groceries, and the Siri settings page | sonnet | no | yes | S4 |
+| S6 | A voice write reaches the other devices | opus | no | no, if S4 has the background task | S5, decision 2 |
+| S7 | Siri: add an event, what is on today, what is for dinner | sonnet | no | yes | S3, S5, decision 1 |
+| S8 | Commands: find, change and delete | opus | no | no | S3 |
+| S9 | Siri: change and delete with fixed phrases | opus | no | yes | S7, S8 |
+| S10 | iOS 27: groceries in one sentence | opus | no | yes | S5, decision 3 |
+| S11 | iOS 27: calendar in one sentence | opus | no | yes | S9, S10 |
+| S12 | Plan a meal and add a recipe by voice | sonnet | no | yes | S7 |
+| S13 | "What is X doing right now" | sonnet | no | yes | S7 |
+| S14 | Help page: Google and Alexa through a shared calendar | haiku | no | no | - |
+| S15 | Privacy review for "Where is everyone" | opus | no | no | - |
+
+S1 and S2 can be built at the same time. S14 and S15 are independent of everything. S10 can come directly after S5 if one-sentence groceries are wanted first. S9 to S13 all touch the App Shortcuts file, so they are merged one after the other, and one rebuild for several of them is enough.
+
+### S1. Start the app's JavaScript without a screen, from an intent
+
+**Why.** When iOS starts the app in the background for an intent, no scene is created, and today our JavaScript starts only with a scene (`docs/specs/smart-home.md` 4.3). Everything else depends on this proof.
+
+**What.** One Swift function that starts the React Native host without a view and can be called more than once. The scene delegate uses it and attaches its view to a running host. A test intent, only in development builds, asks JavaScript for a fixed word and returns it.
+
+**Files.** `apps/mobile/modules/openslate-scene-delegate/app.plugin.js` and `plugin.test.ts`; new `apps/mobile/modules/openslate-commands/` (config plugin that adds the Swift intent file to the app target, `files.test.ts` as in the other modules); `apps/mobile/index.ts`; `apps/mobile/lib/startup/watchdog.ts` if it reports a stall.
+
+**Accepted when**
+- On the iPhone and on the 6th generation iPad the test intent returns the word when the app is open, in the background, ended by the system, and closed by swiping. The result of each case is written in the pull request, for the unlocked and the locked device.
+- After a start in the background, opening the app shows the normal screen once, in Debug and in Release. A link, a share and an invitation to a household still open the right screen.
+- A normal cold start is not measurably slower.
+- The time from the request to the answer is measured ten times per device for a cold and a warm start. The time limit of 4.4 is proposed from it.
+- The build uses the present signing, without a new capability or profile. If it does not, the pull request says what is missing.
+- The app still starts on iOS versions before 17, and the generated project builds with the deployment target 15.1.
+- If the host cannot be started without a scene, the pull request says why, and S4 is changed to way B of section 4.1.
+
+**Tier** opus. **Migration** no. **Native rebuild** yes. **Owner by hand:** install the build on both devices and run the test intent from the Shortcuts app in the listed cases.
+
+### S2. The command layer, with groceries
+
+**Why.** Siri, widgets and later platforms must follow the same rules and give the same answers.
+
+**What.** Types, the steps of section 5, the rules table of section 6 as data, `grocery.add` and `grocery.read`, the note of applied commands.
+
+**Files.** New `apps/mobile/lib/commands/{types,run,rules,groceries,applied,sentences}.ts` with tests; `apps/mobile/lib/db/kv-keys.ts` (key `commands.applied`); `apps/mobile/lib/no-cloud-code.test.ts` or a new static test for the imports.
+
+**Accepted when**
+- "Milk and eggs", "milk, eggs and bread" and "macaroni and cheese" are tested. The rule for "and" is written down, and the answer always names what was added.
+- The item goes to the same list that the meal plan uses. Without a list, `Groceries` is created once, also when two commands arrive at the same time.
+- The same command id twice gives one item. This holds after the item was deleted.
+- The write and the note are in one transaction: an error between them leaves neither.
+- The change log gets the same rows as for an item that is typed.
+- An open list screen refreshes.
+- `commands.applied` keeps a limited number of ids, for longer than the queue keeps a command. It is not in a backup.
+- A static test fails if the folder imports React, a hook or a component. Nothing that was said is in the log.
+
+**Tier** opus. **Migration** no. **Native rebuild** no. **Owner by hand:** nothing.
+
+### S3. Commands: add an event, today, dinner
+
+**What.** `event.add` from free text or from separate values, `agenda.read`, `dinner.read`, and the setting "Say calendar and meals out loud" as data.
+
+**Files.** `apps/mobile/lib/commands/{events,agenda,dinner,settings}.ts` with tests; the event list of `hooks/useCalendarEvents.ts` is moved to a function without React that the hook and the command both use; `lib/today/*` and `lib/event-import/*` are reused and not copied; `lib/db/kv-keys.ts`.
+
+**Accepted when**
+- "Dentist tomorrow at three", "soccer on Friday from four to five", "Grandma's birthday on May 3" and a text without a date are tested in the time zone of the household, including the change to and from summer time. A missing time leads to a question or an all-day event, never to an invented time.
+- "At three" follows a written rule for morning and afternoon, and the confirmation says "3 PM".
+- An event is written only after `confirm`. The token does not allow another event than the one that was read out.
+- The event goes to the same default calendar as with the form. For a calendar of iOS, the rule of 4.4 for started commands is tested.
+- The agenda names the same events as the Today screen, including events of device calendars, subscriptions and repeating meals. With more than five events it says how many there are and names the next ones.
+- Dinner says the same as the tile. "Nothing is planned for dinner" when there is none.
+- With the setting off and a locked device, neither a title nor the number of events is in the answer.
+
+**Tier** opus. **Migration** no. **Native rebuild** no. **Owner by hand:** nothing.
+
+### S4. The native bridge: queue, claim, answer
+
+**What.** The Swift side of section 4.2 and 4.4: the envelope, the queue folder, the wait with a time limit, `claim` and `finish`, a background task of iOS around a command, and the JavaScript side that registers at the start of the bundle and empties the queue at every start and return to the foreground.
+
+**Files.** `apps/mobile/modules/openslate-commands/{index.ts,ios/*}` with tests; `apps/mobile/lib/commands/{bridge,queue}.ts`; `apps/mobile/index.ts`; `apps/mobile/lib/db/backup.ts` and the join of a household (empty the queue). The queue can be listed, so that S5 can show "Waiting from Siri".
+
+**Accepted when**
+- Every row of the table in 4.4 has a test. The ones that need iOS are listed with their result on a device.
+- A command can be claimed once. After Swift has given up, the claim fails and nothing is written.
+- Ending the app after the commit and before the file is deleted gives one item, not two.
+- A broken or unknown file in the queue is set aside and does not stop the others.
+- The queue is not in a device backup, and is empty after an erase, a restore and joining a household.
+- On a device that was restarted and not yet unlocked, the command ends with a sentence and the database is not reported as broken.
+- On Android and in Expo Go the module is absent and the app works as before.
+
+**Tier** opus. **Migration** no. **Native rebuild** yes. **Owner by hand:** install the build, and restart a device once for the test before the first unlock.
+
+### S5. Siri: add to and read the groceries, and the Siri settings page
+
+**Why.** This is the first thing the family can use.
+
+**What.** Two intents and the App Shortcuts with several phrases each. A page Settings, Siri: the phrases to say, a button to the Shortcuts app, what is needed for HomePod, and the list "Waiting from Siri" with old or uncertain commands (4.4).
+
+**Files.** `apps/mobile/modules/openslate-commands/ios-app/{GroceryIntents,OpenSlateShortcuts}.swift` and the config plugin; `apps/mobile/app/settings/siri.tsx`; `apps/mobile/lib/settings/menu.ts`; `PRIVACY.md`, `docs/privacy-policy.md`, `apps/mobile/store/{app-privacy,data-safety}.md`.
+
+**Accepted when**
+- "Add to groceries in OpenSlate" asks what to add and then says what was added, on the iPhone, on the wall iPad and on a HomePod. Each was tried on the real device.
+- It works on a locked iPhone.
+- The answer can be understood without a screen, and the screen shows the same.
+- The same action can be used in the Shortcuts app with a text as input, and an own shortcut with a short name works.
+- The settings page is hidden on systems before iOS 17 and on Android. It has no text that names a device wrongly (`lib/device-neutral-copy.test.ts`).
+- The policy describes the feature. The two copies are identical.
+
+**Tier** sonnet. **Migration** no. **Native rebuild** yes. **Owner by hand:** section 13.
+
+### S6. A voice write reaches the other devices
+
+**Why.** Sync runs only while the app is open. Without this, an item spoken to a locked iPhone waits there.
+
+**What.** After a write by voice, one run of `syncNow()` inside a background task of iOS. Nothing else runs in the background.
+
+**Files.** `apps/mobile/components/sync/syncRuntime.ts`; `apps/mobile/lib/sync/{runtime,scheduler}.ts`; `apps/mobile/lib/commands/bridge.ts`; `PRIVACY.md` (introduction and item 9), `docs/privacy-policy.md`, `docs/specs/household-sync.md`.
+
+**Accepted when**
+- An item spoken to a locked iPhone is on the wall iPad within two minutes while its screen is on, without opening the app on the phone.
+- Siri's answer does not wait for the network.
+- A question starts no sync. Without household sharing, or in a build without it, nothing runs.
+- If iOS ends the run, the next normal run completes it. No change is lost or doubled, and the tests of the sync engine pass unchanged.
+- The scheduler does not start its regular timer in the background.
+- The copied-device check still runs before the first contact with iCloud.
+
+**Tier** opus. **Migration** no. **Native rebuild** no, if S4 contains the background task. **Owner by hand:** answer decision 2; try it with both devices.
+
+### S7. Siri: add an event, what is on today, what is for dinner
+
+**What.** Three intents with their phrases and the setting "Say calendar and meals out loud" on the Siri page.
+
+**Files.** `apps/mobile/modules/openslate-commands/ios-app/{EventIntents,TodayIntents,OpenSlateShortcuts}.swift`; `apps/mobile/app/settings/siri.tsx`; the policy files.
+
+**Accepted when**
+- The event is read back and added only after "yes". "No" writes nothing. "Change it" opens the form with the values.
+- With the setting off, a locked iPhone and a HomePod give no title, no number of events and no dish. They say "Please unlock your device for that."
+- With the setting on, they answer. Changing the setting on a device with a PIN asks for the PIN.
+- On the wall iPad both questions work without a setting.
+- The answer for today was compared with the Today screen on the real iPad, including an event of a device calendar while the app was not running.
+
+**Tier** sonnet. **Migration** no. **Native rebuild** yes. **Owner by hand:** answer decision 1; try the phrases.
+
+### S8. Commands: find, change and delete
+
+**What.** `event.change`, `event.delete`, `grocery.remove`; the search for what is meant; the choice between several; the confirmation of a delete; the way into the app for the PIN.
+
+**Files.** `apps/mobile/lib/commands/{find,events,groceries,confirm}.ts` with tests; `lib/delete-guard.ts` and `lib/pin-guard.ts` are used and not changed; a route that opens the event or the item with the delete question.
+
+**Accepted when**
+- "The dentist" finds the next dentist. Two matches are both offered with day and time. More than five lead to "Which day?".
+- For a repeating event the question is "only this one, or all of them?". The three modes of `lib/event-series.ts` are used.
+- A delete is never done without a confirmation, also not if the platform says that it has confirmed.
+- With a PIN set, every delete ends in `open`, and the app asks for the PIN. A PIN that cannot be read counts as set.
+- If the row changed between question and answer, it is asked again.
+- Changing something that belongs to a subscribed calendar is refused with a sentence.
+- A change and a delete are never kept in the queue.
+
+**Tier** opus. **Migration** no. **Native rebuild** no. **Owner by hand:** nothing.
+
+### S9. Siri: change and delete with fixed phrases
+
+**What.** Intents for changing and deleting an event and for removing a grocery item, for all supported devices including the wall iPad. The app opens where the PIN is needed.
+
+**Files.** `apps/mobile/modules/openslate-commands/ios-app/{ChangeIntents,Entities,OpenSlateShortcuts}.swift`; `apps/mobile/lib/commands/bridge.ts` (search for entities).
+
+**Accepted when**
+- These intents require an unlocked device.
+- The way into the app works with iPadOS 17 (`ForegroundContinuableIntent`) and with iOS 26 and later (`supportedModes`).
+- On a HomePod the answer is "Please use your phone or the iPad for that."
+- Every row of the table in section 6 was tried on a device, with and without a PIN, and the result is in the pull request.
+
+**Tier** opus. **Migration** no. **Native rebuild** yes. **Owner by hand:** try a delete with a PIN on both devices.
+
+### S10. iOS 27: groceries in one sentence
+
+**What.** The intents of Apple's reminders domain for lists and items (`createReminder`, `updateReminder`, `deleteReminders`), mapped to the command layer. Only the lists of the app; tasks and chores are not part of this.
+
+**Files.** `apps/mobile/modules/openslate-commands/ios-app/ReminderSchemas.swift`; `apps/mobile/lib/commands/bridge.ts`; the Siri page; the policy files.
+
+**Accepted when**
+- On an iPhone with Siri AI, "Add milk to my groceries in OpenSlate" adds the item without a question. If Siri uses Apple Reminders instead, the exact sentences that work are listed on the Siri page.
+- The code is absent for systems before iOS 27, and the wall iPad works as before.
+- Siri confirms a delete, and our own rules hold as well.
+- List names are in the search index only if decision 3 allows it. Turning it off removes them, and an erase does too.
+- The answer does not depend on our sentence being spoken: Siri AI may leave it out [36].
+
+**Tier** opus. **Migration** no. **Native rebuild** yes. **Owner by hand:** answer decision 3; try five sentences.
+
+### S11. iOS 27: calendar in one sentence
+
+**What.** The calendar domain: `createEvent`, `updateEvent`, `deleteEvent`, with the entities event, calendar and attendee. Attendees are the members of the household.
+
+**Files.** `apps/mobile/modules/openslate-commands/ios-app/CalendarSchemas.swift`; `apps/mobile/lib/commands/{events,bridge}.ts`; the policy files.
+
+**Accepted when**
+- "Add dentist tomorrow at three in OpenSlate" and "Move it to four" work on an iPhone with Siri AI.
+- A repeating event is changed for one day or for the series, as Siri asked.
+- An event of the household is marked as shared, so that Siri confirms more carefully [6].
+- The time zone of the household is used, not that of the phone.
+- The setting for speaking and the PIN rules hold.
+
+**Tier** opus. **Migration** no. **Native rebuild** yes. **Owner by hand:** try five sentences.
+
+### S12. Plan a meal and add a recipe by voice
+
+**What.** `meal.plan` ("Plan tacos for Thursday") and `recipe.add` (a title, the rest later in the app). No domain of Apple for meals or recipes was found, so these are App Shortcuts with questions.
+
+**Files.** `apps/mobile/lib/commands/meals.ts` with tests; `apps/mobile/modules/openslate-commands/ios-app/{MealIntents,OpenSlateShortcuts}.swift`.
+
+**Accepted when**
+- A dish that matches one recipe plans that recipe. Several lead to a question. None plans the words as a dish, as the app does today.
+- If dinner is already planned, Siri says what is there and asks.
+- The allergy rules of the planner apply, and a warning is spoken before the confirmation.
+- "Add a recipe" makes a recipe with a title and offers to open it.
+- There are never more than ten App Shortcuts, and a test counts them.
+
+**Tier** sonnet. **Migration** no. **Native rebuild** yes. **Owner by hand:** try the phrases.
+
+### S13. "What is X doing right now"
+
+**What.** `member.now` and an intent with the member as a value that Siri knows, so that the name can be part of the phrase.
+
+**Files.** `apps/mobile/lib/commands/members.ts` with tests; `apps/mobile/modules/openslate-commands/ios-app/{MemberIntents,OpenSlateShortcuts}.swift`; the Siri page; the policy files.
+
+**Accepted when**
+- The answers of section 7 are tested: an event now, two events now, only a later one, none, an all-day event, an event without members.
+- The words "is free" and "is at" never appear, unless the event has a place. Then it is "the calendar says".
+- Names are updated when a member is added, renamed or removed.
+- The setting for speaking applies.
+- The policy says that the names of the members are given to Siri as values for the phrase.
+
+**Tier** sonnet. **Migration** no. **Native rebuild** yes. **Owner by hand:** try it with each name.
+
+### S14. Help page: Google and Alexa through a shared calendar
+
+**What.** A help text for the bridge of section 10.1: make a shared calendar, add its account to iOS, turn it on in OpenSlate as the default for new events, choose it at Google Home or in the Alexa app. It says honestly that groceries do not work this way, that existing OpenSlate events are not moved, and that Google or Amazon then keeps these events.
+
+**Files.** `docs/support.md`; if wanted, a link on the page Settings, Calendars.
+
+**Accepted when** somebody who has never seen the app can follow it. Every step was checked on a device or is marked as taken from the documentation of the company. No personal calendar names are in the text.
+
+**Tier** haiku. **Migration** no. **Native rebuild** no. **Owner by hand:** try it once with a real speaker. This can become part of #553 and #554.
+
+### S15. Privacy review for "Where is everyone"
+
+**What.** A document `docs/specs/family-location.md` that answers the questions of section 7 and recommends to build it, to link to Find My, or to leave it. No code.
+
+**Accepted when** every fixed point of #512 has an answer, the text for PRIVACY.md is drafted, the effect on the App Privacy label and App Review is described with sources, and there are at most three questions for the owner.
+
+**Tier** opus. **Migration** no. **Native rebuild** no. **Owner by hand:** decide.
+
+## 13. What the owner must do by hand
+
+No new account, no payment and no new certificate is expected for phases 2 to 4.
+
+**Once, for phase 2**
+1. Install the new build on the iPhone and on the wall iPad, and open the app once on each.
+2. In the Siri settings of both devices: turn Siri on, and allow it while the device is locked.
+3. For HomePod, in the Home app: turn on Recognize My Voice and Personal Requests for each person, and allow Personal Requests on that HomePod. Set My Location to the iPhone, not to the wall iPad [8].
+4. Try the phrases on each device, once with a voice that is not set up.
+5. On the wall iPad: try Siri during a Guided Access session. If it does not work there, the family uses the HomePod or the iPhone in the kitchen.
+6. If the HomePod answers instead of the iPad: that is Apple's rule, a HomePod answers most requests first [37]. The button of the device reaches the device itself.
+
+**For the bridge:** add the Google account in the iOS settings, turn the calendar on in OpenSlate, choose it as the default calendar in Google Home, or link it in the Alexa app.
+
+## 14. Risks
+
+| Risk | What we do |
+|---|---|
+| React Native cannot start without a scene, or only slowly on the 6th generation iPad | S1 comes first. Way B remains: "saved", and questions open the app |
+| Two questions for each grocery item are too slow for daily use | Several items in one answer; an own shortcut with a short name; S10 directly after S5; Apple Reminders as a reserve |
+| Siri chooses Apple's own Reminders or Calendar | The app name in the sentence; the page Settings, Siri shows sentences that were tried |
+| Siri does not answer during Guided Access | To be measured. HomePod or iPhone instead |
+| Somebody in the room hears private matters | The setting of section 6, off by default on personal devices |
+| Apple changes Siri AI with each version | Only the thin Swift files depend on it. The command layer and the fixed phrases stay |
+| An Expo upgrade changes the start of the app | The start is in one function with a test of the generated project |
+
+## 15. Open decisions for the owner
+
+The recommended answer is used unless the owner says otherwise.
+
+1. **May Siri say your calendar and dinner out loud when the phone is locked, or on a HomePod?** Recommended: no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
+2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Recommended: yes. Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy will say so.
+3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone.
+
+## 16. Sources
+
+All read on 2026-12-29, unless noted.
+
+| No. | Source |
+|---|---|
+| 1 | Apple, WWDC22, Implement App Shortcuts with App Intents: https://developer.apple.com/videos/play/wwdc2022/10170/ |
+| 2 | Apple, AppShortcutsProvider: https://developer.apple.com/documentation/appintents/appshortcutsprovider |
+| 3 | Apple, WWDC23, Spotlight your app with App Shortcuts (limits, HomePod): https://developer.apple.com/videos/play/wwdc2023/10102/ |
+| 4 | Apple, calendar domain: https://developer.apple.com/documentation/appintents/app-schema-domain-calendar |
+| 5 | Apple, reminders domain: https://developer.apple.com/documentation/appintents/app-schema-domain-reminders |
+| 6 | Apple, WWDC26, sessions 240, 343 and 344: https://developer.apple.com/videos/play/wwdc2026/343/ , https://developer.apple.com/videos/play/wwdc2026/344/ , https://developer.apple.com/videos/play/wwdc2026/240/ |
+| 7 | Apple, Siri AI devices, regions and languages: https://support.apple.com/en-us/127893 , https://support.apple.com/en-us/121115 |
+| 8 | Apple, voice recognition and Personal Requests on HomePod: https://support.apple.com/en-us/108397 , https://support.apple.com/guide/homepod/access-personal-content-and-requests-apde0a4edb55/homepod |
+| 9 | Apple, HomePod software and Siri AI: https://support.apple.com/en-us/108045 , https://www.apple.com/uk/newsroom/2026/12/apple-expands-siri-ai-to-be-even-more-helpful-with-27-3-software-updates/ |
+| 10 | Google, Gemini for Home: https://support.google.com/googlenest/answer/16618650 , release notes: https://support.google.com/googlehome/answer/15962877 |
+| 11 | Google, end of Conversational Actions and App Actions: https://developers.google.com/assistant/ca-sunset |
+| 12 | Amazon, Link Calendars to Alexa: https://www.amazon.com/gp/help/customer/display.html?nodeId=G66R7GDSL86KNFUN |
+| 13 | Amazon, deprecated features: https://developer.amazon.com/en-US/docs/alexa/ask-overviews/deprecated-features.html |
+| 14 | Home Assistant, to-do lists: https://www.home-assistant.io/integrations/todo/ , shopping list: https://www.home-assistant.io/integrations/shopping_list/ |
+| 15 | Home Assistant, webhooks: https://www.home-assistant.io/integrations/webhook/ |
+| 16 | Home Assistant, Google Home: https://www.home-assistant.io/integrations/google_assistant/ |
+| 17 | Connectivity Standards Alliance, Matter: https://csa-iot.org/all-solutions/matter/ |
+| 18 | SQLite, How to corrupt a database file, section 2.3: https://www.sqlite.org/howtocorrupt.html |
+| 19 | Apple, TN2408: https://developer.apple.com/library/archive/technotes/tn2408/_index.html |
+| 20 | Apple, Encrypting your app's files: https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files |
+| 21 | Apple, WWDC22, Dive into App Intents: https://developer.apple.com/videos/play/wwdc2022/10032/ |
+| 22 | Apple, WWDC26, session 345 (30 seconds, longer intents): https://developer.apple.com/videos/play/wwdc2026/345/ , https://developer.apple.com/documentation/appintents/longrunningintent |
+| 23 | Apple, authentication policy: https://developer.apple.com/documentation/appintents/appintent/authenticationpolicy |
+| 24 | Apple, Siri entitlement: https://developer.apple.com/documentation/xcode/configuring-siri-support |
+| 25 | Apple, supported capabilities: https://developer.apple.com/help/account/reference/supported-capabilities-ios/ |
+| 26 | Apple, App Review Guidelines, 2.5.11: https://developer.apple.com/app-store/review/guidelines/ |
+| 27 | Expo, App Intents: https://docs.expo.dev/versions/latest/sdk/app-intents/ , https://expo.dev/blog/introducing-expo-app-intents |
+| 28 | Apple, isProtectedDataAvailable: https://developer.apple.com/documentation/uikit/uiapplication/isprotecteddataavailable |
+| 29 | Apple, isVoiceOnly: https://developer.apple.com/documentation/appintents/intentsystemcontext/isvoiceonly |
+| 30 | Google, calendar on speakers and displays: https://support.google.com/googlehome/answer/7029002 |
+| 31 | Google, Keep API: https://developers.google.com/workspace/keep/api/guides |
+| 32 | Amazon, host a custom skill as a web service: https://developer.amazon.com/en-US/docs/alexa/custom-skills/host-a-custom-skill-as-a-web-service.html |
+| 33 | Amazon, test your skill: https://developer.amazon.com/en-US/docs/alexa/devconsole/test-your-skill.html |
+| 34 | Amazon, Alexa+ add-ons: https://developer.amazon.com/docs/alexaplus/add-ons/overview.html |
+| 35 | Apple, CloudKit Web Services: https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/SettingUpWebServices.html |
+| 36 | Apple, IntentDialog: https://developer.apple.com/documentation/appintents/intentdialog |
+| 37 | Apple, How Siri works with multiple devices: https://support.apple.com/en-us/105077 |
+
+### Not found, or not certain
+
+| Question | State |
+|---|---|
+| Does Siri answer during a Guided Access session? | Not found on Apple's page about Guided Access (https://support.apple.com/en-us/111795). Owner test |
+| Does "Hey Siri" work hands-free on a 6th generation iPad, and only while it is charging? | Not found. Owner test |
+| Can Siri AI on HomePod mini 2 run the schema intents of other apps? | Not found |
+| Does the app learn that a request came from a HomePod? | No interface was found |
+| Does the wake-up of a closed app work after it was swiped away? | Not found. S1 measures it |
+| Does our build need no new profile for App Intents in the main app? | Concluded from [24], not stated word for word. S1 proves it |
+| Do fixed phrases work without internet on both devices? | Not found. Owner test |
+| Can events be changed by voice on Google speakers? | Google's pages disagree ([10] and [30]) |
+| Are Alexa+ add-ons open to everybody? | Not confirmed. A search summary says selected partners only |
+| Can encrypted CloudKit fields be read through the web services? | Not found |
+| Does an interface for Google Tasks reach the shopping list of the speaker? | Not checked |
