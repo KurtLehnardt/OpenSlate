@@ -3,7 +3,8 @@
  * and its preview. The request itself is lib/recipe-ideas/new-recipe.ts, for every writer, and so is the check of the
  * answer (`checkGeneratedRecipe`).
  */
-import type { NamedRules } from '@skylite/shared'
+import { namedRules, type FoodConstraints, type NamedRules } from '@skylite/shared'
+import { chosenFoods } from '../recipe-ideas/food-check'
 import { previewOf, type RequestPreview } from './consent'
 import { buildRecipePayload, promptFor } from './payload'
 import type { RecipePayload } from './types'
@@ -13,13 +14,23 @@ export interface RecipeSourceData {
   chosen: readonly string[]
   /** What somebody said they don't have. For this recipe these are foods to leave out, so they are sent as such. */
   missing: readonly string[]
-  /** The family's food settings by name (`namedRules`). */
-  rules: NamedRules
+  /** The family's food settings as they are stored (`rulesForCheck`), not by name: which names go out is decided here. */
+  rules: FoodConstraints
   wish: string
 }
 
-export const recipeRequest = ({ chosen, missing, rules, wish }: RecipeSourceData): RecipePayload =>
-  buildRecipePayload({ use: chosen, leaveOut: [...rules.leaveOut, ...missing], diets: rules.diets, wish })
+/**
+ * The family's rules by name, as far as a provider may see them. The tags to skip are not among them: people type them
+ * freely, so one can hold a person's name, and neither the consent nor PRIVACY.md speaks of them. They stay on the
+ * device, where the check of the answer uses all rules.
+ */
+export const rulesForProvider = (rules: FoodConstraints): NamedRules => namedRules({ ...rules, excludeTags: [] })
+
+/** The one way to a payload for a provider. It takes the stored rules, so no caller can hand over a tag by mistake. Throws when the rules cannot be read. */
+export function recipeRequest({ chosen, missing, rules, wish }: RecipeSourceData): RecipePayload {
+  const { leaveOut, diets } = rulesForProvider(rules)
+  return buildRecipePayload({ use: chosenFoods(chosen, rules).use, leaveOut: [...leaveOut, ...missing], diets, wish })
+}
 
 /**
  * The whole text of the request, made by the code that makes the real one. Null when it cannot be sent: a food to leave

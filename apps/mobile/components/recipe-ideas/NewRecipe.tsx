@@ -8,10 +8,10 @@ import { useHousehold } from '../../contexts/HouseholdContext';
 import { useAnnounce } from '../../hooks/useAnnounce';
 import { useNewRecipe } from '../../hooks/useNewRecipe';
 import type { RequestPreview } from '../../lib/ai/consent';
-import { recipePreview, recipeRequest } from '../../lib/ai/recipe-ai';
+import { recipePreview, recipeRequest, rulesForProvider } from '../../lib/ai/recipe-ai';
 import type { ProviderId } from '../../lib/ai/types';
-import { rulesForCheck } from '../../lib/recipe-ideas/food-check';
-import { MAX_WISH, NEW_RECIPE, NO_REQUEST, RULES_UNREADABLE, SEE_REQUEST, usesLines, WISH_EXAMPLE, WISH_LABEL, writerWords } from '../../lib/recipe-ideas/new-recipe-words';
+import { chosenFoods, rulesForCheck } from '../../lib/recipe-ideas/food-check';
+import { MAX_WISH, NEW_RECIPE, NO_REQUEST, NOTHING_LEFT, RULES_UNREADABLE, SEE_REQUEST, usesLines, WISH_EXAMPLE, WISH_LABEL, writerWords } from '../../lib/recipe-ideas/new-recipe-words';
 import { spacing, useAppTheme, type Palette } from '../../theme';
 import { CHIP_HEIGHT } from './IngredientChips';
 import type { NewRecipeProps } from './sources';
@@ -32,18 +32,22 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
   const [open, setOpen] = useState(false);
   const [wish, setWish] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
-  const rules = useMemo(() => {
+  // Null when the food settings cannot be read. The rules are named as the writer gets them.
+  const kitchen = useMemo(() => {
     try {
-      return namedRules(rulesForCheck(household?.settings));
+      const rules = rulesForCheck(household?.settings);
+      const foods = chosenFoods(chosen, rules);
+      return { rules, foods, lines: usesLines(foods, missing, by === 'apple' ? namedRules(rules) : rulesForProvider(rules)) };
     } catch {
       return null;
     }
-  }, [household?.settings]);
-  const lines = useMemo(() => rules && usesLines(chosen, missing, rules), [chosen, missing, rules]);
+  }, [household?.settings, chosen, missing, by]);
+  const nothingLeft = kitchen !== null && kitchen.foods.use.length === 0;
+  const canWrite = kitchen !== null && !nothingLeft;
   // Made by the code that makes the request, from what the panel shows.
   const preview = useMemo(
-    () => (previewOpen && rules && by !== 'apple' ? recipePreview(recipeRequest({ chosen, missing, rules, wish })) : null),
-    [previewOpen, rules, by, chosen, missing, wish],
+    () => (previewOpen && kitchen && by !== 'apple' ? recipePreview(recipeRequest({ chosen, missing, rules: kitchen.rules, wish })) : null),
+    [previewOpen, kitchen, by, chosen, missing, wish],
   );
   // The sheet keeps its text while it slides away.
   const [consent, setConsent] = useState<{ provider: ProviderId; previews: RequestPreview[] } | null>(null);
@@ -73,12 +77,13 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
       <Text style={styles.heading} accessibilityRole="header">
         New recipe
       </Text>
-      {lines === null ? <Text style={styles.message}>{RULES_UNREADABLE}</Text> : null}
-      {lines?.map((line) => (
+      {kitchen === null ? <Text style={styles.message}>{RULES_UNREADABLE}</Text> : null}
+      {kitchen?.lines.map((line) => (
         <Text key={line} style={styles.message}>
           {line}
         </Text>
       ))}
+      {nothingLeft ? <Text style={styles.message}>{NOTHING_LEFT}</Text> : null}
       {state.at === 'writing' ? (
         <>
           <View style={styles.row}>
@@ -105,7 +110,7 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
             accessibilityHint={WISH_EXAMPLE}
           />
           <Text style={styles.label}>{words.writtenBy}</Text>
-          {words.preview !== null && lines !== null ? (
+          {words.preview !== null && canWrite ? (
             <TouchableOpacity
               style={styles.link}
               onPress={() => setPreviewOpen(!previewOpen)}
@@ -116,7 +121,7 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
               <Text style={[styles.buttonText, { color: accent }]}>{SEE_REQUEST}</Text>
             </TouchableOpacity>
           ) : null}
-          {words.preview !== null && lines !== null && previewOpen ? (
+          {words.preview !== null && canWrite && previewOpen ? (
             <View style={styles.preview}>
               <Text style={styles.label}>{preview ? words.preview : NO_REQUEST}</Text>
               {preview ? (
@@ -132,7 +137,7 @@ export function NewRecipe({ chosen, missing, by }: NewRecipeProps) {
             </Text>
           ) : null}
           <View style={styles.row}>
-            {button(state.at === 'over' ? 'Try again' : 'Write a recipe', start, true, lines === null || waiting)}
+            {button(state.at === 'over' ? 'Try again' : 'Write a recipe', start, true, !canWrite || waiting)}
             {state.at === 'over' ? button('Show my own recipes', () => router.push('/recipe')) : null}
           </View>
         </>

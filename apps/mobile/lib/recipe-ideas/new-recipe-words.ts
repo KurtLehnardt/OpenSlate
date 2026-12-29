@@ -15,6 +15,8 @@ export const NO_REQUEST = `There is no request to show. ${AI_ERRORS.not_prepared
 export const READY_TEXT = 'The recipe is ready. Read it before you cook.'
 export const LEFT_APP_TEXT = 'OpenSlate was not open, so the recipe was not finished.'
 const MAY_BE_BILLED = 'The request may still be billed.'
+/** Every chosen food is one that the family leaves out. */
+export const NOTHING_LEFT = 'Your food settings leave out everything you chose, so there is nothing to write a recipe from.'
 export const RULES_UNREADABLE = 'The family’s food settings cannot be read, so no recipe can be written.'
 export const REQUEST_PIN_TITLE = 'PIN to write a recipe with AI'
 /** The settings were changed after the panel was drawn, so what it says about the writer is not true any more. */
@@ -46,19 +48,19 @@ export function writerWords(by: WriterId): WriterWords {
   }
   const { product, company } = PROVIDERS[by as ProviderId]
   return {
-    writtenBy: `Written by ${product}. The ingredients, your food settings and your wish are sent to ${company}, which bills your account.`,
+    writtenBy: `Written by ${product}.`,
     writing: `Asking ${product} for a recipe. This can take up to a minute.`,
-    preview: `This is the whole text of the request to ${company}. The key, the name of the model and the form the answer must have are sent with it.`,
+    preview: `The text of the request to ${company}`,
     cancelled: (sent) => (sent ? AI_ERRORS.cancelled : null),
-    leftApp: (sent) => (sent ? `${LEFT_APP_TEXT} ${MAY_BE_BILLED}` : 'OpenSlate was not open, so nothing was sent.'),
+    leftApp: (sent) => (sent ? `${LEFT_APP_TEXT} ${MAY_BE_BILLED}` : LEFT_APP_TEXT),
     stopped: `AI is no longer set up on this device, so the request was stopped. ${MAY_BE_BILLED}`,
   }
 }
 
-/** What will be used and left out, one line each. */
-export function usesLines(chosen: readonly string[], missing: readonly string[], { leaveOut, diets }: NamedRules): string[] {
+/** What will be used and left out, one line each. `notUsed` are the chosen foods that the family leaves out. */
+export function usesLines({ use, leftOut: notUsed }: { use: readonly string[]; leftOut: readonly string[] }, missing: readonly string[], { leaveOut, diets }: NamedRules): string[] {
   const line = (label: string, names: readonly string[]) => (names.length > 0 ? [`${label}: ${names.join(', ')}`] : [])
-  return [...line('Uses', chosen), ...line('Without', missing), ...line('Leaves out', leaveOut), ...line('Has to be', diets)]
+  return [...line('Uses', use), ...line('Not used, because of your food settings', notUsed), ...line('Without', missing), ...line('Leaves out', leaveOut), ...line('Has to be', diets)]
 }
 
 /** The chosen names that somebody wrote down as a leftover. */
@@ -72,13 +74,13 @@ export const sourceLabel = (by: WriterId): string => `Write new recipes with ${n
 export const sourceHint = (by: WriterId): string =>
   by === 'apple'
     ? `It writes a recipe from what you choose in What can I make? It works on this device, and nothing is sent. ${CHECKED}`
-    : `It writes a recipe from what you choose in What can I make? What you choose, your food settings and your wish are sent to ${PROVIDERS[by as ProviderId].company} with your own key, only when you ask for a recipe. ${CHECKED}`
+    : `It writes a recipe from what you choose in What can I make? It uses your own API key, and ${PROVIDERS[by as ProviderId].company} bills you. ${CHECKED}`
 
 export const SOURCE_TITLE = 'Write new recipes with'
 export interface SourceChoice {
   source: RecipeSource
   label: string
-  hint: string
+  hint?: string
 }
 /** The choice, on a device where Apple's model and a provider can write. */
 export function sourceChoices(writers: readonly WriterId[]): SourceChoice[] {
@@ -87,8 +89,8 @@ export function sourceChoices(writers: readonly WriterId[]): SourceChoice[] {
   const { company, product } = PROVIDERS[provider as ProviderId]
   return [
     { source: 'auto', label: 'Automatic', hint: `Apple Intelligence while it is available, otherwise ${product}. The panel says which one before you ask.` },
-    { source: 'apple', label: 'Apple Intelligence', hint: 'It works on this device, and nothing is sent.' },
-    { source: 'provider', label: product, hint: `What you choose, your food settings and your wish are sent to ${company} with your own key, only when you ask for a recipe.` },
+    { source: 'apple', label: 'Apple Intelligence' },
+    { source: 'provider', label: product, hint: `It uses your own API key, and ${company} bills you.` },
     { source: 'off', label: 'Off', hint: 'No new recipes.' },
   ]
 }

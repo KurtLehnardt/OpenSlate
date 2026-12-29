@@ -83,6 +83,17 @@ describe('AI recipes in a release', () => {
     expect(readFileSync(join(ROOT, 'app/recipe/ideas.tsx'), 'utf8').match(/.*<NewRecipe\b.*/g)).toEqual([expect.stringContaining("{can.newRecipe === 'show' && NewRecipe && ")])
   })
 
+  it('the names of the food rules for a provider come from one place, which leaves out the tags to skip', () => {
+    // A new file here can hand a tag, and with it a name, to a provider. Use recipeRequest and rulesForProvider instead.
+    expect(using(/\bbuildRecipePayload\b/)).toEqual(['lib/ai/apple.ts', 'lib/ai/payload.ts', 'lib/ai/recipe-ai.ts', 'lib/ai/types.ts'])
+    expect(using(/\bnamedRules\b/)).toEqual(['components/recipe-ideas/NewRecipe.tsx', 'hooks/useNewRecipe.ts', 'lib/ai/recipe-ai.ts'])
+    const read = (f: string) => readFileSync(join(ROOT, f), 'utf8').replace(/\s+/g, ' ')
+    expect(read('hooks/useNewRecipe.ts').match(/\bnamedRules\(/g)).toHaveLength(1)
+    expect(read('hooks/useNewRecipe.ts')).toContain('payload: { ...namedRules(rules), use, wish }, access: async () => ((await parent.request(REQUEST_PIN_TITLE)) ? ')
+    expect(read('hooks/useNewRecipe.ts')).toContain('const payload = recipeRequest({ chosen, missing, rules, wish })')
+    expect(read('components/recipe-ideas/NewRecipe.tsx')).toContain("by === 'apple' ? namedRules(rules) : rulesForProvider(rules)")
+  })
+
   it('the measurement is for development builds, has families of its own, and opens nothing', () => {
     expect(importers('lib/ai/measure-apple.ts')).toEqual(['components/recipe-ideas/MeasureRecipes.tsx'])
     expect(importers('components/recipe-ideas/MeasureRecipes.tsx')).toEqual(['app/settings/recipe-ideas.tsx'])

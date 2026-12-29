@@ -14,12 +14,14 @@ import { answerOf, consent, KEY, KEY_NAME, kv, launch, pinIfAsked, type Fake, ty
 
 const NEW = 'New recipe from these'
 const WRITING = 'Asking Claude for a recipe. This can take up to a minute.'
-const WRITTEN_BY = 'Written by Claude. The ingredients, your food settings and your wish are sent to Anthropic, which bills your account.'
+const WRITTEN_BY = 'Written by Claude.'
 const BY_APPLE = 'Written by Apple Intelligence on this device. Nothing is sent.'
 const CLAUDE_SWITCH = 'Write new recipes with Claude'
 const APPLE_SWITCH = 'Write new recipes with Apple Intelligence'
 const CONSENT_TITLE = 'Send recipe data to Anthropic?'
 const RULES_UNREADABLE = 'The family’s food settings cannot be read, so no recipe can be written.'
+const NOTHING_LEFT = 'Your food settings leave out everything you chose, so there is nothing to write a recipe from.'
+const LEFT_APP = 'OpenSlate was not open, so the recipe was not finished.'
 const CLOSED = 'AI is no longer set up on this device, so the request was stopped. The request may still be billed.'
 const PEANUT = { meal_plan: { exclude_ingredients: ['peanut'] } }
 
@@ -199,6 +201,30 @@ describe('from the button to the review form', () => {
     await write(app)
     expect(dataOf(bodyOf(fake))).toMatchObject({ use: ['eggs', 'spinach'], leaveOut: ['peanut', 'milk'] })
   })
+
+  // A tag is free text and can hold a name. The consent and PRIVACY.md do not name it, so it stays on the device.
+  it.each([true, false])('a tag to skip is in no preview and no request, but the form still names it (agreed: %s)', async (agreed) => {
+    const fake = await openPanel({ agreed, settings: { meal_plan: { exclude_ingredients: ['peanut'], exclude_tags: ['bo-hates-it'] } } })
+    const { app } = fake
+    const TAG = /bo-hates-it/i
+    expect(app.screen.has('Leaves out: peanut')).toBe(true)
+    await app.press('See exactly what is sent')
+    expect(app.screen.has(/"leaveOut":\["peanut"\]/)).toBe(true)
+    expect(document.body.textContent).not.toMatch(TAG)
+    await app.press('Write a recipe')
+    if (!agreed) {
+      expect(app.screen.has(CONSENT_TITLE)).toBe(true)
+      expect(document.body.textContent).not.toMatch(TAG)
+      await app.press('Agree and send')
+    }
+    await pinIfAsked(app)
+    await app.advance(1000)
+    expect(messages(fake)).toHaveLength(1)
+    expect(JSON.stringify(messages(fake))).not.toMatch(TAG)
+    expect(dataOf(bodyOf(fake))).toMatchObject({ leaveOut: ['peanut'] })
+    expect(app.route().file).toBe('app/recipe/new.tsx')
+    expect(document.body.textContent).toMatch(TAG)
+  })
 })
 
 describe('the consent', () => {
@@ -281,7 +307,7 @@ describe('the consent', () => {
     await appState(app, 'active')
     await app.advance(1000)
     expect(app.screen.has(CONSENT_TITLE)).toBe(false)
-    expect(app.screen.has('OpenSlate was not open, so nothing was sent.')).toBe(true)
+    expect(app.screen.has(LEFT_APP)).toBe(true)
     expect(kv(app, 'ai.consent')).toBeNull()
     expect(fake.asked).toEqual([])
   })
@@ -508,7 +534,7 @@ describe('nobody waits any more', () => {
     await pinIfAsked(app)
     await app.advance(1000)
     expect(fake.asked).toEqual([])
-    expect(app.screen.has('OpenSlate was not open, so nothing was sent.')).toBe(true)
+    expect(app.screen.has(LEFT_APP)).toBe(true)
   })
 
   const CLOSES: Array<[string, () => Promise<unknown>]> = [
@@ -565,6 +591,34 @@ describe('the food settings', () => {
     expect(fake.app.screen.has(RULES_UNREADABLE)).toBe(true)
     expect(fake.app.screen.getByLabel('Write a recipe').getAttribute('aria-disabled')).toBe('true')
     expect(fake.app.screen.queryByLabel('See exactly what is sent')).toBeNull()
+  })
+
+  it('leave out a chosen food: the panel says so, and it is not sent', async () => {
+    const fake = await openPanel({ settings: { meal_plan: { exclude_ingredients: ['egg'] } } })
+    const { app } = fake
+    expect(app.screen.has('Uses: spinach')).toBe(true)
+    expect(app.screen.has('Not used, because of your food settings: eggs')).toBe(true)
+    await write(app)
+    expect(dataOf(bodyOf(fake))).toEqual({ use: ['spinach'], leaveOut: ['egg'], diets: [] })
+  })
+
+  const BOTH = { meal_plan: { exclude_ingredients: ['egg', 'spinach'] } }
+  it('leave out everything that was chosen: the panel says so, and the button is off', async () => {
+    const fake = await openPanel({ settings: BOTH })
+    expect(fake.app.screen.has(NOTHING_LEFT)).toBe(true)
+    expect(fake.app.screen.getByLabel('Write a recipe').getAttribute('aria-disabled')).toBe('true')
+    expect(fake.app.screen.queryByLabel('See exactly what is sent')).toBeNull()
+  })
+
+  it.each([true, false])('leave out everything since the panel was drawn: nobody is asked, and nothing is sent (agreed: %s)', async (agreed) => {
+    const fake = await openPanel({ agreed })
+    damage(fake.app, BOTH)
+    await fake.app.press('Write a recipe')
+    await fake.app.advance(1000)
+    expect(fake.app.screen.has(NOTHING_LEFT)).toBe(true)
+    expect(fake.app.screen.has(CONSENT_TITLE)).toBe(false)
+    expect(pinIsUp(fake.app)).toBe(false)
+    expect(fake.asked).toEqual([])
   })
 
   it('are damaged after the panel was drawn: nothing is sent', async () => {

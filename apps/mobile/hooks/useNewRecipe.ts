@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Platform } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { namedRules } from '@skylite/shared';
+import { namedRules, type FoodConstraints } from '@skylite/shared';
 import { aiGuard } from '../components/ai/aiRuntime';
 import { createAppleWriter } from '../lib/ai/apple';
 import type { RequestPreview } from '../lib/ai/consent';
@@ -13,9 +13,9 @@ import type { ProviderId, WriterId } from '../lib/ai/types';
 import { getDb, getRepos } from '../lib/db/client';
 import { logError } from '../lib/logger';
 import { thrownAwayText } from '../lib/recipe-ideas/check-text';
-import { rulesForCheck } from '../lib/recipe-ideas/food-check';
+import { chosenFoods, rulesForCheck } from '../lib/recipe-ideas/food-check';
 import { writeNewRecipe, type NewRecipeRequest } from '../lib/recipe-ideas/new-recipe';
-import { leftoversOf, OTHER_WRITER, READY_TEXT, REQUEST_PIN_TITLE, RULES_UNREADABLE, writerWords } from '../lib/recipe-ideas/new-recipe-words';
+import { leftoversOf, NOTHING_LEFT, OTHER_WRITER, READY_TEXT, REQUEST_PIN_TITLE, RULES_UNREADABLE, writerWords } from '../lib/recipe-ideas/new-recipe-words';
 import { loadRecipeSource } from '../lib/recipe-ideas/source';
 import { setPendingDraft } from '../lib/recipe-import/draft';
 import { getOnDeviceModel } from '../modules/openslate-foundation-models';
@@ -125,14 +125,15 @@ export function useNewRecipe() {
         return 'allowed' as const;
       };
 
-      const forApple = (rules: ReturnType<typeof namedRules>): Pick<NewRecipeRequest, 'writer' | 'payload' | 'access'> => ({
-        writer: createAppleWriter(model!, { notThere: missing, leftovers: leftoversOf(chosen) }),
-        payload: { use: chosen, leaveOut: rules.leaveOut, diets: rules.diets, wish },
+      const forApple = (use: readonly string[], rules: FoodConstraints): Pick<NewRecipeRequest, 'writer' | 'payload' | 'access'> => ({
+        writer: createAppleWriter(model!, { notThere: missing, leftovers: leftoversOf(use) }),
+        // Nothing leaves the device here, so the tags to skip are in it too.
+        payload: { ...namedRules(rules), use, wish },
         access: async () => ((await parent.request(REQUEST_PIN_TITLE)) ? allowed() : 'denied'),
       });
 
       /** Null when the request cannot be put together. */
-      const forProvider = async (provider: ProviderId, rules: ReturnType<typeof namedRules>): Promise<Pick<NewRecipeRequest, 'writer' | 'payload' | 'access'> | null> => {
+      const forProvider = async (provider: ProviderId, rules: FoodConstraints): Promise<Pick<NewRecipeRequest, 'writer' | 'payload' | 'access'> | null> => {
         const payload = recipeRequest({ chosen, missing, rules, wish });
         const preview = recipePreview(payload);
         if (!preview) return null;
@@ -161,8 +162,11 @@ export function useNewRecipe() {
           if (!signal.aborted) over(OTHER_WRITER);
           return;
         }
-        const rules = namedRules(await storedRules());
-        const to = by === 'apple' ? forApple(rules) : await forProvider(by as ProviderId, rules);
+        const rules = await storedRules();
+        const { use } = chosenFoods(chosen, rules);
+        // Read again here: the settings can have changed after the panel was drawn. Nobody is asked and nothing is sent.
+        if (use.length === 0) return void (signal.aborted || over(NOTHING_LEFT));
+        const to = by === 'apple' ? forApple(use, rules) : await forProvider(by as ProviderId, rules);
         if (signal.aborted) return;
         if (!to) return over(AI_ERRORS.not_prepared);
         const result = await writeNewRecipe({ ...to, rules: storedRules, signal });

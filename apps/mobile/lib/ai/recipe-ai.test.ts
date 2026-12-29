@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('expo-secure-store', () => ({}))
 const { anthropicJson } = await import('./anthropic')
 const { startDeadline } = await import('./deadline')
-const { recipePreview, recipeRequest } = await import('./recipe-ai')
+const { recipePreview, recipeRequest, rulesForProvider } = await import('./recipe-ai')
 const { DUMMY_KEY, RECIPE_ANSWER, fakeFetch, message } = await import('./testing/fakes')
 
-const rules = { leaveOut: ['peanut'], diets: ['vegetarian'] }
+const rules = { excludeIngredients: ['peanut'], dietaryRestrictions: ['vegetarian'] }
 const data = { chosen: ['eggs', 'spinach'], missing: ['milk'], rules, wish: 'in one pan' }
 
 describe('the request for a new recipe', () => {
@@ -17,6 +17,18 @@ describe('the request for a new recipe', () => {
   it('takes nothing else along', () => {
     const more = { ...data, household: 'MARKER', rules: { ...rules, members: ['MARKER'] } }
     expect(JSON.stringify(recipeRequest(more))).not.toContain('MARKER')
+  })
+
+  it('never has a tag to skip, which can hold a name; a food that is also such a tag stays', () => {
+    const payload = recipeRequest({ ...data, rules: { ...rules, excludeTags: ['bo-hates-it', 'peanut'] } })
+    expect(payload.leaveOut).toEqual(['peanut', 'milk'])
+    expect(recipePreview(payload)!.text).not.toContain('bo-hates-it')
+    expect(rulesForProvider({ excludeTags: ['bo-hates-it'] })).toEqual({ leaveOut: [], diets: [] })
+  })
+
+  it('does not ask for a chosen food that the family leaves out', () => {
+    expect(recipeRequest({ ...data, chosen: ['eggs', 'peanuts', 'chicken'] }).use).toEqual(['eggs'])
+    expect(recipePreview(recipeRequest({ ...data, chosen: ['peanut butter'] }))).toBeNull()
   })
 
   it('is shown word for word as it is sent', async () => {
@@ -30,8 +42,8 @@ describe('the request for a new recipe', () => {
   })
 
   it.each([
-    ['a food to leave out', { rules: { ...rules, leaveOut: ['www.example.org'] } }],
-    ['a diet', { rules: { ...rules, diets: ['x'.repeat(101)] } }],
+    ['a food to leave out', { rules: { ...rules, excludeIngredients: ['www.example.org'] } }],
+    ['a diet', { rules: { ...rules, dietaryRestrictions: ['x'.repeat(101)] } }],
     ['a food that is not there', { missing: ['www.example.org'] }],
     ['every chosen food', { chosen: ['www.example.org'] }],
   ])('has no preview when %s cannot be sent, so nothing goes out without it', (_, over) => {
