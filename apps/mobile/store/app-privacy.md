@@ -157,6 +157,11 @@ every such request (`lib/ai/build.ts`). A store
 build without that setting stops (`scripts/store-build-check.js`). So the answers
 above do not cover AI.
 
+The same setting leaves out recipes by Apple's on-device model (`docs/specs/recipe-ideas.md`,
+section 5.2). In other builds that model works on the device only and nothing is sent.
+Apple: "Data that is processed only on device is not 'collected'". So it would change
+no answer.
+
 Before a version with AI is submitted, the owner decides whether to declare more:
 
 - **The test of a key** sends Anthropic the user's own API key and what iOS adds to

@@ -267,7 +267,7 @@ A new screen, `app/recipe/ideas.tsx`. It opens from the sheet "More ideas", from
 - A recipe set to "Never suggest", or put aside with "Not tonight" (until the day of that dinner is over), is not listed here either. "Suggest meals" turned off (section 5.7) does not affect this screen, because a person opens it on purpose. When such a recipe may be why nothing is listed, the screen says so.
 - The recipe screen that opens from here also counts the chosen ingredients as on hand, so both screens show the same numbers. They are kept in memory only.
 - "Add these to the pantry" is offered below the list and is never automatic.
-- When no recipe fits: "None of your recipes uses these." with "Import a recipe", and "New recipe from these" where section 6 allows it.
+- When no recipe fits: "None of your recipes uses these." with "Import a recipe". "New recipe from these" stands below the family's own recipes, and also below an empty list, where section 6 allows it.
 
 **Close matches.** The pantry rule is strict on purpose: "chicken" does not cover "chicken thighs". For a chosen ingredient that would find too little. So a chosen name also matches when all its words occur in the ingredient's name. Such a match counts half, never counts as "you have", and is shown: "Needs chicken thighs. You said chicken." A list of product words stops wrong matches: "chicken" does not match "chicken broth", and "milk" does not match "coconut milk" (broth, stock, paste, sauce, powder, vinegar, syrup, starch, flour, oil, juice, extract, seed, and plant names before milk, butter and cream).
 
@@ -303,14 +303,16 @@ Vision did not pass its gate (6.1), so no build shows "Photo" yet. The screen an
 
 ### 5.5 A new recipe
 
-"New recipe from these" is on the ideas screen and on an empty dinner in Plan my week. It shows what will be used and one field:
+"New recipe from these" is on the ideas screen. (On an empty dinner in Plan my week it comes with PR 14.) It shows what will be used and one field:
 
 > **New recipe**\
 > Uses: eggs, spinach, cheese\
 > Leaves out: shellfish\
 > Anything else? *For example: something warm, in one pan*\
-> Written by: Apple Intelligence on this iPhone\
+> Written by Apple Intelligence on this device. Nothing is sent.\
 > [Write a recipe]
+
+What somebody said they don't have is shown as "Without: milk". While the model writes, the panel says "Writing a recipe. This can take up to a minute." with "Cancel". Cancel, another screen, another choice of ingredients and the app in the background all stop the model, and an answer that comes later is thrown away unread. A second tap starts nothing. VoiceOver says when the writing starts, why there is no recipe, and that one is ready. There is no automatic second try.
 
 The result opens in the recipe form that imports use (`app/recipe/new.tsx`), not in a new screen. Above the fields:
 
@@ -367,15 +369,15 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Suggest meals | kv `ideas.enabled` | on | yes | no |
 | Never suggested (list, "Suggest again") | kv `ideas.never` | empty | yes | no |
 | Dismissed today | kv `ideas.dismissed` | empty | no | no |
-| Write recipes with: Automatic, Apple Intelligence, your provider, Off | kv `ai.source` | Off | no | no |
+| Write new recipes with Apple Intelligence (a switch). With PR 14 it becomes "Write recipes with": Automatic, Apple Intelligence, your provider, Off | kv `ai.source`: `apple`, anything else is off | Off | no | no |
 | AI with your own key (Labs switch) | kv `labs.ai` | off | no | no |
 | Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl` (PR 16), `ai.consent`, `ai.usage` | empty | no | no |
 | Whether a key may be saved | kv `ai.keySaved.<provider>` | absent | no | no |
 | API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
-- "Write recipes with" needs a parent (section 7). "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
-- If neither source can exist on the device, the row is replaced by a sentence that is not a button: "This iPad cannot run Apple Intelligence. Recipes written on another device in your household appear here after they are saved."
-- If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to use it here." or "Apple Intelligence is still being prepared on this device."
+- The switch needs a parent (section 7), and turning it on is the consent that section 9.2 asks for. A child on a personal device does not see it. "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
+- On a device that cannot have Apple's model there is no row and no sentence, because nobody there can do anything about it (decided in PR 11; before that a sentence was planned).
+- If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to write new recipes here." (only iOS 26 can report this, see 6.1) or "Apple Intelligence is still being prepared on this device. After that it can write new recipes here."
 - The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove the key.
 - Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
 - The settings menu does not read the key to decide whether its row is there. It reads the note `ai.keySaved.<provider>`, which is set before a key is saved and removed after one is deleted, so a step that fails can leave a row too many but never a key that nobody sees.
@@ -389,7 +391,7 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Leftovers, favorites | yes | yes | yes | |
 | Speaking | yes, by Apple's statement for A9 and later [S2]. Checked at run time | yes | yes, only on the device | No "Speak" button. Typing |
 | Photo, recognized by Vision | no: it did not pass its gate (6.1) | no, for the same reason | | No "Photo" button. Speaking and typing |
-| Photo, recognized by Apple's model | no | yes, from iOS 27 with Apple Intelligence on [S3, S4] (PR 11) | yes | No "Photo" button. Speaking and typing |
+| Photo, recognized by Apple's model | no | no: its trial was far below the gate (6.1) | | No "Photo" button. Speaking and typing |
 | Photo, recognized by a provider | yes, with a key on this iPad | yes, with a key on this iPhone | no | The result from the device stays |
 | New recipe by Apple's model | no | yes, from iOS 26 with Apple Intelligence on [S3, S5] | yes | The provider if chosen, otherwise the button is absent |
 | New recipe by a provider | yes, with a key | yes, with a key | no | Message, nothing lost |
@@ -400,7 +402,7 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 **How "no dead button" is enforced.** `lib/recipe-ideas/capabilities.ts` has one pure function:
 
 ```ts
-ideaCapabilities(facts: { speech, vision, visionGate, appleText, appleImage, provider, consent, labs, mayUseAi, language })
+ideaCapabilities(facts: { speech, vision, visionGate, appleText, appleOn, appleImage, provider, consent, labs, mayUseAi, language })
   : { speak, photo, newRecipe, askAi, settingsRow }
 ```
 
@@ -412,6 +414,12 @@ Every value says "show", "absent" or "explain in the settings". Screens may not 
 - From iOS and iPadOS 26. The device must support Apple Intelligence [S3]: iPhone 15 Pro, iPhone 16 and later (also iPhone Air and iPhone Duo), iPads with an A17 Pro, an A20 Pro or an M1 and later [S5]. Apple now lists version 27 as the required system for Apple Intelligence [S5]. The iPad 6 has an A10 [S6] and stops at iPadOS 17 [S7].
 - `SystemLanguageModel.default.availability` answers `available`, or `unavailable` with `deviceNotEligible`, `appleIntelligenceNotEnabled` or `modelNotReady` [S8]. `supportsLocale` answers for the language [S9].
 - Guided generation returns values of a given type and prevents malformed output. A schema can be built at run time, with a fixed list of allowed values [S10]. That is how a plan is limited to the allowed recipes.
+- `appleIntelligenceNotEnabled` can only come from version 26: "In iOS 27, iPadOS 27, macOS 27, and visionOS 27 or later, Apple Intelligence is on by default and can no longer be turned off" [S8]. `deviceNotEligible` can also mean a setting or too little storage, and `modelNotReady` ends by itself, so the app asks again whenever it comes to the front.
+- An iPhone 17 (A19) runs AFM 3 Core with 3 billion parameters, not the larger Core Advanced. Its context is 8,000 tokens from iOS 27.2 on [S11].
+- At `maximumResponseTokens` the model stops in the middle "without throwing an error" [S47]. `isComplete` does not show it: with the real model it was true for every cut answer, also for one without any steps. So the last property of the schema is `end` with the single allowed value "end". The model writes in the order of the schema, a cut answer does not have it, and `lib/ai/apple.ts` refuses a recipe without it or with fewer than 4 steps.
+- Errors come as `LanguageModelError` from iOS 27 on and as `LanguageModelSession.GenerationError` before [S48]. Their texts can hold words of the request, so the module hands on a code and nothing else.
+- With guided generation Apple's guardrails cannot be relaxed, and they work only in supported languages [S9, S13]. Apple also asks that nothing people typed stands in the instructions [S13]: the names of the family's foods and the wish are only in the question.
+- Apple's rules for acceptable use name neither children nor allergies nor nutrition [S13].
 - The context is 4,000 to 8,000 tokens for question and answer together, depending on the device and the OS. The app must read `contextSize` and `tokenCount(for:)` instead of assuming a number [S8, S11].
 - Images can be part of a prompt from iOS 27 (`Attachment`) [S4]. Apple's own guide names this use: "Identifying a list of items within a photo of a fridge to generate recipe ideas."
 - The model changes with OS updates, so prompts must be tested again for each version [S12].
@@ -427,7 +435,9 @@ Every value says "show", "absent" or "explain in the settings". Screens may not 
 
 **The gate was not passed** (2026-12-28, 27 photos, on a Mac; `docs/research/fridge-photo`). The best method, overlapping cut-outs with labels and text, found 17 of the 114 visible ingredients in the half of the photos kept for the test (15 %), and named 12 that were not there. Without any regard to wrong names it found 29 (25 %), with 63 wrong ones. The whole picture without cut-outs found none by its labels. The numbers of iPadOS 17 may differ, but the distance is large. So the app has no function for Vision's labels and no list that turns them into foods.
 
-As decided for this case, "Photo" is shown only where Apple's model or a provider can read the photo, and the wall iPad keeps speaking and typing.
+**Apple's language model is no photo reader either** (2026-12-28, on a Mac with macOS 27 and AFM 3 Core, the kind of model that an iPhone 17 has). With the 14 pictures and 114 visible ingredients of the tuning half, whole pictures gave 14 ingredients and 16 wrong names, in about 3 seconds each. Four overlapping cut-outs of each picture gave 26 and 37 wrong ones, in about 12 seconds. The gate asks for 57, with at most 11 wrong names beside them. The test half was not used. So PR 11 has no photo reader and none is planned.
+
+As decided for this case, "Photo" is shown only where a provider can read the photo (PR 15), and the wall iPad keeps speaking and typing.
 
 ## 7. Who may do what
 
@@ -519,7 +529,7 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 |---|---|---|---|
 | Suggestions, typing, pantry, leftovers | nothing | | none needed |
 | Speaking | nothing. Without recognition on the device there is no button | | the two iOS permissions |
-| Photo, read by Apple's model on the device | nothing | | camera permission. The photo is deleted afterwards |
+| Photo, read by Apple's model on the device: not built (6.1) | nothing | | |
 | New recipe or plan with Apple's model on the device | nothing | | a parent turns it on |
 | Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
 | New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same |
@@ -586,7 +596,7 @@ The text must say what `lib/ai/payload.ts` sends. When one of them changes, the 
 | Document | Change | With |
 |---|---|---|
 | `PRIVACY.md` and its copy `docs/privacy-policy.md` | "The app does not use your microphone" is no longer true. New rows for microphone and speech recognition | PR 8 |
-| The same, and the camera text in `app.config.ts` | Camera and photo rows name the fridge photo. PR 9 shows no "Photo", so nothing was untrue after it | PR 11, or 15 if that is first |
+| The same, and the camera text in `app.config.ts` | Camera and photo rows name the fridge photo. PR 9 shows no "Photo", so nothing was untrue after it | PR 15 |
 | The same | A new network item for each provider, the exception to "never uploaded" for a photo a parent sends, the Keychain item, the part about children | PR 12 to 16 |
 | `app.config.ts` | Microphone and speech texts. The camera text ends with "It is never uploaded"; from PR 15 on it must say "unless a parent chooses to send it to an AI provider" | PR 8, 9, 15 |
 | `store/app-privacy.md`, `store/data-safety.md` | One row per new request | PR 12 to 16 |
@@ -620,7 +630,13 @@ One request at a time. No automatic second try, because it costs the family mone
 
 ### 10.2 Apple's model on the device
 
-A local Expo module, `modules/openslate-foundation-models`, built like `modules/openslate-text-recognition`: it is optional, it is null where it does not exist, and the framework is linked weakly, because the app also runs on iPadOS 17. It offers `availability()`, `contextSize()`, `choose(...)`, `writeRecipe(...)` and, from iOS 27, `listFoods(photo)`. The safety check stays in TypeScript, so there is one check for all sources.
+A local Expo module, `modules/openslate-foundation-models`, built like `modules/openslate-text-recognition`: it is optional, it is null where it does not exist, and the framework is linked weakly, because the app also runs on iPadOS 17. PR 11 built `statusAsync()` (state, language, context size, name of the model), `writeRecipeAsync(id, instructions, prompt, limitSeconds)` and `cancelAsync(id)`. `choose(...)` would come with Apple's model in Plan my week. There is no photo part (6.1). The safety check stays in TypeScript, so there is one check for all sources.
+
+- **What builds it:** Xcode 27 with Swift 6.4 or later. An older compiler leaves the model out (`#if compiler(>=6.4)`), and the module then answers "unsupported" on every device. That is so in an EAS build with the `sdk-54` image, which has Xcode 26.
+- **One request at a time**, with a limit of 60 seconds. After a cancel a new request is "busy" until the model has really stopped.
+- **The form** is a schema made at run time: title, description, servings (1 to 12), 3 to 15 ingredients with amount, unit and food, 4 to 10 steps, and the mark `end` (6.1). `lib/ai/apple.ts` puts the three parts of an ingredient into one line, because the check and the recipe form read lines. A unit that says something twice is dropped only when it is a plain measure: the model also puts foods there, and the check has to see them. The servings stand in the description, as after an import.
+- **The rules of the family** are in the question by name. A name that cannot be put there whole stops the request.
+- **What it cannot do:** the model is small. On a Mac (M1 Max, macOS 27, AFM 3 Core) 36 of 40 recipes for made-up families passed the check, two runs of 20, in about 12 seconds each. All 40 answers had the mark `end`. Without the mark in the schema it was 54 of 60, so the mark costs nothing. The check threw away the others: tortillas for a gluten-free family, and a food in a step that was not in the list. Some steps read oddly ("chop the eggs"). The numbers of the iPhone 17 are still to be measured (#543; Settings, Recipe ideas, in a development build).
 
 For a plan it gets the 20 best recipes of flavor A, or fewer when `tokenCount(for:)` says that they do not fit. It answers three or four days at a time.
 
@@ -715,21 +731,20 @@ A device that receives a newer sync shape stops syncing until its app is updated
 7. What can I make: typing, chips, ideas; the recipe screen shows the same counts.
 8. Speech fake: "eggs, no milk, spinach" gives two chips and one "don't have".
 9. Photo fake: chips are corrected, the photo file is gone afterwards, the pantry is unchanged.
-10. iPad 6 facts: no AI button anywhere, no empty row, the sentence in the settings.
+10. iPad 6 facts: no AI button anywhere, no empty row, and no word about it in the settings.
 11. A generated recipe: the family's rules are shown by name, saving needs the box, also when nothing is listed, and a change takes the tick away; closing stores nothing; the saved one is marked and reaches a second device through the sync test driver.
 12. AI plan: consent, preview, answer, "Undo AI changes", withdrawal, and consent asked again after a change of provider.
 13. A child profile and a shared display: no request without the PIN, a new PIN prompt for each request, and no request at all on a shared display that has no PIN.
 14. Erase and restore remove the key. The key is in no backup.
 
-**On real devices, before the PR named is merged:**
+**On real devices, before the PR named is merged** (for PR 11 the owner's devices are needed, so these are in #543):
 
 | Check | Device | PR |
 |---|---|---|
 | Speed budgets of 4.7 with 300 recipes | iPad 6 | 3 |
 | The tile from 1.5 m, with a long title | iPad 6 | 4 |
 | `supportsOnDeviceRecognition` is true, in airplane mode, in the household's language, from 1 m with a fan running | iPad 6 and iPhone 17 | 8 |
-| New photos of fridges with the gate of 6.1, the time per photo and the memory use | iPhone 17 | 11 |
-| Availability in all states, `contextSize`, 20 recipes, 10 plans, airplane mode | iPhone 17 | 11 |
+| Availability in all states, `contextSize`, 20 recipes, airplane mode. 10 plans once Plan my week can use Apple's model | iPhone 17 | 11 |
 | The app starts with the new framework linked weakly | iPad 6 | 11 |
 | One real request of each kind, with the network traffic recorded and compared with 9.2 | both | 14, 15 |
 
@@ -751,7 +766,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 8. Speaking | A local speech module that can only work on the device, the splitter, permissions, policy | `modules/openslate-speech`, `lib/recipe-ideas/spoken.ts`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Journey 8. Works in airplane mode on both devices. No code path without `requiresOnDeviceRecognition` |
 | 9. Photo of the fridge, on the device | The measurement. Its gate failed, so the rest is only what PRs 11 and 15 share: the screen and the files, with nobody to read a photo and no button | `docs/research/fridge-photo`, `lib/recipe-ideas/{photo,photo-words,photo-reader}.ts`, `hooks/useFridgePhotos.ts`, `components/recipe-ideas/{PhotoSource,pickPhotos}` | opus | no | no | Gate of 6.1. Journey 9 with a stand-in for the reader. "Photo" is absent in this build |
 | 10. The check for generated recipes | `checkGeneratedRecipe`, the review form, the mark, the PIN for every request, a fake writer. Nothing visible in a release | `packages/shared/src/meal-planner/recipe-check.ts`, `app/recipe/new.tsx`, `lib/recipe-import/review.ts`, `components/recipe-ideas/AiMark.tsx`, `lib/pin-guard.ts` | opus | no | no | All allergy traps and broken answers. An error inside the check rejects |
-| 11. Apple's model on the device | The module, "New recipe", the photo list from iOS 27, the settings row | `modules/openslate-foundation-models`, `lib/ai/{types,apple,errors}.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/ideas.tsx`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
+| 11. Apple's model on the device | The module, "New recipe", the settings row, a measurement for development builds. No photo reader: the trial was far below the gate (6.1) | `modules/openslate-foundation-models`, `lib/ai/{apple,measure-apple}.ts`, `lib/recipe-ideas/{source,new-recipe-words}.ts`, `hooks/{useNewRecipe,useRecipeSource,useIdeaFacts}.ts`, `components/recipe-ideas/{NewRecipe,MeasureRecipes}.tsx`, `app/recipe/ideas.tsx`, `app/settings/recipe-ideas.tsx`, `PRIVACY.md`, `store/*` | opus | no | yes | Real iPhone 17 in airplane mode. The app starts on the iPad 6. Journeys 10 and 11 |
 | 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
 | 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/{consent,settings,setup,providers}.ts`, `hooks/{useAiParent,useAiSettingsRow}.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
@@ -772,7 +787,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 7 | 1, 2 | 3, 5, 6 |
 | 8, 9 | 5 | each other. Both touch `app.config.ts` and `PRIVACY.md`, so the second is rebased. One native build for both |
 | 10 | 2 | 3, 5, 6, 12 |
-| 11 | 5, 10. The photo part also needs the screen of 9 | 12, 13 |
+| 11 | 5, 10 | 12, 13 |
 | 13 | 10, 12 | 11 |
 | 14 | 7, 13, and 11 for Apple's model | 15 |
 | 15 | 5, 10, 13 | 14 |
@@ -878,3 +893,5 @@ All read on 2026-12-27.
 | S44 | Anthropic, Troubleshooting structured outputs: `https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting`, and Handling stop reasons: `https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons` |
 | S45 | Anthropic, Errors: `https://platform.claude.com/docs/en/api/errors`, and Rate limits: `https://platform.claude.com/docs/en/api/rate-limits` |
 | S46 | Anthropic, API keys: `https://platform.claude.com/docs/en/manage-claude/api-keys` |
+| S47 | Apple, maximumResponseTokens: `https://developer.apple.com/documentation/foundationmodels/generationoptions/maximumresponsetokens` (read on 2026-12-28, with S8, S9, S11 and S13 again, and compared with the interface file of the iOS 27.1 SDK in Xcode 27.1) |
+| S48 | Apple, LanguageModelError: `https://developer.apple.com/documentation/foundationmodels/languagemodelerror` (read on 2026-12-28) |

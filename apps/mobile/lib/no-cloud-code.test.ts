@@ -629,10 +629,18 @@ const AI_USERS = [
   AI_RUNTIME,
   // "Ask AI to change this plan": the panel shows it, and the hook asks for the PIN before every request.
   'components/meals/PlanAiPanel.tsx',
+  // Development builds only: made-up families and Apple's model on this device.
+  'components/recipe-ideas/MeasureRecipes.tsx',
   'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
+  // Only whether this build has AI (lib/ai/build.ts).
+  'hooks/useIdeaFacts.ts',
+  // Apple's model on this device. It uses lib/ai/apple.ts, which sends nothing, and asks for the PIN.
+  'hooks/useNewRecipe.ts',
   // Types of the writer it is given. It cannot make one.
   'lib/recipe-ideas/new-recipe.ts',
+  // Only whether this build has AI (lib/ai/build.ts).
+  'lib/recipe-ideas/source.ts',
 ]
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
 const AI_IMPORTS = new Set([
@@ -646,6 +654,8 @@ const AI_IMPORTS = new Set([
   // The plan and the food rules, for meal-plan-ai.ts. Both are pure.
   '../meal-plan/review',
   '../recipe-ideas/food-check',
+  // Apple's model on this device: a native module without a network request.
+  '../../modules/openslate-foundation-models',
 ])
 const FETCH_WORD = /(?<![\w$])fetch(?![\w$])/
 const GLOBAL_OBJECT = /(?<![.\w$])(?:globalThis|window|global|self)(?![\w$])/

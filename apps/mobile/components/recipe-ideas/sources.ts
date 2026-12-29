@@ -1,10 +1,11 @@
 /**
  * The other ways to add ingredients, and a new recipe from them (docs/specs/recipe-ideas.md 5.2).
  * "What can I make?" shows one only where `ideaCapabilities` says 'show' and a component is here.
- * `photo` has nobody to read a photo yet (lib/recipe-ideas/photo-reader.ts), so it is shown nowhere. PR 11 adds `newRecipe`.
+ * `photo` has nobody to read a photo yet (lib/recipe-ideas/photo-reader.ts), so it is shown nowhere.
  */
 import type { ComponentType } from 'react';
 import type { KnownNames } from '../../lib/recipe-ideas/chosen';
+import { NewRecipe } from './NewRecipe';
 import { PhotoSource } from './PhotoSource';
 import { SpeakSource } from './SpeakSource';
 
@@ -33,8 +34,14 @@ export interface PhotoSourceProps extends IngredientSourceProps {
   onSelect: () => void;
 }
 
+export interface NewRecipeProps {
+  chosen: readonly string[];
+  /** Names somebody said they don't have. The recipe should do without them. */
+  missing: readonly string[];
+}
+
 export const LATER_SOURCES: {
   speak?: ComponentType<SpeakSourceProps>;
   photo?: ComponentType<PhotoSourceProps>;
-  newRecipe?: ComponentType<{ chosen: readonly string[] }>;
-} = { speak: SpeakSource, photo: PhotoSource };
+  newRecipe?: ComponentType<NewRecipeProps>;
+} = { speak: SpeakSource, photo: PhotoSource, newRecipe: NewRecipe };

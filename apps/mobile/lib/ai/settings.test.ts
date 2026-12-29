@@ -119,6 +119,6 @@ describe('what was used this month', () => {
 
 it('no AI setting is in a backup', () => {
   const keys = Object.values(KV_KEYS).filter((k) => k.startsWith('ai.') || k === 'labs.ai')
-  expect(keys.sort()).toEqual(['ai.consent', 'ai.keySaved.anthropic', 'ai.model', 'ai.provider', 'ai.usage', 'labs.ai'])
+  expect(keys.sort()).toEqual(['ai.consent', 'ai.keySaved.anthropic', 'ai.model', 'ai.provider', 'ai.source', 'ai.usage', 'labs.ai'])
   expect(BACKUP_KV_KEYS.filter((k) => (keys as string[]).includes(k))).toEqual([])
 })

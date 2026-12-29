@@ -18,6 +18,8 @@ export interface IdeaFacts {
   /** The labels passed the quality gate of 6.1. They did not (docs/research/fridge-photo), so nothing sets it. */
   visionGate: boolean
   appleText: AppleTextModel
+  /** A parent turned it on: Settings, Recipe ideas (`ai.source`). */
+  appleOn: boolean
   /** Apple's model can read a photo (iOS 27, PR 11). */
   appleImage: boolean
   /** A provider of the family's own has a key on this device (PR 12 and 13). */
@@ -39,34 +41,40 @@ export interface IdeaCapabilities {
   photo: Shown
   newRecipe: Shown
   askAi: Shown
-  /** "Write recipes with": a row to choose, or a sentence that says why there is none. */
-  settingsRow: 'show' | 'explain'
+  /**
+   * What writes new recipes: a row to choose, or a sentence that says what to do first. 'absent' for a device that
+   * cannot have Apple's model, and for a child: nobody is told about something that will never be there.
+   */
+  settingsRow: 'show' | 'explain' | 'absent'
 }
 
 export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
   const shown = (yes: boolean): Shown => (yes ? 'show' : 'absent')
-  const apple = facts.appleText === 'available' && facts.language
+  const canWrite = facts.appleText === 'available' && facts.language
+  const apple = canWrite && facts.appleOn
   const provider = facts.provider && facts.labs
   // Text that a model writes, and anything sent out, needs a parent (section 7).
   const writes = facts.mayUseAi && (apple || provider)
+  const comes = facts.appleText === 'not_enabled' || facts.appleText === 'not_ready'
   return {
     speak: shown(facts.speech),
     photo: shown(facts.appleImage || (facts.vision && facts.visionGate) || (provider && facts.mayUseAi)),
     newRecipe: shown(writes),
     askAi: shown(writes),
-    settingsRow: facts.appleText === 'available' || facts.labs ? 'show' : 'explain',
+    settingsRow: !facts.mayUseAi ? 'absent' : canWrite || facts.labs ? 'show' : comes ? 'explain' : 'absent',
   }
 }
 
 /**
  * What holds before anybody asked the device, and for what this build does not have yet: something that can read a photo,
- * and a model (PRs 11 and 13). hooks/useIdeaFacts.ts adds the speech recognition that the device reports.
+ * and a provider (PR 13). hooks/useIdeaFacts.ts adds the speech recognition and the model that the device reports.
  */
 export const DEVICE_FACTS: Readonly<IdeaFacts> = Object.freeze({
   speech: false,
   vision: false,
   visionGate: false,
   appleText: 'unsupported',
+  appleOn: false,
   appleImage: false,
   provider: false,
   consent: false,

@@ -133,6 +133,9 @@ export function checkGeneratedRecipe(recipe: unknown, rules: FoodConstraints, op
   }
 }
 
+/** The rules by name, as the check compares them, to say them before a recipe is written. Throws when the check could not read them. */
+export const namedRules = (rules: FoodConstraints): NamedRules => familyRules(rules).named
+
 // --- the family's settings ------------------------------------------------------------------------------------
 
 interface Watch {

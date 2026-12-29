@@ -310,6 +310,16 @@ scene_delegate="$(plutil -extract UIApplicationSceneManifest.UISceneConfiguratio
   || die "$app has no scene manifest (UIApplicationSceneManifest), so iOS 27 would stop it at launch. Check modules/openslate-scene-delegate."
 [[ "$scene_delegate" == *.SceneDelegate ]] || die "$app names the scene delegate '$scene_delegate'; expected <module>.SceneDelegate."
 
+# FoundationModels exists from iOS 26 on. A hard link to it would stop the app at launch on an older system, so it
+# must be a weak one (modules/openslate-foundation-models). Prints the frameworks of $1 that are linked hard.
+hard_links() { otool -l "$1" | awk '$1 == "cmd" { hard = ($2 == "LC_LOAD_DYLIB") } $1 == "name" && hard { print $2 }'; }
+step "check the link to FoundationModels"
+links="$(hard_links "$app/$scheme")" || die "otool could not read $app/$scheme"
+[[ -n "$links" ]] || die "otool named no linked library of $app/$scheme, so the link to FoundationModels is not known."
+if grep -q '/FoundationModels\.framework/' <<<"$links"; then
+  die "$app links FoundationModels hard, so iOS 25 and older would stop it at launch."
+fi
+
 # What the signed app really claims (16.5, item 1): the profile and the
 # generated entitlements must agree with the flag before anything is installed.
 step "check the signed app's iCloud entitlements"

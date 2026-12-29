@@ -1,7 +1,7 @@
 /**
  * Recipes that an AI wrote (docs/specs/recipe-ideas.md 13): journey 11, the review form, and the part of journey 13
- * that this app has already, the PIN for each request. No screen starts a request yet, so the journeys call
- * `writeNewRecipe` with a fake writer and open the form with its draft, as the screen "New recipe" will.
+ * for the PIN of each request. The way from the button is in recipe-new.test.tsx. Here the journeys call
+ * `writeNewRecipe` with a fake writer and open the form with its draft.
  */
 import { pbkdf2 } from '@noble/hashes/pbkdf2'
 import { sha256 } from '@noble/hashes/sha2'
@@ -28,7 +28,7 @@ const NO_PEANUTS = { meal_plan: { exclude_ingredients: ['peanut'] } }
 const WITH_PASTE: RecipeAnswer = { ...GOOD_ANSWER, ingredients: [...GOOD_ANSWER.ingredients, '1 tbsp curry paste', '1 pinch asafoetida'] }
 const TICK = 'I checked the ingredients and the steps'
 
-/** What the coming screen does with the answer of a model. */
+/** What hooks/useNewRecipe.ts does with the answer of a model. */
 async function open(app: App, answer: RecipeAnswer): Promise<NewRecipeResult> {
   const { writeNewRecipe } = await import('../../lib/recipe-ideas/new-recipe')
   const { rulesForCheck } = await import('../../lib/recipe-ideas/food-check')

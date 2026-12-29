@@ -1,16 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DEVICE_FACTS, type IdeaFacts } from '../lib/recipe-ideas/capabilities';
+import { useHousehold } from '../contexts/HouseholdContext';
+import { aiInThisBuild } from '../lib/ai/build';
 import { logError } from '../lib/logger';
+import { showsAiButtons } from '../lib/recipe-ideas/ai-access';
+import { DEVICE_FACTS, type AppleTextModel, type IdeaFacts } from '../lib/recipe-ideas/capabilities';
+import { getOnDeviceModel, type ModelState } from '../modules/openslate-foundation-models';
 import { getSpeech } from '../modules/openslate-speech';
 import { useAppActive } from './useAppActive';
+import { useDeviceMode } from './useDeviceMode';
+import { useRecipeSource } from './useRecipeSource';
+
+const APPLE_TEXT: Readonly<Record<ModelState, AppleTextModel>> = {
+  available: 'available',
+  unsupported: 'unsupported',
+  notEligible: 'not_eligible',
+  notEnabled: 'not_enabled',
+  notReady: 'not_ready',
+};
 
 /**
  * What this device can do for recipe ideas, for `ideaCapabilities`. Speech counts only once the device has said that it
- * recognises speech without a server. It is asked again when the app comes back: iOS may have loaded the language.
+ * recognises speech without a server, and Apple's model only once the device has said that it is there. Both are asked
+ * again when the app comes back: iOS may have loaded the language or the model. A build without AI does not ask for the
+ * model at all, so it stays unsupported and no screen speaks of it.
  */
 export function useIdeaFacts(): IdeaFacts {
   const active = useAppActive();
+  const { currentMember } = useHousehold();
+  const { mode } = useDeviceMode();
+  const { source } = useRecipeSource();
   const [speech, setSpeech] = useState(false);
+  const [apple, setApple] = useState<Pick<IdeaFacts, 'appleText' | 'language'>>(DEVICE_FACTS);
 
   useEffect(() => {
     const native = getSpeech();
@@ -25,5 +45,23 @@ export function useIdeaFacts(): IdeaFacts {
     };
   }, [active]);
 
-  return useMemo(() => ({ ...DEVICE_FACTS, speech }), [speech]);
+  useEffect(() => {
+    const model = aiInThisBuild() ? getOnDeviceModel() : null;
+    if (!model || !active) return;
+    let current = true;
+    model.statusAsync().then(
+      ({ state, language }) => current && setApple({ appleText: APPLE_TEXT[state] ?? 'unsupported', language: language === true }),
+      (error) => logError('recipe-ideas', error, { op: 'model-status' }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [active]);
+
+  const appleOn = source === 'apple';
+  const mayUseAi = showsAiButtons(currentMember, mode);
+  return useMemo(
+    () => ({ ...DEVICE_FACTS, speech, appleText: apple.appleText, language: apple.language, appleOn, mayUseAi }),
+    [speech, apple, appleOn, mayUseAi],
+  );
 }

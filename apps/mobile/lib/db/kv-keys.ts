@@ -192,6 +192,11 @@ export const KV_KEYS = {
    */
   aiLabs: 'labs.ai',
   /**
+   * Settings > Recipe ideas > what writes new recipes: 'apple' for Apple's model on this device
+   * (lib/recipe-ideas/source.ts). Absent or anything else means off, the default. Not in BACKUP_KV_KEYS.
+   */
+  aiSource: 'ai.source',
+  /**
    * A parent's consent to send recipe data to an AI provider: JSON { provider, version, at }, where version is the
    * CONSENT_VERSION that was shown (lib/ai/guard.ts). Removed by Withdraw consent, by a change of the provider,
    * by a restore and by joining another household. Not in BACKUP_KV_KEYS.

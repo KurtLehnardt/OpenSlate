@@ -1,16 +1,24 @@
 import React, { useMemo } from 'react'
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { MeasureRecipes } from '../../components/recipe-ideas/MeasureRecipes'
 import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery'
+import { useAiParent } from '../../hooks/useAiParent'
+import { useIdeaFacts } from '../../hooks/useIdeaFacts'
 import { useIdeaSettings, useIdeaSettingsActions } from '../../hooks/useIdeaSettings'
+import { useRecipeSource } from '../../hooks/useRecipeSource'
 import { householdTodayKey } from '../../lib/dates'
+import { ideaCapabilities } from '../../lib/recipe-ideas/capabilities'
+import { SOURCE_HINT, SOURCE_LABEL, SOURCE_PIN_OFF, SOURCE_PIN_ON, sourceExplained } from '../../lib/recipe-ideas/new-recipe-words'
 import { dismissedOn } from '../../lib/recipe-ideas/store'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 
-/** Settings > Tasks & meals > Recipe ideas (docs/specs/recipe-ideas.md 5.7). It asks for no PIN: planning a meal asks for none. */
+const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true
+
+/** Settings > Tasks & meals > Recipe ideas (docs/specs/recipe-ideas.md 5.7). Planning a meal asks for no PIN, so only the switch for AI does. */
 export default function RecipeIdeasSettingsScreen() {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -19,6 +27,15 @@ export default function RecipeIdeasSettingsScreen() {
   const settings = useIdeaSettings()
   const { data: recipes } = useRecipesQuery()
   const { setEnabled, setNever, showAgain } = useIdeaSettingsActions()
+
+  const facts = useIdeaFacts()
+  const { settingsRow } = ideaCapabilities(facts)
+  const explained = settingsRow === 'explain' ? sourceExplained(facts.appleText) : null
+  const { source, setSource } = useRecipeSource()
+  const parent = useAiParent()
+  const writeWithApple = async (on: boolean) => {
+    if (await (on ? parent.request(SOURCE_PIN_ON) : parent.takeBack(SOURCE_PIN_OFF))) await setSource(on ? 'apple' : 'off')
+  }
 
   const never = useMemo(() => {
     const titles = new Map((recipes ?? []).map((r) => [r.id, r.title]))
@@ -39,6 +56,12 @@ export default function RecipeIdeasSettingsScreen() {
         />
       </View>
       {recipes?.length === 0 ? <Text style={styles.note}>Add a few recipes and OpenSlate can suggest dinner.</Text> : null}
+      {settingsRow === 'show' ? (
+        <View style={[styles.card, styles.next]}>
+          <ToggleRow label={SOURCE_LABEL} hint={SOURCE_HINT} value={source === 'apple'} onValueChange={(on) => void writeWithApple(on)} />
+        </View>
+      ) : null}
+      {explained ? <Text style={styles.note}>{explained}</Text> : null}
       {away > 0 ? (
         <View style={[styles.card, styles.next, styles.row]}>
           <Text style={styles.title}>{away === 1 ? '1 recipe is put aside for now.' : `${away} recipes are put aside for now.`}</Text>
@@ -64,7 +87,8 @@ export default function RecipeIdeasSettingsScreen() {
           ))}
         </View>
       )}
-      <Text style={styles.note}>These settings are for this device. They are kept in backups, but not what is put aside for now.</Text>
+      <Text style={styles.note}>These settings are for this device. They are kept in backups, but not what is put aside for now{settingsRow === 'show' ? ' and not the switch for Apple Intelligence' : ''}.</Text>
+      {isDevBuild && settingsRow === 'show' ? <MeasureRecipes /> : null}
     </ScrollView>
   )
 }

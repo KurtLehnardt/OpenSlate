@@ -470,11 +470,12 @@ export default function WhatCanIMakeScreen() {
                 ))}
                 <View style={styles.row}>
                   <ImportButton host="manager" text="Import a recipe" style={styles.tall} />
-                  {can.newRecipe === 'show' && NewRecipe ? <NewRecipe chosen={shown.chosen} /> : null}
                 </View>
               </>
             ) : null}
             {found.empty === 'error' ? <Text style={styles.message}>Could not look for recipes.</Text> : null}
+            {/* Below the family's own recipes: those come first. */}
+            {can.newRecipe === 'show' && NewRecipe && shown.chosen.length > 0 ? <NewRecipe chosen={shown.chosen} missing={missing} /> : null}
           </View>
         ) : null}
 
