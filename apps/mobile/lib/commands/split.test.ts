@@ -54,6 +54,7 @@ describe('splitItems', () => {
     ['apples and gluten free bread', ['Apples', 'Gluten free bread']],
     ['almond milk and gluten free bread', ['Almond milk', 'Gluten free bread']],
     ['milk, eggs and gluten free bread', ['Milk', 'Eggs', 'Gluten free bread']],
+    ['milk and some free range eggs', ['Milk', 'Some free range eggs']],
     ['milk and free range eggs', ['Milk', 'Free range eggs']],
     ['peanut and jelly', ['Peanut', 'Jelly']],
     // Amounts.
@@ -61,6 +62,7 @@ describe('splitItems', () => {
     ['a pound and a quarter of ham and milk', ['A pound and a quarter of ham', 'Milk']],
     ['two pounds of beef, a pound and a half', ['Two pounds of beef', 'A pound and a half']],
     ['a dozen and a half eggs', ['A dozen and a half eggs']],
+    ['a dozen and two lemons', ['A dozen', 'Two lemons']],
     ['a dozen and milk', ['A dozen', 'Milk']],
     ['two and three quarters pounds of ham', ['Two and three quarters pounds of ham']],
     ['one hundred and fifty grams of cheese', ['One hundred and fifty grams of cheese']],
