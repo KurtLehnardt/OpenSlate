@@ -170,6 +170,8 @@ this in one pull request:
   ([upcoming requirements](https://developer.apple.com/news/upcoming-requirements/)).
 - `EXPO_PUBLIC_IOS_APP_STORE_ID` in the production environment, once the app is public.
   The app then opens its own page in the App Store and not a search.
+- Recipes by Apple's on-device model need Xcode 27 with Swift 6.4. In an EAS build with the
+  `sdk-54` image the module reports "unsupported" on every device, so nothing is shown.
 - #268: an error log with a Send report button changes the privacy answers.
 
 ## Reference
