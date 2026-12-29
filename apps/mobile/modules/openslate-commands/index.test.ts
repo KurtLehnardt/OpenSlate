@@ -49,6 +49,19 @@ describe('commands from Swift', () => {
     expect(native.answer.mock.calls[1]).toEqual(['a', 'first'])
   })
 
+  it('says in the startup trace that the app was started for a command, once, and only before there is a view', async () => {
+    const trace = await import('../../lib/startup/trace')
+    const steps = () => trace.traceEntries().map((e) => e.step)
+    commands.startCommands(native)
+    trace.mark('router-entry-loaded')
+    native.ask('1', 'test.word')
+    native.ask('2', 'test.word')
+    expect(steps()).toEqual(['router-entry-loaded', 'command'])
+    trace.mark('first-screen')
+    native.ask('3', 'test.word')
+    expect(steps()).toEqual(['router-entry-loaded', 'command', 'first-screen'])
+  })
+
   it.each([
     ['throws', () => { throw new Error('milk') }],
     ['rejects', () => Promise.reject(new Error('milk'))],

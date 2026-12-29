@@ -95,8 +95,18 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
       /func startReactHost\([^{]*\{\s*guard let rootViewFactory = reactNativeFactory\?\.rootViewFactory, rootViewFactory\.value\(forKey: "reactHost"\) == nil else \{\s*return false\s*\}\s*rootViewFactory\.initializeReactHost\(launchOptions: launchOptions\)\s*return true/
     )
     const show = swift.slice(swift.indexOf('func showReact('), swift.indexOf('class SceneDelegate'))
-    expect(show).toMatch(/startReactHost\(launchOptions: launchOptions\)\s*let rootView = rootViewFactory\.superView\(withModuleName: "main"/)
+    expect(show).toMatch(/let hostRanBefore = !startReactHost\(launchOptions: launchOptions\)\s*let rootView = rootViewFactory\.superView\(withModuleName: "main"/)
     expect(show).toMatch(/window\.rootViewController = controller\s*window\.makeKeyAndVisible\(\)/)
+  })
+
+  it('reports the frame of the window to React Native only when the host ran before the view (#556)', async () => {
+    const swift = code((await generated(flag)).appDelegate)
+    expect(swift).toMatch(/window\.makeKeyAndVisible\(\)\s*if hostRanBefore \{ reportFrame\(of: window\) \}/)
+    expect(swift.match(/reportFrame\(of: /g)).toHaveLength(1)
+    // One observation, outside of the classes: a new one replaces it, and a dropped scene does not end it.
+    expect(swift).toMatch(/^@MainActor private var windowFrameObservation: NSKeyValueObservation\?$/m)
+    expect(swift).toMatch(/windowFrameObservation = window\.observe\(\\\.frame\)/)
+    expect(swift).toMatch(/guard UIApplication\.shared\.applicationState != \.background else \{ return \}\s*NotificationCenter\.default\.post\(\s*name: \.RCTUserInterfaceStyleDidChange,/)
   })
 
   it('shows the app when its scene comes to the foreground, once, and starts nothing for a scene in the background (#556)', async () => {
@@ -208,6 +218,14 @@ describe('what the start relies on in Expo and React Native', () => {
     expect(source('expo/ios/AppDelegates/EXReactRootViewFactory.h')).toContain('superViewWithModuleName:')
     // The reason for showReact. When this is gone, startReactNative can be used again.
     expect(source('expo/ios/AppDelegates/ExpoAppDelegate.swift')).toContain('assert(rootViewFactory.value(forKey: "reactHost") == nil')
+  })
+
+  it('React Native watches the window that is there when JavaScript starts, and reads the size again on the notification', () => {
+    const info = source('react-native/React/CoreModules/RCTDeviceInfo.mm')
+    // The reason for reportFrame. When React Native looks for the window later, it can go.
+    expect(info).toMatch(/_applicationWindow = RCTKeyWindow\(\);\s*\[_applicationWindow addObserver:self/)
+    expect(info).toMatch(/selector:@selector\(interfaceFrameDidChange\)\s*name:RCTUserInterfaceStyleDidChangeNotification/)
+    expect(source('react-native/React/CoreModules/RCTAppearance.mm')).toContain('userInfo[RCTUserInterfaceStyleDidChangeNotificationTraitCollectionKey]')
   })
 
   it('the router reads the first link from expo-linking, which knows it also when the host ran before the scene', () => {

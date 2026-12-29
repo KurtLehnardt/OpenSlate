@@ -17,7 +17,9 @@
  * PRIVACY.md promises only for the open app.
  *   - AppDelegate.startReactHost() starts JavaScript without a view, once, for whoever
  *     asks first;
- *   - AppDelegate.showReact(in:) puts the app's view on that host.
+ *   - AppDelegate.showReact(in:) puts the app's view on that host. When the host ran
+ *     first, it also tells React Native about each new size of the window, because
+ *     RCTDeviceInfo watches only a window that is there when JavaScript starts.
  *
  * With scenes, iOS gives links, user activities and the four life cycle events to
  * the scene delegate only. The class hands them to the AppDelegate methods that
@@ -67,6 +69,9 @@ const NEW_START = `    // SceneDelegate (below) makes the window and starts Reac
 
 const SCENE_DELEGATE = `
 ${SCENE_BEGIN} (modules/openslate-scene-delegate/app.plugin.js)
+/// Kept here, and not in the scene delegate: iOS can drop a scene while the app and its window live on.
+@MainActor private var windowFrameObservation: NSKeyValueObservation?
+
 extension AppDelegate {
   /// Starts React Native's JavaScript without a view, unless it runs already. The scene delegate
   /// and the App Intents both call it, in any order. True when this call started it.
@@ -90,12 +95,32 @@ extension AppDelegate {
     guard let reactNativeDelegate, let rootViewFactory = reactNativeFactory?.rootViewFactory as? ExpoReactRootViewFactory else {
       fatalError("AppDelegate couldn't show React Native because its factory isn't Expo's.")
     }
-    startReactHost(launchOptions: launchOptions)
+    let hostRanBefore = !startReactHost(launchOptions: launchOptions)
     let rootView = rootViewFactory.superView(withModuleName: "main", initialProperties: nil, launchOptions: launchOptions)
     let controller = reactNativeDelegate.createRootViewController()
     reactNativeDelegate.setRootView(rootView, toRootViewController: controller)
     window.rootViewController = controller
     window.makeKeyAndVisible()
+    if hostRanBefore { reportFrame(of: window) }
+  }
+
+  /// Tells React Native about each new frame of \`window\`. RCTDeviceInfo looks for the key window once, when
+  /// JavaScript starts, and watches its frame. Without a window then, an iPad that is turned would keep the old
+  /// Dimensions. RCTDeviceInfo reads the size again on this notification, and RCTAppearance reads the appearance
+  /// from its trait collection. As in React Native, nothing is posted in the background: iOS changes the window
+  /// there for its pictures of the app.
+  @MainActor
+  private func reportFrame(of window: UIWindow) {
+    windowFrameObservation = window.observe(\\.frame) { window, _ in
+      MainActor.assumeIsolated {
+        guard UIApplication.shared.applicationState != .background else { return }
+        NotificationCenter.default.post(
+          name: .RCTUserInterfaceStyleDidChange,
+          object: window,
+          userInfo: [RCTUserInterfaceStyleDidChangeNotificationTraitCollectionKey: window.traitCollection]
+        )
+      }
+    }
   }
 }
 

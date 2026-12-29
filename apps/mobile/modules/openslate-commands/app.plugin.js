@@ -5,11 +5,11 @@
  * what the intents and JavaScript share.
  *
  * Today there is one such file, the test intent. app.config.ts passes `{ testIntent }` from OPENSLATE_TEST_INTENT.
- * Without it this plugin changes nothing.
+ * Without it this plugin takes the file out of an ios folder that an earlier prebuild left with it.
  *
  * AppIntents.framework exists from iOS 16 on and the app starts on 15.1, so it is linked weakly.
  */
-const { copyFileSync } = require('node:fs')
+const { copyFileSync, rmSync } = require('node:fs')
 const { join } = require('node:path')
 const { IOSConfig, withDangerousMod, withXcodeProject } = require('expo/config-plugins')
 
@@ -28,21 +28,35 @@ function addToAppTarget(project, projectName, files) {
   return project
 }
 
+/** The Xcode project without the test intent of an earlier prebuild, and without the framework that only it needs. */
+function removeTestIntent(project, projectName) {
+  const filepath = `${projectName}/${TEST_INTENT}`
+  if (!project.hasFile(filepath)) return project
+  const target = IOSConfig.XcodeUtils.getApplicationNativeTarget({ project, projectName }).uuid
+  project.removeSourceFile(filepath, { target }, project.findPBXGroupKey({ name: projectName }))
+  project.removeFramework('AppIntents.framework', { target })
+  return project
+}
+
 function withCommands(config, { testIntent = false } = {}) {
   const files = testIntent ? [TEST_INTENT] : []
-  if (files.length === 0) return config
   config = withDangerousMod(config, [
     'ios',
     (c) => {
-      for (const file of files) copyFileSync(join(SOURCE_DIR, file), join(c.modRequest.platformProjectRoot, c.modRequest.projectName, file))
+      const target = (file) => join(c.modRequest.platformProjectRoot, c.modRequest.projectName, file)
+      for (const file of files) copyFileSync(join(SOURCE_DIR, file), target(file))
+      if (!testIntent) rmSync(target(TEST_INTENT), { force: true })
       return c
     },
   ])
   return withXcodeProject(config, (c) => {
-    c.modResults = addToAppTarget(c.modResults, c.modRequest.projectName, files)
+    c.modResults = testIntent
+      ? addToAppTarget(c.modResults, c.modRequest.projectName, files)
+      : removeTestIntent(c.modResults, c.modRequest.projectName)
     return c
   })
 }
 
 module.exports = withCommands
 module.exports.addToAppTarget = addToAppTarget
+module.exports.removeTestIntent = removeTestIntent

@@ -9,6 +9,8 @@
  * (lib/startup/native-startup.test.ts).
  */
 
+import { lastMark, mark } from '../../lib/startup/trace'
+
 /** `payload` is what the intent sent, JSON or empty. The answer is the text for the intent. */
 export type CommandHandler = (payload: string) => string | Promise<string>
 
@@ -69,7 +71,12 @@ function load(): CommandsModule | null {
 export function startCommands(native: CommandsModule | null = load()): void {
   if (started || !native) return
   try {
-    native.addListener('onCommand', (request) => void run(native, request))
+    native.addListener('onCommand', (request) => {
+      // No step since the bundle loaded, so there is no view yet. Without this line the startup trace of a start for
+      // a command would look like a start that got stuck.
+      if (lastMark() === 'router-entry-loaded') mark('command', 'started for a command, no view yet')
+      void run(native, request)
+    })
     started = true
   } catch {
     // Without a listener every command ends at Swift's time limit. The app itself is not affected.

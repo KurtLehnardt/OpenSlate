@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -79,15 +80,83 @@ describe('the config plugin', () => {
   const plugin = require('./app.plugin.js') as {
     (config: object, props?: { testIntent?: boolean }): { mods?: { ios?: Record<string, unknown> } }
     addToAppTarget(project: object, projectName: string, files: string[]): object
+    removeTestIntent(project: object, projectName: string): object
+  }
+  const folders: string[] = []
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
+  })
+
+  /** The parts of a generated Xcode project that the plugin reads. */
+  const emptyProject = () => {
+    const root = mkdtempSync(join(tmpdir(), 'commands-plugin-'))
+    folders.push(root)
+    const file = join(root, 'project.pbxproj')
+    writeFileSync(
+      file,
+      `// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  objectVersion = 46;
+  objects = {
+/* Begin PBXBuildFile section */
+/* End PBXBuildFile section */
+/* Begin PBXFileReference section */
+/* End PBXFileReference section */
+/* Begin PBXFrameworksBuildPhase section */
+    F1 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; files = ( ); };
+/* End PBXFrameworksBuildPhase section */
+/* Begin PBXGroup section */
+    G1 = {isa = PBXGroup; children = ( G2 /* OpenSlate */, G3 /* Frameworks */, ); sourceTree = "<group>"; };
+    G2 /* OpenSlate */ = {isa = PBXGroup; children = ( ); name = OpenSlate; sourceTree = "<group>"; };
+    G3 /* Frameworks */ = {isa = PBXGroup; children = ( ); name = Frameworks; sourceTree = "<group>"; };
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+    T1 /* OpenSlate */ = {isa = PBXNativeTarget; buildPhases = ( S1 /* Sources */, F1 /* Frameworks */, ); name = OpenSlate; productType = "com.apple.product-type.application"; };
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+    P1 /* Project object */ = {isa = PBXProject; mainGroup = G1; targets = ( T1 /* OpenSlate */, ); };
+/* End PBXProject section */
+/* Begin PBXSourcesBuildPhase section */
+    S1 /* Sources */ = {isa = PBXSourcesBuildPhase; files = ( ); };
+/* End PBXSourcesBuildPhase section */
+  };
+  rootObject = P1 /* Project object */;
+}
+`
+    )
+    return (require('xcode') as { project(file: string): { parseSync(): { writeSync(): string } } }).project(file).parseSync()
   }
 
-  afterEach(() => vi.unstubAllEnvs())
+  it('adds the test intent with its flag, and takes it out of the same project without the flag', () => {
+    const project = emptyProject()
+    const before = project.writeSync()
+    plugin.addToAppTarget(project, 'OpenSlate', ['OpenSlateTestIntent.swift'])
+    expect(project.writeSync()).toMatch(/OpenSlateTestIntent\.swift in Sources/)
+    expect(project.writeSync()).toMatch(/AppIntents\.framework in Frameworks \*\/;? = \{[^\n]*Weak/)
+    plugin.removeTestIntent(project, 'OpenSlate')
+    expect(project.writeSync()).toBe(before)
+    // Nothing to remove: the project stays as it is.
+    plugin.removeTestIntent(project, 'OpenSlate')
+    expect(project.writeSync()).toBe(before)
+  })
 
-  it('changes nothing without the test intent', () => {
-    const config = { name: 'OpenSlate', slug: 'skylite' }
-    expect(plugin(config)).toBe(config)
-    expect(plugin(config, { testIntent: false })).toBe(config)
-    expect(Object.keys(plugin(config, { testIntent: true }).mods?.ios ?? {}).sort()).toEqual(['dangerous', 'xcodeproj'])
+  it('copies the file with the flag, and deletes it from an existing ios folder without the flag', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'commands-plugin-'))
+    folders.push(root)
+    mkdirSync(join(root, 'OpenSlate'))
+    writeFileSync(join(root, 'OpenSlate/AppDelegate.swift'), '')
+    const prebuild = async (testIntent: boolean) => {
+      const config = plugin({ name: 'OpenSlate', slug: 'skylite' }, { testIntent })
+      const mod = config.mods!.ios!.dangerous as (c: object) => Promise<unknown>
+      await mod({ ...config, modRequest: { platform: 'ios', modName: 'dangerous', platformProjectRoot: root, projectName: 'OpenSlate' }, modResults: {} })
+      return readdirSync(join(root, 'OpenSlate'), { recursive: true }).sort()
+    }
+    expect(await prebuild(false)).toEqual(['AppDelegate.swift'])
+    expect(await prebuild(true)).toEqual(['AppDelegate.swift', 'OpenSlateTestIntent.swift'])
+    expect(await prebuild(false)).toEqual(['AppDelegate.swift'])
   })
 
   it('app.config.ts passes OPENSLATE_TEST_INTENT on, and refuses it in the store build', async () => {
