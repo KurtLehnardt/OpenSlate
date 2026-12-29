@@ -38,6 +38,12 @@ function PlanSlotRowComponent({ row, busy, onAction }: PlanSlotRowProps) {
           {row.title ?? (row.status === 'skipped' ? 'Left empty' : 'Nothing planned')}
         </Text>
         {past ? <Text style={styles.detail}>Past, not planned</Text> : null}
+        {row.byAi ? (
+          <View style={styles.titleLine}>
+            <Ionicons name="sparkles-outline" size={14} color={colors.textSecondary} />
+            <Text style={styles.byAi}>Changed by AI</Text>
+          </View>
+        ) : null}
         {row.replacesTitle ? (
           <Text style={styles.detail}>Replaces {row.replacesTitle}</Text>
         ) : null}
@@ -106,6 +112,7 @@ const makeStyles = (colors: Palette) =>
     titleMuted: { color: colors.textSecondary, fontWeight: '400' },
     detail: { fontSize: 13, color: colors.textSecondary },
     reason: { fontSize: 13, color: colors.textSecondary },
+    byAi: { fontSize: 13, fontWeight: '600', color: colors.textSecondary },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     button: {
       minHeight: MIN_TAP_TARGET,

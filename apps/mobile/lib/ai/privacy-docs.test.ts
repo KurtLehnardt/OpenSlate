@@ -74,15 +74,24 @@ describe('the privacy documents and the AI provider', () => {
     expect(/^## AI is not in this version$/m.test(documents.appPrivacy)).toBe(off)
   })
 
-  // The documents promise that only the key is sent. The first screen that asks the guard for a writer must fail
-  // here, so that its pull request changes them.
-  it('say that only the key is sent, as long as no screen uses a writer', () => {
+  // The documents name each request. The next screen that asks the guard for a writer must fail here, so that its pull
+  // request changes them.
+  it('name the change of a meal plan, the one use of a writer, and say that there is no other', () => {
     const mobile = join(repo, 'apps/mobile')
     const users = ['app', 'components', 'hooks', 'lib', 'contexts']
       .flatMap((dir) => readdirSync(join(mobile, dir), { recursive: true }).map((f) => join(dir, String(f))))
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('lib/ai/'))
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
-    expect(users).toEqual([])
-    expect(documents.policy).toContain('No screen of this version sends anything else to Anthropic.')
+    expect(users).toEqual(['hooks/useAiPlan.ts'])
+    expect(documents.policy).toContain('These two are the only requests that this version sends to Anthropic.')
+    // What the consent text says about a plan (lib/ai/consent.ts).
+    for (const text of [documents.policy, documents.dataSafety]) {
+      expect(text).toMatch(/titles, main ingredients and general tags of up to 60/)
+      expect(text).toMatch(/[Aa]llergy and diet settings[^.]* are not sent/)
+    }
+    expect(read('docs/privacy-policy.md')).toBe(documents.policy)
+    // The owner's decision before a version with AI is submitted stays in sight, and nothing says that only a key is sent.
+    expect(documents.appPrivacy).toContain('Before a version with AI is submitted, the owner decides')
+    expect(Object.values(documents).join()).not.toMatch(/only tests a key|only request is Test key|No screen sends anything else yet/)
   })
 })

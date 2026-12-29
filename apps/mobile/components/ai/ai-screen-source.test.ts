@@ -9,7 +9,7 @@ const read = (f: string) =>
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|\s)\/\/.*$/gm, '$1')
 const SCREEN = 'app/settings/ai.tsx'
-const FILES = [SCREEN, 'components/ai/AiConsentSheet.tsx', 'components/ai/ProviderPicker.tsx', 'components/ai/aiRuntime.ts', 'hooks/useAiParent.ts', 'hooks/useAiSettingsRow.ts']
+const FILES = [SCREEN, 'components/ai/AiConsentSheet.tsx', 'components/ai/ProviderPicker.tsx', 'components/ai/aiRuntime.ts', 'hooks/useAiParent.ts', 'hooks/useAiPlan.ts', 'hooks/useAiSettingsRow.ts', 'components/meals/PlanAiPanel.tsx']
 
 describe('the AI settings', () => {
   it.each(FILES)('%s has no React Query, no console, no route parameters and no browser inside the app', (file) => {

@@ -159,9 +159,12 @@ above do not cover AI.
 
 Before a version with AI is submitted, the owner decides whether to declare more:
 
-- **While the app only tests a key**, it sends Anthropic the user's own API key and
-  what iOS adds to every request. That changes no answer.
-- **Once it sends recipes, diets, foods to leave out or a photo:** one reading is
+- **The test of a key** sends Anthropic the user's own API key and what iOS adds to
+  every request. That changes no answer.
+- **"Ask AI to change this plan"** (#88) also sends titles, main ingredients and general
+  tags of recipes, and the wish that was typed. It sends no diets, foods to leave out or
+  photos. A later feature may.
+- **For recipes, diets, foods to leave out or a photo:** one reading is
   that nothing is declared, because Apple's "third-party partners" are vendors whose
   code is in the app, none of Anthropic's code is, and the family has its own contract
   with Anthropic. The cautious reading is to declare Other User Content, Health if
