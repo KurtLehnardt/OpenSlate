@@ -92,9 +92,12 @@ const AUTO_MARGINS: Insets = { left: BURN_IN_MARGIN, top: BURN_IN_MARGIN, right:
  * (lib/screensaver/presented.ts). The Modal stays mounted (hidden it renders
  * nothing) so onDismiss can tell the presentation gate when it is gone.
  *
- * A Modal is a separate native window: the root touch listener never sees
- * touches in it, so the overlay dismisses itself. The tap that dismisses it
- * begins in this window, so nothing below sees it. While it shows the status
+ * The overlay dismisses itself. It must not have the root touch listener
+ * above it in the component tree: a Modal is a separate native window, but
+ * React Native dispatches touches along component parents, so that listener
+ * would take the overlay down at finger-down (ScreensaverProvider renders the
+ * overlay beside it). A tap dismisses when the finger comes up and the whole
+ * touch is in this window, so nothing below is pressed. While it shows the status
  * bar is hidden, VoiceOver is told once, and accessibilityViewIsModal keeps
  * VoiceOver inside it.
  *

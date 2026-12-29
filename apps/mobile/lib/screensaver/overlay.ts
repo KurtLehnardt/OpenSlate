@@ -12,9 +12,12 @@
  * never shown (lib/screensaver/presented.ts). Conversely, something asking to
  * present while the overlay is up dismisses the overlay first.
  *
- * A Modal is its own native window, so touches inside it do NOT reach the
- * root view's onTouchStartCapture (components/display/ScreensaverProvider).
- * The overlay therefore dismisses itself from its own touch handlers.
+ * A Modal is its own native window, but React Native dispatches touches along
+ * the component parents: a touch inside a Modal DOES reach the handlers of its
+ * ancestors in the tree. So the overlay is rendered beside the root view that
+ * listens with onTouchStartCapture, not inside it
+ * (components/display/ScreensaverProvider), and dismisses itself from its own
+ * touch handlers.
  */
 import type { IdleSnapshot } from './idle'
 
