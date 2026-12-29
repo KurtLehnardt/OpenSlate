@@ -57,6 +57,27 @@ describe('pictures that stay for a service', () => {
     expect(discarded).toEqual(['c', 'a', 'b', 'd'])
   })
 
+  it('are removed after reading when the app went to the background during it, and stay again the next time', async () => {
+    const { session, discarded, endRead } = makeSession({}, () => true)
+    session.add(['a', 'b', 'c'])
+    const all = session.readWaiting()
+    await endRead()
+    session.discardRead()
+    // The reader needs the picture of "b" until it is done.
+    expect(discarded).toEqual(['a'])
+    await endRead()
+    await endRead()
+    await all
+    expect(discarded).toEqual(['a', 'b', 'c'])
+    expect(session.get().map((p) => [p.state, p.uri])).toEqual([['read', null], ['read', null], ['read', null]])
+
+    session.add(['d'])
+    const next = session.readWaiting()
+    await endRead()
+    await next
+    expect(session.get().at(-1)).toMatchObject({ state: 'read', uri: 'd' })
+  })
+
   it('go with their page and with the screen', async () => {
     const { session, discarded, endRead } = makeSession({}, () => true)
     session.add(['a', 'b'])

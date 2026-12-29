@@ -44,7 +44,10 @@ export interface PhotoPages {
   remove(id: number): void
   /** Reads every page that waits. A second call while one runs does nothing. */
   readWaiting(): Promise<void>
-  /** Removes the pictures of the pages that were read. Their text stays, and a page that waits keeps its picture. */
+  /**
+   * Removes the pictures of the pages that were read. Their text stays, and a page that waits keeps its picture. While
+   * pages are read, those that are not finished lose theirs after they were read, whatever `keep` says.
+   */
   discardRead(): void
   /** Removes every picture. Nothing can be added afterwards. */
   close(): void
@@ -55,6 +58,8 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
   let nextId = 1
   let closed = false
   let running = false
+  /** `discardRead` was called since the pages began to be read. */
+  let keepNone = false
   const listeners = new Set<() => void>()
 
   const set = (next: readonly PhotoPage[]) => {
@@ -95,6 +100,7 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
     async readWaiting() {
       if (running) return
       running = true
+      keepNone = false
       try {
         for (;;) {
           const page = pages.find((p) => p.state === 'waiting')
@@ -110,7 +116,7 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
           // The page may be gone by now; its picture then went with it.
           const now = pages.find((p) => p.id === page.id)
           if (!now) continue
-          if (!deps.keep?.()) {
+          if (keepNone || !deps.keep?.()) {
             drop(now)
             done.uri = null
           }
@@ -121,6 +127,7 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
       }
     },
     discardRead() {
+      keepNone = true
       const kept = pages.filter((p) => p.uri !== null && !isUnread(p))
       if (kept.length === 0) return
       kept.forEach(drop)

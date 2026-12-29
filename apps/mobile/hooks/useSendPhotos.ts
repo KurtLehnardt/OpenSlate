@@ -30,7 +30,7 @@ const failed = (text: string) => ({ kind: 'failed', text }) as const
  * The only way a photo leaves the device (lib/recipe-ideas/not-reachable.test.ts): photos in one request to the family's
  * AI service. In this order: the smaller copies are made, a parent agrees to the consent text when there is none for this
  * service, sees the copies and agrees to send them, enters the PIN, and one request goes out. Nothing of it is remembered
- * for the next photo. The copies are deleted on every way out. The caller aborts `signal` on Cancel, when the app goes to
+ * for the next photo. The copies are deleted on every way out, and at once when `signal` is aborted. The caller aborts `signal` on Cancel, when the app goes to
  * the background and when its screen closes; it keeps the originals or deletes them.
  */
 export function useSendPhotos() {
@@ -61,6 +61,11 @@ export function useSendPhotos() {
   const send = useCallback(
     async <K extends PhotoTask>(task: K, uris: readonly string[], signal: AbortSignal): Promise<PhotosResult<K>> => {
       const files: PhotoFile[] = []
+      const deleteCopies = () => {
+        for (const { uri } of files) deleteFileQuietly(uri)
+      }
+      // Not only at the end: the PIN pad can stay up for as long as the app is in the background.
+      signal.addEventListener('abort', deleteCopies)
       try {
         const d = await getDb()
         const to = await readAiReceiver(d)
@@ -96,11 +101,15 @@ export function useSendPhotos() {
         // Nobody tapped Cancel: the consent was withdrawn, or the switch went off.
         return failed((result.code === 'cancelled' && writerWords(to).stopped) || result.message)
       } catch (error) {
+        // The copies are gone then, so whatever needed one failed.
+        if (signal.aborted) return STOPPED
         logError('ai-photo', error, { op: 'send' })
-        return signal.aborted ? STOPPED : failed(AI_ERRORS.not_prepared)
+        return failed(AI_ERRORS.not_prepared)
       } finally {
         setAsking(null)
-        for (const { uri } of files) deleteFileQuietly(uri)
+        signal.removeEventListener('abort', deleteCopies)
+        // Again after an abort: a copy can have been finished since.
+        deleteCopies()
       }
     },
     [ask, parent],

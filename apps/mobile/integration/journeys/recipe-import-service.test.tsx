@@ -11,6 +11,8 @@ import type { App } from '../harness/app'
 import type { AppStateName } from '../harness/world'
 import { answerOf, consent, KEY, kv, launch, pinIfAsked, type Fake } from './ai-settings-kit'
 
+/** Set by a test that looks at the moment when the device reads a page. */
+let deviceReads: Promise<void> | null = null
 const DEVICE: Record<string, string[]> = {
   'card.jpg': ['Plvm cake', 'Ingredients', '500 g plvms', '1 egg', 'Method', '1. Mix it.'],
   'back.jpg': ['2. Bake it for 40 minutes.'],
@@ -42,6 +44,7 @@ async function openImport(photos: string[], { kv: more = {}, ...over }: Over = {
         if (!fakeFs().files.has(uri)) throw new Error('no such file')
         const name = uri.split('/').pop()!
         reads.push(name)
+        await deviceReads
         return { width: 3000, height: 4000, blocks: DEVICE[name].map((text, i) => ({ text, x: 0.1, y: 0.1 + i * 0.03, width: 0.8, height: 0.02 })) }
       },
     },
@@ -271,6 +274,35 @@ describe('no photo stays behind', () => {
     expect(pictures()).toEqual([])
     await appState(app, 'active')
     expect(app.screen.text()).toContain('The request was stopped, because OpenSlate was not in front. It may still be billed.')
+  })
+
+  it('in the background while the device reads it, and the text still comes', async () => {
+    let done = () => {}
+    deviceReads = new Promise((resolve) => (done = resolve))
+    const app = await openImport(['card.jpg'])
+    await appState(app, 'background')
+    await act(async () => done())
+    deviceReads = null
+    await settle(app)
+    expect(pictures()).toEqual([])
+    await appState(app, 'active')
+    expect(box(app)).toContain('Plvm cake')
+    expect(app.screen.text()).toContain('To read it with Claude, remove the page and add its photo again.')
+  })
+
+  it('in the background while the PIN pad is up', async () => {
+    const app = await openImport(['card.jpg', 'back.jpg'], { mode: 'shared' })
+    await app.press(READ_WITH)
+    await settle(app)
+    await app.press('Send photos')
+    await settle(app)
+    expect(smaller()).toHaveLength(2)
+    await appState(app, 'background')
+    expect(pictures()).toEqual([])
+    await appState(app, 'active')
+    await pinIfAsked(app)
+    await settle(app)
+    expect(requests()).toEqual([])
   })
 
   it('when the screen closes, before the service was asked and while it reads', async () => {

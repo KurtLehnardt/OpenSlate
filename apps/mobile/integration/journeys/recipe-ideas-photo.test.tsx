@@ -374,6 +374,27 @@ describe('the photo files are deleted', () => {
     expect(requests()).toEqual([])
   })
 
+  it.each([['with the consent', {}], ['without a consent', { 'ai.consent': '' }]])('at once in the background while the PIN pad is up, %s, and the PIN sends nothing afterwards', async (_name, more: Record<string, string>) => {
+    const app = await openScreen({ mode: 'shared', kv: more })
+    await app.press('Photo')
+    await app.press('Choose a photo')
+    await settle(app)
+    if ('ai.consent' in more) await app.press('Agree')
+    await settle(app)
+    await app.press('Send photo')
+    await settle(app)
+    expect(app.screen.queryByLabel('Unlock')).not.toBeNull()
+    expect(smaller()).toHaveLength(1)
+    await appState(app, 'background')
+    expect([copies(), smaller()]).toEqual([[], []])
+    await appState(app, 'active')
+    await settle(app)
+    await pinIfAsked(app)
+    await settle(app)
+    expect([requests(), smaller()]).toEqual([[], []])
+    if ('ai.consent' in more) expect(kv(app, 'ai.consent')).toBe('')
+  })
+
   it('in the background while it is read, and after it', async () => {
     const app = await reading()
     await appState(app, 'inactive')
