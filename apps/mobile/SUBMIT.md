@@ -114,8 +114,9 @@ A letter of permission from Kroger is a precaution and not a condition. Its
 **App Privacy** (`store/app-privacy.md`). *Your statement.*
 
 - [ ] Privacy Policy URL: `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`
-- [ ] "Yes, we collect data", then Device ID, Coarse Location and Other Diagnostic Data,
-  each for App Functionality, linked to the user, not used for tracking.
+- [ ] "Yes, we collect data", then Device ID and Other Diagnostic Data, each for App
+  Functionality, linked to the user, not used for tracking. The file names the wider and
+  the narrower answers, and three points for you to confirm.
 - [ ] Publish the answers.
 
 **The version page**
@@ -138,9 +139,10 @@ A letter of permission from Kroger is a precaution and not a condition. Its
 - **The icon** is a letter S made for the time being. Apple asks for final artwork
   (Guideline 2.1). A designer's icon can also come with an update.
 - **Diets in iCloud.** Guideline 5.1.3(ii) says that apps "may not store personal health
-  information in iCloud". The household's diets and foods to leave out travel with
-  Household sharing. The recommendation is to leave it so; the reasons are in the table
-  of `store/review-notes.md`.
+  information in iCloud". With Household sharing on, the household's diets and foods
+  to leave out are stored there. The app offers common allergens for that and says "For
+  allergies, use Leave out below". The facts and the possible answers are in the table of
+  `store/review-notes.md`. Decide this before the submission.
 
 ## If Apple asks or rejects
 

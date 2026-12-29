@@ -15,7 +15,7 @@ field takes 4,000 characters; `lib/store-listing.test.ts` checks that.
 ## Notes (paste this)
 
 ```
-OpenSlate is a family organizer for iPhone and iPad: calendar, chores that earn stars, rewards, lists, and a weekly meal planner. There is no OpenSlate account, no ads, no analytics and no in-app purchases. Everything can be tested without signing in.
+OpenSlate is a family organizer for iPhone and iPad: calendar, chores that earn stars, rewards, lists, and a weekly meal planner. There is no OpenSlate account, no ads, no analytics and no in-app purchases. Everything except Household sharing and Kroger can be tested without signing in.
 
 GETTING STARTED
 On first launch, setup asks for a household name and one or more family members (any names). The PIN and reminders steps can be skipped.
@@ -41,7 +41,7 @@ WEATHER (OPTIONAL, OFF BY DEFAULT)
 More > Calendars & weather > Weather. The typed town and a location rounded to about 1 km go to Open-Meteo. The device's location is not used.
 
 PERMISSIONS
-Each is asked for only when its feature is used: Notifications, Calendars, Camera (Take a photo in an import), Photos (albums for the screensaver), Face ID (Forgot PIN), Microphone and Speech Recognition (only after tapping Speak in What can I make?). Speech is recognized on the device only; the sound is never stored or sent.
+Each is asked for only when its feature is used: Notifications, Calendars, Camera (Take a photo in an import), Photos (albums for the screensaver), Face ID (Forgot PIN), Microphone and Speech Recognition (only after tapping Speak in What can I make?). Speech is recognized on the device only; the sound is never stored or sent. Speak is hidden where the device cannot recognize speech itself.
 
 ACCOUNTS AND DELETION
 The app creates no account. More > Security & data > Backup & Restore > Erase all data clears the device.
@@ -63,10 +63,10 @@ read on 2026-12-28.
 | **Deleting data** | Yes, and it is there | On the device: Backup & Restore > Erase all data. In iCloud: the owner deletes OpenSlate's data in the iOS Settings app. |
 | **5.1.1(i) Privacy policy** | Yes | The link is in App Store Connect and in the app (More > Help & about > About). The policy names what is collected, by whom, and how to delete it and withdraw consent. |
 | **5.1.2(i) Data sharing** | Yes | Before anything goes to Kroger, Open-Meteo or iCloud, the user turns the feature on, on a screen that says what is sent to whom. |
-| **5.1.3(ii) Health data in iCloud** | Probably not; the owner decides | Apps "may not store personal health information in iCloud". With Household sharing on, the settings of the household travel through the family's iCloud, and the diets ("gluten-free", "nut-free") and the foods to leave out of the meal plan are among them (`lib/meal-prefs.ts`, `lib/meal-plan/settings.ts`). They are filters for recipes. They belong to the household and name no person, no condition and no medicine, and the app does not use HealthKit. So this file reads the rule as not touched. The cautious alternative is a change in the code that keeps these settings on each device; it is not needed unless Apple objects. |
+| **5.1.3(ii) Health data in iCloud** | Open: the owner decides | Apps "may not store personal health information in iCloud". The facts: with Household sharing on, the whole household row goes to the family's iCloud, in an encrypted field that the developer cannot read. It holds the diets ("Gluten-free", "Nut-free" and others, `lib/meal-prefs.ts`) and the foods to leave out. For these the app offers nine allergens, such as peanut, egg and sesame (`ALLERGEN_CHOICES` in `lib/meal-plan/settings.ts`), and a family can type others. The meal planning screen says "For allergies, use Leave out below, not Diet", so an entry there can say that somebody in the family has an allergy. On the other side: the settings belong to the household and name no member, the app uses them only to choose recipes and calls them "a convenience filter, not an allergy guarantee", and it does not use HealthKit. The possible answers: submit as it is and give these facts if Apple asks; or first change the code so that these settings stay on each device, which also means that every device needs its own. |
 | **5.2.2 Third-party services** | Yes | An app that uses a third-party service must be "specifically permitted to do so under the service's terms of use. Authorization must be provided upon request." Kroger's public developer terms allow apps that use its API within its limits (section 2d). Section 4b forbids putting credentials in open source projects, and none is in this repository. An answer from Kroger in writing would be the easiest proof, but it is a precaution and not a condition. See `docs/specs/kroger-token-broker.md`. |
 | **2.1(a) Completeness** | Yes | The notes say how to reach every feature. No demo account or demo mode is needed, because the app has no login; the demo household for the screenshots is only in development builds. If the reviewer asks for a Kroger account, see below. |
-| **2.3.1(a) Hidden features** | Yes | Labs is named in the notes and in the description. The store build has no AI, and no screen says that it has. |
+| **2.3.1(a) Hidden features** | Yes | Labs is named in the notes and in the description. The store build has no AI, and no screen offers it. The one screen left for it appears only when another version saved a key on the device, and only removes that key. |
 | **3.1.1 In-app purchase** | No | Nothing is sold or locked. See `IAP-ASSESSMENT.md`. |
 
 ## Export compliance

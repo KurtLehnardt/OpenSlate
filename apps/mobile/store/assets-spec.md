@@ -151,8 +151,9 @@ lists, a meal plan made from the starter recipes, and a pantry. The days are cou
 from today, so the pictures always show a full week. The code is in `lib/demo/`.
 
 - It is refused when the device has a household already, and then changes nothing.
-- It never reaches iCloud: in a development build, every way to CloudKit asks first
-  whether the household is the demo.
+- It never reaches iCloud: in a development build, every way by which a household reaches
+  CloudKit asks first whether it is the demo. Only the CloudKit check of development
+  builds does not ask; it writes empty test records in an area of its own.
 - A release does not contain it. `lib/demo/not-in-release.test.ts` proves that with
   the app's own Metro transformer.
 - To remove it: More > Security & data > Backup & Restore > Erase all data.

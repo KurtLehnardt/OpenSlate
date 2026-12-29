@@ -1,7 +1,9 @@
 /**
- * Keeps the demo household out of iCloud. In a development build every way to CloudKit goes through these two
- * wrappers (components/sync/syncRuntime.ts), and each call asks first whether this device holds the demo household. So
- * it can neither be uploaded, nor replace, join or be merged with a real one. Reading the screen Household sharing works.
+ * Keeps the demo household out of iCloud. In a development build every way by which a household reaches CloudKit
+ * goes through these two wrappers (components/sync/syncRuntime.ts), and each call asks first whether this device
+ * holds the demo household. So it can neither be uploaded, nor replace, join or be merged with a real one. Reading the
+ * screen Household sharing works.
+ * The CloudKit check on that screen is not wrapped: it writes only empty test records in an area of its own.
  *
  * Development builds only: lib/demo/not-in-release.test.ts.
  */

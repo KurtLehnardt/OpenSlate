@@ -51,6 +51,8 @@ accepted() {
 
 FOLDER="$OUT/$(printf '%s' "$DEVICE" | tr -cs 'A-Za-z0-9' '-' | sed 's/-$//')"
 run mkdir -p "$FOLDER"
+# The simulator gets its own status bar back, also when the script is stopped half way.
+trap 'run xcrun simctl status_bar "$DEVICE" clear' EXIT
 run xcrun simctl status_bar "$DEVICE" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100
 
 number=0
@@ -79,5 +81,4 @@ for entry in "${SCREENS[@]}"; do
   fi
 done
 
-run xcrun simctl status_bar "$DEVICE" clear
 if [ "$bad" = 1 ]; then echo "At least one picture has a wrong size." >&2; exit 1; fi

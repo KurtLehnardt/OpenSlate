@@ -151,11 +151,12 @@ describe('app.config.ts', () => {
     const declared = config.ios?.privacyManifests?.NSPrivacyCollectedDataTypes ?? []
     expect(declared.map((d) => d.NSPrivacyCollectedDataType)).toEqual([
       'NSPrivacyCollectedDataTypeDeviceID',
-      'NSPrivacyCollectedDataTypeCoarseLocation',
       'NSPrivacyCollectedDataTypeOtherDiagnosticData',
     ])
     const answers = readFileSync(join(ROOT, 'store/app-privacy.md'), 'utf8')
-    for (const label of ['Device ID', 'Coarse Location', 'Other Diagnostic Data']) expect(answers.includes(`| **${label}** |`), label).toBe(true)
+    // The table of the answers to enter: exactly these types, with the same three answers.
+    const rows = answers.split('\n').filter((line) => /^\| \*\*[^*|]+\*\* \| [^|]+ \| App Functionality \|/.test(line))
+    expect(rows).toEqual(['| **Device ID** | Identifiers | App Functionality | Yes | No |', '| **Other Diagnostic Data** | Diagnostics | App Functionality | Yes | No |'])
     // The client id and the address are inlined into the JavaScript only, never into the native config.
     expect(JSON.stringify(config)).not.toMatch(/invented-client-id|token-server/)
   })

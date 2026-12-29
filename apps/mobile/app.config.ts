@@ -66,13 +66,13 @@ function householdSync(): { enabled: boolean; container?: string } {
  * What the app's privacy manifest says is collected, the same as the App Privacy
  * answers in store/app-privacy.md. Only a build with Sign in with Kroger and
  * Household sharing sends anything that the developer could see: the token server's
- * host records the IP address (used to limit requests) and the country it belongs to,
- * and Apple's CloudKit Console shows the developer technical records of requests.
+ * host records the IP address, which is used to limit requests, and Apple's CloudKit
+ * Console shows the developer technical records of requests.
  * Any other build declares nothing.
  */
 function collectedData() {
   if (storeBuildProblems(process.env).length > 0) return {}
-  const types = ['DeviceID', 'CoarseLocation', 'OtherDiagnosticData']
+  const types = ['DeviceID', 'OtherDiagnosticData']
   return {
     privacyManifests: {
       NSPrivacyCollectedDataTypes: types.map((type) => ({

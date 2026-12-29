@@ -18,19 +18,18 @@ Apple. This file recommends them; the owner confirms them.
 | User Privacy Choices URL (optional) | Leave blank |
 | Do you or your third-party partners collect data from this app? | **Yes, we collect data from this app** |
 
-Then select exactly these three data types and answer the same three questions
-for each of them:
+Then select exactly these two data types and answer the same three questions for
+each of them:
 
 | Data type | Section in the form | Used for | Linked to the user's identity? | Used for tracking? |
 |---|---|---|---|---|
 | **Device ID** | Identifiers | App Functionality | Yes | No |
-| **Coarse Location** | Location | App Functionality | Yes | No |
 | **Other Diagnostic Data** | Diagnostics | App Functionality | Yes | No |
 
-The product page then shows "Data Linked to You: Location, Identifiers,
-Diagnostics" and no "Data Used to Track You".
+The product page then shows "Data Linked to You: Identifiers, Diagnostics" and no
+"Data Used to Track You".
 
-`app.config.ts` (`collectedData`) writes the same three types into the app's
+`app.config.ts` (`collectedData`) writes the same two types into the app's
 privacy manifest in a store build. If the owner decides on other answers, change
 that function and this table together.
 
@@ -71,6 +70,10 @@ actual data that has changed". Apple's page on App Privacy says about its own se
 | Declare nothing for sharing | Defensible: Apple collects these log lines, not the app. |
 | **Declare Other Diagnostic Data (recommended)** | Cautious: the developer can read the lines for days and would use them to find a fault in sharing. |
 
+**Linked to the user: Yes.** Each line carries a CloudKit user ID. It is anonymous, but
+it stays the same for one Apple Account in this app, so all lines of one person can be
+put together.
+
 ### (b) The Kroger token server: the tokens are not collected, the IP address is
 
 With Sign in with Kroger, the one-time code, its verifier and the refresh token
@@ -99,23 +102,21 @@ is documented that hides the addresses on the Firewall page. Apple says:
 | Option | Reasoning |
 |---|---|
 | Declare nothing | Only true if the developer cannot read any stored address. Vercel documents no way to reach that. |
-| Declare Device ID only | The address is used to limit requests for each device, which is the use Apple's list calls device ID. |
-| **Declare Device ID and Coarse Location (recommended)** | Cautious: the same page also shows the country of each request, although nothing uses it. |
+| **Declare Device ID (recommended)** | Apple asks to declare the address "based on how you use" it. The only use is to limit requests for each device, and of Apple's examples that is device ID. |
+| Declare Device ID and Coarse Location | The wider answer. The same page of the host also shows the country of each request. Nothing uses the country, but Apple also says "Please disclose all data collected from your app". |
 
 **Linked to the user: Yes.** Apple says that "'Personal Information' and 'Personal
 Data', as defined under relevant privacy laws, are considered linked to the user",
-and an IP address is personal data under the GDPR. The CloudKit lines alone would
-justify "No", but the form asks once for each data type, so the stricter answer
-applies.
+and an IP address is personal data under the GDPR.
 
 ### (c) Everything else is not collected
 
 | What leaves the device | Where it goes | Why it is not declared |
 |---|---|---|
 | Kroger: item names, words typed to search, store, ZIP code, product codes | Kroger, directly from the device | The developer never receives it. Kroger is not a "partner" in Apple's sense: none of its code is in the app. |
-| Weather: the town that is typed, then rounded coordinates | Open-Meteo, directly from the device | The same. Coarse Location is declared anyway for (b), which also covers a stricter reading here. |
+| Weather: the town that is typed, then rounded coordinates | Open-Meteo, directly from the device | The same: none of Open-Meteo's code is in the app, and the developer never receives the place. |
 | Address of a recipe page, a calendar subscription or an older reward picture | The website the user chose | The same. |
-| Report an issue: the typed text and a diagnostics block | GitHub, in the browser | The user writes, reads and sends it on GitHub's page, and it becomes a public issue. The app sends nothing itself. |
+| Report an issue: the text the user typed and a diagnostics block (app version, build, OS version, device type, schema number, theme), in the page address | GitHub, in the system browser or the GitHub app | The user types it in the app's own form, can read and edit it there, and taps a button each time. The app puts the text into the address of GitHub's page, so GitHub receives it when the page loads, before the user submits the issue there. It goes to GitHub and not to the developer's systems. GitHub is not a "third-party partner" (none of its code is in the app), and the developer reads the text only if the user posts it as a public issue. Apple's rule for optional disclosure would not cover it on its own: the form does not display "the user's name or account name", because GitHub shows the account only on its own page. **The alternative answer:** if the owner counts a posted issue as collection, declare Other User Content and Other Diagnostic Data, App Functionality, linked to the user (the issue carries the GitHub account), not used for tracking. |
 | Photos and videos of the albums chosen for the screensaver | Nowhere | Never transmitted by the app. iOS may download the user's own originals from the user's own iCloud. |
 | Speech, while the user says which ingredients they have (microphone and speech recognition) | Nowhere | Never transmitted, not even to Apple: every request demands recognition on the device, the sound is not stored, and the words stay in memory. Apple: "Data that is processed only on device is not 'collected'". So Audio Data is not declared. |
 | AI with your own key | Nowhere in the store build, which has no AI | Not in this version. See "AI is not in this version" below. |
@@ -123,9 +124,12 @@ applies.
 
 ## What the owner confirms
 
-1. The recommended answers above, instead of the narrower options in (a) and (b).
+1. The recommended answers above, instead of the other options in (a) and (b): nothing
+   for sharing, or Coarse Location as well for the token server.
 2. That nobody turned on anything at Vercel that keeps more: no Log Drain, and no
    analytics on the token route.
+3. That a report through Report an issue is not declared, or that the alternative answer
+   in (c) is used.
 
 ## Related answers
 
@@ -148,7 +152,8 @@ applies.
 The code has a Labs feature, AI with your own key, which talks to Anthropic
 (`api.anthropic.com`) directly from the device. The production profile sets
 `EXPO_PUBLIC_OPENSLATE_AI` to `off`. The store build then has no switch and no
-screen for it, and the app refuses every such request (`lib/ai/build.ts`). A store
+screen for it, except to remove a key that another version saved, and the app refuses
+every such request (`lib/ai/build.ts`). A store
 build without that setting stops (`scripts/store-build-check.js`). So the answers
 above do not cover AI.
 

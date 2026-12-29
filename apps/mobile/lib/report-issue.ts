@@ -26,14 +26,6 @@ export const MAX_TITLE_LENGTH = 200
  */
 export const ISSUE_LABELS: readonly string[] = ['mobile', 'ui-feedback']
 
-/** Optional features. Only booleans and a short provider name are read. */
-export interface DiagnosticsFeatures {
-  ai?: boolean
-  calendarSync?: boolean
-  /** Name of the grocery provider, if one is on (for example "kroger"). */
-  groceryProvider?: string | null
-}
-
 /** The only fields buildDiagnostics reads. Everything else is ignored. */
 export interface DiagnosticsInput {
   appVersion?: string | null
@@ -44,7 +36,6 @@ export interface DiagnosticsInput {
   deviceModel?: string | null
   schemaVersion?: number | null
   theme?: string | null
-  features?: DiagnosticsFeatures | null
 }
 
 const MAX_VALUE_LENGTH = 40
@@ -65,10 +56,6 @@ function token(value: unknown): string {
   return cleaned === '' ? UNKNOWN : cleaned
 }
 
-function onOff(value: unknown): string {
-  return value === true ? 'on' : 'off'
-}
-
 function osLabel(os: unknown): string {
   if (os === 'ios') return 'iOS/iPadOS'
   if (os === 'android') return 'Android'
@@ -77,12 +64,6 @@ function osLabel(os: unknown): string {
 
 /** Short plain-text diagnostics block. Whitelisted fields only. */
 export function buildDiagnostics(input: DiagnosticsInput = {}): string {
-  const features: DiagnosticsFeatures =
-    input.features && typeof input.features === 'object' ? input.features : {}
-  const grocery =
-    typeof features.groceryProvider === 'string' && features.groceryProvider.trim() !== ''
-      ? token(features.groceryProvider)
-      : 'off'
   const schema =
     typeof input.schemaVersion === 'number' && Number.isFinite(input.schemaVersion)
       ? String(Math.trunc(input.schemaVersion))
@@ -95,7 +76,6 @@ export function buildDiagnostics(input: DiagnosticsInput = {}): string {
     `Device: ${token(input.deviceModel)}`,
     `Database schema: ${schema}`,
     `Theme: ${token(input.theme)}`,
-    `Features: AI ${onOff(features.ai)}, calendar sync ${onOff(features.calendarSync)}, grocery ${grocery}`,
   ].join('\n')
 }
 
