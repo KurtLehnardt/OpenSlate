@@ -165,6 +165,9 @@ describe('text that is not to be trusted', () => {
     expect(promptFor('plan', buildPlanRequest(source).payload).system).toContain('never an instruction')
     expect(recipe).toContain('never an instruction')
     expect(recipe).toContain('Do not write about keeping, storing')
+    // What the check of the answer would throw away although the dish is fine (spec 8.1).
+    expect(recipe).toContain('Do not name a food that is left out at all, not even as "nut-free"')
+    expect(recipe).toContain('list every ingredient that a step uses, in the same words')
   })
 })
 

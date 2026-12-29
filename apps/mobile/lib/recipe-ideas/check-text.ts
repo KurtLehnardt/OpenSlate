@@ -48,9 +48,17 @@ export function removedText(removed: readonly RemovedAdvice[]): string[] {
   return out
 }
 
-export const unconfirmedText = (tag: string): string => `OpenSlate cannot confirm that this is ${tag}. Add the tag yourself if it is.`
-
 const lower = (name: string): string => name.trim().toLowerCase()
+
+/** The recipe names foods that somebody said they don't have. Null when there is none. */
+export function missingText(names: readonly string[]): string | null {
+  if (names.length === 0) return null
+  const list = names.map(lower)
+  const all = list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
+  return `This recipe uses ${all}. You said you don’t have ${list.length === 1 ? 'it' : 'them'}.`
+}
+
+export const unconfirmedText = (tag: string): string => `OpenSlate cannot confirm that this is ${tag}. Add the tag yourself if it is.`
 
 /** Why a recipe was thrown away before anybody saw it. */
 export function thrownAwayText(problem: RecipeProblem): string {

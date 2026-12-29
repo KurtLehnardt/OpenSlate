@@ -3,7 +3,7 @@
  * and the meal allow it? "Plan it" on an idea, Swap and the Apply of Plan my week all ask here, by the engine that
  * suggested the dish, so there is one rule. Pure.
  */
-import { isDietaryRestriction, normalizeTag, suggestMeals, type FoodConstraints, type PlannerRecipe, type PlanSlot, type SuggestCache } from '@skylite/shared'
+import { checkGeneratedRecipe, isDietaryRestriction, normalizeTag, suggestMeals, type FoodConstraints, type PlannerRecipe, type PlanSlot, type SuggestCache } from '@skylite/shared'
 import { normalizeName, resolveMealPlanSettings } from '../meal-plan/settings'
 import { getMealPreferences } from '../meal-prefs'
 
@@ -81,6 +81,22 @@ export function rulesForCheck(settings: unknown): FoodConstraints {
   const lists = [...['diet', 'exclude_tags', 'exclude_ingredients'].map((key) => field(plan, key)), ...dietLists(settings)]
   if (![settings, plan, preferences].every(isPart) || !lists.every(isTexts)) throw new Error('The food settings cannot be read')
   return storedFoodRules(settings)
+}
+
+/**
+ * Which of the chosen foods a new recipe for this family can use, and which its food settings leave out. The check of the
+ * finished recipe decides, asked about each food alone: a food that it does not let through would only bring a recipe
+ * that is thrown away, and with a provider one that costs money.
+ */
+export function chosenFoods(chosen: readonly string[], rules: FoodConstraints): { use: string[]; leftOut: string[] } {
+  const use: string[] = []
+  const leftOut: string[] = []
+  for (const name of chosen) {
+    const check = checkGeneratedRecipe({ title: 'Dish', description: '', ingredients: [name, name], steps: ['Cook.'] }, rules)
+    const against = !check.ok && (check.problem.code === 'left_out' || check.problem.code === 'diet')
+    ;(against ? leftOut : use).push(name)
+  }
+  return { use, leftOut }
 }
 
 /** Whether the family leaves anything out. Something that is no list counts: a person has to look at it. */

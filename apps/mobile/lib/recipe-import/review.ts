@@ -41,6 +41,8 @@ export interface ImportDraft {
 export interface GeneratedDraft {
   /** The kinds of advice that were taken out of the model's text. */
   removed: readonly RemovedAdvice[]
+  /** What somebody said they don't have when they asked for the recipe. The form says when the recipe uses it all the same. */
+  missing: readonly string[]
 }
 
 /** Short notice shown on the review screen when the parser cut the text. */
@@ -87,7 +89,7 @@ export function draftFromParsed(parsed: ParsedRecipeText): ImportDraft {
  * A recipe that an AI wrote and the check let through -> form state. It takes the result of the check and not
  * a recipe, so nothing unchecked can come in here. No tag is added: a word list cannot prove a diet.
  */
-export function draftFromGenerated(check: Extract<RecipeCheck, { ok: true }>): ImportDraft {
+export function draftFromGenerated(check: Extract<RecipeCheck, { ok: true }>, missing: readonly string[]): ImportDraft {
   const { title, description, ingredients, steps } = check.recipe
   return {
     title,
@@ -98,7 +100,7 @@ export function draftFromGenerated(check: Extract<RecipeCheck, { ok: true }>): I
     unparsedLines: [],
     truncated: false,
     empty: false,
-    generated: { removed: [...check.removed] },
+    generated: { removed: [...check.removed], missing: [...missing] },
   }
 }
 

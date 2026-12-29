@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SOURCE_LABEL } from './new-recipe-words'
+import { sourceLabel } from './new-recipe-words'
 import { FIRST_WORD_MS, LIMIT_MS, SILENCE_MS } from './listening'
 
 const repo = join(import.meta.dirname, '../../../..')
@@ -93,7 +93,7 @@ describe("privacy documents: recipes by Apple's model on the device", () => {
 
   it('would be wrong as soon as the setting in eas.json or the review notes change alone', () => {
     expect(appleProblems(texts, !off)).toEqual(expect.arrayContaining(['review notes', 'README', 'data safety', 'App Privacy', 'PRIVACY.md']))
-    const named = `Recipe ideas: a parent can turn on "${SOURCE_LABEL}".`
+    const named = `Recipe ideas: a parent can turn on "${sourceLabel('apple')}".`
     expect(appleProblems({ ...texts, notes: named }, true)).toContain('review notes')
     expect(appleProblems({ ...texts, listing: named }, true)).toContain('listing')
   })

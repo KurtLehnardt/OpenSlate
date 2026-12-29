@@ -631,12 +631,22 @@ const AI_USERS = [
   'components/meals/PlanAiPanel.tsx',
   // Development builds only: made-up families and Apple's model on this device.
   'components/recipe-ideas/MeasureRecipes.tsx',
+  // "New recipe from these": the panel shows the request and the consent sheet. It sends nothing itself.
+  'components/recipe-ideas/NewRecipe.tsx',
+  // The type of who writes.
+  'components/recipe-ideas/sources.ts',
   'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
   // Only whether this build has AI (lib/ai/build.ts).
   'hooks/useIdeaFacts.ts',
-  // Apple's model on this device. It uses lib/ai/apple.ts, which sends nothing, and asks for the PIN.
+  // "New recipe from these", from Apple's model on this device or the provider. It asks for the PIN before every request.
   'hooks/useNewRecipe.ts',
+  // Whether there is a provider to choose. It asks for nothing.
+  'hooks/useRecipeProvider.ts',
+  // Types of who writes.
+  'lib/recipe-ideas/capabilities.ts',
+  // The names of the providers and the fixed sentences.
+  'lib/recipe-ideas/new-recipe-words.ts',
   // Types of the writer it is given. It cannot make one.
   'lib/recipe-ideas/new-recipe.ts',
   // Only whether this build has AI (lib/ai/build.ts).
@@ -750,7 +760,7 @@ describe('the AI allowance (own key, Labs)', () => {
       Object.keys(tree)
         .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
         .sort()
-    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts'])
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useRecipeProvider.ts'])
     expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
   })
 

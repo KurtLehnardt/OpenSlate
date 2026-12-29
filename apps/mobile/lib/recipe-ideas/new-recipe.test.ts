@@ -12,7 +12,7 @@ const noPeanuts: FoodConstraints = { excludeIngredients: ['peanut'] }
 function request(answer: unknown, over: Partial<NewRecipeRequest> = {}) {
   const writer = fakeWriter(answer)
   const access = vi.fn(async (): Promise<AiAccess> => 'allowed')
-  return { writer, access, run: () => writeNewRecipe({ writer, payload: PAYLOAD, access, rules: async () => noPeanuts, signal: new AbortController().signal, ...over }) }
+  return { writer, access, run: () => writeNewRecipe({ writer, payload: PAYLOAD, missing: ['milk'], access, rules: async () => noPeanuts, signal: new AbortController().signal, ...over }) }
 }
 
 describe('writeNewRecipe', () => {
@@ -29,7 +29,7 @@ describe('writeNewRecipe', () => {
         unparsedLines: [],
         truncated: false,
         empty: false,
-        generated: { removed: [] },
+        generated: { removed: [], missing: ['milk'] },
       },
     })
     expect(writer.asked).toEqual([PAYLOAD])

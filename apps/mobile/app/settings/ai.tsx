@@ -3,7 +3,7 @@ import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Linking, Platfor
 import { useFocusEffect, useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { AiConsentSheet } from '../../components/ai/AiConsentSheet'
-import { aiGuard, aiKeys, removeAiKey } from '../../components/ai/aiRuntime'
+import { aiGuard, aiKeys, removeAiKey, saveAiKey } from '../../components/ai/aiRuntime'
 import { ModelPicker, ProviderPicker } from '../../components/ai/ProviderPicker'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { Text, TextInput } from '../../components/ui/Text'
@@ -206,7 +206,7 @@ export default function AiSettingsScreen() {
       const allowed = await change('key', parent.setUp('PIN to save the key'), async () => {
         setBusy('save')
         try {
-          const result = await aiKeys.save(provider, pasted)
+          const result = await saveAiKey(provider, pasted)
           if (!result.ok) return problem(result.code === 'key_refused' ? 'This does not look like an API key. Copy the whole key and paste it again.' : result.message)
           setModels(null)
           return done('The key is saved on this device.')
@@ -305,7 +305,7 @@ export default function AiSettingsScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <Text style={styles.notice}>
-        Experimental. You use your own API key, and the provider bills you. Plan my week can then ask AI to change a plan.
+        Experimental. You use your own API key, and the provider bills you. Plan my week can then ask AI to change a plan. To let it write new recipes too, choose it in Settings, Recipe ideas.
       </Text>
 
       <View style={styles.section}>

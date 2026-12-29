@@ -1,5 +1,5 @@
 /** Where the pasted key may be, read from the source (docs/specs/recipe-ideas.md, 10.4). The journey ai-settings.test.tsx sees the same on the running screen. */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -23,10 +23,17 @@ describe('the AI settings', () => {
       .map((line) => line.trim())
     expect(uses).toEqual([
       "const [pasted, setPasted] = useState('')",
-      'const result = await aiKeys.save(provider, pasted)',
+      'const result = await saveAiKey(provider, pasted)',
       'value={pasted}',
       "{button('Save key', () => void saveKey(), 'primary', busy !== null || pasted.trim() === '')}",
     ])
+  })
+
+  it('only saveAiKey saves a key, because it takes an old choice of the provider back first', () => {
+    const files = ['app', 'components', 'hooks', 'lib'].flatMap((dir) => readdirSync(join(ROOT, dir), { recursive: true }).map((f) => join(dir, String(f))))
+    expect(files).toContain(SCREEN)
+    const callers = files.filter((f) => /\.tsx?$/.test(f) && !/\.test\.|testing/.test(f) && /\baiKeys\s*\.\s*save\b/.test(read(f)))
+    expect(callers).toEqual(['components/ai/aiRuntime.ts'])
   })
 
   it('the field hides what is in it and is not offered to a password manager or the keyboard', () => {

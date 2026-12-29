@@ -168,6 +168,9 @@ Before a version with AI is submitted, the owner decides whether to declare more
   every request. That changes no answer.
 - **"Ask AI to change this plan"** (#88) also sends titles, main ingredients and general
   tags of recipes, and the wish that was typed. It sends no diets, foods to leave out or
+  photos.
+- **A new recipe on "What can I make?"** (#187) sends the ingredients that were chosen,
+  the family's diets and foods to leave out, and the wish that was typed. It sends no
   photos. A later feature may.
 - **For recipes, diets, foods to leave out or a photo:** one reading is
   that nothing is declared, because Apple's "third-party partners" are vendors whose

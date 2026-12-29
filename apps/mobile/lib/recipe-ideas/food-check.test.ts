@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSuggestCache, type PlannerRecipe } from '@skylite/shared'
-import { checkRecipe, dietProblems, hasFoodRules, rulesForCheck, storedFoodRules } from './food-check'
+import { checkRecipe, chosenFoods, dietProblems, hasFoodRules, rulesForCheck, storedFoodRules } from './food-check'
 import { checkForm } from './form-check'
 import { GOOD_ANSWER } from './testing/fake-writer'
 
@@ -131,5 +131,20 @@ describe('rulesForCheck', () => {
     for (const settings of [{ meal_dietary_restrictions: ['peanut-free'] }, { meal_preferences: { dietary_restrictions: ['peanut-free'] } }]) {
       expect(check(settings)).toMatchObject({ ok: true, mustConfirm: true, unconfirmed: ['peanut-free'], rules: { diets: ['peanut-free'] } })
     }
+  })
+})
+
+describe('chosenFoods', () => {
+  it.each([
+    [['eggs', 'spinach'], {}, []],
+    [['eggs', 'spinach'], { excludeIngredients: ['egg'] }, ['eggs']],
+    [['chicken thighs', 'rice', 'cheddar cheese'], { dietaryRestrictions: ['vegan'] }, ['chicken thighs', 'cheddar cheese']],
+    // "Only recipes with this tag" is the diet too, as in the check of the recipe.
+    [['shrimp', 'rice'], { includeTags: ['vegetarian'] }, ['shrimp']],
+    // A tag says nothing about a food, and a name that the check cannot read is the writer's to judge.
+    [['eggs', 'rice'], { excludeTags: ['eggs'] }, []],
+    [['pan*cake', 'x2y mix'], { excludeIngredients: ['egg'] }, []],
+  ])('%j with %j leaves out %j', (chosen, rules, leftOut: string[]) => {
+    expect(chosenFoods(chosen, rules)).toEqual({ use: chosen.filter((n) => !leftOut.includes(n)), leftOut })
   })
 })

@@ -59,6 +59,7 @@ import { useHousehold } from '../../contexts/HouseholdContext';
 import { GeneratedConfirm, GeneratedReview } from '../../components/recipe-ideas/GeneratedReview';
 import { CONFIRM_LABEL, cannotSaveText } from '../../lib/recipe-ideas/check-text';
 import { checkForm, decideSave, reviewKey } from '../../lib/recipe-ideas/form-check';
+import { missingInLines } from '../../lib/recipe-ideas/stock';
 
 /**
  * The route. `item` is a recipe of a text with several (app/recipe/import-list.tsx): after Save, the next chosen
@@ -131,6 +132,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
   // Typing stays quick: the check follows when React has time. Save does not rely on it.
   const formText = useDeferredValue(useMemo(() => ({ title, description, ingredients, instructions }), [title, description, ingredients, instructions]));
   const check = useMemo(() => (generated ? checkForm(formText, household) : null), [generated, formText, household]);
+  const notThere = useMemo(() => (generated ? missingInLines(generated.missing, splitLines(formText.ingredients)) : []), [generated, formText.ingredients]);
   const savedRef = useRef(false);
   // One of several recipes from a list: it stays in the list, so leaving it unchanged loses nothing.
   const [listed] = useState(() => batchDraft(item));
@@ -429,7 +431,7 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
           </TouchableOpacity>
         ) : null}
 
-        {check && generated ? <GeneratedReview check={check} removed={generated.removed} /> : null}
+        {check && generated ? <GeneratedReview check={check} removed={generated.removed} missing={notThere} /> : null}
 
         {imported && !generated ? (
           <View style={styles.notice} accessibilityRole="summary">

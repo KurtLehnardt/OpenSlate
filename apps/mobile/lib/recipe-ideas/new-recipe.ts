@@ -2,7 +2,7 @@
  * One request for a new recipe, from the PIN to the review form (docs/specs/recipe-ideas.md 5.5, 7 and
  * 8.1). Nothing is stored here: what comes back is a draft for the form, and only Save stores it.
  *
- * Only hooks/useNewRecipe.ts calls this, for Apple's model on this device.
+ * Only hooks/useNewRecipe.ts calls this, for Apple's model on this device or a provider with the family's own key.
  * lib/recipe-ideas/not-reachable.test.ts proves it for every route.
  */
 import { checkGeneratedRecipe, type FoodConstraints, type RecipeProblem } from '@skylite/shared'
@@ -33,6 +33,8 @@ export type NewRecipeResult =
 export interface NewRecipeRequest {
   writer: RecipeOnlyWriter
   payload: RecipePayload
+  /** What somebody said they don't have. The writer hears of it on its own way; this is for the form. */
+  missing?: readonly string[]
   /** `requireAiAccess` with the current member. It is asked for every request. */
   access: () => Promise<AiAccess>
   /** Reads the family's food settings (`rulesForCheck`). Called when the answer is there, so a change made meanwhile counts. When it throws, the recipe is rejected. */
@@ -43,7 +45,7 @@ export interface NewRecipeRequest {
 const UNEXPECTED: NewRecipeResult = { kind: 'failed', code: 'provider_problem', message: 'The recipe could not be written, so try again later.' }
 
 /** Never throws, and never asks the model a second time by itself. */
-export async function writeNewRecipe({ writer, payload, access, rules, signal }: NewRecipeRequest): Promise<NewRecipeResult> {
+export async function writeNewRecipe({ writer, payload, missing = [], access, rules, signal }: NewRecipeRequest): Promise<NewRecipeResult> {
   try {
     if (signal.aborted) return { kind: 'cancelled' }
     const allowed = await access()
@@ -62,7 +64,7 @@ export async function writeNewRecipe({ writer, payload, access, rules, signal }:
     }
     if (signal.aborted) return { kind: 'cancelled' }
     const check = checkGeneratedRecipe(answer.value, constraints)
-    return check.ok ? { kind: 'review', draft: draftFromGenerated(check) } : { kind: 'rejected', problem: check.problem }
+    return check.ok ? { kind: 'review', draft: draftFromGenerated(check, missing) } : { kind: 'rejected', problem: check.problem }
   } catch {
     return signal.aborted ? { kind: 'cancelled' } : UNEXPECTED
   }
