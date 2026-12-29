@@ -200,7 +200,6 @@ const styles = StyleSheet.create({
   },
   multiline: { minHeight: 88 },
   mono: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13, minHeight: 130 },
-  hint: { fontSize: 12, marginTop: 6 },
   primary: {
     marginTop: 24,
     minHeight: 48,
