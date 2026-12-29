@@ -9,6 +9,7 @@
  */
 import React from 'react'
 import { fakeFs } from './files'
+import { joined, sized, TAGGED } from '../../lib/testing/jpegs'
 import { addListener, world, type PermissionAnswer, type ScheduledNotification } from './world'
 
 const permission = (state: PermissionAnswer) => ({
@@ -183,11 +184,14 @@ export const documentPicker = {
   },
 }
 
+/** A picture whose name begins with "huge" has more pixels than the app decodes. */
+const sizeOfPicked = (name: string) => (name.startsWith('huge') ? { width: 20_000, height: 20_000 } : { width: 3000, height: 4000 })
+
 const pickPhotos = async (from: 'library' | 'camera', options: Record<string, unknown> = {}) => {
   world().pickers.opened.push({ from, options })
   const names = world().pickers.photos.shift()
   if (names instanceof Error) throw names
-  return names ? { canceled: false, assets: names.map((n) => ({ uri: cacheCopy('ImagePicker', n), width: 3000, height: 4000 })) } : cancelled
+  return names ? { canceled: false, assets: names.map((n) => ({ uri: cacheCopy('ImagePicker', n), ...sizeOfPicked(n) })) } : cancelled
 }
 
 export const imagePicker = {
@@ -199,8 +203,51 @@ export const imagePicker = {
   getMediaLibraryPermissionsAsync: async () => permission('undetermined'),
 }
 
+/**
+ * A photo as the manipulator opens it. What it saves is a JPEG with the place and the camera in it, which is worse than
+ * what iOS writes: the app has to take them out. A picture whose name begins with "broken" cannot be opened.
+ */
+const manipulate = (uri: string) => {
+  const from = fakeFs()
+  world().manipulator.opened.push(uri)
+  const broken = !from.files.has(uri) || uri.split('/').pop()!.startsWith('broken')
+  let size = { width: 3000, height: 4000 }
+  const image = () => {
+    const { width, height } = size
+    return {
+      width,
+      height,
+      release: () => {},
+      saveAsync: async () => {
+        const saved = cacheCopy('ImageManipulator', `saved-${++savedPictures}.jpg`)
+        // Bytes of 55 are codes of this picture, so a photo with up to 2 MB of them is still one.
+        const picture = sized(width, height, TAGGED)
+        const end = picture.length - 2
+        const bytes = joined(picture.subarray(0, end), new Uint8Array(world().manipulator.padding).fill(0x55), picture.subarray(end))
+        from.files.set(saved, bytes.length)
+        from.bytes.set(saved, bytes)
+        return { uri: saved, width, height }
+      },
+    }
+  }
+  return {
+    resize: ({ width, height }: { width?: number; height?: number }) => {
+      const k = width ? width / size.width : height! / size.height
+      size = { width: Math.round(size.width * k), height: Math.round(size.height * k) }
+    },
+    renderAsync: async () => {
+      await world().manipulator.wait
+      if (broken) throw new Error('The picture cannot be opened')
+      return image()
+    },
+    release: () => {},
+  }
+}
+let savedPictures = 0
+
 export const imageManipulator = {
   SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+  ImageManipulator: { manipulate },
   manipulateAsync: async (uri: string) => ({ uri, width: 1, height: 1 }),
 }
 

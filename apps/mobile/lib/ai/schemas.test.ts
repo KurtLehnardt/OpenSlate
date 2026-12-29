@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AI_ERRORS, fail, type AiErrorCode } from './errors'
-import { ALIASES, SCHEMAS, readAnswer, readFoods } from './schemas'
-import { PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER } from './testing/fakes'
+import { ALIASES, SCHEMAS, readAnswer, readFoods, readPhotoRecipe } from './schemas'
+import { CARD_ANSWER, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER } from './testing/fakes'
 import { WEEKDAYS } from './types'
 
 /** 60 recipes were offered, unless a test says otherwise. */
@@ -114,15 +114,56 @@ describe('reading a recipe', () => {
   })
 })
 
-describe('reading the foods of a photo', () => {
-  it('reads names, and an empty list', () => {
-    expect(readFoods('{"foods":["eggs","milk"]}')).toEqual(['eggs', 'milk'])
-    expect(readFoods('{"foods":[]}')).toEqual([])
+describe('reading a recipe from a photo', () => {
+  const read = (v: unknown) => readPhotoRecipe(JSON.stringify(v))
+  it('reads a copy with parts that are not there, and nothing at all when there was no recipe', () => {
+    expect(read(CARD_ANSWER)).toEqual(CARD_ANSWER)
+    const none = { title: '', description: '', ingredients: [], steps: [] }
+    expect(read(none)).toEqual(none)
   })
-  it.each([['{"foods":["eggs",""]}'], ['{"foods":"eggs"}'], [JSON.stringify({ foods: ['a'.repeat(61)] })], [JSON.stringify({ foods: Array(61).fill('egg') })], ['["eggs"]']])(
-    'throws away %.40s',
-    (raw) => {
-      expect(readFoods(raw)).toBeUndefined()
-    }
-  )
+  it('makes one line of each part and leaves out what shows nothing', () => {
+    const v = { title: ' Plum\ncake ', description: 'Serves\t4', ingredients: ['2 eg\u200bgs', ' \n '], steps: ['Mix.\r\nBake.\u0007'] }
+    expect(read(v)).toEqual({ title: 'Plum cake', description: 'Serves 4', ingredients: ['2 eggs'], steps: ['Mix. Bake.'] })
+  })
+  it.each<[string, unknown]>([
+    ['a field nobody asked for', { ...CARD_ANSWER, allergens: 'none' }],
+    ['a missing field', { title: 'x', ingredients: [], steps: [] }],
+    ['a title that is no text', { ...CARD_ANSWER, title: null }],
+    ['101 steps', { ...CARD_ANSWER, steps: Array(101).fill('Stir.') }],
+    ['a line of 1001 characters', { ...CARD_ANSWER, ingredients: ['a'.repeat(1001)] }],
+    ['a title of 1001 characters', { ...CARD_ANSWER, title: 'a'.repeat(1001) }],
+    ['ingredients as objects', { ...CARD_ANSWER, ingredients: [{ name: 'eggs' }] }],
+    ['the recipe in a list', [CARD_ANSWER]],
+  ])('throws away %s', (_name, v) => {
+    expect(read(v)).toBeUndefined()
+  })
+})
+
+describe('reading the foods of a photo', () => {
+  const read = (v: unknown) => readFoods(JSON.stringify(v))
+  it('takes out what shows nothing or turns the text around, so that the food rules see the name', () => {
+    expect(read({ foods: ['pea\u00adnut', '\u202epeanut\u202c', 'shr\u200bimp', '\u2066milk\u2069'], maybe: ['cre\u034fam'] })).toEqual({ foods: ['peanut', 'peanut', 'shrimp', 'milk'], maybe: ['cream'] })
+    expect(read({ foods: ['\u00ad\u200b', 'eggs'], maybe: [] })).toEqual({ foods: ['eggs'], maybe: [] })
+  })
+  it('leaves out a name that is too long, and only that one', () => {
+    expect(read({ foods: ['eggs', 'a'.repeat(61), 'b'.repeat(60)], maybe: ['c'.repeat(5000), 'ham'] })).toEqual({ foods: ['eggs', 'b'.repeat(60)], maybe: ['ham'] })
+    // What is taken out does not count.
+    expect(read({ foods: [`${'\u00ad'.repeat(20)}${'a'.repeat(60)}`], maybe: [] })).toEqual({ foods: ['a'.repeat(60)], maybe: [] })
+  })
+  it('reads names, sure and unsure ones, and empty lists', () => {
+    expect(read({ foods: ['eggs', ' milk '], maybe: ['cream'] })).toEqual({ foods: ['eggs', 'milk'], maybe: ['cream'] })
+    expect(read({ foods: [], maybe: [] })).toEqual({ foods: [], maybe: [] })
+  })
+  it.each<[string, unknown]>([
+    ['an empty name', { foods: ['eggs', ''], maybe: [] }],
+    ['a text instead of a list', { foods: 'eggs', maybe: [] }],
+    ['61 names', { foods: Array(61).fill('egg'), maybe: [] }],
+    ['61 unsure names', { foods: [], maybe: Array(61).fill('egg') }],
+    ['a missing list', { foods: ['eggs'] }],
+    ['amounts nobody asked for', { foods: ['eggs'], maybe: [], amounts: ['12'] }],
+    ['a control character', { foods: ['eg\u0000gs'], maybe: [] }],
+    ['the list alone', ['eggs']],
+  ])('throws away %s', (_name, v) => {
+    expect(read(v)).toBeUndefined()
+  })
 })

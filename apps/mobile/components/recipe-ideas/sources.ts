@@ -1,7 +1,7 @@
 /**
  * The other ways to add ingredients, and a new recipe from them (docs/specs/recipe-ideas.md 5.2).
  * "What can I make?" shows one only where `ideaCapabilities` says 'show' and a component is here.
- * `photo` has nobody to read a photo yet (lib/recipe-ideas/photo-reader.ts), so it is shown nowhere.
+ * `photo` needs the family's own AI service with a model that reads photos.
  */
 import type { ComponentType } from 'react';
 import type { NamedWriter } from '../../lib/recipe-ideas/capabilities';

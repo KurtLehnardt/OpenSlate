@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_PHOTO_CHARS, SENT_TAGS, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, photoPrompt, promptFor, type PlanSource } from './payload'
+import { MAX_PHOTO_CHARS, MAX_RECIPE_PHOTOS, MAX_REQUEST_PHOTO_CHARS, SENT_TAGS, areSendablePhotos, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, photoPrompt, photosFit, promptFor, type PlanSource } from './payload'
 import { PHOTO, PLAN, RECIPE } from './testing/fakes'
+import { PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from '../testing/jpegs'
 import type { PlanPayload } from './types'
 
 const MARK = 'XPRIVATEX'
@@ -211,7 +212,7 @@ describe('the limits an answer is checked against', () => {
   it('are named in the prompts', () => {
     const recipe = promptFor('recipe', RECIPE, 'anthropic').system
     for (const limit of ['at most 100 characters', '2 to 40 ingredients', '1 to 40 steps', '500 characters']) expect(recipe).toContain(limit)
-    expect(photoPrompt('anthropic')).toContain('at most 60 names, each of at most 60 characters')
+    expect(photoPrompt('photo', 'anthropic')).toContain('at most 60 names in each list, each of at most 60 characters')
     expect(promptFor('plan', PLAN, 'anthropic').system).toContain('at most one choice for each place')
   })
 })
@@ -223,7 +224,13 @@ describe('a photo', () => {
   it.each([
     ['not approved', { approved: false }],
     ['approved by something other than true', { approved: 'yes' as never }],
-    ['too wide', { width: 1569 }],
+    ['too wide', { jpegBase64: base64Of(sized(1569, 12)), width: 1569 }],
+    ['too high', { jpegBase64: base64Of(sized(16, 1569)), height: 1569 }],
+    ['larger than it says', { jpegBase64: base64Of(sized(1568, 1176)) }],
+    ['with the place, the time and the camera', { jpegBase64: base64Of(TAGGED) }],
+    ['with a comment', { jpegBase64: base64Of(pictureWith(block(0xfe, 'x'))) }],
+    ['followed by a second picture', { jpegBase64: base64Of(joined(PLAIN, PLAIN)) }],
+    ['cut off', { jpegBase64: base64Of(PLAIN.subarray(0, 200)) }],
     ['without a size', { height: 0 }],
     ['a PNG', { jpegBase64: 'iVBORw0KGgo=' }],
     ['a data address', { jpegBase64: `data:image/jpeg;base64,${PHOTO.jpegBase64}` }],
@@ -231,5 +238,37 @@ describe('a photo', () => {
     ['too large', { jpegBase64: '/9j/'.padEnd(MAX_PHOTO_CHARS + 1, 'A') }],
   ])('is not sent when it is %s', (_name, over) => {
     expect(isSendablePhoto({ ...PHOTO, ...over })).toBe(false)
+  })
+})
+
+describe('several photos', () => {
+  it('are the pages of one recipe, and never several fridges', () => {
+    const pages = (n: number) => Array.from({ length: n }, () => PHOTO)
+    expect([0, 1, 2].map((n) => areSendablePhotos('photo', pages(n)))).toEqual([false, true, false])
+    expect([0, 1, MAX_RECIPE_PHOTOS, MAX_RECIPE_PHOTOS + 1].map((n) => areSendablePhotos('recipe_photo', pages(n)))).toEqual([false, true, true, false])
+  })
+  it('go only when a parent approved every one of them', () => {
+    expect(areSendablePhotos('recipe_photo', [PHOTO, { ...PHOTO, approved: false }])).toBe(false)
+  })
+  it('go only when all of them together are small enough', () => {
+    // A picture of 4,2 million characters: whole blocks, and picture data without any marker in it.
+    const big = base64Of(joined(PLAIN.subarray(0, PLAIN.length - 2), new Uint8Array(3_150_000), [0xff, 0xd9]))
+    expect(big.length).toBeLessThan(MAX_PHOTO_CHARS)
+    const photo = { ...PHOTO, jpegBase64: big }
+    expect([areSendablePhotos('recipe_photo', [photo]), areSendablePhotos('recipe_photo', [photo, photo])]).toEqual([true, false])
+  })
+})
+
+describe('photosFit', () => {
+  /** The largest file whose base64 has no more characters than this. */
+  const bytes = (chars: number) => (chars / 4) * 3
+  it.each<[string, number[], boolean]>([
+    ['one of the largest size', [bytes(MAX_PHOTO_CHARS)], true],
+    ['one that is a byte larger', [bytes(MAX_PHOTO_CHARS) + 1], false],
+    ['two that fill the request', [bytes(MAX_REQUEST_PHOTO_CHARS / 2), bytes(MAX_REQUEST_PHOTO_CHARS / 2)], true],
+    ['two that are a byte too much', [bytes(MAX_REQUEST_PHOTO_CHARS / 2), bytes(MAX_REQUEST_PHOTO_CHARS / 2) + 1], false],
+    ['six pages of the usual size', Array<number>(6).fill(600_000), true],
+  ])('%s', (_name, sizes, fits) => {
+    expect(photosFit(sizes)).toBe(fits)
   })
 })

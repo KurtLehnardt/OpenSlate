@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Linking, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Text, TextInput, useTextSize } from '../ui/Text';
 import { useFridgePhotos } from '../../hooks/useFridgePhotos';
+import { useAnnounce } from '../../hooks/useAnnounce';
+import { PREPARING_PHOTOS, useSendPhotos } from '../../hooks/useSendPhotos';
 import { logError } from '../../lib/logger';
 import { isChosen, typedNames, typedProblem } from '../../lib/recipe-ideas/chosen';
-import { MAX_PHOTOS, type PhotoFrom, type PhotoReader } from '../../lib/recipe-ideas/photo';
-import { getPhotoReader } from '../../lib/recipe-ideas/photo-reader';
-import { foundInPhoto, foundInPhotoSpoken, MAYBE_NOTE, MAYBE_TITLE, PHOTO_HINT, PHOTO_LIMITS, photoProblem } from '../../lib/recipe-ideas/photo-words';
+import { MAX_PHOTOS, PhotoNotRead, type PhotoFrom, type PhotoReader } from '../../lib/recipe-ideas/photo';
+import { endedText, foundInPhoto, foundInPhotoSpoken, lookingText, MAYBE_NOTE, MAYBE_TITLE, PHOTO_HINT, PHOTO_LIMITS, photoProblem } from '../../lib/recipe-ideas/photo-words';
 import { spacing, useAppTheme, type Palette } from '../../theme';
+import { SendPhotoSheets } from '../ai/SendPhotoSheets';
 import { CHIP_HEIGHT, IngredientChips } from './IngredientChips';
 import type { PhotoSourceProps } from './sources';
 
@@ -16,17 +18,39 @@ import type { PhotoSourceProps } from './sources';
  * "Photo" on "What can I make?" (docs/specs/recipe-ideas.md 5.4): the button, and under the row of sources the photos and
  * what was found in them. Found names are suggestions. The likely ones go to the chips of the screen, where a tap
  * removes them, the others are offered under "Maybe". Nothing is looked up before "Show ideas".
+ *
+ * The family's own AI service reads the photos, one request for each, and a parent sees and approves each one before
+ * (hooks/useSendPhotos.ts). Nothing on the device can read them well enough (docs/research/fridge-photo).
  */
 export function PhotoSource(props: PhotoSourceProps) {
-  const [reader] = useState(getPhotoReader);
-  return reader ? <WithReader {...props} reader={reader} /> : null;
+  const { question, preparing, asking, send, answer, hide } = useSendPhotos();
+  const busyText = preparing ? PREPARING_PHOTOS : asking && lookingText(asking);
+  useAnnounce(busyText);
+  // One reader for as long as the button is there: it looks up what is current.
+  const latest = useRef({ send, asking });
+  latest.current = { send, asking };
+  const [reader] = useState<PhotoReader>(() => ({
+    // Its size was looked at when it was picked (lib/recipe-ideas/photo.ts).
+    read: async (uri, signal) => {
+      const result = await latest.current.send('photo', [{ uri }], signal);
+      if (result.kind !== 'read') throw new PhotoNotRead(result.kind === 'failed' ? result.text : null);
+      return { sure: result.answer.foods, maybe: result.answer.maybe };
+    },
+    endedBy: (why) => (latest.current.asking ? endedText(why) : null),
+  }));
+  return (
+    <>
+      <WithReader {...props} reader={reader} busyText={busyText} />
+      <SendPhotoSheets question={question} onHide={hide} onAnswer={answer} />
+    </>
+  );
 }
 
-function WithReader({ reader, onAdd, known, chosen, missing, selected, onSelect }: PhotoSourceProps & { reader: PhotoReader }) {
+function WithReader({ reader, busyText, onAdd, known, chosen, missing, selected, onSelect }: PhotoSourceProps & { reader: PhotoReader; busyText: string | null }) {
   const { accent, colors, isDark } = useAppTheme();
   const { roomy } = useTextSize();
   const styles = useMemo(() => roomy(makeStyles(colors), ['button', 'panel', 'row', 'field', 'link']), [colors, roomy]);
-  const { state, add, accept, clear } = useFridgePhotos(reader, onAdd, missing);
+  const { state, add, accept, cancel, clear } = useFridgePhotos(reader, onAdd, missing);
   const [draft, setDraft] = useState('');
 
   useEffect(() => {
@@ -41,7 +65,7 @@ function WithReader({ reader, onAdd, known, chosen, missing, selected, onSelect 
   if (wasBusy !== state.busy) {
     setWasBusy(state.busy);
     if (state.busy === null) setSaid([problem?.text, wasBusy === 'reading' ? foundInPhotoSpoken(state) : null].filter(Boolean).join(' ') || null);
-    else setSaid(state.busy === 'reading' ? reader.busyText : null);
+    else setSaid(null);
   }
   useEffect(() => {
     // Android: the live regions speak for themselves.
@@ -118,10 +142,12 @@ function WithReader({ reader, onAdd, known, chosen, missing, selected, onSelect 
 
           {state.busy === 'reading' ? (
             <>
-              <Text style={styles.message} accessibilityLiveRegion="polite">
-                {reader.busyText}
-              </Text>
-              {link('Cancel', clear)}
+              {busyText ? (
+                <Text style={styles.message} accessibilityLiveRegion="polite">
+                  {busyText}
+                </Text>
+              ) : null}
+              {link('Cancel', cancel)}
             </>
           ) : state.photos.length < MAX_PHOTOS ? (
             <>

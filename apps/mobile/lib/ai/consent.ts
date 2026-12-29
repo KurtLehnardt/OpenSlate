@@ -10,7 +10,7 @@
  */
 import { infoOf } from './providers'
 import { photoPrompt, promptFor } from './payload'
-import { providerOf, type PlanPayload, type Receiver, type RecipePayload } from './types'
+import { providerOf, type PhotoTask, type PlanPayload, type Receiver, type RecipePayload } from './types'
 
 export interface ConsentLine {
   text: string
@@ -60,8 +60,12 @@ export function consentText(to: Receiver): ConsentText {
         ],
       },
       {
-        heading: 'To find the foods in a photo',
-        lines: [{ text: 'that photo, only after you see it and agree, each time', covers: ['photo.image'] }],
+        heading: 'To read a photo',
+        lines: [
+          { text: 'a photo of your fridge or pantry, to find the foods in it', covers: ['photo.image'] },
+          { text: 'the photos of a recipe, such as a handwritten card, to copy the recipe', covers: ['recipe_photo.image'] },
+        ],
+        after: 'You see each photo first and agree to it, every time. It is sent as a smaller copy without the place, the time and the camera, but with everything that can be seen in it.',
       },
       {
         heading: 'With every request',
@@ -83,6 +87,34 @@ export function consentText(to: Receiver): ConsentText {
       'You can withdraw this consent at any time in the settings.',
     ],
   }
+}
+
+// --- Each photo -----------------------------------------------------------------------------------------
+
+export interface PhotoSheetText {
+  title: string
+  body: string
+  send: string
+}
+
+/** The sheet that shows what is about to be sent, before every request with a photo. */
+export function photoSheetText(to: Receiver, task: PhotoTask, photos: number): PhotoSheetText {
+  const { company, product } = infoOf(to)
+  const one = photos === 1
+  return {
+    title: one ? `Send this photo to ${company}?` : `Send these ${photos} photos to ${company}?`,
+    body:
+      task === 'photo'
+        ? `${product} looks for foods in it. Everything in the picture is sent, so check it for people and papers.`
+        : `${product} copies the recipe in ${one ? 'it' : 'them'}. Everything in the ${one ? 'picture' : 'pictures'} is sent, so check for people and other papers.`,
+    send: one ? 'Send photo' : 'Send photos',
+  }
+}
+
+/** What "See exactly what is sent" says about the photos that the sheet shows. */
+export function photoRequestText(to: Receiver, task: PhotoTask, photos: ReadonlyArray<{ width: number; height: number }>): RequestPreview {
+  const sizes = photos.map((p, i) => `${photos.length > 1 ? `Page ${i + 1}: ` : ''}JPEG, ${p.width} × ${p.height} pixels, without the place, the time and the camera.`)
+  return { heading: [`The ${photos.length > 1 ? 'photos' : 'photo'} as shown here, and this text:`, ...sizes].join('\n'), text: photoPrompt(task, providerOf(to)) }
 }
 
 // --- "See exactly what is sent" ------------------------------------------------------------------------
@@ -117,7 +149,8 @@ export function examplePreviews(to: Receiver): RequestPreview[] {
   return [
     previewOf('To change your plan', promptFor('plan', EXAMPLE_PLAN, provider)),
     previewOf('To write a new recipe', promptFor('recipe', EXAMPLE_RECIPE, provider)),
-    // The only text of a photo request. No example is needed: nothing of the family is in it.
-    { heading: 'To find the foods in a photo, sent with the photo', text: photoPrompt(provider) },
+    // The question of a photo request. No example is needed: nothing of the family is in it.
+    { heading: 'To find the foods in a photo, sent with the photo', text: photoPrompt('photo', provider) },
+    { heading: 'To copy a recipe from photos, sent with the photos', text: photoPrompt('recipe_photo', provider) },
   ]
 }

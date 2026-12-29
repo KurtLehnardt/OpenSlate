@@ -42,6 +42,7 @@ export function useFridgePhotos(reader: PhotoReader, onSure: (names: readonly st
 
   const add = useCallback((from: PhotoFrom) => void photos().add(from), [photos]);
   const accept = useCallback((name: string) => made.current?.accept(name), []);
+  const cancel = useCallback(() => made.current?.cancel(), []);
   const clear = useCallback(() => made.current?.clear(), []);
-  return { state, add, accept, clear };
+  return { state, add, accept, cancel, clear };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { COMMON_RECIPE_TAGS, type ParsedRecipeText } from '@skylite/shared'
+import { COMMON_RECIPE_TAGS, DIETARY_TAGS, type ParsedRecipeText } from '@skylite/shared'
 import { DEFAULT_RECIPE_TAGS } from '../chips'
-import { draftFromParsed, draftFromText, formHasContent, stillUnparsed } from './review'
+import { draftFromCopy, draftFromParsed, draftFromText, formHasContent, stillUnparsed } from './review'
 
 const LASAGNA = `Easy Chicken Pasta
 Serves 4
@@ -133,5 +133,31 @@ describe('formHasContent', () => {
   })
   it('a pasted text draft has no source link', () => {
     expect(draftFromText('Toast\n\nIngredients\n1 slice bread\n\nSteps\nToast it.').sourceUrl).toBeUndefined()
+  })
+})
+
+describe('draftFromCopy', () => {
+  const COPY = { title: 'Vegan plum salad', description: 'Serves 4', ingredients: ['500 g plums', '2 tbsp oil', '1 onion'], steps: ['Mix it.', 'Serve it.'] }
+
+  it('fills the form as an import, says who read it, and is not a recipe that an AI wrote', () => {
+    const draft = draftFromCopy(COPY, 'Claude')
+    expect(draft).toMatchObject({ title: 'Vegan plum salad', description: 'Serves 4', ingredients: '500 g plums\n2 tbsp oil\n1 onion', instructions: 'Mix it.\nServe it.', unparsedLines: [], truncated: false, empty: false })
+    expect(draft.notices).toEqual(['Read by Claude. It can make mistakes, so check every line against the original, above all the amounts.'])
+    expect(draft).not.toHaveProperty('generated')
+    // The tags that any import with this text gets.
+    expect(draft.tags).toEqual(draftFromText('Vegan plum salad\nIngredients\n500 g plums\n2 tbsp oil\n1 onion\nMethod\n1. Mix it.\n2. Serve it.').tags)
+    expect(draft.tags).toContain('Vegan')
+  })
+
+  it('lists the lines with a word that could not be read, and then suggests no diet', () => {
+    const draft = draftFromCopy({ ...COPY, ingredients: ['500 g plums', '2 tbsp [?]'] }, 'Claude')
+    expect(draft.unparsedLines).toEqual(['2 tbsp [?]'])
+    expect(draft.notices).toHaveLength(2)
+    for (const diet of DIETARY_TAGS) expect(draft.tags).not.toContain(diet)
+    expect(draft.truncated).toBe(false)
+  })
+
+  it('is empty without a title, ingredients and steps', () => {
+    expect(draftFromCopy({ title: '', description: 'A page', ingredients: [], steps: [] }, 'Claude').empty).toBe(true)
   })
 })

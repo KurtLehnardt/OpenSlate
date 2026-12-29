@@ -41,7 +41,7 @@ export interface IdeaFacts {
   appleImage: boolean
   /** The provider whose key is on this device, or the own address with a model, or null (PR 12, 13 and 16). */
   provider: Receiver | null
-  /** Somebody built the reading of a photo by that provider (PR 15, part B). */
+  /** The chosen model of that provider reads photos, or its list of models does not say that it does not. */
   providerPhoto: boolean
   /** The family agreed to send data to that provider. It hides nothing: the consent sheet comes before the first request. */
   consent: boolean
@@ -71,6 +71,10 @@ export interface IdeaCapabilities {
   settingsRow: 'show' | 'explain' | 'absent'
 }
 
+/** Who may be asked to read a photo here: the family's own service, when its model can and this person may use AI. */
+export const photoProviderOf = (facts: Pick<IdeaFacts, 'provider' | 'providerPhoto' | 'labs' | 'mayUseAi'>): IdeaFacts['provider'] =>
+  facts.labs && facts.providerPhoto && facts.mayUseAi ? facts.provider : null
+
 export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
   const shown = (yes: boolean): Shown => (yes ? 'show' : 'absent')
   const can = { apple: facts.appleText === 'available' && facts.language, provider: facts.provider !== null && facts.labs }
@@ -80,7 +84,7 @@ export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
   const comes = facts.appleText === 'not_enabled' || facts.appleText === 'not_ready'
   return {
     speak: shown(facts.speech),
-    photo: shown(facts.appleImage || (facts.vision && facts.visionGate) || (can.provider && facts.providerPhoto && facts.mayUseAi)),
+    photo: shown(facts.appleImage || (facts.vision && facts.visionGate) || photoProviderOf(facts) !== null),
     newRecipe: shown(by !== null),
     newRecipeBy: by && named(by),
     // The source is about new recipes only: Plan my week asks the provider whatever it is (5.6).
@@ -91,7 +95,7 @@ export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
 }
 
 /**
- * What holds before anybody asked the device, and for what this build does not have yet: something that can read a photo.
+ * What holds before anybody asked the device, and for what this build does not have: something on the device that reads a photo.
  * hooks/useIdeaFacts.ts adds the speech recognition, the model that the device reports, and the provider.
  */
 export const DEVICE_FACTS: Readonly<IdeaFacts> = Object.freeze({

@@ -85,15 +85,17 @@ function collectedData() {
   }
 }
 
+/** Whether this build has AI with your own key. The check is the one of lib/ai/build.ts, which cannot be imported here. */
+const hasAi = () => (process.env.EXPO_PUBLIC_OPENSLATE_AI ?? '').trim().toLowerCase() !== 'off'
+
 /**
  * What iOS needs for an AI service on a computer at home (docs/specs/recipe-ideas.md, 10.4): plain http to names and
  * addresses of the home network, and the text of the question whether the app may find devices on it. Nothing else may
  * go without encryption: lib/ai/address.ts decides which address is one, and NSAllowsArbitraryLoads stays off.
- * A build without AI, which is the one for the App Store, gets neither. The check is the one of lib/ai/build.ts, which
- * cannot be imported here. A change of these entries needs a native rebuild.
+ * A build without AI, which is the one for the App Store, gets neither. A change of these entries needs a native rebuild.
  */
 function homeNetwork() {
-  if ((process.env.EXPO_PUBLIC_OPENSLATE_AI ?? '').trim().toLowerCase() === 'off') return { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } }
+  if (!hasAi()) return { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } }
   return {
     NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
     NSLocalNetworkUsageDescription: 'OpenSlate connects to a computer on your home network only when you enter its address in the settings for AI with your own key.',
@@ -300,10 +302,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-image-picker',
       {
         photosPermission: householdSync().enabled
-          ? "OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account. OpenSlate also shows the albums you choose from your photo library on its screensaver; those are read on this device only and never uploaded."
-          : 'OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document, and shows the albums you choose from your photo library on its screensaver, reading them on this device only. They stay on this device and are never uploaded.',
-        cameraPermission:
-          'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
+          ? "OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud, its owner's iCloud account. OpenSlate also shows the albums you choose from your photo library on its screensaver; those are read on this device only and never uploaded." +
+            (hasAi() ? ' A photo goes to an AI provider only when a parent chooses to send it.' : '')
+          : 'OpenSlate reads the photos you pick, to copy them into its own albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document, and shows the albums you choose from your photo library on its screensaver, reading them on this device only. They stay on this device and are never uploaded' +
+            (hasAi() ? ', unless a parent chooses to send one to an AI provider.' : '.'),
+        // Only a build with AI can send a photo, and only one that a parent has seen and approved (hooks/useSendPhotos.ts).
+        cameraPermission: hasAi()
+          ? 'OpenSlate uses the camera only when you tap Take a photo (recipes and the food you have) or Take photo (events), to read a recipe, to find foods, or to read a calendar document, such as a school calendar. The picture is deleted after that. It is never uploaded, unless a parent chooses to send it to an AI provider.'
+          : 'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
         microphonePermission:
           'OpenSlate uses the microphone only after you tap Speak, so that you can say which ingredients you have. What you say is turned into text on this device. The sound is never stored or sent.',
       },

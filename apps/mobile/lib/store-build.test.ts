@@ -161,6 +161,25 @@ describe('app.config.ts', () => {
     expect(JSON.stringify([withAi, store])).not.toMatch(/NSBonjourServices|NSExceptionDomains|NSAllowsArbitraryLoads\\?":true|InWebContent|ForMedia/)
   })
 
+  it('only a build with AI says that a parent can send a photo; the store build keeps the texts without it', async () => {
+    const texts = async (env: Record<string, string>) => {
+      const plugins = (await load(env)).plugins as unknown as Array<[string, { cameraPermission: string; photosPermission: string }]>
+      const { cameraPermission, photosPermission } = plugins.find((p) => Array.isArray(p) && p[0] === 'expo-image-picker')![1]
+      return [cameraPermission, photosPermission]
+    }
+    for (const text of await texts({})) expect(text).toMatch(/never uploaded, unless a parent chooses to send (it|one) to an AI provider\.$/)
+    const sharing = await texts({ OPENSLATE_ICLOUD_SYNC: '1' })
+    expect(sharing[1]).toMatch(/A photo goes to an AI provider only when a parent chooses to send it\.$/)
+    for (const env of [{ EXPO_PUBLIC_OPENSLATE_AI: 'off' }, { ...STORE, ...SETTINGS }]) {
+      const [camera, photos] = await texts(env)
+      expect(camera).toBe(
+        'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
+      )
+      expect(photos).toMatch(/never uploaded\.$/)
+      expect(photos).not.toMatch(/\bAI\b/)
+    }
+  })
+
   it('a store build has Household sharing, its photo text, and the collected data of store/app-privacy.md', async () => {
     const config = await load({ ...STORE, ...SETTINGS })
     expect(config.plugins).toContainEqual(['./modules/openslate-household-sync/app.plugin.js', { enabled: true }])

@@ -64,6 +64,16 @@ export const storedImageTooBigMessage = (): string =>
 export const videoTooLongMessage = (): string => `Videos can be at most ${MAX_VIDEO_SECONDS} seconds long.`
 export const videoTooBigMessage = (): string => `Videos can be at most ${megabytes(MAX_VIDEO_BYTES)} MB.`
 
+/** A picked picture in the app's caches, and the size that the picker gives. Zero or no size: not known. */
+export interface PickedPicture {
+  uri: string
+  width?: number
+  height?: number
+}
+
+/** The same without what else a picker says of a picture. */
+export const pickedPicture = ({ uri, width, height }: PickedPicture): PickedPicture => ({ uri, width, height })
+
 /** True when a picked picture file is over the source cap. A missing or odd size is not refused here. */
 export function isSourceImageTooBig(bytes: number | null | undefined): boolean {
   return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > MAX_SOURCE_IMAGE_BYTES

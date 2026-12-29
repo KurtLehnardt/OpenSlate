@@ -26,7 +26,7 @@ import {
 } from '@skylite/shared'
 import type { MealRecord, MealSeriesRecord, PantryItemRecord, RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from '../meal-plan/apply'
-import { readIngredients } from '../recipe-form'
+import { isWhole, readIngredients } from '../recipe-form'
 import { categoriesFromOverrides, categoryName, isHidden } from '../meal-plan/categories'
 import { resolveMealPlanSettings } from '../meal-plan/settings'
 import { getMealPreferences } from '../meal-prefs'
@@ -188,10 +188,10 @@ export interface Idea extends Suggestion {
   ingredientsKnown: boolean
 }
 
-/** At least one ingredient can be read, and there is no entry that cannot. */
+/** At least one ingredient can be read, and there is no entry that cannot, or only in part. */
 export function ingredientsKnown(recipe: IdeaRecipe): boolean {
   const read = readIngredients(recipe.ingredients)
-  if (!read.every((e) => e.readable)) return false
+  if (!read.every(isWhole)) return false
   return read.some((e) => e.lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== ''))
 }
 

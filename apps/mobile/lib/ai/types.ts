@@ -99,9 +99,34 @@ export interface Tasks {
 }
 export type Task = keyof Tasks
 
+/** A recipe as it is written in a photo. A part that is not there is empty. */
+export interface PhotoRecipe {
+  title: string
+  /** Servings, times and notes, in one line. */
+  description: string
+  ingredients: string[]
+  steps: string[]
+}
+
+/** Everyday names of the foods in a photo. A person checks them before anything is looked up. */
+export interface PhotoFoods {
+  foods: string[]
+  /** What may be there. It is offered, not chosen. */
+  maybe: string[]
+}
+
+/** What a photo can be read for, each with its answer. */
+export interface PhotoAnswers {
+  /** One photo of a fridge or a pantry. */
+  photo: PhotoFoods
+  /** The recipe in the photos of its pages. */
+  recipe_photo: PhotoRecipe
+}
+export type PhotoTask = keyof PhotoAnswers
+
 /**
- * A photo ready to be sent. The code that makes it must write a new JPEG without the location and
- * camera data of the original: payload.ts checks the form and the size, not the metadata.
+ * A photo ready to be sent: a new, smaller JPEG that holds the picture and nothing else (components/ai/preparePhoto.ts).
+ * payload.ts looks at its bytes, and one with a place, a time or a camera in it is not sent.
  */
 export interface PreparedPhoto {
   /** JPEG bytes as base64, without a `data:` prefix. */
@@ -115,15 +140,20 @@ export interface PreparedPhoto {
 export interface RecipeWriter {
   readonly id: WriterId
   generateJson<K extends Task>(task: K, input: Tasks[K]['input'], signal: AbortSignal): Promise<Result<Tasks[K]['answer']>>
-  /** The names of the foods in the photo. */
-  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<string[]>>
+  /** The foods in the photo. */
+  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<PhotoFoods>>
+  /** The recipe in these photos, which are its pages in order. All of them go into one request. */
+  readRecipe?(photos: readonly PreparedPhoto[], signal: AbortSignal): Promise<Result<PhotoRecipe>>
 }
+
+/** What a list of models says about photos. Most lists of the OpenAI format say nothing. */
+export type ReadsImages = 'yes' | 'no' | 'unknown'
 
 export interface ModelInfo {
   id: string
   name: string
   /** Whether the model can read a photo. */
-  images: boolean
+  images: ReadsImages
 }
 
 /** The form of a model name in the OpenAI format, such as `openai/gpt-oss-120b`, `llama3.2:3b` or `@cf/meta/llama-4-scout`. One that does not fit is not put into a request. */

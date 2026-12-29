@@ -8,13 +8,13 @@
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
  *
  * An answer is used only when it is exactly valid. Nothing is repaired: no cut-off JSON is completed,
- * no missing field is filled in and no extra field is dropped. The one thing that is evened out is the
+ * no missing field is filled in and no extra field is dropped. (`readFoods` leaves out a name that is too long.) The one thing that is evened out is the
  * capitalization of the fixed words, because models up to Claude 5.5 may change it and the
  * documentation says to compare without it.
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
  */
 import { PLAN_SLOTS } from '@skylite/shared'
-import { WEEKDAYS, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
+import { WEEKDAYS, type PhotoAnswers, type PhotoFoods, type PhotoRecipe, type PhotoTask, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
 
 export const MAX_ALIASES = 60
 export const ALIASES: readonly string[] = Array.from({ length: MAX_ALIASES }, (_, i) => `r${i + 1}`)
@@ -28,6 +28,15 @@ export const MAX_LINE_CHARS = 500
 export const MAX_TITLE_CHARS = 100
 export const MAX_FOODS = 60
 export const MAX_FOOD_CHARS = 60
+/** A recipe on up to six photographed pages. It is a copy, so it can be longer than one that a model makes up. */
+export const MAX_COPIED_LINES = 100
+export const MAX_COPIED_CHARS = 1000
+
+/**
+ * Characters that show nothing: format characters (soft hyphen, zero width space, joiners, direction marks, tags),
+ * variation selectors and fillers. They are deleted, not replaced by a space, so a soft hyphen in "peanut" leaves "peanut".
+ */
+export const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 
 const text = { type: 'string' } as const
 const words = (values: readonly string[]) => ({ type: 'string', enum: [...values] })
@@ -39,12 +48,13 @@ const object = (properties: Record<string, object>) => ({
   additionalProperties: false,
 })
 
-export const SCHEMAS: Readonly<Record<Task | 'photo', object>> = {
+export const SCHEMAS: Readonly<Record<Task | PhotoTask, object>> = {
   plan: object({
     choices: list(object({ weekday: words(WEEKDAYS), meal: words(PLAN_SLOTS), recipe: words(ALIASES) })),
   }),
   recipe: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
-  photo: object({ foods: list(text) }),
+  photo: object({ foods: list(text), maybe: list(text) }),
+  recipe_photo: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
 }
 
 type Reader<T> = (v: unknown) => T | undefined
@@ -129,7 +139,46 @@ export function readAnswer<K extends Task>(task: K, raw: string, input: Tasks[K]
   return READERS[task](json(raw), input)
 }
 
-/** The foods seen in a photo, or undefined when the answer is not exactly valid. An empty list is valid. */
-export function readFoods(raw: string): string[] | undefined {
-  return every(exact(json(raw), ['foods'])?.foods, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
+/** A name without what nobody sees. It is empty when nothing is left, or when it is too long for the name of a food. */
+const foodName: Reader<string> = (v) => {
+  if (typeof v !== 'string' || v.trim() === '' || /\p{Cc}/u.test(v)) return undefined
+  const name = v.replace(INVISIBLE, '').trim()
+  return name.length <= MAX_FOOD_CHARS ? name : ''
 }
+
+/**
+ * The foods seen in a photo, or undefined when the answer is not exactly valid. Empty lists are valid. A name that is too
+ * long is left out by itself: each name is a suggestion that a person looks at, and the others are as good without it.
+ */
+export function readFoods(raw: string): PhotoFoods | undefined {
+  const o = exact(json(raw), ['foods', 'maybe'])
+  const names = (v: unknown) => every(v, 0, MAX_FOODS, foodName)?.filter((name) => name !== '')
+  const foods = names(o?.foods)
+  const maybe = names(o?.maybe)
+  return foods && maybe && { foods, maybe }
+}
+
+/**
+ * A line of a copy. A card has line ends inside a step, so they become spaces here instead of spoiling the whole answer,
+ * and characters that show nothing are taken out. An empty text is valid.
+ */
+const copied =
+  (max: number): Reader<string> =>
+  (v) => {
+    if (typeof v !== 'string' || v.length > max) return undefined
+    return v.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim()
+  }
+
+/** The recipe in a photo, or undefined when the answer is not exactly valid. One without any text is valid: there was none. */
+export function readPhotoRecipe(raw: string): PhotoRecipe | undefined {
+  const o = exact(json(raw), ['title', 'description', 'ingredients', 'steps'])
+  const title = copied(MAX_COPIED_CHARS)(o?.title)
+  const description = copied(MAX_COPIED_CHARS)(o?.description)
+  const lines = (v: unknown) => every(v, 0, MAX_COPIED_LINES, copied(MAX_COPIED_CHARS))?.filter((l) => l !== '')
+  const ingredients = lines(o?.ingredients)
+  const steps = lines(o?.steps)
+  return title !== undefined && description !== undefined && ingredients && steps ? { title, description, ingredients, steps } : undefined
+}
+
+/** How the answer about a photo is read. */
+export const PHOTO_READERS: { readonly [K in PhotoTask]: (raw: string) => PhotoAnswers[K] | undefined } = { photo: readFoods, recipe_photo: readPhotoRecipe }
