@@ -26,7 +26,7 @@ import {
   type AiUsageMonth,
 } from '../../lib/ai/settings'
 import { aiSections, aiSettingsVisible, consentState, needsKey, testMessage, type ConsentState } from '../../lib/ai/setup'
-import { providerOf, type ModelInfo, type ProviderId, type Receiver } from '../../lib/ai/types'
+import { providerOf, sameReceiver, type ModelInfo, type ProviderId, type Receiver } from '../../lib/ai/types'
 import { getDb } from '../../lib/db/client'
 import { logError } from '../../lib/logger'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
@@ -60,6 +60,7 @@ const done = (text: string): Said => ({ ok: true, text })
 const problem = (text: string): Said => ({ ok: false, text })
 
 const keyLine = (end: string | null) => (end === null ? 'No key is saved.' : end === '' ? 'A key is saved.' : `A key that ends in ${end} is saved.`)
+const SAVE_ADDRESS_FIRST = 'Save the address first.'
 const number = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',')
 
 /**
@@ -87,6 +88,14 @@ export default function AiSettingsScreen() {
   /** The test that was started last, from the tap on, so that a second tap finds it before anything is drawn. */
   const testing = useRef<AbortController | null>(null)
   const saving = useRef(false)
+  /** What stands in the address field, or null while it shows the saved address. */
+  const [typedAddress, setTypedAddress] = useState<string | null>(null)
+  /** The same without waiting for the screen to be drawn, for a tap that is already on its way. */
+  const typedNow = useRef<string | null>(null)
+  const typeAddress = (text: string | null) => {
+    typedNow.current = text
+    setTypedAddress(text)
+  }
   const focused = useRef(false)
 
   const refresh = useCallback(async () => {
@@ -167,14 +176,36 @@ export default function AiSettingsScreen() {
   const info = infoOf(to)
   const own = provider === 'compatible'
   const address = typeof to === 'string' ? null : to
+  const isUnsaved = (text: string | null) => own && text !== null && text.trim() !== (address?.base ?? '')
+  const unsaved = isUnsaved(typedAddress)
   const agreed = saved.consent === 'given'
   const hasKey = saved.keyEnd !== null
-  const canTest = to !== null && agreed && (hasKey || !needsKey(to))
+  const canTest = to !== null && !unsaved && agreed && (hasKey || !needsKey(to))
   const open = (url: string) => void Linking.openURL(url).catch((err) => logError('ai-settings', err))
+
+  /**
+   * Why nothing may be saved for this receiver, sent to it or agreed for it now, or null. A key or a consent that is meant
+   * for an address in the field must not go to the saved one. The buttons are off then too. This is asked at the tap and
+   * again right before the action, because the text and the settings can change while the PIN is asked for.
+   */
+  const notForThis = async (): Promise<Said | null> => {
+    const same = to !== null && sameReceiver(await readAiReceiver(await getDb()), to)
+    if (isUnsaved(typedNow.current)) return problem(SAVE_ADDRESS_FIRST)
+    return same ? null : problem('The settings have changed. Please try again.')
+  }
+  /** The part for the moment of the tap. */
+  const stopped = (part: Part) => {
+    if (!isUnsaved(typedNow.current)) return false
+    say(part, problem(SAVE_ADDRESS_FIRST))
+    return true
+  }
 
   const agree = () =>
     to !== null &&
+    !stopped('consent') &&
     void change('consent', parent.setUp(`PIN to agree to send data to ${info.company}`), async () => {
+      const no = await notForThis()
+      if (no) return no
       await giveAiConsent(await getDb(), to, new Date())
       return done('Saved. You can withdraw your consent here at any time.')
     })
@@ -221,12 +252,14 @@ export default function AiSettingsScreen() {
 
   const saveKey = async () => {
     // A second tap would be refused by the PIN pad of the first one, and that would empty the field too early.
-    if (saving.current || !to) return
+    if (saving.current || !to || stopped('key')) return
     saving.current = true
     try {
       const allowed = await change('key', parent.setUp('PIN to save the key'), async () => {
         setBusy('save')
         try {
+          const no = await notForThis()
+          if (no) return no
           const result = await saveAiKey(to, pasted)
           if (!result.ok) return problem(result.code === 'key_refused' ? 'This does not look like an API key. Copy the whole key and paste it again.' : result.message)
           setModels(null)
@@ -244,7 +277,7 @@ export default function AiSettingsScreen() {
   }
 
   const test = async () => {
-    if (testing.current || !to) return
+    if (testing.current || !to || stopped('model')) return
     const cancel = new AbortController()
     testing.current = cancel
     try {
@@ -252,6 +285,8 @@ export default function AiSettingsScreen() {
         setBusy('test')
         setMessage(null)
         try {
+          const no = await notForThis()
+          if (no) return no
           const result = await aiGuard.listModels(to, cancel.signal)
           if (result.ok) setModels(result.value)
           const { works, text } = testMessage(result, model, to)
@@ -277,21 +312,26 @@ export default function AiSettingsScreen() {
       await changeAiProvider(next)
       setModels(null)
       setPasted('')
+      typeAddress(null)
       return done(next === 'compatible' ? 'Own address is chosen. Save the address, then read what is sent and agree.' : `${infoOf(next).company} is chosen. Read what is sent, and agree again.`)
     })
 
   /** The PIN is asked for only when the address can be used. Another host means another consent and another key. */
-  const saveAddress = (typed: string) => {
+  const saveAddress = async (typed: string) => {
     const read = readAddress(typed)
     if (!read.ok) return say('address', problem(ADDRESS_PROBLEMS[read.problem]))
     const sameHost = address?.origin === read.address.origin
-    void change('address', parent.setUp('PIN to save the address'), async () => {
+    let stored = false
+    await change('address', parent.setUp('PIN to save the address'), async () => {
       const result = await saveAiAddress(read.address)
       setModels(null)
       setPasted('')
       if (!result.ok) return problem(`The address was not changed. ${result.message}`)
+      stored = true
       return done(sameHost ? 'The address is saved. Choose the model again.' : 'The address is saved. Now read what is sent and agree.')
     })
+    // Only now, when the screen has read the new address: until then the field differs from the old one and nothing can be done with that.
+    if (stored) typeAddress(null)
   }
   const removeAddress = async () => {
     if (!(await parent.takeBack('PIN to remove the address'))) return
@@ -304,6 +344,7 @@ export default function AiSettingsScreen() {
           void change('address', Promise.resolve(true), async () => {
             const result = await saveAiAddress(null)
             setModels(null)
+            if (result.ok) typeAddress(null)
             return result.ok ? done('The address is removed.') : problem(`The address was not removed. ${result.message}`)
           }),
       },
@@ -327,6 +368,7 @@ export default function AiSettingsScreen() {
       <Text style={[styles.linkText, { color: accent }]}>{label}</Text>
     </TouchableOpacity>
   )
+  const saveFirst = unsaved ? <Text style={styles.hint}>{SAVE_ADDRESS_FIRST}</Text> : null
   const status = (text: string) => <Text style={styles.status}>{text}</Text>
   const keyStatus = saved.keyProblem ?? keyLine(saved.keyEnd)
   const messageIn = (part: Part) =>
@@ -370,7 +412,17 @@ export default function AiSettingsScreen() {
           1. Provider and consent
         </Text>
         <ProviderPicker provider={provider} disabled={busy !== null} onChoose={chooseProvider} />
-        {own ? <OwnAddressField key={address?.base ?? ''} saved={address} disabled={busy !== null} onSave={saveAddress} onRemove={() => void removeAddress()} /> : null}
+        {own ? (
+          <OwnAddressField
+            saved={address}
+            typed={typedAddress ?? address?.base ?? ''}
+            unsaved={unsaved}
+            disabled={busy !== null}
+            onType={typeAddress}
+            onSave={(typed) => void saveAddress(typed)}
+            onRemove={() => void removeAddress()}
+          />
+        ) : null}
         {messageIn('address')}
         {status(
           agreed
@@ -380,7 +432,8 @@ export default function AiSettingsScreen() {
               : 'You have not agreed yet.'
         )}
         {messageIn('consent')}
-        {button(agreed ? 'Read what is sent' : 'Read and agree', () => setSheetOpen(true), agreed ? 'secondary' : 'primary', to === null)}
+        {button(agreed ? 'Read what is sent' : 'Read and agree', () => setSheetOpen(true), agreed ? 'secondary' : 'primary', to === null || unsaved)}
+        {saveFirst}
         {saved.consent === 'none' ? null : button('Withdraw consent', () => void withdraw(), 'danger')}
       </View>
 
@@ -411,7 +464,8 @@ export default function AiSettingsScreen() {
           accessibilityLabel="API key"
         />
         <Text style={styles.hint}>After you paste the key, it stays on the clipboard until you copy something else.</Text>
-        {button('Save key', () => void saveKey(), 'primary', busy !== null || to === null || pasted.trim() === '')}
+        {button('Save key', () => void saveKey(), 'primary', busy !== null || to === null || unsaved || pasted.trim() === '')}
+        {saveFirst}
         {hasKey || saved.keyProblem ? button('Remove key', () => void askRemoveKey(), 'danger') : null}
         <Text style={styles.hint}>This key is for this device only.</Text>
       </View>
@@ -436,7 +490,7 @@ export default function AiSettingsScreen() {
           button(own ? 'Test connection and show models' : 'Test key and show models', () => void test(), 'primary', busy !== null || !canTest)
         )}
         {messageIn('model')}
-        {canTest ? null : <Text style={styles.hint}>{own ? 'First save the address and agree.' : 'First agree and save a key.'}</Text>}
+        {canTest ? null : saveFirst ?? <Text style={styles.hint}>{own ? 'First save the address and agree.' : 'First agree and save a key.'}</Text>}
         {to ? <ModelPicker key={typeof to === 'string' ? to : to.base} to={to} models={models} chosen={model} disabled={busy !== null} onChoose={chooseModel} /> : null}
         {info.links ? link(`Prices of ${info.company}`, info.links.prices) : null}
       </View>

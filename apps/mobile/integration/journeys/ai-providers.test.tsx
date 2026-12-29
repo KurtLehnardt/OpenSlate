@@ -4,6 +4,7 @@
  * is in the other journeys of AI, which run with Anthropic, and in lib/ai/contract.test.ts, which runs with each.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { AI_ERRORS } from '../../lib/ai/errors'
 import { SECURE_KEYS } from '../../lib/db/kv'
@@ -252,6 +253,126 @@ describe('a key goes only where it was saved for', () => {
     await app.advance(1000)
     expect([app.natives.keychain.has(KEY_NAME), app.natives.keychain.has(SECURE_KEYS.aiKeyOpenai)]).toEqual([false, false])
     expect([kv(app, 'ai.keySaved.anthropic'), kv(app, 'ai.keySaved.openai')]).toEqual([null, null])
+  })
+})
+
+describe('an address that is typed and not saved', () => {
+  const NEW = 'https://new-service.example/v1'
+  const NEW_KEY = 'key-of-the-new-service-9999'
+  const FIRST = 'Save the address first.'
+  const entry = (app: Fake['app']) => JSON.parse(app.natives.keychain.get(SECURE_KEYS.aiKeyCompatible) ?? 'null') as unknown
+  const field = () => document.querySelector<HTMLInputElement>('[aria-label="Address"]')!
+  /** Types while the PIN pad is above the screen. */
+  const typeBehind = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  /** What a tap on this button runs now. Called later, it is a tap that was already on its way. */
+  const tapOnItsWay = (label: string) => {
+    const el = document.querySelector(`[aria-label="${label}"]`)!
+    const props = (el as unknown as Record<string, { onClick(e: object): void }>)[Object.keys(el).find((k) => k.startsWith('__reactProps'))!]
+    return () => act(async () => props.onClick({ stopPropagation() {}, preventDefault() {} }))
+  }
+  const pinIsUp = (app: Fake['app']) => app.screen.queryByLabel('Unlock') !== null
+
+  it('its key is neither saved for the old address nor sent there, and works after the address is saved', async () => {
+    const { app, service } = await start({ kv: ownKv(), ownKey: OWN_KEY })
+    await openSettings(app)
+    expect(app.screen.has(FIRST)).toBe(false)
+    await app.type('Address', NEW)
+    await app.type('API key', NEW_KEY)
+    expect([isOff('Save key'), isOff(TEST), isOff('Read what is sent')]).toEqual([true, true, true])
+    expect(app.screen.has(FIRST)).toBe(true)
+    expect(entry(app)).toEqual({ origin: ORIGIN, key: OWN_KEY })
+
+    // The text of the saved address counts as saved.
+    await app.type('Address', ` ${BASE} `)
+    expect([isOff('Save key'), isOff(TEST), isOff('Read what is sent')]).toEqual([false, false, false])
+    expect(app.screen.has(FIRST)).toBe(false)
+
+    await app.type('Address', NEW)
+    await app.press('Save address')
+    await pinIfAsked(app)
+    expect([kv(app, 'ai.address'), field().value, app.screen.has(FIRST)]).toEqual([NEW, NEW, false])
+    await app.type('API key', NEW_KEY)
+    await app.press('Save key')
+    await pinIfAsked(app)
+    expect(entry(app)).toEqual({ origin: 'https://new-service.example', key: NEW_KEY })
+    expect(service.asked).toEqual([])
+  })
+
+  it('counts as unsaved also before there is a first address', async () => {
+    const { app } = await start({ kv: { 'labs.ai': '1', 'ai.provider': 'compatible' } })
+    await openSettings(app)
+    expect(app.screen.has(FIRST)).toBe(false)
+    await app.type('Address', NEW)
+    expect(app.screen.has(FIRST)).toBe(true)
+    expect([isOff('Save key'), isOff(TEST), isOff('Read and agree')]).toEqual([true, true, true])
+  })
+
+  it.each(['Save key', TEST])('a tap on "%s" that was already on its way does nothing, and asks for no PIN', async (label) => {
+    const { app, service } = await start({ kv: ownKv(), ownKey: OWN_KEY })
+    await openSettings(app)
+    await app.advance(6 * 60_000)
+    await app.type('API key', NEW_KEY)
+    const tap = tapOnItsWay(label)
+    await app.type('Address', NEW)
+    await tap()
+    await app.advance(1000)
+    expect(pinIsUp(app)).toBe(false)
+    expect(entry(app)).toEqual({ origin: ORIGIN, key: OWN_KEY })
+    expect(service.asked).toEqual([])
+  })
+
+  it.each(['Save key', TEST])('an address that is typed while the PIN for "%s" is asked for stops it', async (label) => {
+    const { app, service } = await start({ kv: ownKv(), ownKey: OWN_KEY })
+    await openSettings(app)
+    await app.advance(6 * 60_000)
+    await app.type('API key', NEW_KEY)
+    await app.press(label)
+    expect(pinIsUp(app)).toBe(true)
+    await typeBehind(NEW)
+    await pinIfAsked(app)
+    expect(entry(app)).toEqual({ origin: ORIGIN, key: OWN_KEY })
+    expect(service.asked).toEqual([])
+    expect(app.screen.has(FIRST)).toBe(true)
+  })
+
+  it('another address in the settings, which this screen has not heard of, gets and gives nothing', async () => {
+    const { app, service } = await start({ kv: ownKv(), ownKey: OWN_KEY })
+    await openSettings(app)
+    await app.type('API key', NEW_KEY)
+    changeBehindTheScreen(app)
+    await app.press('Save key')
+    await pinIfAsked(app)
+    expect(entry(app)).toEqual({ origin: ORIGIN, key: OWN_KEY })
+    expect(service.asked).toEqual([])
+  })
+
+  const openSheet = async (app: Fake['app']) => {
+    await openSettings(app)
+    await app.advance(6 * 60_000)
+    await app.press('Read and agree')
+  }
+  it('nobody agrees while it is there: not before the PIN, and not after it', async () => {
+    const { app } = await start({ kv: { ...ownKv(), 'ai.consent': '' } })
+    await openSheet(app)
+    await typeBehind(NEW)
+    await app.press('Agree')
+    await app.advance(1000)
+    expect(pinIsUp(app)).toBe(false)
+    expect(app.screen.has(FIRST)).toBe(true)
+    expect(kv(app, 'ai.consent')).toBe('')
+
+    await app.type('Address', BASE)
+    await app.press('Read and agree')
+    await app.press('Agree')
+    await app.advance(1000)
+    expect(pinIsUp(app)).toBe(true)
+    await typeBehind(NEW)
+    await pinIfAsked(app)
+    expect(kv(app, 'ai.consent')).toBe('')
   })
 })
 

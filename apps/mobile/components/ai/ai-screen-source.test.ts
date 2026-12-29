@@ -25,7 +25,7 @@ describe('the AI settings', () => {
       "const [pasted, setPasted] = useState('')",
       'const result = await saveAiKey(to, pasted)',
       'value={pasted}',
-      "{button('Save key', () => void saveKey(), 'primary', busy !== null || to === null || pasted.trim() === '')}",
+      "{button('Save key', () => void saveKey(), 'primary', busy !== null || to === null || unsaved || pasted.trim() === '')}",
     ])
   })
 
