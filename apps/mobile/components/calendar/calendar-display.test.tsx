@@ -132,7 +132,8 @@ const monthProps = {
 }
 const month = (over: object = {}) => mount(createElement(MonthView, { ...monthProps, ...over }))
 const week = (over: object = {}) =>
-  mount(createElement(WeekView, { events: EVENTS, currentWeekStart: new Date(2026, 11, 20), onSelectEvent: noop, onCreateAtTime: noop, onWeekChange: noop, householdTimezone: TZ, ...over }))
+  // The selected day is outside the week shown: the settings here are what marks the days.
+  mount(createElement(WeekView, { events: EVENTS, currentWeekStart: new Date(2026, 11, 20), selectedDate: new Date(2026, 0, 1), onSelectEvent: noop, onCreateAtTime: noop, onSelectSlot: noop, onSelectDay: noop, onOpenDay: noop, onWeekChange: noop, householdTimezone: TZ, ...over }))
 const day = (over: object = {}) =>
   mount(createElement(DayView, { events: EVENTS, selectedDate: new Date(2026, 11, 26), onSelectEvent: noop, onCreateAtTime: noop, onDayChange: noop, householdTimezone: TZ, ...over }))
 const schedule = (over: object = {}) =>

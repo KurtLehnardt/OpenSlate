@@ -29,7 +29,7 @@ const { default: WeekView } = await import('./WeekView')
 
 const noop = () => {}
 const day = () => createElement(DayView, { events: [], selectedDate: new Date(2027, 0, 4), onSelectEvent: noop, onCreateAtTime: noop, onDayChange: noop })
-const week = () => createElement(WeekView, { events: [], currentWeekStart: new Date(2027, 0, 3), onSelectEvent: noop, onCreateAtTime: noop, onWeekChange: noop })
+const week = () => createElement(WeekView, { events: [], currentWeekStart: new Date(2027, 0, 3), onSelectEvent: noop, onCreateAtTime: noop, onWeekChange: noop, selectedDate: new Date(2027, 0, 3), onSelectSlot: noop, onSelectDay: noop, onOpenDay: noop })
 
 afterEach(() => {
   vi.useRealTimers()

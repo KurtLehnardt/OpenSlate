@@ -3,8 +3,11 @@ import { formatDateForInput } from '@skylite/shared'
 import {
   View,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   StyleSheet,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native'
 import { Text } from '../ui/Text'
 import { Ionicons } from '@expo/vector-icons'
@@ -12,7 +15,7 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
@@ -32,6 +35,10 @@ const MIN_BLOCK_HEIGHT = 20
 /** The widest hour gutter of a phone, at any text size. */
 const PHONE_GUTTER_MAX = 62
 const CHIP_HIT_SLOP = { top: 12, bottom: 12, left: 6, right: 6 }
+/** Room to scroll the last hours clear of the floating Today and + buttons, which would take their taps. */
+const GRID_SCROLL_CONTENT = { paddingBottom: FLOATING_BUTTON_CLEARANCE }
+/** A column at least this wide has room for the time under "+ New event". */
+const OFFER_TIME_MIN_WIDTH = 80
 
 interface CalendarEvent {
   id: string
@@ -49,10 +56,27 @@ interface CalendarEvent {
   swatch?: string | null
 }
 
+/** The empty slot a new event is offered on: its day ('YYYY-MM-DD') and hour. */
+export interface NewEventOffer {
+  day: string
+  hour: number
+}
+
 interface WeekViewProps {
   events: CalendarEvent[]
   onSelectEvent: (event: CalendarEvent) => void
+  /** Open the event form: a tap on the offered block, or VoiceOver's activation of a slot. */
   onCreateAtTime: (date: Date, hour: number, minute: number) => void
+  /** Marked in its heading and down its column when the week shows it. */
+  selectedDate: Date
+  /** The block offering a new event, if one is up. */
+  draft?: NewEventOffer | null
+  /** A tap on an empty slot: select the day and offer a new event there. */
+  onSelectSlot: (date: Date, hour: number) => void
+  /** A tap on the empty part of the all-day row. */
+  onSelectDay: (date: Date) => void
+  /** A tap on a day's heading. */
+  onOpenDay: (date: Date) => void
   currentWeekStart: Date
   onWeekChange: (date: Date) => void
   /** The saved forecast, when weather is on: each day it covers shows its icon in the day header. */
@@ -117,6 +141,55 @@ function resolveEnd(event: CalendarEvent, start: Date): Date {
   return end
 }
 
+/** "Wednesday, December 30", for VoiceOver. */
+function formatLongDay(date: Date): string {
+  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
+}
+
+/**
+ * The 24 tap targets of one day. Memoised: a tap redraws the selection and the offer over them, not the 168 slots
+ * (an iPad of the 6th generation shows the week).
+ */
+const DayColumn = React.memo(function DayColumn({
+  day,
+  left,
+  width,
+  hourHeight,
+  columnStyle,
+  slotStyle,
+  formatHour,
+  onSelectSlot,
+  onCreateAtTime,
+}: {
+  day: Date
+  left: number
+  width: number
+  hourHeight: number
+  columnStyle: StyleProp<ViewStyle>
+  slotStyle: StyleProp<ViewStyle>
+  formatHour: (hour: number) => string
+  onSelectSlot: (date: Date, hour: number) => void
+  onCreateAtTime: (date: Date, hour: number, minute: number) => void
+}) {
+  return (
+    <View style={[columnStyle, { left, width }]}>
+      {Array.from({ length: 24 }, (_, hour) => (
+        // Pressable, not TouchableOpacity, which drops onAccessibilityTap.
+        <Pressable
+          key={hour}
+          testID={`slot-${day.getDay()}-${hour}`}
+          style={[slotStyle, { top: hour * hourHeight }]}
+          onPress={() => onSelectSlot(day, hour)}
+          // VoiceOver: one activation opens the form. It never reaches onPress.
+          onAccessibilityTap={() => onCreateAtTime(day, hour, 0)}
+          accessibilityLabel={`Create event on ${formatShortDay(day)} at ${formatHour(hour)}`}
+          accessibilityRole="button"
+        />
+      ))}
+    </View>
+  )
+})
+
 /** Compute overlap groups for events on a given day */
 function computeOverlapLayout(
   dayEvents: DaySegment[]
@@ -155,6 +228,11 @@ export default function WeekView({
   events,
   onSelectEvent,
   onCreateAtTime,
+  selectedDate,
+  draft,
+  onSelectSlot,
+  onSelectDay,
+  onOpenDay,
   currentWeekStart,
   onWeekChange,
   forecast,
@@ -313,13 +391,25 @@ export default function WeekView({
     [weekDays, currentTime]
   )
 
-  const handleTimeSlotPress = useCallback(
-    (dayIndex: number, hour: number) => {
-      const day = weekDays[dayIndex]
-      if (day) onCreateAtTime(day, hour, 0)
-    },
-    [weekDays, onCreateAtTime]
-  )
+  const selectedIndex = weekDays.findIndex((d) => isSameDay(d, selectedDate))
+  const selectedLine = useMemo(() => shadedLine(colors, colors.primarySelected), [colors])
+
+  // The offered block: its hour, in its column, under the events so that each of them can still be tapped.
+  const offerIndex = draft ? weekDays.findIndex((d) => formatDateForInput(d) === draft.day) : -1
+  const offer =
+    draft && offerIndex >= 0
+      ? {
+          day: weekDays[offerIndex],
+          hour: draft.hour,
+          top: draft.hour * hourHeight,
+          left: gutterWidth + offerIndex * dayColWidth,
+          // An event over the top half of the hour would hide the words: they then stand at the bottom.
+          covered: timedByDay[offerIndex].some(
+            (s) => s.top < (draft.hour + 0.5) * hourHeight && s.top + s.height > draft.hour * hourHeight
+          ),
+        }
+      : null
+  const offerTime = dayColWidth >= box(OFFER_TIME_MIN_WIDTH)
 
   return (
     <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>
@@ -357,21 +447,33 @@ export default function WeekView({
         <View style={styles.timeGutterHeader} />
         {weekDays.map((day, i) => {
           const today = isSameDay(day, new Date())
+          const selected = i === selectedIndex
           const weather = forecastByDate.get(formatDateForInput(day))
           return (
-            <View
+            <TouchableOpacity
               key={i}
+              testID={`day-heading-${i}`}
+              onPress={() => onOpenDay(day)}
               style={[
                 styles.dayHeader,
                 shadeWeekends && isWeekend(day.getDay()) && styles.weekend,
                 today && { backgroundColor: colors.primaryLight },
                 today && shadeWeekends && styles.todayRing,
+                // Filled, where today is pale: told apart without colour. A selected today also has a ring inside.
+                selected && styles.selectedHeader,
+                selected && today && styles.selectedTodayRing,
               ]}
-              accessible={weather ? true : undefined}
-              accessibilityLabel={weather ? `${formatShortDay(day)}, ${spokenDay(weather)}` : undefined}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`Open ${formatLongDay(day)}${weather ? `, ${spokenDay(weather)}` : ''}`}
             >
               <Text
-                style={[styles.dayHeaderText, boxScale > 1 && styles.dayHeaderFit, today && { color: accent, fontWeight: '700' }]}
+                style={[
+                  styles.dayHeaderText,
+                  boxScale > 1 && styles.dayHeaderFit,
+                  today && { color: accent, fontWeight: '700' },
+                  selected && styles.selectedHeaderText,
+                ]}
                 // A narrow column at a larger size: "Wed 9" stays on one line (two on a phone: the number below), a little
                 // smaller if it must.
                 numberOfLines={boxScale > 1 ? (stackDays ? 2 : 1) : undefined}
@@ -379,8 +481,8 @@ export default function WeekView({
               >
                 {stackDays ? formatShortDay(day).replace(' ', '\n') : formatShortDay(day)}
               </Text>
-              {weather && <WeatherIcon code={weather.code} size={14} color={accent} />}
-            </View>
+              {weather && <WeatherIcon code={weather.code} size={14} color={selected ? colors.textOnAccent : accent} />}
+            </TouchableOpacity>
           )
         })}
       </View>
@@ -392,7 +494,22 @@ export default function WeekView({
             <Text style={[styles.allDayLabel, { fontSize: labelFont }]}>All day</Text>
           </View>
           {weekDays.map((day, i) => (
-            <View key={i} testID={`all-day-${i}`} style={[styles.allDayCol, shadeWeekends && isWeekend(day.getDay()) && styles.weekend]}>
+            <View
+              key={i}
+              testID={`all-day-${i}`}
+              style={[
+                styles.allDayCol,
+                shadeWeekends && isWeekend(day.getDay()) && styles.weekend,
+                i === selectedIndex && styles.selectedAllDay,
+              ]}
+            >
+              {/* Behind the events, not around them. VoiceOver has the day heading instead. */}
+              <Pressable
+                testID={`select-all-day-${i}`}
+                style={StyleSheet.absoluteFill}
+                onPress={() => onSelectDay(day)}
+                accessible={false}
+              />
               {(allDayByDay[i] || []).map((event) => {
                 const color = getEventColor(event, accent, colors)
                 const { fill, text } = isPast(event) ? dimmedColors(color, colors) : { fill: color, text: readableOnLoose(color) }
@@ -417,7 +534,12 @@ export default function WeekView({
       )}
 
       {/* Time grid */}
-      <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scrollArea}
+        contentContainerStyle={GRID_SCROLL_CONTENT}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.gridContainer, { height: totalHeight }]}>
           {/* Hour lines and labels */}
           {Array.from({ length: 24 }, (_, hour) => (
@@ -446,22 +568,64 @@ export default function WeekView({
               ) : null
             )}
 
+          {/* The selected day: a tint down its column, ruled at both sides, with hour lines of its own */}
+          {selectedIndex >= 0 && (
+            <View
+              testID="selected-column"
+              style={[styles.selectedColumn, { left: gutterWidth + selectedIndex * dayColWidth, width: dayColWidth }]}
+              pointerEvents="none"
+            >
+              {Array.from({ length: 24 }, (_, hour) => (
+                <View key={hour} style={[styles.weekendLine, { top: hour * hourHeight, borderTopColor: selectedLine }]} />
+              ))}
+            </View>
+          )}
+
           {/* Day columns with tap targets */}
           <View style={styles.dayColumnsContainer}>
-            {weekDays.map((_, dayIndex) => (
-              <View key={dayIndex} style={[styles.dayColumn, { left: dayIndex * dayColWidth, width: dayColWidth }]}>
-                {Array.from({ length: 24 }, (__, hour) => (
-                  <TouchableOpacity
-                    key={hour}
-                    style={[styles.hourSlot, { top: hour * hourHeight }]}
-                    onPress={() => handleTimeSlotPress(dayIndex, hour)}
-                    accessibilityLabel={`Create event on ${formatShortDay(weekDays[dayIndex])} at ${timeFmt.formatHour(hour)}`}
-                    accessibilityRole="button"
-                  />
-                ))}
-              </View>
+            {weekDays.map((day, dayIndex) => (
+              <DayColumn
+                key={dayIndex}
+                day={day}
+                left={dayIndex * dayColWidth}
+                width={dayColWidth}
+                hourHeight={hourHeight}
+                columnStyle={styles.dayColumn}
+                slotStyle={styles.hourSlot}
+                formatHour={timeFmt.formatHour}
+                onSelectSlot={onSelectSlot}
+                onCreateAtTime={onCreateAtTime}
+              />
             ))}
           </View>
+
+          {offer && (
+            <TouchableOpacity
+              testID="new-event-draft"
+              style={[
+                styles.offer,
+                {
+                  top: offer.top,
+                  left: offer.left,
+                  width: dayColWidth - 2,
+                  height: hourHeight,
+                  justifyContent: offer.covered ? 'flex-end' : 'flex-start',
+                },
+              ]}
+              onPress={() => onCreateAtTime(offer.day, offer.hour, 0)}
+              accessibilityRole="button"
+              accessibilityLabel={`New event on ${formatLongDay(offer.day)} at ${timeFmt.formatHour(offer.hour)}`}
+            >
+              <Text style={styles.offerTitle} numberOfLines={offerTime ? 1 : 3} adjustsFontSizeToFit>
+                + New event
+              </Text>
+              {offerTime && (
+                <Text style={styles.offerTimeText} numberOfLines={1}>
+                  {timeFmt.formatHour(offer.hour)}
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
 
           {/* Event blocks — one per (event, day) segment */}
           {weekDays.map((_, dayIndex) => {
@@ -591,6 +755,8 @@ const makeStyles = (colors: Palette, box: (points: number) => number, gutterWidt
   dayHeader: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
     paddingVertical: 8,
   },
   weekend: {
@@ -602,6 +768,53 @@ const makeStyles = (colors: Palette, box: (points: number) => number, gutterWidt
     borderWidth: 2,
     borderColor: colors.primary,
     paddingVertical: 6,
+  },
+  selectedHeader: {
+    backgroundColor: colors.primary,
+    borderRadius: 8,
+  },
+  selectedHeaderText: {
+    color: colors.textOnAccent,
+    fontWeight: '700',
+  },
+  selectedTodayRing: {
+    borderWidth: 2,
+    borderColor: colors.textOnAccent,
+    paddingVertical: 6,
+  },
+  selectedColumn: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    backgroundColor: colors.primarySelected,
+    borderLeftWidth: 2,
+    borderRightWidth: 2,
+    borderColor: colors.primary,
+  },
+  selectedAllDay: {
+    backgroundColor: colors.primarySelected,
+    borderLeftWidth: 2,
+    borderRightWidth: 2,
+    borderColor: colors.primary,
+    paddingHorizontal: 0,
+  },
+  offer: {
+    position: 'absolute',
+    borderWidth: 2,
+    borderColor: colors.primary,
+    borderRadius: 6,
+    backgroundColor: colors.surface,
+    padding: 2,
+    overflow: 'hidden',
+  },
+  offerTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  offerTimeText: {
+    fontSize: 11,
+    color: colors.textSecondary,
   },
   weekendColumn: {
     position: 'absolute',
