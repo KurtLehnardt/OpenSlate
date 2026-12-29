@@ -46,8 +46,6 @@ export default function ReportIssueScreen() {
         deviceModel: deviceModel(),
         schemaVersion: SCHEMA_VERSION,
         theme: themeName,
-        // The app has no AI, calendar sync or grocery provider settings: all off.
-        features: {},
       })
   }, [themeName])
 

@@ -18,7 +18,6 @@ const GOOD: DiagnosticsInput = {
   deviceModel: 'iPad Pro 13-inch',
   schemaVersion: 3,
   theme: 'dark',
-  features: { ai: true, calendarSync: false, groceryProvider: 'kroger' },
 }
 
 describe('buildDiagnostics', () => {
@@ -30,12 +29,11 @@ describe('buildDiagnostics', () => {
         'Device: iPad Pro 13-inch',
         'Database schema: 3',
         'Theme: dark',
-        'Features: AI on, calendar sync off, grocery kroger',
       ].join('\n'),
     )
   })
 
-  it('tolerates absent fields and features', () => {
+  it('tolerates absent fields', () => {
     expect(buildDiagnostics({})).toBe(
       [
         'App: unknown',
@@ -43,11 +41,9 @@ describe('buildDiagnostics', () => {
         'Device: unknown',
         'Database schema: unknown',
         'Theme: unknown',
-        'Features: AI off, calendar sync off, grocery off',
       ].join('\n'),
     )
     expect(buildDiagnostics()).toContain('Theme: unknown')
-    expect(buildDiagnostics({ features: null })).toContain('grocery off')
   })
 
   it('drops every field that is not whitelisted (sentinel secrets and names)', () => {
@@ -94,7 +90,6 @@ describe('buildDiagnostics', () => {
         'Device: iPad Pro 13-inch',
         'Database schema: 3',
         'Theme: dark',
-        'Features: AI on, calendar sync on, grocery kroger',
       ].join('\n'),
     )
   })
@@ -108,7 +103,7 @@ describe('buildDiagnostics', () => {
     })
     expect(out).not.toContain('@')
     expect(out).not.toMatch(/[<>`]/)
-    expect(out.split('\n')).toHaveLength(6)
+    expect(out.split('\n')).toHaveLength(5)
     expect(out.split('\n').every((l) => l.length < 100)).toBe(true)
     expect(out).toContain('Database schema: unknown')
   })
@@ -197,7 +192,7 @@ describe('buildIssueUrl', () => {
       const decoded = bodyOf(buildIssueUrl({ title: 'T', body: built(text) }))
       expect(decoded).toContain(text)
       expect(decoded).toContain('App: 1.2.3 (build 45)')
-      expect(decoded).not.toContain('Features:')
+      expect(decoded).not.toContain('Theme:')
       expect(decoded.trimEnd().endsWith('```')).toBe(true)
     })
 

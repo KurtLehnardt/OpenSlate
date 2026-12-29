@@ -8,16 +8,17 @@ A family with an iPad can connect OpenSlate to Kroger with nothing but their nor
 
 The existing BYO mode stays, as "Advanced: use your own Kroger developer app".
 
-This PR deploys nothing and sets no variable. The token server stays off until the owner sets its own two variables, following the steps at the end, and those steps start with a written answer from Kroger (the Terms gate below).
+This PR deploys nothing and sets no variable. The token server stays off until the owner sets its own two variables, following the steps at the end.
 
-## Terms gate (read first)
+## Kroger's terms (read first)
 
-Owner steps 3 and 4 (deploying the token server's credentials and building the app with the mode on) must not start until Kroger has answered **in writing** (developer.kroger.com, Contact us) both questions:
+The owner decided on 28 December 2026 that Sign in with Kroger is in the App Store build. An answer from Kroger in writing is a precaution, not a condition: nothing in the terms asks for approval before an app is published. Three rules are the reason for the precaution. They are quoted from https://developer.kroger.com/terms ("Last modified: April 9th, 2019"), read on 2026-12-28:
 
-1. **Terms 4b:** is it acceptable that the project's client id is shipped inside a distributed app binary (it is also visible in every sign-in address), with the client secret held only on the token server?
-2. **Terms 2d:** may one registered app serve the expected number of households, given that every household then shares that app's daily limits? If Kroger asks for consent or a higher tier, that comes first.
+1. **Terms 4b:** "You will keep your credentials confidential and make reasonable efforts to prevent and discourage other API Clients from using your credentials. Developer credentials may not be embedded in open source projects." Client ids count as credentials. So neither the client id nor the secret is ever in this repository: the id comes from the EAS environment when the app is built, and the secret is only on the token server. The client id is still inside the app that people download, and visible in the sign-in address, as with every OAuth app. The terms do not say whether that is enough, so this is a remaining risk.
+2. **Terms 2d:** Kroger limits "the number of API requests that you may make or the number of users you may serve", and "If you would like to use any API beyond these limits, you must obtain Kroger's express consent". Consent is needed only beyond the limits. All households share one app's daily limits, so ask before they are reached.
+3. **App Store guideline 5.2.2:** an app that uses a third-party service must be "specifically permitted to do so under the service's terms of use. Authorization must be provided upon request." The public terms are that permission. An answer from Kroger would be the easiest proof if a reviewer asks.
 
-Keep Kroger's answer with the owner's records. If either answer is no, the mode stays off and the app keeps only the bring-your-own-credentials mode.
+So: ask Kroger both questions (developer.kroger.com, Contact us), keep the answer with the owner's records, and do not wait for it. If Kroger says no, turn the mode off: remove the token server's two variables, which stops it for every installed app at once, and leave the mode out of the next build.
 
 ## What the token server does not prevent (stated plainly)
 
@@ -38,7 +39,7 @@ Yes, as long as the secret stays on the server and the server does not become a 
 - The same guide says native apps should use PKCE: "Use Authorization Code with PKCE when your application cannot securely store a client secret, such as a single-page application or native mobile app." It does not say the Basic header may then be left out, and every example still sends it. So whether a public client can trade a code with no secret is still the open question of the spike (#90). The owner setup below starts by trying exactly that, because if Kroger accepts it the token server is not needed at all.
 - Terms 4b.1: "Developer credentials (such as passwords, keys, and client IDs) are intended to be used by you and identify your API Client. You will keep your credentials confidential ... Developer credentials may not be embedded in open source projects." Source: https://developer.kroger.com/terms. Consequences for the design:
   - The client secret is read only from the server's environment (`KROGER_BROKER_CLIENT_SECRET`). It is never in the repository, in the app or in a log.
-  - The client id is not in the repository either. The app reads it at build time from `EXPO_PUBLIC_KROGER_CLIENT_ID`, which is set in EAS and in a local `.env` (gitignored), never committed. It is still inside the shipped app binary, and it is visible in the sign-in address, as it is for every OAuth app. The terms list client ids among credentials, so Kroger's written answer on this point is a precondition for owner steps 3 and 4 (the Terms gate above).
+  - The client id is not in the repository either. The app reads it at build time from `EXPO_PUBLIC_KROGER_CLIENT_ID`, which is set in EAS and in a local `.env` (gitignored), never committed. It is still inside the shipped app binary, and it is visible in the sign-in address, as it is for every OAuth app. The terms list client ids among credentials, so asking Kroger about this point is a precaution (Kroger's terms, above).
 - Terms 4a.1: "Sublicense an API for use by a third party. Consequently, you will not create an API Client that functions substantially the same as the APIs and offer it for use by third parties." The token server is not a copy of Kroger's APIs: it accepts only the two token grants for OpenSlate's own client id and its one redirect address, and it forwards no product, location or cart call. It cannot mint a token for anyone who has not signed in to Kroger through OpenSlate's sign-in page.
 - Terms 2c: "If Kroger assigns you developer credentials (e.g. client IDs), you must use them with the applicable APIs. You will not misrepresent or mask either your identity or your API Client's identity." Every user of "Sign in with Kroger" is one API client (OpenSlate's), and Kroger's consent page names it.
 - Terms 3d: a privacy policy that says what is shared with whom. PRIVACY.md is updated (requirement M7).
@@ -143,7 +144,7 @@ Each requirement lists its tests. Web tests are under `apps/web/src/lib/kroger-b
 
 ## Owner setup (names only; nothing here is done by this PR)
 
-0. **Terms gate.** Get Kroger's written answer on Terms 4b and 2d (see "Terms gate" at the top). Steps 3 and 4 must not start without it.
+0. **Ask Kroger, as a precaution.** Send the questions on Terms 4b and 2d (see "Kroger's terms" at the top). The other steps do not wait for the answer.
 1. **Try without a server first.** Register the Kroger app (step 2), then try a code exchange with PKCE and no Authorization header. If Kroger returns tokens, tell the developer: the app can do the exchange itself and this token server is not needed for sign-in.
 2. **Create a separate Kroger app for the iPad** at developer.kroger.com, Manage, Apps, Register. It must not be the web app's Kroger app (the one behind `KROGER_CLIENT_ID`); do not add `skylite://kroger/callback` to the web app's Kroger app.
    - Name: no "Kroger" in it and no hint of endorsement (for example "OpenSlate Family Board").
@@ -152,14 +153,14 @@ Each requirement lists its tests. Web tests are under `apps/web/src/lib/kroger-b
    - Redirect URL: `skylite://kroger/callback`. If the form refuses it, stop and report on #90.
    - Privacy policy URL: `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`. Optional: homepage, logo, terms.
    - Save the client secret once, in a password manager. Never paste it into an issue, a commit, a chat or a document.
-3. **Deploy the token server's credentials** (only after step 0). In the Vercel project for `apps/web`:
+3. **Deploy the token server's credentials.** In the Vercel project for `apps/web`:
    1. Set `KROGER_BROKER_CLIENT_ID` and `KROGER_BROKER_CLIENT_SECRET` (the secret as a sensitive variable) for **Production only**. Never reuse `KROGER_CLIENT_ID` / `KROGER_CLIENT_SECRET` values.
    2. Check Preview and Development scoping: Settings, Environment Variables, filter by Preview and by Development, and confirm neither `KROGER_BROKER_*` variable is listed there (and that no branch-specific override sets them). A Preview deployment then answers 503 on the route.
    3. Check Deployment Protection: Settings, Deployment Protection, confirm Vercel Authentication (or password protection) is on for Preview deployments, so preview URLs are not public.
    4. **Required:** add a Vercel Firewall rate-limit rule for the path `/api/grocery/kroger/token` (for example 30 requests a minute per IP, action: deny). The in-memory limits in the code are per warm instance and are not a global limit.
    5. Redeploy Production, then run the checks in step 6.1.
-4. **Configure the app build** (only after step 0): `EXPO_PUBLIC_KROGER_CLIENT_ID` (the iPad Kroger app's client id) and `EXPO_PUBLIC_KROGER_BROKER_URL` (the web app's https origin, for example `https://<your-vercel-domain>`, no path). For EAS builds: `eas env:create` for the profiles that should have the mode (preview first). For local installs: `apps/mobile/.env`. Both are public values once built into the app; neither is a secret. Leave them unset to ship BYO only.
-5. **Update the App Store privacy answers** before releasing a build with the mode on (see data-safety.md).
+4. **Configure the app build:** `EXPO_PUBLIC_KROGER_CLIENT_ID` (the iPad Kroger app's client id) and `EXPO_PUBLIC_KROGER_BROKER_URL` (the web app's https origin, for example `https://<your-vercel-domain>`, no path). For EAS builds: `eas env:create` for the environments that should have the mode. The production build needs both and stops without them (`apps/mobile/scripts/store-build-check.js`). For local installs: `apps/mobile/.env`. Both are public values once built into the app; neither is a secret. Leave them unset to ship BYO only.
+5. **Update the App Store privacy answers** before releasing a build with the mode on (see `apps/mobile/store/app-privacy.md`).
 6. **Verify** (extends the #90 and kroger-ipad.md checklists):
    1. `curl -i -X POST https://<origin>/api/grocery/kroger/token -H 'Content-Type: application/json' -d '{"grant_type":"client_credentials"}'` answers 400 `invalid_request`, and `-X GET` answers 405. The same request against a Preview deployment URL answers 401 (deployment protection) or 503 `not_configured`, never 400 (the route is off on every non-Production Vercel deployment, even if the variables were set there by mistake).
    2. After the first real sign-in, check the Vercel logs show `outcome` `ok`, not `upstream_scope`, and `key` `ip`, never `shared`. An answer without a `scope` field is accepted (B4); the `ok` line's `scope` field says `checked` or `missing`. Note which: `missing` means the B4 check bounds nothing and only the registration in step 2 limits the token. If the line says `upstream_scope`, its `scopeShape` field shows what Kroger sent (type, separators and scope names, never a token); a `[redacted]` name with `matchesAllowedIfNormalized` `true` is an uppercase or percent-encoded known scope, not a token; report that line to the developer before going further. Scope names other than `product.compact` and `cart.basic:write` mean the Kroger app registration has more API products than step 2 allows, or Kroger echoes more than was asked for: check the registration first. A `shared` key on Vercel means the request had no usable `x-real-ip`, so the per-client limit was shared with every such caller; report it.

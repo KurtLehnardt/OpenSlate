@@ -60,6 +60,20 @@ describe('the privacy documents and the AI provider', () => {
     expect(aiDocumentProblems(before)).toHaveLength(8)
   })
 
+  // The store build has no AI (lib/ai/build.ts), so the texts for the store do not speak of it. When the setting in
+  // eas.json goes, this fails until they do (SUBMIT.md, "When AI is switched on").
+  it('keep AI out of the review notes and the description exactly while the store build has none', () => {
+    const off = /"EXPO_PUBLIC_OPENSLATE_AI": "off"/.test(read('apps/mobile/eas.json'))
+    const notes = read('apps/mobile/store/review-notes.md').split('```')[1]
+    const listing = read('apps/mobile/store/app-store-listing.md')
+    const description = listing.slice(listing.indexOf('### Description')).split('```')[1]
+    expect(/\bAI\b|Anthropic/.test(notes)).toBe(!off)
+    if (off) expect(description).not.toMatch(/\bAI\b|Anthropic/)
+    expect(/\*\*Not in the App Store version:\*\*/.test(documents.policy)).toBe(off)
+    expect(/not in the store build/.test(documents.dataSafety)).toBe(off)
+    expect(/^## AI is not in this version$/m.test(documents.appPrivacy)).toBe(off)
+  })
+
   // The documents name each request. The next screen that asks the guard for a writer must fail here, so that its pull
   // request changes them.
   it('name the change of a meal plan, the one use of a writer, and say that there is no other', () => {
@@ -76,7 +90,8 @@ describe('the privacy documents and the AI provider', () => {
       expect(text).toMatch(/[Aa]llergy and diet settings[^.]* are not sent/)
     }
     expect(read('docs/privacy-policy.md')).toBe(documents.policy)
-    // The owner's decision before a store build sends recipe data stays in sight.
-    expect(read('apps/mobile/SUBMIT.md')).toMatch(/decide `app-privacy\.md` point 4 first/)
+    // The owner's decision before a version with AI is submitted stays in sight, and nothing says that only a key is sent.
+    expect(documents.appPrivacy).toContain('Before a version with AI is submitted, the owner decides')
+    expect(Object.values(documents).join()).not.toMatch(/only tests a key|only request is Test key|No screen sends anything else yet/)
   })
 })

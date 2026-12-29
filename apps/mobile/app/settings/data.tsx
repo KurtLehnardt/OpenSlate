@@ -231,7 +231,7 @@ export default function DataSettingsScreen() {
             <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>
               {lastBackupAt
                 ? 'It has been more than two weeks since your last backup.'
-                : 'You have never backed up. Your data lives only on this device.'}
+                : 'You have never backed up. A backup file lets you restore your data if something goes wrong.'}
             </Text>
           </View>
         )}

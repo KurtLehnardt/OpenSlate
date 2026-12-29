@@ -26,6 +26,7 @@ import {
 } from '@skylite/shared'
 import type { MealRecord, MealSeriesRecord, PantryItemRecord, RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from '../meal-plan/apply'
+import { readIngredients } from '../recipe-form'
 import { categoriesFromOverrides, categoryName, isHidden } from '../meal-plan/categories'
 import { resolveMealPlanSettings } from '../meal-plan/settings'
 import { getMealPreferences } from '../meal-prefs'
@@ -187,12 +188,11 @@ export interface Idea extends Suggestion {
   ingredientsKnown: boolean
 }
 
-/** At least one ingredient can be read, and none is stored in a form that never reaches the food rules (toPlannerRecipe). */
+/** At least one ingredient can be read, and there is no entry that cannot. */
 export function ingredientsKnown(recipe: IdeaRecipe): boolean {
-  const stored: unknown = recipe.ingredients
-  if (!Array.isArray(stored) || !stored.every((e) => typeof e === 'string' || typeof (e as { item?: unknown } | null)?.item === 'string')) return false
-  const lines = toPlannerRecipe(recipe).ingredients as string[]
-  return lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== '')
+  const read = readIngredients(recipe.ingredients)
+  if (!read.every((e) => e.readable)) return false
+  return read.some((e) => e.lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== ''))
 }
 
 /** The same by id, each recipe looked at once and only when it is asked for. A recipe that is not there is not known. */

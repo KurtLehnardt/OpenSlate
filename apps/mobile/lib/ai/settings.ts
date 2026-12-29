@@ -7,6 +7,7 @@
  */
 import type { Driver } from '../db/driver'
 import { KV_KEYS, kvGet, kvRemove, kvSet } from '../db/kv'
+import { aiInThisBuild } from './build'
 import { CONSENT_VERSION, type AiConsent, type AiGate } from './guard'
 import type { ModelInfo, ProviderId, Usage } from './types'
 
@@ -34,8 +35,9 @@ async function readObject(d: Driver, key: (typeof KV_KEYS)[keyof typeof KV_KEYS]
 
 // --- The Labs switch ---------------------------------------------------------------------------------
 
+/** False in a build without AI, also when an earlier build on this device had stored it as on. */
 export async function isAiLabsOn(d: Driver): Promise<boolean> {
-  return (await kvGet(d, KV_KEYS.aiLabs)) === '1'
+  return aiInThisBuild() && (await kvGet(d, KV_KEYS.aiLabs)) === '1'
 }
 
 export async function setAiLabs(d: Driver, on: boolean): Promise<void> {

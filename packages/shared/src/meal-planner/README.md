@@ -114,6 +114,7 @@ Each planned or locked slot carries a `RecipeCoverage` computed for its own date
 - `covered`: required lines with the pantry item that covers them and its days to expiry.
 - `missing`: required lines the pantry does not cover.
 - `unparseable`: lines with no ingredient name (`1 lb and 4 oz`, `!!!`). Blank lines are skipped. A recipe with unparseable lines adds one `unparseable_lines` warning.
+- `PlannerRecipe.unreadText` is in none of these lists. It is text that the caller found in a stored entry without an ingredient name in its place. Only the diets and `excludeIngredients` read it.
 - `optional`: lines marked optional. They never count as missing and never reach the shopping list.
 - `coverage`: covered / (covered + missing), 0 when there are no required lines.
 
