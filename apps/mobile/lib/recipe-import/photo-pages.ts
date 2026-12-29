@@ -10,6 +10,7 @@
  * only one picture is in memory at a time.
  */
 import { appendPageText, joinRecipePages } from '@skylite/shared'
+import type { PickedPicture } from '../media-limits'
 import { NO_TEXT_MESSAGE, RECOGNISE_FAILED_MESSAGE } from './photo-flow'
 
 /** Most pages of one recipe. Each picture is a file of several MB until it is read. */
@@ -21,6 +22,9 @@ export interface PhotoPage {
   state: 'waiting' | 'reading' | 'read' | 'empty' | 'error'
   /** The temporary picture, or null once it is removed. */
   uri: string | null
+  /** The size of the picture as the picker gives it. */
+  width?: number
+  height?: number
   text: string
 }
 
@@ -38,9 +42,9 @@ export interface PhotoPages {
   get(): readonly PhotoPage[]
   subscribe(listener: () => void): () => void
   /** Adds pictures at the end. Those over the limit are removed; returns how many. */
-  add(uris: readonly string[]): number
+  add(pictures: readonly PickedPicture[]): number
   /** Gives a page another picture, in the same place. */
-  replace(id: number, uri: string): void
+  replace(id: number, picture: PickedPicture): void
   remove(id: number): void
   /** Reads every page that waits. A second call while one runs does nothing. */
   readWaiting(): Promise<void>
@@ -67,7 +71,7 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
     for (const l of [...listeners]) l()
   }
   const change = (id: number, patch: Partial<PhotoPage>) => set(pages.map((p) => (p.id === id ? { ...p, ...patch } : p)))
-  const waiting = (uri: string): PhotoPage => ({ id: nextId++, state: 'waiting', uri, text: '' })
+  const waiting = (picture: PickedPicture): PhotoPage => ({ ...picture, id: nextId++, state: 'waiting', text: '' })
   const drop = (page: PhotoPage | undefined) => {
     if (page?.uri) deps.discard(page.uri)
   }
@@ -78,20 +82,20 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
       listeners.add(listener)
       return () => void listeners.delete(listener)
     },
-    add(uris) {
+    add(pictures) {
       const room = closed ? 0 : Math.max(0, MAX_PHOTO_PAGES - pages.length)
-      uris.slice(room).forEach((uri) => deps.discard(uri))
-      if (room > 0 && uris.length > 0) set([...pages, ...uris.slice(0, room).map(waiting)])
-      return Math.max(0, uris.length - room)
+      pictures.slice(room).forEach((p) => deps.discard(p.uri))
+      if (room > 0 && pictures.length > 0) set([...pages, ...pictures.slice(0, room).map(waiting)])
+      return Math.max(0, pictures.length - room)
     },
-    replace(id, uri) {
+    replace(id, picture) {
       const old = pages.find((p) => p.id === id)
       if (closed || !old) {
-        deps.discard(uri)
+        deps.discard(picture.uri)
         return
       }
       drop(old)
-      set(pages.map((p) => (p.id === id ? waiting(uri) : p)))
+      set(pages.map((p) => (p.id === id ? waiting(picture) : p)))
     },
     remove(id) {
       drop(pages.find((p) => p.id === id))

@@ -77,11 +77,11 @@ describe('pickRecipePhotoText', () => {
 })
 
 describe('pickPagePhotos', () => {
-  const several = (...uris: string[]) => ({ canceled: false, assets: uris.map((uri) => ({ uri })) })
+  const several = (...uris: string[]) => ({ canceled: false, assets: uris.map((uri) => ({ uri, width: 3000, height: 4000, assetId: 'x' })) })
 
   it('lets the library give as many photos as there is room for, in the order they are tapped', async () => {
     picker.launchImageLibraryAsync.mockResolvedValue(several('file:///a.jpg', 'file:///b.jpg'))
-    expect(await pickPagePhotos('library', 4)).toEqual({ kind: 'picked', uris: ['file:///a.jpg', 'file:///b.jpg'] })
+    expect(await pickPagePhotos('library', 4)).toEqual({ kind: 'picked', photos: [{ uri: 'file:///a.jpg', width: 3000, height: 4000 }, { uri: 'file:///b.jpg', width: 3000, height: 4000 }] })
     expect(picker.launchImageLibraryAsync).toHaveBeenCalledWith(
       expect.objectContaining({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 4, orderedSelection: true, allowsEditing: false, exif: false })
     )
@@ -94,7 +94,7 @@ describe('pickPagePhotos', () => {
     await pickPagePhotos('library', 1)
     expect(picker.launchImageLibraryAsync).toHaveBeenCalledWith(expect.objectContaining({ allowsMultipleSelection: false }))
     picker.launchCameraAsync.mockResolvedValue(asset('file:///c.jpg'))
-    expect(await pickPagePhotos('camera', 4)).toEqual({ kind: 'picked', uris: ['file:///c.jpg'] })
+    expect(await pickPagePhotos('camera', 4)).toEqual({ kind: 'picked', photos: [{ uri: 'file:///c.jpg' }] })
     expect(picker.launchCameraAsync).toHaveBeenCalledWith(expect.objectContaining({ allowsMultipleSelection: false }))
   })
 
@@ -124,7 +124,7 @@ describe('pickPagePhotos', () => {
 describe('openPhotoPages', () => {
   it('reads with the native recogniser and removes the file', async () => {
     const pages = openPhotoPages()
-    pages.add(['file:///a.jpg'])
+    pages.add([{ uri: 'file:///a.jpg' }])
     await pages.readWaiting()
     expect(pages.get()[0]).toMatchObject({ state: 'read', text: 'Soup', uri: null })
     expect(cache.deleteFileQuietly).toHaveBeenCalledWith('file:///a.jpg')
@@ -134,12 +134,12 @@ describe('openPhotoPages', () => {
     let end = () => {}
     native.module!.recognizeAsync.mockImplementationOnce(() => new Promise((resolve) => (end = () => resolve(recognised))))
     const first = openPhotoPages()
-    first.add(['file:///a.jpg'])
+    first.add([{ uri: 'file:///a.jpg' }])
     const left = first.readWaiting()
     await new Promise((r) => setImmediate(r))
     first.close()
     const second = openPhotoPages()
-    second.add(['file:///b.jpg'])
+    second.add([{ uri: 'file:///b.jpg' }])
     const read = second.readWaiting()
     await new Promise((r) => setImmediate(r))
     expect(native.module!.recognizeAsync).toHaveBeenCalledTimes(1)

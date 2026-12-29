@@ -32,13 +32,14 @@ function makeSession(texts: Record<string, string | Error> = {}, keep?: () => bo
   return { session, discarded, reads, endRead, most: () => most }
 }
 
+const pictures = (...uris: string[]) => uris.map((uri) => ({ uri }))
 const states = (pages: readonly PhotoPage[]) => pages.map((p) => p.state)
 
 describe('pictures that stay for a service', () => {
   it('are kept after reading while they are wanted, and removed once', async () => {
     let wanted = true
     const { session, discarded, endRead } = makeSession({ b: new Error('x') }, () => wanted)
-    session.add(['a', 'b', 'c', 'd'])
+    session.add(pictures('a', 'b', 'c', 'd'))
     const all = session.readWaiting()
     await endRead()
     await endRead()
@@ -59,7 +60,7 @@ describe('pictures that stay for a service', () => {
 
   it('are removed after reading when the app went to the background during it, and stay again the next time', async () => {
     const { session, discarded, endRead } = makeSession({}, () => true)
-    session.add(['a', 'b', 'c'])
+    session.add(pictures('a', 'b', 'c'))
     const all = session.readWaiting()
     await endRead()
     session.discardRead()
@@ -71,7 +72,7 @@ describe('pictures that stay for a service', () => {
     expect(discarded).toEqual(['a', 'b', 'c'])
     expect(session.get().map((p) => [p.state, p.uri])).toEqual([['read', null], ['read', null], ['read', null]])
 
-    session.add(['d'])
+    session.add(pictures('d'))
     const next = session.readWaiting()
     await endRead()
     await next
@@ -80,13 +81,13 @@ describe('pictures that stay for a service', () => {
 
   it('go with their page and with the screen', async () => {
     const { session, discarded, endRead } = makeSession({}, () => true)
-    session.add(['a', 'b'])
+    session.add(pictures('a', 'b'))
     const all = session.readWaiting()
     await endRead()
     await endRead()
     await all
     session.remove(session.get()[0].id)
-    session.replace(session.get()[0].id, 'c')
+    session.replace(session.get()[0].id, { uri: 'c' })
     expect(discarded).toEqual(['a', 'b'])
     session.close()
     expect(discarded).toEqual(['a', 'b', 'c'])
@@ -94,10 +95,17 @@ describe('pictures that stay for a service', () => {
 })
 
 describe('page session', () => {
+  it('keeps the size of a picture with its page', () => {
+    const { session } = makeSession()
+    session.add([{ uri: 'a', width: 3000, height: 4000 }, { uri: 'b' }])
+    session.replace(session.get()[1].id, { uri: 'c', width: 20_000, height: 20_000 })
+    expect(session.get()).toMatchObject([{ uri: 'a', width: 3000, height: 4000 }, { uri: 'c', width: 20_000, height: 20_000 }])
+  })
+
   it('reads the pages in order, one at a time, and removes each picture as soon as it is read', async () => {
     const { session, discarded, reads, endRead, most } = makeSession()
-    session.add(['a', 'b'])
-    session.add(['c'])
+    session.add(pictures('a', 'b'))
+    session.add(pictures('c'))
     const all = session.readWaiting()
     expect(states(session.get())).toEqual(['reading', 'waiting', 'waiting'])
     expect(discarded).toEqual([])
@@ -119,7 +127,7 @@ describe('page session', () => {
 
   it('does not start a second reader', async () => {
     const { session, reads, endRead } = makeSession()
-    session.add(['a', 'b'])
+    session.add(pictures('a', 'b'))
     const first = session.readWaiting()
     const second = session.readWaiting()
     expect(reads.map((r) => r.uri)).toEqual(['a'])
@@ -127,7 +135,7 @@ describe('page session', () => {
     await endRead()
     await endRead()
     await first
-    session.add(['c'])
+    session.add(pictures('c'))
     const again = session.readWaiting()
     expect(reads.map((r) => r.uri)).toEqual(['a', 'b', 'c'])
     await endRead()
@@ -136,7 +144,7 @@ describe('page session', () => {
 
   it('goes on with the next page when the one being read is taken out', async () => {
     const { session, reads, endRead, discarded } = makeSession()
-    session.add(['a', 'b'])
+    session.add(pictures('a', 'b'))
     const all = session.readWaiting()
     session.remove(session.get()[0].id)
     await endRead()
@@ -149,7 +157,7 @@ describe('page session', () => {
 
   it('keeps the other pages when one cannot be read, and removes its picture too', async () => {
     const { session, discarded, endRead } = makeSession({ b: new Error('vision failed'), c: '  \n' })
-    session.add(['a', 'b', 'c', 'd'])
+    session.add(pictures('a', 'b', 'c', 'd'))
     const all = session.readWaiting()
     for (let i = 0; i < 4; i++) await endRead()
     await all
@@ -159,7 +167,7 @@ describe('page session', () => {
 
   it('removes the picture of a page that is taken out, and reads the rest', async () => {
     const { session, discarded, reads, endRead } = makeSession()
-    session.add(['a', 'b', 'c'])
+    session.add(pictures('a', 'b', 'c'))
     session.remove(session.get()[1].id)
     expect(discarded).toEqual(['b'])
     const all = session.readWaiting()
@@ -172,12 +180,12 @@ describe('page session', () => {
 
   it('puts a new picture in the place of a page, under a new id', async () => {
     const { session, discarded, endRead } = makeSession({ b: new Error('x') })
-    session.add(['a', 'b', 'c'])
+    session.add(pictures('a', 'b', 'c'))
     const all = session.readWaiting()
     for (let i = 0; i < 3; i++) await endRead()
     await all
     const old = session.get()[1].id
-    session.replace(old, 'b2')
+    session.replace(old, { uri: 'b2' })
     expect(states(session.get())).toEqual(['read', 'waiting', 'read'])
     expect(session.get()[1].id).not.toBe(old)
     const again = session.readWaiting()
@@ -189,10 +197,10 @@ describe('page session', () => {
 
   it('removes the old picture when a waiting page is replaced, and a picture for a page that is gone', () => {
     const { session, discarded } = makeSession()
-    session.add(['a'])
-    session.replace(session.get()[0].id, 'a2')
+    session.add(pictures('a'))
+    session.replace(session.get()[0].id, { uri: 'a2' })
     expect(discarded).toEqual(['a'])
-    session.replace(999, 'x')
+    session.replace(999, { uri: 'x' })
     expect(discarded).toEqual(['a', 'x'])
     expect(session.get().map((p) => p.uri)).toEqual(['a2'])
   })
@@ -200,15 +208,15 @@ describe('page session', () => {
   it('takes no more than the limit and removes the rest', () => {
     const { session, discarded } = makeSession()
     const uris = Array.from({ length: MAX_PHOTO_PAGES + 2 }, (_, i) => `p${i}`)
-    expect(session.add(uris.slice(0, 2))).toBe(0)
-    expect(session.add(uris.slice(2))).toBe(2)
+    expect(session.add(pictures(...uris.slice(0, 2)))).toBe(0)
+    expect(session.add(pictures(...uris.slice(2)))).toBe(2)
     expect(session.get()).toHaveLength(MAX_PHOTO_PAGES)
     expect(discarded).toEqual(uris.slice(MAX_PHOTO_PAGES))
   })
 
   it('removes every picture when the screen closes, also the one being read, and each only once', async () => {
     const { session, discarded, reads, endRead } = makeSession()
-    session.add(['a', 'b', 'c'])
+    session.add(pictures('a', 'b', 'c'))
     const all = session.readWaiting()
     await endRead()
     session.close()
@@ -219,7 +227,7 @@ describe('page session', () => {
     expect(discarded).toEqual(['a', 'b', 'c'])
     expect(session.get()).toEqual([])
     // A picker that answers after the screen closed.
-    expect(session.add(['late'])).toBe(1)
+    expect(session.add(pictures('late'))).toBe(1)
     expect(discarded).toEqual(['a', 'b', 'c', 'late'])
   })
 
@@ -227,10 +235,10 @@ describe('page session', () => {
     const { session } = makeSession()
     const seen: unknown[] = []
     const stop = session.subscribe(() => seen.push(session.get()))
-    session.add(['a'])
+    session.add(pictures('a'))
     session.remove(session.get()[0].id)
     stop()
-    session.add(['b'])
+    session.add(pictures('b'))
     expect(seen).toHaveLength(2)
     expect(seen[0]).not.toBe(seen[1])
   })
@@ -239,7 +247,7 @@ describe('page session', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
     const { session, endRead } = makeSession()
-    session.add(['a'])
+    session.add(pictures('a'))
     const all = session.readWaiting()
     await endRead()
     await all

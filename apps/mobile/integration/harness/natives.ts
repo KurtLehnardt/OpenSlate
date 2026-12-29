@@ -184,11 +184,14 @@ export const documentPicker = {
   },
 }
 
+/** A picture whose name begins with "huge" has more pixels than the app decodes. */
+const sizeOfPicked = (name: string) => (name.startsWith('huge') ? { width: 20_000, height: 20_000 } : { width: 3000, height: 4000 })
+
 const pickPhotos = async (from: 'library' | 'camera', options: Record<string, unknown> = {}) => {
   world().pickers.opened.push({ from, options })
   const names = world().pickers.photos.shift()
   if (names instanceof Error) throw names
-  return names ? { canceled: false, assets: names.map((n) => ({ uri: cacheCopy('ImagePicker', n), width: 3000, height: 4000 })) } : cancelled
+  return names ? { canceled: false, assets: names.map((n) => ({ uri: cacheCopy('ImagePicker', n), ...sizeOfPicked(n) })) } : cancelled
 }
 
 export const imagePicker = {
@@ -206,6 +209,7 @@ export const imagePicker = {
  */
 const manipulate = (uri: string) => {
   const from = fakeFs()
+  world().manipulated.push(uri)
   const broken = !from.files.has(uri) || uri.split('/').pop()!.startsWith('broken')
   let size = { width: 3000, height: 4000 }
   const image = () => {

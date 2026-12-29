@@ -18,6 +18,8 @@ function world(answers: Array<FoundFoods | Error> = []) {
     errors: [] as string[],
     asked: [] as Array<[PhotoFrom, number]>,
     picked: ['a'] as string[] | Error | 'denied',
+    /** The size of each picked photo, by its name. */
+    sizes: {} as Record<string, [number, number]>,
     read: [] as string[],
     signals: [] as AbortSignal[],
     /** Holds the answers back. */
@@ -47,7 +49,7 @@ function world(answers: Array<FoundFoods | Error> = []) {
       if (picked === 'denied') return { kind: 'denied' }
       if (picked.length === 0) return { kind: 'cancelled' }
       for (const uri of picked) disk.add(uri)
-      return { kind: 'picked', uris: picked }
+      return { kind: 'picked', photos: picked.map((uri) => ({ uri, width: w.sizes[uri]?.[0], height: w.sizes[uri]?.[1] })) }
     },
     discard: (uri) => void disk.delete(uri),
     onChange: (state) => {
@@ -256,6 +258,30 @@ describe('no copy is left', () => {
     w.photos.background()
     w.photos.clear()
     expect(w.changes).toBe(0)
+  })
+})
+
+describe('a photo with more pixels than the app decodes', () => {
+  it('is deleted before it is shown or read, and that is said', async () => {
+    const w = world()
+    w.sizes = { a: [20_000, 20_000] }
+    const shown: string[] = []
+    const { photos } = w
+    await photos.add('library')
+    shown.push(...w.state.photos)
+    expect([shown, w.read, [...w.disk]]).toEqual([[], [], []])
+    expect(w.state).toMatchObject({ busy: null, read: false, problem: { text: 'That picture is too large (over 100 megapixels). Choose a smaller one.' } })
+  })
+
+  it('does not stop the others, also when it is one of three', async () => {
+    const w = world([found(['eggs']), found(['ham'])])
+    w.picked = ['a', 'b', 'c']
+    w.sizes = { a: [8064, 6048], b: [20_000, 20_000], c: [0, 0] }
+    await w.photos.add('library')
+    expect(w.read).toEqual(['a', 'c'])
+    expect(w.state.photos).toEqual(['a', 'c'])
+    expect([...w.disk]).toEqual(['a', 'c'])
+    expect(w.state.problem).toEqual({ text: 'That picture is too large (over 100 megapixels). Choose a smaller one.' })
   })
 })
 

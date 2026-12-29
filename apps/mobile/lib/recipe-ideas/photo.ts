@@ -7,6 +7,7 @@
  * (docs/research/fridge-photo), so the one `PhotoReader` is the family's own AI service (components/recipe-ideas/PhotoSource.tsx).
  */
 import { MAX_PANTRY_NAME } from '../db/repos/pantry'
+import { isSourceImageTooManyPixels, sourceImagePixelsMessage, type PickedPicture } from '../media-limits'
 import { addChosen, chosenKey, isChosen } from './chosen'
 import { stillOnHand } from './stock'
 
@@ -40,7 +41,7 @@ export class PhotoNotRead extends Error {
 }
 
 export type PhotoFrom = 'camera' | 'library'
-export type PickedPhotos = { kind: 'picked'; uris: readonly string[] } | { kind: 'cancelled' } | { kind: 'denied' }
+export type PickedPhotos = { kind: 'picked'; photos: readonly PickedPicture[] } | { kind: 'cancelled' } | { kind: 'denied' }
 
 /** `denied`: no camera. `left`: the app went to the background while a photo was read. */
 export type PhotoProblem = 'denied' | 'pick' | 'read' | 'left' | { text: string }
@@ -144,16 +145,19 @@ export function createFridgePhotos(deps: FridgePhotosDeps): FridgePhotos {
       if (mine === run) set({ busy: null, problem: 'pick' })
       return
     }
-    const uris = picked.kind === 'picked' ? picked.uris : []
+    const photos = picked.kind === 'picked' ? picked.photos : []
     // Nobody waits for them any more, or there are more than were asked for.
-    const taken = mine === run ? uris.slice(0, room) : []
-    for (const uri of uris.slice(taken.length)) deps.discard(uri)
+    const wanted = mine === run ? photos.slice(0, room) : []
+    // Before a photo is on the screen, because showing it decodes it.
+    const tooLarge = wanted.filter((p) => isSourceImageTooManyPixels(p.width, p.height))
+    const taken = wanted.filter((p) => !tooLarge.includes(p)).map((p) => p.uri)
+    for (const { uri } of [...photos.slice(wanted.length), ...tooLarge]) deps.discard(uri)
     if (mine !== run) return
-    if (taken.length === 0) return set({ busy: null, problem: picked.kind === 'denied' ? 'denied' : null })
+    let problem: PhotoProblem | null = tooLarge.length > 0 ? { text: sourceImagePixelsMessage() } : null
+    if (taken.length === 0) return set({ busy: null, problem: picked.kind === 'denied' ? 'denied' : problem })
 
     const { signal } = (reading = new AbortController())
     set({ busy: 'reading', photos: [...state.photos, ...taken] })
-    let problem: PhotoProblem | null = null
     for (const [i, uri] of taken.entries()) {
       try {
         const found = await deps.reader.read(uri, signal)

@@ -17,6 +17,7 @@ const DEVICE: Record<string, string[]> = {
   'card.jpg': ['Plvm cake', 'Ingredients', '500 g plvms', '1 egg', 'Method', '1. Mix it.'],
   'back.jpg': ['2. Bake it for 40 minutes.'],
   'scrawl.jpg': [],
+  'huge.jpg': ['Plvm cake'],
 }
 const CARD = { title: 'Plum cake', description: 'Serves 8', ingredients: ['500 g plums', '[?] g sugar', '2 eggs'], steps: ['Mix it.', 'Bake it for 40 minutes.'] }
 const READ_WITH = 'Read with Claude'
@@ -201,6 +202,17 @@ describe('nothing is sent', () => {
     expect([requests(), smaller()]).toEqual([[], []])
     expect(box(app)).toContain('Plvm cake')
     expect(has(app, READ_WITH)).toBe(true)
+  })
+
+  it('of photos with one that has more pixels than the app decodes, and none of them is opened', async () => {
+    const app = await openImport(['card.jpg', 'huge.jpg'])
+    await app.press(READ_WITH)
+    await settle(app)
+    expect(app.screen.text()).toContain('That picture is too large (over 100 megapixels). Choose a smaller one.')
+    expect(app.natives.manipulated).toEqual([])
+    expect(app.screen.has(/^Send these/)).toBe(false)
+    expect([requests(), smaller()]).toEqual([[], []])
+    expect(box(app)).toContain('Plvm cake')
   })
 
   it('without the PIN on a shared display, which is asked for each time', async () => {

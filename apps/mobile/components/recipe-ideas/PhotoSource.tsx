@@ -30,8 +30,9 @@ export function PhotoSource(props: PhotoSourceProps) {
   const latest = useRef({ send, asking });
   latest.current = { send, asking };
   const [reader] = useState<PhotoReader>(() => ({
+    // Its size was looked at when it was picked (lib/recipe-ideas/photo.ts).
     read: async (uri, signal) => {
-      const result = await latest.current.send('photo', [uri], signal);
+      const result = await latest.current.send('photo', [{ uri }], signal);
       if (result.kind !== 'read') throw new PhotoNotRead(result.kind === 'failed' ? result.text : null);
       return { sure: result.answer.foods, maybe: result.answer.maybe };
     },

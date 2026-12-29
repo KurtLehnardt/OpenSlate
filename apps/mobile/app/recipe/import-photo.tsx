@@ -121,14 +121,14 @@ export default function ImportPhotoScreen() {
     try {
       const result = await pickPagePhotos(source, replacingNumber > 0 ? 1 : room)
       if (!mounted.current) {
-        if (result.kind === 'picked') discardPagePhotos(result.uris)
+        if (result.kind === 'picked') discardPagePhotos(result.photos)
       } else if (result.kind === 'picked') {
         if (replacing !== null && replacingNumber > 0) {
-          session.replace(replacing, result.uris[0])
-          discardPagePhotos(result.uris.slice(1))
+          session.replace(replacing, result.photos[0])
+          discardPagePhotos(result.photos.slice(1))
         } else {
-          const single = pages.length === 0 && result.uris.length === 1
-          const left = session.add(result.uris)
+          const single = pages.length === 0 && result.photos.length === 1
+          const left = session.add(result.photos)
           if (left > 0) setMessage(`A recipe can have up to ${MAX_PHOTO_PAGES} pages. ${left === 1 ? '1 photo was' : `${left} photos were`} left out.`)
           // One photo is the usual case: its text comes without another tap, and further pages can follow.
           if (single) {
@@ -211,7 +211,7 @@ export default function ImportPhotoScreen() {
     setCameraDenied(false)
     const { signal } = (service.current = new AbortController())
     try {
-      const result = await send('recipe_photo', pages.flatMap((p) => p.uri ?? []), signal)
+      const result = await send('recipe_photo', pages.flatMap(({ uri, width, height }) => (uri === null ? [] : { uri, width, height })), signal)
       if (!mounted.current || signal.aborted) return
       if (result.kind === 'failed') setMessage(result.text)
       if (result.kind === 'read') {

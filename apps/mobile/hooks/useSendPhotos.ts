@@ -8,6 +8,7 @@ import type { PhotoAnswers, PhotoTask, PreparedPhoto, Receiver } from '../lib/ai
 import { deleteFileQuietly } from '../lib/backup/cache-files'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
+import { isSourceImageTooManyPixels, sourceImagePixelsMessage, type PickedPicture } from '../lib/media-limits'
 import { writerWords } from '../lib/recipe-ideas/new-recipe-words'
 import { useAiParent } from './useAiParent'
 
@@ -59,7 +60,7 @@ export function useSendPhotos() {
   )
 
   const send = useCallback(
-    async <K extends PhotoTask>(task: K, uris: readonly string[], signal: AbortSignal): Promise<PhotosResult<K>> => {
+    async <K extends PhotoTask>(task: K, originals: readonly PickedPicture[], signal: AbortSignal): Promise<PhotosResult<K>> => {
       const files: PhotoFile[] = []
       const deleteCopies = () => {
         for (const { uri } of files) deleteFileQuietly(uri)
@@ -75,7 +76,9 @@ export function useSendPhotos() {
         const closed = await aiGuard.closedReason(to)
         // Nobody is asked for anything when no request could follow.
         if (closed && closed !== 'no_consent') return failed(closed === 'storage_not_ready' ? AI_ERRORS.storage_not_ready : AI_ERRORS.not_allowed)
-        for (const uri of uris) {
+        // Before the first one is decoded. A photo with an unknown size goes on, and one that cannot be read is said then.
+        if (originals.some((p) => isSourceImageTooManyPixels(p.width, p.height))) return failed(sourceImagePixelsMessage())
+        for (const { uri } of originals) {
           if (signal.aborted) return STOPPED
           try {
             files.push(await preparePhoto(uri))
