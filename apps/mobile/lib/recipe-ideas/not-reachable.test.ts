@@ -2,7 +2,7 @@
  * One path in the app leads to a model that writes a recipe: "New recipe from these", for Apple's model on this
  * device or the provider with the family's own key (docs/specs/recipe-ideas.md, rows 11 and 15 of section 14). The settings (row 13) reach lib/ai too: they set up the
  * key and ask for the list of models. Plan my week (row 14) asks a model to choose among the family's own recipes,
- * and that is all. This follows every import from the app's entry and all its routes. A PR that adds another way
+ * and that is all. A photo goes to the provider in one place, after a parent saw it (part B of row 15). This follows every import from the app's entry and all its routes. A PR that adds another way
  * changes the first test on purpose; the other ones stay.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -60,11 +60,11 @@ describe('AI recipes in a release', () => {
     expect(importers('hooks/useNewRecipe.ts')).toEqual(['components/recipe-ideas/NewRecipe.tsx'])
     expect(importers('components/recipe-ideas/NewRecipe.tsx')).toEqual(['components/recipe-ideas/sources.ts'])
     expect(using(/\bLATER_SOURCES\b/)).toEqual(['app/recipe/ideas.tsx', 'components/recipe-ideas/sources.ts'])
-    // The guard gives a writer for a provider to whoever asks for one. Only the plan and the new recipe do, one task each.
-    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts'])
+    // The guard gives a writer for a provider to whoever asks for one: the plan, the new recipe and the photos.
+    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useSendPhotos.ts'])
     expect(using(/generateJson\(\s*['"`]plan/)).toEqual(['lib/ai/meal-plan-ai.ts'])
     expect(using(/generateJson\(\s*['"`]recipe/)).toEqual(['lib/ai/measure-apple.ts', 'lib/recipe-ideas/new-recipe.ts'])
-    expect(using(/\.readPhoto\s*(?:\?\.)?\(/)).toEqual([])
+    expect(using(/\.\s*read(?:Photo|Recipe)\s*!?\s*(?:\?\.)?\(/)).toEqual(['hooks/useSendPhotos.ts'])
     expect(using(/\bcreateAppleWriter\b/)).toEqual(['hooks/useNewRecipe.ts', 'lib/ai/apple.ts', 'lib/ai/measure-apple.ts'])
     // The walk works: it finds the form, what the form imports, and most of the app.
     expect(files).toEqual(expect.arrayContaining(['app/recipe/new.tsx', 'lib/recipe-ideas/form-check.ts', 'components/recipe-ideas/AiMark.tsx', 'lib/db/client.ts', 'lib/recipe-ideas/new-recipe.ts']))
@@ -81,6 +81,27 @@ describe('AI recipes in a release', () => {
     expect(hook).toContain('writeNewRecipe({ ...to, missing, rules: storedRules, signal })')
     expect(using(/\bNewRecipe\s+chosen=/)).toEqual(['app/recipe/ideas.tsx'])
     expect(readFileSync(join(ROOT, 'app/recipe/ideas.tsx'), 'utf8').match(/.*<NewRecipe\b.*/g)).toEqual([expect.stringContaining("{can.newRecipe === 'show' && NewRecipe && ")])
+  })
+
+  it('a photo is sent in one place, once, after a parent saw it, agreed and entered the PIN', () => {
+    // A photo counts as approved only in this function, and only the hook calls it.
+    expect(using(/\bapproved:\s*true\b/)).toEqual(['components/ai/preparePhoto.ts'])
+    expect(using(/\bapprovedPhoto\b/)).toEqual(['components/ai/preparePhoto.ts', 'hooks/useSendPhotos.ts'])
+    expect(importers('hooks/useSendPhotos.ts')).toEqual(['app/recipe/import-photo.tsx', 'components/ai/SendPhotoSheets.tsx', 'components/recipe-ideas/PhotoSource.tsx'])
+    const hook = readFileSync(join(ROOT, 'hooks/useSendPhotos.ts'), 'utf8').replace(/\s+/g, ' ')
+    const steps = [
+      "if (!given && !(await ask({ ask: 'consent', to }, signal))) return STOPPED",
+      "if (!(await ask({ ask: 'photos', to, task, photos: files }, signal))) return STOPPED",
+      'if (!(await parent.request(pinTitle(files.length, !given), { consents: !given })) || signal.aborted) return STOPPED',
+      'await approvedPhoto(file)',
+      "task === 'photo' ? await writer.readPhoto!(photos[0], signal) : await writer.readRecipe!(photos, signal)",
+    ]
+    const places = steps.map((step) => hook.indexOf(step))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual([...places].sort((a, b) => a - b))
+    // One request, and no loop around it.
+    expect(hook.match(/writer\.read/g)).toHaveLength(2)
+    expect(hook.match(/\baiGuard\.writer\(/g)).toHaveLength(1)
   })
 
   it('the names of the food rules for a provider come from one place, which leaves out the tags to skip', () => {

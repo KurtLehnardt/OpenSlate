@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from './db/migrations'
 import { openNodeDriver } from './db/testing/node-driver'
 import { toPlannerRecipe } from './meal-plan/apply'
-import { ingredientsFromForm, ingredientsFromText, ingredientsToForm, ingredientsToText, readIngredients, shownIngredient, unreadableEntries } from './recipe-form'
+import { ingredientsFromForm, ingredientsFromText, ingredientsToForm, ingredientsToText, isWhole, readIngredients, shownIngredient, unreadableEntries } from './recipe-form'
 import { FakeCloudKit } from './sync/testing/fake-cloudkit'
 import { makePair, syncUntilQuiet } from './sync/testing/device'
 
@@ -76,6 +76,18 @@ describe('readIngredients', () => {
   it('counts each entry that cannot be read, and something that is no list as one', () => {
     expect(unreadableEntries([FLOUR, ...DAMAGED])).toBe(DAMAGED.length)
     for (const stored of ['peanuts', { item: 'peanuts' }, null, undefined, 7]) expect(unreadableEntries(stored)).toBe(1)
+  })
+})
+
+describe('isWhole', () => {
+  it('is false for a line with a word that could not be read, which is stored and shown as any other', () => {
+    const lines = ['2 tbsp [?] butter', { item: 'butter', quantity: '[?]', unit: 'g' }, { ...FLOUR, note: '[?]' }]
+    const read = readIngredients(lines)
+    expect(read.map((e) => [e.readable, isWhole(e)])).toEqual([[true, false], [true, false], [true, false]])
+    expect(read.map(shownIngredient)).toEqual(['2 tbsp [?] butter', '[?] g butter', '2 cups flour ([?])'])
+    expect(unreadableEntries([FLOUR, ...lines])).toBe(3)
+    expect(readIngredients([FLOUR, 'eggs [2]', 'salt?']).every(isWhole)).toBe(true)
+    expect(readIngredients(DAMAGED).some(isWhole)).toBe(false)
   })
 })
 

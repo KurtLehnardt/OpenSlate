@@ -107,6 +107,8 @@ export interface World {
     /** The options of each photo picker the app opened. */
     opened: { from: 'library' | 'camera'; options: Record<string, unknown> }[]
   }
+  /** Drawing a picture again. `opened`: every picture that was opened for it. `wait`: a test holds it back. `padding`: bytes that each saved picture has more. */
+  manipulator: { opened: string[]; wait: Promise<void> | null; padding: number }
   haptics: string[]
   keepAwake: boolean
   alerts: AlertRecord[]
@@ -166,6 +168,7 @@ export function createWorld(device: DeviceSpec, dbDir: string, dbPath: string): 
     calendar: { permission: 'undetermined', answer: 'denied', calendars: [], events: [] },
     mediaLibrary: { permission: 'undetermined', answer: 'denied' },
     pickers: { photos: [], documents: [], camera: 'denied', opened: [] },
+    manipulator: { opened: [], wait: null, padding: 0 },
     haptics: [],
     keepAwake: false,
     alerts: [],

@@ -297,7 +297,7 @@ describe('the consent', () => {
     expect(await pinIfAsked(app)).toBe(true)
     await app.advance(1000)
     expect(pinIsUp(app)).toBe(false)
-    expect(JSON.parse(kv(app, 'ai.consent')!)).toMatchObject({ provider: 'anthropic', version: 1 })
+    expect(JSON.parse(kv(app, 'ai.consent')!)).toMatchObject({ provider: 'anthropic', version: 2 })
     expect(messages(fake)).toHaveLength(1)
     expect(shown).toBe(`${bodyOf(fake).system}\n\n${bodyOf(fake).messages[0].content}`)
     expect(app.route().file).toBe('app/recipe/new.tsx')
@@ -379,11 +379,6 @@ describe('who may see and use it', () => {
     expect(fake.app.screen.queryByLabel(NEW)).toBeNull()
     expect(fake.app.screen.queryByLabel('Add a recipe')).not.toBeNull()
     expect(fake.asked).toEqual([])
-  })
-
-  it('there is no "Photo" button: nobody reads a photo yet', async () => {
-    const fake = await openPanel()
-    expect(fake.app.screen.queryByLabel('Photo')).toBeNull()
   })
 
   it('one failed look into the Keychain hides the button only until the app comes back', async () => {

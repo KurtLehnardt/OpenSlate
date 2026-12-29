@@ -11,14 +11,14 @@ import { aiInThisBuild } from './build'
 import { readAddress, type OwnAddress } from './address'
 import { CONSENT_VERSION, type AiConsent, type AiGate } from './guard'
 import { PROVIDER_IDS } from './keys'
-import { ANSWER_FORMS, originOf, providerOf, type AnswerForm, type CompanyId, type ModelInfo, type ProviderId, type Receiver, type Usage } from './types'
+import { ANSWER_FORMS, originOf, providerOf, type AnswerForm, type CompanyId, type ModelInfo, type ProviderId, type ReadsImages, type Receiver, type Usage } from './types'
 
 export const DEFAULT_PROVIDER: ProviderId = 'anthropic'
 
 /** Used until a parent picks another one (spec 10.3). An own address has none: nobody knows what is there. */
 export const DEFAULT_MODELS: Readonly<Record<CompanyId, ModelInfo>> = {
-  anthropic: { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: true },
-  openai: { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol', images: true },
+  anthropic: { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: 'yes' },
+  openai: { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol', images: 'yes' },
 }
 
 const isProvider = (v: unknown): v is ProviderId => PROVIDER_IDS.includes(v as ProviderId)
@@ -144,13 +144,23 @@ export async function simplifyAnswerForm(d: Driver, to: OwnAddress, model: strin
 
 // --- The model ----------------------------------------------------------------------------------------
 
+/**
+ * What was stored about photos. Earlier versions stored true or false, and false also for every model of a list that
+ * says nothing. So only for Anthropic, whose list always says it, does false mean no.
+ */
+function readsImages(stored: unknown, provider: ProviderId): ReadsImages {
+  if (stored === 'yes' || stored === 'no') return stored
+  if (stored === true) return 'yes'
+  return stored === false && provider === 'anthropic' ? 'no' : 'unknown'
+}
+
 /** The chosen model of this receiver, or the default one of a company. Null when none was chosen for an own address. */
 export async function readAiModel(d: Driver, to: CompanyId): Promise<ModelInfo>
 export async function readAiModel(d: Driver, to: Receiver): Promise<ModelInfo | null>
 export async function readAiModel(d: Driver, to: Receiver): Promise<ModelInfo | null> {
   const m = await readObject(d, KV_KEYS.aiModel)
   if (!m || m.provider !== providerOf(to) || typeof m.id !== 'string' || typeof m.name !== 'string') return typeof to === 'string' ? DEFAULT_MODELS[to] : null
-  return { id: m.id, name: m.name, images: m.images === true }
+  return { id: m.id, name: m.name, images: readsImages(m.images, providerOf(to)) }
 }
 
 export async function setAiModel(d: Driver, provider: ProviderId, model: ModelInfo): Promise<void> {

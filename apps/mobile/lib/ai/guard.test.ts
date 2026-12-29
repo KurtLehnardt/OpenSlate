@@ -26,6 +26,7 @@ describe.each(SERVICES)('$name', (service) => {
     'writer.generateJson plan': (g, s = live()) => g.writer(to, MODEL).generateJson('plan', PLAN, s),
     'writer.generateJson recipe': (g, s = live()) => g.writer(to, MODEL).generateJson('recipe', RECIPE, s),
     'writer.readPhoto': (g, s = live()) => g.writer(to, MODEL).readPhoto!(PHOTO, s),
+    'writer.readRecipe': (g, s = live()) => g.writer(to, MODEL).readRecipe!([PHOTO, PHOTO], s),
     listModels: (g, s = live()) => g.listModels(to, s),
   }
   const requests = Object.entries(REQUESTS)
@@ -53,7 +54,7 @@ describe.each(SERVICES)('$name', (service) => {
     it('has no request that is not in this test', () => {
       const { guard } = setup()
       expect(Object.keys(guard).sort()).toEqual(['closedReason', 'listModels', 'stop', 'writer'])
-      expect(Object.keys(guard.writer(to, MODEL)).sort()).toEqual(['generateJson', 'id', 'readPhoto'])
+      expect(Object.keys(guard.writer(to, MODEL)).sort()).toEqual(['generateJson', 'id', 'readPhoto', 'readRecipe'])
     })
 
     describe.each(requests)('%s', (_name, request) => {

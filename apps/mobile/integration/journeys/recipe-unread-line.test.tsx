@@ -34,6 +34,26 @@ describe('a recipe with lines that cannot be read', () => {
     expect(app.screen.has(/ould not be read/)).toBe(false)
   })
 
+  it('says which line of a copied recipe has a word that could not be read, until a person writes the word', async () => {
+    const line = { item: '2 tbsp [?] butter', quantity: '', unit: '' }
+    const app = await renderApp({ seed: seed([RICE, line]) })
+    await app.navigate('/recipe/r1')
+    expect(app.screen.has('2 tbsp [?] butter')).toBe(true)
+    expect(app.screen.queryByLabel(/^2 tbsp \[\?\] butter, not every word could be read/)).toBeTruthy()
+
+    await app.press('Edit recipe')
+    await app.type('Recipe title', 'Buttered rice')
+    await app.press('Save recipe')
+    const stored = () => JSON.parse(app.db.all<{ ingredients: string }>('SELECT ingredients FROM recipes')[0].ingredients)
+    expect(stored()[1]).toEqual(line)
+
+    await app.press('Edit recipe')
+    await app.type('Ingredients, one per line', '1 cup rice\n2 tbsp soft butter')
+    await app.press('Save recipe')
+    expect(app.screen.has('2 tbsp soft butter')).toBe(true)
+    expect(app.screen.queryByLabel(/not every word could be read/)).toBeNull()
+  })
+
   it('adds the item to the shopping list when only what stands beside it cannot be read', async () => {
     const app = await renderApp({ seed: seed([RICE, { item: 'sauce', allergens: { peanut: true } }, { item: '', quantity: '2', unit: 'cups' }, ...DAMAGED]) })
     await app.navigate('/recipe/r1')

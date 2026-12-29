@@ -120,6 +120,14 @@ const WITHOUT_TEXT: [string, unknown][] = [
   ['a number beside the item', { item: 'sauce', contains: { peanuts: 1 } }],
   ['a yes beside the item', { item: 'sauce', 'peanut butter': true }],
   ['an object for an amount', { item: 'sauce', quantity: { peanut: 2 }, unit: 'cups' }],
+  // A copied recipe has [?] for each word that the service could not read. The word can be a food.
+  ['a word that could not be read', { item: '2 tbsp [?] butter', quantity: '', unit: '' }],
+  ['a food that could not be read', { item: '1 cup chopped [?]', quantity: '', unit: '' }],
+  ['nothing but an unread word', { item: '[?]', quantity: '', unit: '' }],
+  ['an unread word in the unit', { item: 'butter', quantity: '2', unit: '[?]' }],
+  ['an unread word beside the item', { item: 'sauce', quantity: '', unit: '', note: 'with [?]' }],
+  ['an unread word in plain text', '2 tbsp [?] butter'],
+  ['an unread heading', { item: 'For the [?] sauce:', quantity: '', unit: '' }],
 ]
 const WARNING: Record<string, string> = { 'What can I make?': 'Not every line could be read.' }
 
@@ -179,6 +187,31 @@ describe('an entry whose line is changed in the form', () => {
       expect(recipeDietProblem(recipe('a', ingredients), NUT_FREE)).toContain('Possibly contains')
       expect(checkRecipe(toPlannerRecipe(recipe('a', ingredients)), 'dinner', TODAY, storedFoodRules(NUT_FREE)).refused).toBe('unsuitable')
     }
+  })
+})
+
+describe('a line with a word that could not be read', () => {
+  const stored = [RICE, { item: '2 tbsp [?] butter', quantity: '', unit: '' }]
+  const saved = (change: (text: string) => string) => {
+    const { text, kept } = ingredientsToForm(stored)
+    return ingredientsFromForm(change(text), kept)
+  }
+  const warnings = (ingredients: unknown) => [...Object.values(PLACES).map((says) => says(ingredients, NUT_FREE)), recipeDietProblem(recipe('a', ingredients), NUT_FREE)]
+
+  it('is stored as it is, and shown in the form without other words', () => {
+    expect(ingredientsToForm(stored)).toEqual({ text: '1 cup rice\n2 tbsp [?] butter', kept: [] })
+    expect(saved((t) => t)[1]).toEqual(stored[1])
+    expect(warnings(saved((t) => t))).not.toContain('')
+  })
+
+  it('has no warning any more once a person has written the word', () => {
+    expect(warnings(saved((t) => t.replace('[?]', 'unsalted')))).toEqual(['', '', '', '', null])
+  })
+
+  it('is refused when the word that a person writes breaks a rule', () => {
+    const [peanut, byHand] = [warnings(saved((t) => t.replace('[?]', 'peanut'))).slice(0, -1), warnings(saved((t) => t.replace('[?]', 'peanut'))).at(-1)]
+    expect(peanut).toEqual([null, null, null, null])
+    expect(byHand).toContain('peanut')
   })
 })
 

@@ -15,18 +15,21 @@
  *   room for it. No effort is sent, because some models reject it, and no temperature, because this
  *   version of the API rejects it.
  * - A reached spending limit is not only HTTP 402. https://platform.claude.com/docs/en/api/errors
+ * And on 2026-12-29: photos work best before the text, each after a short label when there are several, and there is no
+ * error code for a model that takes none. https://platform.claude.com/docs/en/build-with-claude/vision
  */
 import { fail, type AiErrorCode } from './errors'
-import { isSendablePhoto, photoPrompt, promptFor, type Prompt } from './payload'
-import { SCHEMAS, readAnswer, readFoods } from './schemas'
+import { areSendablePhotos, photoParts, promptFor, type Prompt } from './payload'
+import { photoRefusal } from './photo-refusal'
+import { PHOTO_READERS, SCHEMAS, readAnswer } from './schemas'
 import { oneLine, parse, record, send as sendTo, string, type Answer, type Connection } from './transport'
-import type { ModelInfo, PreparedPhoto, Result, Task, Tasks, Usage } from './types'
+import type { ModelInfo, PhotoAnswers, PhotoTask, PreparedPhoto, Result, Task, Tasks, Usage } from './types'
 
 const ORIGIN = 'https://api.anthropic.com'
 const VERSION = '2026-10-21'
 
 /** The most tokens an answer may cost, thinking included. */
-export const MAX_TOKENS: Readonly<Record<Task | 'photo', number>> = { plan: 8000, recipe: 8000, photo: 4000 }
+export const MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 8000, recipe: 8000, photo: 4000, recipe_photo: 8000 }
 
 /** What a call needs. The guard gives it for one request only. */
 export interface AnthropicAccess extends Connection {
@@ -54,8 +57,8 @@ function codeFor(status: number, text: string): AiErrorCode {
 }
 
 /** Sends one request, once. `path` is always one of the fixed paths below. */
-const send = ({ key, ...connection }: AnthropicAccess, method: 'GET' | 'POST', path: string, body?: object): Promise<Answer> =>
-  sendTo(connection, { method, origin: ORIGIN, path, headers: { Authorization: `Bearer ${key}`, 'anthropic-version': VERSION }, body, codeFor, unreachable: 'no_internet' })
+const send = ({ key, ...connection }: AnthropicAccess, method: 'GET' | 'POST', path: string, body?: object, codeOf = codeFor): Promise<Answer> =>
+  sendTo(connection, { method, origin: ORIGIN, path, headers: { Authorization: `Bearer ${key}`, 'anthropic-version': VERSION }, body, codeFor: codeOf, unreachable: 'no_internet' })
 
 function usageOf(body: Record<string, unknown>): Usage | null {
   const u = record(body.usage)
@@ -71,9 +74,10 @@ function usageOf(body: Record<string, unknown>): Usage | null {
 async function ask<T>(
   access: AnthropicAccess,
   model: string,
-  task: Task | 'photo',
+  task: Task | PhotoTask,
   message: { system?: string; content: unknown },
-  read: (raw: string) => T | undefined
+  read: (raw: string) => T | undefined,
+  codeOf = codeFor
 ): Promise<Result<T>> {
   const answer = await send(
     access,
@@ -85,7 +89,8 @@ async function ask<T>(
       ...(message.system ? { system: message.system } : {}),
       messages: [{ role: 'user', content: message.content }],
       output_config: { format: { type: 'json_schema', schema: SCHEMAS[task] } },
-    }
+    },
+    codeOf
   )
   if (!answer.ok) return answer
   const { body } = answer
@@ -117,10 +122,12 @@ export async function anthropicJson<K extends Task>(access: AnthropicAccess, mod
   return ask(access, model, task, { system: prompt.system, content: prompt.user }, (raw) => readAnswer(task, raw, input))
 }
 
-export async function anthropicPhoto(access: AnthropicAccess, model: string, photo: PreparedPhoto): Promise<Result<string[]>> {
-  if (!isSendablePhoto(photo)) return fail('photo_not_sendable')
-  const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photo.jpegBase64 } }
-  return ask(access, model, 'photo', { content: [image, { type: 'text', text: photoPrompt('anthropic') }] }, readFoods)
+export async function anthropicPhotos<K extends PhotoTask>(access: AnthropicAccess, model: string, task: K, photos: readonly PreparedPhoto[]): Promise<Result<PhotoAnswers[K]>> {
+  if (!areSendablePhotos(task, photos)) return fail('photo_not_sendable')
+  const content = photoParts(task, photos.length, 'anthropic').map((part) =>
+    'text' in part ? { type: 'text', text: part.text } : { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photos[part.photo].jpegBase64 } }
+  )
+  return ask(access, model, task, { content }, PHOTO_READERS[task], (status, text) => photoRefusal(status, text, model) ?? codeFor(status, text))
 }
 
 /** The form of a model id. A name that does not fit is not put into a request. */
@@ -132,10 +139,10 @@ export async function anthropicModels(access: AnthropicAccess): Promise<Result<M
   if (!answer.ok) return answer
   const { data } = answer.body
   if (!Array.isArray(data)) return fail('invalid_answer')
-  const models = data.map(record).flatMap((m) => {
+  const models = data.map(record).flatMap((m): ModelInfo[] => {
     const can = (name: string) => record(record(m.capabilities)[name]).supported === true
     if (!isModelId(m.id) || !can('structured_outputs')) return []
-    return [{ id: m.id, name: oneLine(m.display_name) || m.id, images: can('image_input') }]
+    return [{ id: m.id, name: oneLine(m.display_name) || m.id, images: can('image_input') ? 'yes' : 'no' }]
   })
   return { ok: true, value: models, usage: null }
 }

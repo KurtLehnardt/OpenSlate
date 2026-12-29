@@ -16,15 +16,15 @@
  * The guard does not ask for the PIN. The screen that starts a request does that first (spec, section 7).
  */
 import type { OwnAddress } from './address'
-import { anthropicJson, anthropicModels, anthropicPhoto, isModelId } from './anthropic'
+import { anthropicJson, anthropicModels, anthropicPhotos, isModelId } from './anthropic'
 import { startDeadline, type Deadline } from './deadline'
 import { fail } from './errors'
 import type { AiKeyReader } from './keys'
-import { openAiJson, openAiModels, openAiPhoto } from './openai-compatible'
-import { isModelName, originOf, providerOf, type AiFetch, type AnswerForm, type ModelInfo, type PreparedPhoto, type ProviderId, type Receiver, type RecipeWriter, type Result, type Task, type Tasks, type Usage } from './types'
+import { openAiJson, openAiModels, openAiPhotos } from './openai-compatible'
+import { isModelName, originOf, providerOf, type AiFetch, type AnswerForm, type ModelInfo, type PhotoTask, type PreparedPhoto, type ProviderId, type Receiver, type RecipeWriter, type Result, type Task, type Tasks, type Usage } from './types'
 
 /** The version of the consent text. Raise it whenever the text or what is sent changes: everybody is asked again. */
-export const CONSENT_VERSION = 1
+export const CONSENT_VERSION = 2
 
 export interface AiConsent {
   provider: ProviderId
@@ -100,8 +100,8 @@ interface Access extends Open {
 const CALLS = {
   json: <K extends Task>(to: Receiver, a: Access, model: string, task: K, input: Tasks[K]['input']) =>
     to === 'anthropic' ? anthropicJson({ ...a, key: a.key! }, model, task, input) : openAiJson(openAiAccess(to, a, model), model, task, input),
-  photo: (to: Receiver, a: Access, model: string, photo: PreparedPhoto) =>
-    to === 'anthropic' ? anthropicPhoto({ ...a, key: a.key! }, model, photo) : openAiPhoto(openAiAccess(to, a, model), model, photo),
+  photos: <K extends PhotoTask>(to: Receiver, a: Access, model: string, task: K, photos: readonly PreparedPhoto[]) =>
+    to === 'anthropic' ? anthropicPhotos({ ...a, key: a.key! }, model, task, photos) : openAiPhotos(openAiAccess(to, a, model), model, task, photos),
   models: (to: Receiver, a: Access) => (to === 'anthropic' ? anthropicModels({ ...a, key: a.key! }) : openAiModels(openAiAccess(to, a))),
 }
 
@@ -191,7 +191,8 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
       return {
         id: providerOf(to),
         generateJson: (task, input, signal) => withModel(signal, (access) => CALLS.json(to, access, model, task, input)),
-        readPhoto: (photo, signal) => withModel(signal, (access) => CALLS.photo(to, access, model, photo)),
+        readPhoto: (photo, signal) => withModel(signal, (access) => CALLS.photos(to, access, model, 'photo', [photo])),
+        readRecipe: (photos, signal) => withModel(signal, (access) => CALLS.photos(to, access, model, 'recipe_photo', photos)),
       }
     },
     listModels: (to, signal) => run(to, signal, false, (access) => CALLS.models(to, access)),

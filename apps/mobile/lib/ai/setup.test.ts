@@ -10,8 +10,8 @@ const { HOME, OWN } = await import('./testing/fakes')
 const { aiInThisBuild } = await import('./build')
 const { aiOffered, aiSections, aiSettingsVisible, consentState, needsKey, testMessage } = await import('./setup')
 
-const OPUS = { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: true }
-const HAIKU = { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', images: true }
+const OPUS = { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: 'yes' as const }
+const HAIKU = { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', images: 'yes' as const }
 
 it('shows the row and the screen on iOS while Labs is on or a key is still saved', () => {
   const visible = (os: string, labsOn: boolean, hasKey: boolean) => aiSettingsVisible({ os, labsOn, hasKey })
@@ -57,7 +57,7 @@ describe('the result of the test', () => {
 })
 
 describe('the result of the test of an own address', () => {
-  const LLAMA = { id: 'llama3.2:3b', name: 'llama3.2:3b', images: false }
+  const LLAMA = { id: 'llama3.2:3b', name: 'llama3.2:3b', images: 'unknown' as const }
   const found = (...value: (typeof LLAMA)[]) => ({ ok: true as const, value, usage: null })
   it('says whether the address answers and has the model', () => {
     expect(testMessage(found(LLAMA), LLAMA, HOME)).toMatchObject({ works: true, text: expect.stringMatching(/^Test passed\..*it has llama3\.2:3b/) })

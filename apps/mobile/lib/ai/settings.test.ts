@@ -71,16 +71,29 @@ describe('the provider and the model', () => {
   })
 
   it('keeps a chosen model, and only for its provider', async () => {
-    const model = { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', images: true }
+    const model = { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', images: 'yes' as const }
     await s.setAiModel(d, 'anthropic', model)
     expect(await s.readAiModel(d, 'anthropic')).toEqual(model)
     await kvSet(d, KV_KEYS.aiModel, JSON.stringify({ ...model, provider: 'openai' }))
     expect(await s.readAiModel(d, 'anthropic')).toEqual(s.DEFAULT_MODELS.anthropic)
   })
 
+  it.each([
+    ['anthropic', true, 'yes'],
+    ['anthropic', false, 'no'],
+    ['anthropic', 'no', 'no'],
+    ['openai', false, 'unknown'],
+    ['openai', 'yes', 'yes'],
+    ['openai', 'maybe', 'unknown'],
+    ['openai', undefined, 'unknown'],
+  ] as const)('a model of %s that was stored with images: %j reads photos: %s', async (provider, images, expected) => {
+    await kvSet(d, KV_KEYS.aiModel, JSON.stringify({ provider, id: 'a-model', name: 'A model', images }))
+    expect((await s.readAiModel(d, provider)).images).toBe(expected)
+  })
+
   it('another provider asks for the consent again; the same one does not', async () => {
     await s.giveAiConsent(d, 'anthropic', NOW)
-    await s.setAiModel(d, 'anthropic', { id: 'claude-haiku-5-5', name: 'x', images: false })
+    await s.setAiModel(d, 'anthropic', { id: 'claude-haiku-5-5', name: 'x', images: 'no' })
     await s.setAiProvider(d, 'anthropic')
     expect(await s.readAiConsent(d)).not.toBeNull()
     // The next one must not inherit anything.
@@ -93,7 +106,7 @@ describe('the provider and the model', () => {
 
 describe('an address of the family’s own', () => {
   const OTHER_PATH = addressOf('https://ai.example.org/v2')
-  const MODEL = { id: 'a-model', name: 'a-model', images: false }
+  const MODEL = { id: 'a-model', name: 'a-model', images: 'unknown' as const }
   beforeEach(() => s.setAiProvider(d, 'compatible'))
   /** Everything a parent sets up for an address. */
   async function setUp(to = OWN) {
