@@ -281,6 +281,22 @@ describe('a parent agrees to each photo', () => {
     expect(requests()).toHaveLength(1)
   })
 
+  it('both sheets without the PIN store no consent and send nothing', async () => {
+    const app = await openScreen({ mode: 'shared', kv: { 'ai.consent': '' } })
+    await app.press('Photo')
+    await app.press('Choose a photo')
+    await settle(app)
+    await app.press('Agree')
+    await settle(app)
+    await app.press('Send photo')
+    await settle(app)
+    expect(app.screen.queryByLabel('Unlock')).not.toBeNull()
+    await app.press('Cancel')
+    await settle(app)
+    expect(kv(app, 'ai.consent')).toBe('')
+    expect([copies(), smaller(), requests()]).toEqual([[], [], []])
+  })
+
   it('a no to the text stores nothing and sends nothing', async () => {
     const app = await openScreen({ kv: { 'ai.consent': '' } })
     await app.press('Photo')
