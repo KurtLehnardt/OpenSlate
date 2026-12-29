@@ -250,6 +250,12 @@ export const KV_KEYS = {
    */
   deviceModeNotice: 'device.modeNotice',
   /**
+   * The commands of Siri, widgets and other platforms that this device has applied: JSON [["<command id>", <seconds>], ...],
+   * the newest last, for 30 days and at most 1000 (lib/commands/applied.ts). Written in the transaction of the command,
+   * so that none is applied twice. Device state: not in BACKUP_KV_KEYS, never synced, kept by a restore.
+   */
+  commandsApplied: 'commands.applied',
+  /**
    * Household sync (docs/specs/household-sync.md, section 14.4; lib/sync). Every `sync.*` key is
    * this device's own state: none is in BACKUP_KV_KEYS, and all are cleared when sync is turned
    * off on this device and by Erase all data.
