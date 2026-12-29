@@ -69,7 +69,7 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - A device preference `labs.kroger` (kv, not in backups) is off by default.
 - While off: no Grocery store row in More, no Kroger button on a list, no network request, and the Grocery store route redirects back.
 - The switch is offered on iOS only. Turning it off asks "Also disconnect and remove your Kroger details?"; yes disconnects, clears the saved store and resets the client, no keeps the Grocery store row in More (and the screen open) while any Kroger detail is saved. With Labs off and nothing saved, the Grocery store screen leaves.
-- Settings > Labs has one switch for it and a short note that list item names are sent to Kroger when it is on.
+- Settings > Labs has one switch for it and a short note on what it does. That list item names go to Kroger is said on the search screen, before the first search (#545).
 - Tests: store.test.ts ("Labs switch": off by default, on and off, any value but 1 is off), entry.test.ts ("is hidden while Labs is off").
 
 ### R2. PKCE and state (issue #91)

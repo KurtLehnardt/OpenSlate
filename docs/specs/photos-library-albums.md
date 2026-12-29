@@ -54,7 +54,7 @@ With Selected Photos access iOS gives the app no albums, only the photos the per
 
 ## Settings
 
-Settings, Screensaver, with the photo source chosen: "Albums from Photos" comes first, with what it is (read in place, chosen per device, nothing copied), the chosen albums with their kind and Remove, a note when the current access means some of them are skipped (Selected Photos: only "Selected photos" plays; denied: none do; the state is read, never asked for, and only when library albums are chosen), "Add albums…" (the picker, `app/settings/screensaver-albums.tsx`, behind the same PIN as the screensaver settings, which is asked again on Save), and the video rule. "Imported albums" follows, unchanged, as the second source.
+Settings, Screensaver, with the photo source chosen: "Albums from Photos" comes first, with what it is (new photos show by themselves, chosen per device), the chosen albums with their kind and Remove, a note when the current access means some of them are skipped (Selected Photos: only "Selected photos" plays; denied: none do; the state is read, never asked for, and only when library albums are chosen), "Add albums…" (the picker, `app/settings/screensaver-albums.tsx`, behind the same PIN as the screensaver settings, which is asked again on Save), and the video rule. "Imported albums" follows, unchanged, as the second source.
 
 ## iPad 6th generation (2 GB)
 

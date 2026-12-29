@@ -309,7 +309,7 @@ Vision did not pass its gate (6.1), so no build shows "Photo" yet. The screen an
 > Uses: eggs, spinach, cheese\
 > Leaves out: shellfish\
 > Anything else? *For example: something warm, in one pan*\
-> Written by Apple Intelligence on this device. Nothing is sent.\
+> Written by Apple Intelligence.\
 > [Write a recipe]
 
 What somebody said they don't have is shown as "Without: milk". A chosen food that the food settings leave out is not used, with either writer, because the check would throw the recipe away: the panel says "Not used, because of your food settings: eggs". When nothing is left, the button is off and the panel says why. The settings are read again at the tap, before anybody is asked for a PIN or a consent. While the model writes, the panel says "Writing a recipe. This can take up to a minute." with "Cancel". Cancel, another screen, another choice of ingredients and the app in the background all stop the model, and an answer that comes later is thrown away unread. A second tap starts nothing. VoiceOver says when the writing starts, why there is no recipe, and that one is ready. There is no automatic second try.
