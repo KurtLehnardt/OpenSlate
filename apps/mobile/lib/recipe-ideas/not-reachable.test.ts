@@ -1,6 +1,6 @@
 /**
  * One path in the app leads to a model that writes a recipe: "New recipe from these", for Apple's model on this
- * device (docs/specs/recipe-ideas.md, row 11 of section 14). The settings (row 13) reach lib/ai too: they set up the
+ * device or the provider with the family's own key (docs/specs/recipe-ideas.md, rows 11 and 15 of section 14). The settings (row 13) reach lib/ai too: they set up the
  * key and ask for the list of models. Plan my week (row 14) asks a model to choose among the family's own recipes,
  * and that is all. This follows every import from the app's entry and all its routes. A PR that adds another way
  * changes the first test on purpose; the other ones stay.
@@ -51,7 +51,7 @@ const using = (pattern: RegExp) => all.filter((f) => !isTest(name(f)) && pattern
 const importers = (file: string) => all.filter((f) => !isTest(name(f)) && importsOf(f).includes(join(ROOT, file))).map(name).sort()
 
 describe('AI recipes in a release', () => {
-  it('one path leads to the code that asks a model: the panel on "What can I make?", for the model on this device', () => {
+  it('one path leads to the code that asks a model: the panel on "What can I make?"', () => {
     const files = [...reachable(routes)].map(name)
     expect(files.filter((f) => f.startsWith('lib/recipe-ideas/testing/') || f.startsWith('lib/ai/testing/'))).toEqual([])
     // Who imports whom, from the request to the screen. A second name in one of these lists is a second way in.
@@ -60,8 +60,9 @@ describe('AI recipes in a release', () => {
     expect(importers('hooks/useNewRecipe.ts')).toEqual(['components/recipe-ideas/NewRecipe.tsx'])
     expect(importers('components/recipe-ideas/NewRecipe.tsx')).toEqual(['components/recipe-ideas/sources.ts'])
     expect(using(/\bLATER_SOURCES\b/)).toEqual(['app/recipe/ideas.tsx', 'components/recipe-ideas/sources.ts'])
-    // The guard gives a writer for a provider to whoever asks for one. Only the plan does, and it has no other task.
-    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts'])
+    // The guard gives a writer for a provider to whoever asks for one. Only the plan and the new recipe do, one task each.
+    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts'])
+    expect(using(/generateJson\(\s*['"`]plan/)).toEqual(['lib/ai/meal-plan-ai.ts'])
     expect(using(/generateJson\(\s*['"`]recipe/)).toEqual(['lib/ai/measure-apple.ts', 'lib/recipe-ideas/new-recipe.ts'])
     expect(using(/\.readPhoto\s*(?:\?\.)?\(/)).toEqual([])
     expect(using(/\bcreateAppleWriter\b/)).toEqual(['hooks/useNewRecipe.ts', 'lib/ai/apple.ts', 'lib/ai/measure-apple.ts'])
@@ -72,8 +73,12 @@ describe('AI recipes in a release', () => {
 
   it('and that path asks for the switch and for a parent first, and is shown only where the model is', () => {
     const hook = readFileSync(join(ROOT, 'hooks/useNewRecipe.ts'), 'utf8').replace(/\s+/g, ' ')
-    expect(hook).toContain("if ((await loadRecipeSource(await getDb())) !== 'apple' || !(await parent.request(REQUEST_PIN_TITLE))) return 'denied'")
-    expect(hook).toContain('rules: storedRules,')
+    // The choice in the settings first, then the parent, right before the writer gets the request.
+    expect(hook).toContain('if (!(await isChosenWriter(by)) || ')
+    expect(hook).toContain("access: async () => ((await parent.request(REQUEST_PIN_TITLE)) ? allowed() : 'denied')")
+    expect(hook).toContain("if (!(await parent.request(REQUEST_PIN_TITLE, { consents: !given })) || signal.aborted) return 'denied'")
+    expect(hook.match(/\ballowed\(\)/g)).toHaveLength(2)
+    expect(hook).toContain('writeNewRecipe({ ...to, rules: storedRules, signal })')
     expect(using(/\bNewRecipe\s+chosen=/)).toEqual(['app/recipe/ideas.tsx'])
     expect(readFileSync(join(ROOT, 'app/recipe/ideas.tsx'), 'utf8').match(/.*<NewRecipe\b.*/g)).toEqual([expect.stringContaining("{can.newRecipe === 'show' && NewRecipe && ")])
   })
@@ -83,7 +88,7 @@ describe('AI recipes in a release', () => {
     expect(importers('components/recipe-ideas/MeasureRecipes.tsx')).toEqual(['app/settings/recipe-ideas.tsx'])
     const page = readFileSync(join(ROOT, 'app/settings/recipe-ideas.tsx'), 'utf8')
     expect(page).toContain("const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true\n")
-    expect(page.match(/.*<MeasureRecipes\b.*/g)).toEqual(["      {isDevBuild && settingsRow === 'show' ? <MeasureRecipes /> : null}"])
+    expect(page.match(/.*<MeasureRecipes\b.*/g)).toEqual(["      {isDevBuild && writers.includes('apple') ? <MeasureRecipes /> : null}"])
     const both = ['lib/ai/measure-apple.ts', 'components/recipe-ideas/MeasureRecipes.tsx'].map((f) => readFileSync(join(ROOT, f), 'utf8')).join('')
     expect(both).not.toMatch(/setPendingDraft|useRouter|getRepos|getDb|useHousehold|logError\([^)]*(?:results|text)/)
   })

@@ -24,10 +24,12 @@ interface AiConsentSheetProps {
   onAgree: () => void
   /** Closes the sheet: Not now, a swipe down, and also right before `onAgree`. */
   onClose: () => void
+  /** Only Not now and a swipe down, for a request that waits for the answer. */
+  onRefuse?: () => void
 }
 
 /** What is sent to an AI provider, and the question whether to agree (docs/specs/recipe-ideas.md, 9.4). */
-export function AiConsentSheet({ visible, provider, agreeLabel = 'Agree', previews, onAgree, onClose }: AiConsentSheetProps) {
+export function AiConsentSheet({ visible, provider, agreeLabel = 'Agree', previews, onAgree, onClose, onRefuse }: AiConsentSheetProps) {
   const modalVisible = usePresented(visible)
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -44,13 +46,17 @@ export function AiConsentSheet({ visible, provider, agreeLabel = 'Agree', previe
     after.arm(onAgree)
     onClose()
   }
+  const refuse = () => {
+    onClose()
+    onRefuse?.()
+  }
 
   return (
     <Modal
       visible={modalVisible}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onRequestClose={refuse}
       onDismiss={after.dismissed}
       supportedOrientations={['portrait', 'landscape']}
     >
@@ -115,7 +121,7 @@ export function AiConsentSheet({ visible, provider, agreeLabel = 'Agree', previe
         </ScrollView>
         {/* Both have the same size: neither answer is pushed. */}
         <View style={styles.buttons}>
-          <TouchableOpacity style={[styles.button, styles.no]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Not now">
+          <TouchableOpacity style={[styles.button, styles.no]} onPress={refuse} accessibilityRole="button" accessibilityLabel="Not now">
             <Text style={styles.noText}>Not now</Text>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.button, { backgroundColor: accent }]} onPress={agree} accessibilityRole="button" accessibilityLabel={agreeLabel}>

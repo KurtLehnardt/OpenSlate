@@ -14,7 +14,7 @@ interface Choice {
 }
 
 /** One choice of several, each a row of its own. */
-function Choices({ label, choices, chosen, disabled, onChoose }: { label: string; choices: readonly Choice[]; chosen: string; disabled?: boolean; onChoose: (id: string) => void }) {
+export function Choices({ label, choices, chosen, disabled, onChoose }: { label: string; choices: readonly Choice[]; chosen: string; disabled?: boolean; onChoose: (id: string) => void }) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   return (

@@ -8,6 +8,7 @@ import { getOnDeviceModel, type ModelState } from '../modules/openslate-foundati
 import { getSpeech } from '../modules/openslate-speech';
 import { useAppActive } from './useAppActive';
 import { useDeviceMode } from './useDeviceMode';
+import { useRecipeProvider } from './useRecipeProvider';
 import { useRecipeSource } from './useRecipeSource';
 
 const APPLE_TEXT: Readonly<Record<ModelState, AppleTextModel>> = {
@@ -22,15 +23,17 @@ const APPLE_TEXT: Readonly<Record<ModelState, AppleTextModel>> = {
  * What this device can do for recipe ideas, for `ideaCapabilities`. Speech counts only once the device has said that it
  * recognises speech without a server, and Apple's model only once the device has said that it is there. Both are asked
  * again when the app comes back: iOS may have loaded the language or the model. A build without AI does not ask for the
- * model at all, so it stays unsupported and no screen speaks of it.
+ * model at all, so it stays unsupported and no screen speaks of it. The provider is read from the settings.
  */
 export function useIdeaFacts(): IdeaFacts {
   const active = useAppActive();
   const { currentMember } = useHousehold();
   const { mode } = useDeviceMode();
   const { source } = useRecipeSource();
+  const provider = useRecipeProvider();
   const [speech, setSpeech] = useState(false);
   const [apple, setApple] = useState<Pick<IdeaFacts, 'appleText' | 'language'>>(DEVICE_FACTS);
+  const [appleAnswered, setAppleAnswered] = useState(false);
 
   useEffect(() => {
     const native = getSpeech();
@@ -47,21 +50,26 @@ export function useIdeaFacts(): IdeaFacts {
 
   useEffect(() => {
     const model = aiInThisBuild() ? getOnDeviceModel() : null;
-    if (!model || !active) return;
+    if (!model) return setAppleAnswered(true);
+    if (!active) return;
     let current = true;
-    model.statusAsync().then(
-      ({ state, language }) => current && setApple({ appleText: APPLE_TEXT[state] ?? 'unsupported', language: language === true }),
-      (error) => logError('recipe-ideas', error, { op: 'model-status' }),
-    );
+    model
+      .statusAsync()
+      .then(
+        ({ state, language }) => void (current && setApple({ appleText: APPLE_TEXT[state] ?? 'unsupported', language: language === true })),
+        (error) => logError('recipe-ideas', error, { op: 'model-status' }),
+      )
+      .finally(() => void (current && setAppleAnswered(true)));
     return () => {
       current = false;
     };
   }, [active]);
 
-  const appleOn = source === 'apple';
+  // "Automatic" is the provider only when Apple's model is not there. Until the device has said so, it is nobody.
+  const recipeSource = source === 'auto' && !appleAnswered ? 'off' : source;
   const mayUseAi = showsAiButtons(currentMember, mode);
   return useMemo(
-    () => ({ ...DEVICE_FACTS, speech, appleText: apple.appleText, language: apple.language, appleOn, mayUseAi }),
-    [speech, apple, appleOn, mayUseAi],
+    () => ({ ...DEVICE_FACTS, ...provider, speech, appleText: apple.appleText, language: apple.language, recipeSource, mayUseAi }),
+    [speech, apple, provider, recipeSource, mayUseAi],
   );
 }

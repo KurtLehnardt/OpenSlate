@@ -192,7 +192,8 @@ export const KV_KEYS = {
    */
   aiLabs: 'labs.ai',
   /**
-   * Settings > Recipe ideas > what writes new recipes: 'apple' for Apple's model on this device
+   * Settings > Recipe ideas > what writes new recipes: 'apple' for Apple's model on this device, 'provider' for the AI
+   * provider with the family's own key, 'auto' for Apple's model while it is there and the provider otherwise
    * (lib/recipe-ideas/source.ts). Absent or anything else means off, the default. Not in BACKUP_KV_KEYS.
    */
   aiSource: 'ai.source',

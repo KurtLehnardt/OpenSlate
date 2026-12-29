@@ -4,6 +4,7 @@
  * `photo` has nobody to read a photo yet (lib/recipe-ideas/photo-reader.ts), so it is shown nowhere.
  */
 import type { ComponentType } from 'react';
+import type { WriterId } from '../../lib/ai/types';
 import type { KnownNames } from '../../lib/recipe-ideas/chosen';
 import { NewRecipe } from './NewRecipe';
 import { PhotoSource } from './PhotoSource';
@@ -38,6 +39,8 @@ export interface NewRecipeProps {
   chosen: readonly string[];
   /** Names somebody said they don't have. The recipe should do without them. */
   missing: readonly string[];
+  /** Who writes: Apple's model on this device, or the provider with the family's own key. */
+  by: WriterId;
 }
 
 export const LATER_SOURCES: {

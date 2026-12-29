@@ -305,7 +305,7 @@ export default function AiSettingsScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <Text style={styles.notice}>
-        Experimental. You use your own API key, and the provider bills you. Plan my week can then ask AI to change a plan.
+        Experimental. You use your own API key, and the provider bills you. Plan my week can then ask AI to change a plan. To let it write new recipes too, choose it in Settings, Recipe ideas.
       </Text>
 
       <View style={styles.section}>

@@ -9,6 +9,13 @@ import { hasAdminAccessNow, requestPin, requireAdminAccess } from '../lib/pin-gu
 import { NO_PIN_TEXT, NO_PIN_TITLE, requireAiAccess } from '../lib/recipe-ideas/ai-access'
 import { isPadDevice } from './useDeviceMode'
 
+interface RequestOptions {
+  /** Closes the open sheet, before "Open Security PIN" goes to that screen. */
+  leave?: () => void
+  /** The same PIN also gives the consent, so this device must have one, as for `setUp`. */
+  consents?: boolean
+}
+
 export interface AiParent {
   /**
    * Before the Labs switch goes on, a key is saved, a consent is given or a model is chosen. It needs a PIN on
@@ -18,7 +25,7 @@ export interface AiParent {
   /** Before something is switched off, withdrawn or removed. It works without a PIN too, for an admin profile. */
   takeBack(reason: string): Promise<boolean>
   /** Before every single request (`requireAiAccess`). On a shared display it asks for the PIN each time, and without a PIN nobody may. */
-  request(reason: string, options?: { /** Closes the open sheet, before "Open Security PIN" goes to that screen. */ leave?: () => void }): Promise<boolean>
+  request(reason: string, options?: RequestOptions): Promise<boolean>
   /** Whether `request` would allow it now without the PIN pad, so an open sheet can stay. It allows nothing itself. */
   needsNoPin(): Promise<boolean>
 }
@@ -53,6 +60,7 @@ export function useAiParent(): AiParent {
       setUp: async (reason) => ((await hasPinOrUnknown()) ? admin(reason) : setPinFirst()),
       takeBack: admin,
       request: async (reason, options) => {
+        if (options?.consents && !(await hasPinOrUnknown())) return setPinFirst(options.leave)
         const access = await requireAiAccess(member.current, readMode, { ask: () => requestPin(reason) })
         return access === 'no_pin' ? setPinFirst(options?.leave) : told(access === 'allowed')
       },
