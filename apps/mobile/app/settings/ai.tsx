@@ -215,7 +215,7 @@ export default function AiSettingsScreen() {
     const names = saved.labsOn ? info.company : leftNames.join(' and ')
     Alert.alert(leftNames.length > 1 ? 'Remove the keys?' : 'Remove the key?', `The ${leftNames.length > 1 ? 'keys' : 'key'} for ${names || 'AI'} ${leftNames.length > 1 ? 'are' : 'is'} deleted from this device.`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove key', style: 'destructive', onPress: () => void change('key', Promise.resolve(true), removeKey) },
+      { text: leftNames.length > 1 ? 'Remove keys' : 'Remove key', style: 'destructive', onPress: () => void change('key', Promise.resolve(true), removeKey) },
     ])
   }
 
@@ -342,7 +342,9 @@ export default function AiSettingsScreen() {
       <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
         <Text style={styles.notice}>
           {aiInThisBuild()
-            ? 'AI with your own key is turned off in Labs. Your key is still saved. Remove it here, or turn Labs back on to use it.'
+            ? leftNames.length > 1
+              ? 'AI with your own key is turned off in Labs. Your keys are still saved. Remove them here, or turn Labs back on to use them.'
+              : 'AI with your own key is turned off in Labs. Your key is still saved. Remove it here, or turn Labs back on to use it.'
             : 'This version of OpenSlate has no AI. A key from another version is still saved. You can remove it here.'}
         </Text>
         <View style={styles.section}>
