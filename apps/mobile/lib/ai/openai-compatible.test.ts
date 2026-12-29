@@ -166,7 +166,7 @@ describe('the models', () => {
   })
 
   it('knows the form of a model name', () => {
-    expect(['gpt-6.2-sol', 'openai/gpt-oss-120b', 'llama3.2:3b', 'Qwen/Qwen3-8B', 'model@latest'].every(isModelName)).toBe(true)
-    expect(['', ' x', 'a b', 'x\n', '../x', '"x"', 'a'.repeat(201), undefined].some(isModelName)).toBe(false)
+    expect(['gpt-6.2-sol', 'openai/gpt-oss-120b', 'llama3.2:3b', 'Qwen/Qwen3-8B', 'model@latest', '@cf/meta/llama-4-scout', '@' + 'a'.repeat(199)].every(isModelName)).toBe(true)
+    expect(['', ' x', 'a b', 'x\n', '../x', '"x"', 'a'.repeat(201), '@' + 'a'.repeat(200), '@', '@@cf/x', '@/x', undefined].some(isModelName)).toBe(false)
   })
 })

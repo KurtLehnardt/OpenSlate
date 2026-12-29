@@ -126,8 +126,8 @@ export interface ModelInfo {
   images: boolean
 }
 
-/** The form of a model name in the OpenAI format, such as `openai/gpt-oss-120b` or `llama3.2:3b`. One that does not fit is not put into a request. */
-export const isModelName = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(id)
+/** The form of a model name in the OpenAI format, such as `openai/gpt-oss-120b`, `llama3.2:3b` or `@cf/meta/llama-4-scout`. One that does not fit is not put into a request. */
+export const isModelName = (id: unknown): id is string => typeof id === 'string' && /^(?=.{1,200}$)@?[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/.test(id)
 
 /** The slice of a fetch Response the AI code uses. */
 export interface AiResponse {

@@ -119,6 +119,20 @@ describe('an own address, from nothing to the test', () => {
     expect(document.body.textContent).toContain('The owner of this address may bill you.')
   })
 
+  it('takes a model name that starts with @, and says when a name cannot be used', async () => {
+    const { app } = await start({ kv: ownKv() })
+    const wrong = 'This name cannot be used. Copy it from the service.'
+    await openSettings(app)
+    expect(app.screen.has(wrong)).toBe(false)
+    await app.type('Name of the model', 'my model')
+    expect(app.screen.has(wrong)).toBe(true)
+    await app.type('Name of the model', '@cf/meta/llama-4-scout')
+    expect(app.screen.has(wrong)).toBe(false)
+    await app.press('Use @cf/meta/llama-4-scout')
+    await pinIfAsked(app)
+    expect(JSON.parse(kv(app, 'ai.model')!)).toMatchObject({ id: '@cf/meta/llama-4-scout' })
+  })
+
   it('takes a typed model where the service has no list', async () => {
     const { app, service } = await start({ kv: { ...ownKv(), 'ai.model': '' } })
     service.models = () => refusal(404, 'nothing here')
@@ -201,6 +215,21 @@ describe('a key goes only where it was saved for', () => {
     remove.mockRestore()
     expect(app.screen.has(/The address was not changed\./)).toBe(true)
     expect(kv(app, 'ai.address')).toBe(BASE)
+  })
+
+  it('Remove key takes the choice for new recipes back, and the address still works without a key', async () => {
+    const { app, service } = await start({ kv: ownKv(BASE, { 'ai.source': 'provider' }), ownKey: OWN_KEY })
+    await openSettings(app)
+    await app.press('Remove key')
+    await pinIfAsked(app)
+    await app.answerAlert('Remove key')
+    expect(app.natives.keychain.has(SECURE_KEYS.aiKeyCompatible)).toBe(false)
+    expect(kv(app, 'ai.source')).toBe('off')
+    // The address can work without a key, so the consent stays, and the test is still possible.
+    expect(isOff(TEST)).toBe(false)
+    await app.press(TEST)
+    await pinIfAsked(app)
+    expect(JSON.stringify(service.asked[0].headers).toLowerCase()).not.toContain('authorization')
   })
 
   it('Remove address takes the key, the consent and the model with it', async () => {
@@ -300,6 +329,26 @@ describe('an address that is typed and not saved', () => {
     await pinIfAsked(app)
     expect(entry(app)).toEqual({ origin: 'https://new-service.example', key: NEW_KEY })
     expect(service.asked).toEqual([])
+  })
+
+  it('the saved address in another spelling keeps everything, and the field shows the saved form', async () => {
+    const { app } = await start({ kv: ownKv(), ownKey: OWN_KEY })
+    await openSettings(app)
+    await app.type('Address', `${BASE}/`)
+    expect(isOff(TEST)).toBe(true)
+    await app.press('Save address')
+    await pinIfAsked(app)
+    expect(document.querySelector('[role="alert"]')!.getAttribute('aria-label')).toBe('The address is saved.')
+    expect([field().value, app.screen.has(FIRST), isOff(TEST)]).toEqual([BASE, false, false])
+    expect(JSON.parse(kv(app, 'ai.model')!)).toMatchObject({ id: MODEL })
+    expect(entry(app)).toEqual({ origin: ORIGIN, key: OWN_KEY })
+
+    // Another path on the same host is another place for models.
+    await app.type('Address', `${ORIGIN}/v2`)
+    await app.press('Save address')
+    await pinIfAsked(app)
+    expect(document.querySelector('[role="alert"]')!.getAttribute('aria-label')).toBe('The address is saved. Choose the model again.')
+    expect(kv(app, 'ai.model')).toBeNull()
   })
 
   it('counts as unsaved also before there is a first address', async () => {

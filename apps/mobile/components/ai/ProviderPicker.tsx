@@ -101,6 +101,7 @@ export function ModelPicker({
           accessibilityLabel={label}
         />
       ) : null}
+      {mayType && wanted !== '' && !isModelName(wanted) ? <Text style={styles.hint}>This name cannot be used. Copy it from the service.</Text> : null}
       <Choices
         label="Model"
         choices={own ? [...choices, { id: own.id, label: `Use ${own.id}` }] : choices}

@@ -320,6 +320,7 @@ export default function AiSettingsScreen() {
   const saveAddress = async (typed: string) => {
     const read = readAddress(typed)
     if (!read.ok) return say('address', problem(ADDRESS_PROBLEMS[read.problem]))
+    const sameAddress = address?.base === read.address.base
     const sameHost = address?.origin === read.address.origin
     let stored = false
     await change('address', parent.setUp('PIN to save the address'), async () => {
@@ -328,7 +329,7 @@ export default function AiSettingsScreen() {
       setPasted('')
       if (!result.ok) return problem(`The address was not changed. ${result.message}`)
       stored = true
-      return done(sameHost ? 'The address is saved. Choose the model again.' : 'The address is saved. Now read what is sent and agree.')
+      return done(sameAddress ? 'The address is saved.' : sameHost ? 'The address is saved. Choose the model again.' : 'The address is saved. Now read what is sent and agree.')
     })
     // Only now, when the screen has read the new address: until then the field differs from the old one and nothing can be done with that.
     if (stored) typeAddress(null)
