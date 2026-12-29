@@ -5,6 +5,7 @@ import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 import { getAppVersionInfo } from '../../lib/app-info'
 import { PRIVACY_URL } from '../../lib/constants'
 
@@ -13,6 +14,7 @@ export default function AboutScreen() {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
+  const sharingInBuild = useHouseholdSyncFlags().available
   const { version: appVersion, build: buildNumber, sha, builtAt } = getAppVersionInfo()
 
   return (
@@ -32,8 +34,10 @@ export default function AboutScreen() {
         ) : null}
 
         <Text style={styles.localNote}>
-          Everything is stored on this device. No account, no cloud, except Sign in with Kroger (Labs): its sign-in passes through OpenSlate's token
-          server.
+          {sharingInBuild
+            ? 'Everything is stored on this device, and in your own iCloud if you turn on Household sharing. There is no OpenSlate account.'
+            : 'Everything is stored on this device. There is no OpenSlate account.'}{' '}
+          Sign in with Kroger (Labs) passes through OpenSlate's token server.
         </Text>
       </View>
 

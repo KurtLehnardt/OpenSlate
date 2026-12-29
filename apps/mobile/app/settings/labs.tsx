@@ -4,12 +4,12 @@ import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useFocusEffect } from 'expo-router'
 import { aiKeys, removeAiKey } from '../../components/ai/aiRuntime'
-import { krogerStorage, resetKrogerClient } from '../../components/grocery/krogerRuntime'
+import { krogerProjectApp, krogerStorage, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { useAiParent } from '../../hooks/useAiParent'
 import { isAiLabsOn, readAiProvider, setAiLabs } from '../../lib/ai/settings'
-import { aiSupported } from '../../lib/ai/setup'
+import { aiOffered } from '../../lib/ai/setup'
 import { getDb } from '../../lib/db/client'
 import { hasKrogerDetails, krogerSupported, turnOffKrogerLabs } from '../../lib/grocery/kroger/availability'
 import { isKrogerLabsOn, setKrogerLabs } from '../../lib/grocery/kroger/labs'
@@ -20,8 +20,8 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 /**
  * Settings > Labs. Experimental features that are off until you turn them on: the Kroger grocery cart,
- * and AI with your own key. Turning one on sends nothing by itself: the app contacts Kroger only after you
- * connect your own Kroger developer app and tap Search on a shopping list, and an AI provider only after a
+ * and AI with your own key, which a build can leave out (lib/ai/build.ts). Turning one on sends nothing by itself: the app contacts Kroger only after you
+ * sign in with Kroger or connect your own Kroger developer app, and tap Search on a shopping list, and an AI provider only after a
  * parent agreed to it and saved a key. Turning AI off stops a running request (lib/ai/guard.ts).
  */
 export default function LabsSettingsScreen() {
@@ -132,7 +132,8 @@ export default function LabsSettingsScreen() {
           <View style={styles.rowText}>
             <Text style={styles.label}>Kroger grocery cart</Text>
             <Text style={styles.hint}>
-              Adds a Grocery store screen to More, and a Send to Kroger button on shopping lists. Grocery store appears in Tasks & meals. You use your own Kroger developer app.
+              Adds a Grocery store screen to More, and a Send to Kroger button on shopping lists. Grocery store appears in Tasks & meals.{' '}
+              {krogerProjectApp ? 'You sign in with your Kroger account, or use your own Kroger developer app.' : 'You use your own Kroger developer app.'}{' '}
               When you tap Search on a list, the item names on it, any words you type to search again, and the store you chose, are sent to Kroger. Your Kroger sign-in
               details stay in the iOS Keychain on this device.
             </Text>
@@ -147,7 +148,7 @@ export default function LabsSettingsScreen() {
         </View>
       </View>
       )}
-      {aiSupported(Platform.OS) ? (
+      {aiOffered(Platform.OS) ? (
         <View style={styles.section}>
           <ToggleRow
             label="AI with your own key"

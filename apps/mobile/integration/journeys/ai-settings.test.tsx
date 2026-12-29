@@ -3,8 +3,38 @@
  * settings go). Who may do what is in ai-settings-parent.test.tsx.
  */
 import { act } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { consent, KEY, KEY_NAME, kv, launch, openSettings, pinIfAsked, ROW } from './ai-settings-kit'
+
+describe('a build without AI (the first store version, lib/ai/build.ts)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('has no AI in Labs or in the settings, also when the switch was stored as on', async () => {
+    vi.stubEnv('EXPO_PUBLIC_OPENSLATE_AI', 'off')
+    const { app, asked } = await launch({ kv: consent() })
+    await app.navigate('/settings/menu/tasks-meals')
+    expect(app.screen.has('Meal planning')).toBe(true)
+    expect(document.body.textContent).not.toContain(ROW)
+    await app.navigate('/settings/labs')
+    await pinIfAsked(app)
+    expect(app.screen.has('Kroger grocery cart')).toBe(true)
+    expect(document.body.textContent).not.toMatch(/\bAI\b|Anthropic/)
+    // An old link to the screen leaves it.
+    await app.navigate('/settings/ai')
+    await pinIfAsked(app)
+    await app.advance(1000)
+    expect(app.route().pathname).not.toBe('/settings/ai')
+    expect(asked).toEqual([])
+  })
+
+  it('still lets a parent remove a key that another version saved', async () => {
+    vi.stubEnv('EXPO_PUBLIC_OPENSLATE_AI', 'off')
+    const { app } = await launch({ kv: consent(), key: KEY })
+    await openSettings(app)
+    expect(app.screen.has(/This version of OpenSlate has no AI/)).toBe(true)
+    expect(document.body.textContent).not.toContain('Test key and show models')
+  })
+})
 
 describe('journey 12: the first use', () => {
   it('from the Labs switch over the consent and the key to the test; nothing is sent before the test', async () => {

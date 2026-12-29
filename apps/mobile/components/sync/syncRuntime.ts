@@ -61,6 +61,9 @@ const keychainMarker: DeviceMarker = {
   write: (deviceId) => SecureStore.setItemAsync(SYNC_DEVICE_MARKER_KEY, deviceId, markerOptions()),
 }
 
+// Development builds only: the demo household never reaches iCloud. Metro leaves the file out of a release (lib/demo/not-in-release.test.ts).
+const demoGuard = typeof __DEV__ !== 'undefined' && __DEV__ ? (require('../../lib/demo/guard') as typeof import('../../lib/demo/guard')) : null
+
 const isDevBuild = (): boolean => typeof __DEV__ !== 'undefined' && __DEV__ === true
 
 /**
@@ -132,12 +135,13 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
     const privateTransport = createCloudKitTransport('private')
     if (!privateTransport) return null
     const db = await getDb()
+    const sharing = createCloudKitSharing()
     const rt = createSyncRuntime({
       db,
       transport: (scope) => {
         const t = scope === 'private' ? privateTransport : createCloudKitTransport(scope)
         if (!t) throw new Error(`household sync has no transport for the ${scope} database`)
-        return t
+        return demoGuard ? demoGuard.guardTransport(t, () => demoGuard.isDemoHousehold(db)) : t
       },
       marker: keychainMarker,
       // Version, build number, commit and build time (lib/app-info.ts): any other build installed counts as an update.
@@ -171,7 +175,7 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
       subscribeDimmed: (fn) => presentation.subscribeOverlay(fn),
       onError: (err) => logError('sync', err),
       cloudKitCheck: isDevBuild() ? () => runCloudKitCheck() : undefined,
-      sharing: createCloudKitSharing() ?? undefined,
+      sharing: (sharing && demoGuard ? demoGuard.guardSharing(sharing, () => demoGuard.isDemoHousehold(db)) : sharing) ?? undefined,
       files: deviceFiles,
     })
     // An invitation the runtime took (a tapped link) or resolved (a pasted one) opens the join sheet.

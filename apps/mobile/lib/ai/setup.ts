@@ -1,9 +1,13 @@
 /** Where the AI settings are shown and what they say, as plain functions (docs/specs/recipe-ideas.md, 5.7). */
+import { aiInThisBuild } from './build'
 import { CONSENT_VERSION, type AiConsent } from './guard'
 import type { ModelInfo, ProviderId, Result } from './types'
 
 /** The key is in the iOS Keychain with a this-device-only setting, so AI is offered on iOS only, like Kroger. */
 export const aiSupported = (os: string): boolean => os === 'ios'
+
+/** Whether Settings > Labs offers the switch: not in the first store version (build.ts). */
+export const aiOffered = (os: string): boolean => aiSupported(os) && aiInThisBuild()
 
 /**
  * The row in the settings menu and the screen behind it: while the Labs switch is on, and while a key is still

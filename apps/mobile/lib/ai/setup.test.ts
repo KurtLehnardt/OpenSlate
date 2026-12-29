@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-secure-store', () => ({}))
 const { CONSENT_VERSION } = await import('./guard')
 const { fail } = await import('./errors')
 const { PROVIDERS } = await import('./providers')
-const { aiSections, aiSettingsVisible, consentState, testMessage } = await import('./setup')
+const { aiInThisBuild } = await import('./build')
+const { aiOffered, aiSections, aiSettingsVisible, consentState, testMessage } = await import('./setup')
 
 const OPUS = { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: true }
 const HAIKU = { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', images: true }
@@ -14,6 +17,16 @@ it('shows the row and the screen on iOS while Labs is on or a key is still saved
   expect([visible('ios', true, false), visible('ios', false, true), visible('ios', true, true)]).toEqual([true, true, true])
   expect([visible('ios', false, false), visible('android', true, true), visible('web', true, true)]).toEqual([false, false, false])
   expect([aiSections({ labsOn: true }), aiSections({ labsOn: false })]).toEqual(['full', 'remove_only'])
+})
+
+it('offers the Labs switch on iOS, and nowhere in a build without AI', () => {
+  expect([aiOffered('ios'), aiOffered('android')]).toEqual([true, false])
+  expect([undefined, '', 'on', 'off', ' OFF '].map((v) => aiInThisBuild(v))).toEqual([true, true, true, false, false])
+  vi.stubEnv('EXPO_PUBLIC_OPENSLATE_AI', 'off')
+  expect(aiOffered('ios')).toBe(false)
+  vi.unstubAllEnvs()
+  // Expo replaces the setting in the bundle only where its name is written in full.
+  expect(readFileSync(join(import.meta.dirname, 'build.ts'), 'utf8')).toContain('= process.env.EXPO_PUBLIC_OPENSLATE_AI)')
 })
 
 it('tells a consent of now from an old one', () => {

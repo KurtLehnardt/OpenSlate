@@ -7,8 +7,12 @@ Field limits below were verified against Apple's current documentation:
 Character counts in the "used" column were computed from the exact text in this
 file.
 
-> Read [`README.md`](./README.md) first. The app name carries a live trademark
-> risk, and the copy deliberately omits every web-only feature.
+> Read [`README.md`](./README.md) first. The app name has not been cleared as a
+> trademark, and the copy leaves out every web-only feature on purpose.
+>
+> The copy is for a build with Household sharing and Sign in with Kroger (issue
+> #258, decision of 28 December 2026). `lib/store-listing.test.ts` checks the
+> limits and the counts below.
 
 ---
 
@@ -18,10 +22,10 @@ file.
 |---|---|---|---|
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
-| Promotional Text | 170 chars | **155** | see below |
-| Description | 4,000 chars | **3,969** | see below |
-| Keywords | 100 **bytes** | **96** | see below |
-| What's New | 4,000 chars | **264** | not shown for 1.0; copy for 1.0.1 below |
+| Promotional Text | 170 chars | **168** | see below |
+| Description | 4,000 chars | **3,640** | see below |
+| Keywords | 100 **bytes** | **97** | see below |
+| What's New | 4,000 chars | **154** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
 
 Promotional text is the **only** field on this list that can be changed without
@@ -41,7 +45,7 @@ Names the three things the app does that the word "calendar" does not cover.
 ### Promotional Text
 
 ```
-The family calendar, chores that earn stars, shopping lists and a week of meals in one app. Everything is stored on your device, with no account to create.
+The family calendar, chores that earn stars, shopping lists and a week of meals in one app. Share the household through your own iCloud. No OpenSlate account to create.
 ```
 
 ### Description
@@ -49,74 +53,56 @@ The family calendar, chores that earn stars, shopping lists and a week of meals 
 ```
 OpenSlate keeps a household on the same page.
 
-A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No account to create.
+A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No OpenSlate account to create.
 
 A FAMILY CALENDAR
-See the week in whichever view fits: month, week, day, or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Repeating events, all-day events and events that run past midnight all show up in the same place. Tap a name to see one person's week.
+See the month, the week, the day or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Tap a name to see one person's week.
 
-YOUR OWN CALENDARS
-Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your device, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only, and you choose which calendars OpenSlate can see.
-
-SCHOOL AND TEAM CALENDARS
-Paste a school, team or Google Calendar link and its events appear next to yours. The app downloads the calendar straight from the address you paste and only reads it. Got a school letter instead? Import its dates from a photo or a PDF: the text is read on your device, and you check each event before it is added.
+YOUR OTHER CALENDARS
+Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your device, and add or change their events from OpenSlate. Calendar data is read and written on this device only, and you choose which calendars OpenSlate can see. Paste a school or team calendar link and its events appear next to yours. Got a school letter instead? Import its dates from a photo or a PDF, and check each one before it is added.
 
 CHORES THAT EARN STARS
-Set up the jobs that need doing, decide what each one is worth in stars, and assign them, or leave them open to whoever gets there first. Morning, afternoon and evening routines keep the day in order. Mark a chore done and the stars land in that person's balance straight away. Every completion is kept, so you can see who did what.
+Decide what each job is worth, and assign it, or leave it open to whoever gets there first. Routines keep morning, afternoon and evening in order. Every completion is kept, so you can see who did what.
 
 REWARDS WORTH SAVING FOR
-Build a list of rewards with a star price on each: screen time, a trip to the pool, picking Friday's dinner. Kids can see how close they are and ask for a reward when they have saved enough. A grown-up approves it.
+Give each reward a star price: screen time, a trip to the pool, picking Friday's dinner. Kids ask for a reward when they have saved enough. A grown-up approves it.
 
 LISTS FOR EVERYTHING
-Groceries, packing, the hardware store. Add items, tick them off as you go, and clear the list when done.
+Groceries, packing, the hardware store. Tick items off as you go.
 
-PLAN THE WEEK'S MEALS
-Seven days, four meal slots. Drop in a saved recipe or type what you are making, and add a recipe's ingredients straight to a shopping list. Save recipes by typing them, pasting the text, importing them from a web page, or taking a photo of a recipe card, which is read on your device. Keep track of what is in the pantry too.
+THE WEEK'S MEALS
+Let Plan my week suggest meals from your own recipes, swap what you don't like, and add the ingredients to a shopping list. Start with the starter recipes, or add yours by typing, pasting, from a web page or from a photo of a recipe card. "What can I make?" finds recipes for what you have in the kitchen: pick it, type it or say it. Speech is turned into text on your device, and the sound is never stored or sent.
 
-AT HOME ON THE KITCHEN COUNTER
-Leave OpenSlate open where everyone can see it. When nobody is using it, a screensaver shows the time and your family photos, and sleep mode dims it overnight.
+SHARE THE HOUSEHOLD (OPTIONAL)
+Turn on Household sharing to keep your iPhone and iPad in step through your own iCloud, and invite the other parent to the same household. Only the people you invite can open it. OpenSlate cannot see it. Needs iCloud on each device; changes travel while the app is open.
 
-BUILT FOR A HOUSEHOLD
-Add the family, give each person a colour and a role, and pick a colour theme. Set a PIN to keep settings and reward approvals for grown-ups. Reminders are scheduled on the device itself.
+ON THE KITCHEN COUNTER
+Leave an iPad where everyone can see it. Turn on the Today screen to see the day's events, chores and dinner. When nobody is using it, a screensaver shows the time and your family photos, and sleep mode dims it overnight. A PIN keeps settings and reward approvals for grown-ups.
 
-LOCAL FIRST, WORKS OFFLINE
-Everything is stored on your device, so OpenSlate works with no signal. Your data is not uploaded to OpenSlate. Back it up to a file whenever you like, and restore it from that file.
+WORKS OFFLINE
+Your household is stored on your device, and in your own iCloud only if you turn on sharing. No ads and no tracking. Back up to a file whenever you like.
 
 WEATHER (OPTIONAL, OFF BY DEFAULT)
-Turn it on in Settings, choose your town, and see today's forecast on the Calendar, with 7 days one tap away. With Weather on, a rounded location (about 1 km, for the town you chose, never your device's location) is sent from your device to Open-Meteo, a free weather service with no account. Nothing goes through OpenSlate. Weather data by Open-Meteo.com (CC BY 4.0).
+Choose your town and see the forecast on the Calendar. With Weather on, a rounded location (about 1 km, for the town you chose, never your device's location) is sent from your device to Open-Meteo, a free weather service with no account. Weather data by Open-Meteo.com (CC BY 4.0).
 
 LABS (OPTIONAL, OFF BY DEFAULT)
-Kroger grocery cart: sign in with your Kroger account or connect your own Kroger developer app, search Kroger for the items on a shopping list, pick the products you want, and add them to your Kroger cart. When you tap Search, the item names on the list and your chosen store are sent from your device to Kroger. With Sign in with Kroger, the one-time sign-in code and renewal token pass through the OpenSlate token server, which stores neither (its host may log your IP address). Your Kroger sign-in details stay in the iOS Keychain. OpenSlate never checks out for you.
+Kroger grocery cart, for shoppers in the United States: sign in with your Kroger account, search Kroger for the items on a shopping list, pick the products you want, and add them to your Kroger cart. When you tap Search, the item names on the list and your chosen store are sent from your device to Kroger. With Sign in with Kroger, the one-time sign-in code and renewal token pass through the OpenSlate token server, which stores neither (its host may log your IP address). Your Kroger sign-in details stay in the iOS Keychain. OpenSlate never checks out for you. OpenSlate is not made or endorsed by Kroger.
 
 OpenSlate is free to use.
 
 Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 ```
 
-> **Two versions of the Labs paragraph.** The description above assumes the
-> release build offers Sign in with Kroger (any build that is not option (a)
-> of the decision rule in `app-privacy.md`). If the release build does not set
-> `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL` (option
-> (a)), replace the LABS paragraph with this one before pasting, because the
-> description cannot change without a new version (Guideline 2.3.1). The
-> description is then 3,797 characters.
+> **Copy rule (#296).** Describe only what the build in review does. The LABS
+> paragraph is true only for a build with Sign in with Kroger, and the SHARE THE
+> HOUSEHOLD paragraph only for a build with Household sharing. The production
+> build has both, or it does not start (`scripts/store-build-check.js`). There is
+> no web dashboard and no AI feature in the copy, because this version has
+> neither.
 >
-> ```
-> LABS (OPTIONAL, OFF BY DEFAULT)
-> Kroger grocery cart: connect your own Kroger developer app, search Kroger for the items on a shopping list, pick the products you want, and add them to your Kroger cart. When you tap Search, the item names on the list and your chosen store are sent from your device to Kroger. Your Kroger sign-in details stay in the iOS Keychain. Nothing goes through OpenSlate. OpenSlate never checks out for you.
-> ```
-
-> **Copy rule (#296).** Describe only what the shipped build does. Household
-> sync (`docs/specs/household-sync.md`) is not shipped and is off, so the copy
-> does not say the calendar or lists are shared across family members' devices,
-> and there is no web dashboard to point to. When sync ships, add a sync
-> section back and update the promotional text, which can change without a
-> new build.
->
-> **AI with your own key is not in the description on purpose.** It is in Labs,
-> off by default, and in this version it only stores and tests a key. Recipes by
-> Apple's on-device model are not in it either: they are off by default and exist
-> only on devices with Apple Intelligence, so most readers would look for them in
-> vain. The review notes and the privacy answers do name both.
+> **No AI in the texts.** The store build has no AI (`EXPO_PUBLIC_OPENSLATE_AI`
+> is `off`, `lib/ai/build.ts`). Do not name AI in the description, the keywords,
+> the screenshots or the review notes until a store build has it.
 >
 > **No Terms of service line.** `https://skylite.app/terms` did not resolve when
 > checked on 2026-12-22, and a dead link in the description invites a
@@ -131,7 +117,7 @@ budget. Terms already in the name or subtitle are omitted because Apple indexes
 those fields too.
 
 ```
-chores,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,chart
+pantry,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,shared
 ```
 
 ### What's New (copy for version 1.0.1)
@@ -141,10 +127,8 @@ stays empty for 1.0.0. Use this copy for the first update, edited to say what
 changed.
 
 ```
-OpenSlate is a family calendar with month, week, day and schedule views,
-chores that earn stars, a rewards list to spend them on, shopping lists and a
-weekly meal planner. Everything is stored on your device, so it works offline,
-and there is no account to create.
+This version brings fixes and small improvements. Thank you to everyone who
+reported a problem: More > Help & about > Report an issue reaches us directly.
 ```
 
 ---
@@ -175,8 +159,8 @@ pick.
 
 | Field | Required? | Value |
 |---|---|---|
-| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` (resolved, HTTP 200, on 2026-12-22) |
-| Support URL | **Mandatory**: "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/blob/main/docs/support.md` (resolves once this file is on `main`). It names the contact methods: Report an issue in the app, GitHub issues, and private security reports. A bare issues list may be challenged as not being contact information. Before submitting, the owner turns on private vulnerability reporting (repository Settings > Security) so that link works, and may add GitHub Discussions or a project contact address (never a personal one) to the page. |
+| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` (opens without a sign-in, because the repository is public) |
+| Support URL | **Mandatory**: "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/blob/main/docs/support.md`. It names the contact methods: Report an issue in the app, GitHub issues, and private security reports. A bare issues list may be challenged as not being contact information. Before submitting, the owner turns on private vulnerability reporting (repository Settings > Security) so that link works, and may add GitHub Discussions or a project contact address (never a personal one) to the page. |
 | Marketing URL | Optional | Leave blank. `https://skylite.app` did not resolve on 2026-12-22. |
 
 All URLs entered must resolve over HTTPS before submission. Apple lists broken
@@ -239,22 +223,18 @@ rating 16+.
 | Question | Answer | Basis |
 |---|---|---|
 | Unrestricted Web Access | **No** | See the section above. |
-| User-Generated Content | **No** | Apple's definition is "the broad distribution of content created by users". Everything users type stays on the one device (and in backup files the user shares by hand); nothing is published or shown to anyone outside the device. Household sync is not shipped. Revisit when it ships: even then the content is shared only inside one household. |
+| User-Generated Content | **No** | Apple's definition is "the broad distribution of content created by users". What people type stays on their devices and, with Household sharing on, in the private iCloud of one household. Only people the owner invites by name can open it: there is no public link, no search and no way to find another household. That is private use, not broad distribution. |
 | Social Media | **No** | No feed, no profiles, no following, no comments, no distribution to other users. This question has been compulsory since September 2026 ([Apple Developer News](https://developer.apple.com/news/?id=tlur8uvi)). |
-| Messaging and Chat | **No** | No chat or messaging feature. |
+| Messaging and Chat | **No** | No chat or messaging feature. An invitation to a household is sent by the owner from Messages or Mail, outside the app. |
 | Shared Location | **No** | The app does not use the device's location. Weather uses a town the user types, rounded to about 1 km, and sends it only to Open-Meteo. |
 | Advertising | **No** | No ad SDK, no ad inventory, no sponsored content. |
 
 ### Mature Themes / Medical or Wellness / Sexuality or Nudity / Violence / Chance-Based Activities
 All **None** or **No**. The app ships no editorial content of any kind: every
 word on screen is either interface text or something a household member
-typed, with one exception. On a device with Apple Intelligence, a parent can let
-Apple's on-device model write a recipe (off by default, each request by a
-parent). Its text is a recipe, it is checked against the family's food settings,
-and a person reads it before it is saved. It gives no health advice, and there is no
-chat. AI with your own key (Labs, off by default) only stores and tests a key.
-**This is the first build in which an AI model writes something: the owner answers the
-questionnaire again before submitting it, with this paragraph at hand.** Stars and rewards are a chore
+typed, plus 16 plain starter recipes. This version has no AI or generative
+feature: the store build leaves AI with your own key out. **Answer the questionnaire
+again before the first build with AI.** Stars and rewards are a chore
 chart, not a contest, gambling or loot box: nothing is random and nothing is
 bought.
 
@@ -277,8 +257,24 @@ Paste from [`review-notes.md`](./review-notes.md). In short:
 - **Sign-in required:** No. There is no OpenSlate account, so leave the demo
   account fields empty.
 - **Notes:** the text in `review-notes.md` (what the app does, how to reach
-  each feature, that Weather and the two Labs features are off by default, and
-  that the Kroger feature needs the reviewer's own Kroger account and AI with
-  your own key an Anthropic key, so both can be skipped).
+  each feature, how to see Household sharing with one device, and that the
+  Kroger feature is optional).
 - **Contact:** a phone number and email that a human answers. These are
   private to Apple; do not put them in this repository.
+
+---
+
+## Content rights
+
+App Store Connect > App Information > **Content Rights** asks whether the app
+contains, shows or accesses third-party content.
+
+Recommended answer: **Yes, it contains, shows, or accesses third-party content,
+and I have the necessary rights.** This is a statement of the owner. The facts:
+
+| Content | Basis |
+|---|---|
+| Weather forecasts from Open-Meteo | CC BY 4.0, credited in the app; the free service allows non-commercial use, and the app is free, without ads and purchases (`docs/specs/weather.md`). |
+| Kroger product names, prices and pictures | Kroger's public API under its developer terms, shown to the person who signed in and never stored (`docs/specs/kroger-token-broker.md`). Guideline 5.2.2 asks that the terms permit the use, and that proof can be shown on request. |
+| Recipes and calendars from an address the user types | The user's own choice, for their own household; the app publishes nothing. |
+| Starter recipes, icons and themes | Written for this project or under a licence that allows it. |

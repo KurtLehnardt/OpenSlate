@@ -10,16 +10,22 @@
  */
 import { dietaryProblem } from '@skylite/shared'
 import type { RecipeRecord } from '../db/rows'
+import { unreadableEntries } from '../recipe-form'
 import { toPlannerRecipe } from './apply'
 import { resolveMealPlanSettings } from './settings'
 import { getMealPreferences } from '../meal-prefs'
 
-/** Why the recipe breaks the household's restrictions, or null when it does not (or nothing is restricted). Never throws. */
+/**
+ * Why the recipe breaks the household's restrictions, or that an ingredient entry cannot be read, so that nobody knows.
+ * Null when it is fine or nothing is restricted. Never throws.
+ */
 export function recipeDietProblem(recipe: Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>, householdSettings: unknown): string | null {
   try {
     const restrictions = getMealPreferences(householdSettings).dietaryRestrictions
     const leaveOut = resolveMealPlanSettings(householdSettings).excludeIngredients
-    return dietaryProblem(toPlannerRecipe(recipe), restrictions, leaveOut)
+    const problem = dietaryProblem(toPlannerRecipe(recipe), restrictions, leaveOut)
+    if (problem !== null || (restrictions.length === 0 && leaveOut.length === 0)) return problem
+    return unreadableEntries(recipe.ingredients) > 0 ? 'Not every line could be read' : null
   } catch {
     return null
   }

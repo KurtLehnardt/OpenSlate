@@ -90,9 +90,9 @@ school letters from a photo or PDF (the text recognition module,
 `modules/openslate-text-recognition`, is Apple-only) and iCloud calendars.
 Everything else matches the iOS description deliberately: divergent store copy
 for the same app looks like two products. The same copy rule applies (#296):
-household sync is not shipped, so nothing claims the calendar or lists are
-shared across family members' devices, and there is no web dashboard to point
-to. Add a sync section back when sync ships.
+Household sharing uses iCloud and is in the iOS app only, so nothing here claims
+that the calendar or lists are shared across family members' devices, and there
+is no web dashboard to point to.
 
 Android behaviour has not been verified for the privacy answers
 ([`data-safety.md`](./data-safety.md)), so check the Android build before

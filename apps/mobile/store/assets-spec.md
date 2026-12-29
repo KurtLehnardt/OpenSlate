@@ -1,8 +1,7 @@
 # Store art — requirements, current-state audit, and the exact spec to hand a designer
 
-Nothing in this file can be produced without a designer. It exists so that the
-brief is unambiguous and so that no round trip is wasted on a file that the
-store validator will reject.
+Sections 1 and 2 are the brief for a designer. Section 3 says which screenshots the
+stores want and how to take them.
 
 Requirements verified against:
 [Apple — Add an app icon](https://developer.apple.com/help/app-store-connect/manage-app-information/add-an-app-icon/) ·
@@ -122,77 +121,105 @@ scale the proportions: on a 1024 px canvas the safe zone is the **centre
 
 ## 3. Screenshots
 
-### How to take them (no tool needed)
+### Apple: the sizes
 
-The app is local first and needs no backend or account, so screenshots can be
-taken today from a simulator or a device, once a realistic household has been
-entered. There is no screenshot script in the repository (checked
-2026-12-22: nothing in `scripts/` or in either `package.json`), and the
-simulator's own commands are enough:
+From Apple's
+[Screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/),
+read on 2026-12-28: *"iPhone: At least one screenshot for iPhone with Dynamic
+Island (medium display). iPad (if your app supports iPadOS): At least one
+screenshot for iPad 13-inch display."*
 
-1. Run a development build in the iOS simulator (`npx expo run:ios` from
-   `apps/mobile`, or the `development` EAS profile, which builds for the
-   simulator). Expo Go is not enough: the app has its own native modules.
-   Use these simulators, which produce the exact sizes
-   below: **iPad Pro 13-inch (M5 or M4)**, **iPhone 17 Pro Max** (6.9")
-   and **iPhone 17 Pro** (6.3").
-2. Enter a demo household once (#258, contributor item 1, would automate
-   this): four or five members with different colours and invented names,
-   about a dozen events this week (school run, practice, dentist, a birthday),
-   chores with some done, a few rewards and a star balance, a half-ticked
-   shopping list, a filled meal week with two or three recipes. Never use a
-   real person's name, email address or photo.
-3. Copy it to the other simulators instead of retyping it: More > Security &
-   data > Backup & Restore > Back up now, save to Files, drag the `.json` file
-   onto the next simulator's Files app, then Restore from backup.
-4. Give every capture the same clean status bar, then capture:
+| Set | Apple's name | Required? | Portrait size to supply | Also accepted | Simulator |
+|---|---|---|---|---|---|
+| **13" iPad** | iPad 13-inch display | **Required**, because the app runs on iPad (`supportsTablet: true`) | **2064×2752** | 2048×2732 | iPad Pro 13-inch (M5) |
+| **6.3" iPhone** | iPhone with Dynamic Island (medium display) | **Required** | **1206×2622** | 1179×2556 | iPhone 17 or iPhone 17 Pro |
+| 6.9" iPhone | iPhone with Dynamic Island (large display) | Optional. Recommended, because large iPhones then get their own pictures. | 1320×2868 | 1290×2796, 1260×2736 | iPhone 17 Pro Max |
+| 6.5" iPhone | iPhone with Face ID (large display) | Not required: App Store Connect uses the smaller set | 1284×2778 | 1242×2688 | none needed |
+| iPhone Duo | iPhone Duo | Not yet: required from April 2027 for apps built with the iOS 27.1 SDK or later (#272) | 1398×2034 and 2007×2853 | | none needed |
+
+- One to ten pictures for each set. Landscape has the same numbers the other way
+  round. Use one orientation within a set.
+- `.png`, `.jpg` or `.jpeg`, without an alpha channel or transparency.
+- An app preview video is optional. The first version goes without one.
+
+### The household in the pictures
+
+A development build has a button on the first setup screen, **Create the demo
+household (development builds)**. It fills an empty device with an invented family of
+four: a full week of events, chores with two weeks of history, stars and rewards,
+lists, a meal plan made from the starter recipes, and a pantry. The days are counted
+from today, so the pictures always show a full week. The code is in `lib/demo/`.
+
+- It is refused when the device has a household already, and then changes nothing.
+- It never reaches iCloud: in a development build, every way by which a household reaches
+  CloudKit asks first whether it is the demo. Only the CloudKit check of development
+  builds does not ask; it writes empty test records in an area of its own.
+- A release does not contain it. `lib/demo/not-in-release.test.ts` proves that with
+  the app's own Metro transformer.
+- To remove it: More > Security & data > Backup & Restore > Erase all data.
+- Do not restore a backup of it on a family's device: a release treats it like any other
+  household, and Household sharing would then be possible.
+
+App Review does not need it. A reviewer sets up a household in the app, as
+[`review-notes.md`](./review-notes.md) describes.
+
+### The pictures, in order
+
+The first three appear in search results. All paths were compared with the code on
+2026-12-28.
+
+| # | iPad | iPhone | How to get there | What it shows |
+|---|---|---|---|---|
+| 1 | **Today** | **Calendar, week** | iPad: the Today tab, which the demo turns on. iPhone: Calendar > Week. | The whole idea in one picture. |
+| 2 | **Calendar, week** | **Tasks** | Calendar > Week; the Tasks tab | Each person has a colour; chores earn stars. |
+| 3 | **Tasks** | **Meals** | The Tasks tab; the Meals tab | |
+| 4 | **Meals** | **Groceries** | The Meals tab; Lists > Groceries | A planned week; a list with ticked items, in sections. |
+| 5 | **Rewards** | **Rewards** | Tasks > Rewards | Star balances, and a wish that waits for a grown-up. |
+| 6 | **Calendar, month** | **Calendar, month** | Calendar > Month | |
+| 7 | **What can I make?** | **A recipe** | Meals > All recipes > What can I make?; Meals > All recipes > any recipe | Recipes for what is in the kitchen. |
+
+Do **not** show:
+
+- setup, an empty screen, the About screen or a development menu (Guideline 2.3.3:
+  *"Screenshots should show the app in use, and not merely the title art, login
+  page, or splash screen"*);
+- Labs, Kroger or its products: another company's brand, in an experimental feature;
+- AI: the store build has none;
+- the Household sharing screen: with the demo household it says that the device is not
+  signed in to iCloud. A caption may name sharing, because the build has it;
+- the Weather strip, unless the credit to Open-Meteo is in the same picture;
+- the name, the email address or a photo of a real person.
+
+A caption above the picture is allowed. The app itself must stay the real app, and the
+caption must suit a 4+ rating.
+
+### Taking them
+
+Nobody has run these steps yet. They need Xcode and build the app on the Mac.
+
+1. Create the simulators once, in Xcode > Window > Devices and Simulators: **iPad Pro
+   13-inch (M5)**, **iPhone 17** and, for the optional set, **iPhone 17 Pro Max**.
+2. Build and start a development build in each one, with the settings of the store
+   build, so that the pictures match it:
 
    ```bash
-   xcrun simctl status_bar booted override --time 9:41 --dataNetwork wifi \
-     --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100
-   xcrun simctl io booted screenshot ~/Desktop/openslate-01-calendar.png
+   cd apps/mobile
+   OPENSLATE_ICLOUD_SYNC=1 EXPO_PUBLIC_OPENSLATE_AI=off npx expo run:ios --device "iPhone 17"
    ```
 
-5. Check there is no alpha channel before uploading (Apple rejects it):
-   `sips -g hasAlpha ~/Desktop/openslate-*.png` must print `hasAlpha: no`;
-   if not, `sips -s format jpeg in.png --out out.jpg`.
+3. Tap **Create the demo household (development builds)**.
+4. Take the pictures. The script sets a clean status bar (9:41, full battery), names
+   each picture and waits until you have opened the screen. It then checks the size and
+   removes an alpha channel:
 
-Screenshots of empty states fail Guideline 2.3.3 (*"Screenshots should show
-the app in use, and not merely the title art, login page, or splash
-screen"*), and screenshots that do not match the shipping build fail 2.3.1.
+   ```bash
+   scripts/store-screenshots.sh "iPad Pro 13-inch (M5)" ipad ~/Desktop/openslate-store
+   scripts/store-screenshots.sh "iPhone 17" iphone ~/Desktop/openslate-store
+   ```
 
-### Apple — required sizes
-
-From [Screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/),
-checked 2026-12-22. Apple's "Required device sizes" section says: *"iPhone: At
-least one screenshot for iPhone with Dynamic Island (medium display). iPad (if
-your app supports iPadOS): At least one screenshot for iPad 13-inch
-display."* Apple scales a set down to the smaller sizes when the layout is
-the same, but the scaling chain on that page is not a clean "largest wins", so
-supply all three sets below. It is one extra simulator run.
-
-| Set | Apple's name | Required? | Portrait size to supply | Simulator |
-|---|---|---|---|---|
-| **13" iPad** | iPad 13-inch display | **Required**: the app runs on iPad (`supportsTablet: true`) | **2064×2752** (2048×2732 also accepted) | iPad Pro 13-inch (M5 or M4) |
-| **6.9" iPhone** | iPhone with Dynamic Island (large display) | Recommended: the largest iPhone set, and the one 6.5" falls back to | **1320×2868** (1290×2796 and 1260×2736 also accepted) | iPhone 17 Pro Max |
-| **6.3" iPhone** | iPhone with Dynamic Island (medium display) | **Required** by the current page | **1206×2622** (1179×2556 also accepted) | iPhone 17 Pro |
-| 6.5" iPhone | iPhone with Face ID (large display) | Only if 6.9" is not supplied | — | — |
-| iPhone Duo | iPhone Duo | Not yet. Apple: required "starting in April 2027" for apps built with the iOS 27.1 SDK or later (see #272) | — | — |
-
-- **1 to 10 per size**, per localisation. Landscape is the same numbers
-  transposed. The iPad set can be landscape (the app supports both
-  orientations, and the calendar reads best wide); keep one orientation within
-  a set.
-- **No alpha channel and no transparency.** `.png`, `.jpg`, or `.jpeg`.
-- App Review tests on iPad too, because the app supports it.
-
-### Apple — app preview video
-
-**Optional.** Up to 3 per device size per language, **15–30 seconds**, ≤500 MB,
-H.264 or ProRes 422 HQ. Processing takes up to 24 hours after upload. Skip it
-for v1: when there is no preview, the first 1–3 screenshots appear in search
-results instead, so the screenshots carry more weight than a rushed video
-would.
+   With `--dry-run` in front it only prints what it would do.
+5. Look at every picture once at full size before it is uploaded. Keep the pictures out
+   of the repository.
 
 ### Google Play
 
@@ -205,44 +232,5 @@ would.
 | Phone (strongly recommended) | at least **4** at **1080 px** — 9:16 portrait (min 1080×1920) or 16:9 landscape (min 1920×1080) |
 | Tablet / Chromebook | at least **4**, between 1080 px and 7680 px, 16:9 or 9:16. Not a hard publish gate, but **required to be eligible for tablet promotion and featuring**. |
 
-The iPhone 6.9″ captures (1290×2796) satisfy Play's phone rules as-is — the
-ratio is inside the 2:1 cap and the short side exceeds 1080 — so one capture
-pass covers both stores if you shoot at that size and strip alpha.
-
-### Which screens to capture, in order
-
-The first two or three are what appear in search results. Lead with the
-strongest and the most self-explanatory.
-
-| # | Screen | File | Why it earns the slot |
-|---|---|---|---|
-| 1 | **Calendar — month view**, a busy week, several members' colours visible | `app/(tabs)/calendar/index.tsx` | The single frame that says what the product is. Seed real-looking family events: school pickup, football practice, dentist. |
-| 2 | **Tasks list** with a mix of done and not-done, star values showing | `app/(tabs)/tasks/index.tsx` | The differentiator. Shows the chores-earn-stars idea without needing a caption. |
-| 3 | **Rewards** (the Rewards segment of the Tasks tab) with star balances and a couple of rewards | `components/rewards/RewardsView.tsx` | Closes the loop the previous frame opens. |
-| 4 | **Calendar — week or day view** with overlapping events | `components/calendar/WeekView.tsx` / `DayView.tsx` | Demonstrates that there is more than one view. |
-| 5 | **A shopping list** mid-shop, some items ticked | `app/list/[id].tsx` | Everyday utility; broadens the appeal past families with young children. |
-| 6 | **Meal planner** week grid, most slots filled | `app/(tabs)/meals/index.tsx` | The fourth pillar of the description. |
-| 7 | **Task detail** with completion history | `app/task/[id].tsx` | Depth — shows the app is not a to-do skin. |
-| 8 | *(Play only, 8-slot budget)* **Household members** with colours and roles | `app/settings/household.tsx` | Sells the multi-user idea. |
-
-Optional extra frames: the Calendar with the Weather strip on (only if Weather
-is on in the shot, with the Open-Meteo credit visible on its screen), and the
-screensaver with a photo album on the iPad.
-
-Do **not** screenshot: setup (onboarding), any empty state, the About screen,
-Labs or the Kroger screens (an experimental, off-by-default feature with a
-third-party brand), or anything showing a real person's name, email address
-or photo. Nothing in a screenshot may suggest the calendar is shared across
-family members' devices: household sync is not shipped (#296).
-
-### Caption overlays
-
-Both stores allow framed screenshots with a headline above the device. They
-reliably outperform bare captures. If you add them:
-
-- keep the app UI unmistakably the real UI — Apple rejects screenshots that
-  misrepresent the app;
-- the captions must hold to a **4+ age rating** even though the app is rated
-  4+ anyway (Guideline 2.3.8 applies to screenshots as well as icons);
-- do not show iOS status-bar carrier names, real notifications, or a
-  non-Apple device frame in an App Store screenshot.
+The iPhone sizes above are longer than Play's 2:1 limit (1320×2868 is 2.17:1 and
+1206×2622 is 2.17:1), so Play needs its own pictures from an Android device.
