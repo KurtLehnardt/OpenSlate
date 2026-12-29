@@ -92,7 +92,7 @@ describe('AI recipes in a release', () => {
     const steps = [
       "if (!given && !(await ask({ ask: 'consent', to }, signal))) return STOPPED",
       "if (!(await ask({ ask: 'photos', to, task, photos: files }, signal))) return STOPPED",
-      'if (!(await parent.request(pinTitle(files.length), { consents: !given })) || signal.aborted) return STOPPED',
+      'if (!(await parent.request(pinTitle(files.length, !given), { consents: !given })) || signal.aborted) return STOPPED',
       'await approvedPhoto(file)',
       "task === 'photo' ? await writer.readPhoto!(photos[0], signal) : await writer.readRecipe!(photos, signal)",
     ]

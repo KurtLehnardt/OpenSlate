@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_PHOTO_CHARS, MAX_RECIPE_PHOTOS, SENT_TAGS, areSendablePhotos, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, photoPrompt, promptFor, type PlanSource } from './payload'
+import { MAX_PHOTO_CHARS, MAX_RECIPE_PHOTOS, MAX_REQUEST_PHOTO_CHARS, SENT_TAGS, areSendablePhotos, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, photoPrompt, photosFit, promptFor, type PlanSource } from './payload'
 import { PHOTO, PLAN, RECIPE } from './testing/fakes'
 import { PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from '../testing/jpegs'
 import type { PlanPayload } from './types'
@@ -256,5 +256,19 @@ describe('several photos', () => {
     expect(big.length).toBeLessThan(MAX_PHOTO_CHARS)
     const photo = { ...PHOTO, jpegBase64: big }
     expect([areSendablePhotos('recipe_photo', [photo]), areSendablePhotos('recipe_photo', [photo, photo])]).toEqual([true, false])
+  })
+})
+
+describe('photosFit', () => {
+  /** The largest file whose base64 has no more characters than this. */
+  const bytes = (chars: number) => (chars / 4) * 3
+  it.each<[string, number[], boolean]>([
+    ['one of the largest size', [bytes(MAX_PHOTO_CHARS)], true],
+    ['one that is a byte larger', [bytes(MAX_PHOTO_CHARS) + 1], false],
+    ['two that fill the request', [bytes(MAX_REQUEST_PHOTO_CHARS / 2), bytes(MAX_REQUEST_PHOTO_CHARS / 2)], true],
+    ['two that are a byte too much', [bytes(MAX_REQUEST_PHOTO_CHARS / 2), bytes(MAX_REQUEST_PHOTO_CHARS / 2) + 1], false],
+    ['six pages of the usual size', Array<number>(6).fill(600_000), true],
+  ])('%s', (_name, sizes, fits) => {
+    expect(photosFit(sizes)).toBe(fits)
   })
 })

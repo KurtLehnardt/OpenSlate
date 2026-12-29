@@ -18,6 +18,8 @@ export interface PhotoFile {
   uri: string
   width: number
   height: number
+  /** The size of the file. */
+  bytes: number
 }
 
 /** Leaves the original where it is. Rejects when the photo cannot be read, and then leaves no file behind. */
@@ -30,7 +32,7 @@ export async function preparePhoto(uri: string): Promise<PhotoFile> {
     const size = plain && plainJpegSize(plain)
     if (!plain || !size) throw new Error('The photo is not a JPEG')
     file.write(plain)
-    return { uri: small.uri, ...size }
+    return { uri: small.uri, bytes: plain.length, ...size }
   } catch (error) {
     deleteFileQuietly(small.uri)
     throw error

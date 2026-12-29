@@ -36,6 +36,12 @@ export const MAX_RECIPE_PHOTOS = 6
 /** All photos of one request. They are in memory together, and a 6th generation iPad has 2 GB. */
 export const MAX_REQUEST_PHOTO_CHARS = 8_000_000
 
+/** Whether files of these sizes, in bytes, can go into one request. `areSendablePhotos` looks at the photos themselves again. */
+export function photosFit(sizes: readonly number[]): boolean {
+  const chars = sizes.map((bytes) => 4 * Math.ceil(bytes / 3))
+  return chars.every((n) => n <= MAX_PHOTO_CHARS) && chars.reduce((sum, n) => sum + n, 0) <= MAX_REQUEST_PHOTO_CHARS
+}
+
 /** The tags that may be sent, by their normalized form: kinds of meal and cuisines, never a diet. */
 export const SENT_TAGS: ReadonlyMap<string, string> = new Map(
   [...COMMON_RECIPE_TAGS.filter((t) => !isDietaryTag(t)), ...CUISINE_CHOICES].map((t) => [normalizeTag(t), t])

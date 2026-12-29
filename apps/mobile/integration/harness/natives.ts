@@ -9,7 +9,7 @@
  */
 import React from 'react'
 import { fakeFs } from './files'
-import { TAGGED, sized } from '../../lib/testing/jpegs'
+import { joined, sized, TAGGED } from '../../lib/testing/jpegs'
 import { addListener, world, type PermissionAnswer, type ScheduledNotification } from './world'
 
 const permission = (state: PermissionAnswer) => ({
@@ -209,7 +209,7 @@ export const imagePicker = {
  */
 const manipulate = (uri: string) => {
   const from = fakeFs()
-  world().manipulated.push(uri)
+  world().manipulator.opened.push(uri)
   const broken = !from.files.has(uri) || uri.split('/').pop()!.startsWith('broken')
   let size = { width: 3000, height: 4000 }
   const image = () => {
@@ -220,7 +220,9 @@ const manipulate = (uri: string) => {
       release: () => {},
       saveAsync: async () => {
         const saved = cacheCopy('ImageManipulator', `saved-${++savedPictures}.jpg`)
-        const bytes = sized(width, height, TAGGED)
+        const picture = sized(width, height, TAGGED)
+        const end = picture.length - 2
+        const bytes = joined(picture.subarray(0, end), new Uint8Array(world().manipulator.padding), picture.subarray(end))
         from.files.set(saved, bytes.length)
         from.bytes.set(saved, bytes)
         return { uri: saved, width, height }
@@ -233,6 +235,7 @@ const manipulate = (uri: string) => {
       size = { width: Math.round(size.width * k), height: Math.round(size.height * k) }
     },
     renderAsync: async () => {
+      await world().manipulator.wait
       if (broken) throw new Error('The picture cannot be opened')
       return image()
     },

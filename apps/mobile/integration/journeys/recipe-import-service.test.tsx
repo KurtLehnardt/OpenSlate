@@ -209,10 +209,46 @@ describe('nothing is sent', () => {
     await app.press(READ_WITH)
     await settle(app)
     expect(app.screen.text()).toContain('That picture is too large (over 100 megapixels). Choose a smaller one.')
-    expect(app.natives.manipulated).toEqual([])
+    expect(app.natives.manipulator.opened).toEqual([])
     expect(app.screen.has(/^Send these/)).toBe(false)
     expect([requests(), smaller()]).toEqual([[], []])
     expect(box(app)).toContain('Plvm cake')
+  })
+
+  it('of photos that are too much for one request, and nobody is asked for anything', async () => {
+    const app = await openImport(['card.jpg', 'back.jpg'])
+    app.natives.manipulator.padding = 3_200_000
+    await app.press(READ_WITH)
+    await settle(app)
+    expect(app.screen.text()).toContain('These photos are too large together, so use fewer photos.')
+    expect(app.natives.announcements.at(-1)).toBe('These photos are too large together, so use fewer photos.')
+    expect(app.screen.has('Send these 2 photos to Anthropic?')).toBe(false)
+    expect([requests(), smaller()]).toEqual([[], []])
+    expect(originals()).toHaveLength(2)
+  })
+
+  it('on Cancel while the photos are made ready, which the screen says meanwhile', async () => {
+    const app = await openImport(['card.jpg', 'back.jpg'])
+    let ready = () => {}
+    app.natives.manipulator.wait = new Promise((resolve) => (ready = resolve))
+    await app.press(READ_WITH)
+    await app.waitForIdle()
+    expect(app.screen.text()).toContain('Getting the photos ready.')
+    expect(app.natives.announcements.at(-1)).toBe('Getting the photos ready.')
+    await app.press('Cancel')
+    await act(async () => ready())
+    await settle(app)
+    expect(app.screen.text()).not.toContain('Getting the photos ready.')
+    expect(app.screen.has('Send these 2 photos to Anthropic?')).toBe(false)
+    // Nothing was sent, so there is nothing to bill.
+    expect(app.screen.text()).not.toContain('billed')
+    expect([requests(), smaller()]).toEqual([[], []])
+    // The next tap makes them again.
+    await app.press(READ_WITH)
+    await settle(app)
+    expect(app.screen.has('Send these 2 photos to Anthropic?')).toBe(true)
+    expect(app.screen.text()).not.toContain('Getting the photos ready.')
+    await app.press('Not now')
   })
 
   it('without the PIN on a shared display, which is asked for each time', async () => {
@@ -243,6 +279,20 @@ describe('nothing is sent', () => {
     await pinIfAsked(app)
     expect(kv(app, 'ai.consent')).toContain('"version":2')
     expect(requests()).toHaveLength(1)
+  })
+
+  it('without a consent before the PIN, which says that it stands for both', async () => {
+    const app = await openImport(['card.jpg', 'back.jpg'], { mode: 'shared', kv: { 'ai.consent': '' } })
+    await app.press(READ_WITH)
+    await settle(app)
+    await app.press('Agree')
+    await settle(app)
+    await app.press('Send photos')
+    await settle(app)
+    expect(app.screen.has('PIN to agree and send these photos')).toBe(true)
+    await app.press('Cancel')
+    await settle(app)
+    expect([kv(app, 'ai.consent'), requests()]).toEqual(['', []])
   })
 
   it('in the background: the photos are deleted, and the screen says how to go on', async () => {
@@ -308,6 +358,7 @@ describe('no photo stays behind', () => {
     await settle(app)
     await app.press('Send photos')
     await settle(app)
+    expect(app.screen.has('PIN to send these photos')).toBe(true)
     expect(smaller()).toHaveLength(2)
     await appState(app, 'background')
     expect(pictures()).toEqual([])

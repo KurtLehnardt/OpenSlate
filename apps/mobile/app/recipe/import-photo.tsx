@@ -5,7 +5,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useAnnounce } from '../../hooks/useAnnounce'
 import { usePhotoProvider } from '../../hooks/usePhotoProvider'
-import { useSendPhotos } from '../../hooks/useSendPhotos'
+import { PREPARING_PHOTOS, useSendPhotos } from '../../hooks/useSendPhotos'
 import { SendPhotoSheets } from '../../components/ai/SendPhotoSheets'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { discardPagePhotos, openAppSettings, openPhotoPages, pickPagePhotos } from '../../components/recipes/importPhoto'
@@ -47,7 +47,7 @@ export default function ImportPhotoScreen() {
   const by = usePhotoProvider()
   const askable = useRef(by)
   askable.current = by
-  const { question, asking, send, answer, hide } = useSendPhotos()
+  const { question, preparing, asking, send, answer, hide } = useSendPhotos()
   const [session] = useState(() => openPhotoPages(() => askable.current !== null))
   const pages = useSyncExternalStore(session.subscribe, session.get)
   const [text, setText] = useState('')
@@ -81,7 +81,7 @@ export default function ImportPhotoScreen() {
       : pages.length > 1
         ? `Reading page ${readingPage} of ${pages.length}...`
         : 'Reading the photo...'
-  const askingText = asking && readingWithText(asking, pages.length)
+  const askingText = preparing ? PREPARING_PHOTOS : asking && readingWithText(asking, pages.length)
   useAnnounce(readingText)
   useAnnounce(askingText)
   useAnnounce(message)
@@ -233,8 +233,8 @@ export default function ImportPhotoScreen() {
   }
 
   const stopService = () => {
+    if (sent.current) setMessage(endedText('cancel'))
     service.current?.abort()
-    setMessage(endedText('cancel'))
   }
 
   const removePage = (page: PhotoPage) => {
@@ -383,7 +383,7 @@ export default function ImportPhotoScreen() {
           <View style={styles.busyRow} accessibilityLiveRegion="polite">
             <ActivityIndicator color={accent} />
             <Text style={styles.busyText}>{askingText}</Text>
-            <TouchableOpacity style={[styles.button, styles.plainButton]} onPress={stopService} accessibilityRole="button" accessibilityLabel={`Stop reading with ${readerName(asking)}`}>
+            <TouchableOpacity style={[styles.button, styles.plainButton]} onPress={stopService} accessibilityRole="button" accessibilityLabel={asking ? `Stop reading with ${readerName(asking)}` : 'Cancel'}>
               <Text style={[styles.buttonText, { color: colors.textSecondary }]}>Cancel</Text>
             </TouchableOpacity>
           </View>

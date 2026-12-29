@@ -344,10 +344,38 @@ describe('the photo files are deleted', () => {
     expect(requests()).toHaveLength(1)
   })
 
+  it('on Cancel while it is made ready, which the screen says meanwhile', async () => {
+    const app = await openScreen()
+    let ready = () => {}
+    app.natives.manipulator.wait = new Promise((resolve) => (ready = resolve))
+    await app.press('Photo')
+    await app.press('Choose a photo')
+    await app.waitForIdle()
+    expect(app.screen.text()).toContain('Getting the photos ready.')
+    expect(app.natives.announcements.at(-1)).toBe('Getting the photos ready.')
+    await app.press('Cancel')
+    await act(async () => ready())
+    await settle(app)
+    expect(app.screen.text()).not.toMatch(/Getting the photos ready|billed/)
+    expect([copies(), smaller(), requests()]).toEqual([[], [], []])
+    expect(app.screen.has(ASK)).toBe(false)
+  })
+
   it('when it cannot be opened, and nobody is asked', async () => {
     next = ['broken.jpg']
     const app = await openScreen()
     app.allowConsoleError(/cannot be opened/)
+    await app.press('Photo')
+    await app.press('Choose a photo')
+    await settle(app)
+    expect(app.screen.text()).toContain(PHOTO_UNREADABLE)
+    expect(app.screen.has(ASK)).toBe(false)
+    expect([copies(), smaller(), requests()]).toEqual([[], [], []])
+  })
+
+  it('when even the smaller copy is too much for a request, and nobody is asked', async () => {
+    const app = await openScreen()
+    app.natives.manipulator.padding = 4_000_000
     await app.press('Photo')
     await app.press('Choose a photo')
     await settle(app)
@@ -384,6 +412,7 @@ describe('the photo files are deleted', () => {
     await app.press('Send photo')
     await settle(app)
     expect(app.screen.queryByLabel('Unlock')).not.toBeNull()
+    expect(app.screen.has('ai.consent' in more ? 'PIN to agree and send this photo' : 'PIN to send this photo')).toBe(true)
     expect(smaller()).toHaveLength(1)
     await appState(app, 'background')
     expect([copies(), smaller()]).toEqual([[], []])

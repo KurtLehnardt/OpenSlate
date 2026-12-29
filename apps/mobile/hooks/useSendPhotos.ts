@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { aiGuard } from '../components/ai/aiRuntime'
 import { approvedPhoto, preparePhoto, type PhotoFile } from '../components/ai/preparePhoto'
 import { AI_ERRORS } from '../lib/ai/errors'
+import { photosFit } from '../lib/ai/payload'
 import { giveAiConsent, readAiConsent, readAiModel, readAiReceiver } from '../lib/ai/settings'
 import { consentState } from '../lib/ai/setup'
 import type { PhotoAnswers, PhotoTask, PreparedPhoto, Receiver } from '../lib/ai/types'
@@ -23,7 +24,10 @@ export type PhotosResult<K extends PhotoTask> =
   | { kind: 'stopped' }
 
 export const PHOTO_UNREADABLE = 'This photo could not be made ready, so try another one.'
-const pinTitle = (photos: number) => (photos === 1 ? 'PIN to send this photo' : 'PIN to send these photos')
+export const PREPARING_PHOTOS = 'Getting the photos ready.'
+export const PHOTOS_TOO_LARGE = 'These photos are too large together, so use fewer photos.'
+/** `agree`: there is no consent yet, and the PIN stands for it too. */
+const pinTitle = (photos: number, agree: boolean) => `PIN to ${agree ? 'agree and ' : ''}send ${photos === 1 ? 'this photo' : 'these photos'}`
 const STOPPED = { kind: 'stopped' } as const
 const failed = (text: string) => ({ kind: 'failed', text }) as const
 
@@ -37,6 +41,8 @@ const failed = (text: string) => ({ kind: 'failed', text }) as const
 export function useSendPhotos() {
   const parent = useAiParent()
   const [question, setQuestion] = useState<PhotoQuestion | null>(null)
+  /** The smaller copies are being made. With several photos that takes a while on an old iPad. */
+  const [preparing, setPreparing] = useState(false)
   /** Who has the photos now and has not answered yet. */
   const [asking, setAsking] = useState<Receiver | null>(null)
   const answering = useRef<((yes: boolean) => void) | null>(null)
@@ -78,6 +84,7 @@ export function useSendPhotos() {
         if (closed && closed !== 'no_consent') return failed(closed === 'storage_not_ready' ? AI_ERRORS.storage_not_ready : AI_ERRORS.not_allowed)
         // Before the first one is decoded. A photo with an unknown size goes on, and one that cannot be read is said then.
         if (originals.some((p) => isSourceImageTooManyPixels(p.width, p.height))) return failed(sourceImagePixelsMessage())
+        setPreparing(true)
         for (const { uri } of originals) {
           if (signal.aborted) return STOPPED
           try {
@@ -87,11 +94,14 @@ export function useSendPhotos() {
             return signal.aborted ? STOPPED : failed(PHOTO_UNREADABLE)
           }
         }
+        // Not after the PIN: nobody should agree to a request that cannot be made.
+        if (!photosFit(files.map((f) => f.bytes))) return failed(files.length === 1 ? PHOTO_UNREADABLE : PHOTOS_TOO_LARGE)
+        setPreparing(false)
         const given = consentState(await readAiConsent(d), to) === 'given'
         if (!given && !(await ask({ ask: 'consent', to }, signal))) return STOPPED
         if (!(await ask({ ask: 'photos', to, task, photos: files }, signal))) return STOPPED
         // One PIN for both. Only after it is the consent stored, and only for the text that was on the sheet.
-        if (!(await parent.request(pinTitle(files.length), { consents: !given })) || signal.aborted) return STOPPED
+        if (!(await parent.request(pinTitle(files.length, !given), { consents: !given })) || signal.aborted) return STOPPED
         if (!given) await giveAiConsent(d, to, new Date())
         const photos: PreparedPhoto[] = []
         for (const file of files) photos.push(await approvedPhoto(file))
@@ -109,6 +119,7 @@ export function useSendPhotos() {
         logError('ai-photo', error, { op: 'send' })
         return failed(AI_ERRORS.not_prepared)
       } finally {
+        setPreparing(false)
         setAsking(null)
         signal.removeEventListener('abort', deleteCopies)
         // Again after an abort: a copy can have been finished since.
@@ -121,5 +132,5 @@ export function useSendPhotos() {
   /** The answer of a sheet. It comes when the sheet is gone, so the PIN pad can appear. */
   const answer = useCallback((yes: boolean) => answering.current?.(yes), [])
   const hide = useCallback(() => setQuestion(null), [])
-  return { question, asking, send, answer, hide }
+  return { question, preparing, asking, send, answer, hide }
 }

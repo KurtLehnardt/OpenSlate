@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { Text, TextInput, useTextSize } from '../ui/Text';
 import { useFridgePhotos } from '../../hooks/useFridgePhotos';
 import { useAnnounce } from '../../hooks/useAnnounce';
-import { useSendPhotos } from '../../hooks/useSendPhotos';
+import { PREPARING_PHOTOS, useSendPhotos } from '../../hooks/useSendPhotos';
 import { logError } from '../../lib/logger';
 import { isChosen, typedNames, typedProblem } from '../../lib/recipe-ideas/chosen';
 import { MAX_PHOTOS, PhotoNotRead, type PhotoFrom, type PhotoReader } from '../../lib/recipe-ideas/photo';
@@ -23,8 +23,8 @@ import type { PhotoSourceProps } from './sources';
  * (hooks/useSendPhotos.ts). Nothing on the device can read them well enough (docs/research/fridge-photo).
  */
 export function PhotoSource(props: PhotoSourceProps) {
-  const { question, asking, send, answer, hide } = useSendPhotos();
-  const busyText = asking && lookingText(asking);
+  const { question, preparing, asking, send, answer, hide } = useSendPhotos();
+  const busyText = preparing ? PREPARING_PHOTOS : asking && lookingText(asking);
   useAnnounce(busyText);
   // One reader for as long as the button is there: it looks up what is current.
   const latest = useRef({ send, asking });
