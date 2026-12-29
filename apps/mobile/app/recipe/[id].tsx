@@ -21,13 +21,13 @@ import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
 import { GROCERIES_LIST_NAME, groceriesTarget } from '../../lib/list-types';
-import type { RecipeIngredient } from '@skylite/shared';
 import type { RecipeRecord } from '../../lib/db/rows';
 import { isValidSourceUrl, sourceUrlHost } from '../../lib/recipe-source-url';
 import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { FavoriteButton } from '../../components/recipes/FavoriteButton';
 import { isFavorite } from '../../lib/recipe-ideas/favorite';
+import { hasItem, readIngredients, shownIngredient, type StoredIngredient } from '../../lib/recipe-form';
 import { AiMark } from '../../components/recipe-ideas/AiMark';
 import { keptChosen, keptMissing } from '../../lib/recipe-ideas/chosen';
 import { ideaStock, stillOnHand } from '../../lib/recipe-ideas/stock';
@@ -107,7 +107,7 @@ export default function RecipeDetailScreen() {
    */
   const addIngredients = async (
     target: { id: string; name: string } | null,
-    ingredients: RecipeIngredient[]
+    ingredients: StoredIngredient[]
   ) => {
     if (addingToList || !household?.id) return;
     setAddingToList(true);
@@ -126,11 +126,7 @@ export default function RecipeDetailScreen() {
         const start = existing.reduce((max, it) => Math.max(max, it.sort_order), -1) + 1;
         let count = 0;
         for (const ingredient of ingredients) {
-          const text = [ingredient.quantity, ingredient.unit, ingredient.item]
-            .filter(Boolean)
-            .join(' ');
-          if (!text) continue;
-          await r.listItems.create({ list_id: list.id, text, sort_order: start + count });
+          await r.listItems.create({ list_id: list.id, text: ingredient.lines.join('\n'), sort_order: start + count });
           count++;
         }
         return { listId: list.id, listName: list.name, added: count };
@@ -150,7 +146,8 @@ export default function RecipeDetailScreen() {
   };
 
   const handleAddIngredientsToList = () => {
-    const ingredients = parseIngredients(recipe?.ingredients);
+    // An entry without an item is nothing to buy. The screen shows it with its warning.
+    const ingredients = readIngredients(recipe?.ingredients).filter(hasItem);
     if (ingredients.length === 0) {
       Alert.alert('No Ingredients', 'This recipe has no ingredients to add.');
       return;
@@ -209,7 +206,7 @@ export default function RecipeDetailScreen() {
     );
   }
 
-  const ingredients = parseIngredients(recipe.ingredients);
+  const ingredients = readIngredients(recipe.ingredients);
   // Disabled while adding and until the lists have loaded.
   const addDisabled = addingToList || lists === undefined;
   const instructions = parseInstructions(recipe.instructions);
@@ -314,8 +311,8 @@ export default function RecipeDetailScreen() {
               </View>
             ) : null}
             {ingredients.map((ingredient, idx) => {
-              const text = [ingredient.quantity, ingredient.unit, ingredient.item].filter(Boolean).join(' ');
-              const mark = stock ? stockOfIngredient(stock, ingredient) : null;
+              const text = shownIngredient(ingredient);
+              const mark = stock ? stockOfIngredient(stock, ingredient.entry) : null;
               return (
                 <View
                   key={idx}
@@ -323,7 +320,11 @@ export default function RecipeDetailScreen() {
                   accessible={!!mark}
                   accessibilityLabel={mark ? `${text}, ${stockLabel(mark)}` : undefined}
                 >
-                  {mark ? (
+                  {!ingredient.readable ? (
+                    <View style={styles.stockMark}>
+                      <Ionicons name="warning" size={20} color={colors.textPrimary} />
+                    </View>
+                  ) : mark ? (
                     // An icon and a word, so the state never rests on colour alone.
                     <View style={styles.stockMark}>
                       <Ionicons
@@ -402,17 +403,6 @@ export default function RecipeDetailScreen() {
       <PantryToast toast={toast} onDismiss={dismissToast} />
     </View>
   );
-}
-
-function parseIngredients(raw: unknown): RecipeIngredient[] {
-  if (!raw) return [];
-  try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (Array.isArray(parsed)) return parsed;
-    return [];
-  } catch {
-    return [];
-  }
 }
 
 function parseInstructions(raw: unknown): string[] {

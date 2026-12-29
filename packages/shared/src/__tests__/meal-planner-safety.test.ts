@@ -3,11 +3,13 @@ import {
   ALLERGEN_ALIASES,
   ALLERGEN_SAFE_FORMS,
   allergenGroup,
+  createSuggestCache,
   EXCLUSION_SYNONYMS,
   NON_MEAL_TAGS,
   TAG_IMPLICATIONS,
   normalizeTag,
   planMeals,
+  suggestMeals,
   type PlanInput,
   type PlanSlot,
   type PlannerRecipe,
@@ -52,6 +54,33 @@ describe('excluded ingredients: the reviewed bypasses', () => {
     const plan = planMeals(input([one(['1 tbsp oil (peanut or canola)'])], { constraints: { excludeIngredients: ['peanut'] } }))
     expect(plan.excluded).toEqual([{ recipeId: 'r', code: 'ingredient_excluded', reason: 'Possibly contains peanut ("1 tbsp oil (peanut or canola)")' }])
     expect(plan.slots[0].reasons[0].text).toMatch(/possibly containing an excluded ingredient/)
+  })
+})
+
+describe('text from entries that could not be read', () => {
+  const dish: PlannerRecipe = { ...one(['1 cup rice']), unreadText: ['peanut butter', '1 lb chicken'] }
+  const plan = (constraints: PlanInput['constraints']) => planMeals(input([dish], { constraints: { noRepeatDays: 0, ...constraints } }))
+
+  it('is held against the foods to leave out and the diets', () => {
+    expect(plan({ excludeIngredients: ['peanut'] }).excluded).toEqual([{ recipeId: 'r', code: 'ingredient_excluded', reason: 'Possibly contains peanut ("peanut butter")' }])
+    expect(plan({ dietaryRestrictions: ['vegetarian'] }).excluded).toMatchObject([{ code: 'dietary_restriction', reason: 'Not vegetarian' }])
+    expect(plan({ dietaryRestrictions: ['halal'], excludeIngredients: ['egg'] }).excluded).toMatchObject([{ code: 'include_tags' }])
+    expect(plan({ excludeIngredients: ['egg'] }).excluded).toEqual([])
+  })
+
+  it('is no ingredient: it is not missing and not on the shopping list', () => {
+    const made = plan({})
+    expect(made.shoppingList.map((i) => i.key)).toEqual(['rice'])
+    expect(made).toEqual(planMeals(input([one(['1 cup rice'])], { constraints: { noRepeatDays: 0 } })))
+  })
+
+  it('makes a kept result new when only this text changed', () => {
+    const cache = createSuggestCache()
+    const ideas = (recipe: PlannerRecipe) =>
+      suggestMeals({ recipes: [recipe], pantry: [], today: '2026-12-07', slot: 'dinner', constraints: { excludeIngredients: ['peanut'] } }, cache).ideas.length
+    expect(ideas(one(['1 cup rice']))).toBe(1)
+    expect(ideas(dish)).toBe(0)
+    expect(ideas(one(['1 cup rice']))).toBe(1)
   })
 })
 
