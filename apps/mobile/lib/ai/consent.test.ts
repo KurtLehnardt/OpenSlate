@@ -36,6 +36,9 @@ function leaves(value: unknown, path: string): string[] {
   return [path]
 }
 
+/** The questions about a photo. */
+const INSTRUCTIONS = (['photo', 'recipe_photo'] as const).flatMap((task) => [photoPrompt(task, 'anthropic'), photoPrompt(task, 'compatible')])
+
 /** Every part of one request, under a name. A part nobody has thought of yet gets a name that no line covers. */
 function partsOf(task: string, { url, init }: Sent): string[] {
   const parts = Object.keys(init.headers).flatMap((h) => (h.toLowerCase() === 'authorization' ? ['request.key'] : FIXED_HEADERS.includes(h.toLowerCase()) ? [] : [`header.${h}`]))
@@ -51,7 +54,7 @@ function partsOf(task: string, { url, init }: Sent): string[] {
     const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content as Array<{ type: string; text?: string }>)
     for (const b of blocks) {
       if (b.type === 'image' || b.type === 'image_url') parts.push(`${task}.image`)
-      else if (b.text === photoPrompt('anthropic') || b.text === photoPrompt('compatible')) parts.push('request.instructions')
+      else if (INSTRUCTIONS.includes(b.text!) || /^Page [1-6]:$/.test(b.text!)) parts.push('request.instructions')
       else {
         const found = /^<data>\n(.*)\n<\/data>\n<wish>\n(.*)\n<\/wish>$/.exec(b.text ?? '')
         if (found) parts.push(...leaves(JSON.parse(found[1]), task), `${task}.wish`)
@@ -69,11 +72,12 @@ async function sentBy({ to, model, key, answer }: FakeService, plan: PlanPayload
   await writer.generateJson('plan', plan, live())
   await writer.generateJson('recipe', recipe, live())
   await writer.readPhoto!(PHOTO, live())
+  await writer.readRecipe!([PHOTO, PHOTO], live())
   await guard.listModels(to, live())
-  expect(sent).toHaveLength(4)
+  expect(sent).toHaveLength(5)
   return sent
 }
-const TASKS = ['plan', 'recipe', 'photo', 'models']
+const TASKS = ['plan', 'recipe', 'photo', 'recipe_photo', 'models']
 
 describe.each(SERVICES)('the consent text for $name', (service) => {
   const { to, key, texts } = service
@@ -91,7 +95,7 @@ describe.each(SERVICES)('the consent text for $name', (service) => {
   })
 
   it('says rightly that showing the models and the test send only the key', async () => {
-    const sent = (await sentBy(service))[3]
+    const sent = (await sentBy(service))[4]
     expect(sent.init.method).toBe('GET')
     expect(partsOf('models', sent)).toEqual(key === null ? [] : ['request.key'])
   })
@@ -103,7 +107,7 @@ describe.each(SERVICES)('the consent text for $name', (service) => {
       { use: ['rice'], leaveOut: ['egg'], diets: ['vegan'], wish: '' }
     )
     const fixed = (all: Sent[]) =>
-      all.slice(0, 3).map((s) => {
+      all.slice(0, 4).map((s) => {
         const body = JSON.parse(s.init.body as string) as { messages: Array<{ role: string }> }
         return { ...body, messages: body.messages.filter((m) => m.role === 'system') }
       })
@@ -115,21 +119,28 @@ describe.each(SERVICES)('the consent text for $name', (service) => {
     expect(allText).toContain('allergies or health')
   })
 
+  it('names both kinds of photos, that each is asked about, and what is not in the copy', () => {
+    for (const words of ['a photo of your fridge or pantry', 'the photos of a recipe, such as a handwritten card', 'agree to it, every time', 'without the place, the time and the camera', 'everything that can be seen in it']) {
+      expect(allText).toContain(words)
+    }
+  })
+
   it('names the way back and the names in titles', () => {
     for (const words of ['withdraw this consent at any time', 'If a name is in them', "OpenSlate's developer receives nothing"]) expect(allText).toContain(words)
   })
 
   it('shows as preview exactly the text of real requests', async () => {
-    const [plan, , photo] = await sentBy(service)
+    const [plan, , photo, card] = await sentBy(service)
     const prompt = promptFor('plan', PLAN, providerOf(to))
     expect(texts(plan.init.body!)).toEqual([prompt.system, prompt.user])
     const previews = examplePreviews(to)
-    expect(previews.map((p) => p.heading)).toEqual(['To change your plan', 'To write a new recipe', 'To find the foods in a photo, sent with the photo'])
+    expect(previews.map((p) => p.heading)).toEqual(['To change your plan', 'To write a new recipe', 'To find the foods in a photo, sent with the photo', 'To copy a recipe from photos, sent with the photos'])
     expect(previews[0].text.startsWith(prompt.system)).toBe(true)
     expect(previews[0].text).toContain('"ingredientsOnHand":4')
     expect(previews[1].text).toContain('"leaveOut":["peanut"]')
     // The photo request has the photo and one text, and no other instructions.
     expect(texts(photo.init.body!)).toEqual([previews[2].text])
+    expect(texts(card.init.body!)).toEqual(['Page 1:', 'Page 2:', previews[3].text])
   })
 })
 
@@ -173,6 +184,7 @@ describe('who gets it', () => {
  */
 const SHOWN: Record<number, Record<string, string>> = {
   1: { anthropic: '46792401332d89f3', openai: '3ed52f13829a4341', own: '1eaff906448c36a4', home: 'd4791a7c0e0b8881' },
+  2: { anthropic: 'b0c09e5db8992967', openai: '873b049b99bfb91e', own: 'ce9ba5e38686d02a', home: 'b05dcfb0ec514ed8' },
 }
 it('a changed text has a new CONSENT_VERSION', () => {
   const hash = (to: Receiver) => createHash('sha256').update(JSON.stringify(consentText(to))).digest('hex').slice(0, 16)

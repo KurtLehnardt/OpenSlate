@@ -7,6 +7,7 @@
 import { Linking } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
+import { pickedPicture, type PickedPicture } from '../../lib/media-limits'
 import {
   CAMERA_DENIED_MESSAGE,
   PHOTO_UNAVAILABLE_MESSAGE,
@@ -33,7 +34,7 @@ export function currentImportFeatures(): ImportFeatures {
   return withPhotoAvailability(photoRecognitionAvailable(), IMPORT_FEATURES)
 }
 
-type PhotosOutcome = { kind: 'picked'; uris: string[] } | { kind: 'cancelled' } | { kind: 'denied' }
+type PhotosOutcome = { kind: 'picked'; photos: PickedPicture[] } | { kind: 'cancelled' } | { kind: 'denied' }
 
 /** Opens the camera for one photo, or the library for up to `limit` photos in the order they are tapped. */
 async function pickPhotos(source: PhotoSource, limit: number): Promise<PhotosOutcome> {
@@ -55,8 +56,8 @@ async function pickPhotos(source: PhotoSource, limit: number): Promise<PhotosOut
           limit > 1 ? { ...options, allowsMultipleSelection: true, selectionLimit: limit, orderedSelection: true } : options
         )
   )
-  const uris = picked.canceled ? [] : (picked.assets ?? []).map((a) => a.uri)
-  return uris.length > 0 ? { kind: 'picked', uris } : { kind: 'cancelled' }
+  const photos = picked.canceled ? [] : (picked.assets ?? []).map(pickedPicture)
+  return photos.length > 0 ? { kind: 'picked', photos } : { kind: 'cancelled' }
 }
 
 let lastRead: Promise<unknown> = Promise.resolve()
@@ -84,7 +85,7 @@ export function pickRecipePhotoText(source: PhotoSource): Promise<PhotoImportRes
     recogniser: oneAtATime(getTextRecognition()),
     pick: async (from) => {
       const picked = await pickPhotos(from, 1)
-      return picked.kind === 'picked' ? { kind: 'picked', uri: picked.uris[0] } : picked
+      return picked.kind === 'picked' ? { kind: 'picked', uri: picked.photos[0].uri } : picked
     },
     discard,
   }
@@ -92,7 +93,7 @@ export function pickRecipePhotoText(source: PhotoSource): Promise<PhotoImportRes
 }
 
 export type PagePhotosResult =
-  | { kind: 'picked'; uris: string[] }
+  | { kind: 'picked'; photos: PickedPicture[] }
   | { kind: 'cancelled' }
   | { kind: 'unavailable' | 'denied' | 'error'; message: string }
 
@@ -109,12 +110,12 @@ export async function pickPagePhotos(source: PhotoSource, limit: number): Promis
 }
 
 /** Removes picked photos that no page session took. */
-export function discardPagePhotos(uris: readonly string[]): void {
-  uris.forEach(discard)
+export function discardPagePhotos(photos: readonly PickedPicture[]): void {
+  photos.forEach((p) => discard(p.uri))
 }
 
-/** A page session that reads with Apple Vision and removes the real files. */
-export function openPhotoPages(): PhotoPages {
+/** A page session that reads with Apple Vision and removes the real files. `keep` says whether they stay after reading. */
+export function openPhotoPages(keep?: () => boolean): PhotoPages {
   return createPhotoPages({
     read: async (uri) => {
       const recogniser = oneAtATime(getTextRecognition())
@@ -122,6 +123,7 @@ export function openPhotoPages(): PhotoPages {
       return readPhotoText(uri, recogniser)
     },
     discard,
+    keep,
   })
 }
 

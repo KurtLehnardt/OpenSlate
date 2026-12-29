@@ -9,7 +9,8 @@ vi.mock('expo-secure-store', () => ({}))
 const { createAiGuard } = await import('./guard')
 const { AI_TIMEOUT_MS } = await import('./deadline')
 const { promptFor } = await import('./payload')
-const { PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, SERVICES, fakeFetch, http, openGate } = await import('./testing/fakes')
+const { CARD_ANSWER, FOODS_ANSWER, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, SERVICES, fakeFetch, http, openGate } = await import('./testing/fakes')
+const { TAGGED, base64Of } = await import('../testing/jpegs')
 import type { AiErrorCode } from './errors'
 import { providerOf, type AiResponse, type PlanPayload } from './types'
 
@@ -56,11 +57,37 @@ describe.each(SERVICES)('$name', (service) => {
     })
 
     it('a photo that a parent approved, and no other', async () => {
-      const { writer, sent } = open(service.answer({ foods: ['eggs'] }))
+      const { writer, sent } = open(service.answer(FOODS_ANSWER))
       expect(await writer.readPhoto!({ ...PHOTO, approved: false }, live())).toMatchObject({ code: 'photo_not_sendable' })
       expect(sent).toHaveLength(0)
-      expect(await writer.readPhoto!(PHOTO, live())).toMatchObject({ ok: true, value: ['eggs'] })
+      expect(await writer.readPhoto!(PHOTO, live())).toMatchObject({ ok: true, value: FOODS_ANSWER })
       expect(sent[0].init.body).toContain(PHOTO.jpegBase64)
+      expect(sent).toHaveLength(1)
+    })
+
+    it('all pages of a recipe in one request, and none when one page may not go', async () => {
+      const { writer, sent } = open(service.answer(CARD_ANSWER))
+      const tagged = { ...PHOTO, jpegBase64: base64Of(TAGGED) }
+      for (const page of [{ ...PHOTO, approved: false }, tagged]) {
+        expect(await writer.readRecipe!([PHOTO, page], live())).toMatchObject({ code: 'photo_not_sendable' })
+      }
+      expect(sent).toHaveLength(0)
+      expect(await writer.readRecipe!([PHOTO, PHOTO], live())).toMatchObject({ ok: true, value: CARD_ANSWER })
+      expect(sent).toHaveLength(1)
+      expect(sent[0].init.body!.split(PHOTO.jpegBase64)).toHaveLength(3)
+    })
+
+    it.each<[string, number, string, AiErrorCode]>([
+      ['does not take photos', 400, 'This model does not support image input', 'no_images'],
+      ['takes fewer photos', 400, 'Too many images provided. This model supports up to 5 images', 'too_many_images'],
+      ['finds the photo too large', 400, 'image exceeds 5 MB maximum', 'too_large'],
+      ['finds the request too large', 413, 'x', 'too_large'],
+    ])('nothing a second time when the service %s', async (_name, status, words, code) => {
+      const { writer, sent } = open(service.error(status, words))
+      expect(await writer.readRecipe!([PHOTO, PHOTO], live())).toMatchObject({ ok: false, code })
+      expect(sent).toHaveLength(1)
+      // The same words about a request without a photo mean something else.
+      if (code !== 'too_large') expect(await writer.generateJson('plan', PLAN, live())).toMatchObject({ code: 'rejected' })
     })
 
     it('nothing when the payload may not be sent', async () => {

@@ -14,6 +14,9 @@ export const AI_ERRORS = {
   not_prepared: 'OpenSlate could not put this request together, so nothing was sent.',
   /** No request was made. */
   photo_not_sendable: 'This photo was not sent, because it was not approved or is too large.',
+  /** The model or the service takes text only. Nothing is asked a second time without the photo. */
+  no_images: 'This AI model cannot read photos, so choose another model in the settings.',
+  too_many_images: 'This AI model cannot read that many photos at once, so use fewer photos or choose another model.',
   no_internet: 'The AI provider could not be reached, so check your internet connection and try again.',
   timeout: 'The AI provider took too long to answer, and this request may still be billed.',
   cancelled: 'Cancelled, but a request that was already sent may still be billed.',

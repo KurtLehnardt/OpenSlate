@@ -109,8 +109,18 @@ export function readIngredients(stored: unknown): StoredIngredient[] {
   return Array.isArray(stored) ? Array.from(stored as unknown[], readEntry) : [{ entry: stored, lines: [], unreadText: textsIn(stored), amountWords: NONE, readable: false }]
 }
 
-/** How many entries cannot be read. */
-export const unreadableEntries = (stored: unknown): number => readIngredients(stored).filter((e) => !e.readable).length
+/** What a copied recipe has in place of a word that the family's AI service could not read (lib/ai/payload.ts asks for it). */
+export const UNREAD_WORD = '[?]'
+
+/**
+ * True when all that the entry says is known. Whoever judges a recipe by its ingredients asks this and not `readable`:
+ * a line with an unread word is text, so it is stored, shown and changed as it is, but the word can be a food.
+ */
+export const isWhole = ({ readable, lines, unreadText }: StoredIngredient): boolean =>
+  readable && ![...lines, ...unreadText].some((text) => text.includes(UNREAD_WORD))
+
+/** How many entries are not known in full. */
+export const unreadableEntries = (stored: unknown): number => readIngredients(stored).filter((e) => !isWhole(e)).length
 
 /** True when an entry names something to buy, also when what stands beside it cannot be read. */
 export const hasItem = ({ entry }: StoredIngredient): boolean => isText(entry) || isText((entry as { item?: unknown } | null | undefined)?.item)

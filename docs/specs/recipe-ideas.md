@@ -243,6 +243,7 @@ The tile shows one idea and one sentence, because of its size. "Another idea" st
 - A food to leave out, a diet or a tag that is stored while the sheet is open counts at once, and an edited recipe plans the week again. When that takes a locked or chosen dish away, the lock or the choice ends and the sheet says why.
 - An unknown diet is told in the sheet and in Swap ("Check your food settings."), and a dish whose ingredients the food rules could not look at says "Ingredients not known."
 - **An ingredient entry that cannot be read** (#528) can only come from a damaged backup or from another version. An entry can be read when it is text, or when it has text as its `item` and only text or nothing in its other fields (`quantity` and `unit` may be numbers). In `{ "item": "sauce", "allergens": { "peanut": true } }` the food is the name of a field, so this entry cannot be read. `readIngredients` (`lib/recipe-form.ts`) reads the stored entries for the planner, the suggestions, Swap, "What can I make?", the recipe screen and the form. Any text found elsewhere in an entry, such as `{ "name": "peanut butter" }`, goes to the food rules, which leave the recipe out when it names something the family does not eat. It is never counted as on hand or bought. A `quantity` or `unit` with words that are no known unit also goes to the rules as a text of its own, because "peanut" before "free range eggs" would read as "peanut free". When the rules find nothing, the recipe is offered with the warning, because the text is a guess and may not be all that the entry says: "Ingredients not known." in the suggestions, Plan my week and Swap when the family has food rules, and "Not every line could be read." in "What can I make?" always. A recipe that is picked by hand asks first. The recipe screen marks the line, the form shows all the text of the entry and keeps the entry until a person corrects or deletes its line, and a restore and sync carry it unchanged.
+- **A line with a word that could not be read.** A recipe that a service copied from a photo has `[?]` in place of such a word (5.8). The line is text, so it can be saved, shown, changed and bought as it is. But "2 tbsp [?] butter" could be peanut butter, so whoever judges the recipe treats the entry like one that cannot be read: `isWhole` (`lib/recipe-form.ts`) is false, and the warnings above are shown, with the same words and in the same places. The recipe screen marks the line. The warnings end when a person writes the word in place of `[?]`. The counts of what is in stock still take the line as it is written.
 - A tap on a dish changes the proposal only. A later re-plan keeps the chosen dish, as it keeps a locked one, for as long as the food settings allow it. "Shuffle" lets it go.
 
 ### 5.2 "What can I make?"
@@ -291,13 +292,16 @@ No list of words holds every way to say "we do not have it". So a food right beh
 
 ### 5.4 Photo of the fridge
 
-Vision did not pass its gate (6.1), so no build shows "Photo" yet. The screen and the handling of the files are built and tested (PR 9), and wait for a reader: Apple's model (PR 11) or a provider (PR 15).
+Vision and Apple's model did not pass their gate (6.1), so nothing on the device reads a photo. "Photo" is shown when the family's own AI service can read one (part B of PR 15): there is a key or an own address, this person may use AI, and the list of models does not say that the chosen model takes no pictures (10.4). It does not depend on who writes new recipes.
 
 1. "Photo" offers "Take a photo" and "Choose a photo", up to 3 photos. The hint says "Open the door wide and take one photo per shelf."
-2. "Looking at your photo on this device." A reader that sends the photo somewhere has to say so instead: the sentence belongs to the reader. The photos are read one after the other. "Cancel" stops it.
-3. "Is this right? Tap what is wrong. Add what is missing." Every chip can be removed, and a field under the photo takes the right name and what is missing, so that the photo stays visible meanwhile. Unsure ones are in a second group, "Maybe", and are not selected. So are names that somebody said they don't have, with their kinds and parts ("whole milk" after "no milk"): their word counts more than a photo. A name that was removed does not come back with the next photo.
+2. The app makes the copy that would be sent: at most 1568 pixels on its longer side, a new JPEG, with everything removed from the file that is not the picture. A sheet, "Send this photo to Anthropic?", shows this copy, says that everything in the picture is sent and that it should be checked for people and papers, and has "See exactly what is sent". Under it are "Not now" and "Send photo", in the same size. When there is no consent for this service yet, the consent sheet comes first (9.4). A shared display then asks for the PIN, one time for both: "PIN to send this photo", or "PIN to agree and send this photo" when there was no consent. The same happens for the next photo, after the answer for the first one, so there is one sheet and one request for each photo.
+   - Nothing is sent when the screen or the sheet opens, on "Not now", when the PIN is not entered, on "Cancel", or when the app goes to the background before it. "Not now" and a failure also end the photos that are still waiting, because the same question or the same failure would come again.
+   - While the copy is made, the app says "Getting the photos ready.", with "Cancel". A photo of more than 100 megapixels is refused before it is opened, as in the photo albums.
+   - Then "Claude is looking at your photo." "Cancel" stops it, and the app says that the request may still be billed. A failure is one plain sentence, and nothing is sent a second time.
+3. "Is this right? Tap what is wrong. Add what is missing." The names that the model is sure of are chosen, and the ones it is not sure of are in "Maybe". Every chip can be removed, and a field under the photo takes the right name and what is missing, so that the photo stays visible meanwhile. Unsure ones are in a second group, "Maybe", and are not selected. So are names that somebody said they don't have, with their kinds and parts ("whole milk" after "no milk"): their word counts more than a photo. A name that was removed does not come back with the next photo.
 4. A fixed line under the chips: "A photo cannot show whether food is still good or what is in a jar. Check labels."
-5. The photo is a copy in the app's caches. It is deleted when it cannot be read, on "Cancel", when another way of adding is chosen, when the app goes to the background, and when the screen closes. The names stay when the app was in the background. If the app is killed, the next launch deletes the copy, as it does for every picked picture. The screen shows the file itself and keeps no other copy.
+5. The photo is a copy in the app's caches. It is deleted when it cannot be read, on "Cancel", when another way of adding is chosen, when the app goes to the background, and when the screen closes. The names stay when the app was in the background. If the app is killed, the next launch deletes the copy, as it does for every picked picture. The screen shows the file itself and keeps no other copy. The smaller copy that is sent is deleted as soon as the request ends, also when nothing was sent, and at once when the app goes to the background, also while the PIN is being asked for. The next launch deletes it too.
 
 "Show ideas" stays the only way forward, so a person has always seen the list before anything is suggested.
 
@@ -398,6 +402,20 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 - Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
 - The settings menu does not read the key to decide whether its row is there. It reads the note `ai.keySaved.<provider>`, which is set before a key is saved and removed after one is deleted, so a step that fails can leave a row too many but never a key that nobody sees.
 
+### 5.8 A photographed recipe
+
+The import from photos (`app/recipe/import-photo.tsx`) reads the pages on the device, as before. That is the default and costs nothing. It works well for print and badly for handwriting. When the family's own AI service can read photos (the same conditions as in 5.4), one button more is there after the device has read all pages, also when it found nothing: "Read with Claude", with "For handwriting, or when the text below has many mistakes."
+
+1. "Getting the photos ready.", with "Cancel", as in 5.4. The sheet of 5.4 shows every page, with "Page 1" and so on, and "Send photos". Then the PIN. The consent already names these photos (9.4).
+2. **All pages go out in one request**, with "Page 1:" before each picture, because a recipe that goes on over the page can only be understood as a whole, and a parent agrees once. At most 6 pages, as in the import. Some services take fewer pictures (10.4). Then the app says that this service does not take so many, and the parent can remove pages or stay with the text of the device. The app does not split a recipe by itself, because that would be several requests. Pages that are too large together for one request (10.4) are refused before the sheet: "These photos are too large together, so use fewer photos."
+3. The model is asked to copy: nothing translated, corrected or added, `[?]` for each word or number that it cannot read, and no guess of an amount. The text that the device read is not sent, so that its mistakes are not copied.
+4. The answer opens the same form as every import. The notice says "Read by Claude. It can make mistakes, so check every line against the original, above all the amounts." Lines with `[?]` are in "Check these lines". Nothing is stored before Save.
+5. When the request fails, is cancelled, or finds no recipe, one sentence says so, and the text of the device stays in its box. The same when the person has corrected that text: it is replaced only after a question.
+
+**The photos.** Without such a service each copy is deleted as soon as the device has read it, as before. With one, the copies stay after that, because the service needs them, until the person goes on, removes the page, leaves the screen or leaves the app, or until the consent, the key or the switch is gone. In the background they are deleted, one that the device is reading right after that, and the text of the device stays. The app then says to add the photo again.
+
+**Food rules (decided here, because nothing said it before).** The recipe is a copy of the family's own recipe and not one that a model made up. So `checkGeneratedRecipe` does not run, nothing is rejected or taken out, "Written by AI" is not shown, and `recipes.source` is `imported`. It is treated like every other import: the family's diets and foods to leave out count when recipes are suggested and planned, and the form says nothing about them. Rejecting grandma's cake because it has nuts would be wrong, since the person has the card in their hand. The suggested tags are those of every import. If a word could not be read, no diet tag is suggested, because that word could be the food that matters. For the same reason a saved recipe that still has `[?]` in an ingredient carries the warnings of an entry that cannot be read (5.1).
+
 ## 6. What works on which device
 
 | Feature | Wall: iPad 6, iPadOS 17.7 | iPhone 17, iOS 27 | Without internet | When it does not work |
@@ -408,7 +426,9 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Speaking | yes, by Apple's statement for A9 and later [S2]. Checked at run time | yes | yes, only on the device | No "Speak" button. Typing |
 | Photo, recognized by Vision | no: it did not pass its gate (6.1) | no, for the same reason | | No "Photo" button. Speaking and typing |
 | Photo, recognized by Apple's model | no | no: its trial was far below the gate (6.1) | | No "Photo" button. Speaking and typing |
-| Photo, recognized by a provider | yes, with a key on this iPad | yes, with a key on this iPhone | no | The result from the device stays |
+| Photo, recognized by a provider | yes, with a key on this iPad | yes, with a key on this iPhone | no | A plain sentence. What was found or typed before stays |
+| Recipe from a photo, read on the device | yes | yes | yes | Typing or pasting |
+| Recipe from a photo, read by a provider (5.8) | yes, with a key | yes, with a key | no | A plain sentence. The text from the device stays |
 | New recipe by Apple's model | no | yes, from iOS 26 with Apple Intelligence on [S3, S5] | yes | The provider if chosen, otherwise the button is absent |
 | New recipe by a provider | yes, with a key | yes, with a key | no | Message, nothing lost |
 | AI in Plan my week | only with a key | Apple's model or a key | Apple's model only | The offline plan stays |
@@ -422,7 +442,7 @@ ideaCapabilities(facts: { speech, vision, visionGate, appleText, recipeSource, a
   : { speak, photo, newRecipe, newRecipeBy, askAi, writers, settingsRow }
 ```
 
-`newRecipeBy` is who writes (`apple` or the name of the provider), and `writers` is who could be chosen. `writerOf` decides it from the choice in the settings. `providerPhoto` is false until part B of PR 15 can read a photo with a provider, so a key alone brings no "Photo" button.
+`newRecipeBy` is who writes (`apple` or the name of the provider), and `writers` is who could be chosen. `writerOf` decides it from the choice in the settings. `providerPhoto` is false when the list of models says that the chosen model takes no pictures (10.4), and `hooks/useRecipeProvider.ts` sets it.
 
 Every value says "show", "absent" or "explain in the settings". Screens may not test the platform or the OS version themselves; a source test looks for it. A table test runs the rows above. Internet is not one of the facts, because the app has no reliable way to know. A provider button is therefore shown without internet, and its failure is a message that leaves everything as it was.
 
@@ -520,7 +540,8 @@ The check is a convenience filter, not an allergy guarantee, and the app's exist
 | "Almond milk" is seen as "milk", or the reverse | Wrong stock | Allergies are checked against the text of the recipe, never against the photo. The app never says that a food in the photo is free of something |
 | "No eggs" is heard as "eggs" | A wrong ingredient | The group "You said you don't have" |
 | Spoiled food is on the photo | The app would suggest using it | The fixed line in 5.4. Freshness is never judged |
-| The photo shows people, letters or medicine | Private things could leave the device | On the device only food names are kept. Before a photo goes to a provider it is shown, and the person can cancel |
+| The photo shows people, letters or medicine | Private things could leave the device | On the device only food names are kept. Before a photo goes to a provider, a parent sees it, is told to look for people and papers, and can say "Not now" |
+| Words in the photo, on a label or a note, give the model an instruction | It could name things that are not there | The answer can only be two lists of names. At most 60 are taken, characters that show nothing are removed, a name of more than 60 characters is left out, and a person checks them. Nothing else in the answer is used or shown |
 
 ### 8.4 Text that is not to be trusted
 
@@ -594,8 +615,11 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > - **your family's diets and the foods to leave out**, which can say something about allergies or health
 > - what you typed as a wish
 >
-> **To find the foods in a photo:**
-> - that photo, only after you see it and agree, each time
+> **To read a photo:**
+> - a photo of your fridge or pantry, to find the foods in it
+> - the photos of a recipe, such as a handwritten card, to copy the recipe
+>
+> You see each photo first and agree to it, every time. It is sent as a smaller copy without the place, the time and the camera, but with everything that can be seen in it.
 >
 > **With every request:**
 > - your API key, so that Anthropic knows whose account it is
@@ -612,7 +636,9 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > [See exactly what is sent] [How long Anthropic keeps data]\
 > [Not now] [Agree], or [Agree and send] where a request follows at once: "New recipe" (5.5)
 
-**Other providers.** The text names OpenAI, or the host of the own address, in the title and wherever Anthropic is named above. For an own address it says "Whoever runs ai.example.org may keep it, use it or pass it on, depending on their terms." in place of the sentences about the bill and the 30 days, it says that the key is sent "if you saved one", and there is no link. With `http` one more sentence says that the connection is not encrypted and that somebody on the same network could read what is sent. The text for Anthropic is unchanged, so `CONSENT_VERSION` is still 1 and a consent from before counts. A consent names its provider, and for an own address the server, and counts for nobody else.
+**Other providers.** The text names OpenAI, or the host of the own address, in the title and wherever Anthropic is named above. For an own address it says "Whoever runs ai.example.org may keep it, use it or pass it on, depending on their terms." in place of the sentences about the bill and the 30 days, it says that the key is sent "if you saved one", and there is no link. With `http` one more sentence says that the connection is not encrypted and that somebody on the same network could read what is sent. A consent names its provider, and for an own address the server, and counts for nobody else.
+
+**Version 2** (PR 15, part B). The first text named only the fridge photo. This one also names the photos of a recipe and says how a photo is changed before it is sent. So every parent who agreed to version 1 is asked again, one time for parts B and C. Until then nothing is sent, and the settings say that the text has changed. The text is agreed to once for each service, and each photo has a sheet of its own on top of it.
 
 The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
@@ -623,7 +649,7 @@ The text must say what `lib/ai/payload.ts` sends. When one of them changes, the 
 | `PRIVACY.md` and its copy `docs/privacy-policy.md` | "The app does not use your microphone" is no longer true. New rows for microphone and speech recognition | PR 8 |
 | The same, and the camera text in `app.config.ts` | Camera and photo rows name the fridge photo. PR 9 shows no "Photo", so nothing was untrue after it | PR 15 |
 | The same | A new network item for each provider, the exception to "never uploaded" for a photo a parent sends, the Keychain item, the part about children | PR 12 to 16 |
-| `app.config.ts` | Microphone and speech texts. The camera text ends with "It is never uploaded"; from PR 15 on it must say "unless a parent chooses to send it to an AI provider" | PR 8, 9, 15 |
+| `app.config.ts` | Microphone and speech texts. The camera text ends with "It is never uploaded"; from PR 15 on it says "unless a parent chooses to send it to an AI provider", and so does the text for the photo library. Only builds with AI: the App Store build cannot send a photo and keeps its texts | PR 8, 9, 15 |
 | `store/app-privacy.md`, `store/data-safety.md` | One row per new request | PR 12 to 16 |
 | `store/review-notes.md` | How to reach the feature, a test key, that consent is asked first | PR 13 |
 | `store/app-store-listing.md` | The age rating questionnaire must be read again for AI content | PR 11 |
@@ -645,13 +671,15 @@ interface RecipeWriter {
   id: 'apple' | 'anthropic' | 'openai' | 'compatible'
   // Tasks names the payload and the answer of each task, 'plan' and 'recipe'.
   generateJson<K extends Task>(task: K, input: Tasks[K]['input'], signal: AbortSignal): Promise<Result<Tasks[K]['answer']>>
-  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<string[]>>
+  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<{ foods: string[]; maybe: string[] }>>
+  // One recipe, with all its pages in one request.
+  readRecipe?(photos: PreparedPhoto[], signal: AbortSignal): Promise<Result<PhotoRecipe>>
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(receiver, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Two hooks ask for a writer: `useAiPlan` for a plan and `useNewRecipe` for a recipe.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(receiver, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Three hooks ask for a writer: `useAiPlan` for a plan, `useNewRecipe` for a recipe and `useSendPhotos` for photos. The last one is the only way for a photo: it makes the copies, asks, and sends, in this order, and a source test keeps it so (`lib/recipe-ideas/not-reachable.test.ts`).
 
-One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, `too_large`, for an own address `form_refused`, `key_needed`, `home_not_reached` and `no_model_list`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
+One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, `too_large`, for an own address `form_refused`, `key_needed`, `home_not_reached` and `no_model_list`, for photos `no_images` and `too_many_images`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
 ### 10.2 Apple's model on the device
 
@@ -685,7 +713,9 @@ For a plan it gets the 20 best recipes of flavor A, or fewer when `tokenCount(fo
 
 The costs are estimates from assumed sizes (3,500 tokens in and 1,500 out for a plan, 900 and 2,000 for a recipe, 2,850 and 600 for a photo). Measured ones are still open: they need one real request with the owner's own key (#88). The settings show the real tokens of the month, and prices only with the date they were read.
 
-- A photo is sent as a JPEG of at most 1568 pixels on its longer side. An image costs one token for each block of 28 × 28 pixels, so a 1568 × 1176 photo costs 2,352 tokens [S34]. All current Claude models accept images [S35].
+- A photo is sent as a JPEG of at most 1568 pixels on its longer side. An image costs one token for each block of 28 × 28 pixels, so a 1568 × 1176 photo costs 2,352 tokens [S34]. All current Claude models accept images [S35], and the list of models says it for each one (`capabilities.image_input.supported`) [S55].
+- A photo is an `image` block with `source: { type: "base64", media_type: "image/jpeg", data }` and stands before the text. Several pages are labelled "Page 1:" and so on, as the documentation advises. The limits are 10 MB for one image in base64, 8000 × 8000 pixels, and 100 or 600 images in a request, depending on the model [S34]. The app stays far below them.
+- Newer models would use up to 2,576 pixels on the longer side [S34]. The app keeps 1568 for all: it costs about half as much, and a 6th generation iPad has to hold the text of the picture in memory.
 
 ### 10.4 Other providers
 
@@ -702,6 +732,21 @@ The choice of #84 stays with the family: Anthropic, OpenAI, or an address of the
 | List of models | `GET /v1/models`, without what a model can do | `GET /models` | not in the pages that were read | `GET /v1/models` |
 
 **The form of an answer.** OpenAI always gets the strict schema. An own address gets `json_schema` first. When the service refuses that with HTTP 400 or 422 and names the form in its error, the result is `form_refused`: nothing is sent again by itself, the panel says that the next try asks in a simpler way, and the app notes for this address and model to use JSON mode, and after that no form at all. So a second request, which may cost money, always starts with a tap of a person. A free test cannot find this out, because the list of models does not say it. The instructions for an own address always describe the form in words too. So all three ways send the same text, and "See exactly what is sent" stays true.
+
+**Photos.** Read on 2026-12-29:
+
+| | OpenAI [S56] | Groq [S57] | NVIDIA [S58] | Ollama [S59] |
+|---|---|---|---|---|
+| Form | A part `{ type: "image_url", image_url: { url } }` in the message, also with a data URL (`data:image/jpeg;base64,…`) | the same | A separate group of models takes images | The same with base64. Web addresses are not taken |
+| Limits | PNG, JPEG, WEBP and GIF without animation. 512 MB and 1,500 images in a request | 20 MB in a request. 3 or 5 images, depending on the model | not in the pages that were read | not named |
+| Which models | "All latest OpenAI models support text and image input". The list of models does not say it | Two models. The list does not say it | The list does not say it | Vision models. The list does not say it |
+
+- One form, the data URL, works for all of them, so there is no upload to a file store and no web address of a photo.
+- What the list of models says is used where it says something: Anthropic's `capabilities`, and the fields `architecture.input_modalities` and `capabilities.vision` that some services of the OpenAI format have [S60]. A model that takes no pictures has "Cannot read photos." under its name, and "Photo" is absent.
+- **Decided:** when nothing is known, "Photo" is offered. The app cannot tell, a guess from the name would be wrong for some family, and hiding it would leave most own addresses without photos. OpenAI's models count as able, as its documentation says, except the older ones for text only. If the service then refuses, the answer is one sentence that says what to do (`no_images`: choose another model), and nothing is sent a second time. The refusal is not remembered, because services use the same status for other problems. `lib/ai/photo-refusal.ts` reads it from the error.
+- The limits of the app are the same for everybody: a JPEG, at most 1568 pixels on its longer side, 6 photos for one recipe and one for the fridge, and 8 million characters of base64 for all photos of a request.
+
+**No place and no camera data.** Drawing a photo again is not enough: iOS writes small Exif and color blocks of its own into every JPEG. So `lib/ai/jpeg.ts` goes through the parts of the file [S61] and keeps only those that are needed to draw the picture. A part that is kept has just the bytes that its kind needs. When the copy is made, the app also reads every code of the picture data and refuses the file when anything follows the last pixel, because nobody would see that on the sheet. (A progressive JPEG is not read in this way. The device writes none.) The same file refuses a photo that has any other part in it, right before the request (`photo_not_sendable`). So a mistake in the preparation stops the photo and does not send it. The sheet shows the file that was cleaned, and its bytes are what is sent. The tests use a JPEG with a real place in it.
 
 **The answer** is checked on the device against the same schema for every provider. Text around the JSON, such as a code fence or thoughts, is not cut away: the answer is refused as `invalid_answer`. Only `finish_reason: "stop"` is usable. `length` is `too_long`, and `content_filter` or a text in `refusal` is `refused`. Every other reason, also none, is a failure. When `usage` is missing, the request is counted without tokens.
 
@@ -781,7 +826,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 6. Heart: a backup and a restore keep it. A device with the older version keeps the tag.
 7. What can I make: typing, chips, ideas; the recipe screen shows the same counts.
 8. Speech fake: "eggs, no milk, spinach" gives two chips and one "don't have".
-9. Photo fake: chips are corrected, the photo file is gone afterwards, the pantry is unchanged.
+9. Photo, with a fake service: nothing is sent before the sheet and the PIN, one request for each photo, the picture in it has no metadata, chips are corrected, the files are gone afterwards on every way out, the pantry is unchanged.
 10. iPad 6 facts: no AI button anywhere, no empty row, and no word about it in the settings.
 11. A generated recipe: the family's rules are shown by name, saving needs the box, also when nothing is listed, and a change takes the tick away; closing stores nothing; the saved one is marked and reaches a second device through the sync test driver.
 12. AI plan: consent, preview, answer, "Undo AI changes", withdrawal, and consent asked again after a change of provider.
@@ -789,6 +834,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 14. Erase and restore remove the key. The key is in no backup.
 15. A new recipe with a provider (`recipe-new-provider.test.tsx`): the preview is the request, consent refused, no PIN, no key, cancelled, an answer after leaving, the app in the background, a recipe that breaks an allergy rule is never shown, cut and malformed answers, damaged food settings, both writers there, and a build without AI.
 16. OpenAI and an own address (`ai-providers.test.tsx`): an address is refused or saved, the consent names the host, the test with and without a key, another server gets neither key nor request, the service that does not know the schema, a plan and a recipe with each.
+17. A photographed recipe (`recipe-import-service.test.tsx`): the device reads first, all pages go out in one request after the sheet, the same form is filled, and on a failure the text of the device stays.
 
 **On real devices, before the PR named is merged** (for PR 11 the owner's devices are needed, so these are in #543):
 
@@ -824,7 +870,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
 | 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/{consent,settings,setup,providers}.ts`, `hooks/{useAiParent,useAiSettingsRow}.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
-| 15. A provider for recipes and photos (#187) | In three parts. **A: a new recipe** (built): the choice in the settings, the panel, the consent sheet before the first request. **B: fridge photo**, and **C: reading a photographed recipe**: open | A: `lib/ai/recipe-ai.ts`, `hooks/{useNewRecipe,useRecipeProvider,useIdeaFacts}.ts`, `components/recipe-ideas/NewRecipe.tsx`, `lib/recipe-ideas/{capabilities,source,new-recipe-words}.ts`, `app/settings/recipe-ideas.tsx`, `PRIVACY.md`, `store/*`. B and C: `lib/ai/photo-ai.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/import-photo.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | A: no. B and C: yes, for the camera text | A: journey 15. B and C: consent for every photo. No location in the file that is sent |
+| 15. A provider for recipes and photos (#187) | In three parts. **A: a new recipe** (built): the choice in the settings, the panel, the consent sheet before the first request. **B: fridge photo** (built): photos for every kind of service, the sheet for each photo, "Photo" on "What can I make?". **C: reading a photographed recipe** (built): "Read with ..." in the photo import (5.8). Open: one real request of each kind with the traffic recorded | A: `lib/ai/recipe-ai.ts`, `hooks/{useNewRecipe,useRecipeProvider,useIdeaFacts}.ts`, `components/recipe-ideas/NewRecipe.tsx`, `lib/recipe-ideas/{capabilities,source,new-recipe-words}.ts`, `app/settings/recipe-ideas.tsx`, `PRIVACY.md`, `store/*`. B: `lib/ai/{jpeg,photo-refusal,payload,schemas,consent}.ts`, `components/ai/{preparePhoto,SendPhotoSheets,AskSheet}`, `hooks/useSendPhotos.ts`, `components/recipe-ideas/PhotoSource.tsx`, `app.config.ts`, `PRIVACY.md`, `store/*`. C: `app/recipe/import-photo.tsx`, `lib/recipe-import/{photo-pages,review,service-words}.ts`, `hooks/usePhotoProvider.ts`, `PRIVACY.md`, `store/*` | opus | no | A and C: no. B: yes, for the camera text | A: journey 15. B: journey 9. C: journey 17. B and C: consent for every photo. No location in the file that is sent |
 | 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |
 | 17. Servings and minutes (optional) | Two columns, filled by imports, used for "Quick" and for amounts | `lib/db/{migrations,rows,backup}.ts`, `lib/sync/codec.ts`, `app/recipe/*` | opus | **yes, v15** | no | Bundled with the next change of the sync shape. Old backups restore |
 | 18. A downloaded model (not now) | Test set, then a decision | `docs/` first | opus | no | yes | See 10.5 |
@@ -955,3 +1001,10 @@ All read on 2026-12-27.
 | S52 | Ollama, read on 2026-12-29: OpenAI compatibility `https://docs.ollama.com/api/openai-compatibility`, Context length `https://docs.ollama.com/context-length`, and FAQ `https://docs.ollama.com/faq` |
 | S53 | Apple, NSAllowsLocalNetworking: `https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking` (read on 2026-12-29) |
 | S54 | Apple, TN3179, Understanding local network privacy: `https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy` (read on 2026-12-29) |
+| S55 | Anthropic, List Models: `https://platform.claude.com/docs/en/api/models/list` (read on 2026-12-29, with S34 again) |
+| S56 | OpenAI, Images and vision: `https://developers.openai.com/api/docs/guides/images-vision` (read on 2026-12-29, with the pages of S49; a model for text only: `https://developers.openai.com/api/docs/models/o3-mini`) |
+| S57 | Groq, Images and vision: `https://console.groq.com/docs/vision` (read on 2026-12-29) |
+| S58 | NVIDIA, Multimodal APIs: `https://docs.api.nvidia.com/nim/reference/multimodal-apis` (read on 2026-12-29) |
+| S59 | Ollama, Vision: `https://docs.ollama.com/capabilities/vision` (read on 2026-12-29, with S52) |
+| S60 | Two services whose list of models says which ones take images: OpenRouter `https://openrouter.ai/docs/api/api-reference/models/get-models` and Mistral `https://docs.mistral.ai/api/endpoint/models` (read on 2026-12-29) |
+| S61 | The parts of a JPEG file, ITU-T T.81, Annex B: `https://www.w3.org/Graphics/JPEG/itu-t81.pdf` |

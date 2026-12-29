@@ -83,8 +83,8 @@ export function ModelPicker({
   const wanted = mayType || long ? typed.trim() : ''
   const found = all.filter((m) => m.id === chosen?.id || `${m.name} ${m.id}`.toLowerCase().includes(wanted.toLowerCase()))
   const rows = found.slice(0, MOST_ROWS)
-  const choices = rows.map((m) => ({ id: m.id, label: m.name, hint: modelNote(m.id) }))
-  const own = mayType && isModelName(wanted) && !all.some((m) => m.id === wanted) ? { id: wanted, name: wanted, images: false } : null
+  const choices = rows.map((m) => ({ id: m.id, label: m.name, hint: [m.images === 'no' ? 'Cannot read photos.' : null, modelNote(m.id)].filter(Boolean).join(' ') || null }))
+  const own = mayType && isModelName(wanted) && !all.some((m) => m.id === wanted) ? { id: wanted, name: wanted, images: 'unknown' as const } : null
   const label = mayType ? 'Name of the model' : 'Find a model'
   return (
     <View>

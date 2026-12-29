@@ -630,7 +630,11 @@ const AI_USERS = [
   'components/ai/AiConsentSheet.tsx',
   'components/ai/OwnAddressField.tsx',
   'components/ai/ProviderPicker.tsx',
+  // What a parent sees before a photo is sent. It sends nothing itself.
+  'components/ai/SendPhotoSheets.tsx',
   AI_RUNTIME,
+  // The smaller copy of a photo, without anything in the file but the picture.
+  'components/ai/preparePhoto.ts',
   // "Ask AI to change this plan": the panel shows it, and the hook asks for the PIN before every request.
   'components/meals/PlanAiPanel.tsx',
   // Development builds only: made-up families and Apple's model on this device.
@@ -643,16 +647,24 @@ const AI_USERS = [
   'hooks/useIdeaFacts.ts',
   // "New recipe from these", from Apple's model on this device or the provider. It asks for the PIN before every request.
   'hooks/useNewRecipe.ts',
+  // The service that can be asked to read a photo. It asks for nothing.
+  'hooks/usePhotoProvider.ts',
   // Whether there is a provider to choose. It asks for nothing.
   'hooks/useRecipeProvider.ts',
+  // The one way for a photo: it is shown and approved, with the PIN, before every request.
+  'hooks/useSendPhotos.ts',
   // Types of who writes.
   'lib/recipe-ideas/capabilities.ts',
   // The names of the providers and the fixed sentences.
   'lib/recipe-ideas/new-recipe-words.ts',
   // Types of the writer it is given. It cannot make one.
   'lib/recipe-ideas/new-recipe.ts',
+  // The name of the provider and a fixed sentence.
+  'lib/recipe-ideas/photo-words.ts',
   // Only whether this build has AI (lib/ai/build.ts).
   'lib/recipe-ideas/source.ts',
+  // The name of the provider and fixed sentences for the photo import.
+  'lib/recipe-import/service-words.ts',
 ]
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
 const AI_IMPORTS = new Set([
@@ -765,7 +777,7 @@ describe('the AI allowance (own key, Labs)', () => {
       Object.keys(tree)
         .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
         .sort()
-    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useRecipeProvider.ts'])
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts', 'hooks/useRecipeProvider.ts', 'hooks/useSendPhotos.ts'])
     expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
   })
 
@@ -1574,7 +1586,7 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
     expect(on.infoPlist.OpenSlateICloudContainer).toBe('iCloud.com.openslate.app')
     // Phase 5 (#281): only the flagged build's photo text names Household sharing; the unflagged one keeps its words.
     expect(on.infoPlist.NSPhotoLibraryUsageDescription).toContain("Household sharing is on: then album photos and recipe photos are also stored in the household's iCloud")
-    expect(off.infoPlist.NSPhotoLibraryUsageDescription).toContain('They stay on this device and are never uploaded.')
+    expect(off.infoPlist.NSPhotoLibraryUsageDescription).toContain('They stay on this device and are never uploaded, unless a parent chooses to send one to an AI provider.')
     expect(off.infoPlist.NSPhotoLibraryUsageDescription).not.toMatch(/iCloud|sharing/i)
     expect(without(on.infoPlist, ['CKSharingSupported', 'OpenSlateICloudContainer', 'NSPhotoLibraryUsageDescription'])).toEqual(
       without(off.infoPlist, ['NSPhotoLibraryUsageDescription'])

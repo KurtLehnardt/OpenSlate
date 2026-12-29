@@ -63,7 +63,7 @@ describe('journey 12: the first use', () => {
     await app.press('Read and agree')
     await app.press('Agree')
     await pinIfAsked(app)
-    expect(JSON.parse(kv(app, 'ai.consent')!)).toMatchObject({ provider: 'anthropic', version: 1 })
+    expect(JSON.parse(kv(app, 'ai.consent')!)).toMatchObject({ provider: 'anthropic', version: 2 })
 
     await app.type('API key', 'hello')
     await app.press('Save key')

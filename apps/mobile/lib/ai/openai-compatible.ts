@@ -13,15 +13,19 @@
  * - NVIDIA: the parameters differ from model to model. `max_tokens` is documented, `response_format` is not, and
  *   `content`, `usage` and `finish_reason` can be null.
  * - Ollama: supports `response_format` and `max_tokens`, and needs no key.
+ * - Photos: all of them take a JPEG as a `data:` address in `image_url`. Groq takes 3 or 5 of them, depending on the model.
+ *   Which model takes photos is said in the list of OpenRouter (`architecture.input_modalities`) and of Mistral
+ *   (`capabilities.vision`), and in no other. None documents an error for a model without them (photo-refusal.ts).
  * So an own address gets only what all of them know. Whether it knows the schema shows only in its answer: when it
  * refuses the form, the result is `form_refused`, and the next request, which a person starts, uses a simpler one.
  */
 import { readAddress, type OwnAddress } from './address'
 import { fail, type AiErrorCode } from './errors'
-import { isSendablePhoto, photoPrompt, promptFor, type Prompt } from './payload'
-import { SCHEMAS, readAnswer, readFoods } from './schemas'
+import { areSendablePhotos, photoParts, promptFor, type Prompt } from './payload'
+import { photoRefusal } from './photo-refusal'
+import { PHOTO_READERS, SCHEMAS, readAnswer } from './schemas'
 import { list, parse, record, send as sendTo, string, type Answer, type Connection } from './transport'
-import { isModelName, providerOf, type AnswerForm, type ModelInfo, type PreparedPhoto, type Receiver, type Result, type Task, type Tasks, type Usage } from './types'
+import { isModelName, providerOf, type AnswerForm, type ModelInfo, type PhotoAnswers, type PhotoTask, type PreparedPhoto, type ReadsImages, type Receiver, type Result, type Task, type Tasks, type Usage } from './types'
 
 const OPENAI = { base: 'https://api.openai.com/v1', origin: 'https://api.openai.com' }
 
@@ -29,8 +33,8 @@ const OPENAI = { base: 'https://api.openai.com/v1', origin: 'https://api.openai.
  * The most tokens an answer may cost, thinking included. It is lower for an own address: free plans limit the tokens of
  * a minute (Groq: 8000 for several models), and a small model at home has little room.
  */
-export const OPENAI_MAX_TOKENS: Readonly<Record<Task | 'photo', number>> = { plan: 8000, recipe: 8000, photo: 4000 }
-export const OWN_MAX_TOKENS: Readonly<Record<Task | 'photo', number>> = { plan: 4000, recipe: 4000, photo: 2000 }
+export const OPENAI_MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 8000, recipe: 8000, photo: 4000, recipe_photo: 8000 }
+export const OWN_MAX_TOKENS: Readonly<Record<Task | PhotoTask, number>> = { plan: 4000, recipe: 4000, photo: 2000, recipe_photo: 4000 }
 
 /** What a call needs. The guard gives it for one request only. */
 export interface OpenAiAccess extends Connection {
@@ -50,15 +54,18 @@ const TOO_LONG_FOR_MODEL = /context_length_exceeded|maximum context length/i
 
 /** The code for a status other than 200. The service's words are only compared here, never passed on. */
 const codeFor =
-  ({ to, key, form }: OpenAiAccess, isList: boolean) =>
+  ({ to, key, form }: OpenAiAccess, isList: boolean, photosTo: string | null) =>
   (status: number, text: string): AiErrorCode => {
     const own = providerOf(to) === 'compatible'
     const error = record(parse(text).error)
     const words = text.slice(0, 5000)
     if (isList && own && (status === 404 || status === 405 || status === 501)) return 'no_model_list'
-    if (status === 400 || status === 422) {
-      if (FORM_NOT_KEPT.test(words)) return 'invalid_answer'
-      if (own && !isList && form !== 'text' && FORM_UNKNOWN.test(words)) return 'form_refused'
+    const isBad = status === 400 || status === 422
+    if (isBad && FORM_NOT_KEPT.test(words)) return 'invalid_answer'
+    if (isBad && own && !isList && form !== 'text' && FORM_UNKNOWN.test(words)) return 'form_refused'
+    const photo = photosTo === null ? null : photoRefusal(status, words, photosTo)
+    if (photo) return photo
+    if (isBad) {
       return TOO_LONG_FOR_MODEL.test(words) ? 'too_large' : 'rejected'
     }
     if (status === 401 || status === 403) return key === null ? 'key_needed' : 'key_refused'
@@ -79,7 +86,7 @@ function isWhole(to: OwnAddress): boolean {
 }
 
 /** Sends one request, once. `path` is always one of the fixed paths below. */
-async function send(access: OpenAiAccess, method: 'GET' | 'POST', path: string, body?: object): Promise<Answer> {
+async function send(access: OpenAiAccess, method: 'GET' | 'POST', path: string, body?: object, photosTo: string | null = null): Promise<Answer> {
   const { to, key, fetchImpl, deadline } = access
   // The last look before the address is used: a wrong one is refused here, whoever handed it over.
   if (to !== 'openai' && !isWhole(to)) return fail('not_allowed')
@@ -92,7 +99,7 @@ async function send(access: OpenAiAccess, method: 'GET' | 'POST', path: string, 
       path: base.slice(origin.length) + path,
       headers: key === null ? {} : { Authorization: `Bearer ${key}` },
       body,
-      codeFor: codeFor(access, method === 'GET'),
+      codeFor: codeFor(access, method === 'GET', photosTo),
       unreachable: to !== 'openai' && to.local ? 'home_not_reached' : 'no_internet',
     }
   )
@@ -105,18 +112,18 @@ function usageOf(body: Record<string, unknown>): Usage | null {
   return counted(input) && counted(output) ? { inputTokens: input, outputTokens: output } : null
 }
 
-function askFor(form: AnswerForm, task: Task | 'photo'): object {
+function askFor(form: AnswerForm, task: Task | PhotoTask): object {
   if (form === 'text') return {}
   return { response_format: form === 'json' ? { type: 'json_object' } : { type: 'json_schema', json_schema: { name: task, strict: true, schema: SCHEMAS[task] } } }
 }
 
 /** Sends one message and reads the JSON of its answer with `read`. */
-async function ask<T>(access: OpenAiAccess, model: string, task: Task | 'photo', messages: object[], read: (raw: string) => T | undefined): Promise<Result<T>> {
+async function ask<T>(access: OpenAiAccess, model: string, task: Task | PhotoTask, messages: object[], read: (raw: string) => T | undefined): Promise<Result<T>> {
   const body =
     access.to === 'openai'
       ? { model, max_completion_tokens: OPENAI_MAX_TOKENS[task], store: false, messages, ...askFor('schema', task) }
       : { model, max_tokens: OWN_MAX_TOKENS[task], messages, ...askFor(access.form, task) }
-  const answer = await send(access, 'POST', '/chat/completions', body)
+  const answer = await send(access, 'POST', '/chat/completions', body, task in PHOTO_READERS ? model : null)
   if (!answer.ok) return answer
   const usage = usageOf(answer.body)
   const choice = record(list(answer.body.choices)[0])
@@ -151,10 +158,12 @@ export async function openAiJson<K extends Task>(access: OpenAiAccess, model: st
   return ask(access, model, task, messages, (raw) => readAnswer(task, raw, input))
 }
 
-export async function openAiPhoto(access: OpenAiAccess, model: string, photo: PreparedPhoto): Promise<Result<string[]>> {
-  if (!isSendablePhoto(photo)) return fail('photo_not_sendable')
-  const image = { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${photo.jpegBase64}` } }
-  return ask(access, model, 'photo', [{ role: 'user', content: [image, { type: 'text', text: photoPrompt(providerOf(access.to)) }] }], readFoods)
+export async function openAiPhotos<K extends PhotoTask>(access: OpenAiAccess, model: string, task: K, photos: readonly PreparedPhoto[]): Promise<Result<PhotoAnswers[K]>> {
+  if (!areSendablePhotos(task, photos)) return fail('photo_not_sendable')
+  const content = photoParts(task, photos.length, providerOf(access.to)).map((part) =>
+    'text' in part ? { type: 'text', text: part.text } : { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${photos[part.photo].jpegBase64}` } }
+  )
+  return ask(access, model, task, [{ role: 'user', content }], PHOTO_READERS[task])
 }
 
 /**
@@ -164,6 +173,17 @@ export async function openAiPhoto(access: OpenAiAccess, model: string, photo: Pr
 const canAnswer = (id: string) =>
   /^(?:ft:)?(?:gpt-(?:4o|4\.1|[5-9]|[1-9]\d)|o[1-9])(?![a-z0-9])/.test(id) && !/audio|realtime|transcribe|tts|image|search|codex|deep-research|embedding/.test(id)
 
+/** "All latest OpenAI models support text and image input". The two small ones of the first years did not. */
+const openAiReads = (id: string): ReadsImages => (/^(?:ft:)?o[13]-mini/.test(id) ? 'no' : 'yes')
+
+/** What an entry of another list says about photos. */
+function saidOf(entry: Record<string, unknown>): ReadsImages {
+  const inputs = record(entry.architecture).input_modalities
+  if (Array.isArray(inputs)) return inputs.includes('image') ? 'yes' : 'no'
+  const { vision } = record(entry.capabilities)
+  return typeof vision === 'boolean' ? (vision ? 'yes' : 'no') : 'unknown'
+}
+
 /** The models at this address. It costs nothing, so it is also the test of a key and of an address. */
 export async function openAiModels(access: OpenAiAccess): Promise<Result<ModelInfo[]>> {
   const answer = await send(access, 'GET', '/models')
@@ -172,11 +192,11 @@ export async function openAiModels(access: OpenAiAccess): Promise<Result<ModelIn
   const own = access.to !== 'openai'
   // Ollama says null when it has no model.
   if (!Array.isArray(data) && data !== null) return fail(own ? 'no_model_list' : 'invalid_answer')
-  const ids = list(data)
-    .map(record)
-    .filter((m) => m.active !== false)
-    .map((m) => m.id)
-    .filter(isModelName)
-    .filter((id) => own || canAnswer(id))
-  return { ok: true, value: [...new Set(ids)].sort().map((id) => ({ id, name: id, images: false })), usage: null }
+  const models = new Map<string, ModelInfo>()
+  for (const entry of list(data).map(record)) {
+    const { id } = entry
+    if (entry.active === false || !isModelName(id) || models.has(id)) continue
+    if (own || canAnswer(id)) models.set(id, { id, name: id, images: own ? saidOf(entry) : openAiReads(id) })
+  }
+  return { ok: true, value: [...models.keys()].sort().map((id) => models.get(id)!), usage: null }
 }
