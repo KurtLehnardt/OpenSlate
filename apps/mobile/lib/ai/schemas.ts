@@ -14,7 +14,7 @@
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
  */
 import { PLAN_SLOTS } from '@skylite/shared'
-import { WEEKDAYS, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
+import { WEEKDAYS, type PhotoAnswers, type PhotoRecipe, type PhotoTask, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
 
 export const MAX_ALIASES = 60
 export const ALIASES: readonly string[] = Array.from({ length: MAX_ALIASES }, (_, i) => `r${i + 1}`)
@@ -28,6 +28,9 @@ export const MAX_LINE_CHARS = 500
 export const MAX_TITLE_CHARS = 100
 export const MAX_FOODS = 60
 export const MAX_FOOD_CHARS = 60
+/** A recipe on up to six photographed pages. It is a copy, so it can be longer than one that a model makes up. */
+export const MAX_COPIED_LINES = 100
+export const MAX_COPIED_CHARS = 1000
 
 const text = { type: 'string' } as const
 const words = (values: readonly string[]) => ({ type: 'string', enum: [...values] })
@@ -39,12 +42,13 @@ const object = (properties: Record<string, object>) => ({
   additionalProperties: false,
 })
 
-export const SCHEMAS: Readonly<Record<Task | 'photo', object>> = {
+export const SCHEMAS: Readonly<Record<Task | PhotoTask, object>> = {
   plan: object({
     choices: list(object({ weekday: words(WEEKDAYS), meal: words(PLAN_SLOTS), recipe: words(ALIASES) })),
   }),
   recipe: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
   photo: object({ foods: list(text) }),
+  recipe_photo: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
 }
 
 type Reader<T> = (v: unknown) => T | undefined
@@ -133,3 +137,28 @@ export function readAnswer<K extends Task>(task: K, raw: string, input: Tasks[K]
 export function readFoods(raw: string): string[] | undefined {
   return every(exact(json(raw), ['foods'])?.foods, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
 }
+
+/**
+ * A line of a copy. A card has line ends inside a step, so they become spaces here instead of spoiling the whole answer,
+ * and characters that show nothing are taken out. An empty text is valid.
+ */
+const copied =
+  (max: number): Reader<string> =>
+  (v) => {
+    if (typeof v !== 'string' || v.length > max) return undefined
+    return v.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim()
+  }
+
+/** The recipe in a photo, or undefined when the answer is not exactly valid. One without any text is valid: there was none. */
+export function readPhotoRecipe(raw: string): PhotoRecipe | undefined {
+  const o = exact(json(raw), ['title', 'description', 'ingredients', 'steps'])
+  const title = copied(MAX_COPIED_CHARS)(o?.title)
+  const description = copied(MAX_COPIED_CHARS)(o?.description)
+  const lines = (v: unknown) => every(v, 0, MAX_COPIED_LINES, copied(MAX_COPIED_CHARS))?.filter((l) => l !== '')
+  const ingredients = lines(o?.ingredients)
+  const steps = lines(o?.steps)
+  return title !== undefined && description !== undefined && ingredients && steps ? { title, description, ingredients, steps } : undefined
+}
+
+/** How the answer about a photo is read. */
+export const PHOTO_READERS: { readonly [K in PhotoTask]: (raw: string) => PhotoAnswers[K] | undefined } = { photo: readFoods, recipe_photo: readPhotoRecipe }

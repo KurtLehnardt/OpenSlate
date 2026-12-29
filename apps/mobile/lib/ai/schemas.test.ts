@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AI_ERRORS, fail, type AiErrorCode } from './errors'
-import { ALIASES, SCHEMAS, readAnswer, readFoods } from './schemas'
-import { PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER } from './testing/fakes'
+import { ALIASES, SCHEMAS, readAnswer, readFoods, readPhotoRecipe } from './schemas'
+import { CARD_ANSWER, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER } from './testing/fakes'
 import { WEEKDAYS } from './types'
 
 /** 60 recipes were offered, unless a test says otherwise. */
@@ -111,6 +111,31 @@ describe('reading a recipe', () => {
     ['a field nobody asked for', { ...RECIPE_ANSWER, storage: 'Keeps for a week' }],
   ])('throws away %s', (_name, v) => {
     expect(recipe(v)).toBeUndefined()
+  })
+})
+
+describe('reading a recipe from a photo', () => {
+  const read = (v: unknown) => readPhotoRecipe(JSON.stringify(v))
+  it('reads a copy with parts that are not there, and nothing at all when there was no recipe', () => {
+    expect(read(CARD_ANSWER)).toEqual(CARD_ANSWER)
+    const none = { title: '', description: '', ingredients: [], steps: [] }
+    expect(read(none)).toEqual(none)
+  })
+  it('makes one line of each part and leaves out what shows nothing', () => {
+    const v = { title: ' Plum\ncake ', description: 'Serves\t4', ingredients: ['2 eg\u200bgs', ' \n '], steps: ['Mix.\r\nBake.\u0007'] }
+    expect(read(v)).toEqual({ title: 'Plum cake', description: 'Serves 4', ingredients: ['2 eggs'], steps: ['Mix. Bake.'] })
+  })
+  it.each<[string, unknown]>([
+    ['a field nobody asked for', { ...CARD_ANSWER, allergens: 'none' }],
+    ['a missing field', { title: 'x', ingredients: [], steps: [] }],
+    ['a title that is no text', { ...CARD_ANSWER, title: null }],
+    ['101 steps', { ...CARD_ANSWER, steps: Array(101).fill('Stir.') }],
+    ['a line of 1001 characters', { ...CARD_ANSWER, ingredients: ['a'.repeat(1001)] }],
+    ['a title of 1001 characters', { ...CARD_ANSWER, title: 'a'.repeat(1001) }],
+    ['ingredients as objects', { ...CARD_ANSWER, ingredients: [{ name: 'eggs' }] }],
+    ['the recipe in a list', [CARD_ANSWER]],
+  ])('throws away %s', (_name, v) => {
+    expect(read(v)).toBeUndefined()
   })
 })
 

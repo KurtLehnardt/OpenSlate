@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { startDeadline, type Deadline } from './deadline'
 import type { AiErrorCode } from './errors'
-import { OPENAI_MAX_TOKENS, OWN_MAX_TOKENS, openAiJson, openAiModels, openAiPhoto, type OpenAiAccess } from './openai-compatible'
+import { OPENAI_MAX_TOKENS, OWN_MAX_TOKENS, openAiJson, openAiModels, openAiPhotos, type OpenAiAccess } from './openai-compatible'
 import { SCHEMAS } from './schemas'
-import { HOME, OWN, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, completion, fakeFetch, http, openAiError } from './testing/fakes'
+import { HOME, OWN, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, CARD_ANSWER, completion, fakeFetch, http, openAiError } from './testing/fakes'
 import { isModelName, type AiResponse, type AnswerForm } from './types'
 
 const deadlines: Deadline[] = []
@@ -57,10 +57,21 @@ describe('what is sent', () => {
     expect(await openAiJson(recipe.a, 'a-model', 'recipe', RECIPE)).toMatchObject({ ok: true })
     expect(recipe.sent[0].init.body).toContain('{\\"title\\":\\"text\\",\\"description\\":\\"text\\",\\"ingredients\\":')
     const photo = access(completion({ foods: ['eggs'] }))
-    expect(await openAiPhoto(photo.a, 'a-model', PHOTO)).toMatchObject({ ok: true, value: ['eggs'] })
+    expect(await openAiPhotos(photo.a, 'a-model', 'photo', [PHOTO])).toMatchObject({ ok: true, value: ['eggs'] })
     const [message] = (JSON.parse(photo.sent[0].init.body!) as { messages: Array<{ content: Array<Record<string, unknown>> }> }).messages
     expect(message.content[0]).toEqual({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${PHOTO.jpegBase64}` } })
     expect(message.content[1].text).toContain('{"foods":["text","text"]}')
+  })
+
+  it('the pages of a recipe in one message, each after its number, and the form in words', async () => {
+    const { a, sent } = access(completion(CARD_ANSWER))
+    expect(await openAiPhotos(a, 'a-model', 'recipe_photo', [PHOTO, PHOTO, PHOTO])).toMatchObject({ ok: true, value: CARD_ANSWER })
+    expect(sent).toHaveLength(1)
+    const { messages, max_tokens } = JSON.parse(sent[0].init.body!) as { max_tokens: number; messages: Array<{ content: Array<{ type: string; text?: string }> }> }
+    expect(messages).toHaveLength(1)
+    expect(messages[0].content.map((b) => (b.type === 'text' ? b.text!.slice(0, 7) : b.type))).toEqual(['Page 1:', 'image_url', 'Page 2:', 'image_url', 'Page 3:', 'image_url', 'Copy th'])
+    expect(messages[0].content.at(-1)!.text).toContain('{"title":"text","description":"text","ingredients":["text","text"],"steps":["text","text"]}')
+    expect(max_tokens).toBe(OWN_MAX_TOKENS.recipe_photo)
   })
 
   it.each([
@@ -147,6 +158,29 @@ describe('the models', () => {
     expect(await ids([...all('openai/gpt-oss-120b', 'llama3.2:3b', 'llama3.2:3b', 'a b', '<b>', 7), { id: 'old', active: false }, { id: 'new', active: true }, null])).toEqual(['llama3.2:3b', 'new', 'openai/gpt-oss-120b'])
     expect(await ids(null)).toEqual([])
     expect(await ids('x')).toBe('no_model_list')
+  })
+
+  it('of an own address read photos when the list says so, and nobody knows when it says nothing', async () => {
+    const { a } = access(
+      http(200, {
+        data: [
+          { id: 'a', architecture: { input_modalities: ['text', 'image'] } },
+          { id: 'b', architecture: { input_modalities: ['text'] } },
+          { id: 'c', capabilities: { vision: true } },
+          { id: 'd', capabilities: { vision: false } },
+          { id: 'e-vision' },
+          { id: 'f', architecture: { input_modalities: 'image' }, capabilities: ['vision'] },
+        ],
+      })
+    )
+    const r = await openAiModels(a)
+    expect(r.ok && r.value.map((m) => m.images)).toEqual(['yes', 'no', 'yes', 'no', 'unknown', 'unknown'])
+  })
+
+  it('of OpenAI all read photos, but for the small ones of the first years', async () => {
+    const { a } = access(http(200, { data: all('gpt-6.2-sol', 'o3', 'o3-mini', 'o4-mini') }), { to: 'openai' })
+    const r = await openAiModels(a)
+    expect(r.ok && r.value.map((m) => [m.id, m.images])).toEqual([['gpt-6.2-sol', 'yes'], ['o3', 'yes'], ['o3-mini', 'no'], ['o4-mini', 'yes']])
   })
 
   it('of OpenAI are those that can answer with a schema', async () => {

@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { bytesOfBase64, plainJpegSize, withoutMetadata } from './jpeg'
+import { EXIF_BLOCK, PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from './testing/jpegs'
+
+const words = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
+const JFIF = block(0xe0, 'JFIF\0\x01\x01\0\0\x01\0\x01\0\0')
+const ADOBE = block(0xee, 'Adobe\0\x64\0\0\0\0\x01')
+
+/** Everything a camera, a phone or a program puts into a file besides the picture. */
+const MORE: Record<string, Uint8Array> = {
+  'Exif with the place, the time and the camera': EXIF_BLOCK,
+  XMP: block(0xe1, 'http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>PRIVATE</x:xmpmeta>'),
+  'IPTC, which can hold names and places': block(0xed, 'Photoshop 3.0\x008BIM\x04\x04PRIVATE'),
+  'a colour profile': block(0xe2, 'ICC_PROFILE\0\x01\x01PRIVATE'),
+  'the list of more pictures in the file': block(0xe2, 'MPF\0PRIVATE'),
+  'a comment': block(0xfe, 'PRIVATE'),
+  'a block of a maker': block(0xe7, 'PRIVATE'),
+  'a small picture in the first block': block(0xe0, 'JFIF\0\x01\x01\0\0\x01\0\x01\x01\x01PRI'),
+  'an extension of the first block': block(0xe0, 'JFXX\0\x10PRIVATE'),
+  'something that calls itself Adobe': block(0xee, 'Adobe PRIVATE'),
+}
+
+describe('the test pictures', () => {
+  it('really have what must not be sent', () => {
+    expect(words(TAGGED)).toContain('ExampleCam')
+    expect(words(TAGGED)).toContain('2026:12:24 18:00:00')
+    expect(plainJpegSize(PLAIN)).toEqual({ width: 16, height: 12 })
+  })
+})
+
+describe('withoutMetadata', () => {
+  it.each(Object.entries(MORE))('takes out %s and leaves the picture as it was', (_name, more) => {
+    const file = pictureWith(JFIF, more)
+    expect(plainJpegSize(file)).toBeNull()
+    const plain = withoutMetadata(file)!
+    expect(plain).toEqual(pictureWith(JFIF))
+    expect(plainJpegSize(plain)).toEqual({ width: 16, height: 12 })
+  })
+
+  it('takes out several, in whatever order, and what stands between the tables', () => {
+    const [first, second, ...rest] = Object.values(MORE)
+    const tables = PLAIN.subarray(2)
+    const table = tables.subarray(0, 2 + ((tables[2] << 8) | tables[3]))
+    const file = joined([0xff, 0xd8], first, table, second, ...rest, tables.subarray(table.length))
+    expect(withoutMetadata(file)).toEqual(PLAIN)
+  })
+
+  it('takes out what follows the picture, such as a second one with its own place', () => {
+    const file = joined(PLAIN, TAGGED)
+    expect(plainJpegSize(file)).toBeNull()
+    expect(withoutMetadata(file)).toEqual(PLAIN)
+  })
+
+  it('keeps what a picture needs', () => {
+    const file = pictureWith(JFIF, ADOBE)
+    expect(withoutMetadata(file)).toEqual(file)
+    expect(withoutMetadata(PLAIN)).toEqual(PLAIN)
+  })
+
+  it('reads a progressive picture, which has its data in several parts', () => {
+    const progressive = bytesOfBase64(PROGRESSIVE)!
+    expect(plainJpegSize(progressive)).toEqual({ width: 16, height: 12 })
+    expect(withoutMetadata(joined(progressive.subarray(0, 2), EXIF_BLOCK, progressive.subarray(2)))).toEqual(progressive)
+  })
+
+  it.each<[string, Uint8Array]>([
+    ['nothing', new Uint8Array()],
+    ['a PNG', new Uint8Array([0x89, 0x50, 0x4e, 0x47])],
+    ['only the start', new Uint8Array([0xff, 0xd8])],
+    ['a start and an end without a picture', new Uint8Array([0xff, 0xd8, 0xff, 0xd9])],
+    ['a file that was cut off', PLAIN.subarray(0, PLAIN.length - 2)],
+    ['a file that was cut off in a table', PLAIN.subarray(0, 40)],
+    ['a block that says it is longer than the file', joined([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff], PLAIN.subarray(2))],
+    ['words between the blocks', joined([0xff, 0xd8], [0x41], PLAIN.subarray(2))],
+  ])('gives nothing for %s', (_name, bytes) => {
+    expect(withoutMetadata(bytes)).toBeNull()
+    expect(plainJpegSize(bytes)).toBeNull()
+  })
+})
+
+describe('bytesOfBase64', () => {
+  it('gives the same bytes as Node', () => {
+    for (const bytes of [PLAIN, TAGGED, sized(1568, 1176), PLAIN.subarray(0, 7), PLAIN.subarray(0, 8), PLAIN.subarray(0, 9)]) {
+      expect(bytesOfBase64(base64Of(bytes))).toEqual(Uint8Array.from(bytes))
+    }
+  })
+  it.each(['', '====', 'AAA', 'AA=A', 'AAAA AAAA', 'AAA"', 'data:image/jpeg;base64,AAAA'])('gives nothing for %j', (text) => {
+    expect(bytesOfBase64(text)).toBeNull()
+  })
+})
+
+const PROGRESSIVE =
+  '/9j/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wgARCAAMABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAABAP/xAAVAQEBAAAAAAAAAAAAAAAAAAAAAv/aAAwDAQACEAMQAAABJdCE/wD/xAAWEAEBAQAAAAAAAAAAAAAAAAABAAL/2gAIAQEAAQUCMRiCC//EABYRAQEBAAAAAAAAAAAAAAAAAAMAAf/aAAgBAwEBPwEV2//EABYRAAMAAAAAAAAAAAAAAAAAAAACA//aAAgBAgEBPwFqH//EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEABj8CH//EABYQAQEBAAAAAAAAAAAAAAAAAAABEP/aAAgBAQABPyHPmm//2gAMAwEAAgADAAAAEHf/xAAVEQEBAAAAAAAAAAAAAAAAAAAAIf/aAAgBAwEBPxCR/8QAFREBAQAAAAAAAAAAAAAAAAAAAAH/2gAIAQIBAT8Qo//EABYQAQEBAAAAAAAAAAAAAAAAAABRYf/aAAgBAQABPxDBghQv/9k='

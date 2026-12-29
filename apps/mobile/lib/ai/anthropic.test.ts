@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_TOKENS, anthropicJson, anthropicModels, anthropicPhoto, isModelId } from './anthropic'
+import { MAX_TOKENS, anthropicJson, anthropicModels, anthropicPhotos, isModelId } from './anthropic'
 import { AI_TIMEOUT_MS, startDeadline, type Deadline } from './deadline'
 import type { AiErrorCode } from './errors'
+import { photoPrompt } from './payload'
 import { SCHEMAS } from './schemas'
-import { DUMMY_KEY, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, apiError, fakeFetch, http, message } from './testing/fakes'
+import { CARD_ANSWER, DUMMY_KEY, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, apiError, fakeFetch, http, message } from './testing/fakes'
 import type { AnthropicAccess } from './anthropic'
 import type { AiFetch, AiResponse, PlanPayload } from './types'
 
@@ -58,15 +59,25 @@ describe('what is sent', () => {
 
   it('sends a photo as a JPEG before the question', async () => {
     const f = fakeFetch(message({ foods: ['eggs'] }))
-    expect(await anthropicPhoto(access(f.fetchImpl), MODEL, PHOTO)).toMatchObject({ ok: true, value: ['eggs'] })
+    expect(await anthropicPhotos(access(f.fetchImpl), MODEL, 'photo', [PHOTO])).toMatchObject({ ok: true, value: ['eggs'] })
     const [image, question] = JSON.parse(f.sent[0].init.body!).messages[0].content
     expect(image).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: PHOTO.jpegBase64 } })
     expect(question.type).toBe('text')
   })
 
+  it('sends the pages of a recipe in one message, each after its number', async () => {
+    const f = fakeFetch(message(CARD_ANSWER))
+    expect(await anthropicPhotos(access(f.fetchImpl), MODEL, 'recipe_photo', [PHOTO, PHOTO])).toMatchObject({ ok: true, value: CARD_ANSWER })
+    expect(f.sent).toHaveLength(1)
+    const body = JSON.parse(f.sent[0].init.body!)
+    expect(body.messages).toHaveLength(1)
+    expect(body.messages[0].content.map((b: { type: string; text?: string }) => b.text ?? b.type)).toEqual(['Page 1:', 'image', 'Page 2:', 'image', photoPrompt('recipe_photo', 'anthropic')])
+    expect(body.output_config.format.schema).toEqual(SCHEMAS.recipe_photo)
+  })
+
   it('does not send a photo nobody approved', async () => {
     const f = fakeFetch(message({ foods: [] }))
-    expect(await anthropicPhoto(access(f.fetchImpl), MODEL, { ...PHOTO, approved: false })).toMatchObject({ code: 'photo_not_sendable' })
+    expect(await anthropicPhotos(access(f.fetchImpl), MODEL, 'photo', [{ ...PHOTO, approved: false }])).toMatchObject({ code: 'photo_not_sendable' })
     expect(f.sent).toHaveLength(0)
   })
 })
@@ -210,8 +221,8 @@ describe('the models', () => {
     expect(await result).toMatchObject({
       ok: true,
       value: [
-        { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: true },
-        { id: 'blind', name: 'Claude', images: false },
+        { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: 'yes' },
+        { id: 'blind', name: 'Claude', images: 'no' },
       ],
     })
     expect(sent[0]).toMatchObject({ url: 'https://api.anthropic.com/v1/models?limit=1000', init: { method: 'GET' } })

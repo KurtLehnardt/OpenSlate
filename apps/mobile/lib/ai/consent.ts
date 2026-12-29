@@ -60,8 +60,12 @@ export function consentText(to: Receiver): ConsentText {
         ],
       },
       {
-        heading: 'To find the foods in a photo',
-        lines: [{ text: 'that photo, only after you see it and agree, each time', covers: ['photo.image'] }],
+        heading: 'To read a photo',
+        lines: [
+          { text: 'a photo of your fridge or pantry, to find the foods in it', covers: ['photo.image'] },
+          { text: 'the photos of a recipe, such as a handwritten card, to copy the recipe', covers: ['recipe_photo.image'] },
+        ],
+        after: 'You see each photo first and agree to it, every time. It is sent as a smaller copy without the place, the time and the camera, but with everything that can be seen in it.',
       },
       {
         heading: 'With every request',
@@ -117,7 +121,8 @@ export function examplePreviews(to: Receiver): RequestPreview[] {
   return [
     previewOf('To change your plan', promptFor('plan', EXAMPLE_PLAN, provider)),
     previewOf('To write a new recipe', promptFor('recipe', EXAMPLE_RECIPE, provider)),
-    // The only text of a photo request. No example is needed: nothing of the family is in it.
-    { heading: 'To find the foods in a photo, sent with the photo', text: photoPrompt(provider) },
+    // The question of a photo request. No example is needed: nothing of the family is in it.
+    { heading: 'To find the foods in a photo, sent with the photo', text: photoPrompt('photo', provider) },
+    { heading: 'To copy a recipe from photos, sent with the photos', text: photoPrompt('recipe_photo', provider) },
   ]
 }
