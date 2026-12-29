@@ -4,7 +4,7 @@ import { startDeadline, type Deadline } from './deadline'
 import type { AiErrorCode } from './errors'
 import { OPENAI_MAX_TOKENS, OWN_MAX_TOKENS, openAiJson, openAiModels, openAiPhotos, type OpenAiAccess } from './openai-compatible'
 import { SCHEMAS } from './schemas'
-import { HOME, OWN, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, CARD_ANSWER, completion, fakeFetch, http, openAiError } from './testing/fakes'
+import { HOME, OWN, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, CARD_ANSWER, FOODS_ANSWER, completion, fakeFetch, http, openAiError } from './testing/fakes'
 import { isModelName, type AiResponse, type AnswerForm } from './types'
 
 const deadlines: Deadline[] = []
@@ -56,11 +56,11 @@ describe('what is sent', () => {
     const recipe = access(completion(RECIPE_ANSWER))
     expect(await openAiJson(recipe.a, 'a-model', 'recipe', RECIPE)).toMatchObject({ ok: true })
     expect(recipe.sent[0].init.body).toContain('{\\"title\\":\\"text\\",\\"description\\":\\"text\\",\\"ingredients\\":')
-    const photo = access(completion({ foods: ['eggs'] }))
-    expect(await openAiPhotos(photo.a, 'a-model', 'photo', [PHOTO])).toMatchObject({ ok: true, value: ['eggs'] })
+    const photo = access(completion(FOODS_ANSWER))
+    expect(await openAiPhotos(photo.a, 'a-model', 'photo', [PHOTO])).toMatchObject({ ok: true, value: FOODS_ANSWER })
     const [message] = (JSON.parse(photo.sent[0].init.body!) as { messages: Array<{ content: Array<Record<string, unknown>> }> }).messages
     expect(message.content[0]).toEqual({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${PHOTO.jpegBase64}` } })
-    expect(message.content[1].text).toContain('{"foods":["text","text"]}')
+    expect(message.content[1].text).toContain('{"foods":["text","text"],"maybe":["text"]}')
   })
 
   it('the pages of a recipe in one message, each after its number, and the form in words', async () => {

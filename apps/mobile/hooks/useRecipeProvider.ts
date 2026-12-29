@@ -11,9 +11,9 @@ import { KV_TABLE } from '../lib/db/kv';
 import { logError } from '../lib/logger';
 import type { IdeaFacts } from '../lib/recipe-ideas/capabilities';
 
-export type ProviderFacts = Pick<IdeaFacts, 'provider' | 'labs' | 'consent'>;
+export type ProviderFacts = Pick<IdeaFacts, 'provider' | 'providerPhoto' | 'labs' | 'consent'>;
 
-const NONE: ProviderFacts = Object.freeze({ provider: null, labs: false, consent: false });
+const NONE: ProviderFacts = Object.freeze({ provider: null, providerPhoto: false, labs: false, consent: false });
 
 async function readFacts(): Promise<ProviderFacts> {
   const d = await getDb();
@@ -21,12 +21,15 @@ async function readFacts(): Promise<ProviderFacts> {
   const to = await readAiReceiver(d);
   if (!to) return { ...NONE, labs: true };
   const consent = consentState(await readAiConsent(d), to) === 'given';
+  const model = await readAiModel(d, to);
+  // Most lists of an own address do not say what a model reads. Then the photo is offered, and the service answers.
+  const ready = { labs: true, consent, provider: to, providerPhoto: model !== null && model.images !== 'no' };
   // An own address may have no key. It is ready when a model is chosen.
-  if (!needsKey(to)) return { labs: true, consent, provider: (await readAiModel(d, to)) ? to : null };
+  if (!needsKey(to)) return model ? ready : { ...NONE, labs: true, consent };
   // The note first: without it the Keychain is not touched. A key that did not come along to a new phone leaves only the note.
   if (!(await mayHaveAiKey(d, providerOf(to)))) return { ...NONE, labs: true, consent };
   const key = await aiKeys.lastFour(to);
-  return { labs: true, consent, provider: key.ok && key.value !== null ? to : null };
+  return key.ok && key.value !== null ? ready : { ...NONE, labs: true, consent };
 }
 
 /**

@@ -140,14 +140,22 @@ describe('reading a recipe from a photo', () => {
 })
 
 describe('reading the foods of a photo', () => {
-  it('reads names, and an empty list', () => {
-    expect(readFoods('{"foods":["eggs","milk"]}')).toEqual(['eggs', 'milk'])
-    expect(readFoods('{"foods":[]}')).toEqual([])
+  const read = (v: unknown) => readFoods(JSON.stringify(v))
+  it('reads names, sure and unsure ones, and empty lists', () => {
+    expect(read({ foods: ['eggs', ' milk '], maybe: ['cream'] })).toEqual({ foods: ['eggs', 'milk'], maybe: ['cream'] })
+    expect(read({ foods: [], maybe: [] })).toEqual({ foods: [], maybe: [] })
   })
-  it.each([['{"foods":["eggs",""]}'], ['{"foods":"eggs"}'], [JSON.stringify({ foods: ['a'.repeat(61)] })], [JSON.stringify({ foods: Array(61).fill('egg') })], ['["eggs"]']])(
-    'throws away %.40s',
-    (raw) => {
-      expect(readFoods(raw)).toBeUndefined()
-    }
-  )
+  it.each<[string, unknown]>([
+    ['an empty name', { foods: ['eggs', ''], maybe: [] }],
+    ['a text instead of a list', { foods: 'eggs', maybe: [] }],
+    ['a name of 61 characters', { foods: [], maybe: ['a'.repeat(61)] }],
+    ['61 names', { foods: Array(61).fill('egg'), maybe: [] }],
+    ['61 unsure names', { foods: [], maybe: Array(61).fill('egg') }],
+    ['a missing list', { foods: ['eggs'] }],
+    ['amounts nobody asked for', { foods: ['eggs'], maybe: [], amounts: ['12'] }],
+    ['a control character', { foods: ['eg\u0000gs'], maybe: [] }],
+    ['the list alone', ['eggs']],
+  ])('throws away %s', (_name, v) => {
+    expect(read(v)).toBeUndefined()
+  })
 })

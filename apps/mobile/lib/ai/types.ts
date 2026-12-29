@@ -108,10 +108,17 @@ export interface PhotoRecipe {
   steps: string[]
 }
 
+/** Everyday names of the foods in a photo. A person checks them before anything is looked up. */
+export interface PhotoFoods {
+  foods: string[]
+  /** What may be there. It is offered, not chosen. */
+  maybe: string[]
+}
+
 /** What a photo can be read for, each with its answer. */
 export interface PhotoAnswers {
-  /** The names of the foods in one photo of a fridge or a pantry. */
-  photo: string[]
+  /** One photo of a fridge or a pantry. */
+  photo: PhotoFoods
   /** The recipe in the photos of its pages. */
   recipe_photo: PhotoRecipe
 }
@@ -133,8 +140,8 @@ export interface PreparedPhoto {
 export interface RecipeWriter {
   readonly id: WriterId
   generateJson<K extends Task>(task: K, input: Tasks[K]['input'], signal: AbortSignal): Promise<Result<Tasks[K]['answer']>>
-  /** The names of the foods in the photo. */
-  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<string[]>>
+  /** The foods in the photo. */
+  readPhoto?(photo: PreparedPhoto, signal: AbortSignal): Promise<Result<PhotoFoods>>
   /** The recipe in these photos, which are its pages in order. All of them go into one request. */
   readRecipe?(photos: readonly PreparedPhoto[], signal: AbortSignal): Promise<Result<PhotoRecipe>>
 }

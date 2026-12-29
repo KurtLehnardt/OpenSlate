@@ -41,7 +41,7 @@ export interface IdeaFacts {
   appleImage: boolean
   /** The provider whose key is on this device, or the own address with a model, or null (PR 12, 13 and 16). */
   provider: Receiver | null
-  /** Somebody built the reading of a photo by that provider (PR 15, part B). */
+  /** The chosen model of that provider reads photos, or its list of models does not say that it does not. */
   providerPhoto: boolean
   /** The family agreed to send data to that provider. It hides nothing: the consent sheet comes before the first request. */
   consent: boolean
@@ -91,7 +91,7 @@ export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
 }
 
 /**
- * What holds before anybody asked the device, and for what this build does not have yet: something that can read a photo.
+ * What holds before anybody asked the device, and for what this build does not have: something on the device that reads a photo.
  * hooks/useIdeaFacts.ts adds the speech recognition, the model that the device reports, and the provider.
  */
 export const DEVICE_FACTS: Readonly<IdeaFacts> = Object.freeze({

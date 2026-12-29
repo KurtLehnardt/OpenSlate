@@ -102,7 +102,7 @@ describe('an own address, from nothing to the test', () => {
     expect(app.screen.has(/Answer with one JSON object and nothing else/)).toBe(true)
     await app.press('Agree')
     await pinIfAsked(app)
-    expect(JSON.parse(kv(app, 'ai.consent')!)).toMatchObject({ provider: 'compatible', origin: ORIGIN, version: 1 })
+    expect(JSON.parse(kv(app, 'ai.consent')!)).toMatchObject({ provider: 'compatible', origin: ORIGIN, version: 2 })
     expect(service.asked).toEqual([])
 
     await app.press(TEST)

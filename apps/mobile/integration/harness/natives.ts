@@ -9,6 +9,7 @@
  */
 import React from 'react'
 import { fakeFs } from './files'
+import { TAGGED, sized } from '../../lib/testing/jpegs'
 import { addListener, world, type PermissionAnswer, type ScheduledNotification } from './world'
 
 const permission = (state: PermissionAnswer) => ({
@@ -199,8 +200,46 @@ export const imagePicker = {
   getMediaLibraryPermissionsAsync: async () => permission('undetermined'),
 }
 
+/**
+ * A photo as the manipulator opens it. What it saves is a JPEG with the place and the camera in it, which is worse than
+ * what iOS writes: the app has to take them out. A picture whose name begins with "broken" cannot be opened.
+ */
+const manipulate = (uri: string) => {
+  const from = fakeFs()
+  const broken = !from.files.has(uri) || uri.split('/').pop()!.startsWith('broken')
+  let size = { width: 3000, height: 4000 }
+  const image = () => {
+    const { width, height } = size
+    return {
+      width,
+      height,
+      release: () => {},
+      saveAsync: async () => {
+        const saved = cacheCopy('ImageManipulator', `saved-${++savedPictures}.jpg`)
+        const bytes = sized(width, height, TAGGED)
+        from.files.set(saved, bytes.length)
+        from.bytes.set(saved, bytes)
+        return { uri: saved, width, height }
+      },
+    }
+  }
+  return {
+    resize: ({ width, height }: { width?: number; height?: number }) => {
+      const k = width ? width / size.width : height! / size.height
+      size = { width: Math.round(size.width * k), height: Math.round(size.height * k) }
+    },
+    renderAsync: async () => {
+      if (broken) throw new Error('The picture cannot be opened')
+      return image()
+    },
+    release: () => {},
+  }
+}
+let savedPictures = 0
+
 export const imageManipulator = {
   SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+  ImageManipulator: { manipulate },
   manipulateAsync: async (uri: string) => ({ uri, width: 1, height: 1 }),
 }
 

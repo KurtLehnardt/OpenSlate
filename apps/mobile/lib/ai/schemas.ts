@@ -14,7 +14,7 @@
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
  */
 import { PLAN_SLOTS } from '@skylite/shared'
-import { WEEKDAYS, type PhotoAnswers, type PhotoRecipe, type PhotoTask, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
+import { WEEKDAYS, type PhotoAnswers, type PhotoFoods, type PhotoRecipe, type PhotoTask, type PlanAnswer, type PlanPayload, type RecipeAnswer, type Task, type Tasks } from './types'
 
 export const MAX_ALIASES = 60
 export const ALIASES: readonly string[] = Array.from({ length: MAX_ALIASES }, (_, i) => `r${i + 1}`)
@@ -47,7 +47,7 @@ export const SCHEMAS: Readonly<Record<Task | PhotoTask, object>> = {
     choices: list(object({ weekday: words(WEEKDAYS), meal: words(PLAN_SLOTS), recipe: words(ALIASES) })),
   }),
   recipe: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
-  photo: object({ foods: list(text) }),
+  photo: object({ foods: list(text), maybe: list(text) }),
   recipe_photo: object({ title: text, description: text, ingredients: list(text), steps: list(text) }),
 }
 
@@ -133,9 +133,12 @@ export function readAnswer<K extends Task>(task: K, raw: string, input: Tasks[K]
   return READERS[task](json(raw), input)
 }
 
-/** The foods seen in a photo, or undefined when the answer is not exactly valid. An empty list is valid. */
-export function readFoods(raw: string): string[] | undefined {
-  return every(exact(json(raw), ['foods'])?.foods, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
+/** The foods seen in a photo, or undefined when the answer is not exactly valid. Empty lists are valid. */
+export function readFoods(raw: string): PhotoFoods | undefined {
+  const o = exact(json(raw), ['foods', 'maybe'])
+  const foods = every(o?.foods, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
+  const maybe = every(o?.maybe, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
+  return foods && maybe && { foods, maybe }
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bytesOfBase64, plainJpegSize, withoutMetadata } from './jpeg'
-import { EXIF_BLOCK, PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from './testing/jpegs'
+import { EXIF_BLOCK, PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from '../testing/jpegs'
 
 const words = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
 const JFIF = block(0xe0, 'JFIF\0\x01\x01\0\0\x01\0\x01\0\0')

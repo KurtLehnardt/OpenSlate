@@ -4,7 +4,7 @@
  */
 import { readAddress, type OwnAddress } from '../address'
 import { CONSENT_VERSION, type AiGate } from '../guard'
-import { PLAIN, base64Of } from './jpegs'
+import { PLAIN, base64Of } from '../../testing/jpegs'
 import { originOf, providerOf, type AiFetch, type AiRequestInit, type AiResponse, type PlanPayload, type PreparedPhoto, type Receiver, type RecipePayload } from '../types'
 
 /** Not a key. It only has the form of one. */
@@ -64,6 +64,7 @@ export const RECIPE_ANSWER = {
   steps: ['Beat the eggs.', 'Cook with the spinach.'],
 }
 
+export const FOODS_ANSWER = { foods: ['eggs'], maybe: ['cream'] }
 /** A handwritten card as it is copied, with a word that nobody can read. */
 export const CARD_ANSWER = { title: 'Plum cake', description: '', ingredients: ['500 g plums', '[?] g sugar'], steps: ['Mix it.', 'Bake it.'] }
 

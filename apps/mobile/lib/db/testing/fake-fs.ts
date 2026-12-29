@@ -9,6 +9,8 @@ export const fakeFs = {
   files: new Map<string, number>(),
   /** File uri -> what text() reads. */
   texts: new Map<string, string>(),
+  /** File uri -> what bytes() and base64() read. */
+  bytes: new Map<string, Uint8Array>(),
   dirs: new Set<string>(),
   /** Directory uris whose delete() throws. */
   failDirDelete: new Set<string>(),
@@ -21,6 +23,7 @@ export const fakeFs = {
   reset(): void {
     this.files.clear()
     this.texts.clear()
+    this.bytes.clear()
     this.dirs.clear()
     this.failDirDelete.clear()
     this.failMove.clear()
@@ -57,6 +60,17 @@ class File {
   async text() {
     if (!fakeFs.files.has(this.uri)) throw new Error('missing')
     return fakeFs.texts.get(this.uri) ?? ''
+  }
+  async bytes() {
+    if (!fakeFs.files.has(this.uri)) throw new Error('missing')
+    return Uint8Array.from(fakeFs.bytes.get(this.uri) ?? [])
+  }
+  async base64() {
+    return Buffer.from(await this.bytes()).toString('base64')
+  }
+  write(content: Uint8Array) {
+    fakeFs.files.set(this.uri, content.length)
+    fakeFs.bytes.set(this.uri, Uint8Array.from(content))
   }
   copy(dest: File) {
     if (!fakeFs.files.has(this.uri)) throw new Error('missing source')

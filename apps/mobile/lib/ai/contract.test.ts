@@ -9,8 +9,8 @@ vi.mock('expo-secure-store', () => ({}))
 const { createAiGuard } = await import('./guard')
 const { AI_TIMEOUT_MS } = await import('./deadline')
 const { promptFor } = await import('./payload')
-const { CARD_ANSWER, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, SERVICES, fakeFetch, http, openGate } = await import('./testing/fakes')
-const { TAGGED, base64Of } = await import('./testing/jpegs')
+const { CARD_ANSWER, FOODS_ANSWER, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, SERVICES, fakeFetch, http, openGate } = await import('./testing/fakes')
+const { TAGGED, base64Of } = await import('../testing/jpegs')
 import type { AiErrorCode } from './errors'
 import { providerOf, type AiResponse, type PlanPayload } from './types'
 
@@ -57,10 +57,10 @@ describe.each(SERVICES)('$name', (service) => {
     })
 
     it('a photo that a parent approved, and no other', async () => {
-      const { writer, sent } = open(service.answer({ foods: ['eggs'] }))
+      const { writer, sent } = open(service.answer(FOODS_ANSWER))
       expect(await writer.readPhoto!({ ...PHOTO, approved: false }, live())).toMatchObject({ code: 'photo_not_sendable' })
       expect(sent).toHaveLength(0)
-      expect(await writer.readPhoto!(PHOTO, live())).toMatchObject({ ok: true, value: ['eggs'] })
+      expect(await writer.readPhoto!(PHOTO, live())).toMatchObject({ ok: true, value: FOODS_ANSWER })
       expect(sent[0].init.body).toContain(PHOTO.jpegBase64)
       expect(sent).toHaveLength(1)
     })

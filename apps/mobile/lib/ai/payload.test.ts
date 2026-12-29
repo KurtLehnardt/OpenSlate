@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_PHOTO_CHARS, MAX_RECIPE_PHOTOS, SENT_TAGS, areSendablePhotos, buildPlanRequest, buildRecipePayload, clean, isSendablePhoto, photoPrompt, promptFor, type PlanSource } from './payload'
 import { PHOTO, PLAN, RECIPE } from './testing/fakes'
-import { PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from './testing/jpegs'
+import { PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from '../testing/jpegs'
 import type { PlanPayload } from './types'
 
 const MARK = 'XPRIVATEX'
@@ -212,7 +212,7 @@ describe('the limits an answer is checked against', () => {
   it('are named in the prompts', () => {
     const recipe = promptFor('recipe', RECIPE, 'anthropic').system
     for (const limit of ['at most 100 characters', '2 to 40 ingredients', '1 to 40 steps', '500 characters']) expect(recipe).toContain(limit)
-    expect(photoPrompt('photo', 'anthropic')).toContain('at most 60 names, each of at most 60 characters')
+    expect(photoPrompt('photo', 'anthropic')).toContain('at most 60 names in each list, each of at most 60 characters')
     expect(promptFor('plan', PLAN, 'anthropic').system).toContain('at most one choice for each place')
   })
 })

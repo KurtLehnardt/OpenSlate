@@ -8,6 +8,7 @@ import { bytesToHex } from '@noble/hashes/utils'
 import type { FakeModel } from '../../components/testing/fake-model'
 import type { FakeSpeech } from '../../components/testing/fake-speech'
 import { AI_SECURE_KEYS, SECURE_KEYS } from '../../lib/db/kv'
+import { CONSENT_VERSION } from '../../lib/ai/guard'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold } from '../harness/seed'
 import { world } from '../harness/world'
@@ -60,7 +61,7 @@ const MODELS = () => new Response(JSON.stringify({ data: [model('claude-opus-5-6
  * A phone of a household with a parent, Mom, and a child, Bo. `who` is the profile that is chosen on it. `settings` are
  * the household's, and `appleModel` and `speech` are stand-ins for the native modules.
  */
-export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], settings = undefined as unknown, appleModel = null as FakeModel | null, speech = null as FakeSpeech | null } = {}): Promise<Fake> {
+export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], pantry = [] as string[], settings = undefined as unknown, appleModel = null as FakeModel | null, speech = null as FakeSpeech | null } = {}): Promise<Fake> {
   const app = await renderApp({
     device: mode === 'shared' ? 'ipad' : 'iphone',
     natives: (w) => {
@@ -76,6 +77,7 @@ export async function launch({ pin = true, mode = 'personal' as 'personal' | 'sh
         const ingredients = (dish.ingredients ?? [`thing${i}`]).map((item) => ({ item, quantity: '1', unit: 'cup' }))
         await ctx.repos.recipes.create({ id: `dish-${i}`, household_id: household.id, title: dish.title, description: null, ingredients, instructions: [], tags: dish.tags ?? [], source: 'manual' })
       }
+      for (const name of pantry) await ctx.repos.pantry.upsert({ household_id: household.id, name })
       // After the reset of a fresh install, which clears the Keychain.
       if (pin) world().keychain.set(SECURE_KEYS.pinHash, PIN_RECORD)
       if (key) world().keychain.set(KEY_NAME, key)
@@ -95,7 +97,7 @@ export async function launch({ pin = true, mode = 'personal' as 'personal' | 'sh
   return fake
 }
 
-export const consent = (over: object = {}) => ({ 'labs.ai': '1', 'ai.consent': JSON.stringify({ provider: 'anthropic', version: 1, at: '2026-12-01T10:00:00.000Z', ...over }) })
+export const consent = (over: object = {}) => ({ 'labs.ai': '1', 'ai.consent': JSON.stringify({ provider: 'anthropic', version: CONSENT_VERSION, at: '2026-12-01T10:00:00.000Z', ...over }) })
 export const kv = (app: App, key: string) => app.db.get<{ value: string }>('SELECT value FROM kv WHERE key = ?', key)?.value ?? null
 
 /** Enters the PIN when the pad is up, and says whether it was. */

@@ -4,7 +4,7 @@ import { AI_TIMEOUT_MS, startDeadline, type Deadline } from './deadline'
 import type { AiErrorCode } from './errors'
 import { photoPrompt } from './payload'
 import { SCHEMAS } from './schemas'
-import { CARD_ANSWER, DUMMY_KEY, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, apiError, fakeFetch, http, message } from './testing/fakes'
+import { CARD_ANSWER, DUMMY_KEY, FOODS_ANSWER, PHOTO, PLAN, PLAN_ANSWER, RECIPE, RECIPE_ANSWER, apiError, fakeFetch, http, message } from './testing/fakes'
 import type { AnthropicAccess } from './anthropic'
 import type { AiFetch, AiResponse, PlanPayload } from './types'
 
@@ -58,8 +58,8 @@ describe('what is sent', () => {
   })
 
   it('sends a photo as a JPEG before the question', async () => {
-    const f = fakeFetch(message({ foods: ['eggs'] }))
-    expect(await anthropicPhotos(access(f.fetchImpl), MODEL, 'photo', [PHOTO])).toMatchObject({ ok: true, value: ['eggs'] })
+    const f = fakeFetch(message(FOODS_ANSWER))
+    expect(await anthropicPhotos(access(f.fetchImpl), MODEL, 'photo', [PHOTO])).toMatchObject({ ok: true, value: FOODS_ANSWER })
     const [image, question] = JSON.parse(f.sent[0].init.body!).messages[0].content
     expect(image).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: PHOTO.jpegBase64 } })
     expect(question.type).toBe('text')
@@ -76,7 +76,7 @@ describe('what is sent', () => {
   })
 
   it('does not send a photo nobody approved', async () => {
-    const f = fakeFetch(message({ foods: [] }))
+    const f = fakeFetch(message(FOODS_ANSWER))
     expect(await anthropicPhotos(access(f.fetchImpl), MODEL, 'photo', [{ ...PHOTO, approved: false }])).toMatchObject({ code: 'photo_not_sendable' })
     expect(f.sent).toHaveLength(0)
   })

@@ -1,9 +1,8 @@
 /** Photos of the fridge without a screen: the names, the three photos, and that no copy is ever left. */
 import { describe, expect, it } from 'vitest'
 import { DEVICE_FACTS, ideaCapabilities } from './capabilities'
-import { chipNames, createFridgePhotos, MAX_NAMES, NO_PHOTOS, type FoundFoods, type PhotoFrom, type PhotoState, type PickedPhotos } from './photo'
-import { getPhotoReader } from './photo-reader'
-import { foundInPhoto, foundInPhotoSpoken, photoProblem } from './photo-words'
+import { chipNames, createFridgePhotos, MAX_NAMES, NO_PHOTOS, PhotoNotRead, type FoundFoods, type PhotoFrom, type PhotoState, type PickedPhotos } from './photo'
+import { endedText, foundInPhoto, foundInPhotoSpoken, lookingText, photoProblem } from './photo-words'
 
 const found = (sure: string[], maybe: string[] = []): FoundFoods => ({ sure, maybe })
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve))
@@ -23,11 +22,12 @@ function world(answers: Array<FoundFoods | Error> = []) {
     signals: [] as AbortSignal[],
     /** Holds the answers back. */
     hold: null as Promise<void> | null,
+    /** What the reader says when it is ended. */
+    ended: null as string | null,
     photos: null as unknown as ReturnType<typeof createFridgePhotos>,
   }
   w.photos = createFridgePhotos({
     reader: {
-      busyText: '',
       read: async (uri, signal) => {
         if (!disk.has(uri)) throw new Error('no such file')
         w.read.push(uri)
@@ -37,6 +37,7 @@ function world(answers: Array<FoundFoods | Error> = []) {
         if (answer instanceof Error) throw answer
         return answer
       },
+      endedBy: (why) => w.ended && `${w.ended} ${why}`,
     },
     pick: async (from, limit): Promise<PickedPhotos> => {
       w.asked.push([from, limit])
@@ -258,6 +259,50 @@ describe('no copy is left', () => {
   })
 })
 
+describe('a reader that does not read', () => {
+  it.each([
+    ['says why', 'No credit left.', { text: 'No credit left.' }],
+    ['says nothing when a parent said no', null, null],
+  ])('%s, and the next photo is not asked about', async (_name, text, problem) => {
+    const w = world([found(['eggs']), new PhotoNotRead(text), found(['ham'])])
+    w.picked = ['a', 'b', 'c']
+    await w.photos.add('library')
+    expect(w.read).toEqual(['a', 'b'])
+    expect([...w.disk]).toEqual(['a'])
+    expect(w.state).toMatchObject({ busy: null, photos: ['a'], problem, sure: ['eggs'] })
+    // It is no error of the app.
+    expect(w.errors).toEqual([])
+  })
+
+  it.each([
+    ['cancel', 'Sent.', { ...NO_PHOTOS, problem: { text: 'Sent. cancel' } }],
+    ['cancel', null, NO_PHOTOS],
+    ['background', 'Sent.', { ...NO_PHOTOS, problem: { text: 'Sent. background' } }],
+    ['background', null, { ...NO_PHOTOS, problem: 'left' }],
+  ] as const)('ended by %s, says what it has to say: %s', async (why, ended, state) => {
+    const w = world([found(['eggs'])])
+    let go = () => {}
+    const adding = w.photos.add('camera')
+    w.hold = new Promise<void>((resolve) => (go = resolve))
+    await tick()
+    w.ended = ended
+    w.photos[why]()
+    expect(w.signals[0].aborted).toBe(true)
+    go()
+    await adding
+    expect(w.state).toEqual(state)
+    expect([w.disk.size, w.chosen.length]).toEqual([0, 0])
+  })
+
+  it('and Cancel later says nothing of a request that was answered', async () => {
+    const w = world([found(['eggs'])])
+    await w.photos.add('camera')
+    w.ended = 'Sent.'
+    w.photos.cancel()
+    expect(w.state).toEqual(NO_PHOTOS)
+  })
+})
+
 describe('the camera and the picker', () => {
   it.each([
     ['cancelled', [], null, []],
@@ -287,13 +332,17 @@ describe('words', () => {
     expect(foundInPhotoSpoken(state({}))).toMatch(/you have\.$/)
   })
   it('only the camera permission leads to Settings', () => {
-    expect((['denied', 'pick', 'read', 'left'] as const).filter((p) => photoProblem(p).settings)).toEqual(['denied'])
+    expect((['denied', 'pick', 'read', 'left', { text: 'x' }] as const).filter((p) => photoProblem(p).settings)).toEqual(['denied'])
+    expect(photoProblem({ text: 'No credit left.' }).text).toBe('No credit left.')
+  })
+  it('name who looks at the photo, and that an ended request can cost something', () => {
+    expect(lookingText('anthropic')).toBe('Claude is looking at your photo.')
+    for (const why of ['cancel', 'background'] as const) expect(endedText(why)).toMatch(/may still be billed\.$/)
   })
 })
 
 describe('this build', () => {
-  it('has nobody to read a photo, because Vision missed its gate, so "Photo" is nowhere', () => {
-    expect(getPhotoReader()).toBeNull()
+  it('has nothing on the device that reads a photo, because Vision missed its gate, so "Photo" needs a provider', () => {
     expect(DEVICE_FACTS).toMatchObject({ vision: false, visionGate: false, appleImage: false })
     expect(ideaCapabilities({ ...DEVICE_FACTS, speech: true, vision: true }).photo).toBe('absent')
   })
