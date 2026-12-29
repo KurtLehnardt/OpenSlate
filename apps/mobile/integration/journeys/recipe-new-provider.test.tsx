@@ -141,6 +141,24 @@ describe('from the button to the review form', () => {
     expect(document.body.innerHTML).not.toContain(KEY)
   })
 
+  it('a double tap with no PIN pad in between is one request, and its answer still opens the form', async () => {
+    const fake = await openPanel({ pin: false })
+    const { app } = fake
+    fake.hold.on = true
+    const button = app.screen.getByLabel('Write a recipe')
+    await act(async () => {
+      button.click()
+      button.click()
+    })
+    await app.advance(1000)
+    expect(messages(fake)).toHaveLength(1)
+    expect(app.screen.has(WRITING)).toBe(true)
+    expect(app.screen.has(AI_ERRORS.busy)).toBe(false)
+    fake.hold.answer!(answerOf(RECIPE))
+    await app.advance(1000)
+    expect(app.route().file).toBe('app/recipe/new.tsx')
+  })
+
   it('a recipe that breaks an allergy rule is never shown: only why, and nothing is stored', async () => {
     const fake = await openPanel()
     const { app } = fake
@@ -577,11 +595,13 @@ describe('the food settings', () => {
     await nothingOfIt(app)
   })
 
-  it('have a food that cannot be sent whole: nothing is sent without it', async () => {
-    const fake = await openPanel({ settings: { meal_plan: { exclude_ingredients: [`${'very '.repeat(25)}peanuts`] } } })
+  // Without a consent too: nobody is asked to agree to a request that cannot be shown.
+  it.each([true, false])('have a food that cannot be sent whole: nothing is sent without it (agreed: %s)', async (agreed) => {
+    const fake = await openPanel({ agreed, settings: { meal_plan: { exclude_ingredients: [`${'very '.repeat(25)}peanuts`] } } })
     await fake.app.press('See exactly what is sent')
     expect(document.body.textContent).toContain('There is no request to show.')
     await write(fake.app)
+    expect(fake.app.screen.has(CONSENT_TITLE)).toBe(false)
     expect(fake.app.screen.has(AI_ERRORS.not_prepared)).toBe(true)
     expect(fake.asked).toEqual([])
   })
