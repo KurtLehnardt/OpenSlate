@@ -168,7 +168,7 @@ it('leaving while a page is read deletes every picture, and the rest is not read
   app.natives.pickers.photos.push(['left.jpg', 'right.jpg'])
   await app.press('Choose photos from your library')
   await app.press('Read 2 pages')
-  expect(app.screen.text()).toContain('Reading page 1 of 2 on this device...')
+  expect(app.screen.text()).toContain('Reading page 1 of 2...')
   await app.press('Back')
   expect(pictures()).toEqual([])
   go()

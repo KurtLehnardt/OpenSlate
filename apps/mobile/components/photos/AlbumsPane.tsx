@@ -13,7 +13,6 @@ import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { AlbumNameModal } from './AlbumNameModal'
 import { ImportProgressBar } from './ImportProgressBar'
 import { PhotoThumb } from './PhotoThumb'
-import { PhotosNotes } from './PhotosNotes'
 
 interface CardItem {
   id: string
@@ -127,7 +126,6 @@ export function AlbumsPane({ selectedId, onOpen, showAdd = false }: AlbumsPanePr
               </Text>
             </TouchableOpacity>
           )}
-          ListFooterComponent={<PhotosNotes />}
           contentContainerStyle={styles.listContent}
         />
       )}

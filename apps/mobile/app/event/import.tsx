@@ -338,8 +338,8 @@ export default function ImportEventsScreen() {
         {header}
         <ScrollView contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
           <Text style={styles.help}>
-            Choose a photo or a PDF of a school calendar, a team schedule or an invitation, or paste an email. OpenSlate reads
-            it on this device: nothing is uploaded and photos are not kept. You check every event before anything is added.
+            Choose a photo or a PDF of a school calendar, a team schedule or an invitation, or paste an email. You check
+            every event before anything is added.
           </Text>
           <View style={styles.buttons}>
             {pickButton('Take photo', 'Take a photo of the document', () => readPhoto('camera'))}
@@ -350,7 +350,7 @@ export default function ImportEventsScreen() {
           {busy ? (
             <View style={styles.busyRow} accessibilityLiveRegion="polite">
               <ActivityIndicator color={accent} />
-              <Text style={styles.small}>Reading on this device...</Text>
+              <Text style={styles.small}>Reading...</Text>
             </View>
           ) : null}
           {message ? (

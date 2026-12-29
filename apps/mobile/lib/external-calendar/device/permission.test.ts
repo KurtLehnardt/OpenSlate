@@ -42,11 +42,13 @@ describe('calendar access state (R1)', () => {
 })
 
 describe('permission screen copy (R1.1, R1.4)', () => {
-  it('explains what is read and that it stays on this device, with a request button', () => {
+  // That calendar data stays on the device is in PRIVACY.md (lib/external-calendar/privacy-copy.test.ts), not here (#545).
+  it('explains what is read and written, with a request button', () => {
     const c = describeAccess('undetermined')
     expect(c.action).toBe('request')
-    expect(c.body).toMatch(/this device/i)
-    expect(c.body).toMatch(/not sent|never sent|nothing is sent/i)
+    expect(c.body).toMatch(/calendars on this device/i)
+    expect(c.body).toMatch(/save new events/i)
+    expect(c.body).toMatch(/none are shown until you do/i)
   })
 
   it('tells a denied or restricted user where to turn it on and offers the settings button', () => {

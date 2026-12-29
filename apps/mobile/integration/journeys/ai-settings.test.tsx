@@ -48,7 +48,7 @@ describe('journey 12: the first use', () => {
     expect(kv(app, 'labs.ai')).toBe('1')
 
     await openSettings(app)
-    expect(app.screen.has('Nothing is sent until you have read what is sent and agreed.')).toBe(true)
+    expect(app.screen.has('You have not agreed yet.')).toBe(true)
     expect(app.screen.getByLabel('Test key and show models').getAttribute('aria-disabled')).toBe('true')
 
     // Not now changes nothing.
@@ -76,7 +76,7 @@ describe('journey 12: the first use', () => {
     await app.press('Save key')
     await pinIfAsked(app)
     expect((app.screen.getByLabel('API key') as HTMLInputElement).value).toBe('')
-    expect(app.screen.has('A key that ends in 0000 is saved on this device.')).toBe(true)
+    expect(app.screen.has('A key that ends in 0000 is saved.')).toBe(true)
     expect(app.natives.keychain.get(KEY_NAME)).toBe(KEY)
     expect(asked).toEqual([])
 
@@ -222,7 +222,7 @@ describe('journey 12: taking it back', () => {
     await pinIfAsked(app)
     await app.answerAlert('Withdraw, keep the key')
     expect(app.screen.has('Asking Anthropic...')).toBe(false)
-    expect(app.screen.has('Your consent is withdrawn. Nothing is sent any more.')).toBe(true)
+    expect(app.screen.has('Your consent is withdrawn.')).toBe(true)
     expect(kv(app, 'ai.consent')).toBeNull()
     expect(app.natives.keychain.get(KEY_NAME)).toBe(KEY)
     const { aiGuard } = await import('../../components/ai/aiRuntime')
@@ -237,7 +237,7 @@ describe('journey 12: taking it back', () => {
     await app.answerAlert('Remove key')
     expect(app.screen.has('Asking Anthropic...')).toBe(false)
     expect(app.natives.keychain.has(KEY_NAME)).toBe(false)
-    expect(app.screen.has('No key is saved on this device.')).toBe(true)
+    expect(app.screen.has('No key is saved.')).toBe(true)
   })
 
   it('Cancel stops the request and says so', async () => {
@@ -374,7 +374,7 @@ describe('what is read out and shown', () => {
     await app.press('Test key and show models')
     expect(said).toEqual([
       'This does not look like an API key. Copy the whole key and paste it again.',
-      'The key is saved on this device.',
+      'The key is saved.',
       expect.stringMatching(/^Test passed\. The key works/),
       expect.stringMatching(/^Test failed\. /),
     ])

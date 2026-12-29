@@ -67,7 +67,7 @@ export default function SharedDisplaySettingsScreen() {
       </View>
       <Text style={styles.note}>
         On every device, deleting a list, a task, an event or a recipe asks for the Security PIN when one is set. This
-        setting is kept on this device only.
+        setting applies to this device only.
       </Text>
     </ScrollView>
   )

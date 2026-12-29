@@ -123,8 +123,7 @@ export default function ImportLinkScreen() {
         automaticallyAdjustKeyboardInsets
       >
         <Text style={styles.help}>
-          Paste or type the link to a recipe page. The app downloads that page directly from the site, reads the recipe and
-          shows it for you to check. Nothing is saved until you tap Save Recipe.
+          Paste or type the link to a recipe page. Nothing is saved until you check the recipe and tap Save Recipe.
         </Text>
         <TextInput
           style={styles.input}

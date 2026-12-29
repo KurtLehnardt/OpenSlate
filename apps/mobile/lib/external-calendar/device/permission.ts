@@ -50,7 +50,7 @@ export function describeAccess(access: CalendarAccess): AccessCopy {
     case 'granted':
       return {
         title: 'Calendar access is on',
-        body: 'OpenSlate reads and writes the calendars you choose below, on this device only. Nothing is sent anywhere by OpenSlate.',
+        body: 'Choose the calendars to show below.',
         action: null,
         actionLabel: null,
       }
@@ -59,8 +59,7 @@ export function describeAccess(access: CalendarAccess): AccessCopy {
         title: 'Show your calendars',
         body:
           'OpenSlate can show events from the calendars on this device, such as iCloud, Google, Outlook and Exchange, ' +
-          'and save new events to them. Events are read from and written to the device itself. Nothing is sent to OpenSlate ' +
-          'or to anyone else by OpenSlate. You choose which calendars to show, and none are shown until you do.',
+          'and save new events to them. You choose which calendars to show, and none are shown until you do.',
         action: 'request',
         actionLabel: 'Allow calendar access',
       }

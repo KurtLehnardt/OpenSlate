@@ -59,7 +59,7 @@ export function MeasureRecipes() {
       <Text style={styles.title} accessibilityRole="header">
         Measure the model (development builds)
       </Text>
-      <Text style={styles.note}>{`${CASES.length} recipes for made-up families. Only numbers are shown, and nothing is stored. It takes some minutes and stops when the device locks itself.`}</Text>
+      <Text style={styles.note}>{`${CASES.length} recipes for made-up families. It takes some minutes and stops when the device locks itself.`}</Text>
       {busy ? button('Stop measuring', stop) : button('Measure', () => void start())}
       {text !== '' ? (
         <>

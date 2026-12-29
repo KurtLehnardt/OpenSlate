@@ -49,7 +49,6 @@ export default function TodaySettingsScreen() {
               <ToggleRow key={name} label={label} value={tileOn(tiles, name)} onValueChange={(on) => void setTile(name, on)} />
             ))}
           </View>
-          <Text style={styles.note}>These switches are kept in backups.</Text>
         </>
       ) : (
         <Text style={styles.note}>The Today screen is not available on this device yet.</Text>

@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MEDIA_TRASH_DAYS } from './media'
 import { isPictureElsewhere, pictureElsewhereQuestion, PICTURE_ELSEWHERE } from './picture-elsewhere'
 
 describe('pictures on another device (sync spec 9)', () => {
@@ -45,11 +48,11 @@ describe('photos and pictures not here yet (sync spec 9, phase 5)', () => {
   })
 })
 
-describe('the photo notes by build (#345 L1)', () => {
-  it('a build without household sync keeps its old wording; one with it names the household\'s iCloud, the owner\'s', async () => {
-    const { PHOTOS_STAY_NOTE, photosStayNote } = await import('./photo-albums')
-    expect(photosStayNote(false)).toBe(PHOTOS_STAY_NOTE)
-    expect(PHOTOS_STAY_NOTE).toBe('Photos and videos stay on this device. They are never uploaded.')
-    expect(photosStayNote(true)).toContain("the household's iCloud (its owner's iCloud account)")
+// The Photos screen carries no note about where the photos are (#545): the policy says it, the household's iCloud included.
+describe('where the photos are, in the privacy policy (#345 L1)', () => {
+  it("names the household's iCloud, and that they are uploaded nowhere else", () => {
+    const policy = readFileSync(join(import.meta.dirname, '../../../PRIVACY.md'), 'utf8')
+    expect(policy).toMatch(/with Household sharing and Include photos and videos on \(item 9\), in your own iCloud for your household; they are never uploaded anywhere else/)
+    expect(policy).toContain(`kept for ${MEDIA_TRASH_DAYS} days`)
   })
 })

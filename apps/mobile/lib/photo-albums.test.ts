@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_ALBUM_TITLE_CHARS,
-  PHOTOS_BACKUP_NOTE,
-  PHOTOS_STAY_NOTE,
   albumGridLayout,
   GRID_BATCH_ROWS,
   GRID_INITIAL_ROWS,
@@ -84,10 +82,6 @@ describe('planAlbumDelete', () => {
 
 describe('copy and counts', () => {
   it('states the #175 requirements', () => {
-    expect(PHOTOS_STAY_NOTE).toContain('stay on this device')
-    expect(PHOTOS_BACKUP_NOTE).toContain('not include the photos')
-    expect(PHOTOS_BACKUP_NOTE).toContain('Include photos')
-    expect(PHOTOS_BACKUP_NOTE).toContain('30 days')
     expect(photoDeleteMessage(1).message).toContain('cannot be recovered from a backup')
     expect(photoDeleteMessage(1).message).toContain('does not touch your Photos library or iCloud Photos')
     expect(photoDeleteMessage(3).title).toBe('Delete 3 photos?')

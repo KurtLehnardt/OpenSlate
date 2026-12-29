@@ -158,11 +158,8 @@ export default function ReportIssueScreen() {
             textAlignVertical="top"
             autoCapitalize="none"
             autoCorrect={false}
-            accessibilityLabel="Diagnostics, editable. No names, events or recipes are included."
+            accessibilityLabel="Diagnostics, editable"
           />
-          <Text style={[styles.hint, { color: colors.textTertiary }]}>
-            Versions and settings only. No family data.
-          </Text>
 
           <TouchableOpacity
             style={[styles.primary, { backgroundColor: accent }]}

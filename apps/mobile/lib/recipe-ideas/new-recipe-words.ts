@@ -38,7 +38,7 @@ export interface WriterWords {
 export function writerWords(by: WriterId): WriterWords {
   if (by === 'apple') {
     return {
-      writtenBy: 'Written by Apple Intelligence on this device. Nothing is sent.',
+      writtenBy: 'Written by Apple Intelligence.',
       writing: 'Writing a recipe. This can take up to a minute.',
       preview: null,
       cancelled: () => null,
@@ -73,7 +73,7 @@ const nameOf = (by: WriterId) => (by === 'apple' ? 'Apple Intelligence' : PROVID
 export const sourceLabel = (by: WriterId): string => `Write new recipes with ${nameOf(by)}`
 export const sourceHint = (by: WriterId): string =>
   by === 'apple'
-    ? `It writes a recipe from what you choose in What can I make? It works on this device, and nothing is sent. ${CHECKED}`
+    ? `It writes a recipe from what you choose in What can I make? ${CHECKED}`
     : `It writes a recipe from what you choose in What can I make? It uses your own API key, and ${PROVIDERS[by as ProviderId].company} bills you. ${CHECKED}`
 
 export const SOURCE_TITLE = 'Write new recipes with'

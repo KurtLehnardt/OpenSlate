@@ -47,12 +47,11 @@ const TRANSITION_HINTS: Record<PhotoTransition, string> = {
 
 /** Under the Photos library heading: what it is, and that it is this device's own choice. */
 export const LIBRARY_HINT =
-  'Show albums straight from the Photos app, including photos and videos in iCloud Photos. Nothing is imported or copied: ' +
-  'the albums are read on this device each time the screensaver starts, so new photos in them show up by themselves. ' +
-  'Each device chooses its own albums; the choice is not shared with other devices.'
+  'Show albums straight from the Photos app, including photos and videos in iCloud Photos. New photos in them show up by themselves. ' +
+  'This choice is for this device only.'
 export const LIBRARY_VIDEO_HINT =
   'Videos from Photos longer than 2 minutes, and slow-motion, Cinematic and spatial videos, are not shown. If access to Photos is turned off in iOS Settings, these albums are skipped.'
-export const IMPORTED_HINT = 'Copies kept in OpenSlate, added on the Photos screen. They play together with the albums from Photos.'
+export const IMPORTED_HINT = 'Added on the Photos screen. They play together with the albums from Photos.'
 
 /** Chosen albums that do not play in the current Photos access state (the access is read, never asked for, here). */
 export const LIMITED_ACCESS_HINT =

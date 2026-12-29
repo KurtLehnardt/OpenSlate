@@ -35,7 +35,7 @@ interface Props {
 export const ALBUM_LIMIT_NOTE = `At most ${MAX_LIBRARY_ALBUMS} albums can be chosen. Untick one to choose another.`
 
 /** Shown on every state: the choice is this device's own. */
-export const DEVICE_ONLY_NOTE = 'Albums are chosen on each device from its own Photos library. They are not shared with other devices, and nothing is uploaded.'
+export const DEVICE_ONLY_NOTE = 'This choice is for this device only.'
 
 const COVER = 56
 

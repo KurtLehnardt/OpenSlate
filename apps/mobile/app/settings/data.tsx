@@ -236,9 +236,8 @@ export default function DataSettingsScreen() {
           </View>
         )}
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The Security PIN
-          is never included. Photo, video, recipe picture and reward picture files are included only when Include photos is on;
-          otherwise the backup keeps references to them. {BACKUP_ADDRESS_NOTE}
+          Saves your data to a file you can keep in Files, iCloud Drive or AirDrop to another device. Photos, videos and
+          pictures are included only when Include photos is on. {BACKUP_ADDRESS_NOTE}
         </Text>
         <View style={styles.switchRow}>
           <View style={styles.switchText}>

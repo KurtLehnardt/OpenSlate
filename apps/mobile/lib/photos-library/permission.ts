@@ -51,13 +51,12 @@ export function describeLibraryAccess(access: LibraryAccess): LibraryAccessCopy 
         title: 'Show albums from Photos',
         body:
           'OpenSlate can show the albums you choose from the Photos app on its screensaver, including photos and videos kept in iCloud. ' +
-          'It reads them on this device only. Nothing is copied into OpenSlate, and nothing is sent anywhere by OpenSlate. ' +
-          'iOS asks you first, and you can choose which photos to share.',
+          'iOS asks you first, and you can allow all photos or only some.',
       }
     case 'full':
       return {
         title: 'Choose albums',
-        body: 'Tick the albums the screensaver shows. They are read from Photos on this device each time the screensaver starts.',
+        body: 'Tick the albums the screensaver shows.',
       }
     case 'limited':
       return {

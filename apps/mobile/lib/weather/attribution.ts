@@ -5,7 +5,7 @@
  */
 export const ATTRIBUTION_TEXT = 'Weather data by Open-Meteo.com (CC BY 4.0)'
 /** Shown with the credit: what the app does to the data. */
-export const ATTRIBUTION_CHANGES = 'Changes: temperatures are rounded to whole degrees, and converted between °F and °C on this device when you switch units.'
+export const ATTRIBUTION_CHANGES = 'Changes: temperatures are rounded to whole degrees, and converted between °F and °C when you switch units.'
 export const ATTRIBUTION_URL = 'https://open-meteo.com/'
 export const LICENCE_NAME = 'CC BY 4.0'
 export const LICENCE_URL = 'https://creativecommons.org/licenses/by/4.0/'

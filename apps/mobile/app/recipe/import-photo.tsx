@@ -61,8 +61,8 @@ export default function ImportPhotoScreen() {
     readingPage === 0
       ? null
       : pages.length > 1
-        ? `Reading page ${readingPage} of ${pages.length} on this device...`
-        : 'Reading the photo on this device...'
+        ? `Reading page ${readingPage} of ${pages.length}...`
+        : 'Reading the photo...'
   useAnnounce(readingText)
   useAnnounce(message)
   useAnnounce(replacingNumber > 0 ? `New photo for page ${replacingNumber}` : null)
@@ -223,8 +223,8 @@ export default function ImportPhotoScreen() {
       >
         <Text style={styles.help}>
           Choose a photo of a printed recipe or a recipe card, or take one. A recipe on several pages can have a photo of
-          each page, in order. This device reads the text itself: the photos are not uploaded, and they are not kept. Printed
-          text works best; handwriting may need more corrections. You can edit everything before saving.
+          each page, in order. Printed text works best; handwriting may need more corrections. You can edit everything before
+          saving.
         </Text>
         {pages.length > 0 ? <PageStrip pages={pages} disabled={busy} onRemove={removePage} onReplace={(p) => setReplacing(p.id)} /> : null}
         {replacingNumber > 0 ? (
@@ -291,7 +291,7 @@ export default function ImportPhotoScreen() {
             style={[styles.button, { backgroundColor: accent, borderColor: accent }]}
             onPress={() => void readPages()}
             accessibilityRole="button"
-            accessibilityHint="Reads the text on this device. The photos are deleted afterwards."
+            accessibilityHint="Reads the text in the photos"
           >
             <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>{unread === 1 ? 'Read the page' : `Read ${unread} pages`}</Text>
           </TouchableOpacity>

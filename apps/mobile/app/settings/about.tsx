@@ -5,7 +5,6 @@ import { Text } from '../../components/ui/Text'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 import { getAppVersionInfo } from '../../lib/app-info'
 import { PRIVACY_URL } from '../../lib/constants'
 
@@ -14,7 +13,6 @@ export default function AboutScreen() {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
-  const sharingInBuild = useHouseholdSyncFlags().available
   const { version: appVersion, build: buildNumber, sha, builtAt } = getAppVersionInfo()
 
   return (
@@ -32,13 +30,6 @@ export default function AboutScreen() {
             {[sha ? `Commit ${sha}` : '', builtAt ? `built ${builtAt}` : ''].filter(Boolean).join(', ')}
           </Text>
         ) : null}
-
-        <Text style={styles.localNote}>
-          {sharingInBuild
-            ? 'Everything is stored on this device, and in your own iCloud if you turn on Household sharing. There is no OpenSlate account.'
-            : 'Everything is stored on this device. There is no OpenSlate account.'}{' '}
-          Sign in with Kroger (Labs) passes through OpenSlate's token server.
-        </Text>
       </View>
 
       {/* Links */}
@@ -118,19 +109,11 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   versionText: {
     fontSize: 14,
     color: colors.textSecondary,
-    marginBottom: 16,
   },
-  // Sits under the version, so it takes the version's bottom margin.
   buildText: {
     fontSize: 13,
     color: colors.textTertiary,
-    marginTop: -12,
-    marginBottom: 16,
-  },
-  localNote: {
-    fontSize: 14,
-    color: colors.textSecondary,
-    textAlign: 'center',
+    marginTop: 4,
   },
   linksCard: {
     backgroundColor: colors.surface,

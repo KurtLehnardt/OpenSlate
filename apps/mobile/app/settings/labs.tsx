@@ -97,7 +97,7 @@ export default function LabsSettingsScreen() {
         const provider = await readAiProvider(d)
         const key = await aiKeys.lastFour(provider)
         if (!key.ok || key.value === null) return
-        Alert.alert('Also remove your key?', 'AI is off, and nothing is sent. The key can stay in the iOS Keychain of this device, or be deleted.', [
+        Alert.alert('Also remove your key?', 'AI is off. You can keep the key or remove it.', [
           { text: 'Keep the key', style: 'cancel' },
           {
             text: 'Remove key',
@@ -133,9 +133,7 @@ export default function LabsSettingsScreen() {
             <Text style={styles.label}>Kroger grocery cart</Text>
             <Text style={styles.hint}>
               Adds a Grocery store screen to More, and a Send to Kroger button on shopping lists. Grocery store appears in Tasks & meals.{' '}
-              {krogerProjectApp ? 'You sign in with your Kroger account, or use your own Kroger developer app.' : 'You use your own Kroger developer app.'}{' '}
-              When you tap Search on a list, the item names on it, any words you type to search again, and the store you chose, are sent to Kroger. Your Kroger sign-in
-              details stay in the iOS Keychain on this device.
+              {krogerProjectApp ? 'You sign in with your Kroger account, or use your own Kroger developer app.' : 'You use your own Kroger developer app.'}
             </Text>
           </View>
           <Switch
@@ -152,7 +150,7 @@ export default function LabsSettingsScreen() {
         <View style={styles.section}>
           <ToggleRow
             label="AI with your own key"
-            hint="Adds the screen AI with your own key to Tasks & meals. You use your own API key from Anthropic, and Anthropic bills you. Nothing is sent until a parent has read what is sent and agreed. It needs a Security PIN."
+            hint="Adds the screen AI with your own key to Tasks & meals. You use your own API key from Anthropic, and Anthropic bills you. It needs a Security PIN."
             value={ai}
             onValueChange={(next) => void toggleAi(next)}
           />
