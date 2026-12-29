@@ -19,7 +19,7 @@
 import { COMMON_RECIPE_TAGS, PLAN_SLOTS, dayNumber, isDietaryTag, normalizeTag, type PlanSlot } from '@skylite/shared'
 import { CUISINE_CHOICES } from '../meal-prefs'
 import { bytesOfBase64, plainJpegSize } from './jpeg'
-import { ALIASES, MAX_ALIASES, MAX_COPIED_CHARS, MAX_COPIED_LINES, MAX_FOODS, MAX_FOOD_CHARS, MAX_INGREDIENTS, MAX_LINE_CHARS, MAX_STEPS, MAX_TITLE_CHARS, MIN_INGREDIENTS } from './schemas'
+import { ALIASES, INVISIBLE, MAX_ALIASES, MAX_COPIED_CHARS, MAX_COPIED_LINES, MAX_FOODS, MAX_FOOD_CHARS, MAX_INGREDIENTS, MAX_LINE_CHARS, MAX_STEPS, MAX_TITLE_CHARS, MIN_INGREDIENTS } from './schemas'
 import { WEEKDAYS, type PhotoTask, type PlanAnswer, type PlanPayload, type PreparedPhoto, type ProviderId, type RecipePayload, type Task, type Tasks, type Weekday } from './types'
 
 export const MAX_TEXT_CHARS = 100
@@ -47,11 +47,6 @@ export const SENT_TAGS: ReadonlyMap<string, string> = new Map(
   [...COMMON_RECIPE_TAGS.filter((t) => !isDietaryTag(t)), ...CUISINE_CHOICES].map((t) => [normalizeTag(t), t])
 )
 
-/**
- * Characters that show nothing: format characters (soft hyphen, zero width space, joiners, tags), variation
- * selectors and fillers. They are deleted, not replaced by a space, so a soft hyphen in "peanut" leaves "peanut".
- */
-const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 /** Line ends, other control characters and the empty Braille cell, which looks like a space. */
 const LIKE_A_SPACE = /[\p{Cc}\p{Zl}\p{Zp}\u2800]/gu
 /** Angle brackets, also in their full width and small forms. */

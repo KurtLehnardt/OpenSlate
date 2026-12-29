@@ -141,6 +141,15 @@ describe('reading a recipe from a photo', () => {
 
 describe('reading the foods of a photo', () => {
   const read = (v: unknown) => readFoods(JSON.stringify(v))
+  it('takes out what shows nothing or turns the text around, so that the food rules see the name', () => {
+    expect(read({ foods: ['pea\u00adnut', '\u202epeanut\u202c', 'shr\u200bimp', '\u2066milk\u2069'], maybe: ['cre\u034fam'] })).toEqual({ foods: ['peanut', 'peanut', 'shrimp', 'milk'], maybe: ['cream'] })
+    expect(read({ foods: ['\u00ad\u200b', 'eggs'], maybe: [] })).toEqual({ foods: ['eggs'], maybe: [] })
+  })
+  it('leaves out a name that is too long, and only that one', () => {
+    expect(read({ foods: ['eggs', 'a'.repeat(61), 'b'.repeat(60)], maybe: ['c'.repeat(5000), 'ham'] })).toEqual({ foods: ['eggs', 'b'.repeat(60)], maybe: ['ham'] })
+    // What is taken out does not count.
+    expect(read({ foods: [`${'\u00ad'.repeat(20)}${'a'.repeat(60)}`], maybe: [] })).toEqual({ foods: ['a'.repeat(60)], maybe: [] })
+  })
   it('reads names, sure and unsure ones, and empty lists', () => {
     expect(read({ foods: ['eggs', ' milk '], maybe: ['cream'] })).toEqual({ foods: ['eggs', 'milk'], maybe: ['cream'] })
     expect(read({ foods: [], maybe: [] })).toEqual({ foods: [], maybe: [] })
@@ -148,7 +157,6 @@ describe('reading the foods of a photo', () => {
   it.each<[string, unknown]>([
     ['an empty name', { foods: ['eggs', ''], maybe: [] }],
     ['a text instead of a list', { foods: 'eggs', maybe: [] }],
-    ['a name of 61 characters', { foods: [], maybe: ['a'.repeat(61)] }],
     ['61 names', { foods: Array(61).fill('egg'), maybe: [] }],
     ['61 unsure names', { foods: [], maybe: Array(61).fill('egg') }],
     ['a missing list', { foods: ['eggs'] }],

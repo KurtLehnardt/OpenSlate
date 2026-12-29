@@ -8,7 +8,7 @@
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
  *
  * An answer is used only when it is exactly valid. Nothing is repaired: no cut-off JSON is completed,
- * no missing field is filled in and no extra field is dropped. The one thing that is evened out is the
+ * no missing field is filled in and no extra field is dropped. (`readFoods` leaves out a name that is too long.) The one thing that is evened out is the
  * capitalization of the fixed words, because models up to Claude 5.5 may change it and the
  * documentation says to compare without it.
  * https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models
@@ -31,6 +31,12 @@ export const MAX_FOOD_CHARS = 60
 /** A recipe on up to six photographed pages. It is a copy, so it can be longer than one that a model makes up. */
 export const MAX_COPIED_LINES = 100
 export const MAX_COPIED_CHARS = 1000
+
+/**
+ * Characters that show nothing: format characters (soft hyphen, zero width space, joiners, direction marks, tags),
+ * variation selectors and fillers. They are deleted, not replaced by a space, so a soft hyphen in "peanut" leaves "peanut".
+ */
+export const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 
 const text = { type: 'string' } as const
 const words = (values: readonly string[]) => ({ type: 'string', enum: [...values] })
@@ -133,11 +139,22 @@ export function readAnswer<K extends Task>(task: K, raw: string, input: Tasks[K]
   return READERS[task](json(raw), input)
 }
 
-/** The foods seen in a photo, or undefined when the answer is not exactly valid. Empty lists are valid. */
+/** A name without what nobody sees. It is empty when nothing is left, or when it is too long for the name of a food. */
+const foodName: Reader<string> = (v) => {
+  if (typeof v !== 'string' || v.trim() === '' || /\p{Cc}/u.test(v)) return undefined
+  const name = v.replace(INVISIBLE, '').trim()
+  return name.length <= MAX_FOOD_CHARS ? name : ''
+}
+
+/**
+ * The foods seen in a photo, or undefined when the answer is not exactly valid. Empty lists are valid. A name that is too
+ * long is left out by itself: each name is a suggestion that a person looks at, and the others are as good without it.
+ */
 export function readFoods(raw: string): PhotoFoods | undefined {
   const o = exact(json(raw), ['foods', 'maybe'])
-  const foods = every(o?.foods, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
-  const maybe = every(o?.maybe, 0, MAX_FOODS, line(MAX_FOOD_CHARS))
+  const names = (v: unknown) => every(v, 0, MAX_FOODS, foodName)?.filter((name) => name !== '')
+  const foods = names(o?.foods)
+  const maybe = names(o?.maybe)
   return foods && maybe && { foods, maybe }
 }
 
