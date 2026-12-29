@@ -9,11 +9,15 @@
  *     didFinishLaunchingWithOptions into a SceneDelegate class in the same file
  *     (so the Xcode project needs no new file).
  *
- * React Native starts in two steps, because iOS also starts the app without a scene:
- * in the background, for an App Intent (issue #556, docs/specs/smart-home.md, 4.3).
- * AppDelegate.startReactHost() starts the JavaScript host without a view, once, for
- * whoever asks first, and AppDelegate.showReact(in:) puts the app's view on that host
- * when a scene connects.
+ * React Native starts in two steps, because iOS also starts the app in the background,
+ * for an App Intent (issue #556, docs/specs/smart-home.md, 4.3). There may be no scene
+ * then, or one that stays in the background: Shortcuts on iOS 26 and 27 connects one.
+ * So the scene delegate shows the app only when its scene comes to the foreground.
+ * Otherwise each command would open every screen, with the sync and the refreshes that
+ * PRIVACY.md promises only for the open app.
+ *   - AppDelegate.startReactHost() starts JavaScript without a view, once, for whoever
+ *     asks first;
+ *   - AppDelegate.showReact(in:) puts the app's view on that host.
  *
  * With scenes, iOS gives links, user activities and the four life cycle events to
  * the scene delegate only. The class hands them to the AppDelegate methods that
@@ -98,6 +102,7 @@ extension AppDelegate {
 /// The app's one scene. iOS 27 stops an app built with its SDK that has none.
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  private var launchOptions: [UIApplication.LaunchOptionsKey: Any]?
 
   private var appDelegate: AppDelegate? { UIApplication.shared.delegate as? AppDelegate }
 
@@ -123,12 +128,20 @@ ${CONNECT_MARKER}
       window = running
       running.makeKeyAndVisible()
     } else {
-      let window = UIWindow(windowScene: windowScene)
-      self.window = window
-      // Some packages read the window from the app delegate.
-      appDelegate.window = window
-      appDelegate.showReact(in: window, launchOptions: Self.launchOptions(connectionOptions))
+      // The app is shown in sceneWillEnterForeground: this scene may stay in the background.
+      launchOptions = Self.launchOptions(connectionOptions)
     }
+  }
+
+  /// Makes the window and shows the app in it, once.
+  private func showApp(in windowScene: UIWindowScene) {
+    guard let appDelegate, appDelegate.window == nil else { return }
+    let window = UIWindow(windowScene: windowScene)
+    self.window = window
+    // Some packages read the window from the app delegate.
+    appDelegate.window = window
+    appDelegate.showReact(in: window, launchOptions: launchOptions)
+    launchOptions = nil
   }
 
   /// The launch options that React Native's Linking.getInitialURL() reads: with scenes iOS passes
@@ -170,6 +183,7 @@ ${CONNECT_MARKER}
   }
 
   func sceneWillEnterForeground(_ scene: UIScene) {
+    if let windowScene = scene as? UIWindowScene { showApp(in: windowScene) }
     appDelegate?.applicationWillEnterForeground(UIApplication.shared)
   }
 

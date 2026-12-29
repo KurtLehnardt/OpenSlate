@@ -22,9 +22,11 @@ struct OpenSlateTestIntent: AppIntent {
   func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
     let asked = Date()
     let app = UIApplication.shared
-    let screen = app.connectedScenes.isEmpty ? "no screen" : app.applicationState == .active ? "app open" : "app in background"
+    let delegate = app.delegate as? AppDelegate
+    let scene = app.connectedScenes.isEmpty ? "no scene" : "scene in background"
+    let screen = app.applicationState == .active ? "app open" : "\(delegate?.window == nil ? "no view" : "app in background"), \(scene)"
     let locked = app.isProtectedDataAvailable ? "unlocked" : "locked"
-    let cold = (app.delegate as? AppDelegate)?.startReactHost() ?? false
+    let cold = delegate?.startReactHost() ?? false
 
     let outcome = await CommandBridge.shared.ask("test.\(question)", limit: question == "late" ? 2 : 25)
 

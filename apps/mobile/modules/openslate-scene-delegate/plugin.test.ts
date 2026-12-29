@@ -82,7 +82,7 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
     expect(before).not.toMatch(/UIWindow\(/)
     expect(sceneClass(appDelegate).match(/showReact\(/g)).toHaveLength(1)
     expect(sceneClass(appDelegate)).toMatch(
-      /let window = UIWindow\(windowScene: windowScene\)\s*self\.window = window\s*appDelegate\.window = window\s*appDelegate\.showReact\(in: window,/
+      /let window = UIWindow\(windowScene: windowScene\)\s*self\.window = window\s*appDelegate\.window = window\s*appDelegate\.showReact\(in: window, launchOptions: launchOptions\)/
     )
   })
 
@@ -99,6 +99,17 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
     expect(show).toMatch(/window\.rootViewController = controller\s*window\.makeKeyAndVisible\(\)/)
   })
 
+  it('shows the app when its scene comes to the foreground, once, and starts nothing for a scene in the background (#556)', async () => {
+    const scene = sceneClass((await generated(flag)).appDelegate)
+    // iOS connects a scene in the background for an intent. Showing the app there would sync and refresh, against PRIVACY.md.
+    const connect = scene.slice(scene.indexOf('willConnectTo'), scene.indexOf('private func showApp('))
+    expect(connect).not.toMatch(/showApp\(|showReact\(|startReactHost\(|UIWindow\(/)
+    expect(connect).toContain('launchOptions = Self.launchOptions(connectionOptions)')
+    expect(scene).toMatch(/func showApp\(in windowScene: UIWindowScene\) \{\s*guard let appDelegate, appDelegate\.window == nil else \{ return \}/)
+    expect(scene.match(/ showApp\(in: /g)).toHaveLength(1)
+    expect(scene).toMatch(/func sceneWillEnterForeground\(_ scene: UIScene\) \{\s*if let windowScene = scene as\? UIWindowScene \{ showApp\(in: windowScene\) \}\s*appDelegate\?/)
+  })
+
   it('shows the running window again, in the new scene, when iOS connects one while the app runs', async () => {
     expect(sceneClass((await generated(flag)).appDelegate)).toMatch(
       /if let running = appDelegate\.window \{\s*running\.windowScene = windowScene\s*window = running\s*running\.makeKeyAndVisible\(\)\s*\} else \{/
@@ -111,7 +122,7 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
 
   it('passes links and user activities on, when they start the app and while it runs', async () => {
     const scene = sceneClass((await generated(flag)).appDelegate)
-    expect(scene).toContain('launchOptions: Self.launchOptions(connectionOptions)')
+    expect(scene).toContain('launchOptions = Self.launchOptions(connectionOptions)')
     expect(scene).toContain('launchOptions[.url] = url')
     expect(scene).toMatch(
       /userActivities\.first\(where: \{ \$0\.activityType == NSUserActivityTypeBrowsingWeb \}\) \{\s*launchOptions\[\.userActivityDictionary\] = \[\s*"UIApplicationLaunchOptionsUserActivityTypeKey": activity\.activityType,\s*"UIApplicationLaunchOptionsUserActivityKey": activity,\s*\]\s*\}/
@@ -134,7 +145,7 @@ describe.each(['0', '1'] as const)('the generated project has the scene life cyc
       ['sceneWillEnterForeground', 'applicationWillEnterForeground'],
       ['sceneDidEnterBackground', 'applicationDidEnterBackground'],
     ]) {
-      expect(scene).toMatch(new RegExp(`func ${from}\\(_ scene: UIScene\\) \\{\\s*appDelegate\\?\\.${to}\\(UIApplication\\.shared\\)`))
+      expect(scene).toMatch(new RegExp(`func ${from}\\(_ scene: UIScene\\) \\{[^}]*(?:\\}\\s*)?appDelegate\\?\\.${to}\\(UIApplication\\.shared\\)`))
     }
   })
 
