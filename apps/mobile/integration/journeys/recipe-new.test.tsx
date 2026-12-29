@@ -6,7 +6,7 @@ import { pbkdf2 } from '@noble/hashes/pbkdf2'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToHex } from '@noble/hashes/utils'
 import { act } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeModel, MODEL_RECIPE } from '../../components/testing/fake-model'
 import type { ModelState } from '../../modules/openslate-foundation-models'
 import { SECURE_KEYS } from '../../lib/db/kv'
@@ -253,6 +253,34 @@ describe('journey 11: from the button to the review form', () => {
   })
 })
 
+describe('a build without AI, such as the store version', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('shows no button, no row and no word about the model, and does not ask it anything, though the switch was on', async () => {
+    vi.stubEnv('EXPO_PUBLIC_OPENSLATE_AI', 'off')
+    const model = new FakeModel()
+    const app = await launch({ model })
+    await choose(app)
+    expect(app.screen.queryByLabel(NEW)).toBeNull()
+    expect(app.screen.queryByLabel('Add a recipe')).not.toBeNull()
+    expect(document.body.textContent).not.toMatch(/Apple Intelligence|\bAI\b/)
+    await app.navigate('/settings/recipe-ideas')
+    expect(app.screen.has('Never suggested')).toBe(true)
+    expect(app.screen.queryByLabel(SWITCH)).toBeNull()
+    expect(app.screen.queryByLabel('Measure')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Apple Intelligence/)
+    // Not even whether it is there, and also not when the app comes back.
+    await appState(app, 'background')
+    await appState(app, 'active')
+    expect(model.statusAsked).toBe(0)
+    expect(model.asked).toEqual([])
+    const { getDb } = await import('../../lib/db/client')
+    const { loadRecipeSource } = await import('../../lib/recipe-ideas/source')
+    expect(await loadRecipeSource(await getDb())).toBe('off')
+    await settles(app)
+  })
+})
+
 describe('nobody waits any more', () => {
   const STOPS: Array<[string, (app: App) => Promise<unknown>]> = [
     ['Cancel', (app) => app.press('Cancel')],
@@ -274,6 +302,19 @@ describe('nobody waits any more', () => {
     const { hasPendingDraft } = await import('../../lib/recipe-import/draft')
     expect(hasPendingDraft()).toBe(false)
     if (before === 'app/recipe/ideas.tsx') expect(app.screen.has(WRITING)).toBe(false)
+    await settles(app)
+  })
+
+  it('after the background the panel says why there is no recipe, and the late answer does not change that', async () => {
+    const model = new FakeModel()
+    const app = await launch({ model })
+    await openPanel(app)
+    await app.press('Write a recipe')
+    await appState(app, 'background')
+    await answer(app, model, MODEL_RECIPE)
+    await appState(app, 'active')
+    expect(app.screen.has('OpenSlate was not open, so the recipe was not finished.')).toBe(true)
+    expect(app.screen.queryByLabel('Try again')).not.toBeNull()
     await settles(app)
   })
 })

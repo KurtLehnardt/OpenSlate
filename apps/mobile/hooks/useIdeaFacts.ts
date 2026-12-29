@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useHousehold } from '../contexts/HouseholdContext';
+import { aiInThisBuild } from '../lib/ai/build';
 import { logError } from '../lib/logger';
 import { showsAiButtons } from '../lib/recipe-ideas/ai-access';
 import { DEVICE_FACTS, type AppleTextModel, type IdeaFacts } from '../lib/recipe-ideas/capabilities';
@@ -20,7 +21,8 @@ const APPLE_TEXT: Readonly<Record<ModelState, AppleTextModel>> = {
 /**
  * What this device can do for recipe ideas, for `ideaCapabilities`. Speech counts only once the device has said that it
  * recognises speech without a server, and Apple's model only once the device has said that it is there. Both are asked
- * again when the app comes back: iOS may have loaded the language or the model.
+ * again when the app comes back: iOS may have loaded the language or the model. A build without AI does not ask for the
+ * model at all, so it stays unsupported and no screen speaks of it.
  */
 export function useIdeaFacts(): IdeaFacts {
   const active = useAppActive();
@@ -44,7 +46,7 @@ export function useIdeaFacts(): IdeaFacts {
   }, [active]);
 
   useEffect(() => {
-    const model = getOnDeviceModel();
+    const model = aiInThisBuild() ? getOnDeviceModel() : null;
     if (!model || !active) return;
     let current = true;
     model.statusAsync().then(

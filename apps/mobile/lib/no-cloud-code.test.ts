@@ -633,10 +633,14 @@ const AI_USERS = [
   'components/recipe-ideas/MeasureRecipes.tsx',
   'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
+  // Only whether this build has AI (lib/ai/build.ts).
+  'hooks/useIdeaFacts.ts',
   // Apple's model on this device. It uses lib/ai/apple.ts, which sends nothing, and asks for the PIN.
   'hooks/useNewRecipe.ts',
   // Types of the writer it is given. It cannot make one.
   'lib/recipe-ideas/new-recipe.ts',
+  // Only whether this build has AI (lib/ai/build.ts).
+  'lib/recipe-ideas/source.ts',
 ]
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
 const AI_IMPORTS = new Set([
