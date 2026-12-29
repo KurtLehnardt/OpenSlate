@@ -2,6 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { bytesOfBase64, plainJpegSize, withoutMetadata } from './jpeg'
 import { EXIF_BLOCK, PLAIN, TAGGED, base64Of, block, joined, pictureWith, sized } from '../testing/jpegs'
 
+/** The picture with 7 more bytes in this block. */
+function longer(marker: number): Uint8Array {
+  const at = PLAIN.findIndex((b, i) => b === 0xff && PLAIN[i + 1] === marker)
+  const length = PLAIN[at + 3]
+  return joined(PLAIN.subarray(0, at + 3), [length + 7], PLAIN.subarray(at + 4, at + 2 + length), [...'PRIVATE'].map((c) => c.charCodeAt(0)), PLAIN.subarray(at + 2 + length))
+}
+/** The picture with another marker for this block. */
+function changed(marker: number, to: number): Uint8Array {
+  const at = PLAIN.findIndex((b, i) => b === 0xff && PLAIN[i + 1] === marker)
+  return PLAIN.map((b, i) => (i === at + 1 ? to : b))
+}
 const words = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
 const JFIF = block(0xe0, 'JFIF\0\x01\x01\0\0\x01\0\x01\0\0')
 const ADOBE = block(0xee, 'Adobe\0\x64\0\0\0\0\x01')
@@ -61,6 +72,36 @@ describe('withoutMetadata', () => {
     const progressive = bytesOfBase64(PROGRESSIVE)!
     expect(plainJpegSize(progressive)).toEqual({ width: 16, height: 12 })
     expect(withoutMetadata(joined(progressive.subarray(0, 2), EXIF_BLOCK, progressive.subarray(2)))).toEqual(progressive)
+  })
+
+  it.each<[string, Uint8Array]>([
+    ['a restart interval with more than its number', block(0xdd, '\0\0PRIVATE')],
+    ['a number of lines with more than its number', block(0xdc, '\0\x0cPRIVATE')],
+    ['the settings of a coder that no phone uses', block(0xcc, '\0\0')],
+    ['a table of codes that is text', block(0xc4, 'PRIVATE')],
+    ['a table of codes with text after it', block(0xc4, `\x03\x01${'\0'.repeat(15)}\x05PRIVATE`)],
+    ['a table of steps with text after it', block(0xdb, `\x03${'\x01'.repeat(64)}PRIVATE`)],
+  ])('takes out %s', (_name, more) => {
+    const file = pictureWith(more)
+    expect(plainJpegSize(file)).toBeNull()
+    expect(withoutMetadata(file)).toEqual(PLAIN)
+  })
+
+  it('keeps a restart interval and tables that are whole', () => {
+    const file = pictureWith(block(0xdd, '\0\0'), block(0xc4, `\x03\x01${'\0'.repeat(15)}\x05\x13\x01${'\0'.repeat(15)}\x05`), block(0xdb, `\x03${'\x01'.repeat(64)}`))
+    expect(withoutMetadata(file)).toEqual(file)
+    expect(plainJpegSize(file)).toEqual({ width: 16, height: 12 })
+  })
+
+  it.each<[string, Uint8Array]>([
+    ['words after the last pixel', joined(PLAIN.subarray(0, -2), [...'PRIVATE'].map((c) => c.charCodeAt(0)), [0xff, 0xd9])],
+    ['one byte after the last pixel', joined(PLAIN.subarray(0, -2), [0], [0xff, 0xd9])],
+    ['a part of a picture after the last one', joined(PLAIN.subarray(0, -2), [0xff, 0xd0, 0x41, 0x42], [0xff, 0xd9])],
+    ['words in the block of the size', longer(0xc0)],
+    ['words in the block before the pixels', longer(0xda)],
+    ['a coder that no phone uses', changed(0xc0, 0xc9)],
+  ])('gives nothing for %s, which nobody would see', (_name, file) => {
+    expect(withoutMetadata(file)).toBeNull()
   })
 
   it.each<[string, Uint8Array]>([

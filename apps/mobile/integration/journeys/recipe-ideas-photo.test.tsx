@@ -373,17 +373,6 @@ describe('the photo files are deleted', () => {
     expect([copies(), smaller(), requests()]).toEqual([[], [], []])
   })
 
-  it('when even the smaller copy is too much for a request, and nobody is asked', async () => {
-    const app = await openScreen()
-    app.natives.manipulator.padding = 4_000_000
-    await app.press('Photo')
-    await app.press('Choose a photo')
-    await settle(app)
-    expect(app.screen.text()).toContain(PHOTO_UNREADABLE)
-    expect(app.screen.has(ASK)).toBe(false)
-    expect([copies(), smaller(), requests()]).toEqual([[], [], []])
-  })
-
   it('in the background while the sheet is up: it closes, and nothing goes out', async () => {
     const app = await openScreen()
     await app.press('Photo')

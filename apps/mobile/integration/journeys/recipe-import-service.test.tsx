@@ -17,6 +17,8 @@ const DEVICE: Record<string, string[]> = {
   'card.jpg': ['Plvm cake', 'Ingredients', '500 g plvms', '1 egg', 'Method', '1. Mix it.'],
   'back.jpg': ['2. Bake it for 40 minutes.'],
   'scrawl.jpg': [],
+  'notes.jpg': ['3. Let it cool.'],
+  'last.jpg': ['4. Serve it.'],
   'huge.jpg': ['Plvm cake'],
 }
 const CARD = { title: 'Plum cake', description: 'Serves 8', ingredients: ['500 g plums', '[?] g sugar', '2 eggs'], steps: ['Mix it.', 'Bake it for 40 minutes.'] }
@@ -216,15 +218,15 @@ describe('nothing is sent', () => {
   })
 
   it('of photos that are too much for one request, and nobody is asked for anything', async () => {
-    const app = await openImport(['card.jpg', 'back.jpg'])
-    app.natives.manipulator.padding = 3_200_000
+    const app = await openImport(['card.jpg', 'back.jpg', 'notes.jpg', 'last.jpg'])
+    app.natives.manipulator.padding = 2_000_000
     await app.press(READ_WITH)
     await settle(app)
     expect(app.screen.text()).toContain('These photos are too large together, so use fewer photos.')
     expect(app.natives.announcements.at(-1)).toBe('These photos are too large together, so use fewer photos.')
-    expect(app.screen.has('Send these 2 photos to Anthropic?')).toBe(false)
+    expect(app.screen.has('Send these 4 photos to Anthropic?')).toBe(false)
     expect([requests(), smaller()]).toEqual([[], []])
-    expect(originals()).toHaveLength(2)
+    expect(originals()).toHaveLength(4)
   })
 
   it('on Cancel while the photos are made ready, which the screen says meanwhile', async () => {

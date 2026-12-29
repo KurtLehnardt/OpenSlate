@@ -94,8 +94,8 @@ export function useSendPhotos() {
             return signal.aborted ? STOPPED : failed(PHOTO_UNREADABLE)
           }
         }
-        // Not after the PIN: nobody should agree to a request that cannot be made.
-        if (!photosFit(files.map((f) => f.bytes))) return failed(files.length === 1 ? PHOTO_UNREADABLE : PHOTOS_TOO_LARGE)
+        // Not after the PIN: nobody should agree to a request that cannot be made. One photo of this size always fits.
+        if (!photosFit(files.map((f) => f.bytes))) return failed(PHOTOS_TOO_LARGE)
         setPreparing(false)
         const given = consentState(await readAiConsent(d), to) === 'given'
         if (!given && !(await ask({ ask: 'consent', to }, signal))) return STOPPED

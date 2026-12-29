@@ -220,9 +220,10 @@ const manipulate = (uri: string) => {
       release: () => {},
       saveAsync: async () => {
         const saved = cacheCopy('ImageManipulator', `saved-${++savedPictures}.jpg`)
+        // Bytes of 55 are codes of this picture, so a photo with up to 2 MB of them is still one.
         const picture = sized(width, height, TAGGED)
         const end = picture.length - 2
-        const bytes = joined(picture.subarray(0, end), new Uint8Array(world().manipulator.padding), picture.subarray(end))
+        const bytes = joined(picture.subarray(0, end), new Uint8Array(world().manipulator.padding).fill(0x55), picture.subarray(end))
         from.files.set(saved, bytes.length)
         from.bytes.set(saved, bytes)
         return { uri: saved, width, height }
