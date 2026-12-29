@@ -4,14 +4,20 @@ import { Ionicons } from '@expo/vector-icons'
 import { Text } from '../ui/Text'
 import { useAppTheme } from '../../theme'
 
-/** "‹ December" above a day opened from the month view (#480). It takes VoiceOver focus when it appears. */
-export function BackToMonthButton({
+/**
+ * "‹ December" or "‹ Week" above a day opened from the month view (#480) or the week view (#546). It takes VoiceOver
+ * focus when it appears.
+ */
+export function BackFromDayButton({
+  to,
   date,
   onPress,
   style,
   maxFontSizeMultiplier,
 }: {
-  /** The day on screen: the button names its month. */
+  /** The view the day was opened from. */
+  to: 'month' | 'week'
+  /** The day on screen: back to the month, the button names its month. */
   date: Date
   onPress: () => void
   style?: StyleProp<ViewStyle>
@@ -35,11 +41,11 @@ export function BackToMonthButton({
       style={[styles.button, style]}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Back to ${month}`}
+      accessibilityLabel={`Back to ${to === 'week' ? 'week' : month}`}
     >
       <Ionicons name="chevron-back" size={22} color={accent} />
       <Text style={[styles.text, { color: accent }]} numberOfLines={1} maxFontSizeMultiplier={maxFontSizeMultiplier}>
-        {month}
+        {to === 'week' ? 'Week' : month}
       </Text>
     </TouchableOpacity>
   )

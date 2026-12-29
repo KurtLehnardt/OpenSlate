@@ -245,14 +245,14 @@ describe('an empty slot', () => {
 describe('the all-day row', () => {
   it('a tap on its empty part selects the day, a tap on an event opens the event only', () => {
     const { host } = week({ events: [ALL_DAY] })
-    click(byId(host, 'all-day-select-4')!)
+    click(byId(host, 'select-all-day-4')!)
     expect(calls.onSelectDay.mock.calls).toEqual([[new Date(2026, 11, 24)]])
     calls.onSelectDay.mockClear()
     click(labelled(host, /^Grandma visits/))
     expect(calls.onSelectEvent).toHaveBeenCalledTimes(1)
     expect(calls.onSelectDay).not.toHaveBeenCalled()
     // The empty part is behind the events, never around them, and VoiceOver passes it by (the heading does this).
-    expect(byId(host, 'all-day-select-2')!.querySelector('[aria-label]')).toBeNull()
-    expect(byId(host, 'all-day-select-2')!.getAttribute('data-accessible')).toBe('false')
+    expect(byId(host, 'select-all-day-2')!.querySelector('[aria-label]')).toBeNull()
+    expect(byId(host, 'select-all-day-2')!.getAttribute('data-accessible')).toBe('false')
   })
 })

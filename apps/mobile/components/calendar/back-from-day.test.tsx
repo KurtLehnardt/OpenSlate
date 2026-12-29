@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** The back button of a day opened from the month (issue #480). */
+/** The back button of a day opened from the month (issue #480) or the week (issue #546). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { mount } from '../testing/mount'
@@ -17,7 +17,7 @@ vi.mock('react-native', async () => {
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('../../theme', () => ({ useAppTheme: () => ({ accent: '#336699' }) }))
 
-const { BackToMonthButton } = await import('./BackToMonthButton')
+const { BackFromDayButton } = await import('./BackFromDayButton')
 
 beforeEach(() => {
   focused.length = 0
@@ -31,10 +31,10 @@ afterEach(() => {
 
 const button = (host: HTMLElement) => host.querySelector<HTMLElement>('[role="button"]')!
 
-describe('BackToMonthButton', () => {
+describe('BackFromDayButton', () => {
   it('names the month, is at least 44 pt, and goes back', () => {
     const onPress = vi.fn()
-    const m = mount(createElement(BackToMonthButton, { date: new Date(2027, 0, 1), onPress }))
+    const m = mount(createElement(BackFromDayButton, { to: 'month', date: new Date(2027, 0, 1), onPress }))
     expect(button(m.host).getAttribute('aria-label')).toBe('Back to January')
     expect(button(m.host).textContent).toBe('January')
     const style = JSON.parse(button(m.host).dataset.style!)
@@ -45,19 +45,26 @@ describe('BackToMonthButton', () => {
     m.unmount()
   })
 
+  it('says "Week" and goes back to the week', () => {
+    const m = mount(createElement(BackFromDayButton, { to: 'week', date: new Date(2027, 0, 1), onPress: () => {} }))
+    expect(button(m.host).getAttribute('aria-label')).toBe('Back to week')
+    expect(button(m.host).textContent).toBe('Week')
+    m.unmount()
+  })
+
   it('takes VoiceOver focus once it is up, and not again when the month named changes', () => {
     const onPress = () => {}
-    const m = mount(createElement(BackToMonthButton, { date: new Date(2026, 11, 31), onPress }))
+    const m = mount(createElement(BackFromDayButton, { to: 'month', date: new Date(2026, 11, 31), onPress }))
     m.act(() => void vi.advanceTimersByTime(200))
     expect(focused).toEqual([button(m.host)])
-    m.rerender(createElement(BackToMonthButton, { date: new Date(2027, 0, 1), onPress }))
+    m.rerender(createElement(BackFromDayButton, { to: 'month', date: new Date(2027, 0, 1), onPress }))
     m.act(() => void vi.advanceTimersByTime(200))
     expect(focused).toHaveLength(1)
     m.unmount()
   })
 
   it('moves no focus when it is gone before the focus was due', () => {
-    const m = mount(createElement(BackToMonthButton, { date: new Date(2026, 11, 1), onPress: () => {} }))
+    const m = mount(createElement(BackFromDayButton, { to: 'month', date: new Date(2026, 11, 1), onPress: () => {} }))
     m.unmount()
     expect(vi.getTimerCount()).toBe(0)
     vi.advanceTimersByTime(200)

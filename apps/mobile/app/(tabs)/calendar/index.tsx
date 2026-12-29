@@ -12,16 +12,16 @@ import { Text, useTextSize } from '../../../components/ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { formatDateForInput } from '@skylite/shared'
+import { addMinutesToTime, formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
 import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
-import WeekView from '../../../components/calendar/WeekView'
+import WeekView, { type NewEventOffer } from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
-import { BackToMonthButton } from '../../../components/calendar/BackToMonthButton'
+import { BackFromDayButton } from '../../../components/calendar/BackFromDayButton'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import { useWeather } from '../../../hooks/useWeather'
 import { CHIP_MAX_FONT_SCALE, WeatherChip } from '../../../components/weather/WeatherChip'
@@ -29,6 +29,7 @@ import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, eventMatchesFilter, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import { CountdownBand } from '../../../components/calendar/CountdownBand'
 import EventForm from '../../../components/events/EventForm'
+import { addDays } from '../../../lib/event-form-dates'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
 import { routeForExternalEvent } from '../../../lib/external-calendar/providers'
@@ -116,6 +117,19 @@ export default function CalendarScreen() {
   }, [todayKey, selectedDate, currentMonth, weekDay, weekStart])
   const [showEventForm, setShowEventForm] = useState(false)
   const eventFormVisible = usePresented(showEventForm)
+  // The week view's offer of a new event (#546). It goes when the week or the view changes and when the form opens.
+  const [offer, setOffer] = useState<NewEventOffer | null>(null)
+  const shownWeek = currentWeekStart.getTime()
+  useEffect(() => setOffer(null), [viewType, shownWeek, showEventForm])
+  const handleSelectSlot = useCallback((date: Date, hour: number) => {
+    setSelectedDate(date)
+    setOffer({ day: formatDateForInput(date), hour })
+  }, [])
+  const handleSelectWeekDay = useCallback((date: Date) => {
+    setSelectedDate(date)
+    setOffer(null)
+  }, [])
+
   const [newEventDefaults, setNewEventDefaults] = useState<{
     start_time: string
     end_time: string
@@ -171,7 +185,13 @@ export default function CalendarScreen() {
     (event: { member_id: string | null; memberIds: string[] }) => eventMatchesFilter(event, filterSelection, activeMemberIds),
     [filterSelection, activeMemberIds]
   )
-  const openCountdown = useCallback((id: string) => router.push(`/event/${id}`), [router])
+  const openCountdown = useCallback(
+    (id: string) => {
+      setOffer(null)
+      router.push(`/event/${id}`)
+    },
+    [router]
+  )
   const announceFilter = useCallback(
     (next: readonly string[]) => {
       const names = members.filter((m) => next.includes(m.id)).map((m) => m.name)
@@ -250,15 +270,17 @@ export default function CalendarScreen() {
     setSelectedDate(date)
   }, [])
 
-  // A day opened from the month (#480) has a button back to it, until a view tab is used.
-  const [fromMonth, setFromMonth] = useState(linkedDay !== null)
+  // A day opened from the month (#480) or the week (#546) has a button back to it, until a view tab is used.
+  const [dayOpenedFrom, setDayOpenedFrom] = useState<'month' | 'week' | null>(linkedDay ? 'month' : null)
   const openedAt = useRef(-Infinity)
-  const handleOpenDay = useCallback((date: Date) => {
+  const openDay = useCallback((date: Date, from: 'month' | 'week') => {
     openedAt.current = performance.now()
     setSelectedDate(date)
     setViewType('day')
-    setFromMonth(true)
+    setDayOpenedFrom(from)
   }, [])
+  const handleOpenDay = useCallback((date: Date) => openDay(date, 'month'), [openDay])
+  const handleOpenWeekDay = useCallback((date: Date) => openDay(date, 'week'), [openDay])
   // A link opens its day as a double tap on it would, whatever view was open.
   useEffect(() => {
     if (!linkedDay) return
@@ -268,11 +290,13 @@ export default function CalendarScreen() {
     setStoredFilter([])
     setCurrentMonth(new Date(linkedDay.getFullYear(), linkedDay.getMonth(), 1))
   }, [linkedDay, handleOpenDay])
-  const handleBackToMonth = useCallback(() => {
-    setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
-    setViewType('month')
-    setFromMonth(false)
-  }, [selectedDate])
+  // Back to the month or the week of the day now shown, which may not be the day opened.
+  const handleBack = useCallback(() => {
+    if (dayOpenedFrom === 'week') setWeekDay(selectedDate)
+    else setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
+    setViewType(dayOpenedFrom ?? 'month')
+    setDayOpenedFrom(null)
+  }, [selectedDate, dayOpenedFrom])
 
   const handleQuickCreate = useCallback((date: Date) => {
     setNewEventDefaults({
@@ -285,11 +309,12 @@ export default function CalendarScreen() {
   const handleCreateAtTime = useCallback((date: Date, hour: number, minute: number) => {
     const startDate = formatDateForInput(date)
     const startTime = `${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`
-    const endHour = hour + 1
-    const endTime = `${endHour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`
+    // From 11 PM the hour ends on the next day: there is no "24:00".
+    const end = addMinutesToTime(startTime, 60)
+    const endDate = end.crossesMidnight ? addDays(startDate, 1) : startDate
     setNewEventDefaults({
       start_time: `${startDate}T${startTime}:00`,
-      end_time: `${startDate}T${endTime}:00`,
+      end_time: `${endDate}T${end.time}:00`,
     })
     setShowEventForm(true)
   }, [])
@@ -297,6 +322,7 @@ export default function CalendarScreen() {
   const handleSelectEvent = useCallback(
     (event: { id: string; isSynced?: boolean; external?: unknown }) => {
       if (event.isSynced) return // Can't edit synced events
+      setOffer(null)
       if (isExternalCalendarEvent(event)) {
         // Each source says which screen opens its events (for a device event, the shared detail screen).
         const route = routeForExternalEvent(event.external)
@@ -365,6 +391,7 @@ export default function CalendarScreen() {
     setSelectedDate(today)
     setCurrentMonth(new Date(today.getFullYear(), today.getMonth(), 1))
     setWeekDay(today)
+    setOffer(null)
   }, [])
 
   const handleMonthChange = useCallback((date: Date) => {
@@ -387,10 +414,11 @@ export default function CalendarScreen() {
           there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}
       <View style={styles.viewSwitcherBar}>
         {/* Top left: beside the switcher where the weather chip fits on the other side, else on a row above it. */}
-        {fromMonth && (
-          <BackToMonthButton
+        {dayOpenedFrom && (
+          <BackFromDayButton
+            to={dayOpenedFrom}
             date={selectedDate}
-            onPress={handleBackToMonth}
+            onPress={handleBack}
             style={weatherInline ? styles.backSlot : styles.backRow}
             maxFontSizeMultiplier={weatherInline ? CHIP_MAX_FONT_SCALE : undefined}
           />
@@ -404,7 +432,7 @@ export default function CalendarScreen() {
                 style={[styles.viewTab, viewType === tab.key && { backgroundColor: accent }]}
                 onPress={() => {
                   setViewType(tab.key)
-                  setFromMonth(false)
+                  setDayOpenedFrom(null)
                 }}
                 accessibilityLabel={`${tab.label} view`}
                 accessibilityRole="button"
@@ -499,6 +527,11 @@ export default function CalendarScreen() {
             events={events}
             onSelectEvent={handleSelectEvent}
             onCreateAtTime={handleCreateAtTime}
+            selectedDate={selectedDate}
+            draft={offer}
+            onSelectSlot={handleSelectSlot}
+            onSelectDay={handleSelectWeekDay}
+            onOpenDay={handleOpenWeekDay}
             currentWeekStart={currentWeekStart}
             onWeekChange={handleWeekChange}
             forecast={weather.settings.enabled ? weather.days : undefined}

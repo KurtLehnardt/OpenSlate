@@ -141,3 +141,17 @@ it.each(['ipad', 'iphone'] as const)('%s: a tap on a day heading opens the day, 
   expect(app.screen.queryByLabel(/^Back to /)).toBeNull()
   await app.advance(30_000)
 })
+
+it('a tap on the empty part of the all-day row selects the day', async () => {
+  const app = await weekApp()
+  const [{ id: household_id }] = app.db.all<{ id: string }>('SELECT id FROM households')
+  const repos = await app.repos()
+  // Standing for an event made elsewhere: the row shows only in a week that has an all-day event.
+  await repos.events.create({ household_id, title: 'Fair', start_time: '2026-12-02T00:00:00', end_time: '2026-12-02T23:59:59', all_day: true, memberIds: [] })
+  await app.waitForIdle()
+  await app.press(slot('Thu 3', '2 PM'))
+  // Friday, the sixth column of a week from Sunday.
+  await app.press(app.screen.getByTestId('select-all-day-5'))
+  expect([offer(app), selected(app)]).toEqual([null, ['Open Friday, December 4']])
+  await app.advance(30_000)
+})
