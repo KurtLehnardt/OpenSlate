@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { nameWords } from '../ingredients/normalize'
 import { lazyList, lazyMap, lazySet, once } from '../meal-planner/lazy'
 
 describe('tables that are made at the first use', () => {
-  afterEach(() => {
+  // Not after each test: vitest works through waiting mocks and unmocks at the same time, so an unmock of an earlier
+  // test could undo the mock below.
+  afterAll(() => {
     vi.doUnmock('../ingredients/normalize')
     vi.resetModules()
   })
