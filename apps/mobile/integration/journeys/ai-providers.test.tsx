@@ -3,6 +3,7 @@
  * services are fake routes, none of the addresses exists, and the keys are not keys. What all providers have in common
  * is in the other journeys of AI, which run with Anthropic, and in lib/ai/contract.test.ts, which runs with each.
  */
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import { AI_ERRORS } from '../../lib/ai/errors'
 import { SECURE_KEYS } from '../../lib/db/kv'
@@ -56,6 +57,13 @@ async function start(over: Parameters<typeof launch>[0] & { ownKey?: string | nu
   if (ownKey) keychain.set(SECURE_KEYS.aiKeyCompatible, JSON.stringify({ origin: new URL(rest.kv!['ai.address']).origin, key: ownKey }))
   if (openAiKey) keychain.set(SECURE_KEYS.aiKeyOpenai, openAiKey)
   return { fake, app: fake.app, service: serve(fake) }
+}
+/** Another address with a valid consent is in the settings, and no screen has heard of it. */
+const changeBehindTheScreen = (app: Fake['app']) => {
+  const other = new DatabaseSync(app.natives.dbPath)
+  const set = other.prepare('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)')
+  for (const [key, value] of Object.entries(ownKv('https://other.example/v1'))) set.run(key, value)
+  other.close()
 }
 const isOff = (label: string) => document.querySelector(`[aria-label="${label}"]`)?.getAttribute('aria-disabled') === 'true'
 
@@ -166,6 +174,18 @@ describe('a key goes only where it was saved for', () => {
     expect([kv(app, 'ai.consent'), kv(app, 'ai.model'), kv(app, 'ai.source')]).toEqual([null, null, 'off'])
     expect(isOff(TEST)).toBe(true)
     expect(service.asked).toHaveLength(1)
+  })
+
+  it('an address is stored only after the PIN', async () => {
+    const { app } = await start({ kv: ownKv() })
+    await openSettings(app)
+    await app.advance(6 * 60_000)
+    await app.type('Address', 'https://other.example/v1')
+    await app.press('Save address')
+    await app.advance(1000)
+    expect(kv(app, 'ai.address')).toBe(BASE)
+    expect(await pinIfAsked(app)).toBe(true)
+    expect(kv(app, 'ai.address')).toBe('https://other.example/v1')
   })
 
   it('the old address stays when its key cannot be removed', async () => {
@@ -292,6 +312,17 @@ describe('Plan my week', () => {
     expect(app.screen.has('1 meal was changed by AI.')).toBe(true)
   })
 
+  it('nobody gets the request when another address was saved after the panel named this one', async () => {
+    const { app, service } = await openPlan({ kv: ownKv() })
+    await app.type('Your wish for this plan', 'one soup')
+    changeBehindTheScreen(app)
+    await app.press('Ask AI at ai.example.org')
+    await pinIfAsked(app)
+    await app.advance(1000)
+    expect(app.screen.has('Your plan is unchanged. Who is asked has changed in the settings, so nothing was sent.')).toBe(true)
+    expect(service.asked).toEqual([])
+  })
+
   it('is not offered while no model is chosen', async () => {
     const { app } = await openPlan({ kv: { ...ownKv(), 'ai.model': '' } })
     expect(app.screen.has('Ask AI to change this plan')).toBe(false)
@@ -333,6 +364,14 @@ describe('a new recipe', () => {
     await pinIfAsked(app)
     await app.advance(1000)
     expect(app.route().pathname).toBe('/recipe/new')
+  })
+
+  it('nobody gets the request when another address was saved after the panel named this one', async () => {
+    const { app, service } = await openPanel({ kv: ownKv(BASE, { 'ai.source': 'provider' }) })
+    changeBehindTheScreen(app)
+    await write(app)
+    expect(app.screen.has('What writes new recipes has changed in the settings, so nothing was written.')).toBe(true)
+    expect(service.asked).toEqual([])
   })
 
   it('asks for the consent for this host first, and Not now sends nothing', async () => {

@@ -136,6 +136,23 @@ describe('what is refused with both schemes', () => {
     expect(readAddress(typed)).toEqual({ ok: false, problem })
   })
 
+  it('a number with a zero in front, also when the platform would take it', () => {
+    vi.stubGlobal(
+      'URL',
+      class {
+        protocol = 'http:'
+        hostname = '010.0.0.1'
+        port = ''
+        username = ''
+        password = ''
+        search = ''
+        hash = ''
+      }
+    )
+    expect(base('http://010.0.0.1/v1')).toBe('form')
+    vi.unstubAllGlobals()
+  })
+
   it('an address that the platform reads in another way, or cannot read', () => {
     for (const hostname of ['evil.example', 'ai.example.org.']) {
       vi.stubGlobal(
