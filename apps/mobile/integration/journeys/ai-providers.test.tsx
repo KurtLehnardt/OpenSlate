@@ -33,8 +33,8 @@ function serve(fake: Fake, answer: (body: ChatBody) => Response = () => chat({ c
   const asked: Asked[] = []
   const service = { asked, answer, models, posts: () => asked.filter((a) => a.method === 'POST') }
   fake.app.natives.fetchRoutes.unshift(({ url, method, headers, body }) => {
-    if (url.includes('api.anthropic.com')) return undefined
-    if (!/\/(?:chat\/completions|models)$/.test(new URL(url).pathname)) return undefined
+    const { hostname, pathname } = new URL(url)
+    if (hostname === 'api.anthropic.com' || !/\/(?:chat\/completions|models)$/.test(pathname)) return undefined
     asked.push({ url, method, headers, body })
     return method === 'GET' ? service.models() : service.answer(JSON.parse(String(body)) as ChatBody)
   })
