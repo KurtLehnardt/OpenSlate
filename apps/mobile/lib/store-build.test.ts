@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { aiInThisBuild } from './ai/build'
 import { parseProjectApp } from './grocery/kroger/broker'
 import { assertStoreBuild, isStoreBuild, storeBuildProblems } from '../scripts/store-build-check'
 
@@ -142,6 +143,22 @@ describe('app.config.ts', () => {
     const config = await load({})
     expect(config.ios).not.toHaveProperty('privacyManifests')
     expect(config.plugins).toContainEqual(['./modules/openslate-household-sync/app.plugin.js', { enabled: false }])
+  })
+
+  it('only a build with AI may reach the home network without encryption, and no build may do more', async () => {
+    const withAi = (await load({})).ios!.infoPlist!
+    expect(withAi.NSAppTransportSecurity).toEqual({ NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true })
+    expect(withAi.NSLocalNetworkUsageDescription).toMatch(/only when you enter its address/)
+    for (const off of ['off', ' OFF ']) {
+      const without = (await load({ EXPO_PUBLIC_OPENSLATE_AI: off })).ios!.infoPlist!
+      expect(aiInThisBuild(off)).toBe(false)
+      expect(without.NSAppTransportSecurity).toEqual({ NSAllowsArbitraryLoads: false })
+      expect(without).not.toHaveProperty('NSLocalNetworkUsageDescription')
+    }
+    const store = JSON.stringify(await load({ ...STORE, ...SETTINGS }))
+    expect(store).not.toMatch(/LocalNetwork|computer on your home network/)
+    // Bonjour and exceptions for single hosts are not needed.
+    expect(JSON.stringify([withAi, store])).not.toMatch(/NSBonjourServices|NSExceptionDomains|NSAllowsArbitraryLoads\\?":true|InWebContent|ForMedia/)
   })
 
   it('a store build has Household sharing, its photo text, and the collected data of store/app-privacy.md', async () => {

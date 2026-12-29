@@ -7,13 +7,14 @@ import { createAppleWriter } from '../lib/ai/apple';
 import type { RequestPreview } from '../lib/ai/consent';
 import { AI_ERRORS } from '../lib/ai/errors';
 import { recipePreview, recipeRequest } from '../lib/ai/recipe-ai';
-import { giveAiConsent, readAiConsent, readAiModel, readAiProvider } from '../lib/ai/settings';
+import { giveAiConsent, readAiConsent, readAiModel, readAiReceiver } from '../lib/ai/settings';
 import { consentState } from '../lib/ai/setup';
-import type { ProviderId, WriterId } from '../lib/ai/types';
+import { sameReceiver, type Receiver } from '../lib/ai/types';
 import { getDb, getRepos } from '../lib/db/client';
 import { logError } from '../lib/logger';
 import { thrownAwayText } from '../lib/recipe-ideas/check-text';
 import { chosenFoods, rulesForCheck } from '../lib/recipe-ideas/food-check';
+import type { NamedWriter } from '../lib/recipe-ideas/capabilities';
 import { writeNewRecipe, type NewRecipeRequest } from '../lib/recipe-ideas/new-recipe';
 import { leftoversOf, NOTHING_LEFT, OTHER_WRITER, READY_TEXT, REQUEST_PIN_TITLE, RULES_UNREADABLE, writerWords } from '../lib/recipe-ideas/new-recipe-words';
 import { loadRecipeSource } from '../lib/recipe-ideas/source';
@@ -26,7 +27,7 @@ export type NewRecipeState =
   /** The PIN pad may be open. Nobody has been asked for a recipe. */
   | { at: 'asking' }
   /** The consent sheet, with the text of the request that waits for it. */
-  | { at: 'consent'; provider: ProviderId; preview: RequestPreview }
+  | { at: 'consent'; to: Receiver; preview: RequestPreview }
   | { at: 'writing' }
   /** There is no recipe, and this sentence says why. No word of a recipe that was thrown away is in it. */
   | { at: 'over'; text: string };
@@ -42,7 +43,7 @@ const storedRules = async () => {
   return rulesForCheck(household.settings);
 };
 /** Whether a parent has chosen this writer, for itself or as part of "Automatic". */
-const isChosenWriter = async (by: WriterId) => {
+const isChosenWriter = async (by: NamedWriter) => {
   const source = await loadRecipeSource(await getDb());
   return source === 'auto' || source === (by === 'apple' ? 'apple' : 'provider');
 };
@@ -52,12 +53,12 @@ export interface NewRecipeWish {
   missing: readonly string[];
   wish: string;
   /** Who writes, as the panel says it. The request goes to nobody else. */
-  by: WriterId;
+  by: NamedWriter;
 }
 
 interface Running {
   controller: AbortController;
-  by: WriterId;
+  by: NamedWriter;
   /** The writer has the request. */
   sent: boolean;
   /** Answers the consent sheet. */
@@ -133,32 +134,32 @@ export function useNewRecipe() {
       });
 
       /** Null when the request cannot be put together. */
-      const forProvider = async (provider: ProviderId, rules: FoodConstraints): Promise<Pick<NewRecipeRequest, 'writer' | 'payload' | 'access'> | null> => {
+      const forProvider = async (receiver: Receiver, rules: FoodConstraints): Promise<Pick<NewRecipeRequest, 'writer' | 'payload' | 'access'> | null> => {
         const payload = recipeRequest({ chosen, missing, rules, wish });
-        const preview = recipePreview(payload);
-        if (!preview) return null;
-        const { id } = await readAiModel(await getDb(), provider);
+        const preview = recipePreview(payload, receiver);
+        const model = await readAiModel(await getDb(), receiver);
+        if (!preview || !model) return null;
         return {
-          writer: aiGuard.writer(provider, id),
+          writer: aiGuard.writer(receiver, model.id),
           payload,
           access: async () => {
-            const given = consentState(await readAiConsent(await getDb()), provider) === 'given';
+            const given = consentState(await readAiConsent(await getDb()), receiver) === 'given';
             if (signal.aborted) return 'denied';
             if (!given) {
               const agreed = new Promise<boolean>((resolve) => (request.agree = resolve));
-              setState({ at: 'consent', provider, preview });
+              setState({ at: 'consent', to: receiver, preview });
               if (!(await agreed)) return 'denied';
             }
             // One PIN for both. Only after it is the consent stored, and only for the text that was on the sheet.
             if (!(await parent.request(REQUEST_PIN_TITLE, { consents: !given })) || signal.aborted) return 'denied';
-            if (!given) await giveAiConsent(await getDb(), provider, new Date());
+            if (!given) await giveAiConsent(await getDb(), receiver, new Date());
             return allowed();
           },
         };
       };
 
       try {
-        if (!(await isChosenWriter(by)) || (by !== 'apple' && (await readAiProvider(await getDb())) !== by)) {
+        if (!(await isChosenWriter(by)) || (by !== 'apple' && !sameReceiver(await readAiReceiver(await getDb()), by))) {
           if (!signal.aborted) over(OTHER_WRITER);
           return;
         }
@@ -166,7 +167,7 @@ export function useNewRecipe() {
         const { use } = chosenFoods(chosen, rules);
         // Read again here: the settings can have changed after the panel was drawn. Nobody is asked and nothing is sent.
         if (use.length === 0) return void (signal.aborted || over(NOTHING_LEFT));
-        const to = by === 'apple' ? forApple(use, rules) : await forProvider(by as ProviderId, rules);
+        const to = by === 'apple' ? forApple(use, rules) : await forProvider(by, rules);
         if (signal.aborted) return;
         if (!to) return over(AI_ERRORS.not_prepared);
         const result = await writeNewRecipe({ ...to, missing, rules: storedRules, signal });

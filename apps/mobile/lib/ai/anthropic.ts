@@ -15,22 +15,12 @@
  *   room for it. No effort is sent, because some models reject it, and no temperature, because this
  *   version of the API rejects it.
  * - A reached spending limit is not only HTTP 402. https://platform.claude.com/docs/en/api/errors
- *
- * The fetch must be expo/fetch. React Native's own fetch ignores `redirect`: on iOS it always follows
- * (RCTHTTPRequestHandler.mm). In expo/fetch, `redirect: 'manual'` stops the redirect in native code and
- * gives back the 3xx answer, and aborting cancels the native request. But after the answer has started,
- * a cancelled or broken connection leaves its text() waiting for ever, and it has no time limit of its
- * own. That is why every wait here also ends with the deadline.
- *
- * What JavaScript cannot do: stop a request that has already reached the provider (it may be billed),
- * limit how much of an answer the native code takes into memory, choose the certificates that are
- * trusted, or forbid the system to cache an answer (`cache-control: no-store` only asks).
  */
-import type { Deadline } from './deadline'
 import { fail, type AiErrorCode } from './errors'
-import { PHOTO_PROMPT, isSendablePhoto, promptFor, type Prompt } from './payload'
+import { isSendablePhoto, photoPrompt, promptFor, type Prompt } from './payload'
 import { SCHEMAS, readAnswer, readFoods } from './schemas'
-import type { AiFetch, AiResponse, Failure, ModelInfo, PreparedPhoto, Result, Task, Tasks, Usage } from './types'
+import { oneLine, parse, record, send as sendTo, string, type Answer, type Connection } from './transport'
+import type { ModelInfo, PreparedPhoto, Result, Task, Tasks, Usage } from './types'
 
 const ORIGIN = 'https://api.anthropic.com'
 const VERSION = '2026-10-21'
@@ -38,28 +28,9 @@ const VERSION = '2026-10-21'
 /** The most tokens an answer may cost, thinking included. */
 export const MAX_TOKENS: Readonly<Record<Task | 'photo', number>> = { plan: 8000, recipe: 8000, photo: 4000 }
 
-/** Far above any answer that fits MAX_TOKENS, and above a list of 1000 models. */
-const MAX_ANSWER_CHARS = 2_000_000
-
 /** What a call needs. The guard gives it for one request only. */
-export interface AnthropicAccess {
-  fetchImpl: AiFetch
+export interface AnthropicAccess extends Connection {
   key: string
-  /** Started by the guard before its own reads, so Cancel and the time limit cover everything. */
-  deadline: Deadline
-}
-
-type Answer = { ok: true; body: Record<string, unknown> } | Failure
-
-const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
-const string = (v: unknown): string => (typeof v === 'string' ? v : '')
-
-function parse(text: string): Record<string, unknown> {
-  try {
-    return record(JSON.parse(text))
-  } catch {
-    return {}
-  }
 }
 
 /** The code for a status other than 200. The provider's words are only compared here, never passed on. */
@@ -82,43 +53,9 @@ function codeFor(status: number, text: string): AiErrorCode {
   return 'provider_problem'
 }
 
-/** True when the platform followed a redirect although it was told not to. */
-const strayed = (r: AiResponse) => r.redirected === true || (!!r.url && !r.url.startsWith(`${ORIGIN}/`))
-
 /** Sends one request, once. `path` is always one of the fixed paths below. */
-async function send({ fetchImpl, key, deadline }: AnthropicAccess, method: 'GET' | 'POST', path: string, body?: object): Promise<Answer> {
-  const before = deadline.over()
-  if (before) return fail(before)
-  try {
-    const response = await deadline.race(
-      fetchImpl(ORIGIN + path, {
-        method,
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'anthropic-version': VERSION,
-          'cache-control': 'no-store',
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        redirect: 'manual',
-        credentials: 'omit',
-        signal: deadline.signal,
-      })
-    )
-    if (strayed(response)) {
-      deadline.stop()
-      return fail('provider_problem')
-    }
-    const text = await deadline.race(response.text())
-    const over = deadline.over()
-    if (over) return fail(over)
-    if (response.status !== 200) return fail(codeFor(response.status, text))
-    if (text.length > MAX_ANSWER_CHARS) return fail('invalid_answer')
-    return { ok: true, body: parse(text) }
-  } catch {
-    return fail(deadline.over() ?? 'no_internet')
-  }
-}
+const send = ({ key, ...connection }: AnthropicAccess, method: 'GET' | 'POST', path: string, body?: object): Promise<Answer> =>
+  sendTo(connection, { method, origin: ORIGIN, path, headers: { Authorization: `Bearer ${key}`, 'anthropic-version': VERSION }, body, codeFor, unreachable: 'no_internet' })
 
 function usageOf(body: Record<string, unknown>): Usage | null {
   const u = record(body.usage)
@@ -173,7 +110,7 @@ async function ask<T>(
 export async function anthropicJson<K extends Task>(access: AnthropicAccess, model: string, task: K, input: Tasks[K]['input']): Promise<Result<Tasks[K]['answer']>> {
   let prompt: Prompt
   try {
-    prompt = promptFor(task, input)
+    prompt = promptFor(task, input, 'anthropic')
   } catch {
     return fail('not_prepared')
   }
@@ -183,7 +120,7 @@ export async function anthropicJson<K extends Task>(access: AnthropicAccess, mod
 export async function anthropicPhoto(access: AnthropicAccess, model: string, photo: PreparedPhoto): Promise<Result<string[]>> {
   if (!isSendablePhoto(photo)) return fail('photo_not_sendable')
   const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photo.jpegBase64 } }
-  return ask(access, model, 'photo', { content: [image, { type: 'text', text: PHOTO_PROMPT }] }, readFoods)
+  return ask(access, model, 'photo', { content: [image, { type: 'text', text: photoPrompt('anthropic') }] }, readFoods)
 }
 
 /** The form of a model id. A name that does not fit is not put into a request. */
@@ -198,7 +135,7 @@ export async function anthropicModels(access: AnthropicAccess): Promise<Result<M
   const models = data.map(record).flatMap((m) => {
     const can = (name: string) => record(record(m.capabilities)[name]).supported === true
     if (!isModelId(m.id) || !can('structured_outputs')) return []
-    return [{ id: m.id, name: string(m.display_name).replace(/\p{Cc}/gu, ' ').trim().slice(0, 100) || m.id, images: can('image_input') }]
+    return [{ id: m.id, name: oneLine(m.display_name) || m.id, images: can('image_input') }]
   })
   return { ok: true, value: models, usage: null }
 }

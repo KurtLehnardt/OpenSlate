@@ -4,14 +4,34 @@
  * guard (guard.ts) and never build one themselves.
  */
 import type { PlanSlot } from '@skylite/shared'
+import type { OwnAddress } from './address'
 import type { AiErrorCode } from './errors'
 
 export type WriterId = 'apple' | 'anthropic' | 'openai' | 'compatible'
 
-/** Writers that are reached over the internet with the family's own key. */
-export type ProviderId = Extract<WriterId, 'anthropic'>
+/** Writers that are reached over the network: with the family's own key, or at an address of its own. */
+export type ProviderId = Exclude<WriterId, 'apple'>
+/** The companies whose host is fixed. */
+export type CompanyId = Exclude<ProviderId, 'compatible'>
 
-/** Tokens the provider counted. Failures can have them too, because they are billed. */
+/** Who gets a request. An address of the family's own is a receiver only together with the address itself. */
+export type Receiver = CompanyId | OwnAddress
+
+export const providerOf = (to: Receiver): ProviderId => (typeof to === 'string' ? to : to.provider)
+/** Scheme, host and port of an own address: a consent and a key are for this one only. Null for a company. */
+export const originOf = (to: Receiver): string | null => (typeof to === 'string' ? null : to.origin)
+/** The same receiver, the path of an own address included. */
+export const sameReceiver = (a: Receiver | null, b: Receiver | null): boolean =>
+  a === b || (a !== null && b !== null && typeof a !== 'string' && typeof b !== 'string' && a.base === b.base)
+
+/**
+ * How a service is asked for JSON: with the schema, with "any JSON object", or only in words. The prompt for an own
+ * address describes the form in words each time, and every answer is checked in the same way (schemas.ts).
+ */
+export const ANSWER_FORMS = ['schema', 'json', 'text'] as const
+export type AnswerForm = (typeof ANSWER_FORMS)[number]
+
+/** Tokens the provider counted. Failures can have them too, because they are billed. Some services count nothing. */
 export interface Usage {
   inputTokens: number
   outputTokens: number
@@ -106,6 +126,9 @@ export interface ModelInfo {
   images: boolean
 }
 
+/** The form of a model name in the OpenAI format, such as `openai/gpt-oss-120b`, `llama3.2:3b` or `@cf/meta/llama-4-scout`. One that does not fit is not put into a request. */
+export const isModelName = (id: unknown): id is string => typeof id === 'string' && /^(?=.{1,200}$)@?[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/.test(id)
+
 /** The slice of a fetch Response the AI code uses. */
 export interface AiResponse {
   status: number
@@ -124,5 +147,5 @@ export interface AiRequestInit {
   signal: AbortSignal
 }
 
-/** The platform's fetch, handed in from outside. It must be expo/fetch: see anthropic.ts for the reason. */
+/** The platform's fetch, handed in from outside. It must be expo/fetch: see transport.ts for the reason. */
 export type AiFetch = (url: string, init: AiRequestInit) => Promise<AiResponse>

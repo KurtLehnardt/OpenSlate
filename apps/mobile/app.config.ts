@@ -85,6 +85,21 @@ function collectedData() {
   }
 }
 
+/**
+ * What iOS needs for an AI service on a computer at home (docs/specs/recipe-ideas.md, 10.4): plain http to names and
+ * addresses of the home network, and the text of the question whether the app may find devices on it. Nothing else may
+ * go without encryption: lib/ai/address.ts decides which address is one, and NSAllowsArbitraryLoads stays off.
+ * A build without AI, which is the one for the App Store, gets neither. The check is the one of lib/ai/build.ts, which
+ * cannot be imported here. A change of these entries needs a native rebuild.
+ */
+function homeNetwork() {
+  if ((process.env.EXPO_PUBLIC_OPENSLATE_AI ?? '').trim().toLowerCase() === 'off') return { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } }
+  return {
+    NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
+    NSLocalNetworkUsageDescription: 'OpenSlate connects to a computer on your home network only when you enter its address in the settings for AI with your own key.',
+  }
+}
+
 /** Android's largest versionCode; iOS has no tighter limit on a one-number buildNumber. */
 const MAX_BUILD_NUMBER = 2100000000
 
@@ -180,6 +195,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      */
     infoPlist: {
       CFBundleAllowMixedLocalizations: true,
+      ...homeNetwork(),
       NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
       // iOS needs this text for recognition on the device too, and terminates an app that asks without it.
       // The question may carry a fixed sentence of iOS, that speech data is sent to Apple. This text stands

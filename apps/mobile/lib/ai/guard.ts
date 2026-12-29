@@ -1,21 +1,27 @@
 /**
  * The only way to an AI provider. A request leaves the device only when, at that moment, all of these
- * are true: the Labs switch is on, a parent agreed to the current text for this provider, and a key is
+ * are true: the Labs switch is on, a parent agreed to the current text for this receiver, and a key is
  * saved. Everything else is closed, and so is the guard without a `readGate`.
+ *
+ * A receiver is a company with a fixed host, or an address of the family's own. For an own address the consent counts
+ * only for its scheme, host and port, the request goes to the address in the settings of that moment, and a key is not
+ * needed, because a computer at home often has none.
  *
  * While a request runs, the guard looks at the switch and the consent again whenever the settings change
  * (`watchGate`). When they no longer allow it, it stops the request as Cancel does.
  *
  * lib/no-cloud-code.test.ts proves that there is no way around it: only this file may import
- * anthropic.ts, and only components/ai/aiRuntime.ts may create a guard and hand it the platform's fetch.
+ * anthropic.ts and openai-compatible.ts, and only components/ai/aiRuntime.ts may create a guard and hand it the platform's fetch.
  *
  * The guard does not ask for the PIN. The screen that starts a request does that first (spec, section 7).
  */
-import { anthropicJson, anthropicModels, anthropicPhoto, isModelId, type AnthropicAccess } from './anthropic'
-import { startDeadline } from './deadline'
+import type { OwnAddress } from './address'
+import { anthropicJson, anthropicModels, anthropicPhoto, isModelId } from './anthropic'
+import { startDeadline, type Deadline } from './deadline'
 import { fail } from './errors'
 import type { AiKeyReader } from './keys'
-import type { AiFetch, ModelInfo, ProviderId, RecipeWriter, Result, Usage } from './types'
+import { openAiJson, openAiModels, openAiPhoto } from './openai-compatible'
+import { isModelName, originOf, providerOf, type AiFetch, type AnswerForm, type ModelInfo, type PreparedPhoto, type ProviderId, type Receiver, type RecipeWriter, type Result, type Task, type Tasks, type Usage } from './types'
 
 /** The version of the consent text. Raise it whenever the text or what is sent changes: everybody is asked again. */
 export const CONSENT_VERSION = 1
@@ -26,12 +32,19 @@ export interface AiConsent {
   version: number
   /** When a parent agreed, ISO 8601. */
   at: string
+  /** For an own address: its scheme, host and port. The consent counts for no other one. */
+  origin?: string
 }
+
+/** Whether this consent is for this receiver. Without its version, which `consentState` tells apart. */
+export const isConsentFor = (consent: AiConsent, to: Receiver): boolean => consent.provider === providerOf(to) && (consent.origin ?? null) === originOf(to)
 
 export interface AiGate {
   /** "AI with your own key" in Labs. */
   labsOn: boolean
   consent: AiConsent | null
+  /** The own address in the settings, while it is the chosen provider. */
+  own?: { address: OwnAddress; simpler: { model: string; form: AnswerForm } | null }
 }
 
 export const CLOSED_GATE: AiGate = Object.freeze({ labsOn: false, consent: null })
@@ -47,14 +60,16 @@ export interface AiGuardDeps {
   watchGate?: (changed: () => void) => () => void
   /** Told once about each request that was handed to the platform and can cost money, also when it failed. */
   onUsed?: (usage: Usage | null) => Promise<void>
+  /** Told when an own address does not know how it was asked for JSON, so that the next request asks in a simpler way. */
+  onFormRefused?: (to: OwnAddress, model: string) => Promise<void>
 }
 
 export interface AiGuard {
   /** Why no request could be sent now, or null when one could. For the screens. */
-  closedReason(provider: ProviderId): Promise<ClosedReason | null>
-  writer(provider: ProviderId, model: string): RecipeWriter
-  /** The models the saved key can use. Free of charge, so it is also the test of a key. */
-  listModels(provider: ProviderId, signal: AbortSignal): Promise<Result<ModelInfo[]>>
+  closedReason(to: Receiver): Promise<ClosedReason | null>
+  writer(to: Receiver, model: string): RecipeWriter
+  /** The models the saved key can use. Free of charge, so it is also the test of a key and of an address. */
+  listModels(to: Receiver, signal: AbortSignal): Promise<Result<ModelInfo[]>>
   /** Stops the running request, if there is one. For "Remove key": the Keychain does not tell anybody of a change. */
   stop(): void
 }
@@ -63,26 +78,57 @@ export interface AiGuard {
 let running: AbortController | null = null
 
 /** Why the switch and the consent do not allow a request, or null when they do. */
-function closedBy(gate: AiGate, provider: ProviderId): ClosedReason | null {
+function closedBy(gate: AiGate, to: Receiver): ClosedReason | null {
   if (gate.labsOn !== true) return 'labs_off'
-  return gate.consent?.provider === provider && gate.consent.version === CONSENT_VERSION ? null : 'no_consent'
+  if (gate.consent?.version !== CONSENT_VERSION || !isConsentFor(gate.consent, to)) return 'no_consent'
+  // The settings have another address by now, or none.
+  const now = gate.own?.address
+  return typeof to !== 'string' && (now?.base !== to.base || now.origin !== to.origin) ? 'no_consent' : null
 }
 
-export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_GATE, watchGate = () => () => undefined, onUsed }: AiGuardDeps): AiGuard {
+/** Everything one request may use. */
+interface Open {
+  key: string | null
+  own: AiGate['own']
+}
+interface Access extends Open {
+  fetchImpl: AiFetch
+  deadline: Deadline
+}
+
+/** The requests, each at the provider they are for. */
+const CALLS = {
+  json: <K extends Task>(to: Receiver, a: Access, model: string, task: K, input: Tasks[K]['input']) =>
+    to === 'anthropic' ? anthropicJson({ ...a, key: a.key! }, model, task, input) : openAiJson(openAiAccess(to, a, model), model, task, input),
+  photo: (to: Receiver, a: Access, model: string, photo: PreparedPhoto) =>
+    to === 'anthropic' ? anthropicPhoto({ ...a, key: a.key! }, model, photo) : openAiPhoto(openAiAccess(to, a, model), model, photo),
+  models: (to: Receiver, a: Access) => (to === 'anthropic' ? anthropicModels({ ...a, key: a.key! }) : openAiModels(openAiAccess(to, a))),
+}
+
+/** The address comes from the gate, not from the caller: `closedBy` has compared the two. */
+function openAiAccess(to: 'openai' | OwnAddress, { fetchImpl, deadline, key, own }: Access, model?: string) {
+  const form: AnswerForm = own?.simpler && own.simpler.model === model ? own.simpler.form : 'schema'
+  return { fetchImpl, deadline, key, form, to: to === 'openai' ? to : own!.address }
+}
+
+const isModelOf = (to: Receiver, model: string) => (to === 'anthropic' ? isModelId(model) : isModelName(model))
+
+export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_GATE, watchGate = () => () => undefined, onUsed, onFormRefused }: AiGuardDeps): AiGuard {
   /** The key when everything is open, otherwise the reason. The gate is read last, so it is the newest. */
-  async function open(provider: ProviderId): Promise<{ key: string } | { closed: ClosedReason }> {
+  async function open(to: Receiver): Promise<Open | { closed: ClosedReason }> {
     try {
-      const key = await keys.read(provider)
-      const closed = closedBy(await readGate(), provider)
+      const key = (await keys.read(to)) || null
+      const gate = await readGate()
+      const closed = closedBy(gate, to)
       if (closed) return { closed }
-      return key ? { key } : { closed: 'no_key' }
+      return key || providerOf(to) === 'compatible' ? { key, own: gate.own } : { closed: 'no_key' }
     } catch {
       return { closed: 'storage_not_ready' }
     }
   }
 
   /** Every request goes through here. A second one is refused, not queued, and nothing is ever sent twice. */
-  async function run<T>(provider: ProviderId, cancel: AbortSignal, costs: boolean, call: (access: AnthropicAccess) => Promise<Result<T>>): Promise<Result<T>> {
+  async function run<T>(to: Receiver, cancel: AbortSignal, costs: boolean, call: (access: Access) => Promise<Result<T>>): Promise<Result<T>> {
     if (cancel.aborted) return fail('cancelled')
     if (running) return fail('busy')
     const stopper = new AbortController()
@@ -97,10 +143,10 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
     try {
       unwatch = watchGate(() => {
         // A gate that cannot be read is closed, here as everywhere.
-        readGate().then((gate) => closedBy(gate, provider) && stop(), stop)
+        readGate().then((gate) => closedBy(gate, to) && stop(), stop)
       })
       // A read that never ends must not keep the app busy, and one that ends too late must not send anything.
-      const opened = await deadline.race(open(provider)).catch(() => null)
+      const opened = await deadline.race(open(to)).catch(() => null)
       if (!opened) result = fail(deadline.over() === 'cancelled' ? 'cancelled' : 'storage_not_ready')
       else if ('closed' in opened) result = fail(opened.closed === 'storage_not_ready' ? 'storage_not_ready' : 'not_allowed')
       else {
@@ -108,7 +154,7 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
           sent = true
           return fetchImpl(url, init)
         }
-        result = await call({ fetchImpl: noted, key: opened.key, deadline })
+        result = await call({ ...opened, fetchImpl: noted, deadline })
       }
     } catch {
       result = fail('invalid_answer')
@@ -124,10 +170,10 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
   }
 
   return {
-    async closedReason(provider) {
+    async closedReason(to) {
       const deadline = startDeadline(new AbortController().signal)
       try {
-        const opened = await deadline.race(open(provider))
+        const opened = await deadline.race(open(to))
         return 'closed' in opened ? opened.closed : null
       } catch {
         return 'storage_not_ready'
@@ -135,16 +181,20 @@ export function createAiGuard({ fetchImpl, keys, readGate = async () => CLOSED_G
         deadline.end()
       }
     },
-    writer(provider, model) {
-      const withModel = <T>(signal: AbortSignal, call: (access: AnthropicAccess) => Promise<Result<T>>): Promise<Result<T>> =>
-        isModelId(model) ? run(provider, signal, true, call) : Promise.resolve(fail('rejected'))
+    writer(to, model) {
+      const withModel = async <T>(signal: AbortSignal, call: (access: Access) => Promise<Result<T>>): Promise<Result<T>> => {
+        if (!isModelOf(to, model)) return fail('rejected')
+        const result = await run(to, signal, true, call)
+        if (!result.ok && result.code === 'form_refused' && typeof to !== 'string') void onFormRefused?.(to, model).catch(() => undefined)
+        return result
+      }
       return {
-        id: provider,
-        generateJson: (task, input, signal) => withModel(signal, (access) => anthropicJson(access, model, task, input)),
-        readPhoto: (photo, signal) => withModel(signal, (access) => anthropicPhoto(access, model, photo)),
+        id: providerOf(to),
+        generateJson: (task, input, signal) => withModel(signal, (access) => CALLS.json(to, access, model, task, input)),
+        readPhoto: (photo, signal) => withModel(signal, (access) => CALLS.photo(to, access, model, photo)),
       }
     },
-    listModels: (provider, signal) => run(provider, signal, false, (access) => anthropicModels(access)),
+    listModels: (to, signal) => run(to, signal, false, (access) => CALLS.models(to, access)),
     stop: () => running?.abort(),
   }
 }

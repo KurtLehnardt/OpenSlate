@@ -3,8 +3,8 @@ import { Linking, Modal, ScrollView, StyleSheet, TouchableOpacity, View } from '
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { usePresented } from '../../hooks/usePresented'
 import { consentText, examplePreviews, type RequestPreview } from '../../lib/ai/consent'
-import { PROVIDERS } from '../../lib/ai/providers'
-import type { ProviderId } from '../../lib/ai/types'
+import { infoOf } from '../../lib/ai/providers'
+import type { Receiver } from '../../lib/ai/types'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import { logError } from '../../lib/logger'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
@@ -12,7 +12,8 @@ import { Text } from '../ui/Text'
 
 interface AiConsentSheetProps {
   visible: boolean
-  provider: ProviderId
+  /** Who gets the requests. The text names it. */
+  to: Receiver
   /** "Agree" in the settings. "Agree and send" where a request follows at once. */
   agreeLabel?: string
   /** The requests that are about to be sent (`previewOf`). Without it, examples with made-up recipes are shown. */
@@ -29,13 +30,14 @@ interface AiConsentSheetProps {
 }
 
 /** What is sent to an AI provider, and the question whether to agree (docs/specs/recipe-ideas.md, 9.4). */
-export function AiConsentSheet({ visible, provider, agreeLabel = 'Agree', previews, onAgree, onClose, onRefuse }: AiConsentSheetProps) {
+export function AiConsentSheet({ visible, to, agreeLabel = 'Agree', previews, onAgree, onClose, onRefuse }: AiConsentSheetProps) {
   const modalVisible = usePresented(visible)
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const text = useMemo(() => consentText(provider), [provider])
+  const text = useMemo(() => consentText(to), [to])
+  const { company, links } = infoOf(to)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const shown = useMemo(() => (previewOpen ? (previews ?? examplePreviews()) : []), [previewOpen, previews])
+  const shown = useMemo(() => (previewOpen ? (previews ?? examplePreviews(to)) : []), [previewOpen, previews, to])
   const [after] = useState(() => createAfterDismiss())
   useEffect(() => () => after.cancel(), [after])
   useEffect(() => {
@@ -109,15 +111,17 @@ export function AiConsentSheet({ visible, provider, agreeLabel = 'Agree', previe
               ))}
             </View>
           ) : null}
-          <TouchableOpacity
-            style={styles.link}
-            onPress={() => void Linking.openURL(PROVIDERS[provider].dataUrl).catch((err) => logError('ai-consent', err))}
-            accessibilityRole="link"
-            accessibilityLabel={`How long ${PROVIDERS[provider].company} keeps data`}
-            accessibilityHint="Opens in your browser"
-          >
-            <Text style={[styles.linkText, { color: accent }]}>{`How long ${PROVIDERS[provider].company} keeps data`}</Text>
-          </TouchableOpacity>
+          {links ? (
+            <TouchableOpacity
+              style={styles.link}
+              onPress={() => void Linking.openURL(links.data).catch((err) => logError('ai-consent', err))}
+              accessibilityRole="link"
+              accessibilityLabel={`How long ${company} keeps data`}
+              accessibilityHint="Opens in your browser"
+            >
+              <Text style={[styles.linkText, { color: accent }]}>{`How long ${company} keeps data`}</Text>
+            </TouchableOpacity>
+          ) : null}
         </ScrollView>
         {/* Both have the same size: neither answer is pushed. */}
         <View style={styles.buttons}>

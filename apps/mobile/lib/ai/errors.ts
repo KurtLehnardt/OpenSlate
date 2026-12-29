@@ -20,7 +20,17 @@ export const AI_ERRORS = {
   key_refused: 'The AI provider did not accept the key, so check the key and what it is allowed to do.',
   no_credit: 'Your account with the AI provider has no credit left or has reached its spending limit.',
   busy: 'There are too many AI requests right now, so wait a moment and try again.',
-  /** HTTP 400, 404, 413 and the like: sending the same thing again will not help. */
+  /** HTTP 401 from an address of the family's own while no key is saved for it. */
+  key_needed: 'This address asks for a key, so save one in the settings.',
+  /** An address at home did not answer. iOS also refuses the first request while it asks for the permission. */
+  home_not_reached: 'The computer at this address did not answer, so check that it is on, that this device is on the same network and that iOS lets OpenSlate use the local network, then try again.',
+  /** The service has no list of models at this address. */
+  no_model_list: 'No list of models was found, so check the address or type the name of the model.',
+  /** The service does not know this way of asking for JSON. The next request asks in a simpler one, and only a person starts it. */
+  form_refused: 'This service does not know the form of answer that was asked for, so try again and OpenSlate will ask in a simpler way.',
+  /** HTTP 413, or more text than the model can read. Free plans often have a low limit. */
+  too_large: 'The request is too large for this model or for the limits of your account, so choose another model.',
+  /** HTTP 400, 404 and the like: sending the same thing again will not help. */
   rejected: 'The AI provider did not accept the request, so check which model is chosen.',
   /** HTTP 5xx, a redirect, or a status nobody expects. */
   provider_problem: 'The AI provider reported a problem, so try again later.',

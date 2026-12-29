@@ -9,7 +9,7 @@ const read = (f: string) =>
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|\s)\/\/.*$/gm, '$1')
 const SCREEN = 'app/settings/ai.tsx'
-const FILES = [SCREEN, 'components/ai/AiConsentSheet.tsx', 'components/ai/ProviderPicker.tsx', 'components/ai/aiRuntime.ts', 'hooks/useAiParent.ts', 'hooks/useAiPlan.ts', 'hooks/useAiSettingsRow.ts', 'components/meals/PlanAiPanel.tsx']
+const FILES = [SCREEN, 'components/ai/AiConsentSheet.tsx', 'components/ai/ProviderPicker.tsx', 'components/ai/OwnAddressField.tsx', 'components/ai/aiRuntime.ts', 'hooks/useAiParent.ts', 'hooks/useAiPlan.ts', 'hooks/useAiSettingsRow.ts', 'components/meals/PlanAiPanel.tsx']
 
 describe('the AI settings', () => {
   it.each(FILES)('%s has no React Query, no console, no route parameters and no browser inside the app', (file) => {
@@ -23,9 +23,9 @@ describe('the AI settings', () => {
       .map((line) => line.trim())
     expect(uses).toEqual([
       "const [pasted, setPasted] = useState('')",
-      'const result = await saveAiKey(provider, pasted)',
+      'const result = await saveAiKey(to, pasted)',
       'value={pasted}',
-      "{button('Save key', () => void saveKey(), 'primary', busy !== null || pasted.trim() === '')}",
+      "{button('Save key', () => void saveKey(), 'primary', busy !== null || to === null || unsaved || pasted.trim() === '')}",
     ])
   })
 

@@ -5,9 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('expo-secure-store', () => ({}))
 const { CONSENT_VERSION } = await import('./guard')
 const { fail } = await import('./errors')
-const { PROVIDERS } = await import('./providers')
+const { PROVIDERS, infoOf } = await import('./providers')
+const { HOME, OWN } = await import('./testing/fakes')
 const { aiInThisBuild } = await import('./build')
-const { aiOffered, aiSections, aiSettingsVisible, consentState, testMessage } = await import('./setup')
+const { aiOffered, aiSections, aiSettingsVisible, consentState, needsKey, testMessage } = await import('./setup')
 
 const OPUS = { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', images: true }
 const HAIKU = { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', images: true }
@@ -35,21 +36,44 @@ it('tells a consent of now from an old one', () => {
   expect(consentState(consent, 'anthropic')).toBe('given')
   expect(consentState({ ...consent, version: CONSENT_VERSION - 1 }, 'anthropic')).toBe('outdated')
   expect(consentState({ ...consent, version: CONSENT_VERSION + 1 }, 'anthropic')).toBe('outdated')
-  expect(consentState({ ...consent, provider: 'openai' as never }, 'anthropic')).toBe('outdated')
+  expect(consentState({ ...consent, provider: 'openai' }, 'anthropic')).toBe('outdated')
+  expect(consentState(consent, 'openai')).toBe('outdated')
+  const own = { ...consent, provider: 'compatible' as const, origin: OWN.origin }
+  expect([consentState(own, OWN), consentState(own, HOME), consentState(own, null), consentState({ ...own, origin: undefined }, OWN)]).toEqual(['given', 'outdated', 'outdated', 'outdated'])
 })
 
 describe('the result of the test', () => {
   it('works only when the chosen model is there', () => {
-    expect(testMessage({ ok: true, value: [HAIKU, OPUS], usage: null }, OPUS)).toMatchObject({ works: true, text: expect.stringMatching(/^Test passed\..*does not show whether your account has credit/) })
-    expect(testMessage({ ok: true, value: [HAIKU], usage: null }, OPUS)).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\..*cannot use Claude Opus 5\.6/) })
-    expect(testMessage({ ok: true, value: [], usage: null }, OPUS)).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\./) })
+    expect(testMessage({ ok: true, value: [HAIKU, OPUS], usage: null }, OPUS, 'anthropic')).toMatchObject({ works: true, text: expect.stringMatching(/^Test passed\..*does not show whether your account has credit/) })
+    expect(testMessage({ ok: true, value: [HAIKU], usage: null }, OPUS, 'anthropic')).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\..*cannot use Claude Opus 5\.6/) })
+    expect(testMessage({ ok: true, value: [], usage: null }, OPUS, 'anthropic')).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\./) })
   })
   it('says a failure in its fixed sentence', () => {
     const failure = fail('key_refused')
-    expect(testMessage(failure, OPUS)).toEqual({ works: false, text: `Test failed. ${failure.message}` })
+    expect(testMessage(failure, OPUS, 'anthropic')).toEqual({ works: false, text: `Test failed. ${failure.message}` })
     // The test is free, so nothing about a bill.
-    for (const code of ['cancelled', 'timeout'] as const) expect(testMessage(fail(code), OPUS).text).not.toMatch(/bill/)
+    for (const code of ['cancelled', 'timeout'] as const) expect(testMessage(fail(code), OPUS, 'anthropic').text).not.toMatch(/bill/)
   })
+})
+
+describe('the result of the test of an own address', () => {
+  const LLAMA = { id: 'llama3.2:3b', name: 'llama3.2:3b', images: false }
+  const found = (...value: (typeof LLAMA)[]) => ({ ok: true as const, value, usage: null })
+  it('says whether the address answers and has the model', () => {
+    expect(testMessage(found(LLAMA), LLAMA, HOME)).toMatchObject({ works: true, text: expect.stringMatching(/^Test passed\..*it has llama3\.2:3b/) })
+    expect(testMessage(found(LLAMA), null, HOME)).toMatchObject({ works: true, text: expect.stringMatching(/choose a model/) })
+    expect(testMessage(found(LLAMA), { ...LLAMA, id: 'x', name: 'x' }, HOME)).toMatchObject({ works: false, text: expect.stringMatching(/^Test failed\..*x is not in its list/) })
+    expect(testMessage(found(), LLAMA, HOME)).toMatchObject({ works: false, text: expect.stringMatching(/has no model/) })
+    for (const result of [found(LLAMA), found()]) expect(testMessage(result, LLAMA, HOME).text).not.toMatch(/key|credit|account/)
+  })
+})
+
+it('names an own address by its host, and never another company', () => {
+  const { company, product, bills } = infoOf(HOME)
+  expect([company, product, bills]).toEqual(['192.168.1.20:11434', 'AI at 192.168.1.20:11434', 'The owner of this address may bill you.'])
+  for (const to of [HOME, null, 'openai'] as const) expect(JSON.stringify(infoOf(to))).not.toMatch(/Anthropic|Claude/i)
+  expect(needsKey('anthropic') && needsKey('openai')).toBe(true)
+  expect(needsKey(HOME)).toBe(false)
 })
 
 it('says which models always keep requests for 30 days', () => {

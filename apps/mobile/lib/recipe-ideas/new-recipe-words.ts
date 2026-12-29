@@ -1,9 +1,9 @@
 /** The words of "New recipe" on "What can I make?" (docs/specs/recipe-ideas.md 5.5 and 5.7), and what a request is made of. Pure. */
 import type { NamedRules } from '@skylite/shared'
 import { AI_ERRORS } from '../ai/errors'
-import { PROVIDERS } from '../ai/providers'
-import type { ProviderId, WriterId } from '../ai/types'
-import type { AppleTextModel, RecipeSource } from './capabilities'
+import { infoOf } from '../ai/providers'
+import type { Receiver } from '../ai/types'
+import type { AppleTextModel, NamedWriter, RecipeSource } from './capabilities'
 
 export const NEW_RECIPE = 'New recipe from these'
 export const WISH_LABEL = 'Anything else?'
@@ -35,7 +35,7 @@ export interface WriterWords {
   stopped: string | null
 }
 
-export function writerWords(by: WriterId): WriterWords {
+export function writerWords(by: NamedWriter): WriterWords {
   if (by === 'apple') {
     return {
       writtenBy: 'Written by Apple Intelligence.',
@@ -46,7 +46,7 @@ export function writerWords(by: WriterId): WriterWords {
       stopped: null,
     }
   }
-  const { product, company } = PROVIDERS[by as ProviderId]
+  const { product, company } = infoOf(by)
   return {
     writtenBy: `Written by ${product}.`,
     writing: `Asking ${product} for a recipe. This can take up to a minute.`,
@@ -67,14 +67,16 @@ export function usesLines({ use, leftOut: notUsed }: { use: readonly string[]; l
 export const leftoversOf = (chosen: readonly string[]): string[] => chosen.filter((name) => /\bleft-?\s?overs?\b/i.test(name))
 
 const CHECKED = 'It can make mistakes, so OpenSlate checks each recipe against your food settings, and you read it before you save it.'
-const nameOf = (by: WriterId) => (by === 'apple' ? 'Apple Intelligence' : PROVIDERS[by as ProviderId].product)
+const nameOf = (by: NamedWriter) => (by === 'apple' ? 'Apple Intelligence' : infoOf(by).product)
+/** Whose key is used, and who sends the bill. */
+const paidBy = (by: Receiver) => (typeof by === 'string' ? `It uses your own API key, and ${infoOf(by).bills}` : infoOf(by).bills)
 
 /** The switch, on a device where only one can write. */
-export const sourceLabel = (by: WriterId): string => `Write new recipes with ${nameOf(by)}`
-export const sourceHint = (by: WriterId): string =>
+export const sourceLabel = (by: NamedWriter): string => `Write new recipes with ${nameOf(by)}`
+export const sourceHint = (by: NamedWriter): string =>
   by === 'apple'
     ? `It writes a recipe from what you choose in What can I make? ${CHECKED}`
-    : `It writes a recipe from what you choose in What can I make? It uses your own API key, and ${PROVIDERS[by as ProviderId].company} bills you. ${CHECKED}`
+    : `It writes a recipe from what you choose in What can I make? ${paidBy(by)} ${CHECKED}`
 
 export const SOURCE_TITLE = 'Write new recipes with'
 export interface SourceChoice {
@@ -83,14 +85,14 @@ export interface SourceChoice {
   hint?: string
 }
 /** The choice, on a device where Apple's model and a provider can write. */
-export function sourceChoices(writers: readonly WriterId[]): SourceChoice[] {
-  const provider = writers.find((w) => w !== 'apple')
+export function sourceChoices(writers: readonly NamedWriter[]): SourceChoice[] {
+  const provider = writers.find((w): w is Receiver => w !== 'apple')
   if (!provider) return []
-  const { company, product } = PROVIDERS[provider as ProviderId]
+  const { product } = infoOf(provider)
   return [
     { source: 'auto', label: 'Automatic', hint: `Apple Intelligence while it is available, otherwise ${product}. The panel says which one before you ask.` },
     { source: 'apple', label: 'Apple Intelligence' },
-    { source: 'provider', label: product, hint: `It uses your own API key, and ${company} bills you.` },
+    { source: 'provider', label: product, hint: paidBy(provider) },
     { source: 'off', label: 'Off', hint: 'No new recipes.' },
   ]
 }

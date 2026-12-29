@@ -195,7 +195,7 @@ is browsing "within the app", so the honest answer was Yes and the rating 16+.
 Since #216 every web link opens **outside** the app with `Linking.openURL`
 (Safari or the user's default browser): the recipe source link
 (`lib/open-source-url.ts`), Report an issue (`lib/open-issue.ts`), the privacy
-policy, the Kroger cart page, the Kroger developer site, the Anthropic pages
+policy, the Kroger cart page, the Kroger developer site, the Anthropic and OpenAI pages
 for keys, prices and stored data, the weather credit links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
 in-app browser or a web view comes back. The remaining web surfaces are not
 browsing:

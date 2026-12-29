@@ -475,7 +475,7 @@ export default function WhatCanIMakeScreen() {
             ) : null}
             {found.empty === 'error' ? <Text style={styles.message}>Could not look for recipes.</Text> : null}
             {/* Below the family's own recipes: those come first. */}
-            {can.newRecipe === 'show' && NewRecipe && can.newRecipeBy && shown.chosen.length > 0 ? <NewRecipe chosen={shown.chosen} missing={missing} by={can.newRecipeBy} key={can.newRecipeBy} /> : null}
+            {can.newRecipe === 'show' && NewRecipe && can.newRecipeBy && shown.chosen.length > 0 ? <NewRecipe chosen={shown.chosen} missing={missing} by={can.newRecipeBy} key={typeof can.newRecipeBy === 'string' ? can.newRecipeBy : can.newRecipeBy.base} /> : null}
           </View>
         ) : null}
 

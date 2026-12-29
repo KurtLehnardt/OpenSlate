@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-nat
 import { useAnnounce } from '../../hooks/useAnnounce';
 import type { AiPlan } from '../../hooks/useAiPlan';
 import { MAX_WISH_CHARS } from '../../lib/ai/payload';
-import { PROVIDERS } from '../../lib/ai/providers';
+import { infoOf } from '../../lib/ai/providers';
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme';
 import { Text, TextInput } from '../ui/Text';
 
@@ -14,7 +14,7 @@ import { Text, TextInput } from '../ui/Text';
 export function PlanAiPanel({ ai }: { ai: AiPlan }) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { product, company } = PROVIDERS[ai.provider];
+  const { product, company } = infoOf(ai.to);
   const busyText = `Asking ${product}...`;
   useAnnounce(ai.asking ? busyText : ai.message);
 

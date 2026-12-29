@@ -3,12 +3,12 @@ import { View, Switch, StyleSheet, ScrollView, Alert, Platform } from 'react-nat
 import { Text } from '../../components/ui/Text'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useFocusEffect } from 'expo-router'
-import { aiKeys, removeAiKey } from '../../components/ai/aiRuntime'
+import { removeAiKeys, savedAiKeys } from '../../components/ai/aiRuntime'
 import { krogerProjectApp, krogerStorage, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { useAiParent } from '../../hooks/useAiParent'
-import { isAiLabsOn, readAiProvider, setAiLabs } from '../../lib/ai/settings'
+import { isAiLabsOn, setAiLabs } from '../../lib/ai/settings'
 import { aiOffered } from '../../lib/ai/setup'
 import { getDb } from '../../lib/db/client'
 import { hasKrogerDetails, krogerSupported, turnOffKrogerLabs } from '../../lib/grocery/kroger/availability'
@@ -94,17 +94,17 @@ export default function LabsSettingsScreen() {
         await setAiLabs(d, next)
         setAi(next)
         if (next) return
-        const provider = await readAiProvider(d)
-        const key = await aiKeys.lastFour(provider)
-        if (!key.ok || key.value === null) return
-        Alert.alert('Also remove your key?', 'AI is off. You can keep the key or remove it.', [
-          { text: 'Keep the key', style: 'cancel' },
+        const keys = await savedAiKeys()
+        if (!keys.ok || keys.value.length === 0) return
+        const one = keys.value.length === 1
+        Alert.alert(one ? 'Also remove your key?' : 'Also remove your keys?', `AI is off. You can keep ${one ? 'the key or remove it' : 'the keys or remove them'}.`, [
+          { text: one ? 'Keep the key' : 'Keep the keys', style: 'cancel' },
           {
-            text: 'Remove key',
+            text: one ? 'Remove key' : 'Remove keys',
             style: 'destructive',
             onPress: () =>
-              void removeAiKey(provider).then((removed) => {
-                if (!removed.ok) Alert.alert('The key was not removed', removed.message)
+              void removeAiKeys(keys.value.map((k) => k.provider)).then((removed) => {
+                if (!removed.ok) Alert.alert(one ? 'The key was not removed' : 'Not every key was removed', removed.message)
               }),
           },
         ])
@@ -150,7 +150,7 @@ export default function LabsSettingsScreen() {
         <View style={styles.section}>
           <ToggleRow
             label="AI with your own key"
-            hint="Adds the screen AI with your own key to Tasks & meals. You use your own API key from Anthropic, and Anthropic bills you. It needs a Security PIN."
+            hint="Adds the screen AI with your own key to Tasks & meals. You use your own API key from Anthropic or OpenAI, or an address of your own. Whoever runs it may bill you. It needs a Security PIN."
             value={ai}
             onValueChange={(next) => void toggleAi(next)}
           />
