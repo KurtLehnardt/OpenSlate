@@ -13,6 +13,8 @@ export interface PlannerRecipe {
   title: string
   /** Free-text ingredient lines, one per entry ("2 cups flour, sifted"). */
   ingredients: readonly string[]
+  /** Text from ingredient entries that could not be read. Only the food rules look at it: it is never on hand, missing or shopped. */
+  unreadText?: readonly string[]
   /** How many people the written quantities feed. Missing or not positive: quantities are used as written. */
   servings?: number | null
   /** Free-form tags. Case and surrounding spaces are ignored. Meal-slot tags (breakfast, lunch, dinner, snack) decide which slots the recipe fits. */
