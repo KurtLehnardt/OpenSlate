@@ -6,7 +6,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { useKeptScroll } from '../../hooks/useKeptScroll';
 import { useMealPlanReview } from '../../hooks/useMealPlanReview';
+import { useAiPlan } from '../../hooks/useAiPlan';
 import { useAnnounce } from '../../hooks/useAnnounce';
 import { useApplyMealPlan } from '../../hooks/mutations/useMealPlan';
 import {
@@ -23,6 +25,7 @@ import {
   type SlotKey,
 } from '../../lib/meal-plan/review';
 import { minuteOfDayNow } from '../../lib/dates';
+import { PlanAiPanel } from './PlanAiPanel';
 import { PlanSlotRow } from './PlanSlotRow';
 import { FoodSettingsWarning } from './FoodSettingsWarning';
 import { PlanSwapSheet } from './PlanSwapSheet';
@@ -49,7 +52,6 @@ interface Props {
  * scrolling column in a page sheet.
  */
 export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
-  const modalVisible = usePresented(visible);
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint } = useBreakpoint();
@@ -57,7 +59,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
 
   const { timezone } = useHousehold();
   const review = useMealPlanReview(startDate, visible);
-  const { state, dispatch, choose, rows, rowsPending, preview, shoppingLists, targetList, assembled, applyOptions, loaded, data } = review;
+  const { state, dispatch, choose, rows, rowsPending, preview, shoppingLists, targetList, assembled, applyOptions, loaded, data, latest } = review;
   const apply = useApplyMealPlan();
 
   // The slot whose other ideas are open.
@@ -127,6 +129,11 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   const count = proposalCount(state, data);
   // Apply writes what is on the screen, so it waits for the rows too.
   const busy = state.busy || !loaded || rowsPending;
+  // Not once Apply runs: a late answer must not change a plan that is being written.
+  const ai = useAiPlan({ active: visible && !result && !apply.isPending, ready: !busy, state, data, latest, dispatch, onLeave: close });
+  // The PIN pad cannot appear above this sheet, so the sheet steps aside for it.
+  const modalVisible = usePresented(visible && !ai.aside);
+  const scroll = useKeptScroll(ai.aside);
   useAnnounce(state.notice);
   const canApply = !busy && hasProposals(assembled) && !apply.isPending;
   const onChange = useCallback((patch: Partial<ReviewOptions>) => dispatch({ type: 'options', patch }), [dispatch]);
@@ -206,6 +213,8 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
     />
   );
 
+  const aiPanel = <PlanAiPanel ai={ai} />;
+
   const applyBar = (
     <View style={styles.applyBar}>
       {error ? (
@@ -238,6 +247,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
       animationType="slide"
       presentationStyle={wide ? 'fullScreen' : 'pageSheet'}
       onRequestClose={close}
+      onDismiss={ai.onDismiss}
     >
       <SafeAreaView style={styles.container} edges={wide ? ['top', 'bottom'] : ['bottom']}>
         <View style={styles.header}>
@@ -262,8 +272,9 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
         ) : wide ? (
           <>
             <View style={styles.panes}>
-              <ScrollView style={styles.paneLeft} contentContainerStyle={styles.paneContent}>
+              <ScrollView {...scroll} style={styles.paneLeft} contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
                 {options}
+                {aiPanel}
                 {previewPane}
               </ScrollView>
               <ScrollView style={styles.paneRight} contentContainerStyle={styles.paneContent}>
@@ -274,8 +285,9 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           </>
         ) : (
           <>
-            <ScrollView contentContainerStyle={styles.paneContent}>
+            <ScrollView {...scroll} contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
               {options}
+              {aiPanel}
               {previewPane}
               {shopping}
             </ScrollView>

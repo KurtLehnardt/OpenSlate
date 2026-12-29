@@ -1,8 +1,9 @@
 /**
  * One path in the app leads to a model that writes a recipe: "New recipe from these", for Apple's model on this
- * device (docs/specs/recipe-ideas.md, row 11 of section 14). The settings (row 13) reach lib/ai too: they set up the key and
- * ask for the list of models, and that is all. This follows every import from the app's entry and all its
- * routes. A PR that adds another way changes the first test on purpose; the other ones stay.
+ * device (docs/specs/recipe-ideas.md, row 11 of section 14). The settings (row 13) reach lib/ai too: they set up the
+ * key and ask for the list of models. Plan my week (row 14) asks a model to choose among the family's own recipes,
+ * and that is all. This follows every import from the app's entry and all its routes. A PR that adds another way
+ * changes the first test on purpose; the other ones stay.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -59,8 +60,10 @@ describe('AI recipes in a release', () => {
     expect(importers('hooks/useNewRecipe.ts')).toEqual(['components/recipe-ideas/NewRecipe.tsx'])
     expect(importers('components/recipe-ideas/NewRecipe.tsx')).toEqual(['components/recipe-ideas/sources.ts'])
     expect(using(/\bLATER_SOURCES\b/)).toEqual(['app/recipe/ideas.tsx', 'components/recipe-ideas/sources.ts'])
-    // The guard gives a writer for a provider to whoever asks for one, and nobody does.
-    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual([])
+    // The guard gives a writer for a provider to whoever asks for one. Only the plan does, and it has no other task.
+    expect(using(/\.writer\s*(?:\?\.)?\(/)).toEqual(['hooks/useAiPlan.ts'])
+    expect(using(/generateJson\(\s*['"`]recipe/)).toEqual(['lib/ai/measure-apple.ts', 'lib/recipe-ideas/new-recipe.ts'])
+    expect(using(/\.readPhoto\s*(?:\?\.)?\(/)).toEqual([])
     expect(using(/\bcreateAppleWriter\b/)).toEqual(['hooks/useNewRecipe.ts', 'lib/ai/apple.ts', 'lib/ai/measure-apple.ts'])
     // The walk works: it finds the form, what the form imports, and most of the app.
     expect(files).toEqual(expect.arrayContaining(['app/recipe/new.tsx', 'lib/recipe-ideas/form-check.ts', 'components/recipe-ideas/AiMark.tsx', 'lib/db/client.ts', 'lib/recipe-ideas/new-recipe.ts']))

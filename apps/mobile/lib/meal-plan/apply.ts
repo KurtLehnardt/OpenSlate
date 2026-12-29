@@ -141,7 +141,7 @@ export interface VisitFood {
 }
 
 /** The rules a dish is held against when it is written: allergies, diets and foods to leave out always from the stored settings. */
-function rulesToApply(settings: unknown, visit: VisitFood | undefined): FoodConstraints {
+export function rulesToApply(settings: unknown, visit: VisitFood | undefined): FoodConstraints {
   const stored = storedFoodRules(settings)
   if (!visit) return stored
   const since = (now: readonly string[], known: readonly string[]) => now.filter((tag) => !known.includes(tag))

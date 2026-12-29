@@ -627,8 +627,11 @@ const AI_USERS = [
   'components/ai/AiConsentSheet.tsx',
   'components/ai/ProviderPicker.tsx',
   AI_RUNTIME,
+  // "Ask AI to change this plan": the panel shows it, and the hook asks for the PIN before every request.
+  'components/meals/PlanAiPanel.tsx',
   // Development builds only: made-up families and Apple's model on this device.
   'components/recipe-ideas/MeasureRecipes.tsx',
+  'hooks/useAiPlan.ts',
   'hooks/useAiSettingsRow.ts',
   // Apple's model on this device. It uses lib/ai/apple.ts, which sends nothing, and asks for the PIN.
   'hooks/useNewRecipe.ts',
@@ -636,7 +639,20 @@ const AI_USERS = [
   'lib/recipe-ideas/new-recipe.ts',
 ]
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
-const AI_IMPORTS = new Set(['@skylite/shared', 'expo-secure-store', '../db/client', '../db/driver', '../db/kv', '../logger', '../meal-prefs', '../../modules/openslate-foundation-models'])
+const AI_IMPORTS = new Set([
+  '@skylite/shared',
+  'expo-secure-store',
+  '../db/client',
+  '../db/driver',
+  '../db/kv',
+  '../logger',
+  '../meal-prefs',
+  // The plan and the food rules, for meal-plan-ai.ts. Both are pure.
+  '../meal-plan/review',
+  '../recipe-ideas/food-check',
+  // Apple's model on this device: a native module without a network request.
+  '../../modules/openslate-foundation-models',
+])
 const FETCH_WORD = /(?<![\w$])fetch(?![\w$])/
 const GLOBAL_OBJECT = /(?<![.\w$])(?:globalThis|window|global|self)(?![\w$])/
 const OTHER_NETWORK = /\b(?:XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/
@@ -730,7 +746,7 @@ describe('the AI allowance (own key, Labs)', () => {
       Object.keys(tree)
         .filter((f) => !f.startsWith('lib/ai/') && !isTestFile(f) && !f.includes('/testing/') && specsOf(tree[f]).some((s) => s.startsWith('.') && hit(resolveInTree(tree, f, s) ?? '')))
         .sort()
-    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx'])
+    expect(usersOf((t) => t === AI_RUNTIME)).toEqual(['app/settings/ai.tsx', 'app/settings/labs.tsx', 'hooks/useAiPlan.ts'])
     expect(usersOf((t) => t.startsWith('lib/ai/'))).toEqual(AI_USERS)
   })
 

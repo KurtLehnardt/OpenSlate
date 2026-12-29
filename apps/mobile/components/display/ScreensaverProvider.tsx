@@ -32,13 +32,22 @@ export function useScreensaver(): ScreensaverControls {
  * restarts the idle countdown without any screen knowing about it, and the
  * overlay is drawn over everything below.
  *
- * Touches inside an RN Modal never reach this view (a Modal is its own native
- * window), and the overlay cannot be presented over one. So while anything is
+ * The two overlays are SIBLINGS of that view, never children of it. An RN
+ * Modal is its own native window, but React Native dispatches a touch along
+ * the component parents, so a listener above a Modal in the tree does hear the
+ * touches inside it, and a capture listener hears them first. A touch counts
+ * as dismissing the screensaver, so with the overlay inside the view it was
+ * gone as soon as a finger went down: no swipe and no mute tap (#541). Keep
+ * every touch listener that ends an overlay out of the overlays' ancestors.
+ * The app's other Modals (sheets) are under the view and it hears their
+ * touches too, which is right: they are activity.
+ *
+ * The overlay cannot be presented over another Modal. So while anything is
  * presented (every Modal calls usePresented, and a modal route is detected
  * from the route segments) the idle machine is blocked: no idle, no
  * keep-awake from the screensaver (lib/screensaver/presented.ts; "Keep the
- * screen on", #180, holds it regardless). The overlay is a Modal itself and
- * dismisses itself.
+ * screen on", #180, holds it regardless). Each overlay dismisses itself from
+ * its own touch handlers.
  */
 export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { household } = useHousehold()
@@ -93,9 +102,10 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
         })}
       >
         {children}
-        <Screensaver visible={wiring.mounted} tz={tz} timeFormat={timeFormat} settings={settings} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
-        <SleepOverlay visible={sleepPresented} tz={tz} timeFormat={timeFormat} settings={sleep.settings} onWake={wake} onDismissed={presentation.overlayDismissed} />
       </View>
+      {/* Outside the listening view (see above). A Modal takes no room in the layout, and a hidden one renders nothing. */}
+      <Screensaver visible={wiring.mounted} tz={tz} timeFormat={timeFormat} settings={settings} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
+      <SleepOverlay visible={sleepPresented} tz={tz} timeFormat={timeFormat} settings={sleep.settings} onWake={wake} onDismissed={presentation.overlayDismissed} />
     </ScreensaverContext.Provider>
   )
 }

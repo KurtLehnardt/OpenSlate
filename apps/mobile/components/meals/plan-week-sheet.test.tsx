@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../testing/mount'
 
-const state = vi.hoisted(() => ({ swap: null as { slot: string; minuteOfDay: number } | null, review: {} as Record<string, unknown>, said: [] as string[], notice: null as string | null, rowsPending: false }))
+const state = vi.hoisted(() => ({ swap: null as { slot: string; minuteOfDay: number } | null, review: {} as Record<string, unknown>, said: [] as string[], notice: null as string | null, rowsPending: false, applying: false, aside: false, aiActive: null as boolean | null }))
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
   return { ...reactNativeMock, ActivityIndicator: () => null, AccessibilityInfo: { ...reactNativeMock.AccessibilityInfo, announceForAccessibility: (t: string) => void state.said.push(t) } }
@@ -19,9 +19,17 @@ vi.mock('../ui/Text', async () => ({ Text: (await import('../testing/rn-dom-mock
 vi.mock('../../hooks/usePresented', () => ({ usePresented: (visible: boolean) => visible }))
 vi.mock('../../hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ width: 1024, breakpoint: 'expanded' }) }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ timezone: 'America/New_York' }) }))
-vi.mock('../../hooks/mutations/useMealPlan', () => ({ useApplyMealPlan: () => ({ isPending: false }) }))
+vi.mock('../../hooks/mutations/useMealPlan', () => ({ useApplyMealPlan: () => ({ isPending: state.applying }) }))
 vi.mock('./PlanOptionsPanel', () => ({ PlanOptionsPanel: () => null }))
 vi.mock('./PlanShoppingSummary', () => ({ PlanShoppingSummary: () => null }))
+const AI_OFF = { available: false, provider: 'anthropic', aside: false, onDismiss: () => {}, asking: false, message: null, canUndo: false }
+vi.mock('../../hooks/useAiPlan', () => ({
+  useAiPlan: ({ active }: { active: boolean }) => {
+    state.aiActive = active
+    return { ...AI_OFF, aside: state.aside }
+  },
+}))
+vi.mock('./PlanAiPanel', () => ({ PlanAiPanel: () => null }))
 vi.mock('./PlanResultView', () => ({ PlanResultView: () => null }))
 vi.mock('./PlanSwapSheet', () => ({
   PlanSwapSheet: (props: { slot: string; minuteOfDay: number }) => {
@@ -52,7 +60,7 @@ const sheet = (visible: boolean) => createElement(PlanWeekSheet, { visible, onCl
 const find = (host: HTMLElement, id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)
 
 beforeEach(() => {
-  Object.assign(state, { swap: null, said: [], notice: null, rowsPending: false })
+  Object.assign(state, { swap: null, said: [], notice: null, rowsPending: false, applying: false, aside: false, aiActive: null })
   vi.useFakeTimers({ now: new Date('2026-12-07T19:30:00Z') })
 })
 afterEach(() => void vi.useRealTimers())
@@ -80,6 +88,41 @@ describe('PlanWeekSheet', () => {
     rerender(sheet(true))
     rerender(sheet(true))
     expect(state.said).toEqual(['Satay does not fit your food settings any more.'])
+  })
+
+  it('stops the request to the AI as soon as Apply runs', () => {
+    const { rerender } = mount(sheet(true))
+    expect(state.aiActive).toBe(true)
+    state.applying = true
+    rerender(sheet(true))
+    expect(state.aiActive).toBe(false)
+  })
+
+  it('comes back at the same place after it stepped aside for the PIN pad', () => {
+    type Scroller = HTMLElement & { scrollCalls: unknown[]; __onScroll: (e: object) => void; __onContentSizeChange: (w: number, h: number) => void }
+    const { host, act, rerender } = mount(sheet(true))
+    const scroller = () => Array.from(host.querySelectorAll<Scroller>('div')).find((el) => el.__onScroll)!
+    const at = (y: number) => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 700 } } })
+    const before = scroller()
+    // The first size of the content moves nothing.
+    act(() => before.__onContentSizeChange(400, 2000))
+    act(() => before.__onScroll(at(640)))
+    expect(before.scrollCalls).toEqual([])
+    state.aside = true
+    rerender(sheet(true))
+    // React Native takes the content of a hidden Modal away, and that view may still say that it is at the top.
+    act(() => before.__onScroll(at(0)))
+    state.aside = false
+    rerender(sheet(true))
+    const after = scroller()
+    expect(after).not.toBe(before)
+    act(() => after.__onContentSizeChange(400, 0))
+    expect(after.scrollCalls).toEqual([])
+    act(() => after.__onContentSizeChange(400, 2000))
+    expect(after.scrollCalls).toEqual([{ y: 640, animated: false }])
+    // Once: after that the person scrolls, and the content may grow.
+    act(() => after.__onContentSizeChange(400, 2100))
+    expect(after.scrollCalls).toHaveLength(1)
   })
 
   it('holds Apply and the row buttons back while the rows are older than the plan', () => {

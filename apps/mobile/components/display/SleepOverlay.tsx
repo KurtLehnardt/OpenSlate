@@ -41,8 +41,9 @@ interface SleepOverlayProps {
  * because keep-awake is released while this is up (lib/screensaver/sleep-state.ts).
  * No photos and no video play: nothing but this view is mounted.
  *
- * Like the screensaver it is a Modal (a separate native window), so it
- * dismisses itself from its own touch handlers, and VoiceOver is held inside
+ * Like the screensaver it is a Modal (a separate native window) that
+ * dismisses itself from its own touch handlers (and, like it, is rendered
+ * beside the root touch listener, not under it), and VoiceOver is held inside
  * it (accessibilityViewIsModal). VoiceOver reads one button: the dark screen
  * and when it wakes, with "double tap to wake" as its hint.
  *

@@ -13,7 +13,7 @@ import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/sett
 const KEEP_AWAKE_TAG = 'openslate-screensaver'
 
 export interface UseIdle extends IdleSnapshot {
-  /** Any touch anywhere: attach to the root view's onTouchStartCapture. */
+  /** Any touch on the app: attach to the root view's onTouchStartCapture. Never above the overlay: a touch dismisses it. */
   onTouch: () => void
   /** Take the overlay down (the same as a touch: the countdown restarts). */
   dismiss: () => void

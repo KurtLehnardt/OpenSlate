@@ -5,7 +5,7 @@ import { useHousehold } from '../contexts/HouseholdContext'
 import { getDb } from '../lib/db/client'
 import { effectiveDeviceMode } from '../lib/device-mode-store'
 import { hasPinOrUnknown } from '../lib/pin'
-import { requestPin, requireAdminAccess } from '../lib/pin-guard'
+import { hasAdminAccessNow, requestPin, requireAdminAccess } from '../lib/pin-guard'
 import { NO_PIN_TEXT, NO_PIN_TITLE, requireAiAccess } from '../lib/recipe-ideas/ai-access'
 import { isPadDevice } from './useDeviceMode'
 
@@ -18,7 +18,9 @@ export interface AiParent {
   /** Before something is switched off, withdrawn or removed. It works without a PIN too, for an admin profile. */
   takeBack(reason: string): Promise<boolean>
   /** Before every single request (`requireAiAccess`). On a shared display it asks for the PIN each time, and without a PIN nobody may. */
-  request(reason: string): Promise<boolean>
+  request(reason: string, options?: { /** Closes the open sheet, before "Open Security PIN" goes to that screen. */ leave?: () => void }): Promise<boolean>
+  /** Whether `request` would allow it now without the PIN pad, so an open sheet can stay. It allows nothing itself. */
+  needsNoPin(): Promise<boolean>
 }
 
 /**
@@ -39,19 +41,27 @@ export function useAiParent(): AiParent {
       return ok
     }
     const admin = async (reason: string) => told(await requireAdminAccess(reason, { destructive: { member: member.current } }))
-    const setPinFirst = () => {
+    const readMode = async () => effectiveDeviceMode(await getDb(), { isPad: isPadDevice() })
+    const setPinFirst = (leave?: () => void) => {
       Alert.alert(NO_PIN_TITLE, NO_PIN_TEXT, [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Open Security PIN', onPress: () => router.push('/settings/security' as never) },
+        { text: 'Open Security PIN', onPress: () => (leave?.(), router.push('/settings/security' as never)) },
       ])
       return false
     }
     return {
       setUp: async (reason) => ((await hasPinOrUnknown()) ? admin(reason) : setPinFirst()),
       takeBack: admin,
-      request: async (reason) => {
-        const access = await requireAiAccess(member.current, async () => effectiveDeviceMode(await getDb(), { isPad: isPadDevice() }), { ask: () => requestPin(reason) })
-        return access === 'no_pin' ? setPinFirst() : told(access === 'allowed')
+      request: async (reason, options) => {
+        const access = await requireAiAccess(member.current, readMode, { ask: () => requestPin(reason) })
+        return access === 'no_pin' ? setPinFirst(options?.leave) : told(access === 'allowed')
+      },
+      needsNoPin: async () => {
+        try {
+          return (await readMode()) === 'personal' && (await hasAdminAccessNow({}, { destructive: { member: member.current } }))
+        } catch {
+          return false
+        }
       },
     }
   }, [router])

@@ -24,6 +24,11 @@
  *   - A pinned or chosen recipe that the food settings or the meal no longer
  *     allow is not held: the slot is planned again, the lock or the choice ends
  *     with it, and the user is told (`lostNotice`).
+ *   - "Ask AI to change this plan" (lib/ai/meal-plan-ai.ts) changes only proposals
+ *     that nobody locked or chose (`aiPlaces`). A re-plan holds them like chosen
+ *     ones, Shuffle lets them go, and "Undo AI changes" brings back the entries
+ *     they replaced. After a re-plan those may not fit any more: Undo then plans
+ *     the week again with the same seed and without AI, on the data of now.
  *   - The household's foods to leave out are read live (`ReviewData.food`), not
  *     only when the sheet opens. Any change to a recipe plans the week again.
  *   - A slot the user skips is passed to the planner as kept empty on purpose
@@ -245,6 +250,10 @@ export interface ReviewState {
   skipped: Readonly<Record<SlotKey, true>>
   /** Recipes the user chose with Swap. A re-plan keeps them. */
   chosen: Readonly<Record<SlotKey, string>>
+  /** Meals that AI changed, with the entry it replaced. Null: the week was planned again since, so that entry is out of date. */
+  ai: Readonly<Record<SlotKey, PlannedSlot | null>>
+  /** Bumped when Undo needs a new plan although nothing else changed. */
+  replans: number
   /** A plan is being computed. */
   busy: boolean
   /** One line for the user (a choice that could not be taken). */
@@ -325,7 +334,7 @@ export function mergeExclusions(locked: readonly string[], picked: readonly stri
 }
 
 export function initialState(options: ReviewOptions): ReviewState {
-  return { options, seed: 1, plan: null, pinned: {}, opened: {}, skipped: {}, chosen: {}, busy: true, notice: null }
+  return { options, seed: 1, plan: null, pinned: {}, opened: {}, skipped: {}, chosen: {}, ai: {}, replans: 0, busy: true, notice: null }
 }
 
 export const weekEnd = (startDate: string): string => addDaysToKey(startDate, 6)
@@ -366,6 +375,9 @@ export type ReviewAction =
   | { type: 'stored'; diet: readonly string[]; excludeTags: readonly string[] }
   /** Another recipe for one slot, from Swap. */
   | { type: 'choose'; key: SlotKey; recipeId: string }
+  /** What an answer of the AI changes (lib/ai/meal-plan-ai.ts), after every check. */
+  | { type: 'aiChanged'; changes: readonly AiChange[] }
+  | { type: 'undoAi' }
   | { type: 'notice'; message: string }
   | { type: 'planFailed'; message: string }
   | { type: 'busy' }
@@ -385,6 +397,24 @@ function planningChanged(a: ReviewOptions, b: ReviewOptions): boolean {
     a.excludeTags.join('\u0000') !== b.excludeTags.join('\u0000')
   )
 }
+
+/** Another recipe for one slot, from an answer of the AI. */
+export interface AiChange {
+  key: SlotKey
+  recipeId: string
+}
+
+/**
+ * The entries that AI may change: proposals that nobody locked, chose with Swap or left empty. A meal that is there
+ * already counts only when the user opened it with Replace.
+ */
+export const aiPlaces = (state: ReviewState, data: ReviewData): PlannedSlot[] =>
+  proposals(state, data).filter((s) => mayAiChange(state, slotKey(s.date, s.slot)))
+
+const mayAiChange = (state: ReviewState, key: SlotKey): boolean => !state.pinned[key] && !state.chosen[key] && !state.skipped[key]
+
+/** The meals that "Undo AI changes" gives back. One that the user locked since is the user's own decision and stays. */
+export const undoableAi = (state: Pick<ReviewState, 'ai' | 'pinned'>): SlotKey[] => Object.keys(state.ai).filter((key) => !state.pinned[key])
 
 const toggled = <T extends Record<string, unknown>>(m: T, key: string, value: unknown): T => {
   const next: Record<string, unknown> = { ...m }
@@ -416,11 +446,12 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         options.excludeIngredients = mergeExclusions(state.options.lockedExclusions, options.excludeIngredients)
       }
       if (!planningChanged(state.options, options)) return { ...state, options }
-      return { ...state, options, pinned: {}, opened: {}, skipped: {}, chosen: {}, busy: true, notice: null, plan: state.plan }
+      return { ...state, options, pinned: {}, opened: {}, skipped: {}, chosen: {}, ai: {}, busy: true, notice: null, plan: state.plan }
     }
     case 'shuffle':
-      // Pins, opened meals and skipped slots stay; what was chosen with Swap is not locked, so it is planned again.
-      return { ...state, seed: state.seed + 1, chosen: {}, busy: true, notice: null }
+      // Pins, opened meals and skipped slots stay; what was chosen with Swap or by AI is not locked, so it is planned again.
+      // A locked meal keeps its mark.
+      return { ...state, seed: state.seed + 1, chosen: {}, ai: Object.fromEntries(Object.entries(state.ai).filter(([key]) => state.pinned[key])), busy: true, notice: null }
     case 'busy':
       return state.busy ? state : { ...state, busy: true }
     case 'planned': {
@@ -429,7 +460,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       const now = dishesBySlot(action.plan)
       const stays = <T>(held: Readonly<Record<SlotKey, T>>): Readonly<Record<SlotKey, T>> =>
         Object.fromEntries(Object.entries(held).filter(([key]) => now.has(key) && now.get(key) === before.get(key)))
-      return { ...state, plan: action.plan, busy: false, pinned: stays(state.pinned), chosen: stays(state.chosen), notice: action.notice ?? state.notice }
+      const ai = Object.fromEntries(Object.keys(stays(state.ai)).map((key) => [key, null]))
+      return { ...state, plan: action.plan, busy: false, pinned: stays(state.pinned), chosen: stays(state.chosen), ai, notice: action.notice ?? state.notice }
     }
     case 'stored': {
       const { diet, excludeTags } = state.options
@@ -448,8 +480,39 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         ...state,
         plan: { ...state.plan, slots: slots.map((x) => (x === entry ? next : x)) },
         chosen: { ...state.chosen, [action.key]: action.recipeId },
+        ai: without(state.ai, action.key),
         notice: null,
       }
+    }
+    case 'aiChanged': {
+      if (!state.plan) return state
+      const wanted = new Map(action.changes.map((c) => [c.key, c.recipeId]))
+      let ai = state.ai
+      const slots = state.plan.slots.map((entry): PlannedSlot => {
+        const key = slotKey(entry.date, entry.slot)
+        const recipeId = wanted.get(key)
+        if (recipeId === undefined || recipeId === entry.recipeId || entry.source !== 'planned' || !mayAiChange(state, key)) return entry
+        // A second request can change the same meal again. Undo still goes back to the plan without AI.
+        const before = key in ai ? ai[key] : entry
+        if (before?.recipeId === recipeId) {
+          ai = without(ai, key)
+          return before
+        }
+        ai = { ...ai, [key]: before }
+        return { date: entry.date, slot: entry.slot, recipeId, source: 'planned', reasons: [] }
+      })
+      return ai === state.ai ? state : { ...state, plan: { ...state.plan, slots }, ai }
+    }
+    case 'undoAi': {
+      const undone = new Set(undoableAi(state))
+      if (!state.plan || undone.size === 0) return state
+      const ai = Object.fromEntries(Object.entries(state.ai).filter(([key]) => !undone.has(key)))
+      if ([...undone].some((key) => state.ai[key] === null)) return { ...state, ai, replans: state.replans + 1, busy: true }
+      const slots = state.plan.slots.map((entry) => {
+        const key = slotKey(entry.date, entry.slot)
+        return (undone.has(key) && state.ai[key]) || entry
+      })
+      return { ...state, plan: { ...state.plan, slots }, ai }
     }
     case 'notice':
       return { ...state, notice: action.message }
@@ -459,9 +522,9 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return { ...state, pinned: toggled(state.pinned, action.key, true) }
     }
     case 'toggleOpen':
-      return { ...state, opened: toggled(state.opened, action.key, true), chosen: without(state.chosen, action.key), busy: true, notice: null }
+      return { ...state, opened: toggled(state.opened, action.key, true), chosen: without(state.chosen, action.key), ai: without(state.ai, action.key), busy: true, notice: null }
     case 'toggleSkip':
-      return { ...state, skipped: toggled(state.skipped, action.key, true), chosen: without(state.chosen, action.key), busy: true, notice: null }
+      return { ...state, skipped: toggled(state.skipped, action.key, true), chosen: without(state.chosen, action.key), ai: without(state.ai, action.key), busy: true, notice: null }
     case 'dismissNotice':
       return state.notice === null ? state : { ...state, notice: null }
   }
@@ -498,6 +561,7 @@ export function planKey(state: ReviewState, data: ReviewData): string {
     plannedSlots(o, data),
     constraintsOf(state, data),
     state.seed,
+    state.replans,
     Object.keys(state.opened).sort(),
     Object.keys(state.skipped).sort(),
     data.pantry.length,
@@ -574,9 +638,9 @@ interface Held {
   lost: Refusal | 'gone' | null
 }
 
-/** The pinned proposals and the ones chosen with Swap, and whether a re-plan keeps each. */
+/** The pinned proposals and the ones chosen with Swap or by AI, and whether a re-plan keeps each. */
 function heldProposals(state: ReviewState, data: ReviewData): Held[] {
-  const held = new Set([...Object.keys(state.pinned), ...Object.keys(state.chosen)])
+  const held = new Set([state.pinned, state.chosen, state.ai].flatMap((slots) => Object.keys(slots)))
   if (held.size === 0) return []
   const constraints = constraintsOf(state, data)
   return (state.plan?.slots ?? []).flatMap((entry): Held[] => {
@@ -687,7 +751,7 @@ export function planWeek(state: ReviewState, data: ReviewData): MealPlan {
   const before = new Map((state.plan?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s]))
   const slots = plan.slots.map((s) => {
     const key = slotKey(s.date, s.slot)
-    const held = state.pinned[key] || state.chosen[key] ? before.get(key) : undefined
+    const held = state.pinned[key] || state.chosen[key] || key in state.ai ? before.get(key) : undefined
     return held && held.source === 'planned' && held.recipeId === s.recipeId && s.source === 'locked' ? held : s
   })
   return { ...plan, slots }
@@ -738,7 +802,7 @@ export function rowA11ySummary(row: PlanRow): string {
       : row.status === 'skipped'
         ? 'left empty'
         : row.title ?? 'nothing planned'
-  const extra = [row.status === 'past' ? 'past, not planned' : null, row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null]
+  const extra = [row.status === 'past' ? 'past, not planned' : null, row.byAi ? 'changed by AI' : null, row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null]
   const summary = [`${row.day} ${spokenSlot(row)}: ${what}`, ...extra.filter(Boolean)].join(', ')
   // A kept or skipped row's reason says what `what` says already.
   const said = row.status === 'proposal' || row.status === 'replacing' || row.status === 'empty' ? row.reasons : []
@@ -763,6 +827,8 @@ export interface PlanRow {
   /** Why this dish, one line each: the sentences of the suggestions and what is to buy, or why the slot is empty. */
   reasons: string[]
   locked: boolean
+  /** The row says "Changed by AI". */
+  byAi?: true
   actions: RowAction[]
   /** Buttons in `actions` that are shown but cannot be pressed now (Swap and Leave empty while locked), so focus stays put. */
   disabled: RowAction[]
@@ -965,6 +1031,7 @@ function rowsWith(state: ReviewState, data: ReviewData, wordsOf: (entry: Planned
       replacesTitle: existing && !same ? existing.title : null,
       reasons,
       locked,
+      ...(key in state.ai ? { byAi: true as const } : {}),
       actions,
       disabled,
     }
@@ -1023,6 +1090,16 @@ export function replaceSlots(state: ReviewState, plan: MealPlan, data: ReviewDat
     .map((s) => ({ date: s.date, slot: s.slot }))
 }
 
+/** The food rules of this visit, for `rulesToApply`. */
+export function visitFood({ options: o }: ReviewState, data: Pick<ReviewData, 'food'>): VisitFood {
+  return {
+    includeTags: o.diet,
+    excludeTags: o.excludeTags,
+    excludeIngredients: o.excludeIngredients,
+    known: { includeTags: data.food?.includeTags ?? o.diet, excludeTags: data.food?.excludeTags ?? o.excludeTags },
+  }
+}
+
 /** Options for applyMealPlan from the sheet's state (everything but `repos`). */
 export function buildApplyOptions(state: ReviewState, plan: MealPlan, data: ReviewData): Omit<ApplyOptions, 'repos'> {
   const o = state.options
@@ -1040,12 +1117,7 @@ export function buildApplyOptions(state: ReviewState, plan: MealPlan, data: Revi
         }
       : {}),
     ...(replace.length > 0 ? { replace } : {}),
-    food: {
-      includeTags: o.diet,
-      excludeTags: o.excludeTags,
-      excludeIngredients: o.excludeIngredients,
-      known: { includeTags: data.food?.includeTags ?? o.diet, excludeTags: data.food?.excludeTags ?? o.excludeTags },
-    },
+    food: visitFood(state, data),
   }
 }
 
