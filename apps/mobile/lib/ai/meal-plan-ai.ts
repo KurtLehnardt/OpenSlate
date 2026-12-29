@@ -27,7 +27,7 @@ import {
   type SuggestResult,
 } from '@skylite/shared'
 import { aiPlaces, historyMeals, linkedOf, slotKey, weekEnd, type AiChange, type ReviewData, type ReviewState } from '../meal-plan/review'
-import { checkRecipe } from '../recipe-ideas/food-check'
+import { checkRecipe, type Refusal } from '../recipe-ideas/food-check'
 import { AI_ERRORS, type AiErrorCode } from './errors'
 import type { PlanChoice, PlanRequest, PlanSource } from './payload'
 import { MAX_ALIASES, readAnswer } from './schemas'
@@ -132,8 +132,8 @@ function mainIngredient(analyzer: ReturnType<typeof createAnalyzer>, recipe: Pla
 
 export interface CheckedAnswer {
   changes: AiChange[]
-  /** Choices that the food rules, or the meal the recipe is for, do not allow now. */
-  unsuitable: number
+  /** Choices that were left out, by the reason. */
+  leftOut: Readonly<Record<Refusal, number>>
 }
 
 /** Days between two dates. A date that cannot be read is far away from every other. */
@@ -142,30 +142,43 @@ const daysApart = (a: string, b: string): number => Math.abs((dayNumber(a) ?? In
 /**
  * What an answer may change in the plan as it is now. A choice is dropped, and the place keeps its meal, when the
  * meal was locked, chosen, left empty or filled since, when the recipe is gone or not allowed any more, and when the
- * dish would come twice within the days without a repeat. `repeats`: there are too few recipes to ask for that.
+ * dish would come twice within the days without a repeat, the meals before and after this week included. With fewer
+ * recipes than places nobody can ask for that, so then the dishes only have to take turns (`offered`: how many there were).
  */
-export function checkChoices(choices: readonly PlanChoice[], { state, data, rules }: PlanNow, repeats: boolean): CheckedAnswer {
+export function checkChoices(choices: readonly PlanChoice[], { state, data, rules }: PlanNow, offered: { recipes: number; places: number }): CheckedAnswer {
   assertRules(rules)
   const places = new Map(aiPlaces(state, data).map((p) => [slotKey(p.date, p.slot), p]))
   const recipes = new Map(data.recipes.map((r) => [r.id, r]))
   const wanted = new Map<string, { date: string; meal: PlanSlot; recipeId: string }>()
-  let unsuitable = 0
+  const leftOut: Record<Refusal, number> = { unsuitable: 0, other_meal: 0, unchecked: 0 }
   for (const choice of choices) {
     const key = slotKey(choice.date, choice.meal)
     const place = places.get(key)
     const recipe = recipes.get(choice.recipeId)
     if (!place || !recipe || place.recipeId === recipe.id) continue
-    if (checkRecipe(recipe, choice.meal, choice.date, rules, data.ideaCache?.row).refused === null) wanted.set(key, choice)
-    else unsuitable++
+    const { refused } = checkRecipe(recipe, choice.meal, choice.date, rules, data.ideaCache?.row)
+    if (refused === null) wanted.set(key, choice)
+    else leftOut[refused]++
   }
-  if (!repeats) dropRepeats(wanted, { state, data })
-  return { changes: [...wanted].map(([key, { recipeId }]) => ({ key, recipeId })), unsuitable }
+  if (offered.recipes >= offered.places) dropRepeats(wanted, { state, data })
+  else dropSurplus(wanted, state, Math.ceil(offered.places / offered.recipes))
+  return { changes: [...wanted].map(([key, { recipeId }]) => ({ key, recipeId })), leftOut }
+}
+
+/** Takes choices out, the last one first, until no dish of the answer is in the week more than `most` times. */
+function dropSurplus(wanted: Map<string, { recipeId: string }>, state: ReviewState, most: number): void {
+  const times = (recipeId: string) => (state.plan?.slots ?? []).filter((s) => (wanted.get(slotKey(s.date, s.slot)) ?? s).recipeId === recipeId).length
+  const surplus = () => [...wanted].reverse().find(([, choice]) => times(choice.recipeId) > most)?.[0]
+  for (let key = surplus(); key !== undefined; key = surplus()) wanted.delete(key)
 }
 
 /** Takes choices out until no dish of the answer is too close to the same dish. A dish that stays wins over a choice. */
 function dropRepeats(wanted: Map<string, { date: string; recipeId: string }>, { state, data }: Pick<PlanNow, 'state' | 'data'>): void {
   const noRepeat = data.noRepeatDays ?? DEFAULT_NO_REPEAT_DAYS
-  const existing = [...data.existing].flatMap(([key, meal]) => (state.opened[key] ? [] : linkedOf(meal).map((recipeId) => ({ date: key.split('|')[0], recipeId }))))
+  const existing = [
+    ...[...data.existing].flatMap(([key, meal]) => (state.opened[key] ? [] : linkedOf(meal).map((recipeId) => ({ date: key.split('|')[0], recipeId })))),
+    ...historyMeals(state, data),
+  ]
   const clash = (a: { date: string; recipeId: string }, b: { date: string; recipeId: string | null }) => a.recipeId === b.recipeId && daysApart(a.date, b.date) < noRepeat
   const tooClose = (): string | undefined => {
     const stays = [...existing, ...(state.plan?.slots ?? []).filter((s) => !wanted.has(slotKey(s.date, s.slot)))]
@@ -195,14 +208,25 @@ export const IN_BACKGROUND = 'The app went to the background, so the request was
 export const IN_BACKGROUND_BEFORE = 'The app went to the background, so nothing was sent.'
 /** The guard stopped the request, and nobody tapped Cancel. */
 export const CLOSED_MEANWHILE = 'AI is no longer set up on this device, so the request was stopped, and it may still be billed.'
+export const SETTINGS_UNREADABLE = 'Your food settings could not be read, so nothing was sent.'
 export const NOT_CHECKED = 'The answer could not be checked against your food settings, so it was thrown away.'
 export const NOTHING_OFFERED = 'There is no recipe or no meal that AI could change, so nothing was sent.'
 
 export const failed = (code: AiErrorCode): PlanAiResult => planUnchanged(Object.hasOwn(AI_ERRORS, code) ? AI_ERRORS[code] : AI_ERRORS.invalid_answer)
 
+/** Why one choice was left out, and why several were. */
+const LEFT_OUT: Readonly<Record<Refusal, readonly [one: string, more: string]>> = {
+  unsuitable: ['it does not fit your food settings', 'they do not fit your food settings'],
+  other_meal: ['the recipe is for another meal', 'the recipes are for another meal'],
+  unchecked: ['it could not be checked', 'they could not be checked'],
+}
+
 /** The words for a checked answer. */
-export function answerText({ changes, unsuitable }: CheckedAnswer): string {
-  const left = unsuitable === 0 ? '' : unsuitable === 1 ? '1 choice was left out, because it does not fit your food settings.' : `${unsuitable} choices were left out, because they do not fit your food settings.`
+export function answerText({ changes, leftOut }: CheckedAnswer): string {
+  const left = (Object.keys(LEFT_OUT) as Refusal[])
+    .filter((why) => leftOut[why] > 0)
+    .map((why) => (leftOut[why] === 1 ? `1 choice was left out, because ${LEFT_OUT[why][0]}.` : `${leftOut[why]} choices were left out, because ${LEFT_OUT[why][1]}.`))
+    .join(' ')
   if (changes.length === 0) return planUnchanged(left || 'The AI had no other suggestion that fits.').text
   return [`${changes.length} ${changes.length === 1 ? 'meal was' : 'meals were'} changed by AI.`, left].filter(Boolean).join(' ')
 }
@@ -242,7 +266,7 @@ export async function askForPlan({ writer, request, signal, now }: PlanAsk): Pro
       return planUnchanged(NOT_CHECKED)
     }
     if (signal.aborted) return failed('cancelled')
-    const checked = checkChoices(request.resolve(answer), at, payload.recipes.length < payload.fill.length)
+    const checked = checkChoices(request.resolve(answer), at, { recipes: payload.recipes.length, places: payload.fill.length })
     return { changes: checked.changes, text: answerText(checked) }
   } catch {
     return failed(signal.aborted ? 'cancelled' : 'invalid_answer')

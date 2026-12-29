@@ -44,6 +44,9 @@ function offerOf(now: PlanNow): PlanOffer {
 }
 const spare = (s: ReviewState, d: ReviewData) => d.recipes.map((r) => r.id).filter((id) => !dishes(s).includes(id))
 const choose = (n: number, recipeId: string) => ({ date: day(n), meal: 'dinner' as const, recipeId })
+/** More recipes than places, so the days without a repeat count. */
+const ENOUGH = { recipes: 20, places: 7 }
+const none = { unsuitable: 0, other_meal: 0, unchecked: 0 }
 const PEANUTS = ['2 tbsp peanut butter']
 const noPeanuts = { food: { includeTags: [], excludeTags: [], excludeIngredients: ['peanuts'] } }
 
@@ -121,8 +124,8 @@ describe('what an answer may change', () => {
 
   it('changes the meals that were chosen, and "Undo AI changes" gives back exactly the plan before', () => {
     const { d, s, others } = setUp()
-    const { changes, unsuitable } = checkChoices([choose(1, others[0]), choose(4, others[1])], nowOf(s, d), false)
-    expect({ changes, unsuitable }).toEqual({ changes: [{ key: key(1), recipeId: others[0] }, { key: key(4), recipeId: others[1] }], unsuitable: 0 })
+    const { changes, leftOut } = checkChoices([choose(1, others[0]), choose(4, others[1])], nowOf(s, d), ENOUGH)
+    expect({ changes, leftOut }).toEqual({ changes: [{ key: key(1), recipeId: others[0] }, { key: key(4), recipeId: others[1] }], leftOut: none })
     const after = act(s, { type: 'aiChanged', changes })
     expect(dishes(after)).toEqual(dishes(s).map((id, i) => (i === 1 ? others[0] : i === 4 ? others[1] : id)))
     expect(act(after, { type: 'undoAi' })).toEqual(s)
@@ -130,7 +133,7 @@ describe('what an answer may change', () => {
 
   it('keeps the meal where the answer names the same dish', () => {
     const { d, s } = setUp()
-    expect(checkChoices([choose(1, dishes(s)[1]!)], nowOf(s, d), false).changes).toEqual([])
+    expect(checkChoices([choose(1, dishes(s)[1]!)], nowOf(s, d), ENOUGH).changes).toEqual([])
   })
 
   it.each<[string, (s: ReviewState, others: string[]) => ReviewAction]>([
@@ -140,7 +143,7 @@ describe('what an answer may change', () => {
   ])('keeps a meal that was %s while the request ran', (_, action) => {
     const { d, s, others } = setUp()
     const later = act(s, action(s, others))
-    expect(checkChoices([choose(1, others[0])], nowOf(later, d), false).changes).toEqual([])
+    expect(checkChoices([choose(1, others[0])], nowOf(later, d), ENOUGH).changes).toEqual([])
     // The reducer holds the same rule by itself.
     expect(dishes(act(later, { type: 'aiChanged', changes: [{ key: key(1), recipeId: others[0] }] }))).toEqual(dishes(later))
   })
@@ -148,9 +151,9 @@ describe('what an answer may change', () => {
   it('keeps a meal that arrived meanwhile, and changes the proposal in its place only after Replace', () => {
     const { d, s, others } = setUp()
     const there = { ...d, existing: new Map([[key(1), { id: 'm', recipeId: others[5], title: 'x' }]]) }
-    expect(checkChoices([choose(1, others[0])], nowOf(s, there), false).changes).toEqual([])
+    expect(checkChoices([choose(1, others[0])], nowOf(s, there), ENOUGH).changes).toEqual([])
     const opened = act(s, { type: 'toggleOpen', key: key(1) })
-    expect(checkChoices([choose(1, others[0])], nowOf(opened, there), false).changes).toHaveLength(1)
+    expect(checkChoices([choose(1, others[0])], nowOf(opened, there), ENOUGH).changes).toHaveLength(1)
   })
 
   it('drops a dish that the food settings, its ingredients, its tags or its deletion do not allow now', () => {
@@ -161,36 +164,64 @@ describe('what an answer may change', () => {
       ...noPeanuts,
       recipes: d.recipes.filter((r) => r.id !== gone).map((r) => (r.id === nut ? { ...r, ingredients: PEANUTS } : r.id === cake ? { ...r, tags: ['dessert'] } : r)),
     }
-    const answer = checkChoices([choose(0, nut), choose(1, cake), choose(2, gone), choose(3, good)], nowOf(s, later), false)
-    expect(answer).toEqual({ changes: [{ key: key(3), recipeId: good }], unsuitable: 2 })
+    const answer = checkChoices([choose(0, nut), choose(1, cake), choose(2, gone), choose(3, good)], nowOf(s, later), ENOUGH)
+    expect(answer).toEqual({ changes: [{ key: key(3), recipeId: good }], leftOut: { ...none, unsuitable: 1, other_meal: 1 } })
+    expect(answerText(answer)).toBe(
+      '1 meal was changed by AI. 1 choice was left out, because it does not fit your food settings. 1 choice was left out, because the recipe is for another meal.'
+    )
   })
 
   it('gives no dish twice within the days without a repeat', () => {
     const { d, s, others } = setUp()
     const [x] = others
-    expect(checkChoices([choose(1, x), choose(4, x)], nowOf(s, d), false).changes).toEqual([{ key: key(1), recipeId: x }])
+    expect(checkChoices([choose(1, x), choose(4, x)], nowOf(s, d), ENOUGH).changes).toEqual([{ key: key(1), recipeId: x }])
     // Thursday's dish on Monday, while Thursday keeps it.
-    expect(checkChoices([choose(0, dishes(s)[3]!)], nowOf(s, d), false).changes).toEqual([])
+    expect(checkChoices([choose(0, dishes(s)[3]!)], nowOf(s, d), ENOUGH).changes).toEqual([])
     // Two days change places.
-    expect(checkChoices([choose(0, dishes(s)[3]!), choose(3, dishes(s)[0]!)], nowOf(s, d), false).changes).toHaveLength(2)
+    expect(checkChoices([choose(0, dishes(s)[3]!), choose(3, dishes(s)[0]!)], nowOf(s, d), ENOUGH).changes).toHaveLength(2)
     // The dish that Thursday would have got is not allowed, so Thursday keeps its own, and Monday does too.
     const bad = { ...d, ...noPeanuts, recipes: d.recipes.map((r) => (r.id === x ? { ...r, ingredients: PEANUTS } : r)) }
-    expect(checkChoices([choose(0, dishes(s)[3]!), choose(3, x)], nowOf(s, bad), false)).toEqual({ changes: [], unsuitable: 1 })
+    expect(checkChoices([choose(0, dishes(s)[3]!), choose(3, x)], nowOf(s, bad), ENOUGH)).toEqual({ changes: [], leftOut: { ...none, unsuitable: 1 } })
   })
 
   it('allows a repeat when the family does, or when there are too few recipes', () => {
     const { d, s, others } = setUp(20, { noRepeatDays: 2 })
     const [x] = others
-    expect(checkChoices([choose(1, x), choose(4, x)], nowOf(s, d), false).changes).toHaveLength(2)
-    expect(checkChoices([choose(1, x), choose(2, x)], nowOf(s, d), false).changes).toHaveLength(1)
-    expect(checkChoices([choose(1, x), choose(2, x)], nowOf(s, d), true).changes).toHaveLength(2)
+    expect(checkChoices([choose(1, x), choose(4, x)], nowOf(s, d), ENOUGH).changes).toHaveLength(2)
+    expect(checkChoices([choose(1, x), choose(2, x)], nowOf(s, d), ENOUGH).changes).toHaveLength(1)
+    // Two recipes for seven places: each at most four times.
+    const few = checkChoices([0, 1, 2, 3, 4, 5, 6].map((n) => choose(n, x)), nowOf(s, d), { recipes: 2, places: 7 }).changes
+    expect(few.map((c) => c.key)).toEqual([0, 1, 2, 3].map((n) => key(n)))
+  })
+
+  it('does not say that a recipe breaks food settings when it is only for another meal', () => {
+    const { d, s, others } = setUp()
+    const cakes = { ...d, recipes: d.recipes.map((r) => (r.id === others[0] || r.id === others[1] ? { ...r, tags: ['dessert'] } : r)) }
+    const answer = checkChoices([choose(0, others[0]), choose(1, others[1])], nowOf(s, cakes), ENOUGH)
+    expect(answerText(answer)).toBe('Your plan is unchanged. 2 choices were left out, because the recipes are for another meal.')
+  })
+
+  it('counts the meals before and after the week, but not one that Replace takes away', () => {
+    const { d, s, others } = setUp()
+    const [x, y, z] = others
+    const history: MealHistory = new Map<string, RecipeHistory>([
+      [x, { lastDate: '2026-12-05', count: 1, upcoming: [] }],
+      [y, { lastDate: null, count: 0, upcoming: ['2026-12-15'] }],
+      [z, { lastDate: null, count: 0, upcoming: [day(2)] }],
+    ])
+    const known = { ...d, history }
+    expect(checkChoices([choose(0, x), choose(6, y)], nowOf(s, known), ENOUGH).changes).toEqual([])
+    expect(checkChoices([choose(6, x), choose(0, y)], nowOf(s, known), ENOUGH).changes).toHaveLength(2)
+    const there = { ...known, existing: new Map([[key(2), { id: 'm', recipeId: z, title: 'x' }]]) }
+    expect(checkChoices([choose(1, z)], nowOf(s, there), ENOUGH).changes).toEqual([])
+    expect(checkChoices([choose(1, z)], nowOf(act(s, { type: 'toggleOpen', key: key(2) }), there), ENOUGH).changes).toHaveLength(1)
   })
 
   it('counts every dish of a meal that is there already', () => {
     const existing = { [key(0)]: { id: 'm', recipeId: 'r00', title: 'x', linkedRecipeIds: ['r00', 'r01'] } }
     const d = dataOf(many(20), {}, existing)
     const s = planned(d)
-    expect(checkChoices([choose(2, 'r01')], nowOf(s, d), false).changes).toEqual([])
+    expect(checkChoices([choose(2, 'r01')], nowOf(s, d), ENOUGH).changes).toEqual([])
   })
 })
 
@@ -380,8 +411,8 @@ describe('one request', () => {
   })
 
   it('has a sentence for every outcome, without a promise about health', () => {
-    const texts = [0, 1, 2].flatMap((n) => [0, 1, 2].map((unsuitable) => answerText({ changes: Array.from({ length: n }, () => ({ key: 'k', recipeId: 'r' })), unsuitable })))
+    const texts = [0, 1, 2].flatMap((n) => [0, 1, 2].map((k) => answerText({ changes: Array.from({ length: n }, () => ({ key: 'k', recipeId: 'r' })), leftOut: { unsuitable: k, other_meal: k, unchecked: k } })))
     for (const text of texts) expect(text).not.toMatch(/safe|allerg|guarantee/i)
-    expect(answerText({ changes: [], unsuitable: 0 })).toBe('Your plan is unchanged. The AI had no other suggestion that fits.')
+    expect(answerText({ changes: [], leftOut: none })).toBe('Your plan is unchanged. The AI had no other suggestion that fits.')
   })
 })
