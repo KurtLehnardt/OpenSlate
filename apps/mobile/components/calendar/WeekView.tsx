@@ -15,7 +15,7 @@ import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../the
 import { useTextSize } from '../ui/Text'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
-import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
+import { calendarFontSize, dayColumnWidth, FLOATING_BUTTON_CLEARANCE } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
@@ -35,6 +35,8 @@ const MIN_BLOCK_HEIGHT = 20
 /** The widest hour gutter of a phone, at any text size. */
 const PHONE_GUTTER_MAX = 62
 const CHIP_HIT_SLOP = { top: 12, bottom: 12, left: 6, right: 6 }
+/** Room to scroll the last hours clear of the floating Today and + buttons, which would take their taps. */
+const GRID_SCROLL_CONTENT = { paddingBottom: FLOATING_BUTTON_CLEARANCE }
 /** A column at least this wide has room for the time under "+ New event". */
 const OFFER_TIME_MIN_WIDTH = 80
 
@@ -532,7 +534,12 @@ export default function WeekView({
       )}
 
       {/* Time grid */}
-      <ScrollView ref={scrollRef} style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scrollArea}
+        contentContainerStyle={GRID_SCROLL_CONTENT}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.gridContainer, { height: totalHeight }]}>
           {/* Hour lines and labels */}
           {Array.from({ length: 24 }, (_, hour) => (

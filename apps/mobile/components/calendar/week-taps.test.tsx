@@ -25,6 +25,9 @@ vi.mock('react-native', async () => {
   const Base = base.Pressable as (p: Record<string, unknown>) => ReactNode
   return {
     ...base,
+    // Marked, with the room its content keeps at the end.
+    ScrollView: (p: { children?: ReactNode; contentContainerStyle?: unknown }) =>
+      el('div', { 'data-scroll': JSON.stringify(p.contentContainerStyle ?? {}) }, p.children),
     // Counted, to see what a tap draws again.
     Pressable: (p: Record<string, unknown>) => {
       if (String(p.testID).startsWith('slot-')) h.slotRenders++
@@ -190,6 +193,12 @@ describe('a day heading', () => {
 })
 
 describe('an empty slot', () => {
+  it('can be scrolled clear of the floating Today and + buttons, also in the last hours', () => {
+    const { host } = week()
+    const scroll = host.querySelector('[data-scroll]')!
+    expect(JSON.parse(scroll.getAttribute('data-scroll')!).paddingBottom).toBe(96)
+  })
+
   const slot = (host: HTMLElement) => labelled(host, 'Create event on Wed 23 at 14h')
 
   it('a tap asks for the offer, not the form; VoiceOver opens the form at once', () => {
