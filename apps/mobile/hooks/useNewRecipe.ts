@@ -169,7 +169,7 @@ export function useNewRecipe() {
         const to = by === 'apple' ? forApple(use, rules) : await forProvider(by as ProviderId, rules);
         if (signal.aborted) return;
         if (!to) return over(AI_ERRORS.not_prepared);
-        const result = await writeNewRecipe({ ...to, rules: storedRules, signal });
+        const result = await writeNewRecipe({ ...to, missing, rules: storedRules, signal });
         if (signal.aborted) return;
         if (result.kind === 'review') {
           running.current = null;

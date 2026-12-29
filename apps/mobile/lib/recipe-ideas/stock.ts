@@ -3,7 +3,7 @@
  * The one place between the pantry rows and `suggestMeals`, so that every idea counts the same stock.
  * Expired items stay in: `suggestMeals` knows the day of the meal and ignores what is no longer good then.
  */
-import { isCloseMatch, type PlannerPantryItem } from '@skylite/shared'
+import { isCloseMatch, isSectionHeader, parseIngredientLine, type PlannerPantryItem } from '@skylite/shared'
 import type { PantryItemRecord } from '../db/rows'
 import { effectiveStaples } from '../meal-plan/settings'
 import { chosenKey } from './chosen'
@@ -39,6 +39,18 @@ export function stillOnHand(missing: readonly string[], chosen: readonly string[
     const key = chosenKey(name)
     return picked.has(key) || !(gone.has(key) || missing.some((m) => isKindOf(m, name)))
   }
+}
+
+/**
+ * Which of the foods that somebody said they don't have are in these ingredient lines, by the same rule: "whole milk" is
+ * milk, "almond milk" is not. The steps need no look: a food in a step that the list does not name is found by the check.
+ */
+export function missingInLines(missing: readonly string[], lines: readonly string[]): string[] {
+  const names = lines.filter((line) => !isSectionHeader(line)).flatMap((line) => parseIngredientLine(line).item.split(/,|\/|\b(?:or|and)\b/i))
+  return missing.filter((food) => {
+    const onHand = stillOnHand([food])
+    return names.some((name) => name.trim() !== '' && !onHand(name.trim()))
+  })
 }
 
 /** `settingsStaples` is `resolveMealPlanSettings(household.settings).staples`, `onHand` is `stillOnHand`. */

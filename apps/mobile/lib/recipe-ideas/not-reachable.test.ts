@@ -78,7 +78,7 @@ describe('AI recipes in a release', () => {
     expect(hook).toContain("access: async () => ((await parent.request(REQUEST_PIN_TITLE)) ? allowed() : 'denied')")
     expect(hook).toContain("if (!(await parent.request(REQUEST_PIN_TITLE, { consents: !given })) || signal.aborted) return 'denied'")
     expect(hook.match(/\ballowed\(\)/g)).toHaveLength(2)
-    expect(hook).toContain('writeNewRecipe({ ...to, rules: storedRules, signal })')
+    expect(hook).toContain('writeNewRecipe({ ...to, missing, rules: storedRules, signal })')
     expect(using(/\bNewRecipe\s+chosen=/)).toEqual(['app/recipe/ideas.tsx'])
     expect(readFileSync(join(ROOT, 'app/recipe/ideas.tsx'), 'utf8').match(/.*<NewRecipe\b.*/g)).toEqual([expect.stringContaining("{can.newRecipe === 'show' && NewRecipe && ")])
   })

@@ -6,14 +6,18 @@ import { Text } from '../ui/Text';
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme';
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings';
 import {
-  CHECK_THESE, CONFIRM_LABEL, CONFIRM_TITLE, COOK_THROUGH, REVIEW_TEXT, REVIEW_TITLE, cannotSaveText, checkForText, notEnforcedText, removedText, reviewLine, unconfirmedText,
+  CHECK_THESE, CONFIRM_LABEL, CONFIRM_TITLE, COOK_THROUGH, missingText, REVIEW_TEXT, REVIEW_TITLE, cannotSaveText, checkForText, notEnforcedText, removedText, reviewLine, unconfirmedText,
 } from '../../lib/recipe-ideas/check-text';
 
-/** Above the fields of a recipe that an AI wrote: what it is, and what OpenSlate did with it. */
-export function GeneratedReview({ check, removed }: { check: RecipeCheck; removed: readonly RemovedAdvice[] }) {
+/**
+ * Above the fields of a recipe that an AI wrote: what it is, and what OpenSlate did with it. `missing` are the foods in
+ * it that somebody said they don't have.
+ */
+export function GeneratedReview({ check, removed, missing }: { check: RecipeCheck; removed: readonly RemovedAdvice[]; missing: readonly string[] }) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const lines = [REVIEW_TEXT, ALLERGY_DISCLAIMER, ...removedText(removed), ...(check.ok && check.cookThrough ? [COOK_THROUGH] : [])];
+  const notThere = missingText(missing);
+  const lines = [REVIEW_TEXT, ALLERGY_DISCLAIMER, ...(notThere ? [notThere] : []), ...removedText(removed), ...(check.ok && check.cookThrough ? [COOK_THROUGH] : [])];
   return (
     <View style={styles.box}>
       <Text style={styles.title} accessibilityRole="header">

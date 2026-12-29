@@ -206,6 +206,40 @@ describe('from the button to the review form', () => {
     expect(dataOf(bodyOf(fake))).toMatchObject({ use: ['eggs', 'spinach'], leaveOut: ['peanut', 'milk'] })
   })
 
+  const MILKY = { ...RECIPE, ingredients: [...RECIPE.ingredients, '1 cup milk'], steps: ['Beat the eggs with the milk.', ...RECIPE.steps.slice(1)] }
+  const USES_MILK = 'This recipe uses milk. You said you don’t have it.'
+  it.each(['provider', 'apple'])('a recipe with what they do not have says so in the form, until the line is gone (%s)', async (source) => {
+    const speech = new FakeSpeech()
+    const model = new FakeModel()
+    const fake = await start({ speech, source, appleModel: model })
+    const { app } = fake
+    fake.reply = () => answerOf(MILKY)
+    await app.navigate('/recipe/ideas')
+    await app.press('Speak')
+    speech.lastWords = 'Eggs, no milk, spinach'
+    await app.press('Done')
+    await app.press('Show ideas')
+    await app.press(NEW)
+    await write(app)
+    if (source === 'apple') {
+      await act(async () => model.answer({ ...MODEL_RECIPE, ingredients: [...MODEL_RECIPE.ingredients, { amount: '1', unit: 'cup', item: 'milk' }] }))
+      await app.advance(1000)
+    }
+    expect(app.route().file).toBe('app/recipe/new.tsx')
+    expect(app.screen.has(USES_MILK)).toBe(true)
+    await app.type('Ingredients, one per line', RECIPE.ingredients.join('\n'))
+    await app.advance(1000)
+    expect(app.screen.has(USES_MILK)).toBe(false)
+  })
+
+  it('a recipe without it says nothing', async () => {
+    const fake = await openPanel()
+    fake.reply = () => answerOf(MILKY)
+    await write(fake.app)
+    expect(fake.app.route().file).toBe('app/recipe/new.tsx')
+    expect(document.body.textContent).not.toContain('You said you')
+  })
+
   // A tag is free text and can hold a name. The consent and PRIVACY.md do not name it, so it stays on the device.
   it.each([true, false])('a tag to skip is in no preview and no request, but the form still names it (agreed: %s)', async (agreed) => {
     const fake = await openPanel({ agreed, settings: { meal_plan: { exclude_ingredients: ['peanut'], exclude_tags: ['bo-hates-it'] } } })

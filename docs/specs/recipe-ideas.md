@@ -329,6 +329,8 @@ The result opens in the recipe form that imports use (`app/recipe/new.tsx`), not
 > **Written by AI. Read it before you cook.**\
 > OpenSlate checked the ingredients against the family's food settings. It cannot see hidden ingredients in a sauce or a spice mix, so check labels.
 
+When an ingredient line names a food that somebody said they don't have, one more line says so: "This recipe uses milk. You said you don't have it." It goes by the same rule as the search ("whole milk" is milk, "almond milk" is not) and by the text that is in the form now. The recipe can be saved all the same, because this is no food rule.
+
 Then come the fields with the full list of ingredients and all steps. Right below them:
 
 > **Before you save**\
