@@ -314,6 +314,15 @@ Vision did not pass its gate (6.1), so no build shows "Photo" yet. The screen an
 
 What somebody said they don't have is shown as "Without: milk". While the model writes, the panel says "Writing a recipe. This can take up to a minute." with "Cancel". Cancel, another screen, another choice of ingredients and the app in the background all stop the model, and an answer that comes later is thrown away unread. A second tap starts nothing. VoiceOver says when the writing starts, why there is no recipe, and that one is ready. There is no automatic second try.
 
+**With a provider** (PR 15, part A) the panel, the check and the way to the review form are the same. What differs:
+
+- The line about the writer is "Written by Claude. The ingredients, your food settings and your wish are sent to Anthropic, which bills your account.", and while it runs "Asking Claude for a recipe. This can take up to a minute." The request goes only to the writer that the panel names. When the choice in the settings was changed after the panel was drawn, nothing is written and the panel says so.
+- "See exactly what is sent" shows the whole text of the request that the button would send now, made by the same code.
+- What somebody said they don't have goes out as a food to leave out, because that is what it is for this recipe. So neither the payload nor the consent text has a part of its own for it.
+- Without a consent to the present text the button is there, and the first tap opens the consent sheet (9.4) with the real request in it. "Not now" sends nothing and stores nothing. After "Agree and send" comes the PIN, once for the consent and the request together. Only then is the consent stored and the request sent. Without a PIN on the device nobody can agree.
+- After Cancel, and when the app went to the background, the panel says that a request that was already sent may still be billed. When the consent, the switch or the key went away during the request, it stops and the panel says that AI is no longer set up.
+- When a food to leave out or a diet cannot be sent whole, or the food settings are damaged, nothing is sent.
+
 The result opens in the recipe form that imports use (`app/recipe/new.tsx`), not in a new screen. Above the fields:
 
 > **Written by AI. Read it before you cook.**\
@@ -369,14 +378,15 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Suggest meals | kv `ideas.enabled` | on | yes | no |
 | Never suggested (list, "Suggest again") | kv `ideas.never` | empty | yes | no |
 | Dismissed today | kv `ideas.dismissed` | empty | no | no |
-| Write new recipes with Apple Intelligence (a switch). With PR 14 it becomes "Write recipes with": Automatic, Apple Intelligence, your provider, Off | kv `ai.source`: `apple`, anything else is off | Off | no | no |
+| What writes new recipes. Where only one can write, a switch: "Write new recipes with Apple Intelligence", or "with Claude". Where both can, a choice, "Write new recipes with": Automatic, Apple Intelligence, Claude, Off | kv `ai.source`: `apple`, `provider` or `auto`, anything else is off | Off | no | no |
 | AI with your own key (Labs switch) | kv `labs.ai` | off | no | no |
 | Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl` (PR 16), `ai.consent`, `ai.usage` | empty | no | no |
 | Whether a key may be saved | kv `ai.keySaved.<provider>` | absent | no | no |
 | API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
-- The switch needs a parent (section 7), and turning it on is the consent that section 9.2 asks for. A child on a personal device does not see it. "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
-- On a device that cannot have Apple's model there is no row and no sentence, because nobody there can do anything about it (decided in PR 11; before that a sentence was planned).
+- The switch and the choice need a parent (section 7). For Apple's model, turning it on is the consent that section 9.2 asks for. For a provider it is not: the consent sheet comes before the first request. A child on a personal device does not see it. "Automatic" means Apple Intelligence when it is available, otherwise the provider when it is set up, otherwise nothing. Until the device has said whether Apple's model is there, it is nobody. It does not switch to a provider when Apple's model fails: something that stayed on the device must not go out without a tap.
+- A provider can be chosen when the Labs switch is on and a key is saved. Saving a key alone lets nobody write a recipe.
+- On a device that cannot have Apple's model, and has no provider, there is no row and no sentence, because nobody there can do anything about it (decided in PR 11; before that a sentence was planned).
 - If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to write new recipes here." (only iOS 26 can report this, see 6.1) or "Apple Intelligence is still being prepared on this device. After that it can write new recipes here."
 - The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove the key.
 - Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
@@ -402,9 +412,11 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 **How "no dead button" is enforced.** `lib/recipe-ideas/capabilities.ts` has one pure function:
 
 ```ts
-ideaCapabilities(facts: { speech, vision, visionGate, appleText, appleOn, appleImage, provider, consent, labs, mayUseAi, language })
-  : { speak, photo, newRecipe, askAi, settingsRow }
+ideaCapabilities(facts: { speech, vision, visionGate, appleText, recipeSource, appleImage, provider, providerPhoto, consent, labs, mayUseAi, language })
+  : { speak, photo, newRecipe, newRecipeBy, askAi, writers, settingsRow }
 ```
+
+`newRecipeBy` is who writes (`apple` or the name of the provider), and `writers` is who could be chosen. `writerOf` decides it from the choice in the settings. `providerPhoto` is false until part B of PR 15 can read a photo with a provider, so a key alone brings no "Photo" button.
 
 Every value says "show", "absent" or "explain in the settings". Screens may not test the platform or the OS version themselves; a source test looks for it. A table test runs the rows above. Internet is not one of the facts, because the app has no reliable way to know. A provider button is therefore shown without internet, and its failure is a message that leaves everything as it was.
 
@@ -532,7 +544,7 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 | Photo, read by Apple's model on the device: not built (6.1) | nothing | | |
 | New recipe or plan with Apple's model on the device | nothing | | a parent turns it on |
 | Plan with a provider | See the payload below | the provider, directly from the device | once per provider and wording, and a parent for each request |
-| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same |
+| New recipe with a provider | The chosen ingredient names, the names to leave out, the diets, the typed wish. If a food to leave out or a diet cannot be sent whole, no request is made | the same | the same, and a parent chose the provider in the settings |
 | Photo with a provider | That photo, made smaller, without its location and camera data | the same | **every time**, with the photo shown |
 
 **The payload of a plan** is a fixed list, built by `lib/ai/payload.ts`: for up to 60 allowed recipes the alias, title, main ingredient and tags; how many of its ingredients are on hand; the weekdays and meals to fill; the typed wish. A plan does **not** contain diets or allergies, because code has already removed what does not fit. They can say something about a person's health. For the same reason only tags from a fixed list are sent (kinds of meal and cuisines): "Kosher" on every allowed recipe would give the diet away, and a tag somebody typed can be a name. What a person typed into a recipe title or into the wish is sent, so "Grandma Rosa's soup" goes out with its name.
@@ -587,7 +599,7 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 >
 > You can withdraw this consent at any time in the settings.\
 > [See exactly what is sent] [How long Anthropic keeps data]\
-> [Not now] [Agree], or [Agree and send] where a request follows at once
+> [Not now] [Agree], or [Agree and send] where a request follows at once: "New recipe" (5.5)
 
 The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
@@ -624,7 +636,7 @@ interface RecipeWriter {
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Two hooks ask for a writer: `useAiPlan` for a plan and `useNewRecipe` for a recipe.
 
 One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
@@ -736,6 +748,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 12. AI plan: consent, preview, answer, "Undo AI changes", withdrawal, and consent asked again after a change of provider.
 13. A child profile and a shared display: no request without the PIN, a new PIN prompt for each request, and no request at all on a shared display that has no PIN.
 14. Erase and restore remove the key. The key is in no backup.
+15. A new recipe with a provider (`recipe-new-provider.test.tsx`): the preview is the request, consent refused, no PIN, no key, cancelled, an answer after leaving, the app in the background, a recipe that breaks an allergy rule is never shown, cut and malformed answers, damaged food settings, both writers there, and a build without AI.
 
 **On real devices, before the PR named is merged** (for PR 11 the owner's devices are needed, so these are in #543):
 
@@ -770,7 +783,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 12. The provider core | Interface, Anthropic with plain `fetch`, Keychain, log redaction, the guard. No screen | `lib/ai/{types,anthropic,payload,schemas,keys,guard,deadline,errors}.ts`, `lib/db/kv.ts`, `lib/logger.ts`, `lib/no-cloud-code.test.ts` | opus | no | no | Every error of section 13. The key is in no log and no backup |
 | 13. Settings and consent | Labs switch, key, model, test, usage, consent, withdrawal, policy, review notes | `app/settings/ai.tsx`, `components/ai/{AiConsentSheet,ProviderPicker}.tsx`, `components/ai/aiRuntime.ts`, `lib/ai/{consent,settings,setup,providers}.ts`, `hooks/{useAiParent,useAiSettingsRow}.ts`, `app/settings/labs.tsx`, `PRIVACY.md`, `store/*` | opus | no | no | Journeys 12 to 14. No request before consent. Withdrawing consent aborts a running request. The pasted key is never in the variables of a React Query mutation, which keeps them in memory. A behavior test proves that `readGate` reads the real settings: it changes the Labs switch and the consent in the database and sees the guard close and open |
 | 14. AI in Plan my week | "Ask AI to change this plan", Apple's model or a provider | `lib/ai/meal-plan-ai.ts`, `lib/meal-plan/review.ts`, `components/meals/PlanWeekSheet.tsx` | opus | no | no | Every failure leaves the offline plan. Measured costs in section 10.3 |
-| 15. A provider for recipes and photos | New recipe, fridge photo, and reading a photographed recipe (#187) | `lib/ai/{recipe-ai,photo-ai}.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/{ideas,import-photo}.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | yes, for the camera text | Consent for every photo. No location in the file that is sent |
+| 15. A provider for recipes and photos (#187) | In three parts. **A: a new recipe** (built): the choice in the settings, the panel, the consent sheet before the first request. **B: fridge photo**, and **C: reading a photographed recipe**: open | A: `lib/ai/recipe-ai.ts`, `hooks/{useNewRecipe,useRecipeProvider,useIdeaFacts}.ts`, `components/recipe-ideas/NewRecipe.tsx`, `lib/recipe-ideas/{capabilities,source,new-recipe-words}.ts`, `app/settings/recipe-ideas.tsx`, `PRIVACY.md`, `store/*`. B and C: `lib/ai/photo-ai.ts`, `lib/recipe-ideas/photo-reader.ts`, `app/recipe/import-photo.tsx`, `app.config.ts`, `PRIVACY.md` | opus | no | A: no. B and C: yes, for the camera text | A: journey 15. B and C: consent for every photo. No location in the file that is sent |
 | 16. More providers | OpenAI, and an address of the family's own | `lib/ai/openai-compatible.ts`, `components/ai/ProviderPicker.tsx`, `app.config.ts`, policy | opus | no | yes, for local network access | The same tests as PR 12 for each. Plain `http` only at home |
 | 17. Servings and minutes (optional) | Two columns, filled by imports, used for "Quick" and for amounts | `lib/db/{migrations,rows,backup}.ts`, `lib/sync/codec.ts`, `app/recipe/*` | opus | **yes, v15** | no | Bundled with the next change of the sync shape. Old backups restore |
 | 18. A downloaded model (not now) | Test set, then a decision | `docs/` first | opus | no | yes | See 10.5 |

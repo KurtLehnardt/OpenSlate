@@ -5,6 +5,8 @@
 import { pbkdf2 } from '@noble/hashes/pbkdf2'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToHex } from '@noble/hashes/utils'
+import type { FakeModel } from '../../components/testing/fake-model'
+import type { FakeSpeech } from '../../components/testing/fake-speech'
 import { AI_SECURE_KEYS, SECURE_KEYS } from '../../lib/db/kv'
 import { renderApp, type App } from '../harness/app'
 import { seedHousehold } from '../harness/seed'
@@ -54,13 +56,21 @@ export const answerOf = (value: unknown, over: object = {}) =>
 const model = (id: string, name: string) => ({ type: 'model', id, display_name: name, capabilities: { structured_outputs: { supported: true }, image_input: { supported: true } } })
 const MODELS = () => new Response(JSON.stringify({ data: [model('claude-opus-5-6', 'Claude Opus 5.6'), model('claude-haiku-5-5', 'Claude Haiku 5.5')], has_more: false }), { status: 200 })
 
-/** A phone of a household with a parent, Mom, and a child, Bo. `who` is the profile that is chosen on it. */
-export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[] } = {}): Promise<Fake> {
+/**
+ * A phone of a household with a parent, Mom, and a child, Bo. `who` is the profile that is chosen on it. `settings` are
+ * the household's, and `appleModel` and `speech` are stand-ins for the native modules.
+ */
+export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], settings = undefined as unknown, appleModel = null as FakeModel | null, speech = null as FakeSpeech | null } = {}): Promise<Fake> {
   const app = await renderApp({
     device: mode === 'shared' ? 'ipad' : 'iphone',
+    natives: (w) => {
+      if (appleModel) w.nativeModules.OpenSlateFoundationModels = appleModel
+      if (speech) w.nativeModules.OpenSlateSpeech = speech
+    },
     seed: async (ctx) => {
       await seedHousehold(ctx)
       for (const [k, v] of Object.entries({ 'device.mode': mode, ...kv })) await ctx.driver.run('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [k, v])
+      if (settings !== undefined) await ctx.driver.run('UPDATE households SET settings = ?', [JSON.stringify(settings)])
       const household = (await ctx.repos.households.get())!
       for (const [i, dish] of recipes.entries()) {
         const ingredients = (dish.ingredients ?? [`thing${i}`]).map((item) => ({ item, quantity: '1', unit: 'cup' }))

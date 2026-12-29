@@ -76,19 +76,27 @@ describe('the privacy documents and the AI provider', () => {
 
   // The documents name each request. The next screen that asks the guard for a writer must fail here, so that its pull
   // request changes them.
-  it('name the change of a meal plan, the one use of a writer, and say that there is no other', () => {
+  it('name the two uses of a writer, a meal plan and a new recipe, and say that there is no other', () => {
     const mobile = join(repo, 'apps/mobile')
     const users = ['app', 'components', 'hooks', 'lib', 'contexts']
       .flatMap((dir) => readdirSync(join(mobile, dir), { recursive: true }).map((f) => join(dir, String(f))))
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('lib/ai/'))
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
-    expect(users).toEqual(['hooks/useAiPlan.ts'])
-    expect(documents.policy).toContain('These two are the only requests that this version sends to Anthropic.')
+    expect(users).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts'])
+    expect(documents.policy).toContain('These three are the only requests that this version sends to Anthropic.')
     // What the consent text says about a plan (lib/ai/consent.ts).
     for (const text of [documents.policy, documents.dataSafety]) {
       expect(text).toMatch(/titles, main ingredients and general tags of up to 60/)
       expect(text).toMatch(/[Aa]llergy and diet settings[^.]* are not sent/)
     }
+    // And about a new recipe: the diets and foods to leave out go out, and that they can speak of health.
+    for (const text of [between(documents.policy, '**To write a new recipe:**', 'These three are'), between(documents.dataSafety, '"Write a recipe" on "What can I make?"', 'iOS adds')]) {
+      for (const part of [/the ingredients (?:you chose|that were chosen)/, /family's diets and (?:the )?foods to leave out/, /can say something about allergies or health/, /don't have, as foods to leave out/, /the wish/]) {
+        expect(text).toMatch(part)
+      }
+    }
+    expect(between(documents.policy, '## Part 1: the iPhone and iPad app\n', '### What the app stores')).toMatch(/new recipe, which sends[^.]*diets and foods to leave out/)
+    expect(documents.appPrivacy).toMatch(/A new recipe on "What can I make\?"\*\* \(#187\) sends[^.]*diets and foods to leave out/)
     expect(read('docs/privacy-policy.md')).toBe(documents.policy)
     // The owner's decision before a version with AI is submitted stays in sight, and nothing says that only a key is sent.
     expect(documents.appPrivacy).toContain('Before a version with AI is submitted, the owner decides')
