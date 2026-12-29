@@ -80,6 +80,7 @@ describe('withoutMetadata', () => {
     ['the settings of a coder that no phone uses', block(0xcc, '\0\0')],
     ['a table of codes that is text', block(0xc4, 'PRIVATE')],
     ['a table of codes with text after it', block(0xc4, `\x03\x01${'\0'.repeat(15)}\x05PRIVATE`)],
+    ['a table of codes and the beginning of another one', block(0xc4, `\x03\x01${'\0'.repeat(15)}\x05\x03at home`)],
     ['a table of steps with text after it', block(0xdb, `\x03${'\x01'.repeat(64)}PRIVATE`)],
   ])('takes out %s', (_name, more) => {
     const file = pictureWith(more)
@@ -91,6 +92,14 @@ describe('withoutMetadata', () => {
     const file = pictureWith(block(0xdd, '\0\0'), block(0xc4, `\x03\x01${'\0'.repeat(15)}\x05\x13\x01${'\0'.repeat(15)}\x05`), block(0xdb, `\x03${'\x01'.repeat(64)}`))
     expect(withoutMetadata(file)).toEqual(file)
     expect(plainJpegSize(file)).toEqual({ width: 16, height: 12 })
+  })
+
+  it.each<[string, Uint8Array]>([
+    ['words in the block of the size', longer(0xc0)],
+    ['words in the block before the pixels', longer(0xda)],
+    ['a coder that no phone uses', changed(0xc0, 0xc9)],
+  ])('gives no size right before the request for %s', (_name, file) => {
+    expect(plainJpegSize(file)).toBeNull()
   })
 
   it.each<[string, Uint8Array]>([

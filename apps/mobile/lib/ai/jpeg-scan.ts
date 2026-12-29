@@ -70,35 +70,33 @@ function scanEnds(bytes: Uint8Array, from: number, end: number, parts: readonly 
       count += 8
     }
   }
-  /** Reads one square: 1 when it was there, 0 when the data ended before, -1 when these are no codes. */
-  const square = (dc: Codes, ac: Codes): number => {
+  /** Reads one square. False when the data ended before, or when these are no codes: what is left then is more than the picture. */
+  const square = (dc: Codes, ac: Codes): boolean => {
     for (let k = 0; k < 64; ) {
       if (count < 16) fill()
       const code = (k === 0 ? dc : ac)[(bits >>> (count - 16)) & 0xffff]
       const length = code >> 8
-      // The data ends with less than 8 bits that are filled up.
-      if (code === 0 || length > count - made) return count - made < 8 ? 0 : -1
+      if (code === 0 || length > count - made) return false
       count -= length
       const size = code & 15
       if (count < size) fill()
       count -= size
-      if (count < made) return 0
+      if (count < made) return false
       if (k === 0) k = 1
       else if (size > 0) k += ((code >> 4) & 15) + 1
       else if ((code & 0xf0) === 0xf0) k += 16
-      else return 1
-      if (k > 64) return -1
+      else return true
+      if (k > 64) return false
     }
-    return 1
+    return true
   }
   for (let done = 0; done < units; ) {
     const stop = interval > 0 ? Math.min(units, done + interval) : units
-    let there = 1
-    for (; done < stop && there === 1; done++) {
-      for (const { dc, ac, squares } of parts) for (let i = 0; i < squares && there === 1; i++) there = square(dc, ac)
+    let there = true
+    for (; done < stop && there; done++) {
+      for (const { dc, ac, squares } of parts) for (let i = 0; i < squares && there; i++) there = square(dc, ac)
     }
-    if (there < 0) return false
-    // A whole byte is left, or more.
+    // The last byte can have bits that fill it up. A whole byte is more than the picture.
     if (count - made >= 8) return false
     done = stop
     bits = count = made = 0
