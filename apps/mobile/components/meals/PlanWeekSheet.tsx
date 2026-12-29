@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { useKeptScroll } from '../../hooks/useKeptScroll';
 import { useMealPlanReview } from '../../hooks/useMealPlanReview';
 import { useAiPlan } from '../../hooks/useAiPlan';
 import { useAnnounce } from '../../hooks/useAnnounce';
@@ -132,6 +133,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   const ai = useAiPlan({ active: visible && !result && !apply.isPending, ready: !busy, state, data, latest, dispatch, onLeave: close });
   // The PIN pad cannot appear above this sheet, so the sheet steps aside for it.
   const modalVisible = usePresented(visible && !ai.aside);
+  const scroll = useKeptScroll(ai.aside);
   useAnnounce(state.notice);
   const canApply = !busy && hasProposals(assembled) && !apply.isPending;
   const onChange = useCallback((patch: Partial<ReviewOptions>) => dispatch({ type: 'options', patch }), [dispatch]);
@@ -270,7 +272,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
         ) : wide ? (
           <>
             <View style={styles.panes}>
-              <ScrollView style={styles.paneLeft} contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+              <ScrollView {...scroll} style={styles.paneLeft} contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
                 {options}
                 {aiPanel}
                 {previewPane}
@@ -283,7 +285,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
           </>
         ) : (
           <>
-            <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+            <ScrollView {...scroll} contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
               {options}
               {aiPanel}
               {previewPane}
