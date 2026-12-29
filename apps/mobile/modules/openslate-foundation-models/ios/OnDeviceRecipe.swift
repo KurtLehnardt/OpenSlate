@@ -27,7 +27,8 @@ extension OnDeviceModel {
       let session = LanguageModelSession(model: model, instructions: instructions)
       let options = GenerationOptions(maximumResponseTokens: min(room, mostAnswer))
       let answer = try await session.respond(to: prompt, schema: schema, options: options).content
-      // At its limit the model stops in the middle of the recipe without an error.
+      // At its limit the model stops in the middle of the recipe without an error, and `isComplete` is true all the
+      // same. Only the last property, `end`, shows that the recipe was finished: lib/ai/apple.ts asks for it.
       return answer.isComplete ? .answer(answer.jsonString) : .failure(.invalid)
     } catch {
       return .failure(failure(for: error))
@@ -50,6 +51,8 @@ extension OnDeviceModel {
         arrayOf: DynamicGenerationSchema(referenceTo: "Ingredient"), minimumElements: 3, maximumElements: 15)),
       .init(name: "steps", description: "Full sentences with the heat, the minutes and how to see that it is done", schema: DynamicGenerationSchema(
         arrayOf: text, minimumElements: 4, maximumElements: 10)),
+      // Stays last, because the model writes in this order. An answer that was cut does not have it.
+      .init(name: "end", schema: DynamicGenerationSchema(name: "End", anyOf: ["end"])),
     ])
     return try GenerationSchema(root: recipe, dependencies: [ingredient])
   }

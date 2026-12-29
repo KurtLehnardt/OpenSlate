@@ -14,18 +14,24 @@ export const MODEL_RECIPE = {
     { amount: '2', unit: 'cups', item: 'spinach' },
     { amount: '1', unit: 'tbsp', item: 'olive oil' },
   ],
-  steps: ['Beat the eggs.', 'Heat the oil in a pan and cook the spinach until wilted.', 'Pour in the eggs and cook until set.'],
+  steps: ['Beat the eggs.', 'Heat the oil in a pan.', 'Cook the spinach in it until wilted.', 'Pour in the eggs and cook until set.'],
+  end: 'end',
 }
 
 export class FakeModel implements OnDeviceModelModule {
   language = true
   readonly asked: Array<{ id: number; instructions: string; prompt: string; limitSeconds: number }> = []
   readonly cancelled: number[] = []
+  /** How often somebody asked whether the model is there. */
+  statusAsked = 0
   private waiting: { id: number; tell: (outcome: ModelOutcome) => void } | null = null
 
   constructor(public state: ModelState = 'available') {}
 
-  statusAsync = async (): Promise<ModelStatus> => ({ state: this.state, language: this.language, contextSize: 4096, variant: '' })
+  statusAsync = async (): Promise<ModelStatus> => {
+    this.statusAsked++
+    return { state: this.state, language: this.language, contextSize: 4096, variant: '' }
+  }
   writeRecipeAsync = (id: number, instructions: string, prompt: string, limitSeconds: number): Promise<ModelOutcome> => {
     if (this.waiting) return Promise.resolve({ failure: 'busy' })
     this.asked.push({ id, instructions, prompt, limitSeconds })

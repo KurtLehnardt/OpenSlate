@@ -86,8 +86,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const NOTHING = /^(?:none|null|n\/?a|empty|-+|0|units?|pieces?|items?|whole)?$/i
 const part = (v: string): string => (NOTHING.test(v.trim()) ? '' : v.trim())
 const words = (text: string): string[] => text.toLowerCase().split(/\s+/).map((w) => w.replace(/s$/, ''))
-/** Measures only, without a plural s. Nothing on this list can be a food. */
-const MEASURES = new Set('cup tbsp tablespoon tsp teaspoon pound lb ounce oz g gram kg ml l liter pint quart can clove slice pinch handful bunch head large medium small'.split(' '))
+/** Measures only, without a plural s. Nothing on this list can be a food, so cloves are not on it. */
+const MEASURES = new Set('cup tbsp tablespoon tsp teaspoon pound lb ounce oz g gram kg ml l liter pint quart can slice pinch handful bunch head large medium small'.split(' '))
 
 /**
  * One ingredient as a line. The model likes to say things twice ("2", "eggs", "eggs", or "1 tsp", "tablespoon", "salt").
@@ -105,7 +105,14 @@ export function ingredientLine(amount: string, unit: string, item: string): stri
   return [number, said || second ? '' : measure, food].filter((p) => p !== '').join(' ')
 }
 
-/** The answer in the form every writer has, or undefined when it is not exactly what was asked for. */
+/** The schema asks for at least this many steps (OnDeviceRecipe.swift). */
+const LEAST_STEPS = 4
+
+/**
+ * The answer in the form every writer has, or undefined when it is not exactly what was asked for. At its limit the
+ * model stops in the middle of a sentence, and the framework calls that answer complete. `end` is the last thing the
+ * model writes, so a recipe without it is a part of one.
+ */
 export function readAppleRecipe(json: string, input: RecipePayload): RecipeAnswer | undefined {
   let answer: unknown
   try {
@@ -114,7 +121,8 @@ export function readAppleRecipe(json: string, input: RecipePayload): RecipeAnswe
     return undefined
   }
   if (!isRecord(answer)) return undefined
-  const { title, description, servings, ingredients, steps, ...others } = answer
+  const { title, description, servings, ingredients, steps, end, ...others } = answer
+  if (end !== 'end' || !Array.isArray(steps) || steps.length < LEAST_STEPS) return undefined
   if (Object.keys(others).length > 0 || typeof description !== 'string' || !Array.isArray(ingredients)) return undefined
   if (typeof servings !== 'number' || !Number.isInteger(servings) || servings < 1 || servings > 12) return undefined
   const lines: string[] = []

@@ -55,7 +55,7 @@ describe("Apple's model stays on the device", () => {
   it('nothing is sent, stored or logged', () => {
     expect(own).toHaveLength(3)
     for (const { file, code: text } of own) {
-      expect(text, file).not.toMatch(/FileManager|FileHandle|\.write\(|URLSession|URLRequest|\bNW[A-Z]|UserDefaults|\bprint\(|\bdump\(|NSLog|os_log|Logger|logFeedback|CryptoKit/)
+      expect(text, file).not.toMatch(/FileManager|FileHandle|\.write\(|URLSession|URLRequest|\bNW[A-Z]|UserDefaults|\b(?:debugP|p)rint\(|\bdump\(|NSLog|os_log|Logger|logFeedback|CryptoKit/)
     }
   })
 
@@ -105,7 +105,16 @@ describe('a request', () => {
     expect(bodyOf(model, 'func settle(')).toContain('let done = request.done request.done = nil done?(outcome)')
   })
 
-  it('gives no half recipe, which the framework would hand out without an error', () => {
+  it('ends with a mark, because the framework calls a recipe complete that was cut at the limit', () => {
+    const schema = bodyOf(recipe, 'func recipeSchema(')
+    const names = [...schema.slice(schema.indexOf('name: "Recipe"')).matchAll(/\.init\(name: "(\w+)"/g)].map((m) => m[1])
+    expect(names).toEqual(['title', 'description', 'servings', 'ingredients', 'steps', 'end'])
+    expect(schema).toContain('.init(name: "end", schema: DynamicGenerationSchema(name: "End", anyOf: ["end"]))')
+    // lib/ai/apple.ts asks for the mark and for as many steps as the schema.
+    expect(schema).toContain('arrayOf: text, minimumElements: 4,')
+  })
+
+  it('gives no answer that the framework itself calls incomplete', () => {
     expect(bodyOf(recipe, 'static func recipe(')).toContain('return answer.isComplete ? .answer(answer.jsonString) : .failure(.invalid)')
     expect(count(recipe, /\.answer\(/g)).toBe(1)
   })

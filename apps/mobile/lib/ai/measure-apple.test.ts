@@ -14,7 +14,8 @@ const recipe = (item: string): ModelOutcome => ({
       { amount: '2', unit: '', item: 'eggs' },
       { amount: '1', unit: 'cup', item },
     ],
-    steps: ['Cook the eggs.', 'Serve.'],
+    steps: ['Beat the eggs.', 'Heat a pan.', 'Cook the eggs for 3 minutes.', 'Serve.'],
+    end: 'end',
   }),
 })
 const FAMILIES = [
