@@ -149,8 +149,9 @@ and an IP address is personal data under the GDPR.
 
 ## AI is not in this version
 
-The code has a Labs feature, AI with your own key, which talks to Anthropic
-(`api.anthropic.com`) directly from the device. The production profile sets
+The code has a Labs feature, AI with your own key, which talks directly from
+the device to Anthropic (`api.anthropic.com`), OpenAI (`api.openai.com`) or an address that
+the user enters. The production profile sets
 `EXPO_PUBLIC_OPENSLATE_AI` to `off`. The store build then has no switch and no
 screen for it, except to remove a key that another version saved, and the app refuses
 every such request (`lib/ai/build.ts`). A store
@@ -164,7 +165,7 @@ no answer.
 
 Before a version with AI is submitted, the owner decides whether to declare more:
 
-- **The test of a key** sends Anthropic the user's own API key and what iOS adds to
+- **The test of a key** sends the provider the user's own API key and what iOS adds to
   every request. That changes no answer.
 - **"Ask AI to change this plan"** (#88) also sends titles, main ingredients and general
   tags of recipes, and the wish that was typed. It sends no diets, foods to leave out or
@@ -174,7 +175,7 @@ Before a version with AI is submitted, the owner decides whether to declare more
   photos. A later feature may.
 - **For recipes, diets, foods to leave out or a photo:** one reading is
   that nothing is declared, because Apple's "third-party partners" are vendors whose
-  code is in the app, none of Anthropic's code is, and the family has its own contract
-  with Anthropic. The cautious reading is to declare Other User Content, Health if
+  code is in the app, no provider's code is, and the family has its own contract
+  with the provider. The cautious reading is to declare Other User Content, Health if
   diets and allergies are sent, and Photos or Videos if a photo is sent. Recommended:
   the cautious one. The question is also in `docs/specs/recipe-ideas.md`, section 9.

@@ -1,5 +1,5 @@
 /**
- * The address of the family's own AI service (docs/specs/recipe-ideas.md, 10.5): which ones may be used, and how one is
+ * The address of the family's own AI service (docs/specs/recipe-ideas.md, 10.4): which ones may be used, and how one is
  * written down. Pure. An address that is not on this short list of forms is refused, never put right by guessing.
  *
  * - `https` may go anywhere. `http` is not encrypted, so it may go only to this device and to the home network: the private

@@ -8,8 +8,11 @@ const { AI_SECURE_KEYS } = await import('../db/kv')
 const repo = join(import.meta.dirname, '../../../..')
 const read = (p: string) => readFileSync(join(repo, p), 'utf8')
 
-/** Whether a text names the address of the provider, compared as a whole host name. */
-const namesProvider = (text: string) => (text.match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).some((name) => name === 'api.anthropic.com')
+/** Whether a text names the address of each company, compared as a whole host name, and an address of one's own. */
+const namesProvider = (text: string) => {
+  const names: string[] = text.match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []
+  return ['api.anthropic.com', 'api.openai.com'].every((host) => names.includes(host)) && /address (?:of their own|that a parent entered)/.test(text)
+}
 
 /** What the documents say about the AI provider. */
 interface Documents {
@@ -37,7 +40,7 @@ export function aiDocumentProblems({ policy, dataSafety, appPrivacy }: Documents
     ['PRIVACY.md speaks of the AI provider in the part about children', /\bAI provider\b|Anthropic/.test(children)],
     ['the checklist item for the AI provider is done', /^- \[x\] AI provider/m.test(policy)],
     ['data-safety.md names the provider address', namesProvider(dataSafety)],
-    ['app-privacy.md names the provider', /Anthropic/.test(appPrivacy)],
+    ['app-privacy.md names the providers', /Anthropic[^#]*OpenAI[^#]*an address that\s+the user enters/.test(appPrivacy)],
     ['PRIVACY.md no longer calls the AI provider planned', !/^- An AI provider/m.test(planned)],
     ['data-safety.md no longer says it is not in this version', !notDeclared],
   ]
@@ -83,7 +86,7 @@ describe('the privacy documents and the AI provider', () => {
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('lib/ai/'))
       .filter((f) => /\baiGuard\s*\??\.\s*writer\b/.test(readFileSync(join(mobile, f), 'utf8')))
     expect(users).toEqual(['hooks/useAiPlan.ts', 'hooks/useNewRecipe.ts'])
-    expect(documents.policy).toContain('These three are the only requests that this version sends to Anthropic.')
+    expect(documents.policy).toContain('These three are the only requests that this version sends to an AI provider.')
     // What the consent text says about a plan (lib/ai/consent.ts).
     for (const text of [documents.policy, documents.dataSafety]) {
       expect(text).toMatch(/titles, main ingredients and general tags of up to 60/)
@@ -98,6 +101,10 @@ describe('the privacy documents and the AI provider', () => {
     expect(between(documents.policy, '## Part 1: the iPhone and iPad app\n', '### What the app stores')).toMatch(/new recipe, which sends[^.]*diets and foods to leave out/)
     expect(documents.appPrivacy).toMatch(/A new recipe on "What can I make\?"\*\* \(#187\) sends[^.]*diets and foods to leave out/)
     expect(read('docs/privacy-policy.md')).toBe(documents.policy)
+    // The permission for a computer at home is in the policy, and the texts say that the store build does not have it.
+    expect(read('apps/mobile/app.config.ts')).toContain('NSLocalNetworkUsageDescription')
+    expect(documents.policy).toMatch(/\| Local network \|[^|]*Not in the App Store version \|/)
+    expect(documents.dataSafety).toMatch(/NSLocalNetworkUsageDescription[^.]*the store build has neither\./)
     // The owner's decision before a version with AI is submitted stays in sight, and nothing says that only a key is sent.
     expect(documents.appPrivacy).toContain('Before a version with AI is submitted, the owner decides')
     expect(Object.values(documents).join()).not.toMatch(/only tests a key|only request is Test key|No screen sends anything else yet/)

@@ -361,7 +361,7 @@ The sheet opens with the offline plan, as today. Below the options is one more r
 > See exactly what is sent\
 > [Ask Claude]
 
-- "Available" means: the Labs switch is on (`isAiLabsOn`), a parent has agreed to the present text, and a key is saved. Otherwise nothing is drawn, not even a hint. The consent sheet therefore does not appear here: a parent agrees in the settings (section 9.4).
+- "Available" means: the Labs switch is on (`isAiLabsOn`), a parent has agreed to the present text for this provider, and a key is saved, or, for an own address, a model is chosen. Otherwise nothing is drawn, not even a hint. The consent sheet therefore does not appear here: a parent agrees in the settings (section 9.4).
 - "See exactly what is sent" shows the whole text of the request that Ask would send now, made by the same code.
 - Ask needs a parent for each request (section 7). The PIN pad cannot appear above an open sheet, so the sheet is hidden for that moment.
 - "Asking Claude..." with "Cancel". The offline plan stays on screen and can be used while waiting.
@@ -383,7 +383,7 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 | Dismissed today | kv `ideas.dismissed` | empty | no | no |
 | What writes new recipes. Where only one can write, a switch: "Write new recipes with Apple Intelligence", or "with Claude". Where both can, a choice, "Write new recipes with": Automatic, Apple Intelligence, Claude, Off | kv `ai.source`: `apple`, `provider` or `auto`, anything else is off | Off | no | no |
 | AI with your own key (Labs switch) | kv `labs.ai` | off | no | no |
-| Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.baseUrl` (PR 16), `ai.consent`, `ai.usage` | empty | no | no |
+| Provider, model, address, consent, requests and tokens this month | kv `ai.provider`, `ai.model`, `ai.address`, `ai.answerForm` (10.4), `ai.consent`, `ai.usage` | empty | no | no |
 | Whether a key may be saved | kv `ai.keySaved.<provider>` | absent | no | no |
 | API key | Keychain `openslate.ai_key_<provider>` | none | never | never |
 
@@ -392,7 +392,9 @@ Settings, Tasks & meals, "Recipe ideas" (`app/settings/recipe-ideas.tsx`).
 - The Keychain can fail for a moment. The provider is then not offered, and the app looks again when it comes back to the front.
 - On a device that cannot have Apple's model, and has no provider, there is no row and no sentence, because nobody there can do anything about it (decided in PR 11; before that a sentence was planned).
 - If the device could run it, the text says what to do: "Turn on Apple Intelligence in the Settings app to write new recipes here." (only iOS 26 can report this, see 6.1) or "Apple Intelligence is still being prepared on this device. After that it can write new recipes here."
-- The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove the key.
+- The provider part appears only after "AI with your own key" is turned on in Labs. It is a page of its own, Settings, Tasks & meals, "AI with your own key" (`app/settings/ai.tsx`, iPhone and iPad only). While Labs is off and a key is still saved, the page offers only to remove it, or all of them when several providers have one.
+- **The provider** (PR 16) is Anthropic, OpenAI or "Own address". An own address has a field for the address, a key only if the service needs one, and a field for the name of the model next to the list, because some services have no list. The test is "Test connection and show models". It is free and has no family data. Another provider or another server asks for the consent again (10.4), and what writes new recipes falls back as after "Remove key".
+- Everywhere the app says "Claude" with Anthropic, it says "OpenAI" with OpenAI and "AI at" and the host with an own address. For an own address the settings say "The owner of this address may bill you."
 - Setting it up (the switch, the consent, the key, the model) needs a Security PIN on the device. Without one the app says "Set a PIN first, so that only a parent can use this." Withdrawing, removing and switching off work without one, for the profile of a parent.
 - The settings menu does not read the key to decide whether its row is there. It reads the note `ai.keySaved.<provider>`, which is set before a key is saved and removed after one is deleted, so a step that fails can leave a row too many but never a key that nobody sees.
 
@@ -555,17 +557,22 @@ The setup text says it in plain words: "A Claude subscription is not an API key.
 
 **Never sent:** names of members or of the household, birthdays, the PIN, calendar events, chores, notes, exact dates, the location, device identifiers, other photos. The provider always sees the device's IP address, and iOS adds two headers to every request: the languages the device is set to (`Accept-Language`) and the name and version of the app and versions of iOS parts (`User-Agent`). A test compares the payload of a household full of such data with the fixed list.
 
+What is sent is the same for every provider. Only an own address gets some more fixed words about the form of the answer (10.4). The three rows with "the provider" mean the one that the consent names.
+
+OpenAI keeps inputs and outputs of the API for up to 30 days to find misuse, longer when the law or protection from harm asks for it, and does not train on them unless the customer allows it [S49]. About an own address the app knows nothing and promises nothing.
+
 Anthropic deletes inputs and outputs of the API within 30 days, with exceptions for law and misuse [S27], and does not train on them without permission [S28]. The consent sheet links to the article [S27] and makes no promise in its place. It does not link to Anthropic's general privacy policy, because that says it does not cover what customers of the API send.
 
 ### 9.3 Keys
 
-- In the Keychain only, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, listed in `SECURE_KEYS`. Never in SQLite, kv, a backup, sync, a log, an error report or a screenshot of the settings (only the last 4 characters are shown).
+- In the Keychain only, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, listed in `SECURE_KEYS` and `AI_SECURE_KEYS`. Never in SQLite, kv, a backup, sync, a log, an error report or a screenshot of the settings (only the last 4 characters are shown).
 - Screens use `createAiKeyStore()`, which gives the last 4 characters at most. Only the guard gets `createAiKeyReader()`, which reads the whole key.
 - One key per device. The key on the iPhone does not reach the iPad.
 - "Remove key" deletes it at once. Erase and restore delete it, as they do for the PIN.
 - Like the Kroger keys, an AI key must not count as a sign of an earlier install, or it would block setting a PIN.
 - The logger blanks anything that looks like a key or an `Authorization` or `x-api-key` header. A test logs such values.
 - iOS may keep answers to GET requests, together with the headers of the request, in the app's private web cache, and `expo/fetch` has no setting against it. The list of models is the only GET request. It asks for no caching (`cache-control: no-store`). A test with `URLSession` on macOS 27 (PR 13, a local server and a made-up key) showed that the system stores such an answer together with the `Authorization` header on disk when the request says nothing, and stores nothing when the request says `no-store`. **Still open:** the same look into the cache file on an iPhone or iPad after a real request. If the key is there, the list needs a native request without a cache, or a fixed list of models.
+- One entry for each provider. The one for an own address holds the server it was saved for and is read only for that server (10.4).
 - Provider calls refuse redirects and go only to the address of the chosen provider.
 
 ### 9.4 The consent sheet
@@ -605,6 +612,8 @@ App Review Guideline 5.1.2(i) says: "You must clearly disclose where personal da
 > [See exactly what is sent] [How long Anthropic keeps data]\
 > [Not now] [Agree], or [Agree and send] where a request follows at once: "New recipe" (5.5)
 
+**Other providers.** The text names OpenAI, or the host of the own address, in the title and wherever Anthropic is named above. For an own address it says "Whoever runs ai.example.org may keep it, use it or pass it on, depending on their terms." in place of the sentences about the bill and the 30 days, it says that the key is sent "if you saved one", and there is no link. With `http` one more sentence says that the connection is not encrypted and that somebody on the same network could read what is sent. The text for Anthropic is unchanged, so `CONSENT_VERSION` is still 1 and a consent from before counts. A consent names its provider, and for an own address the server, and counts for nobody else.
+
 The text must say what `lib/ai/payload.ts` sends. When one of them changes, the other changes in the same PR and `CONSENT_VERSION` goes up. The text is in `lib/ai/consent.ts`, and `consent.test.ts` compares it with real requests to a fake fetch and fails when a part of one is not named. Both buttons have the same size. "Not now" keeps the offline plan and does not ask again until AI is tapped. The consent is stored with a version of the text, the provider and the time. A changed text or provider asks again. "Withdraw consent" is in the settings and also offers to delete the key. A restore and a join of another household remove the consent, because it was given for the data of the household that was there.
 
 ### 9.5 Documents and store answers that change
@@ -640,9 +649,9 @@ interface RecipeWriter {
 }
 ```
 
-A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(provider, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Two hooks ask for a writer: `useAiPlan` for a plan and `useNewRecipe` for a recipe.
+A writer for a provider comes only from the guard (`lib/ai/guard.ts`): `createAiGuard({ fetchImpl, keys, readGate, watchGate, onUsed }).writer(receiver, model)`, where `keys` is the key reader. The guard reads the key, the Labs switch and the consent again for each request and sends nothing when one is missing. Without a `readGate` it is always closed. The one file that may give it the platform's fetch is `components/ai/aiRuntime.ts`, which exports the app's one `aiGuard`. `lib/no-cloud-code.test.ts` checks this. While a request runs, the guard reads the switch and the consent again at each change of the settings and stops the request, as Cancel does, when they no longer allow it. The guard does not ask for the PIN: the screen does, with `hooks/useAiParent.ts`. Two hooks ask for a writer: `useAiPlan` for a plan and `useNewRecipe` for a recipe.
 
-One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
+One request at a time. No automatic second try, because it costs the family money. A request ends after 60 seconds or on Cancel, and both also cover the reading of the key and the settings. A second request while one is running is refused as `busy`, not queued. Errors are a closed list (`no_internet`, `timeout`, `key_refused`, `no_credit`, `busy`, `rejected`, `provider_problem`, `refused`, `invalid_answer`, `too_long`, `cancelled`, `too_large`, for an own address `form_refused`, `key_needed`, `home_not_reached` and `no_model_list`, and, before anything is sent, `not_allowed`, `storage_not_ready`, `not_prepared`, `photo_not_sendable`), each with one plain sentence. A failure also says how many tokens it cost, because a refusal is billed. After a timeout or Cancel nobody knows, so the sentence says that the request may still be billed.
 
 ### 10.2 Apple's model on the device
 
@@ -680,7 +689,33 @@ The costs are estimates from assumed sizes (3,500 tokens in and 1,500 out for a 
 
 ### 10.4 Other providers
 
-The choice of #84 stays with the family: Anthropic, OpenAI, or an address of their own that speaks the OpenAI format, such as a computer at home. Anthropic comes first because the web app already has its prompts and schemas (`apps/web/src/lib/ai.ts`, `ai-schemas.ts`). The others follow in PR 16. An own address may be `http` only inside the home network. `docs/local-inference.md` found that models below about 4 billion parameters give poor results and that valid JSON can still be wrong, so the check of section 8 is the same for all.
+The choice of #84 stays with the family: Anthropic, OpenAI, or an address of their own that speaks the OpenAI format, such as a service with a free plan or a computer at home. `lib/ai/openai-compatible.ts` speaks to the last two, behind the same guard and with the same writer interface. `docs/local-inference.md` found that models below about 4 billion parameters give poor results and that valid JSON can still be wrong, so the check of section 8 is the same for all. `lib/ai/contract.test.ts` runs one table of tests for every provider.
+
+**What the documentation says** (read on 2026-12-29):
+
+| | OpenAI [S49] | Groq [S50] | NVIDIA [S51] | Ollama [S52] |
+|---|---|---|---|---|
+| Request | `POST /v1/chat/completions`. The Responses API is recommended for new projects, Chat Completions stays supported | The same under `https://api.groq.com/openai/v1` | The same under `https://integrate.api.nvidia.com/v1` | The same under `http://localhost:11434/v1` |
+| Limit of the answer | `max_completion_tokens`. Reasoning models refuse `max_tokens` | `max_tokens` is accepted, and marked as outdated | `max_tokens` | `max_tokens` |
+| JSON | `json_schema`, strict | `json_schema` strict with a few models, JSON mode with all | `response_format` is not in the reference of the models that were read | `response_format` is supported |
+| Special | A refusal is in `message.refusal` | HTTP 400 when the model did not keep to the schema, after the work was done | `content`, `usage` and `finish_reason` can be null | Needs no key. The context is 4k tokens on a computer with less than 24 GiB of graphics memory, so a plan needs a larger one |
+| List of models | `GET /v1/models`, without what a model can do | `GET /models` | not in the pages that were read | `GET /v1/models` |
+
+**The form of an answer.** OpenAI always gets the strict schema. An own address gets `json_schema` first. When the service refuses that with HTTP 400 or 422 and names the form in its error, the result is `form_refused`: nothing is sent again by itself, the panel says that the next try asks in a simpler way, and the app notes for this address and model to use JSON mode, and after that no form at all. So a second request, which may cost money, always starts with a tap of a person. A free test cannot find this out, because the list of models does not say it. The instructions for an own address always describe the form in words too. So all three ways send the same text, and "See exactly what is sent" stays true.
+
+**The answer** is checked on the device against the same schema for every provider. Text around the JSON, such as a code fence or thoughts, is not cut away: the answer is refused as `invalid_answer`. Only `finish_reason: "stop"` is usable. `length` is `too_long`, and `content_filter` or a text in `refusal` is `refused`. Every other reason, also none, is a failure. When `usage` is missing, the request is counted without tokens.
+
+**Limits.** OpenAI: 8,000 tokens for a plan and a recipe, thinking included, and `store: false`. An own address: 4,000, because free plans limit the tokens of a minute and small models have little room. GPT-6.2 Sol (`gpt-6.2-sol`) is preselected for OpenAI. An own address has no preselected model: the parent picks one from the list or types its name.
+
+**Which address.** `lib/ai/address.ts` decides it with one pure function on the parsed address, when it is saved, when it is read from the settings, and again right before a request:
+
+- `https` may go anywhere. `http` may go only to `localhost`, names that end in `.local`, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 169.254.0.0/16, and the loopback, link-local (`fe80::/10`) and unique local (`fc00::/7`) addresses of IPv6. The address is judged by its form. No name is looked up, so a public name that leads to a private number is a public name.
+- Refused: a user name or password in the address, a question mark, `#`, IPv4 in any form but four plain decimal numbers, IPv4 inside IPv6, a dot at the end, and a public name that only contains a private-looking text (`192.168.1.20.example.org`). Names of one word (`http://mac:11434`) and the range 100.64.0.0/10, which some VPNs use, are refused with `http` too.
+- Redirects are refused, as with Anthropic.
+
+**Consent and key** count for scheme, host and port. Changing the provider or one of these three removes the consent and stops a running request. The key for an own address is stored in one Keychain entry together with the server it was saved for, and is read only for that server. Changing the server removes the key first, and when that fails, the old address stays. Another path on the same server keeps both, but not the model. The keys of Anthropic and OpenAI stay when another provider is chosen, because each has a fixed server. The consent for Anthropic from before is still good: its text, its version and what is sent are the same.
+
+**iOS.** Builds with AI have two entries in `app.config.ts`: `NSAllowsLocalNetworking`, which allows `http` to `.local` names and IP addresses [S53], and `NSLocalNetworkUsageDescription`, the text of the question that iOS asks before the first connection on the home network [S54]. `NSAllowsArbitraryLoads` is off. The build for the App Store has no AI, and neither of the two. A change of them needs a native rebuild. The first test can fail while the question is on the screen, so the settings say to test again. On Android a release build does not allow `http`, and AI with your own key is not offered there.
 
 ### 10.5 Flavor C: a downloaded model
 
@@ -753,6 +788,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 13. A child profile and a shared display: no request without the PIN, a new PIN prompt for each request, and no request at all on a shared display that has no PIN.
 14. Erase and restore remove the key. The key is in no backup.
 15. A new recipe with a provider (`recipe-new-provider.test.tsx`): the preview is the request, consent refused, no PIN, no key, cancelled, an answer after leaving, the app in the background, a recipe that breaks an allergy rule is never shown, cut and malformed answers, damaged food settings, both writers there, and a build without AI.
+16. OpenAI and an own address (`ai-providers.test.tsx`): an address is refused or saved, the consent names the host, the test with and without a key, another server gets neither key nor request, the service that does not know the schema, a plan and a recipe with each.
 
 **On real devices, before the PR named is merged** (for PR 11 the owner's devices are needed, so these are in #543):
 
@@ -764,6 +800,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | Availability in all states, `contextSize`, 20 recipes, airplane mode. 10 plans once Plan my week can use Apple's model | iPhone 17 | 11 |
 | The app starts with the new framework linked weakly | iPad 6 | 11 |
 | One real request of each kind, with the network traffic recorded and compared with 9.2 | both | 14, 15 |
+| A service with a free key, and a computer at home by its number and by its `.local` name: the question of iOS, the test, a plan and a recipe | both | 16 |
 
 **Guards that must stay green:** `components/ui/text-guard.test.ts`, `theme/no-color-literals.test.ts`, `lib/time-format-guard.test.ts`, `lib/device-neutral-copy.test.ts`, and `lib/no-cloud-code.test.ts`, which gets an allowed section for `lib/ai` with a closed list of hosts, as Kroger and the weather have.
 
@@ -912,3 +949,9 @@ All read on 2026-12-27.
 | S46 | Anthropic, API keys: `https://platform.claude.com/docs/en/manage-claude/api-keys` |
 | S47 | Apple, maximumResponseTokens: `https://developer.apple.com/documentation/foundationmodels/generationoptions/maximumresponsetokens` (read on 2026-12-28, with S8, S9, S11 and S13 again, and compared with the interface file of the iOS 27.1 SDK in Xcode 27.1) |
 | S48 | Apple, LanguageModelError: `https://developer.apple.com/documentation/foundationmodels/languagemodelerror` (read on 2026-12-28) |
+| S49 | OpenAI, read on 2026-12-29: Create chat completion `https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/`, Structured outputs `https://developers.openai.com/api/docs/guides/structured-outputs`, Error codes `https://developers.openai.com/api/docs/guides/error-codes`, List models `https://developers.openai.com/api/reference/resources/models/methods/list`, Models `https://developers.openai.com/api/docs/models`, Pricing `https://developers.openai.com/api/docs/pricing`, and Your data `https://developers.openai.com/api/docs/guides/your-data` |
+| S50 | Groq, read on 2026-12-29: Structured outputs `https://console.groq.com/docs/structured-outputs`, API reference `https://console.groq.com/docs/api-reference`, Errors `https://console.groq.com/docs/errors`, Rate limits `https://console.groq.com/docs/rate-limits`, and Your data `https://console.groq.com/docs/your-data` |
+| S51 | NVIDIA, read on 2026-12-29: LLM APIs `https://docs.api.nvidia.com/nim/reference/llm-apis`, one model's reference `https://docs.api.nvidia.com/nim/reference/mistralai-mistral-large-4-1t-a52b-infer`, and the terms for free use `https://docs.api.nvidia.com/nim/docs/product` |
+| S52 | Ollama, read on 2026-12-29: OpenAI compatibility `https://docs.ollama.com/api/openai-compatibility`, Context length `https://docs.ollama.com/context-length`, and FAQ `https://docs.ollama.com/faq` |
+| S53 | Apple, NSAllowsLocalNetworking: `https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking` (read on 2026-12-29) |
+| S54 | Apple, TN3179, Understanding local network privacy: `https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy` (read on 2026-12-29) |

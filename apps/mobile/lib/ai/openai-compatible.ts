@@ -5,14 +5,14 @@
  * Only guard.ts may import this file (lib/no-cloud-code.test.ts). Nothing here reads the Keychain, a setting or the
  * database, and nothing is logged or thrown: every outcome is a Result, and a failure holds fixed text only.
  *
- * Read in the documentation on 2026-12-29 (the links are in docs/specs/recipe-ideas.md, 10.5):
+ * Read in the documentation on 2026-12-29 (the links are in docs/specs/recipe-ideas.md, 10.4):
  * - OpenAI: `max_completion_tokens` has replaced `max_tokens`, which its reasoning models refuse, and it covers the
  *   thinking too. `store: false` keeps the answer out of the stored completions. A refusal is in `message.refusal`.
  * - Groq: a strict schema works with some models only. JSON mode works with all, and the prompt then has to ask for JSON.
  *   When the model does not keep to a schema that is not strict, Groq answers with HTTP 400 after the work was done.
  * - NVIDIA: the parameters differ from model to model. `max_tokens` is documented, `response_format` is not, and
  *   `content`, `usage` and `finish_reason` can be null.
- * - Ollama: takes the schema, needs no key, and `max_tokens` works.
+ * - Ollama: supports `response_format` and `max_tokens`, and needs no key.
  * So an own address gets only what all of them know. Whether it knows the schema shows only in its answer: when it
  * refuses the form, the result is `form_refused`, and the next request, which a person starts, uses a simpler one.
  */

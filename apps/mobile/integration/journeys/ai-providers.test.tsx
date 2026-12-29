@@ -1,5 +1,5 @@
 /**
- * OpenAI and an address of the family's own, on the real screens (docs/specs/recipe-ideas.md 5.7, 10.5 and 13). The
+ * OpenAI and an address of the family's own, on the real screens (docs/specs/recipe-ideas.md 5.7, 10.4 and 13). The
  * services are fake routes, none of the addresses exists, and the keys are not keys. What all providers have in common
  * is in the other journeys of AI, which run with Anthropic, and in lib/ai/contract.test.ts, which runs with each.
  */

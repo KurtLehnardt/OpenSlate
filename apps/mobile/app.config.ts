@@ -86,7 +86,7 @@ function collectedData() {
 }
 
 /**
- * What iOS needs for an AI service on a computer at home (docs/specs/recipe-ideas.md, 10.5): plain http to names and
+ * What iOS needs for an AI service on a computer at home (docs/specs/recipe-ideas.md, 10.4): plain http to names and
  * addresses of the home network, and the text of the question whether the app may find devices on it. Nothing else may
  * go without encryption: lib/ai/address.ts decides which address is one, and NSAllowsArbitraryLoads stays off.
  * A build without AI, which is the one for the App Store, gets neither. The check is the one of lib/ai/build.ts, which
