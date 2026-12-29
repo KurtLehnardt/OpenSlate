@@ -101,7 +101,7 @@ describe('PlanWeekSheet', () => {
   it('comes back at the same place after it stepped aside for the PIN pad', () => {
     type Scroller = HTMLElement & { scrollCalls: unknown[]; __onScroll: (e: object) => void; __onContentSizeChange: (w: number, h: number) => void }
     const { host, act, rerender } = mount(sheet(true))
-    const scroller = () => [...host.querySelectorAll<Scroller>('div')].find((el) => el.__onScroll)!
+    const scroller = () => Array.from(host.querySelectorAll<Scroller>('div')).find((el) => el.__onScroll)!
     const at = (y: number) => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 700 } } })
     const before = scroller()
     // The first size of the content moves nothing.
