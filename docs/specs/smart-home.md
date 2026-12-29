@@ -164,6 +164,17 @@ Rules of the layer:
 - Groceries go to the list that the app already uses for meal plans. If there is none, `Groceries` is created, as the app does today.
 - "Add to the store cart" is a grocery item first. Choosing the product and sending it to Kroger stays in the app, because it needs a choice of a person and a sign-in that is readable only on an unlocked device. The answer says so.
 
+### 5.1 What the first commands decided (S2)
+
+- **"And".** Commas, semicolons and line breaks always separate two items. "And" separates them too, except inside a name of a short list ("macaroni and cheese", "half and half"), after words that only describe what follows ("red and green peppers") and in an amount ("one and a half pounds"). "&" never separates. The answer names every item that was added, so a wrong split is heard. The rule and the list are in `split.ts`.
+- **An item that is already on the list,** open or checked off, gets a line of its own, exactly as when it is typed. Nothing is merged and no check mark is removed. "Organize" merges.
+- **Which list.** The one of the meal plan settings, else the default shopping list, else the first shopping list. Without one, adding makes `Groceries`; a question makes nothing.
+- **A long list** is answered with the number of things and the first five names, in the order of the screen.
+- **The transaction** holds everything from the first read to the note. The claim is asked within it, directly before the first write. It must answer at once, because nothing else in the app can use the database in the meantime.
+- **The note** keeps an id for 30 days, at most 1,000 of them. The queue brings a command back without a question for 7 days.
+- **The file in the queue.** Each result says what to do with it: delete it, keep it, ask a person, or set it aside.
+- **Place.** An unknown lock counts as locked, and a wall display that is locked counts as locked. When a personal device cannot tell whether the answer goes to a HomePod, the HomePod column applies. Groceries are allowed everywhere, so this has no effect yet. Before S3 and S8 use it, it must be decided whether it may also apply to an unlocked iPhone before iOS 27, where the app cannot know this (section 6): the calendar would then need the setting even in the hand of its owner.
+
 ## 6. Who may do what
 
 A speaker hears everybody in the room. The rules are therefore about the **device**, not about the voice.
