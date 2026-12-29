@@ -1,13 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nameWords } from '../ingredients/normalize'
 import { lazyList, lazyMap, lazySet, once } from '../meal-planner/lazy'
 
-describe('tables that are made at the first use', () => {
-  afterEach(() => {
-    vi.doUnmock('../ingredients/normalize')
-    vi.resetModules()
-  })
+// Counts the names of foods that are read. Use `vi.mock` here, not `vi.doMock` with `vi.doUnmock`:
+// vitest 4.1.0 carries out the waiting ones in the order in which their file lookups end, so an
+// earlier `doUnmock` can remove a later `doMock`, and then nothing is counted.
+const counted = vi.hoisted(() => ({ read: 0 }))
+vi.mock('../ingredients/normalize', async (original) => {
+  const real = await original<typeof import('../ingredients/normalize')>()
+  return { ...real, nameWords: (name: string) => (counted.read++, real.nameWords(name)) }
+})
 
+describe('tables that are made at the first use', () => {
   it('makes the value once, and tries again after an error', () => {
     let calls = 0
     const value = once(() => {
@@ -35,15 +39,12 @@ describe('tables that are made at the first use', () => {
   // Loading the package once took 0.2 s in the app, because every list was prepared then.
   it('prepares no list of foods when the package is loaded', async () => {
     vi.resetModules()
-    let read = 0
-    vi.doMock('../ingredients/normalize', async (original) => {
-      const real = await original<typeof import('../ingredients/normalize')>()
-      return { ...real, nameWords: (name: string) => (read++, real.nameWords(name)) }
-    })
+    counted.read = 0
     const planner = await import('../meal-planner')
-    expect(read).toBeLessThan(10)
+    expect(counted.read).toBeLessThan(10)
     expect(planner.unknownFoods(['mushrooms', 'blorf'])).toEqual(['blorf'])
-    expect(read).toBeGreaterThan(500)
+    // Also shows that the counter is in place: without it, the line above the call passes for nothing.
+    expect(counted.read).toBeGreaterThan(500)
   })
 })
 
