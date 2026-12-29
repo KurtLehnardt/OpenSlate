@@ -87,7 +87,7 @@ describe('AI recipes in a release', () => {
     // A photo counts as approved only in this function, and only the hook calls it.
     expect(using(/\bapproved:\s*true\b/)).toEqual(['components/ai/preparePhoto.ts'])
     expect(using(/\bapprovedPhoto\b/)).toEqual(['components/ai/preparePhoto.ts', 'hooks/useSendPhotos.ts'])
-    expect(importers('hooks/useSendPhotos.ts')).toEqual(['components/ai/SendPhotoSheets.tsx', 'components/recipe-ideas/PhotoSource.tsx'])
+    expect(importers('hooks/useSendPhotos.ts')).toEqual(['app/recipe/import-photo.tsx', 'components/ai/SendPhotoSheets.tsx', 'components/recipe-ideas/PhotoSource.tsx'])
     const hook = readFileSync(join(ROOT, 'hooks/useSendPhotos.ts'), 'utf8').replace(/\s+/g, ' ')
     const steps = [
       "if (!given && !(await ask({ ask: 'consent', to }, signal))) return STOPPED",

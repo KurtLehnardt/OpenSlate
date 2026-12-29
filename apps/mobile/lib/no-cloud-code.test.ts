@@ -647,6 +647,8 @@ const AI_USERS = [
   'hooks/useIdeaFacts.ts',
   // "New recipe from these", from Apple's model on this device or the provider. It asks for the PIN before every request.
   'hooks/useNewRecipe.ts',
+  // The service that can be asked to read a photo. It asks for nothing.
+  'hooks/usePhotoProvider.ts',
   // Whether there is a provider to choose. It asks for nothing.
   'hooks/useRecipeProvider.ts',
   // The one way for a photo: it is shown and approved, with the PIN, before every request.
@@ -661,6 +663,8 @@ const AI_USERS = [
   'lib/recipe-ideas/photo-words.ts',
   // Only whether this build has AI (lib/ai/build.ts).
   'lib/recipe-ideas/source.ts',
+  // The name of the provider and fixed sentences for the photo import.
+  'lib/recipe-import/service-words.ts',
 ]
 /** What lib/ai may import besides its own files. Add a module only when it cannot reach the network. */
 const AI_IMPORTS = new Set([

@@ -8,7 +8,7 @@
  * description line. Pasted text has no source link; the web-link importer
  * fills `sourceUrl` (recipes.source_url, schema v6).
  */
-import { parseRecipeText, suggestTags, type ParsedRecipeText, type RecipeCheck, type RemovedAdvice } from '@skylite/shared'
+import { parseIngredientLine, parseRecipeText, suggestTags, type ParsedRecipeText, type RecipeCheck, type RemovedAdvice } from '@skylite/shared'
 
 export interface ImportDraft {
   title: string
@@ -101,6 +101,34 @@ export function draftFromGenerated(check: Extract<RecipeCheck, { ok: true }>, mi
     truncated: false,
     empty: false,
     generated: { removed: [...check.removed], missing: [...missing] },
+  }
+}
+
+/** What a service writes for a word that it cannot read (lib/ai/payload.ts asks for it). */
+const UNREADABLE = '[?]'
+
+/**
+ * A recipe that the family's AI service copied from photos -> form state. It is the family's own recipe, like every other
+ * import, and not one that an AI made up: so it is not `generated`. Lines with an unreadable word are listed for review.
+ * A recipe with one gets no diet tags, as after a text that was cut: the word could be a food.
+ */
+export function draftFromCopy(recipe: { title: string; description: string; ingredients: readonly string[]; steps: readonly string[] }, reader: string): ImportDraft {
+  const ingredients = [...recipe.ingredients]
+  const unclear = [recipe.title, recipe.description, ...ingredients, ...recipe.steps].some((l) => l.includes(UNREADABLE))
+  const draft = draftFromParsed({
+    title: recipe.title,
+    ingredients,
+    parsedIngredients: ingredients.map((l) => parseIngredientLine(l)),
+    steps: [...recipe.steps],
+    warnings: [],
+    truncated: unclear,
+  })
+  return {
+    ...draft,
+    description: recipe.description,
+    unparsedLines: ingredients.filter((l) => l.includes(UNREADABLE) || draft.unparsedLines.includes(l.trim())),
+    truncated: false,
+    notices: [`Read by ${reader}. It can make mistakes, so check every line against the original, above all the amounts.`, ...(unclear ? [`${UNREADABLE} stands for a word that could not be read.`] : [])],
   }
 }
 

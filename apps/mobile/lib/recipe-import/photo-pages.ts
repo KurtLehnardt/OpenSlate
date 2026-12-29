@@ -4,7 +4,9 @@
  * A session holds the pages in order. Each page has the picker's temporary copy
  * of its picture until it is read; the session is the owner of that file and
  * removes it once: after reading, after an error, when the page is removed or
- * replaced, and when the screen closes. Pages are read one after the other, so
+ * replaced, and when the screen closes. Only while the family's AI service can
+ * be asked to read the same pages (`keep`) do the files stay after reading, until
+ * `discardRead` or one of the other ways. Pages are read one after the other, so
  * only one picture is in memory at a time.
  */
 import { appendPageText, joinRecipePages } from '@skylite/shared'
@@ -27,6 +29,8 @@ export interface PhotoPagesDeps {
   read(uri: string): Promise<string>
   /** Removes a temporary picture. Must not throw. */
   discard(uri: string): void
+  /** Whether a picture stays after it was read. Asked after each one. */
+  keep?(): boolean
 }
 
 export interface PhotoPages {
@@ -40,6 +44,8 @@ export interface PhotoPages {
   remove(id: number): void
   /** Reads every page that waits. A second call while one runs does nothing. */
   readWaiting(): Promise<void>
+  /** Removes the pictures of the pages that were read. Their text stays, and a page that waits keeps its picture. */
+  discardRead(): void
   /** Removes every picture. Nothing can be added afterwards. */
   close(): void
 }
@@ -104,12 +110,21 @@ export function createPhotoPages(deps: PhotoPagesDeps): PhotoPages {
           // The page may be gone by now; its picture then went with it.
           const now = pages.find((p) => p.id === page.id)
           if (!now) continue
-          drop(now)
-          change(page.id, { ...done, uri: null })
+          if (!deps.keep?.()) {
+            drop(now)
+            done.uri = null
+          }
+          change(page.id, done)
         }
       } finally {
         running = false
       }
+    },
+    discardRead() {
+      const kept = pages.filter((p) => p.uri !== null && !isUnread(p))
+      if (kept.length === 0) return
+      kept.forEach(drop)
+      set(pages.map((p) => (kept.includes(p) ? { ...p, uri: null } : p)))
     },
     close() {
       closed = true

@@ -3,7 +3,7 @@ import { NO_TEXT_MESSAGE, RECOGNISE_FAILED_MESSAGE } from './photo-flow'
 import { MAX_PHOTO_PAGES, boxAfterPages, createPhotoPages, unreadableMessage, type AppliedPages, type PhotoPage } from './photo-pages'
 
 /** Reads that the test ends by hand, so it can look at the moment in between. */
-function makeSession(texts: Record<string, string | Error> = {}) {
+function makeSession(texts: Record<string, string | Error> = {}, keep?: () => boolean) {
   const discarded: string[] = []
   const reads: { uri: string; end: () => void }[] = []
   let reading = 0
@@ -23,6 +23,7 @@ function makeSession(texts: Record<string, string | Error> = {}) {
         })
       }),
     discard: (uri) => void discarded.push(uri),
+    keep,
   })
   const endRead = async () => {
     reads[reads.length - 1].end()
@@ -32,6 +33,44 @@ function makeSession(texts: Record<string, string | Error> = {}) {
 }
 
 const states = (pages: readonly PhotoPage[]) => pages.map((p) => p.state)
+
+describe('pictures that stay for a service', () => {
+  it('are kept after reading while they are wanted, and removed once', async () => {
+    let wanted = true
+    const { session, discarded, endRead } = makeSession({ b: new Error('x') }, () => wanted)
+    session.add(['a', 'b', 'c', 'd'])
+    const all = session.readWaiting()
+    await endRead()
+    await endRead()
+    wanted = false
+    await endRead()
+    expect(session.get().map((p) => [p.state, p.uri])).toEqual([['read', 'a'], ['error', 'b'], ['read', null], ['reading', 'd']])
+    expect(discarded).toEqual(['c'])
+    // The page that is being read keeps its picture.
+    session.discardRead()
+    session.discardRead()
+    expect(discarded).toEqual(['c', 'a', 'b'])
+    expect(session.get().map((p) => p.text)).toEqual(['text of a', '', 'text of c', ''])
+    await endRead()
+    await all
+    session.close()
+    expect(discarded).toEqual(['c', 'a', 'b', 'd'])
+  })
+
+  it('go with their page and with the screen', async () => {
+    const { session, discarded, endRead } = makeSession({}, () => true)
+    session.add(['a', 'b'])
+    const all = session.readWaiting()
+    await endRead()
+    await endRead()
+    await all
+    session.remove(session.get()[0].id)
+    session.replace(session.get()[0].id, 'c')
+    expect(discarded).toEqual(['a', 'b'])
+    session.close()
+    expect(discarded).toEqual(['a', 'b', 'c'])
+  })
+})
 
 describe('page session', () => {
   it('reads the pages in order, one at a time, and removes each picture as soon as it is read', async () => {

@@ -71,6 +71,10 @@ export interface IdeaCapabilities {
   settingsRow: 'show' | 'explain' | 'absent'
 }
 
+/** Who may be asked to read a photo here: the family's own service, when its model can and this person may use AI. */
+export const photoProviderOf = (facts: Pick<IdeaFacts, 'provider' | 'providerPhoto' | 'labs' | 'mayUseAi'>): IdeaFacts['provider'] =>
+  facts.labs && facts.providerPhoto && facts.mayUseAi ? facts.provider : null
+
 export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
   const shown = (yes: boolean): Shown => (yes ? 'show' : 'absent')
   const can = { apple: facts.appleText === 'available' && facts.language, provider: facts.provider !== null && facts.labs }
@@ -80,7 +84,7 @@ export function ideaCapabilities(facts: IdeaFacts): IdeaCapabilities {
   const comes = facts.appleText === 'not_enabled' || facts.appleText === 'not_ready'
   return {
     speak: shown(facts.speech),
-    photo: shown(facts.appleImage || (facts.vision && facts.visionGate) || (can.provider && facts.providerPhoto && facts.mayUseAi)),
+    photo: shown(facts.appleImage || (facts.vision && facts.visionGate) || photoProviderOf(facts) !== null),
     newRecipe: shown(by !== null),
     newRecipeBy: by && named(by),
     // The source is about new recipes only: Plan my week asks the provider whatever it is (5.6).

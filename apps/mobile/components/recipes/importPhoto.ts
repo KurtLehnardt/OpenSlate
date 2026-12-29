@@ -113,8 +113,8 @@ export function discardPagePhotos(uris: readonly string[]): void {
   uris.forEach(discard)
 }
 
-/** A page session that reads with Apple Vision and removes the real files. */
-export function openPhotoPages(): PhotoPages {
+/** A page session that reads with Apple Vision and removes the real files. `keep` says whether they stay after reading. */
+export function openPhotoPages(keep?: () => boolean): PhotoPages {
   return createPhotoPages({
     read: async (uri) => {
       const recogniser = oneAtATime(getTextRecognition())
@@ -122,6 +122,7 @@ export function openPhotoPages(): PhotoPages {
       return readPhotoText(uri, recogniser)
     },
     discard,
+    keep,
   })
 }
 

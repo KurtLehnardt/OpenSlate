@@ -58,14 +58,15 @@ const MODELS = () => new Response(JSON.stringify({ data: [model('claude-opus-5-6
 
 /**
  * A phone of a household with a parent, Mom, and a child, Bo. `who` is the profile that is chosen on it. `settings` are
- * the household's, and `appleModel` and `speech` are stand-ins for the native modules.
+ * the household's, and `appleModel`, `speech` and `textRecognition` are stand-ins for the native modules.
  */
-export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], pantry = [] as string[], settings = undefined as unknown, appleModel = null as FakeModel | null, speech = null as FakeSpeech | null } = {}): Promise<Fake> {
+export async function launch({ pin = true, mode = 'personal' as 'personal' | 'shared', kv = {} as Record<string, string>, key = null as string | null, who = 'Mom' as 'Mom' | 'Bo', recipes = [] as Dish[], pantry = [] as string[], settings = undefined as unknown, appleModel = null as FakeModel | null, speech = null as FakeSpeech | null, textRecognition = null as object | null } = {}): Promise<Fake> {
   const app = await renderApp({
     device: mode === 'shared' ? 'ipad' : 'iphone',
     natives: (w) => {
       if (appleModel) w.nativeModules.OpenSlateFoundationModels = appleModel
       if (speech) w.nativeModules.OpenSlateSpeech = speech
+      if (textRecognition) w.nativeModules.OpenSlateTextRecognition = textRecognition
     },
     seed: async (ctx) => {
       await seedHousehold(ctx)

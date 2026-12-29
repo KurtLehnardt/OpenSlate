@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { Text, TextInput } from '../../components/ui/Text'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useAnnounce } from '../../hooks/useAnnounce'
+import { usePhotoProvider } from '../../hooks/usePhotoProvider'
+import { useSendPhotos } from '../../hooks/useSendPhotos'
+import { SendPhotoSheets } from '../../components/ai/SendPhotoSheets'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { discardPagePhotos, openAppSettings, openPhotoPages, pickPagePhotos } from '../../components/recipes/importPhoto'
 import { PageStrip } from '../../components/recipes/PageStrip'
 import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
-import { draftFromText } from '../../lib/recipe-import/review'
+import { draftFromCopy, draftFromText, type ImportDraft } from '../../lib/recipe-import/review'
+import { READ_WITH_HINT, addAgainText, endedText, noRecipeText, readWithLabel, readerName, readingWithText } from '../../lib/recipe-import/service-words'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
 import {
   MAX_PHOTO_PAGES,
@@ -26,7 +30,13 @@ import {
  * it in a box to correct. Continue parses the text
  * (OCR repairs on) and opens the recipe form filled in. Each photo is deleted
  * as soon as it is read, and all of them when this screen closes; nothing is
- * saved here and nothing is sent anywhere.
+ * saved here.
+ *
+ * When the family's own AI service can read photos, "Read with ..." is offered
+ * after that. Only then do the photos stay until it is used, the app goes to the
+ * background or the screen closes. A parent sees and approves the pages
+ * (hooks/useSendPhotos.ts), all of them go out in one request, and the answer
+ * opens the same form. Until then, and when it fails, the text of the device stays.
  */
 export default function ImportPhotoScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -34,7 +44,11 @@ export default function ImportPhotoScreen() {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
-  const [session] = useState(openPhotoPages)
+  const by = usePhotoProvider()
+  const askable = useRef(by)
+  askable.current = by
+  const { question, asking, send, answer, hide } = useSendPhotos()
+  const [session] = useState(() => openPhotoPages(() => askable.current !== null))
   const pages = useSyncExternalStore(session.subscribe, session.get)
   const [text, setText] = useState('')
   // What the pages last put in the box, to tell it from what the user typed or corrected.
@@ -51,6 +65,10 @@ export default function ImportPhotoScreen() {
   // Set at once on the first tap, before React re-renders, so a double tap opens one picker.
   const running = useRef(false)
   const mounted = useRef(true)
+  // The service is being asked. `sent`: the request is out, so it can cost something.
+  const service = useRef<AbortController | null>(null)
+  const sent = useRef(false)
+  sent.current = asking !== null
 
   const unread = pages.filter(isUnread).length
   const readingPage = pages.findIndex((p) => p.state === 'reading') + 1
@@ -63,19 +81,36 @@ export default function ImportPhotoScreen() {
       : pages.length > 1
         ? `Reading page ${readingPage} of ${pages.length}...`
         : 'Reading the photo...'
+  const askingText = asking && readingWithText(asking, pages.length)
   useAnnounce(readingText)
+  useAnnounce(askingText)
   useAnnounce(message)
   useAnnounce(replacingNumber > 0 ? `New photo for page ${replacingNumber}` : null)
 
   useEffect(
     () => () => {
       mounted.current = false
+      service.current?.abort()
       session.close()
       // Leaving without Continue must not leave a draft behind for a later screen.
       if (!continued.current) clearPendingDraft()
     },
     [session]
   )
+
+  // Photos that were read are here only for the service.
+  useEffect(() => {
+    if (!by) session.discardRead()
+  }, [by, session])
+  useEffect(() => {
+    const app = AppState.addEventListener('change', (next) => {
+      if (next !== 'background') return
+      if (service.current && sent.current) setMessage(endedText('background'))
+      service.current?.abort()
+      session.discardRead()
+    })
+    return () => app.remove()
+  }, [session])
 
   const pickPages = async (source: PhotoSource) => {
     if (running.current) return
@@ -164,6 +199,44 @@ export default function ImportPhotoScreen() {
     }
   }
 
+  /** Every page was read on the device, and its photo is still there. */
+  const canAsk = by !== null && !busy && pages.length > 0 && unread === 0
+  const photosThere = pages.every((p) => p.uri !== null)
+
+  const askService = async () => {
+    if (running.current || !canAsk || !photosThere) return
+    running.current = true
+    setBusy(true)
+    setMessage(null)
+    setCameraDenied(false)
+    const { signal } = (service.current = new AbortController())
+    try {
+      const result = await send('recipe_photo', pages.flatMap((p) => p.uri ?? []), signal)
+      if (!mounted.current || signal.aborted) return
+      if (result.kind === 'failed') setMessage(result.text)
+      if (result.kind === 'read') {
+        const draft = draftFromCopy(result.answer, readerName(result.by))
+        // The box cannot be changed meanwhile. What the person typed or corrected before is not replaced without a question.
+        if (draft.empty) setMessage(noRecipeText(result.by))
+        else if (text.trim() === '' || text === applied.current?.text) open(draft)
+        else
+          Alert.alert(`Use what ${readerName(result.by)} read?`, 'It replaces the text in the box, with your corrections.', [
+            { text: 'Keep mine', style: 'cancel' },
+            { text: 'Use it', style: 'destructive', onPress: () => open(draft) },
+          ])
+      }
+    } finally {
+      service.current = null
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  const stopService = () => {
+    service.current?.abort()
+    setMessage(endedText('cancel'))
+  }
+
   const removePage = (page: PhotoPage) => {
     if (running.current) return
     if (page.id === replacing) setReplacing(null)
@@ -189,6 +262,10 @@ export default function ImportPhotoScreen() {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
       return
     }
+    open(draft)
+  }
+
+  const open = (draft: ImportDraft) => {
     continued.current = true
     setPendingDraft(draft)
     // From the form, the form is open underneath and takes the draft at once.
@@ -302,6 +379,15 @@ export default function ImportPhotoScreen() {
             <Text style={styles.busyText}>{readingText}</Text>
           </View>
         ) : null}
+        {askingText ? (
+          <View style={styles.busyRow} accessibilityLiveRegion="polite">
+            <ActivityIndicator color={accent} />
+            <Text style={styles.busyText}>{askingText}</Text>
+            <TouchableOpacity style={[styles.button, styles.plainButton]} onPress={stopService} accessibilityRole="button" accessibilityLabel={`Stop reading with ${readerName(asking)}`}>
+              <Text style={[styles.buttonText, { color: colors.textSecondary }]}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
         {message ? (
           <Text style={styles.message} accessibilityLiveRegion="polite">
             {message}
@@ -317,6 +403,22 @@ export default function ImportPhotoScreen() {
             <Text style={[styles.buttonText, { color: accent }]}>Open Settings</Text>
           </TouchableOpacity>
         ) : null}
+        {canAsk && photosThere ? (
+          <View style={styles.service}>
+            <TouchableOpacity
+              style={[styles.button, styles.serviceButton, { borderColor: accent }]}
+              onPress={() => void askService()}
+              accessibilityRole="button"
+              accessibilityLabel={readWithLabel(by)}
+              accessibilityHint="Shows what would be sent first"
+            >
+              <Text style={[styles.buttonText, { color: accent }]}>{readWithLabel(by)}</Text>
+            </TouchableOpacity>
+            <Text style={styles.help}>{READ_WITH_HINT}</Text>
+          </View>
+        ) : canAsk ? (
+          <Text style={styles.help}>{addAgainText(by, pages.length)}</Text>
+        ) : null}
         <TextInput
           style={styles.input}
           value={text}
@@ -329,6 +431,7 @@ export default function ImportPhotoScreen() {
           textAlignVertical="top"
         />
       </ScrollView>
+      <SendPhotoSheets question={question} onHide={hide} onAnswer={answer} />
     </View>
   )
 }
@@ -351,8 +454,10 @@ const makeStyles = (colors: Palette) =>
     plainButton: { borderColor: colors.border },
     buttonDisabled: { opacity: 0.5 },
     buttonText: { fontSize: 16, fontWeight: '600' },
+    service: { gap: spacing.xs },
+    serviceButton: { alignSelf: 'flex-start' },
     busyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    busyText: { fontSize: 15, color: colors.textSecondary },
+    busyText: { flexShrink: 1, fontSize: 15, color: colors.textSecondary },
     message: { fontSize: 15, color: colors.textPrimary },
     input: {
       backgroundColor: colors.surface,
