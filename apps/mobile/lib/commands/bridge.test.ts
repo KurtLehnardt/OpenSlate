@@ -10,7 +10,8 @@ import type { Command, Envelope } from './types'
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
 
 const { createCommandBridge } = await import('./bridge')
-const { eraseAll } = await import('../db/backup')
+const { eraseAll, exportJson } = await import('../db/backup')
+const { restoreFlow } = await import('../backup/flows')
 
 const NOW = Date.parse('2026-12-29T15:00:00Z')
 const SAVED = 'I saved that. OpenSlate will add it when it opens next.'
@@ -270,6 +271,42 @@ describe('while the data of the device is replaced or copied', () => {
     await db.exec("INSERT INTO households (id, name) VALUES ('h2', 'New')")
     await bridge().drain()
     expect(await items()).toEqual([])
+  })
+})
+
+describe('a command that is said while the question before a restore is on the screen', () => {
+  it('stays, is called saved, and is added to the household that came; the one of the question goes', async () => {
+    await db.exec("INSERT INTO members (id, household_id, name, role, color) VALUES ('m1', 'h1', 'Alex', 'admin', '#f00')")
+    const backup = JSON.stringify(await exportJson(db))
+    q.put(id(1), add(1, 'old tea'))
+    const asked: string[] = []
+    const waiting = { ids: () => q.undone(), clear: (ids: readonly string[]) => q.clear(ids) }
+    const restored = await restoreFlow(
+      {
+        waiting,
+        currentMember: () => ({ role: 'admin' }),
+        isPinSet: async () => false,
+        requestPin: async () => true,
+        hasAdminAccessNow: async () => true,
+        confirm: async (_title: string, message?: string) => {
+          asked.push(message ?? '')
+          await say(2, add(2, 'milk'))
+          return true
+        },
+        alert: async () => undefined,
+        getDb: async () => db,
+        pickFile: async () => ({ uri: 'file:///x.json', size: backup.length }),
+        readText: async () => backup,
+        deleteFile: () => undefined,
+      },
+      { requireAdmin: true, pin: true }
+    )
+    expect(restored).not.toBeNull()
+    expect(asked[0]).toContain('One thing you told Siri')
+    expect(heard()).toEqual([SAVED])
+    expect(places()).toEqual(['2 waiting'])
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
   })
 })
 

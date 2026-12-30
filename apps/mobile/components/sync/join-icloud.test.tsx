@@ -550,7 +550,7 @@ describe('another parent\'s invitation (the same race)', () => {
   const FRESH_ASK = { kind: 'ask', impact: FRESH }
   it('the question said there is no household here: the join is told; one that appeared is said, and the question with the backup and the PIN follows', async () => {
     const rt = fakeRuntime(FOUND)
-    const impact = { pending: 2, sameHousehold: false, albums: 0, photos: 0, hasHousehold: true }
+    const impact = { pending: 2, sameHousehold: false, albums: 0, photos: 0, hasHousehold: true, waiting: ['c1'] }
     let answer: unknown = { kind: 'household_here' }
     const opts: unknown[] = []
     let preview: unknown = FRESH_ASK
@@ -579,8 +579,8 @@ describe('another parent\'s invitation (the same race)', () => {
     answer = { kind: 'not_ready' }
     await press(m.host, 'Join')
     expect(state.admin).toEqual(['Join a household'])
-    // Asked with the household that is here: nothing is expected any more.
-    expect(opts).toEqual([{ expectNoHousehold: true }, {}])
+    // Asked with the household that is here: that is not expected any more. The commands from Siri of the new question go with it.
+    expect(opts).toEqual([{ expectNoHousehold: true }, { waiting: ['c1'] }])
     expect(state.announced.at(-1)).toContain('Not ready yet')
     m.unmount()
   })
