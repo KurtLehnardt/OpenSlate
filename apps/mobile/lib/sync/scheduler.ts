@@ -169,10 +169,11 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
     running = (async () => {
       let result: CycleResult | null = null
       deferredUntil = 0
-      localDuringRun = false
       try {
         do {
           again = false
+          // A write made before this run, also during the one before it, goes with this run.
+          localDuringRun = false
           result = await runOnce()
         } while (again && !stopped)
       } catch (err) {

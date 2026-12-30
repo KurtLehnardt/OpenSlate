@@ -41,8 +41,9 @@ let open: () => Promise<Driver>
 let changed: ReturnType<typeof vi.fn<() => void>>
 let logged: string[]
 const eventAdded = vi.fn(async () => undefined)
+const wrote = vi.fn()
 
-const bridge = () => createCommandBridge({ native: q, db: () => open(), busy: () => currentBackupJob() !== null, changed, isPad: false, eventAdded, now: () => NOW })
+const bridge = () => createCommandBridge({ native: q, db: () => open(), busy: () => currentBackupJob() !== null, changed, isPad: false, eventAdded, wrote, now: () => NOW })
 const items = async () => (await db.all<{ text: string }>('SELECT text FROM list_items ORDER BY sort_order, id')).map((r) => r.text)
 const places = () => q.files.map((f) => `${f.id.slice(-1)} ${f.place}`)
 const heard = () => q.said.map((s) => s.sentence)
@@ -78,6 +79,7 @@ beforeEach(async () => {
   q = fakeQueue()
   changed = vi.fn()
   eventAdded.mockReset().mockResolvedValue(undefined)
+  wrote.mockReset()
   Object.assign(ios, { create: async () => 'ek-1', created: 0, granted: true })
 })
 afterEach(() => {
@@ -86,6 +88,47 @@ afterEach(() => {
   conn.close()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+describe('after a write by voice', () => {
+  it('says so once, after the answer and before the time from iOS ends, and an error there changes nothing', async () => {
+    wrote.mockImplementation(() => {
+      expect(heard()).toEqual(['Added milk to Groceries.'])
+      expect(q.working.size).toBe(1)
+      throw new Error('no sync')
+    })
+    await say(1, add(1, 'milk'))
+    expect(wrote).toHaveBeenCalledTimes(1)
+    expect(q.working.size).toBe(0)
+  })
+
+  it('after the reminders of an event', async () => {
+    const event = { kind: 'event.add', title: 'Piano', start: '2026-12-30T15:00' }
+    await say(1, text(1, event), { saved: false })
+    expect(wrote).not.toHaveBeenCalled()
+    const { runCommand } = await import('./run')
+    const asked = await runCommand(JSON.parse(text(1, event)), { db: open, claim: () => true, isPad: false, now: () => NOW })
+    eventAdded.mockImplementation(async () => {
+      await Promise.resolve()
+      expect(wrote).not.toHaveBeenCalled()
+      return undefined
+    })
+    await say(1, text(1, { ...event, confirmed: asked.outcome.kind === 'confirm' ? asked.outcome.token : '' }))
+    expect(eventAdded).toHaveBeenCalledTimes(1)
+    expect(wrote).toHaveBeenCalledTimes(1)
+  })
+
+  it('also for one that waited in the queue, and not for a question, one that was done before, or one added on the card', async () => {
+    q.put(id(1), add(1, 'milk'))
+    await bridge().drain()
+    expect(wrote).toHaveBeenCalledTimes(1)
+    await say(1, add(1, 'milk'))
+    await say(2, text(2, { kind: 'grocery.read' }), { saved: false })
+    q.put(id(3), add(3, 'eggs', nineDaysAgo), 'ask')
+    expect(await bridge().addHeld(id(3))).toMatchObject({ done: true })
+    expect(await items()).toEqual(['Milk', 'Eggs'])
+    expect(wrote).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('a command from an intent', () => {
