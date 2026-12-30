@@ -57,6 +57,15 @@ const eventTimes = async () =>
 beforeEach(() => setup())
 afterEach(() => db.close())
 
+describe('leftovers', () => {
+  it('are never an ingredient: the groceries of a plan buy what only they would cover, also when marked as a staple', async () => {
+    await repos.pantry.upsert({ household_id: 'h1', name: 'beef', category: 'Leftovers', is_staple: true })
+    await repos.pantry.upsert({ household_id: 'h1', name: 'flour' })
+    await applyMealPlan(plan([slot('2026-12-07', 'dinner', 'stew')]), { repos, groceries: { listId: 'groc' } })
+    expect(await itemTexts()).toEqual(['1 lb beef'])
+  })
+})
+
 const week = () =>
   plan([slot('2026-12-07', 'dinner', 'pasta'), slot('2026-12-08', 'dinner', 'stew'), slot('2026-12-09', 'dinner', 'salad')])
 

@@ -1,6 +1,7 @@
 import { pantryCoversIngredient } from '@skylite/shared'
 import { describe, expect, it } from 'vitest'
 import type { PantryItemRecord } from '../db/rows'
+import { buildMealHistory } from './history'
 import { pantryInUse, pantryOffer } from './chosen'
 import { leftoverLabel, leftoverProblem, leftoversFor, type LeftoverRecipe } from './leftover-food'
 import {
@@ -40,6 +41,12 @@ describe('the names', () => {
   it('knows leftovers by the category, however it is typed', () => {
     expect([' leftovers ', 'LEFTOVERS', 'Leftovers'].every((category) => isLeftover({ category }))).toBe(true)
     expect([null, '', 'Dairy', 'Left overs'].some((category) => isLeftover({ category }))).toBe(false)
+  })
+
+  it('a dinner of leftovers does not count as the recipe made again', () => {
+    const meals = [{ date: '2026-10-13', meal_type: 'dinner', title: 'Beef stew (leftovers)', recipe_id: null, id: 'm', first_dish_id: null, extra_dishes: [] }]
+    const history = buildMealHistory({ meals: meals as never, series: [], today: '2026-10-14', through: '2026-10-22', recipes: [{ id: 'r', title: 'Beef stew' }] as never })
+    expect(history.get('r')).toBeUndefined()
   })
 
   it('saves in mode set, so that the new date replaces an old one', () => {
