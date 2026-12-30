@@ -40,7 +40,7 @@ vi.mock('react-native', async () => {
     FlatList: () => h('div', null),
     RefreshControl: () => null,
     KeyboardAvoidingView: reactNativeMock.View,
-    Keyboard: {
+    Keyboard: { metrics: () => undefined,
       addListener: (event: string, fn: () => void) => ((state.keyboard[event] = fn), { remove: () => undefined }),
       dismiss: () => undefined,
     },
@@ -73,7 +73,7 @@ vi.mock('expo-router', () => ({
       )
     },
   },
-  useRouter: () => ({ push: (to: { pathname: string }) => void state.log.push(`push:${to.pathname}`) }),
+  useNavigation: () => ({ addListener: () => () => undefined }), useRouter: () => ({ push: (to: { pathname: string }) => void state.log.push(`push:${to.pathname}`) }),
 }))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: () => null, useSafeAreaInsets: () => state.insets }))

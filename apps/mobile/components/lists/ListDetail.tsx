@@ -7,7 +7,6 @@ import {
   Alert,
   RefreshControl,
   Platform,
-  KeyboardAvoidingView,
   Keyboard,
   AccessibilityInfo,
   useWindowDimensions,
@@ -22,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
 import { useKrogerLabs } from '../../hooks/useKrogerLabs';
 import { useUnsavedInput } from '../../hooks/useUnsavedInput';
+import { useKeyboardOverlap } from '../../hooks/useKeyboardOverlap';
 import { entryVisible } from '../../lib/grocery/kroger/entry';
 import {
   useAddItem,
@@ -90,21 +90,6 @@ interface ListDetailProps {
   onAddFocused?: () => void;
 }
 
-/**
- * First-render guess of the stack header height above a pushed (non-modal)
- * screen, used until the real offset has been measured. Mirrors
- * @react-navigation/elements getDefaultHeaderHeight: 50pt on iPad, 32pt on a
- * landscape iPhone, else 44pt, plus the top inset. Android: 56dp plus the
- * status bar.
- */
-function stackHeaderHeight(topInset: number, landscape: boolean): number {
-  if (Platform.OS === 'ios') {
-    const bar = Platform.isPad ? 50 : landscape ? 32 : 44;
-    return bar + topInset;
-  }
-  return 56 + topInset;
-}
-
 const moveFailed = (err: unknown) => Alert.alert('Could not move the item', err instanceof Error ? err.message : 'Please try again.');
 const organizeFailed = (err: unknown) => Alert.alert('Could not organize the list', err instanceof Error ? err.message : 'Please try again.');
 
@@ -113,7 +98,7 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
   const { roomy } = useTextSize();
   const styles = useMemo(() => roomy(makeStyles(colors), ['addBar', 'clearBar', 'embeddedHeader']), [colors, roomy]);
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const { data: list, isLoading, refetch } = useListDetailQuery(id);
   const addItem = useAddItem();
   const deleteList = useDeleteList();
@@ -173,10 +158,9 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
     const up = Keyboard.addListener('keyboardDidShow', show);
     return () => up.remove();
   }, [shownTarget]);
-  // Window y of the pushed screen's content (where the KeyboardAvoidingView
-  // starts), i.e. the real header height. null until measured.
-  const [measuredOffset, setMeasuredOffset] = useState<number | null>(null);
+  // The pushed screen, below its header. In the pane it is not drawn, and the overlap stays 0.
   const frameRef = useRef<View>(null);
+  const { overlap, measure } = useKeyboardOverlap(frameRef);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -202,14 +186,6 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
     },
     []
   );
-
-  const measureFrame = useCallback(() => {
-    // KeyboardAvoidingView is a class component without measureInWindow, so
-    // its plain wrapper View is measured instead; both start at the same y.
-    frameRef.current?.measureInWindow((_x, y) => {
-      if (Number.isFinite(y)) setMeasuredOffset((prev) => (prev === y ? prev : y));
-    });
-  }, []);
 
   const handleAddItem = async () => {
     if (!newItemText.trim() || !id) return;
@@ -667,7 +643,7 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
       // The heading that was tapped is on the screen, so its place is known; without this handler a miss would throw.
       onScrollToIndexFailed={() => undefined}
       keyboardShouldPersistTaps="handled"
-      // In the pane there is no KeyboardAvoidingView; the scroll view insets itself.
+      // In the pane nothing is kept free for the keyboard; the scroll view insets itself.
       automaticallyAdjustKeyboardInsets={embedded}
       contentContainerStyle={rows.length === 0 ? styles.emptyContainer : undefined}
       ListEmptyComponent={
@@ -713,12 +689,8 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
   }
 
   return (
-    <View ref={frameRef} collapsable={false} onLayout={measureFrame} style={styles.container}>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={measuredOffset ?? stackHeaderHeight(insets.top, width > height)}
-      >
+    <View ref={frameRef} collapsable={false} onLayout={measure} style={styles.container}>
+      <View style={[styles.container, { paddingBottom: overlap }]}>
         <Stack.Screen
           options={{
             headerTitle: () => title,
@@ -731,7 +703,7 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
         {target && keyboardVisible ? null : clearBar}
         {items}
         {addBar}
-      </KeyboardAvoidingView>
+      </View>
       {editModal}
       {sheets}
     </View>
