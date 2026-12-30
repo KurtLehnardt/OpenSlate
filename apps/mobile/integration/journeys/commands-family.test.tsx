@@ -16,9 +16,10 @@ let n = 0
 async function run(app: App, command: Command, id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`): Promise<CommandResult & { id: string }> {
   const { runCommand } = await import('../../lib/commands/run')
   const { getDb } = await import('../../lib/db/client')
+  const { isPadDevice } = await import('../../hooks/useDeviceMode')
   const envelope = { version: 1, id, command, createdAt: new Date().toISOString(), timeZone: 'America/New_York', source: 'siri', locked: false, voiceOnly: null }
   let result!: CommandResult
-  await act(async () => void (result = await runCommand(envelope, { db: getDb, claim: () => true })))
+  await act(async () => void (result = await runCommand(envelope, { db: getDb, claim: () => true, isPad: isPadDevice() })))
   await app.waitForIdle()
   return { ...result, id }
 }

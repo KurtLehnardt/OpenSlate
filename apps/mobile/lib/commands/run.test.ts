@@ -58,7 +58,7 @@ afterEach(() => {
 
 const claim = vi.fn<(id: string) => boolean>()
 beforeEach(() => void claim.mockReset().mockImplementation(() => (steps.push('claim'), true)))
-const deps = () => ({ db: async () => db, claim, now: () => NOW })
+const deps = () => ({ db: async () => db, claim, isPad: false, now: () => NOW })
 
 let next = 100
 const envelope = (command: Envelope['command'], over: Partial<Envelope> = {}): Envelope => ({

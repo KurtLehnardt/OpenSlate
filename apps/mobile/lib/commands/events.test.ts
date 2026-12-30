@@ -25,8 +25,8 @@ vi.mock('expo-calendar', () => ({
 }))
 
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
-const { runCommand } = await import('./run')
-const { CALENDAR_WAIT_MS, SAVE_WAIT_MS } = await import('./events')
+const { OUTSIDE_WAIT_MS, runCommand } = await import('./run')
+const { CALENDAR_WAIT_MS } = await import('./events')
 
 /** Tuesday, 29 December 2026, 10:00 in New York. */
 const NOW = Date.parse('2026-12-29T15:00:00Z')
@@ -77,7 +77,7 @@ const say = (said: Said, { confirmed, deps, ...over }: Around = {}): Promise<Com
       version: 1, id: id(1), createdAt: new Date(NOW - 1000).toISOString(), timeZone: 'America/New_York', source: 'siri', locked: false, voiceOnly: null, ...over,
       command: { kind: 'event.add', ...(typeof said === 'string' ? { text: said } : said), ...(confirmed && { confirmed }) },
     },
-    { db: async () => db, claim, now: () => NOW, ...deps }
+    { db: async () => db, claim, isPad: false, now: () => NOW, ...deps }
   )
 const sentence = async (said: Said, around?: Around) => (await say(said, around)).outcome.sentence
 const tokenOf = ({ outcome }: CommandResult): string => {
@@ -131,6 +131,7 @@ describe('what has to be asked', () => {
     ['Dentist', 'day', "I didn't hear a day for Dentist. What day is it?"],
     ['Party tomorrow evening', 'time', "I didn't hear a time for Party. What time is it?"],
     ['tomorrow at three', 'title', "I didn't hear what the event is called. What is it?"],
+    [`${'very '.repeat(20)}long party tomorrow at three`, 'again', 'That name is too long to read back. Please say it shorter.'],
     ['Dentist tomorrow or Friday', 'again', "I'm not sure which day and time you mean. Please say the event again with one day and one time."],
   ])('%s', async (said, what, words) => {
     expect(await say(said)).toEqual({ outcome: { kind: 'missing', sentence: words, what }, wrote: false, queue: 'ask' })
@@ -141,6 +142,12 @@ describe('what has to be asked', () => {
     await say('Dentist')
     expect(await agree('Dentist, tomorrow at three')).toMatchObject({ outcome: { kind: 'done' }, wrote: true })
     expect(await events()).toHaveLength(1)
+  })
+
+  it('a name of 80 letters is read back whole, and a longer one from separate values has to be shorter too', async () => {
+    const title = 'x'.repeat(80)
+    expect(await sentence({ title, start: '2026-12-30T15:00' })).toContain(`${title}, tomorrow`)
+    expect(await say({ title: `${title}x`, start: '2026-12-30T15:00' })).toMatchObject({ outcome: { kind: 'missing', what: 'title' }, queue: 'ask' })
   })
 
   it.each<[Said, string]>([
@@ -204,7 +211,7 @@ describe('the yes', () => {
     const instant = { title: 'Call', start: '2026-12-30T20:00:00Z' }
     const before = tokenOf(await say(instant))
     await zone('America/Denver')
-    expect(await sentence(instant, { confirmed: before })).toBe('Call, tomorrow, Wednesday, December 30, at 1 PM. Shall I add it?')
+    expect(await sentence(instant, { confirmed: before })).toBe('Call, tomorrow, Wednesday, December 30, at 1 PM, Mountain Time. Shall I add it?')
     const spoken = tokenOf(await say('Dentist tomorrow at three'))
     await useIos()
     expect(await say('Dentist tomorrow at three', { confirmed: spoken })).toMatchObject({ outcome: { kind: 'confirm' }, wrote: false })
@@ -213,6 +220,16 @@ describe('the yes', () => {
 
   it.each([['true', true], ['a number', 1], ['nothing', ''], ['a word', 'yes']])('%s is no yes', async (_name, confirmed) => {
     expect(await say('Dentist tomorrow at three', { confirmed: confirmed as string })).toMatchObject({ outcome: { kind: 'confirm' }, wrote: false })
+  })
+
+  it('null for the yes and for the text is the same as nothing', async () => {
+    const values = { title: 'Dentist', start: '2026-12-30T15:00', text: null } as never
+    expect(await say(values)).toMatchObject({ outcome: { kind: 'confirm', event: { title: 'Dentist' } } })
+    const command = { kind: 'event.add', text: 'Dentist tomorrow at three', confirmed: null }
+    const envelope = { version: 1, id: id(1), createdAt: new Date(NOW).toISOString(), timeZone: 'America/New_York', source: 'siri', locked: false, voiceOnly: null, command }
+    const closed = { db: () => Promise.reject(new Error('closed')), claim, isPad: false, now: () => NOW }
+    // It was not confirmed, so a person is asked when the app opens.
+    expect((await runCommand(envelope, closed)).outcome.sentence).toBe('I saved that. OpenSlate will ask you about it when it opens next.')
   })
 
   it('nothing that was said is in the token', async () => {
@@ -236,6 +253,15 @@ describe('the time zone of the household', () => {
     const around = { createdAt: '2026-12-30T03:30:00Z', timeZone: 'Europe/London', deps: { now: () => Date.parse('2026-12-30T03:30:01Z') } }
     await agree('Dentist tomorrow at three', around)
     expect((await events())[0]).toMatchObject({ start_time: '2026-12-30T15:00:00' })
+  })
+
+  it('is named when the device is in another one, for times and not for whole days', async () => {
+    const away = { timeZone: 'America/Los_Angeles' }
+    expect(await sentence('Dentist tomorrow at three', away)).toBe('Dentist, tomorrow, Wednesday, December 30, at 3 PM, Eastern Time. Shall I add it?')
+    expect(await sentence('Dentist tomorrow from three to four', away)).toBe('Dentist, tomorrow, Wednesday, December 30, from 3 to 4 PM, Eastern Time. Shall I add it?')
+    expect(await sentence('Dentist tomorrow', away)).toBe('Dentist, tomorrow, Wednesday, December 30, all day. Shall I add it?')
+    // Another name for the same clock.
+    expect(await sentence('Dentist tomorrow at three', { timeZone: 'America/Detroit' })).not.toContain('Eastern')
   })
 
   it.each([
@@ -434,13 +460,51 @@ describe('a calendar of iOS for new events', () => {
   })
 
   it('an answer that never comes is not waited for', async () => {
-    const confirmed = tokenOf(await say(said))
+    // An id of its own: this one stays open until the app ends.
+    const own = { id: id(50) }
+    const confirmed = tokenOf(await say(said, own))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     ios.create = () => new Promise(() => undefined)
+    const result = say(said, { ...own, confirmed })
+    await vi.waitFor(() => expect(ios.created).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(OUTSIDE_WAIT_MS)
+    expect(await result).toEqual(UNSURE)
+  })
+
+  it('a save that ends after the time limit is noted, so that nobody can make a second event', async () => {
+    const confirmed = tokenOf(await say(said))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let save: (id: string) => void = () => undefined
+    ios.create = () => new Promise((resolve) => void (save = resolve))
     const result = say(said, { confirmed })
     await vi.waitFor(() => expect(ios.created).toHaveLength(1))
-    await vi.advanceTimersByTimeAsync(SAVE_WAIT_MS)
+    await vi.advanceTimersByTimeAsync(OUTSIDE_WAIT_MS)
     expect(await result).toEqual(UNSURE)
+    // It is still open. A person cannot know that it was not done.
+    const notDone = { confirmed, deps: { allowStarted: true } }
+    expect(await say(said, notDone)).toEqual(UNSURE)
+    save('ek-1')
+    await vi.waitFor(async () => expect(await kvGet(db, KV_KEYS.commandsApplied)).toBe(JSON.stringify([id(1)])))
+    expect(await say(said, notDone)).toMatchObject({ outcome: { kind: 'done' }, wrote: false, queue: 'delete' })
+    // The news for the open screens is sent with a timer.
+    await vi.advanceTimersByTimeAsync(10)
+    expect(ios.created).toHaveLength(1)
+  })
+
+  it('a save that fails after the time limit can be tried again by a person', async () => {
+    const confirmed = tokenOf(await say(said))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let fail: (err: Error) => void = () => undefined
+    ios.create = () => new Promise((_, reject) => void (fail = reject))
+    const result = say(said, { confirmed })
+    await vi.waitFor(() => expect(ios.created).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(OUTSIDE_WAIT_MS)
+    expect(await result).toEqual(UNSURE)
+    fail(new Error('no'))
+    ios.create = async () => 'ek-1'
+    await vi.waitFor(async () => expect(await say(said, { confirmed, deps: { allowStarted: true } })).toMatchObject({ outcome: { kind: 'done' }, wrote: true }))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(ios.created).toHaveLength(2)
   })
 
   it('a note that fails after the write: it is done, and it is not repeated', async () => {

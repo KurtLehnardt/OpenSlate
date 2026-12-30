@@ -3,7 +3,7 @@
  * come from the same functions as the screen (lib/calendar-events.ts, lib/today). "Today" is the day of the household at
  * the moment when it was asked.
  */
-import { agendaRange, buildAgenda, type Agenda } from '../today/agenda'
+import { addDaysTo, agendaRange, buildAgenda, type Agenda } from '../today/agenda'
 import { calendarEvents } from '../calendar-events'
 import type { CalendarEventData } from '../calendar-event'
 import { wallClockRange } from '../calendar-layout'
@@ -14,8 +14,8 @@ import { mealSlotTime } from '../meal-event-time'
 import { usableZone } from '../taskDay'
 import { loadTimeFormat } from '../time-format-store'
 import { dinnerEvents, dinnerOf } from '../today/dinner'
-import { tileOn } from '../today/settings'
-import { loadTodayTiles } from '../today/store'
+import { showsToday, tileOn } from '../today/settings'
+import { loadTodaySettings, loadTodayTiles } from '../today/store'
 import { untilText, UNREAD_WORDS } from '../today/words'
 import { toWallClock } from '../wallclock'
 import type { Handler } from './handler'
@@ -60,6 +60,10 @@ export function agendaSentence({ agenda, partial, format }: Found): string {
   const name = (event: CalendarEventData) => cutText(event.title) || 'an event without a title'
   const starts = (event: CalendarEventData) => `${name(event)} at ${time(event.start_time.slice(11, 16))}`
 
+  // The midnight that ends today is not "tomorrow" for anybody.
+  const tonight = `${addDaysTo(agenda.today, 1)}T00:00:00`
+  const until = (event: CalendarEventData) => (event.end_time === tonight && event.start_time < tonight ? 'until midnight' : untilText(event, agenda.today, time))
+
   const { card } = agenda
   const running = [...(card.kind === 'now' ? [card.event] : []), ...agenda.running]
   const next = [...(card.kind === 'next' ? [card.event] : []), ...agenda.later]
@@ -74,11 +78,12 @@ export function agendaSentence({ agenda, partial, format }: Found): string {
   const now = running.slice(0, SPOKEN_NAMES - allDay.length)
   const [first, ...then] = next.slice(0, SPOKEN_NAMES - allDay.length - now.length)
   const unsaidAllDay = agenda.allDay.length - allDay.length
-  const unsaid = running.length - now.length + next.length - (first ? 1 + then.length : 0)
+  const unsaidNow = running.length - now.length
+  const unsaid = next.length - (first ? 1 + then.length : 0)
   return [
     `${NUMBERS[count] ?? count} ${agenda.earlier > 0 ? 'more ' : ''}${count === 1 ? 'thing' : 'things'} today.`,
     allDay.length > 0 && `All day: ${joinSpoken([...allDay, ...(unsaidAllDay > 0 ? [`${unsaidAllDay} more`] : [])])}.`,
-    now.length > 0 && `On now: ${joinSpoken(now.map((e) => `${name(e)} ${untilText(e, agenda.today, time)}`))}.`,
+    now.length > 0 && `On now: ${joinSpoken([...now.map((e) => `${name(e)} ${until(e)}`), ...(unsaidNow > 0 ? [`${unsaidNow} more`] : [])])}.`,
     first && `Next is ${starts(first)}${then.length > 0 ? `, then ${joinSpoken(then.map(starts))}` : ''}.`,
     unsaid > 0 && `${unsaid} more after that.`,
     unread,
@@ -99,14 +104,16 @@ export const agendaRead: Handler<null, Found, CollectedEvents> = {
     return collectWithStatus([device, ics, meals], wallClockRange(range, zone)!, undefined, EVENTS_WAIT_MS)
   },
 
-  async find(repos, household, _wanted, { db, createdAt }, external) {
+  async find(repos, household, _wanted, { db, createdAt, isPad }, external) {
     const { zone, at, range } = asked(createdAt, household.timezone)
     const { settings, timezone } = household
     const [rows, members] = [await repos.events.listRange(household.id, range.start, range.end), await repos.members.list(household.id)]
     const events = calendarEvents(rows, external.events, range, { timezone: zone, members, settings })
-    // As on the screen: what the dinner tile shows is not in the agenda.
+    // As on the Today screen: what the dinner tile shows is not in the agenda. A device without that screen has no tile, and
+    // its calendar shows the dinner.
     const dinner = dinnerOf(settings)
-    const isDinner = tileOn(await loadTodayTiles(db), 'dinner') && !dinner.hidden ? dinnerEvents({ name: dinner.name, time: mealSlotTime(settings, 'dinner'), timezone }) : () => false
+    const tile = showsToday(await loadTodaySettings(db), { isPad }) && tileOn(await loadTodayTiles(db), 'dinner') && !dinner.hidden
+    const isDinner = tile ? dinnerEvents({ name: dinner.name, time: mealSlotTime(settings, 'dinner'), timezone }) : () => false
     return { agenda: buildAgenda(events.filter((e) => !isDinner(e)), at, zone), partial: external.partial, format: await loadTimeFormat(db) }
   },
 

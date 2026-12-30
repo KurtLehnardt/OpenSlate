@@ -8,6 +8,7 @@ import {
   commonZones,
   pickerMaxHeight,
   searchZones,
+  spokenZone,
   zoneLabel,
 } from './timezones'
 
@@ -189,6 +190,18 @@ describe('zoneLabel', () => {
   it('falls back to the zone name for an invalid zone', () => {
     expect(zoneLabel('Mars/Olympus_Mons', winter)).toBe('Mars/Olympus Mons')
     expect(zoneLabel('', winter)).toBe('')
+  })
+})
+
+describe('spokenZone', () => {
+  const at = new Date('2026-07-15T12:00:00Z')
+  it('has the words of the zone, else its city', () => {
+    expect(spokenZone('America/Denver', at)).toBe('Mountain Time')
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(() => {
+      throw new RangeError('unsupported')
+    })
+    expect(spokenZone('America/New_York', at)).toBe('New York time')
+    vi.restoreAllMocks()
   })
 })
 

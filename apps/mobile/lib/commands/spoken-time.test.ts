@@ -32,6 +32,10 @@ describe('when an event is', () => {
     ['2026-07-03T00:00:00', null, 'Friday, July 3, at midnight, when the day begins'],
     ['2026-07-03T11:30:00', '2026-07-03T13:00:00', 'Friday, July 3, from 11:30 AM to 1 PM'],
     ['2026-07-03T20:00:00', '2026-07-04T00:00:00', 'Friday, July 3, from 8 PM to midnight'],
+    ['2026-07-03T18:00:00', '2026-07-04T10:00:00', 'Friday, July 3, from 6 PM to 10 AM'],
+    ['2026-07-03T18:00:00', '2026-07-04T10:01:00', 'Friday, July 3, from 6 PM to Saturday, July 4, 10:01 AM'],
+    ['2026-07-03T15:00:00', '2026-07-04T14:00:00', 'Friday, July 3, from 3 PM to Saturday, July 4, 2 PM'],
+    ['2026-07-03T15:00:00', '2026-07-04T15:00:00', 'Friday, July 3, from 3 PM to Saturday, July 4, 3 PM'],
     ['2026-07-03T20:00:00', '2026-07-05T21:00:00', 'Friday, July 3, from 8 PM to Sunday, July 5, 9 PM'],
   ])('%s to %s', (start, end, said) => {
     expect(when(start, end)).toBe(said)

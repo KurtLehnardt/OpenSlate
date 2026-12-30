@@ -20,10 +20,11 @@ import { createDeviceEvent } from '../external-calendar/device/write'
 import { shiftWallClock } from '../recurrence'
 import { usableZone } from '../taskDay'
 import { loadTimeFormat } from '../time-format-store'
+import { spokenZone } from '../timezones'
 import { isWallClock, parseWallClock, toWallClock } from '../wallclock'
 import { readText } from './envelope'
 import type { Handler, SaidAt } from './handler'
-import { cutText, SAY } from './sentences'
+import { cutText, isCut, SAY } from './sentences'
 import { allDayEvent, HOUR_MINUTES, isDay, readSpokenEvent, type Unclear } from './spoken-event'
 import { spokenWhen } from './spoken-time'
 import type { EventDraft } from './types'
@@ -31,12 +32,8 @@ import { within } from './within'
 
 const MAX_TEXT_CHARS = 500
 const MAX_TITLE_CHARS = 200
-/**
- * How long iOS may take to say which calendars there are, and to save an event. Both can happen in one run, and the native
- * side waits 10 seconds in all, with the start of the app.
- */
+/** How long iOS may take to say which calendars there are. For the save see OUTSIDE_WAIT_MS in ./run.ts. */
 export const CALENDAR_WAIT_MS = 2500
-export const SAVE_WAIT_MS = 4000
 /** "At three", said a little after three, is not a time that has passed. */
 const JUST_NOW_MS = 5 * 60_000
 
@@ -134,7 +131,7 @@ export const eventAdd: Handler<Wanted, Found, Target> = {
   adds: true,
 
   understand(command) {
-    const free = command.text !== undefined
+    const free = command.text != null
     const said = readText(free ? command.text : command.title, free ? MAX_TEXT_CHARS : MAX_TITLE_CHARS)
     if (!said.ok) return { ok: false, sentence: said.reason === 'long' ? SAY.tooLong : SAY.unreadable }
     const text = said.text.replace(/\s+/g, ' ').trim()
@@ -169,11 +166,17 @@ export const eventAdd: Handler<Wanted, Found, Target> = {
       return { outcome: { kind: 'missing', sentence: QUESTIONS[what.unclear](cutText(what.title)), what: what.unclear } }
     }
 
+    // Who hears only the beginning of a title cannot say yes to all of it.
+    if (isCut(what.event.title)) return { outcome: { kind: 'missing', sentence: SAY.longTitle, what: 'text' in wanted ? 'again' : 'title' } }
+
     const event = real(what.event, zone)
     const today = toWallClock(new Date(now), zone).slice(0, 10)
     const over = event.allDay ? event.end.slice(0, 10) < today : parseWallClock(event.start, zone).getTime() < now - JUST_NOW_MS
+    // The times are the household's. Somebody on a journey would take them for the ones of the device in their hand.
+    const elsewhere = !event.allDay && [event.start, event.end].some((wall) => toWallClock(parseWallClock(wall, zone), found.timeZone) !== wall)
+    const when = spokenWhen(event.start, what.endSaid ? event.end : null, event.allDay, today, format)
     const sentence = [
-      `${cutText(event.title)}, ${spokenWhen(event.start, what.endSaid ? event.end : null, event.allDay, today, format)}.`,
+      `${cutText(event.title)}, ${when}${elsewhere ? `, ${spokenZone(zone, parseWallClock(event.start, zone))}` : ''}.`,
       over && 'That has already passed.',
       target.unreachable && 'It goes into OpenSlate, because your other calendar cannot be reached.',
       'Shall I add it?',
@@ -184,7 +187,7 @@ export const eventAdd: Handler<Wanted, Found, Target> = {
       return {
         confirm,
         async writeOutside() {
-          await within(SAVE_WAIT_MS, createDeviceEvent(target.calendarId, values, zone))
+          await createDeviceEvent(target.calendarId, values, zone)
           return { kind: 'done', sentence: SAY.added }
         },
       }

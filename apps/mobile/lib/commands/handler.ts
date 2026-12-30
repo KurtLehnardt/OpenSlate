@@ -14,6 +14,7 @@ export interface SaidAt {
 export interface FindContext extends SaidAt {
   /** The transaction, for the settings in kv. In `before` it is the database itself. */
   db: Driver
+  isPad: boolean
   /** Milliseconds since 1970. It can be much later than `createdAt`, for a command that waited. */
   now: number
 }
@@ -36,7 +37,8 @@ export interface Confirmation {
 /**
  * An answer, or something to write. Nothing is written before `write` or `writeOutside` is called, and that is after the
  * confirmation and the claim. `writeOutside` is for what is not our database, such as a calendar of iOS: it runs after
- * the transaction in which the command was marked as started.
+ * the transaction in which the command was marked as started. ./run.ts waits for it only for some seconds, and writes the
+ * note that it was done also when it ends later.
  */
 export type Decision =
   | { outcome: Outcome }

@@ -30,6 +30,7 @@ import { RULES, ruleFor, type Verdict } from './rules'
 import { REFUSALS, SAY } from './sentences'
 import { loadOutLoud } from './settings'
 import type { CommandKind, CommandResult, Outcome, QueueAdvice } from './types'
+import { within } from './within'
 
 const HANDLERS: Readonly<Record<CommandKind, Handler<any, any, any>>> = {
   'grocery.add': groceryAdd,
@@ -38,6 +39,12 @@ const HANDLERS: Readonly<Record<CommandKind, Handler<any, any, any>>> = {
   'agenda.read': agendaRead,
   'dinner.read': dinnerRead,
 }
+
+/**
+ * How long iOS may take to save something. With what is read of it before, both can happen in one run, and the native side
+ * waits 10 seconds in all, with the start of the app.
+ */
+export const OUTSIDE_WAIT_MS = 4000
 
 export interface CommandDeps {
   /** The database of the app: `getDb` of lib/db/client.ts. */
@@ -50,6 +57,8 @@ export interface CommandDeps {
   claim: (id: string) => boolean
   /** Milliseconds since 1970. */
   now?: () => number
+  /** Whether this device is an iPad. Only there is a Today screen, and what its dinner tile shows is not in the agenda. */
+  isPad: boolean
   /** The ids of new rows. */
   newId?: () => string
   /** A person was asked and wants a command that is older than the queue keeps one. */
@@ -68,6 +77,39 @@ const notNow = (saved: string | null, sentence: string): CommandResult => (saved
 /** It may have been done, and it is not done again by itself (section 4.4). */
 const unsure = (): CommandResult => ({ ...failed(SAY.unsure, 'ask'), unsure: true })
 
+/**
+ * The commands whose write outside of our database has not ended yet. While one is open, "it was not done" cannot be true
+ * for sure, so not even a person's word starts it again. When the app ends, the open write ends too.
+ */
+const writing = new Set<string>()
+
+/** What is still to do after the transaction, with the note that it was done, whenever that is. */
+async function writeAfter(db: Driver, id: string, writeOutside: () => Promise<Outcome>, broken: (err: unknown) => void): Promise<CommandResult> {
+  const note = async () => {
+    try {
+      await db.tx((t) => noteAppliedOutside(t, id))
+    } catch (err) {
+      // It is done. Without the note it still counts as started, so it is not done again.
+      broken(err)
+    }
+  }
+  const key = id.toLowerCase()
+  writing.add(key)
+  const ended = () => void writing.delete(key)
+  const written = (async () => writeOutside())()
+  // Also when nobody waits for it any more.
+  const noted = written.then(note)
+  noted.then(ended, ended)
+  try {
+    const outcome = await within(OUTSIDE_WAIT_MS, written)
+    await noted
+    return { outcome, wrote: true, queue: 'delete' }
+  } catch (err) {
+    broken(err)
+    return unsure()
+  }
+}
+
 function claimed(claim: CommandDeps['claim'], id: string): boolean {
   try {
     return claim(id) === true
@@ -85,12 +127,12 @@ async function verdictOf(d: Driver, handler: Handler, { locked, voiceOnly }: Rea
 const refuses = (verdict: Verdict): verdict is Exclude<Verdict, 'allow' | 'confirm'> => verdict !== 'allow' && verdict !== 'confirm'
 
 /** What the handler reads outside of our database. null when the command will not need it: `apply` then says why. */
-async function readBefore(db: Driver, envelope: ReadEnvelope, handler: Handler, now: number): Promise<{ read: unknown } | null> {
+async function readBefore(db: Driver, envelope: ReadEnvelope, handler: Handler, { now, isPad }: { now: number; isPad: boolean }): Promise<{ read: unknown } | null> {
   if (!handler.before) return { read: undefined }
   const repos = createRepos(db)
   const household = await repos.households.get()
   if (!household || refuses(await verdictOf(db, handler, envelope)) || (await wasApplied(db, envelope.id))) return null
-  return { read: await handler.before(repos, household, { db, now, createdAt: envelope.createdAt, timeZone: envelope.timeZone }) }
+  return { read: await handler.before(repos, household, { db, now, isPad, createdAt: envelope.createdAt, timeZone: envelope.timeZone }) }
 }
 
 interface Plan {
@@ -112,7 +154,7 @@ async function apply(
   const over: QueueAdvice = handler.adds ? 'ask' : 'delete'
   at('find')
   if (await wasApplied(t, id)) return { outcome: { kind: 'done', sentence: SAY.before }, wrote: false, queue: 'delete' }
-  if (!deps.allowStarted && (await wasStarted(t, id))) return unsure()
+  if (writing.has(id.toLowerCase()) || (!deps.allowStarted && (await wasStarted(t, id)))) return unsure()
   if (handler.adds && !deps.allowOld && isTooOld(createdAt, deps.now())) return failed(SAY.old, 'ask')
   const repos = createRepos(t)
   const household = await repos.households.get()
@@ -120,7 +162,7 @@ async function apply(
   const verdict = await verdictOf(t, handler, envelope)
   const refused = (v: Exclude<Verdict, 'allow'>): CommandResult => ({ outcome: { kind: 'refused', sentence: REFUSALS[v] }, wrote: false, queue: over })
   if (!before) return refuses(verdict) ? refused(verdict) : notNow(saved, SAY.failed)
-  const decision = handler.decide(wanted, await handler.find(repos, household, wanted, { db: t, now: deps.now(), createdAt, timeZone }, before.read))
+  const decision = handler.decide(wanted, await handler.find(repos, household, wanted, { db: t, now: deps.now(), isPad: deps.isPad, createdAt, timeZone }, before.read))
 
   // After the decision, because it can need what was found, and before anything of it is said.
   at('rules')
@@ -177,7 +219,7 @@ export async function runCommand(input: unknown, deps: CommandDeps): Promise<Com
     kind = envelope.command.kind
     const handler: Handler = HANDLERS[kind]
     // What was not confirmed yet is not added when the app opens: a person is asked then.
-    const asks = Object.values(RULES[handler.action]).includes('confirm') && envelope.command.confirmed === undefined
+    const asks = Object.values(RULES[handler.action]).includes('confirm') && envelope.command.confirmed == null
     saved = handler.adds ? (asks ? SAY.savedToAsk : SAY.saved) : null
     const understood = handler.understand(envelope.command, { createdAt: envelope.createdAt, timeZone: envelope.timeZone })
     if (!understood.ok) return finish(failed(understood.sentence, 'aside'))
@@ -186,31 +228,17 @@ export async function runCommand(input: unknown, deps: CommandDeps): Promise<Com
     started = clock()
     const all: Required<CommandDeps> = {
       db: deps.db, claim: deps.claim, now: clock, newId: deps.newId ?? generateId, allowOld: deps.allowOld === true,
-      allowStarted: deps.allowStarted === true,
+      allowStarted: deps.allowStarted === true, isPad: deps.isPad === true,
     }
     const db = await all.db()
     step = 'before'
-    const before = await readBefore(db, envelope, handler, all.now())
+    const before = await readBefore(db, envelope, handler, { now: all.now(), isPad: all.isPad })
     const plan: Plan = { handler, wanted: understood.wanted, before, saved }
     const applied = await db.tx((t) => apply(t, envelope, plan, all, (s) => void (step = s)))
     if (!('writeOutside' in applied)) return finish(applied)
 
     step = 'write'
-    let outcome: Outcome
-    try {
-      outcome = await applied.writeOutside()
-    } catch (err) {
-      broken(err)
-      return finish(unsure())
-    }
-    try {
-      step = 'note'
-      await db.tx((t) => noteAppliedOutside(t, envelope.id))
-    } catch (err) {
-      // It is done. Without the note it still counts as started, so it is not done again.
-      broken(err)
-    }
-    return finish({ outcome, wrote: true, queue: 'delete' })
+    return finish(await writeAfter(db, envelope.id, applied.writeOutside, broken))
   } catch (err) {
     broken(err)
     // What cannot be understood now cannot be understood later. Everything else is tried again.

@@ -18,7 +18,7 @@ export function dinnerSentence({ category, hidden, slot }: Found): string {
   const meal = spokenName(category)
   if (hidden) return `The meal planner is set to hide ${meal}.`
   if (!slot) return `Nothing is planned for ${meal}.`
-  const { titles, sides } = dinnerWords(slot, category)
+  const { titles, sides } = dinnerWords(slot, category, ', and ')
   return [`${[cutText(titles[0]!), sides && cutText(sides)].filter(Boolean).join(', ')}.`, mealForSentence(slot.members.map((m) => m.name))].filter(Boolean).join(' ')
 }
 

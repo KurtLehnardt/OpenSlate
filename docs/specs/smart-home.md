@@ -190,31 +190,42 @@ Rules of the layer:
 2. After a yes, **the same command with the same id** arrives again, with the token as `confirmed`. The answer is `done`, and the event is written once.
 
 - After `missing` with `title`, `day` or `time`, the answer goes behind the text after a comma ("Dentist, tomorrow at three") and the command is sent again with the same id. After `again`, the new text replaces the old one.
+- A name longer than 80 characters is not read out whole, so nobody could say yes to it. The answer is `missing` with "That name is too long to read back. Please say it shorter."
 - **The token** is a fingerprint of the id, the title, the start, the end, "all day" and the calendar that the event goes to. The second step works out the event again. If anything differs, it asks again and writes nothing. The token holds nothing that was said. It is not a secret and does not prove who said yes.
 - **The queue.** An event without a yes is never added by itself. When it could not run, the sentence is "I saved that. OpenSlate will ask you about it when it opens next." When it waits for a yes or an answer, the advice is `ask`. A "no" is for the platform: it deletes the file. After a yes, the file must hold the command with `confirmed`, so that it can be added later without a second question.
 
 **Which day.** "Today" and "tomorrow" count from the day of the household at the moment when the command was made (`createdAt`), also around midnight and after days in the queue. An event that has passed by the time it is read out gets the sentence "That has already passed.", and the person decides.
 
+**The reader is closed.** Every word about time that it understands is taken out of the text, and what is left is the title. Before it answers, it looks at what is left. A word of repetition leads to "I can't add events that repeat." A length, the end of a range, a phrase about a day, or a number beside "at", "for", "from", "to", "until" or "on" that was not used leads to "Please say the event again with one day and one time." So no word about time stays in a title or disappears without a question. The reader knows the everyday phrases and asks about the others. The title keeps all of its own words, such as "my". The sentences in `lib/commands/spoken-sentences.test.ts` are the list of what is understood.
+
 | Said | Meant |
 |---|---|
-| "at three" | 12 and 1 to 6 are in the afternoon, 7 to 11 in the morning. A part of the day ("in the evening") or a word such as dinner or breakfast in the title decides first. "At night" is after midnight for 12 and 1 to 4. For today, when that half of the day is over and the other one is still ahead, the other one |
-| "on Friday" | The next one. On a Friday it is today, or in a week when the time has passed |
+| "at three" | 12 and 1 to 6 are in the afternoon, 7 to 11 in the morning. A part of the day ("in the evening") or a word such as dinner or breakfast in the title decides first. For today, when that half of the day is over and the other one is still ahead, the other one |
+| "Friday night at one", "tonight at twelve" | The night that begins on that day, so the time is after midnight. "Tonight" is the night of today. "Friday at one at night" can be either end of the night, so it asks |
+| "on Friday" | The next one. On a Friday it is today, or in a week when the time has passed. The other half of the day is not tried |
+| "Friday the 15th" | Both have to be true for the next 15th, else it asks |
+| "next week", "this weekend", "next month" | It asks for the day. The answer "Monday" is then the Monday of that week |
+| "on Christmas", "on New Year's Eve" | Days with a fixed date, and Thanksgiving. For others, such as Easter, it asks. "Christmas dinner at five" asks for the day, because such a dinner can be on another one |
 | "next Friday" | The Friday of the next calendar week. Weeks begin on Sunday |
 | "on May 3" | The next one. A year or a fitting weekday decides first |
 | A time and no day | Today when the time is still ahead, else it asks for the day |
 | A day and no time | All day. With a part of the day ("tomorrow evening") it asks for the time |
+| "from noon to two", "for 1 hour 30 minutes", "for two weeks", "Monday through Friday" | The end or the length. Two nights are three days. An event of several days has no time |
+| "in two hours" | Counted from the moment when it was said |
 | No end | One hour, as in the form. The end is then not read out |
 | Two days or two times that do not belong together | It asks to say it again |
-| Something that repeats | It is not added. The sentence points to OpenSlate |
+| "by five", "before Friday", "until five", "five or six" | It asks to say it again |
+| Something that repeats: "every Friday", "Tuesdays", "daily" | It is not added. The sentence points to OpenSlate. "Daily standup tomorrow" is a name |
 
-All of these are rules and not certainties. The confirmation therefore always says the weekday, the date and AM or PM, and the year when it is not this one. A time that the clock skips in spring is moved forward as in the calendar, and the moved time is read out.
+All of these are rules and not certainties. The confirmation therefore always says the weekday, the date and AM or PM, and the year when it is not this one. When the device is in another time zone than the household, the time zone of the household is said after the time. An end on the next day is said without its day only for a night of up to 16 hours. A time that the clock skips in spring is moved forward as in the calendar, and the moved time is read out.
 
 **What is written** is what the form saves for the same values: nobody in particular, the reminder of the settings, and the calendar for new events of this device.
 
-- When that is a calendar of iOS, the transaction ends with a note that the command was started (`commands.started` in `kv`), and EventKit writes after it. If that fails or takes too long, the sentence is "I'm not sure that worked. Please check in OpenSlate.", the advice is `ask` and the result says `unsure`. The command is only done again with `allowStarted`, after a person said that the event is not there.
+- When that is a calendar of iOS, the transaction ends with a note that the command was started (`commands.started` in `kv`), and EventKit writes after it. If that fails or takes longer than four seconds, the sentence is "I'm not sure that worked. Please check in OpenSlate.", the advice is `ask` and the result says `unsure`. The command is only done again with `allowStarted`, after a person said that the event is not there. A save that ends after the four seconds is still noted as done, and until it has ended not even `allowStarted` starts another one.
+- The reminder of an event is planned by `rescheduleNotifications` in `lib/notifications/run.ts`. It needs no screen. The bridge calls it after a command that wrote. Without that call the reminder is planned when the app is opened next.
 - When iOS does not give the calendar at that moment, the confirmation says that the event goes into OpenSlate instead.
 
-**What is on today** comes from the functions of the Today screen, so it holds the same events: own ones, device calendars, subscriptions and meals, without the dinner that has its own tile. First the number of what is running or still to come, then all-day events, then what is on now, then the next ones. At most five are named, at most two of them all-day when there are more than five. When earlier events are over, the number says "more", or the answer is "Nothing more today."
+**What is on today** comes from the functions of the Today screen, so it holds the same events: own ones, device calendars, subscriptions and meals, without the dinner that has its own tile. On a device that does not show the Today screen there is no tile, so the dinner is among the events. First the number of what is running or still to come, then all-day events, then what is on now, then the next ones. What is on now and is not named is counted there. An event that ends at midnight tonight is "until midnight". At most five are named, at most two of them all-day when there are more than five. When earlier events are over, the number says "more", or the answer is "Nothing more today."
 
 - A calendar that cannot be read is said: "Some calendars could not be loaded." The answer is then never that nothing is planned.
 - Calendars outside of the database are read before the transaction and get at most five seconds.

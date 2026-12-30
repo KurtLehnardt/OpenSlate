@@ -11,6 +11,9 @@ export function spokenTime(value: string, format: TimeFormatPreference): string 
   return value === '12:00' ? 'noon' : value === '00:00' ? 'midnight' : `${hour}${after}`
 }
 
+/** Minutes. */
+const MAX_NIGHT = 16 * 60
+
 /** "Wednesday, December 30", and the year when it is not the present one. */
 const date = (day: string, today: string): string => `${dayKeyForms(day)[0]}${day.slice(0, 4) === today.slice(0, 4) ? '' : `, ${day.slice(0, 4)}`}`
 
@@ -30,7 +33,8 @@ export function spokenWhen(start: string, end: string | null, allDay: boolean, t
   // "At midnight" alone could be the end of the day too.
   if (!end) return `${on}, at ${from}${start.slice(11, 16) === '00:00' ? ', when the day begins' : ''}`
   const to = spokenTime(end.slice(11, 16), format)
-  // Until some hour of the next night needs no day: "from 10 PM to 1 AM".
-  const overnight = last === addDaysTo(first, 1) && end.slice(11) <= start.slice(11)
+  // Until some hour of the next night needs no day: "from 10 PM to 1 AM". "From 3 to 2 PM" would not be understood.
+  const minutes = (wall: string) => Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16))
+  const overnight = last === addDaysTo(first, 1) && minutes(end) + 24 * 60 - minutes(start) <= MAX_NIGHT
   return last > first && !overnight ? `${on}, from ${from} to ${date(last, today)}, ${to}` : `${on}, from ${formatTimeSpan(from, to)}`
 }

@@ -22,7 +22,7 @@ const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')
 const { EVENTS_WAIT_MS } = await import('./agenda')
 const { loadOutLoud, saveOutLoud } = await import('./settings')
-const { saveTodayTile } = await import('../today/store')
+const { saveTodaySettings, saveTodayTile } = await import('../today/store')
 
 const TODAY = '2026-12-29'
 /** Tuesday, 29 December 2026, 15:12 in New York. */
@@ -43,16 +43,18 @@ beforeEach(async () => {
 afterEach(() => {
   conn.close()
   vi.useRealTimers()
+  isPad = true
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 const claim = vi.fn(() => true)
 let n = 0
+let isPad = true
 const ask = (kind: 'agenda.read' | 'dinner.read', over: Partial<Envelope> = {}) =>
   runCommand(
     { version: 1, id: `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`, command: { kind }, createdAt: AFTERNOON, timeZone: 'America/New_York', source: 'siri', locked: false, voiceOnly: null, ...over },
-    { db: async () => db, claim, now: () => Date.parse(over.createdAt ?? AFTERNOON) + 1000 }
+    { db: async () => db, claim, isPad, now: () => Date.parse(over.createdAt ?? AFTERNOON) + 1000 }
   )
 const agenda = async (over?: Partial<Envelope>) => (await ask('agenda.read', over)).outcome.sentence
 const dinner = async (over?: Partial<Envelope>) => (await ask('dinner.read', over)).outcome.sentence
@@ -101,6 +103,20 @@ describe('what is on today', () => {
     expect(await agenda()).toBe('11 things today. All day: A, B and 2 more. Next is E0 at 4 PM, then E1 at 5 PM and E2 at 6 PM. 4 more after that.')
   })
 
+  it('what is on now and is not named is counted as on now', async () => {
+    for (let i = 0; i < 7; i++) await event(`E${i}`, '15:00', '16:00')
+    await event('Choir', '18:30', '19:30')
+    const until = 'until 4 PM'
+    expect(await agenda()).toBe(`Eight things today. On now: E0 ${until}, E1 ${until}, E2 ${until}, E3 ${until}, E4 ${until} and 2 more. 1 more after that.`)
+  })
+
+  it('the midnight that ends today is not tomorrow', async () => {
+    await event('Party', '15:00', '2026-12-30T00:00:00')
+    expect(await agenda()).toBe('One thing today. On now: Party until midnight.')
+    await kvSet(db, KV_KEYS.timeFormat, '24h')
+    expect(await agenda()).toBe('One thing today. On now: Party until midnight.')
+  })
+
   it('five are all named', async () => {
     for (const title of ['A', 'B', 'C', 'D', 'E']) await allDay(title)
     expect(await agenda()).toBe('Five things today. All day: A, B, C, D and E.')
@@ -132,12 +148,23 @@ describe('what is on today', () => {
   it('a dinner of a hidden category, and the one that its tile shows, are not named', async () => {
     const meal = await plan(['Tacos'])
     await createRepos(db).events.upsertForMeal(meal.id)
+    await saveTodaySettings(db, { show: true })
     expect(await agenda()).toBe('Nothing is planned for today.')
     await saveTodayTile(db, 'dinner', false)
     expect(await agenda()).toBe('One thing today. Next is Tacos at 6 PM.')
     await createRepos(db).households.patchSettings({ meal_plan: { categories: { dinner: { hidden: true } } } })
     expect(await agenda()).toBe('Nothing is planned for today.')
   })
+})
+
+it('a device without the Today screen has no dinner tile, so the dinner is in the agenda', async () => {
+  const meal = await plan(['Tacos'])
+  await createRepos(db).events.upsertForMeal(meal.id)
+  const said = 'One thing today. Next is Tacos at 6 PM.'
+  expect(await agenda()).toBe(said)
+  await saveTodaySettings(db, { show: true })
+  isPad = false
+  expect(await agenda()).toBe(said)
 })
 
 describe('calendars that cannot be read', () => {
@@ -197,7 +224,7 @@ describe('what is for dinner', () => {
     await plan(['Tacos', 'green salad'])
     expect(await dinner()).toBe('Tacos, with green salad.')
     await plan(['Tacos', 'green salad', 'rice', 'fruit'])
-    expect(await dinner()).toBe('Tacos, with green salad, 2 more.')
+    expect(await dinner()).toBe('Tacos, with green salad, and 2 more.')
   })
 
   it('a repeating dinner, alone and beside a planned one, and who it is for', async () => {

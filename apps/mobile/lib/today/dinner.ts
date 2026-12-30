@@ -48,12 +48,12 @@ export function dinnerEvents(category: DinnerCategory): (event: CalendarEventDat
 /**
  * The line below the first dish, from the dishes of each meal of the day: "with green salad", "with fruit, 2 more". What
  * belongs to another meal is not eaten "with" it, nor counted there: "also Nuggets", "with fruit, also Nuggets". Null
- * for one dish.
+ * for one dish. `more` stands before the number: a voice needs a word there.
  */
-export function sidesLine(meals: readonly (readonly string[])[]): string | null {
+export function sidesLine(meals: readonly (readonly string[])[], more = ', '): string | null {
   const [first = [], ...others] = meals
   const part = (word: string, dishes: readonly string[]) =>
-    dishes.length === 0 ? null : `${word} ${dishes[0]}${dishes.length > 1 ? `, ${dishes.length - 1} more` : ''}`
+    dishes.length === 0 ? null : `${word} ${dishes[0]}${dishes.length > 1 ? `${more}${dishes.length - 1} more` : ''}`
   return [part('with', first.slice(1)), part('also', others.flat())].filter(Boolean).join(', ') || null
 }
 
@@ -91,7 +91,7 @@ interface Titled {
 }
 
 /** The titles of every dish, the first of which is the dish in large letters, and the line below it (sidesLine). */
-export function dinnerWords(slot: { dishes: readonly Titled[]; rows: readonly { dishes: readonly Titled[] }[] }, category: string): { titles: string[]; sides: string | null } {
+export function dinnerWords(slot: { dishes: readonly Titled[]; rows: readonly { dishes: readonly Titled[] }[] }, category: string, more?: string): { titles: string[]; sides: string | null } {
   const titled = (dish: Titled) => dish.title.trim() || category
-  return { titles: slot.dishes.map(titled), sides: sidesLine(slot.rows.map((r) => r.dishes.map(titled))) }
+  return { titles: slot.dishes.map(titled), sides: sidesLine(slot.rows.map((r) => r.dishes.map(titled)), more) }
 }

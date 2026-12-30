@@ -67,6 +67,7 @@ describe('sidesLine', () => {
     expect(sidesLine([['Lasagna']])).toBeNull()
     expect(sidesLine([['Lasagna', 'green salad']])).toBe('with green salad')
     expect(sidesLine([['Soup', 'fruit', 'bread', 'cheese']])).toBe('with fruit, 2 more')
+    expect(sidesLine([['Soup', 'fruit', 'bread', 'cheese']], ', and ')).toBe('with fruit, and 2 more')
   })
 
   it('says "with" only within one meal', () => {
