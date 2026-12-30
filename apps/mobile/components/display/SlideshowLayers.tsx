@@ -146,7 +146,10 @@ export function SlideshowLayers({ current: wanted, next: wantedNext, fadeMs, onF
   // The kind of the slide before the current one, and (fixed when a video becomes current) whether that was a video.
   const prevKind = useRef<'photo' | 'video' | null>(null)
   const mount = useRef<{ id: string | null; instant: boolean }>({ id: null, instant: false })
-  if (current.kind === 'video' && mount.current.id !== current.id) {
+  if (current.kind !== 'video') {
+    // Left for a photo: when the video comes back it fades in like any other, also while its layer is still fading out.
+    mount.current = { id: null, instant: false }
+  } else if (mount.current.id !== current.id) {
     // A video that follows a video starts opaque on black: a fade would show the old photo underneath.
     mount.current = { id: current.id, instant: prevKind.current === 'video' }
   }
@@ -195,6 +198,7 @@ export function SlideshowLayers({ current: wanted, next: wantedNext, fadeMs, onF
       Animated.timing(progress[incoming], { toValue: 1, duration: move.motionMs, easing: Easing.linear, useNativeDriver: true }).start()
     }
     const done = () => {
+      if (finished) return
       finished = true
       opacity[front].setValue(0)
       // The old photo is gone: its layer goes back to rest, ready for the next photo.
@@ -211,6 +215,8 @@ export function SlideshowLayers({ current: wanted, next: wantedNext, fadeMs, onF
     // Behind a video that covers everything the photo is there at once and only the video fades: with both half faded,
     // the photo from before the video would show through them.
     if (lingering && coveringVideo.current === lastVideo?.id) opacity[incoming].setValue(1)
+    // The video fades out from here on. If it comes back it covers again only once it has faded in completely.
+    coveringVideo.current = null
     Animated.timing(opacity[incoming], { toValue: 1, duration: fadeMs, useNativeDriver: true }).start((r) => {
       if (r.finished) done()
     })
@@ -229,8 +235,10 @@ export function SlideshowLayers({ current: wanted, next: wantedNext, fadeMs, onF
   const hurry = state.swapping && incoming !== null && !videoSlide && wanted.id !== current.id
   useEffect(() => {
     if (!hurry || incoming === null) return
+    // The end of THIS fade: a late callback must not end one that began after it.
+    const finish = finishFade.current
     Animated.timing(opacity[incoming], { toValue: 1, duration: CROSSFADE_FINISH_MS, useNativeDriver: true }).start((r) => {
-      if (r.finished) finishFade.current()
+      if (r.finished) finish()
     })
   }, [hurry, incoming, opacity])
 

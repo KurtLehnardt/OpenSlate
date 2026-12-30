@@ -732,8 +732,8 @@ describe('a finger on the screen', () => {
     s.touchStart()
     vi.advanceTimersByTime(300)
     expect(cur(s)).toBe('a')
+    s.touchEnd() // the overlay reports the finger up before it acts on the swipe
     s.showNext()
-    s.touchEnd()
     expect(cur(s)).toBe('b')
     vi.advanceTimersByTime(9_999)
     expect(cur(s)).toBe('b')
@@ -777,8 +777,8 @@ describe('a finger on the screen', () => {
     s.touchStart()
     vi.advanceTimersByTime(200) // the shortest time of the video passes under the finger
     expect(cur(s)).toBe('v')
-    s.showNext()
     s.touchEnd()
+    s.showNext()
     vi.advanceTimersByTime(9_000)
     expect(cur(s)).toBe('b')
   })

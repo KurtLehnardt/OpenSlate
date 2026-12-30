@@ -9,7 +9,7 @@ import { createElement, useEffect } from 'react'
 import { SCREENSAVER_DEFAULTS, type ScreensaverSettings } from '../../lib/screensaver/settings'
 import type { PlaylistEntry } from '../../lib/screensaver/playlist'
 import { byTestId, mount } from '../testing/mount'
-import { players, resetPlayers } from '../testing/expo-video-mock'
+import { livePlayers as live, players, resetPlayers } from '../testing/expo-video-mock'
 import { touch } from '../testing/rn-touch'
 import { layerOrder, pictureShares } from '../testing/timed-animated'
 
@@ -19,7 +19,7 @@ const INTERVAL = 20_000
 /** How long a photo takes to load and decode in the hidden layer. */
 const LOAD = 300
 
-const state = vi.hoisted(() => ({ entries: [] as unknown[] }))
+const state = vi.hoisted(() => ({ entries: [] as unknown[], load: {} as Record<string, number> }))
 
 vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
@@ -37,7 +37,7 @@ vi.mock('expo-video', async () => ({
 vi.mock('expo-image', () => ({
   Image: ({ source, onLoad }: { source: { uri: string }; onLoad: (e: { source: { url: string } }) => void }) => {
     useEffect(() => {
-      const t = setTimeout(() => onLoad({ source: { url: source.uri } }), LOAD)
+      const t = setTimeout(() => onLoad({ source: { url: source.uri } }), state.load[nameOf(source.uri)] ?? LOAD)
       return () => clearTimeout(t)
     }, [source.uri])
     return createElement('i', { 'data-picture': nameOf(source.uri) })
@@ -98,6 +98,9 @@ function show(entries: PlaylistEntry[], over: Partial<ScreensaverSettings> = {})
       frames.push(picture())
     },
     ready: (id: string) => m.act(() => players.filter((p) => !p.released && nameOf((p.source as { uri: string }).uri) === id).forEach((p) => p.emit('statusChange', { status: 'readyToPlay' }))),
+    readyAll: () => m.act(() => live().forEach((p) => p.emit('statusChange', { status: 'readyToPlay' }))),
+    endAll: () => m.act(() => live().forEach((p) => p.emit('playToEnd'))),
+    unmount: m.unmount,
     playlist(next: PlaylistEntry[]) {
       state.entries = next
       m.rerender(element())
@@ -136,6 +139,7 @@ const SMOOTH = 0.1
 beforeEach(() => {
   vi.useFakeTimers()
   resetPlayers()
+  state.load = {}
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -306,6 +310,45 @@ describe('photo to video and back', () => {
     expect(biggestStep(s.frames)).toBeLessThan(SMOOTH)
   })
 
+  it.each([200, 600, 1100, 1400])('a video that came after a video is seen again when it is swiped back to %i ms after it was left', (wait) => {
+    const s = show([video('u'), video('v'), photo('b'), photo('c')])
+    s.ready('u')
+    s.run(3000)
+    s.swipe('next')
+    s.ready('v')
+    s.run(3000)
+    expect(s.picture()).toEqual({ v: 1 })
+    const from = s.frames.length
+    s.swipe('next')
+    s.run(wait)
+    s.swipe('previous')
+    s.ready('v')
+    s.run(1500)
+    s.ready('v')
+    s.run(3000)
+    expect(s.picture()).toEqual({ v: 1 })
+    expect(live().map((p) => p.playing)).toEqual([true])
+    expect(biggestStep(s.frames.slice(from))).toBeLessThan(SMOOTH)
+  })
+
+  it('a video that is coming back and is left again halfway does not count as covering', () => {
+    const s = show([photo('a'), video('v'), photo('b'), photo('c')])
+    s.swipe('next')
+    s.ready('v')
+    s.run(3000)
+    s.swipe('next')
+    s.run(600)
+    s.swipe('previous')
+    s.ready('v')
+    s.run(900)
+    expect(s.picture().v).toBeGreaterThan(0.2)
+    expect(s.picture().v).toBeLessThan(0.9)
+    s.swipe('previous') // to a: b is still in front, and going back to that one is a cut (#581)
+    s.run(3000)
+    expect(s.picture()).toEqual({ a: 1 })
+    expect(biggestStep(s.frames)).toBeLessThan(SMOOTH)
+  })
+
   it('a video that is ready only after it was swiped away does not come up any more', () => {
     const s = show([photo('a'), video('v'), photo('b')])
     s.swipe('next')
@@ -329,5 +372,51 @@ describe('photo to video and back', () => {
     s.run(3000)
     expect(filled(s.frames)).toEqual(['a', 'b', 'v'])
     expect(biggestStep(s.frames)).toBeLessThan(SMOOTH)
+  })
+})
+
+/**
+ * Random swipes, touches, video ends and playlist changes, the same ones in every run (the seeds are fixed). After a burst
+ * the picture must settle on the slide the slideshow is on. With photos alone nothing may jump on the way; with videos
+ * there are cuts by design (video to video), so there only the end is checked.
+ */
+describe('random play', () => {
+  // 78 and 218 once ended with a video that played invisibly behind the photo it had been left for.
+  const SEEDS = [...Array.from({ length: 24 }, (_, i) => i + 1), 78, 218]
+
+  it.each(SEEDS)('settles on the slide asked for, and leaves nothing behind (seed %i)', (seed) => {
+    let x = seed * 7919
+    const random = () => (x = (x * 1103515245 + 12345) % 2147483648) / 2147483648
+    const pick = <T,>(from: readonly T[]) => from[Math.floor(random() * from.length)]
+    const withVideos = seed % 2 === 0
+    const ids = ['a', 'b', 'c', 'd', 'e'].slice(0, 2 + Math.floor(random() * 4))
+    let list = ids.map((id) => (withVideos && random() < 0.35 ? video(`v${id}`) : photo(id)))
+    for (const id of ids) state.load[id] = pick([50, 300, 900, 2500])
+    const s = show(list)
+    const log: string[] = []
+    for (let i = 0; i < 25; i++) {
+      const q = random()
+      if (q < 0.3) s.swipe('next')
+      else if (q < 0.5) s.swipe('previous')
+      else if (q < 0.62) s.readyAll()
+      else if (q < 0.68) s.endAll()
+      else if (q < 0.72) s.down()
+      else if (q < 0.76 && list.length > 2) s.playlist((list = random() < 0.5 ? list.slice(1) : [...list.slice(1), list[0]]))
+      const wait = pick([30, 150, 400, 900, 1300, 4000])
+      s.run(wait)
+      log.push(`${q.toFixed(2)}/${wait}`)
+      if (random() >= 0.25) continue
+      let settled = false
+      for (let w = 0; w < 24 && !settled; w++) {
+        s.run(480)
+        s.readyAll()
+        settled = (s.picture()[s.chosen()!] ?? 0) > 0.999
+      }
+      expect(settled, `wants ${s.chosen()}, shows ${JSON.stringify(s.picture())} after ${log.join(' ')}`).toBe(true)
+    }
+    if (!withVideos) expect(biggestStep(s.frames.slice(Math.ceil((LOAD + FADE + LOAD + 200) / FRAME))), log.join(' ')).toBeLessThan(SMOOTH)
+    s.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(live()).toHaveLength(0)
   })
 })
