@@ -7,7 +7,9 @@
  * message), never household data. The file holds the current launch only, up
  * to the first screen: it is rewritten from memory on every mark, so it never
  * grows, and the watchdog stops writing it once the first screen is up (later
- * marks stay in memory).
+ * marks stay in memory). When iOS starts the app in the background for a Siri
+ * command, no screen comes: that trace ends with the step `command`, unless
+ * the app is opened later (modules/openslate-commands).
  *
  * The file is reached through a writer set by `installTraceFileWriter`
  * (lib/startup/trace-file.ts) so this module has no native import and is safe

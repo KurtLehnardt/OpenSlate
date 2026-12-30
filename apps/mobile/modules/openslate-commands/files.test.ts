@@ -1,0 +1,179 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+/** The native files must be in git and named as autolinking and the config plugin expect. */
+const MODULE_DIR = join(import.meta.dirname)
+const REQUIRED = [
+  'app.plugin.js',
+  'app-target/OpenSlateTestIntent.swift',
+  'expo-module.config.json',
+  'index.ts',
+  'ios/CommandBridge.swift',
+  'ios/OpenSlateCommands.podspec',
+  'ios/OpenSlateCommandsModule.swift',
+]
+const read = (file: string): string => readFileSync(join(MODULE_DIR, file), 'utf8')
+const code = (file: string): string => read(file).replace(/^\s*\/\/.*$/gm, '')
+
+function trackedFiles(): string[] | null {
+  try {
+    const out = execFileSync('git', ['ls-files', '--', '.'], { cwd: MODULE_DIR, encoding: 'utf8' })
+    return out.split('\n').filter(Boolean)
+  } catch {
+    return null // not a git checkout (an exported tarball)
+  }
+}
+
+describe('openslate-commands native files', () => {
+  it.each(REQUIRED)('%s is on disk', (file) => {
+    expect(existsSync(join(MODULE_DIR, file)), file).toBe(true)
+  })
+
+  it('every required file is tracked by git (not hidden by a .gitignore rule)', () => {
+    const tracked = trackedFiles()
+    if (tracked === null) return
+    for (const file of REQUIRED) expect(tracked, `${file} is not in git`).toContain(file)
+  })
+
+  it('the module config names the Swift module class that exists', () => {
+    const config = JSON.parse(read('expo-module.config.json')) as { apple: { modules: string[] } }
+    expect(read('ios/OpenSlateCommandsModule.swift')).toContain('class OpenSlateCommandsModule: Module')
+    expect(config.apple.modules).toEqual(['OpenSlateCommandsModule'])
+  })
+
+  it('both sides have the same event, fields and functions', () => {
+    const swift = read('ios/OpenSlateCommandsModule.swift')
+    const js = read('index.ts')
+    expect(swift).toContain('Events("onCommand")')
+    expect(js).toContain("addListener(event: 'onCommand'")
+    expect([...swift.matchAll(/\bFunction\("(\w+)"\)/g)].map((m) => m[1])).toEqual(['answer', 'fail'])
+    for (const name of ['answer', 'fail']) expect(js).toContain(`  ${name}(id: string, `)
+    const fields = [...swift.matchAll(/"(\w+)": request\./g)].map((m) => m[1])
+    expect(fields).toEqual(['id', 'kind', 'payload'])
+    for (const field of fields) expect(js).toContain(`  ${field}: string\n`)
+  })
+
+  it('no intent is in the pod: iOS reads them from the main app target only', () => {
+    for (const file of readdirSync(join(MODULE_DIR, 'ios'), { recursive: true }).filter((f) => f.endsWith('.swift'))) {
+      expect(code(`ios/${file}`), file).not.toMatch(/import AppIntents|: AppIntent\b/)
+    }
+  })
+
+  it('every type in the app target starts only on iOS 17 or later, and none opens the app or needs an unlocked device', () => {
+    for (const file of readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true })) {
+      const swift = code(`app-target/${file}`)
+      const types = swift.match(/^(struct|enum|class|actor|extension) .*$/gm) ?? []
+      expect(types.length).toBeGreaterThan(0)
+      expect(swift.match(/@available\(iOS 17\.0, \*\)\n(struct|enum|class|actor|extension) /g)).toHaveLength(types.length)
+      expect(swift).toContain('static let openAppWhenRun = false')
+      expect(swift).toContain('static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed')
+    }
+  })
+})
+
+describe('the config plugin', () => {
+  const require = createRequire(import.meta.url)
+  const plugin = require('./app.plugin.js') as {
+    (config: object, props?: { testIntent?: boolean }): { mods?: { ios?: Record<string, unknown> } }
+    addToAppTarget(project: object, projectName: string, files: string[]): object
+    removeTestIntent(project: object, projectName: string): object
+  }
+  const folders: string[] = []
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
+  })
+
+  /** The parts of a generated Xcode project that the plugin reads. */
+  const emptyProject = () => {
+    const root = mkdtempSync(join(tmpdir(), 'commands-plugin-'))
+    folders.push(root)
+    const file = join(root, 'project.pbxproj')
+    writeFileSync(
+      file,
+      `// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  objectVersion = 46;
+  objects = {
+/* Begin PBXBuildFile section */
+/* End PBXBuildFile section */
+/* Begin PBXFileReference section */
+/* End PBXFileReference section */
+/* Begin PBXFrameworksBuildPhase section */
+    F1 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; files = ( ); };
+/* End PBXFrameworksBuildPhase section */
+/* Begin PBXGroup section */
+    G1 = {isa = PBXGroup; children = ( G2 /* OpenSlate */, G3 /* Frameworks */, ); sourceTree = "<group>"; };
+    G2 /* OpenSlate */ = {isa = PBXGroup; children = ( ); name = OpenSlate; sourceTree = "<group>"; };
+    G3 /* Frameworks */ = {isa = PBXGroup; children = ( ); name = Frameworks; sourceTree = "<group>"; };
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+    T1 /* OpenSlate */ = {isa = PBXNativeTarget; buildPhases = ( S1 /* Sources */, F1 /* Frameworks */, ); name = OpenSlate; productType = "com.apple.product-type.application"; };
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+    P1 /* Project object */ = {isa = PBXProject; mainGroup = G1; targets = ( T1 /* OpenSlate */, ); };
+/* End PBXProject section */
+/* Begin PBXSourcesBuildPhase section */
+    S1 /* Sources */ = {isa = PBXSourcesBuildPhase; files = ( ); };
+/* End PBXSourcesBuildPhase section */
+  };
+  rootObject = P1 /* Project object */;
+}
+`
+    )
+    return (require('xcode') as { project(file: string): { parseSync(): { writeSync(): string } } }).project(file).parseSync()
+  }
+
+  it('adds the test intent with its flag, and takes it out of the same project without the flag', () => {
+    const project = emptyProject()
+    const before = project.writeSync()
+    plugin.addToAppTarget(project, 'OpenSlate', ['OpenSlateTestIntent.swift'])
+    expect(project.writeSync()).toMatch(/OpenSlateTestIntent\.swift in Sources/)
+    expect(project.writeSync()).toMatch(/AppIntents\.framework in Frameworks \*\/;? = \{[^\n]*Weak/)
+    plugin.removeTestIntent(project, 'OpenSlate')
+    expect(project.writeSync()).toBe(before)
+    // Nothing to remove: the project stays as it is.
+    plugin.removeTestIntent(project, 'OpenSlate')
+    expect(project.writeSync()).toBe(before)
+  })
+
+  it('copies the file with the flag, and deletes it from an existing ios folder without the flag', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'commands-plugin-'))
+    folders.push(root)
+    mkdirSync(join(root, 'OpenSlate'))
+    writeFileSync(join(root, 'OpenSlate/AppDelegate.swift'), '')
+    const prebuild = async (testIntent: boolean) => {
+      const config = plugin({ name: 'OpenSlate', slug: 'skylite' }, { testIntent })
+      const mod = config.mods!.ios!.dangerous as (c: object) => Promise<unknown>
+      await mod({ ...config, modRequest: { platform: 'ios', modName: 'dangerous', platformProjectRoot: root, projectName: 'OpenSlate' }, modResults: {} })
+      return readdirSync(join(root, 'OpenSlate'), { recursive: true }).sort()
+    }
+    expect(await prebuild(false)).toEqual(['AppDelegate.swift'])
+    expect(await prebuild(true)).toEqual(['AppDelegate.swift', 'OpenSlateTestIntent.swift'])
+    expect(await prebuild(false)).toEqual(['AppDelegate.swift'])
+  })
+
+  it('app.config.ts passes OPENSLATE_TEST_INTENT on, and refuses it in the store build', async () => {
+    vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '00000000-0000-4000-8000-000000000000')
+    const { default: makeConfig } = await import('../../app.config')
+    const props = () =>
+      ((makeConfig({ config: {} } as never).plugins ?? []) as [string, unknown][]).find((p) => p[0] === './modules/openslate-commands/app.plugin.js')?.[1]
+    vi.stubEnv('OPENSLATE_TEST_INTENT', '')
+    expect(props()).toEqual({ testIntent: false })
+    vi.stubEnv('OPENSLATE_TEST_INTENT', '1')
+    expect(props()).toEqual({ testIntent: true })
+    vi.stubEnv('OPENSLATE_TEST_INTENT', 'yes')
+    expect(props).toThrow(/must be 1/)
+    vi.stubEnv('OPENSLATE_TEST_INTENT', '1')
+    vi.stubEnv('EAS_BUILD', 'true')
+    vi.stubEnv('EAS_BUILD_PROFILE', 'production')
+    vi.stubEnv('EAS_BUILD_PLATFORM', 'ios')
+    expect(props).toThrow(/not for the store build/)
+  })
+})

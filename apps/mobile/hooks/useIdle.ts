@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AppState, Dimensions, Keyboard } from 'react-native'
+import { AppState, Dimensions, Keyboard, type AppStateStatus } from 'react-native'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { logError } from '../lib/logger'
 import { createIdleStore, type IdleSnapshot, type IdleStore } from '../lib/screensaver/idle'
@@ -66,13 +66,16 @@ export function useIdle(settings: ScreensaverSettings, tz: string, sleeping = fa
 
   const [inBackground, setInBackground] = useState(() => AppState.currentState === 'background')
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
+    const apply = (state: AppStateStatus) => {
       if (state === 'active') store.dispatch('foreground')
       else if (state === 'background') store.dispatch('background')
       // 'inactive' (Control Center, app switcher, an incoming call) is neither.
       else return
       setInBackground(state === 'background')
-    })
+    }
+    const sub = AppState.addEventListener('change', apply)
+    // The app can have come to the foreground between the first render and this effect.
+    apply(AppState.currentState)
     return () => sub.remove()
   }, [store])
 

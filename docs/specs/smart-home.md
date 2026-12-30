@@ -75,13 +75,15 @@ A family that finds the app name in the phrase tiresome can make its own shortcu
 
 ### 4.3 Starting React Native without a screen
 
-Today `modules/openslate-scene-delegate` starts React Native when a scene connects. Apple says that an app that is started in the background for an intent comes up "without scenes being brought up" [21]. Our JavaScript would therefore never start, and the intent would wait for nothing.
+Before issue #556, `modules/openslate-scene-delegate` started React Native when a scene connected. Apple says that an app that is started in the background for an intent comes up "without scenes being brought up" [21]. Our JavaScript would then never start, and the intent would wait for nothing.
+
+Measured on simulators with iOS 26.4 and 27.0 (#556): when Shortcuts runs an intent and the app is not running, iOS does connect a scene, but it leaves the scene in the background. Both cases must work. A scene in the background must not show the app either: that would open the database and start the sync and the refreshes for each command.
 
 React Native 0.81 has a public method that starts the JavaScript host without a view: `initializeReactHostWithLaunchOptions:` of `RCTRootViewFactory`. A view that is created later uses the same host. The plan is:
 
 - One Swift function "make sure the host runs", used by the scene delegate and by the intents.
 - `index.ts` registers the command handler when the bundle loads, outside of the React tree. No screen, no context and no hook is needed for a command.
-- When a scene connects later, the scene delegate attaches a view to the running host. The Expo path that creates a root view asserts in Debug builds that no host exists yet, so the scene delegate must not take that path a second time.
+- The scene delegate makes the window and the view when the scene comes to the foreground, not when it connects. The view is attached to the host that runs already. The Expo path that creates a root view asserts in Debug builds that no host exists yet, so the scene delegate must not take that path a second time.
 - The startup watchdog must not report a stall while there is no scene.
 
 This is the largest technical risk of the plan. Therefore it is the first issue, it is proven on real devices before anything else is built on it, and it has a way out: if it fails, way B remains. Siri then says that the item is saved, and questions open the app.

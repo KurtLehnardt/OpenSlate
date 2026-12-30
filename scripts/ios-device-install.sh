@@ -34,6 +34,9 @@
 #                  OPENSLATE_ICLOUD_SYNC=1 and a custom BUNDLE_ID: the default
 #                  container iCloud.com.openslate.app belongs to
 #                  com.openslate.app.
+#   OPENSLATE_TEST_INTENT  (optional) Set to 1 to add the shortcut action
+#                  "OpenSlate start test", which measures how fast the app
+#                  answers without a screen (modules/openslate-commands).
 #   OPENSLATE_BUILD_NUMBER  (optional) The build number (CFBundleVersion).
 #                  Default: the commit count, `git rev-list --count HEAD`. The
 #                  script also records the short commit (with "-dirty" when the
@@ -78,6 +81,7 @@ BUNDLE_ID="${BUNDLE_ID:-com.openslate.app}"
 FREE_ACCOUNT="${FREE_ACCOUNT:-0}"
 OPENSLATE_ICLOUD_SYNC="${OPENSLATE_ICLOUD_SYNC:-0}"
 OPENSLATE_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-}"
+OPENSLATE_TEST_INTENT="${OPENSLATE_TEST_INTENT:-0}"
 DEFAULT_BUNDLE_ID="com.openslate.app"
 DEFAULT_ICLOUD_CONTAINER="iCloud.com.openslate.app"
 MIN_POD_TARGET="15.1"
@@ -103,8 +107,10 @@ if [[ "$OPENSLATE_ICLOUD_SYNC" == "1" ]]; then
     die "OPENSLATE_ICLOUD_SYNC=1 with BUNDLE_ID=$BUNDLE_ID needs your own OPENSLATE_ICLOUD_CONTAINER ($DEFAULT_ICLOUD_CONTAINER belongs to $DEFAULT_BUNDLE_ID)."
   fi
 fi
+[[ "$OPENSLATE_TEST_INTENT" == "0" || "$OPENSLATE_TEST_INTENT" == "1" ]] \
+  || die "OPENSLATE_TEST_INTENT must be 0 or 1, got '$OPENSLATE_TEST_INTENT'."
 # Read by apps/mobile/app.config.ts during prebuild.
-export OPENSLATE_ICLOUD_SYNC
+export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT
 if [[ -n "$OPENSLATE_ICLOUD_CONTAINER" ]]; then export OPENSLATE_ICLOUD_CONTAINER; else unset OPENSLATE_ICLOUD_CONTAINER; fi
 EXPECTED_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-$DEFAULT_ICLOUD_CONTAINER}"
 
@@ -204,6 +210,9 @@ if [[ -z "$DEVICE_ID" ]]; then
 fi
 step "target device: $DEVICE_ID"
 step "build identity: number ${OPENSLATE_BUILD_NUMBER:-1 (not set)}, commit ${OPENSLATE_BUILD_SHA:-unknown}, time $OPENSLATE_BUILD_TIME"
+if [[ "$OPENSLATE_TEST_INTENT" == "1" ]]; then
+  step "OPENSLATE_TEST_INTENT=1: THIS IS A TEST BUILD with the shortcut action \"OpenSlate start test\""
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Dependencies
@@ -310,14 +319,18 @@ scene_delegate="$(plutil -extract UIApplicationSceneManifest.UISceneConfiguratio
   || die "$app has no scene manifest (UIApplicationSceneManifest), so iOS 27 would stop it at launch. Check modules/openslate-scene-delegate."
 [[ "$scene_delegate" == *.SceneDelegate ]] || die "$app names the scene delegate '$scene_delegate'; expected <module>.SceneDelegate."
 
-# FoundationModels exists from iOS 26 on. A hard link to it would stop the app at launch on an older system, so it
-# must be a weak one (modules/openslate-foundation-models). Prints the frameworks of $1 that are linked hard.
+# FoundationModels exists from iOS 26 on and AppIntents from iOS 16 on. A hard link to one of them would stop the app
+# at launch on an older system, so they must be weak ones (modules/openslate-foundation-models and
+# modules/openslate-commands). Prints the frameworks of $1 that are linked hard.
 hard_links() { otool -l "$1" | awk '$1 == "cmd" { hard = ($2 == "LC_LOAD_DYLIB") } $1 == "name" && hard { print $2 }'; }
-step "check the link to FoundationModels"
+step "check the links to FoundationModels and AppIntents"
 links="$(hard_links "$app/$scheme")" || die "otool could not read $app/$scheme"
-[[ -n "$links" ]] || die "otool named no linked library of $app/$scheme, so the link to FoundationModels is not known."
+[[ -n "$links" ]] || die "otool named no linked library of $app/$scheme, so the links to FoundationModels and AppIntents are not known."
 if grep -q '/FoundationModels\.framework/' <<<"$links"; then
   die "$app links FoundationModels hard, so iOS 25 and older would stop it at launch."
+fi
+if grep -q '/AppIntents\.framework/' <<<"$links"; then
+  die "$app links AppIntents hard, so iOS 15 would stop it at launch."
 fi
 
 # What the signed app really claims (16.5, item 1): the profile and the

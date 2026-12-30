@@ -17,11 +17,14 @@ import { traceGlobalErrors } from './lib/startup/global-errors'
 import { mark, markError } from './lib/startup/trace'
 import { installTraceFileWriter } from './lib/startup/trace-file'
 import { startupWatchdog } from './lib/startup/watchdog'
+import { startCommands } from './modules/openslate-commands'
 
 installTraceFileWriter()
 mark('bundle-start')
 traceGlobalErrors()
 startupWatchdog.start()
+// Commands from Siri and Shortcuts, outside of React: iOS can start the app in the background for one, without a screen.
+startCommands()
 
 // Wraps whatever root component is registered (expo-router's, or the one below), so StartupGuard is an error
 // boundary above expo-router and every route (the main surface only, not LogBox's).

@@ -9,6 +9,18 @@
  *     didFinishLaunchingWithOptions into a SceneDelegate class in the same file
  *     (so the Xcode project needs no new file).
  *
+ * React Native starts in two steps, because iOS also starts the app in the background,
+ * for an App Intent (issue #556, docs/specs/smart-home.md, 4.3). There may be no scene
+ * then, or one that stays in the background: Shortcuts on iOS 26 and 27 connects one.
+ * So the scene delegate shows the app only when its scene comes to the foreground.
+ * Otherwise each command would open every screen, with the sync and the refreshes that
+ * PRIVACY.md promises only for the open app.
+ *   - AppDelegate.startReactHost() starts JavaScript without a view, once, for whoever
+ *     asks first;
+ *   - AppDelegate.showReact(in:) puts the app's view on that host. When the host ran
+ *     first, it also tells React Native about each new size of the window, because
+ *     RCTDeviceInfo watches only a window that is there when JavaScript starts.
+ *
  * With scenes, iOS gives links, user activities and the four life cycle events to
  * the scene delegate only. The class hands them to the AppDelegate methods that
  * iOS called before, so Expo's subscribers and React Native's Linking still get
@@ -57,9 +69,65 @@ const NEW_START = `    // SceneDelegate (below) makes the window and starts Reac
 
 const SCENE_DELEGATE = `
 ${SCENE_BEGIN} (modules/openslate-scene-delegate/app.plugin.js)
+/// Kept here, and not in the scene delegate: iOS can drop a scene while the app and its window live on.
+@MainActor private var windowFrameObservation: NSKeyValueObservation?
+
+extension AppDelegate {
+  /// Starts React Native's JavaScript without a view, unless it runs already. The scene delegate
+  /// and the App Intents both call it, in any order. True when this call started it.
+  @MainActor
+  @discardableResult
+  func startReactHost(launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    // The type of reactHost is not visible in Swift, so it is read by name, as Expo does.
+    guard let rootViewFactory = reactNativeFactory?.rootViewFactory, rootViewFactory.value(forKey: "reactHost") == nil else {
+      return false
+    }
+    rootViewFactory.initializeReactHost(launchOptions: launchOptions)
+    return true
+  }
+
+  /// Shows the app in \`window\`, on the host that runs or on a new one.
+  ///
+  /// The same steps as startReactNative(withModuleName:in:launchOptions:), except for the root view:
+  /// Expo's way to it stops a Debug build when a host exists already (recreateRootView).
+  @MainActor
+  func showReact(in window: UIWindow, launchOptions: [UIApplication.LaunchOptionsKey: Any]?) {
+    guard let reactNativeDelegate, let rootViewFactory = reactNativeFactory?.rootViewFactory as? ExpoReactRootViewFactory else {
+      fatalError("AppDelegate couldn't show React Native because its factory isn't Expo's.")
+    }
+    let hostRanBefore = !startReactHost(launchOptions: launchOptions)
+    let rootView = rootViewFactory.superView(withModuleName: "main", initialProperties: nil, launchOptions: launchOptions)
+    let controller = reactNativeDelegate.createRootViewController()
+    reactNativeDelegate.setRootView(rootView, toRootViewController: controller)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    if hostRanBefore { reportFrame(of: window) }
+  }
+
+  /// Tells React Native about each new frame of \`window\`. RCTDeviceInfo looks for the key window once, when
+  /// JavaScript starts, and watches its frame. Without a window then, an iPad that is turned would keep the old
+  /// Dimensions. RCTDeviceInfo reads the size again on this notification, and RCTAppearance reads the appearance
+  /// from its trait collection. As in React Native, nothing is posted in the background: iOS changes the window
+  /// there for its pictures of the app.
+  @MainActor
+  private func reportFrame(of window: UIWindow) {
+    windowFrameObservation = window.observe(\\.frame) { window, _ in
+      MainActor.assumeIsolated {
+        guard UIApplication.shared.applicationState != .background else { return }
+        NotificationCenter.default.post(
+          name: .RCTUserInterfaceStyleDidChange,
+          object: window,
+          userInfo: [RCTUserInterfaceStyleDidChangeNotificationTraitCollectionKey: window.traitCollection]
+        )
+      }
+    }
+  }
+}
+
 /// The app's one scene. iOS 27 stops an app built with its SDK that has none.
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  private var launchOptions: [UIApplication.LaunchOptionsKey: Any]?
 
   private var appDelegate: AppDelegate? { UIApplication.shared.delegate as? AppDelegate }
 
@@ -73,6 +141,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       fatalError("SceneDelegate couldn't start React Native because the app delegate isn't this app's AppDelegate.")
     }
 ${CONNECT_MARKER}
+    // What launched the app, as the calls that iOS made to the app delegate. Before the view:
+    // when JavaScript runs already, the router reads the link as soon as there is a view.
+    connectionOptions.urlContexts.forEach { open($0) }
+    connectionOptions.userActivities.forEach { self.scene(scene, continue: $0) }
+
     if let running = appDelegate.window {
       // iOS dropped the scene in the background to free memory, and the app kept
       // running. Show the same window again instead of starting React Native twice.
@@ -80,23 +153,26 @@ ${CONNECT_MARKER}
       window = running
       running.makeKeyAndVisible()
     } else {
-      let window = UIWindow(windowScene: windowScene)
-      self.window = window
-      // Some packages read the window from the app delegate.
-      appDelegate.window = window
-      appDelegate.reactNativeFactory?.startReactNative(
-        withModuleName: "main",
-        in: window,
-        launchOptions: Self.launchOptions(connectionOptions))
+      // The app is shown in sceneWillEnterForeground: this scene may stay in the background.
+      launchOptions = Self.launchOptions(connectionOptions)
     }
-
-    // What launched the app, also as the calls that iOS made to the app delegate.
-    connectionOptions.urlContexts.forEach { open($0) }
-    connectionOptions.userActivities.forEach { self.scene(scene, continue: $0) }
   }
 
-  /// The launch options Linking.getInitialURL() reads: with scenes iOS passes nil
-  /// to the app delegate and gives the link to the scene.
+  /// Makes the window and shows the app in it, once.
+  private func showApp(in windowScene: UIWindowScene) {
+    guard let appDelegate, appDelegate.window == nil else { return }
+    let window = UIWindow(windowScene: windowScene)
+    self.window = window
+    // Some packages read the window from the app delegate.
+    appDelegate.window = window
+    appDelegate.showReact(in: window, launchOptions: launchOptions)
+    launchOptions = nil
+  }
+
+  /// The launch options that React Native's Linking.getInitialURL() reads: with scenes iOS passes
+  /// nil to the app delegate and gives the link to the scene. They reach only a host that starts
+  /// now. When one ran before the scene, that call answers null; the router does not use it, it
+  /// reads the link from expo-linking, which gets it from open(_:) in every case.
   private static func launchOptions(_ options: UIScene.ConnectionOptions) -> [UIApplication.LaunchOptionsKey: Any]? {
     var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
     if let url = options.urlContexts.first?.url {
@@ -132,6 +208,7 @@ ${CONNECT_MARKER}
   }
 
   func sceneWillEnterForeground(_ scene: UIScene) {
+    if let windowScene = scene as? UIWindowScene { showApp(in: windowScene) }
     appDelegate?.applicationWillEnterForeground(UIApplication.shared)
   }
 
