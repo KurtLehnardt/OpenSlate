@@ -32,10 +32,9 @@ describe('refresh policy (R7)', () => {
       readAt = Date.now()
     }
     expect(read).not.toHaveBeenCalled()
-    // It stops: from now on this one reads.
+    // It stops: from now on this one reads, every 5 minutes and 10 seconds.
     vi.advanceTimersByTime(60 * 60_000)
-    expect(read.mock.calls.length).toBeGreaterThanOrEqual(11)
-    expect(read.mock.calls.length).toBeLessThanOrEqual(12)
+    expect(read).toHaveBeenCalledTimes(11)
     poller.stop()
     expect(vi.getTimerCount()).toBe(0)
   })
