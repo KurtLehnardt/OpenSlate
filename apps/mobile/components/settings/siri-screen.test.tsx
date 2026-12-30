@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   held: [] as readonly HeldCommand[],
   listeners: new Set<() => void>(),
   added: [] as string[],
+  steps: [] as unknown[],
   discarded: [] as string[],
 }))
 
@@ -57,8 +58,12 @@ vi.mock('../commands/commandRuntime', () => {
         state.listeners.add(fn)
         return () => void state.listeners.delete(fn)
       },
-      add: async (id: string) => {
+      add: async (id: string, step?: unknown) => {
         state.added.push(id)
+        if (id === 'event') {
+          state.steps.push(step)
+          if (!step) return { done: false, sentence: 'Dentist, Monday, at 3 PM. That has already passed. Shall I add it?', next: { confirmed: 'token' } }
+        }
         if (id === 'refused') return { done: false, sentence: 'That is not allowed here.' }
         drop(id)
         return { done: true, sentence: 'Added eggs to Groceries.' }
@@ -77,7 +82,7 @@ const held = (id: string, question: string, canAdd = true): HeldCommand => ({ id
 const buttons = (host: HTMLElement, label: string) => Array.from(host.querySelectorAll<HTMLElement>(`[role="button"][aria-label="${label}"]`))
 
 beforeEach(() => {
-  Object.assign(state, { os: 'ios', version: '17.5', opened: [], openFails: false, alerts: [], held: [], added: [], discarded: [] })
+  Object.assign(state, { os: 'ios', version: '17.5', opened: [], openFails: false, alerts: [], held: [], added: [], steps: [], discarded: [] })
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -127,6 +132,23 @@ describe('Settings > Siri', () => {
     act(() => buttons(host, 'Discard')[0].click())
     act(() => buttons(host, 'OK')[0].click())
     expect(state.discarded).toEqual(['refused', 'broken'])
+    expect(host.textContent).toContain('Nothing needs your decision.')
+  })
+
+  it('an event is never cut off, and the second Add is the yes to the sentence that was shown', async () => {
+    const event = { title: 'Dentist', start: '2026-12-28T15:00:00', end: '2026-12-28T16:00:00', allDay: false }
+    state.held = [{ ...held('event', 'Add Dentist, Monday, December 28, at 3 PM?'), event }, held('eggs', 'Add eggs?')]
+    const { host, act } = mount(createElement(SiriSettingsScreen))
+    const lines = (text: string) => Array.from(host.querySelectorAll('*')).filter((e) => e.textContent === text).at(-1)!.getAttribute('data-lines')
+    expect(lines('Add Dentist, Monday, December 28, at 3 PM?')).toBeNull()
+    expect(lines('Add eggs?')).toBe('3')
+
+    await act(async () => buttons(host, 'Add')[0].click())
+    expect(host.textContent).toContain('That has already passed. Shall I add it?')
+    // Another card does not take its answer.
+    await act(async () => buttons(host, 'Add')[1].click())
+    await act(async () => buttons(host, 'Add')[0].click())
+    expect(state.steps).toEqual([undefined, { confirmed: 'token' }])
     expect(host.textContent).toContain('Nothing needs your decision.')
   })
 

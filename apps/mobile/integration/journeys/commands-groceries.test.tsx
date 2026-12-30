@@ -15,7 +15,7 @@ const envelope = (n: number, command: Envelope['command']): Envelope => ({
 async function say(app: App, message: Envelope) {
   const { runCommand } = await import('../../lib/commands/run')
   const { getDb } = await import('../../lib/db/client')
-  const result = await runCommand(message, { db: getDb, claim: () => true })
+  const result = await runCommand(message, { db: getDb, claim: () => true, isPad: true })
   await app.waitForIdle()
   return result.outcome.sentence
 }

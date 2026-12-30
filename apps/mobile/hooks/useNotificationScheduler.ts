@@ -1,53 +1,15 @@
 import { useEffect } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
-import { getDb, getRepos } from '../lib/db/client'
-import { loadTimeFormat } from '../lib/time-format-store'
 import { subscribe } from '../lib/db/bus'
 import { logError } from '../lib/logger'
-import { eventWindow } from '../lib/notifications/build-plan'
 import { affectsNotifications, createDebouncer } from '../lib/notifications/debounce'
-import { createRescheduler, type RescheduleResult } from '../lib/notifications/reschedule'
+import { rescheduleNotifications } from '../lib/notifications/run'
 import { nextRescheduleAt } from '../lib/notifications/schedule-timer'
 import { notificationScheduler } from '../lib/notifications/scheduler'
 
+export { cancelScheduledNotifications, rescheduleNotifications } from '../lib/notifications/run'
+
 const DEBOUNCE_MS = 1000
-
-const rescheduler = createRescheduler({
-  scheduler: notificationScheduler,
-  // The household timezone comes from the households repo, never the device.
-  async load(now) {
-    const repos = await getRepos()
-    const household = await repos.households.get()
-    if (!household) return null // before onboarding there is nothing to remind about
-    const prefs = await repos.notificationPrefs.get()
-    if (!prefs.event_reminders && !prefs.task_digest) return { prefs, household, eventRows: [], tasks: [] }
-    const win = eventWindow(now, household.timezone)
-    const [eventRows, tasks, members] = await Promise.all([
-      prefs.event_reminders ? repos.events.listRange(household.id, win.start, win.end) : Promise.resolve([]),
-      prefs.task_digest ? repos.tasks.listWithCompletions(household.id) : Promise.resolve([]),
-      prefs.task_digest ? repos.members.list(household.id) : Promise.resolve([]),
-    ])
-    return { prefs, household, eventRows, tasks, activeMemberIds: members.map((m) => m.id), timeFormat: await loadTimeFormat(await getDb()) }
-  },
-})
-
-/**
- * Read the database, plan, and replace the OS's pending notifications.
- * Exported for the shell and Settings (e.g. right after the user grants
- * permission); the hook below calls it for you. Overlapping calls are safe:
- * only the newest one's result is applied.
- */
-export function rescheduleNotifications(now = new Date()): Promise<RescheduleResult> {
-  return rescheduler.run(now)
-}
-
-/**
- * Cancel every pending notification now and drop any reschedule in flight
- * (its reads may predate the change). Used by erase-all.
- */
-export function cancelScheduledNotifications(): Promise<void> {
-  return rescheduler.cancelAll()
-}
 
 /**
  * Keeps the OS's pending local notifications in step with the database:

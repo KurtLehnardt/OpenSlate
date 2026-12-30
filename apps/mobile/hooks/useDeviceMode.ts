@@ -1,15 +1,14 @@
 import { useCallback } from 'react'
-import { Platform } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { acknowledgeDeviceModeNotice, loadDeviceMode, saveDeviceMode } from '../lib/device-mode-store'
 import type { DeviceMode, DeviceModeState } from '../lib/device-mode'
+import { isPadDevice } from '../lib/is-pad'
 
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
 export const DEVICE_MODE_KEY = ['device-mode'] as const
 
-/** Whether this is an iPad (the default shared display). */
-export const isPadDevice = (): boolean => Platform.OS === 'ios' && Platform.isPad === true
+export { isPadDevice }
 
 /**
  * The shared display setting (issue #366; kv, this device only). `mode` is

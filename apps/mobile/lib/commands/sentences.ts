@@ -22,6 +22,8 @@ const line = (text: string): string => text.slice(0, 1000).replace(/[\s\p{Cc}]+/
 
 /** Text of any length on one short line. */
 export const cutText = (text: string): string => cut(line(text))
+/** Whether `cutText` would leave something of it out. */
+export const isCut = (text: string): boolean => text.length > 1000 || Array.from(line(text)).length > MAX_NAME_CHARS
 
 /**
  * An item within a sentence. The keyboard begins every item with a capital, so the first word loses it, unless another
@@ -78,10 +80,21 @@ export const SAY = {
   old: 'That was said more than a week ago. Please open OpenSlate to decide about it.',
   notSetUp: 'Please set up OpenSlate first.',
   noList: 'There is no grocery list yet.',
+  added: 'Added.',
+  /** For the name of an event. It is read out whole, or not at all. */
+  longTitle: 'That name is too long to read back. Please say it shorter.',
+  repeats: "I can't add events that repeat. Please add it in OpenSlate.",
+  endFirst: 'The event has to end after it starts. Nothing was added.',
   /** A question while a backup, a restore, an erase or a join runs. */
   busy: 'OpenSlate is busy. Please try again.',
   /** For everything that stays in the queue. "Nothing was changed" would make a person say it again, and add it twice. */
   saved: 'I saved that. OpenSlate will add it when it opens next.',
+  /** The same for what a person has to confirm first. */
+  savedToAsk: 'I saved that. OpenSlate will ask you about it when it opens next.',
+  /** It was started, and nobody knows whether it was done. */
+  unsure: "I'm not sure that worked. Please check in OpenSlate.",
+  /** The same in the app, where a person can look. After it, Add adds the event again. */
+  maybeThere: 'This may already be in your calendar. Please look there first. Add it again?',
   /** For everything that does not. */
   failed: "That didn't work. Nothing was changed.",
 } as const

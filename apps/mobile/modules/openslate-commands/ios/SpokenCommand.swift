@@ -17,6 +17,8 @@ public struct SpokenCommand {
   enum Say {
     /// The same words as SAY.saved in lib/commands/sentences.ts.
     static let saved = "I saved that. OpenSlate will add it when it opens next."
+    /// SAY.savedToAsk: for an event without a yes, which is not added when the app opens. A person is asked then.
+    static let savedToAsk = "I saved that. OpenSlate will ask you about it when it opens next."
     static let noAnswer = "OpenSlate didn't answer. Nothing was changed."
     static let unsure = "I'm not sure that worked. Please check in OpenSlate."
     static let locked = "Please unlock your device once, then ask again."
@@ -36,6 +38,9 @@ public struct SpokenCommand {
     self.adds = adds
     self.source = source
   }
+
+  /// Something that a person has to confirm and has not confirmed yet (lib/commands/rules.ts, `confirm`).
+  private var asks: Bool { kind == "event.add" && !(values["confirmed"] is String) }
 
   /// The Envelope of lib/commands/types.ts, as JSON.
   func envelope(locked: Bool?, now: Date = Date()) -> String? {
@@ -77,7 +82,7 @@ public struct SpokenCommand {
     switch await bridge.ask(request, limit: limit) {
     case .answered(let sentence): return sentence
     case .unsure: return Say.unsure
-    case .timedOut(let saved), .failed(_, let saved): return saved ? Say.saved : Say.noAnswer
+    case .timedOut(let saved), .failed(_, let saved): return !saved ? Say.noAnswer : asks ? Say.savedToAsk : Say.saved
     }
   }
 }

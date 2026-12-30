@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 2 has begun. The command layer with adding to and hearing the groceries is built (S2, section 5.1), so is the bridge between it and App Intents (S1 and S4, section 5.2), and so are the first Siri actions with their settings page (S5, section 5.4). S5 has not been tried on a real device yet. What is not described in sections 5.1, 5.2 and 5.4 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2) and the first Siri actions with their settings page (S5, section 5.4). There are no phrases for events, today and dinner yet: they are the work of S7. S5 has not been tried on a real device yet. What is not described in sections 5.1 to 5.4 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -41,8 +41,8 @@ These are the phrases of the first phases. The words in *italics* are a second s
 | Phase | Said | Answer |
 |---|---|---|
 | 2 | "Add to groceries in OpenSlate" - "What should I add?" - *"Milk and eggs"* | "Added 2 things to Groceries: milk and eggs." |
-| 2 | "Add an event in OpenSlate" - "What and when?" - *"Dentist tomorrow at three"* | "Dentist, tomorrow at 3 PM. Shall I add it?" - *"Yes"* - "Added." |
-| 2 | "What's on today in OpenSlate" | "Three things today. Next is soccer at 4 PM." |
+| 2 | "Add an event in OpenSlate" - "What and when?" - *"Dentist tomorrow at three"* | "Dentist, tomorrow, Wednesday, December 30, at 3 PM. Shall I add it?" - *"Yes"* - "Added." |
+| 2 | "What's on today in OpenSlate" | "Three things today. Next is Soccer at 4 PM, then Choir at 6:30 PM and Book club at 8 PM." |
 | 2 | "What's for dinner in OpenSlate" | "Tacos, with green salad." |
 | 3 | "Add milk to my groceries in OpenSlate" in one sentence, on a device with Siri AI | "Added milk to Groceries." |
 | 3 | "Move the dentist to four", "Delete the dentist" | The change is read back. A delete is always confirmed |
@@ -94,6 +94,7 @@ This is the largest technical risk of the plan. Therefore it is the first issue,
 |---|---|---|
 | Everything works | Applied, noted, queue file deleted | "Added milk to Groceries." |
 | JavaScript does not answer in time, not yet claimed, the command **adds** something | It stays in the queue and is applied at the next start or return to the foreground | "I saved that. OpenSlate will add it when it opens next." |
+| The same, and the command is an **event** that nobody has confirmed yet | It stays in the queue and is not added by itself. The app shows it and asks | "I saved that. OpenSlate will ask you about it when it opens next." |
 | The same, but it is a **question, a change or a delete** | It is withdrawn. It can no longer be claimed | "OpenSlate didn't answer. Nothing was changed." |
 | Claimed, but no result in time | The queue file stays for an add. The note in `commands.applied` prevents a second write | "I'm not sure that worked. Please check in OpenSlate." |
 | The app is ended after the commit and before the queue file is deleted | The next run finds the id in `commands.applied` and only deletes the file. This holds even if somebody deleted the item in the meantime | - |
@@ -102,7 +103,7 @@ This is the largest technical risk of the plan. Therefore it is the first issue,
 
 An intent has 30 seconds [22]. Our limit is much lower and is set by the measurement of the first issue. iOS 27 has a way to extend the time [22]. We do not use it: nobody waits that long in front of a speaker.
 
-**One exception.** If the new-event default of the device is a calendar of iOS and not OpenSlate, the event is written by EventKit and not by our database, so one transaction is impossible. Such a command is marked as started before the write, and a started one is never repeated by itself. The app shows it with "Was this added?".
+**One exception.** If the new-event default of the device is a calendar of iOS and not OpenSlate, the event is written by EventKit and not by our database, so one transaction is impossible. Such a command is marked as started before the write, and a started one is never repeated by itself. The app shows it and asks the person to look into the calendar first (section 5.3).
 
 ### 4.5 The other devices of the household
 
@@ -135,15 +136,17 @@ Folder: `apps/mobile/lib/commands/`. It is plain TypeScript without React, and i
 type Command =
   | { kind: 'grocery.add'; items: string }
   | { kind: 'grocery.read' }
-  | { kind: 'event.add'; text?: string; title?: string; start?: string; end?: string; allDay?: boolean }
-  | { kind: 'agenda.read'; day: string }
-  | { kind: 'dinner.read'; day: string }
+  | { kind: 'event.add'; text: string; confirmed?: string }
+  | { kind: 'event.add'; title: string; start: string; end?: string; allDay?: boolean; confirmed?: string }
+  | { kind: 'agenda.read' }
+  | { kind: 'dinner.read' }
   // later: event.change, event.delete, grocery.remove, meal.plan, recipe.add, member.now
 
 type Outcome =
   | { kind: 'done' | 'answer'; sentence: string }
   | { kind: 'choose'; sentence: string; options: { id: string; label: string }[] }
-  | { kind: 'confirm'; sentence: string; token: string }
+  | { kind: 'confirm'; sentence: string; token: string; event?: EventDraft }
+  | { kind: 'missing'; sentence: string; what: 'title' | 'day' | 'time' | 'again' }
   | { kind: 'open'; sentence: string; route: string }
   | { kind: 'refused' | 'failed'; sentence: string }
 ```
@@ -178,7 +181,7 @@ Rules of the layer:
 - **The file in the queue.** Each result says what to do with it: delete it, keep it, ask a person, or set it aside. When something that adds is kept, the sentence is always "I saved that. OpenSlate will add it when it opens next.", because "Nothing was changed" would make a person say it again. When a rule refuses something that adds, a person is asked in the app. A question, a change and a delete are never kept.
 - **Claim and keep.** When the advice is to keep the command, the native side must release its claim. Otherwise the next run cannot claim it, and it is never added.
 - **Never an exception.** Whatever goes wrong, the result is a sentence and an advice. A command that cannot be understood, also one with a time zone that does not exist, is set aside.
-- **Place.** The lock decides which column of section 6 counts, not the speaker. Unlocked: the column of the unlocked iPhone, or of the wall iPad for a shared display. Locked, or the lock is not known: the column of the locked iPhone, also for a shared display. Locked and known to be voice only (iOS 27): the column of the HomePod. Groceries are allowed everywhere, so this has no effect before S3 and S8.
+- **Place.** The lock decides which column of section 6 counts, not the speaker. Unlocked: the column of the unlocked iPhone, or of the wall iPad for a shared display. Locked, or the lock is not known: the column of the locked iPhone, also for a shared display. Locked and known to be voice only (iOS 27): the column of the HomePod. Groceries are allowed everywhere, so this has no effect on them.
 
 ### 5.2 What the bridge decided (S4)
 
@@ -189,8 +192,68 @@ Rules of the layer:
 - **When the queue is emptied.** When the app comes to the screen, at each return from the background, after each command, and when a backup has ended. Only one pass runs at a time, in the order in which the commands were said, and each command is tried once per pass. A pass ends when the database does not open. When something still waits while the app stays on the screen, as on the wall iPad, there is one more pass five minutes later, and not another one after that.
 - **Backup, restore, erase and join** hold one lock. A command asks for it inside its own transaction, so one that begins in between is seen. The key `sync.join` is not asked: a join takes the lock before it writes the key and gives it back after it has deleted it, and an app that ended during a join leaves the key behind. The lock ends with the app.
 - **When the data is replaced.** The question before a restore, an erase and a join says how many commands wait, and only when some do. Exactly those are deleted. A command that was said after the question was shown stays, because Siri called it saved, and it is added when the lock ends. A restore and a join delete them after the commit and still under the lock, so a backup that is refused, a full disk and a join that is cancelled lose nothing. When a file cannot be deleted, the message at the end says so. An erase deletes them first, together with what is only shown on the card, and stops when that does not work. An app that ends between the commit and the deleting leaves the commands, and they are added to the household that came.
-- **What a person sees.** The first screen (Today, or Calendar when Today is off) and Lists show one small card when a command needs a person: "Add milk? You said this 9 days ago." with Add and Discard, or "This could not be added" with OK. A question about several things begins with their number, because it is cut off after three lines. Nothing is shown otherwise.
+- **What a person sees.** The first screen (Today, or Calendar when Today is off) and Lists show one small card when a command needs a person: "Add milk? You said this 9 days ago." with Add and Discard, or "This could not be added" with OK. A question about several things begins with their number, because it is cut off after three lines. The question about an event is never cut off. Nothing is shown otherwise.
 - **Before the first unlock**, or when the folder of the queue cannot be made, neither JavaScript nor the database is started. The answer is "Please unlock your device once, then ask again."
+
+### 5.3 What adding an event, today and dinner decided (S3)
+
+**Two steps for an event.** Nothing is written before a person said yes to exactly the event that was read out.
+
+1. The command arrives without `confirmed`. The answer is `confirm` with the sentence to read out, a `token`, and the event for the form ("Change it"). Or it is `missing`: something was not said, and the sentence asks for it.
+2. After a yes, **the same command with the same id** arrives again, with the token as `confirmed`. The answer is `done`, and the event is written once.
+
+- After `missing` with `title`, `day` or `time`, the answer goes behind the text after a comma ("Dentist, tomorrow at three") and the command is sent again with the same id. After `again`, the new text replaces the old one.
+- A name longer than 80 characters is not read out whole, so nobody could say yes to it. The answer is `missing` with "That name is too long to read back. Please say it shorter."
+- **The token** is a fingerprint of the id, the title, the start, the end, "all day" and the calendar that the event goes to. The second step works out the event again. If anything differs, it asks again and writes nothing. The token holds nothing that was said. It is not a secret and does not prove who said yes.
+- **The queue.** An event without a yes is never added by itself. When it could not run, the sentence is "I saved that. OpenSlate will ask you about it when it opens next." When it waits for a yes or an answer, the advice is `ask`. A "no" is for the platform: it deletes the file. After a yes, the file must hold the command with `confirmed`, so that it can be added later without a second question.
+
+**Which day.** "Today" and "tomorrow" count from the day of the household at the moment when the command was made (`createdAt`), also around midnight and after days in the queue. An event that has passed by the time it is read out gets the sentence "That has already passed.", and the person decides.
+
+**The reader is closed.** Every word about time that it understands is taken out of the text, and what is left is the title. Before it answers, it looks at what is left. A word of repetition leads to "I can't add events that repeat." A length, the end of a range, a phrase about a day, or a number beside "at", "for", "from", "to", "until" or "on" that was not used leads to "Please say the event again with one day and one time." So no word about time stays in a title or disappears without a question. The reader knows the everyday phrases and asks about the others. The title keeps all of its own words, such as "my". The sentences in `lib/commands/spoken-sentences.test.ts` are the list of what is understood.
+
+| Said | Meant |
+|---|---|
+| "at three" | 12 and 1 to 6 are in the afternoon, 7 to 11 in the morning. A part of the day ("in the evening") or a word such as dinner or breakfast in the title decides first. For today, when that half of the day is over and the other one is still ahead, the other one |
+| "Friday night at one", "tonight at twelve" | The night that begins on that day, so the time is after midnight. "Tonight" is the night of today. "Tonight at 4:30" without AM or PM asks. "Friday at one at night" can be either end of the night, so it asks |
+| "on Friday" | The next one. On a Friday it is today, or in a week when the time has passed. The other half of the day is not tried |
+| "Friday the 15th", "next Friday the 15th" | Both have to be true for the next 15th, else it asks |
+| "the third Thursday" | It asks. With a month ("the third Thursday of January") it is that day |
+| "next week", "this weekend", "next month" | It asks for the day. The answer "Monday" is then the Monday of that week |
+| "on Christmas", "on New Year's Eve" | Days with a fixed date, and Thanksgiving. For others, such as Easter, it asks. "Christmas dinner at five" asks for the day, because such a dinner can be on another one |
+| "next Friday" | The Friday of the next calendar week. Weeks begin on Sunday |
+| "on May 3" | The next one. A year or a fitting weekday decides first |
+| A time and no day | Today when the time is still ahead, else it asks for the day |
+| A day and no time | All day. With a part of the day ("tomorrow evening") it asks for the time. "Half day Friday" and "last day of school June 11" are names |
+| "from noon to two", "until four", "for 1 1/2 hours", "for two weeks", "Monday through Friday" | The end or the length. Two nights are three days. An event of several days has no time |
+| "in two hours" | Counted from the moment when it was said |
+| No end | One hour, as in the form. The end is then not read out |
+| Two days or two times that do not belong together, also "Friday at 6 lands at 9" | It asks to say it again |
+| "two week vacation" and "two week follow up" | The first is how long it lasts, the second only a name |
+| "by five", "before Friday", "until five", "five or six" | It asks to say it again |
+| Something that repeats: "every Friday", "Tuesdays", "daily" | It is not added. The sentence points to OpenSlate. "Daily standup tomorrow" is a name |
+
+All of these are rules and not certainties. The confirmation therefore always says the weekday, the date and AM or PM, and the year when it is not this one. When the device is in another time zone than the household, the time zone of the household is said after the time. An end on the next day is said without its day only for a night of up to 16 hours. A time that the clock skips in spring is moved forward as in the calendar, and the moved time is read out.
+
+**What is written** is what the form saves for the same values: nobody in particular, the reminder of the settings, and the calendar for new events of this device.
+
+- When that is a calendar of iOS, the transaction ends with a note that the command was started (`commands.started` in `kv`), and EventKit writes after it. If that fails or takes longer than four seconds, the sentence is "I'm not sure that worked. Please check in OpenSlate.", the advice is `ask` and the result says `unsure`. The command is only done again with `allowStarted`, after a person said that the event is not there. A save that ends after the four seconds is still noted as done, and until it has ended not even `allowStarted` starts another one.
+- The reminder of an event is planned by `rescheduleNotifications` in `lib/notifications/run.ts`. It needs no screen. The bridge calls it after an event was added and the answer was given, and waits at most five seconds for it. If it fails, the reminder is planned when the app is opened next.
+- When iOS does not give the calendar at that moment, the confirmation says that the event goes into OpenSlate instead.
+
+**The card for an event that waits** names it with its day and its time: "Add Dentist, tomorrow, Wednesday, December 30, at 3 PM?" It uses the time zone of the household and the time format of the device.
+
+- Add is the yes to exactly that event. When another event would be added than the one on the card, or when there is more to say (it has passed, the device is in another time zone, it goes into OpenSlate instead), the card shows the sentence of the confirmation first, and the next Add is the yes.
+- When an event was started and nobody knows whether it was added, the card says "This may already be in your calendar. Please look there first. Add it again?" Only the next Add after that sentence adds it again.
+- An event without a day, a time or a name, one that repeats, and one with a name that is too long cannot be added with a tap. The card says what was said, with OK. When nothing was heard at all, there is no card.
+
+**What is on today** comes from the functions of the Today screen, so it holds the same events: own ones, device calendars, subscriptions and meals, without the dinner that has its own tile. On a device that does not show the Today screen there is no tile, so the dinner is among the events. First the number of what is running or still to come, then all-day events, then what is on now, then the next ones. What is on now and is not named is counted there. An event that ends at midnight tonight is "until midnight". At most five are named, at most two of them all-day when there are more than five. When earlier events are over, the number says "more", or the answer is "Nothing more today."
+
+- A calendar that cannot be read is said: "Some calendars could not be loaded." The answer is then never that nothing is planned.
+- Calendars outside of the database are read before the transaction and get at most five seconds.
+
+**Dinner** is what the tile shows: the dish, what goes with it, and for whom. When the meal planner hides the category, the answer says so.
+
+**The setting** "Say calendar and meals out loud" is `commands.outLoud` in `kv`: per device, not synced and not in backups. Everything except the stored word `locked` means "only when unlocked". A locked device without it says "Please unlock your device for that.", also when nothing is planned, and no calendar is read.
 
 ### 5.4 What the first Siri actions decided (S5)
 

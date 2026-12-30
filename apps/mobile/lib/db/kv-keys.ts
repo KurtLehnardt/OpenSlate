@@ -256,6 +256,18 @@ export const KV_KEYS = {
    */
   commandsApplied: 'commands.applied',
   /**
+   * The commands of this kind that write into a calendar of iOS and have been started, in the same form. That write cannot
+   * be in our transaction, so one that is here and not in the list above is never repeated by itself
+   * (lib/commands/applied.ts). Device state, as above.
+   */
+  commandsStarted: 'commands.started',
+  /**
+   * "Say calendar and meals out loud": 'locked' when this device also says them while it is locked, which includes a
+   * HomePod that uses it. Absent means only while it is unlocked (lib/commands/settings.ts). Device preference: not in
+   * BACKUP_KV_KEYS, never synced, kept by a restore.
+   */
+  commandsOutLoud: 'commands.outLoud',
+  /**
    * Household sync (docs/specs/household-sync.md, section 14.4; lib/sync). Every `sync.*` key is
    * this device's own state: none is in BACKUP_KV_KEYS, and all are cleared when sync is turned
    * off on this device and by Erase all data.
