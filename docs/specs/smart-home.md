@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4) and the sync after a write by voice (S6, section 5.5). There are no phrases for events, today and dinner yet: they are the work of S7. S5 and S6 have not been tried on a real device yet. What is not described in sections 5.1 to 5.5 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). S5, S6 and S7 have not been tried on a real device yet; section 13 has the steps. What is not described in sections 5.1 to 5.6 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -249,7 +249,7 @@ All of these are rules and not certainties. The confirmation therefore always sa
 **What is on today** comes from the functions of the Today screen, so it holds the same events: own ones, device calendars, subscriptions and meals, without the dinner that has its own tile. On a device that does not show the Today screen there is no tile, so the dinner is among the events. First the number of what is running or still to come, then all-day events, then what is on now, then the next ones. What is on now and is not named is counted there. An event that ends at midnight tonight is "until midnight". At most five are named, at most two of them all-day when there are more than five. When earlier events are over, the number says "more", or the answer is "Nothing more today."
 
 - A calendar that cannot be read is said: "Some calendars could not be loaded." The answer is then never that nothing is planned.
-- Calendars outside of the database are read before the transaction and get at most five seconds.
+- Calendars outside of the database are read before the transaction and get at most five seconds, and less after a slow start (section 5.6).
 
 **Dinner** is what the tile shows: the dish, what goes with it, and for whom. When the meal planner hides the category, the answer says so.
 
@@ -261,7 +261,7 @@ All of these are rules and not certainties. The confirmation therefore always sa
 - **The answer** is the sentence of the command layer, as the dialog. Only the reading one also gives it back as a result, for other actions of a shortcut. Adding gives none: it has nothing to hand on.
 - **App Shortcuts.** One provider for the whole app, `app-target/OpenSlateShortcuts.swift`, with three phrases for each of the two. A build without `OPENSLATE_TEST_INTENT=1` gets the provider without the lines of the test intent; the config plugin takes them out. Later intents add their App Shortcuts to the same file.
 - **Nothing heard** (an empty text) is answered with "I didn't hear what to add." and is not kept, so that no card asks about it.
-- **Settings, Tasks & meals, Siri,** from iOS 17 on: the same phrases (a test compares them with the Swift file), a button to the Shortcuts app, what a HomePod needs, and every command that waits for a person, with the card of 5.2. It asks for no PIN, like that card. The setting "Say calendar and meals out loud" comes with S7.
+- **Settings, Tasks & meals, Siri,** from iOS 17 on: the same phrases (a test compares them with the Swift file), a button to the Shortcuts app, what a HomePod needs, and every command that waits for a person, with the card of 5.2. It asks for no PIN, like that card. Only the switch "Say calendar and meals out loud", which came with S7, does (section 5.6).
 - **Not decided by a build in a simulator:** Siri by voice, a HomePod, a locked device and the wall iPad. They are section 13.
 
 ### 5.5 What the sync after a write by voice decided (S6)
@@ -275,6 +275,51 @@ All of these are rules and not certainties. The confirmation therefore always sa
 - **A locked device.** After the first unlock everything that the run needs can be read. The database has the usual protection of iOS (until the first unlock), and the marker of the copied-device check is saved as `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`. Files of photos are not touched. If the marker cannot be read, the run ends before the first contact with iCloud, changes no device identifier, and leaves everything to the next normal run.
 - **Known limits.** If iOS suspended the app in the middle of an earlier run, a new command first waits for that run to end. It may then be sent only by the next run. In the same way, when the app is opened after iOS suspended a request off the screen, the first sync on the screen can wait for that request until the time limit of the transport ends it (`NATIVE_CALL_TIMEOUT_MS`, 4.5 minutes, if the native module does not end it earlier).
 - **Not decided by tests:** whether iCloud answers in time on a locked device, and how long a run takes there. That needs both devices (section 13).
+
+### 5.6 What events, today and dinner by voice decided (S7)
+
+**Three intents** in the app target. `AddEventIntent` takes one text, "What and when?". `ReadTodayIntent` and `ReadDinnerIntent` take nothing. Each has three phrases in `OpenSlateShortcuts.swift`, so the app has five App Shortcuts, and six with the test intent. iOS allows ten.
+
+**The conversation about an event** is `ios/SpokenEvent.swift`, in the pod, so it is tested on a Mac without Siri. The intent only gives it three functions: ask for words, ask for the yes, and bring the app to the screen.
+
+- `finish` of the bridge has a fifth argument, `question`: `confirm` with the token and the event as JSON, or `missing`. Swift does not understand what was said. It puts an answer behind the text, or in its place after `again`, and sends the command again.
+- After eight questions it stops, and the event waits on the card.
+
+**How the yes gets into the queue file.** There is one file for each command from the first word to the end, and its name keeps the same id.
+
+1. The first step saves the file and hands it to JavaScript. The answer is a question, so the file moves to `ask`, where nothing is ever added by itself.
+2. After an answer, the text of the same file is replaced with one rename. It stays in `ask`.
+3. After a yes, the run is registered first, so that no other pass can take the command. Then the text with `confirmed` replaces the old one, the file moves to `waiting`, and only then JavaScript gets it.
+
+| What happens | What is left | Events |
+|---|---|---|
+| The app ends, or the time runs out, before the yes | The card asks | none |
+| The app ends, or the time runs out, after the yes was saved | The next start adds it without a question. Siri says "I saved that. OpenSlate will add it when it opens next." | one |
+| Siri sends a command again that was done | The note of 4.2 finds the id: "That was already done." | one |
+| Somebody taps Add on the card before the yes, or in the same moment | One of the two runs has the claim. A yes that finds no file any more may not write | one |
+| All data is erased between the question and the yes | The file is gone, so the yes writes nothing | none |
+| Something changed in between, for example the time zone | The token does not fit. The event is read back again | none before the next yes |
+| The yes cannot be saved (the disk is full), and the event cannot be written now | The file without the yes stays, and Siri says that OpenSlate will ask | none before the next yes |
+
+When iOS runs the intent once more from the start, it is a new command with a new id. It is read back, so a second event needs a second yes.
+
+**No, silence and "Change it".**
+
+- A no deletes the file. Nothing is on the card afterwards, and the answer is "OK, I didn't add it."
+- iOS does not tell an app why there was no answer: "no", "cancel", a closed Siri and silence can look the same. So no answer counts as a no. Only when the question ends within one second, nobody can have heard it. Then the event stays, and the card asks.
+- While Siri asks, the card does not show the event. If Siri never comes back, the card shows it the next time the app comes to the screen, from two minutes later on, and always after a new start.
+- "Change it" is offered by voice **from iOS 26 on**, because a question with three answers and the way to bring the app to the screen exist from there. On iOS 17 to 25 Siri asks for a yes or a no. The card has a button **Change** on every version.
+- The form is `components/commands/EventToChangeForm.tsx`, one for the whole app. It opens over any screen, wakes the wall iPad from sleep mode, and waits until a sheet that is open is closed, so nothing that somebody types is lost. It has exactly the event that was read out, also 3:07, and saves like the form of the calendar.
+- The file stays until the form is saved. A form that is closed leaves the card. Before the form saves, the command is noted as started. If the app ends in the middle, the card therefore says to look into the calendar first.
+- Where the app cannot come to the screen, as with a HomePod, the answer is "Please open OpenSlate to change it.", and the card has the event.
+
+**The setting.** One switch on the Siri page, "Say calendar and meals out loud", off at first. When a PIN is set, each change asks for it, in both directions, and a PIN that cannot be read counts as set. It stores the word of section 5.3. The read back of an event does not need it, because the person has just said the event.
+
+**Locked or not** is read from iOS for each step (`isProtectedDataAvailable`) and sent as `true`, `false` or `null`. The command layer treats `null` as locked. Two limits come from iOS. A device without a passcode is never locked. And iOS tells an app about ten seconds after the screen was locked, so a question in these seconds is still answered.
+
+**Time.** The limit of 10 seconds counts for each step and not for the time in which a person thinks. The calendars have to be read 8 seconds after the question at the latest, and get at least one second. After a slow start that is less than five seconds, and the answer then says that some calendars could not be loaded. When nothing comes in time, a question is answered with "OpenSlate didn't answer. Nothing was changed."
+
+**Not decided by tests or a simulator:** what Siri takes as "Yes" by voice, how the question sounds on iPadOS 17, a HomePod, a device that is really locked, and the time on the wall iPad. They are section 13.
 
 ## 6. Who may do what
 
@@ -294,11 +339,11 @@ A speaker hears everybody in the room. The rules are therefore about the **devic
 - **PIN.** Today a delete needs the PIN on every device where one is set, and everyday changes do not. Voice follows exactly that. A PIN is never spoken.
 - **Children.** On the wall iPad a child can add by voice what it can add by touch, and no more. With their own iPhone, the rules of a personal device apply.
 - **Guests.** The HomePod treats a voice that it does not know as a guest, without Personal Requests [8]. Apple's guide also has a page about access for unrecognized people, which was not read. The device test must include a voice that is not recognized.
-- **The setting "Say calendar and meals out loud".** It is per device and lies in Settings, Siri. The choices are "Only when this device is unlocked" (the default) and "Also when it is locked", which includes a HomePod that uses the locked device. Groceries are not affected.
+- **The setting "Say calendar and meals out loud".** It is per device and lies in Settings, Siri. It is a switch. Off (the default) means only when this device is unlocked. On means also when it is locked, which includes a HomePod that uses the locked device. Groceries are not affected.
 - **Unlocked or locked.** An unlocked device may say the calendar and dinner, because somebody is using it. A locked device needs the setting, whatever speaker asked. A shared display that is locked is a locked device.
 - **How the app knows.** `isProtectedDataAvailable` tells whether the device is locked, if it has a passcode [28]. A lock that is not known counts as locked. `isVoiceOnly` exists from iOS 27 [29]. On an unlocked device it does not make a rule stricter. On a locked one it selects the column of the HomePod. Whether a request came from a HomePod is not told to the app by any interface that was found.
 - **A HomePod and the wall iPad.** A HomePod can use the wall iPad as its device, if a family sets My Location to it. The app then may not know which speaker asked, and the column of the wall iPad applies. The calendar and dinner are said, as they are on its screen. A change still needs the read back and a delete the confirmation, or the app when a PIN is set. The same is true for an unlocked iPhone. The answer to a read back or a confirmation may come from anybody in the room, so it must name the event.
-- **No private flag.** Events have no "private" mark in OpenSlate. A family that turns the setting on hears all titles. The setting says this in plain words.
+- **No private flag.** Events have no "private" mark in OpenSlate. A family that turns the setting on hears all titles.
 
 ## 7. Questions about people
 
@@ -518,6 +563,8 @@ S1 and S2 can be built at the same time. S14 and S15 are independent of everythi
 
 ### S7. Siri: add an event, what is on today, what is for dinner
 
+**Built.** Section 5.6 says how. The files are in `app-target/`, and what only a real device can show is in section 13.
+
 **What.** Three intents with their phrases and the setting "Say calendar and meals out loud" on the Siri page.
 
 **Files.** `apps/mobile/modules/openslate-commands/ios-app/{EventIntents,TodayIntents,OpenSlateShortcuts}.swift`; `apps/mobile/app/settings/siri.tsx`; the policy files.
@@ -652,6 +699,19 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 5. On the wall iPad: try Siri during a Guided Access session. If it does not work there, the family uses the HomePod or the iPhone in the kitchen.
 6. If the HomePod answers instead of the iPad: that is Apple's rule, a HomePod answers most requests first [37]. The button of the device reaches the device itself.
 
+**For events, today and dinner (S7)**
+
+Do the steps on the iPhone, and steps 1, 2, 4 and 6 on the wall iPad too. "Siri says" is what you should hear.
+
+1. Say "Hey Siri, add an event in OpenSlate". Siri asks "What and when?". Say "Dentist tomorrow at three". Siri reads the event with its day and time and asks "Shall I add it?". Say "Yes". Siri says "Added.". Look into the calendar: the event is there once.
+2. The same with "Test tomorrow at four", and say "No". Siri says "OK, I didn't add it." or just stops. Open OpenSlate: there is no event and no card.
+3. Say only "Dentist" after "What and when?". Siri asks for the day. Answer "Friday at ten", then "Yes".
+4. On iOS 26 or later: the same again, and say "Change it". OpenSlate opens the form with the event. Change the time and save. The event is there once, with the new time. On an older system Siri offers only yes and no.
+5. Lock the iPhone and wait 15 seconds. Say "What's on today in OpenSlate" and "What's for dinner in OpenSlate". Siri says "Please unlock your device for that." both times. Then turn on Settings, Tasks & meals, Siri, "Say calendar and meals out loud". If a PIN is set, the app asks for it. Lock the iPhone, wait 15 seconds, and ask again: now both are answered. Turn it off again if you do not want it.
+6. On the wall iPad, with OpenSlate on the screen and the setting off: ask both questions. Both are answered. Compare the first answer with the Today screen, on a day with an event from a calendar of the iPad. Then close OpenSlate in the app switcher and ask once more.
+7. Ask a HomePod both questions while your iPhone is locked, with the setting off and then on. Also add an event there, and answer "Yes".
+8. Say "Add an event in OpenSlate" with the iPhone locked. It is read back and added after "Yes", also with the setting off.
+
 **For the bridge:** add the Google account in the iOS settings, turn the calendar on in OpenSlate, choose it as the default calendar in Google Home, or link it in the Alexa app.
 
 ## 14. Risks
@@ -670,7 +730,7 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 
 The recommended answer is used unless the owner says otherwise.
 
-1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Recommended: no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
+1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Built as recommended (S7, section 5.6): no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
 2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Decided: yes (S6, section 5.5). Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy says so.
 3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone.
 
