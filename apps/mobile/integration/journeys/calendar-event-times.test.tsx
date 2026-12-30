@@ -4,6 +4,7 @@
  */
 import { expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
+import { typeLong } from '../harness/long-text'
 
 const LATE = '2026-12-01T23:10:00'
 
@@ -193,7 +194,7 @@ it('late in the evening, an end date picked on the start day stays there as All 
 async function editImported(app: App, text: string) {
   await app.press('Add to calendar')
   await app.answerAlert('Import events')
-  await app.type('Text to read for events', text)
+  await typeLong(app, 'Text to read for events', text)
   await app.press('Find events in the text')
   await app.press(/^Edit /)
 }

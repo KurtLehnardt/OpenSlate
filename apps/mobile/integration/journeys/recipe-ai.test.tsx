@@ -16,6 +16,7 @@ import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings'
 import { GOOD_ANSWER, PAYLOAD, answered, fakeWriter } from '../../lib/recipe-ideas/testing/fake-writer'
 import type { NewRecipeResult } from '../../lib/recipe-ideas/new-recipe'
 import type { RecipeAnswer } from '../../lib/ai/types'
+import { longText, typeLong } from '../harness/long-text'
 
 const family =
   (settings: unknown): SeedFn =>
@@ -94,19 +95,19 @@ describe('journey 11: the review of a generated recipe', () => {
     await open(app, WITH_PASTE)
     await app.press(TICK)
     const lines = WITH_PASTE.ingredients.join('\n')
-    await app.type('Ingredients, one per line', `${lines}\n1 cup granola`)
+    await typeLong(app, 'Ingredients, one per line', `${lines}\n1 cup granola`)
     expect(app.screen.has('Check these ingredients (3)')).toBe(true)
     expect(canSave(app)).toBe(false)
 
     await app.press(TICK)
-    await app.type('Instructions, one step per line', `${WITH_PASTE.steps.join('\n')}\nTop with peanuts.`)
+    await typeLong(app, 'Instructions, one step per line', `${WITH_PASTE.steps.join('\n')}\nTop with peanuts.`)
     expect(app.screen.has('This recipe contains peanut, which your family leaves out: "Top with peanuts."')).toBe(true)
     expect(app.screen.queryByLabel(TICK)).toBeNull()
     expect(canSave(app)).toBe(false)
     expect(recipes(app)).toEqual([])
 
-    await app.type('Instructions, one step per line', WITH_PASTE.steps.join('\n'))
-    await app.type('Ingredients, one per line', GOOD_ANSWER.ingredients.join('\n'))
+    await typeLong(app, 'Instructions, one step per line', WITH_PASTE.steps.join('\n'))
+    await typeLong(app, 'Ingredients, one per line', GOOD_ANSWER.ingredients.join('\n'))
     // Nothing is left to look at, and the family's rules still need a person.
     expect(app.screen.has(/Check these ingredients/)).toBe(false)
     expect(app.screen.has('Check them for: peanut.')).toBe(true)
@@ -114,7 +115,7 @@ describe('journey 11: the review of a generated recipe', () => {
     await app.press(TICK)
     expect(canSave(app)).toBe(true)
     // A tick is for the text that was read.
-    await app.type('Instructions, one step per line', `${WITH_PASTE.steps.join('\n')}\nServe warm.`)
+    await typeLong(app, 'Instructions, one step per line', `${WITH_PASTE.steps.join('\n')}\nServe warm.`)
     expect(canSave(app)).toBe(false)
     await app.press(TICK)
     await app.press('Save recipe')
@@ -245,7 +246,7 @@ describe('journey 11: the review of a generated recipe', () => {
     expect(app.screen.has('OpenSlate removed a storage tip.')).toBe(true)
     expect(app.screen.has('OpenSlate cannot confirm that this is kosher. Add the tag yourself if it is.')).toBe(true)
     expect(app.screen.has('Check that they are: kosher.')).toBe(true)
-    expect((app.screen.getByLabel('Instructions, one step per line') as HTMLTextAreaElement).value).not.toContain('Store')
+    expect(longText(app, 'Instructions, one step per line')).not.toContain('Store')
     await app.press(TICK)
     await app.press('Save recipe')
     expect(recipes(app)).toMatchObject([{ tags: '[]', source: 'ai_generated' }])
