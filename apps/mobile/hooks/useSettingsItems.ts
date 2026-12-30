@@ -5,7 +5,6 @@ import { useHouseholdSyncFlags } from './useHouseholdSyncFlags'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { visibleItems, type SettingsCategory, type SettingsItem } from '../lib/settings/menu'
 import { siriAvailable } from '../lib/settings/siri'
-import { isPadDevice } from './useDeviceMode'
 import { useAiSettingsRow } from './useAiSettingsRow'
 import { useKrogerGroceryRow } from './useKrogerLabs'
 
@@ -13,7 +12,7 @@ import { useKrogerGroceryRow } from './useKrogerLabs'
  * A category's rows as this device shows them: live subtitles (profile,
  * household, version), the two Labs rows only while useKrogerGroceryRow() and
  * useAiSettingsRow() allow them, Household sharing only in a build that has household sync,
- * Today screen only on an iPad, and Siri only from iOS 17 on.
+ * and Siri only from iOS 17 on.
  */
 export function useSettingsItems(): (category: SettingsCategory) => SettingsItem[] {
   const { currentMember, household } = useHousehold()
@@ -26,7 +25,7 @@ export function useSettingsItems(): (category: SettingsCategory) => SettingsItem
   const householdName = household?.name ?? ''
 
   return useCallback(
-    (category: SettingsCategory) => visibleItems(category, { memberName, householdName, appVersion, krogerGroceryRow, aiRow, householdSyncRow, isPad: isPadDevice(), siriRow: siriAvailable(Platform.OS, Platform.Version) }),
+    (category: SettingsCategory) => visibleItems(category, { memberName, householdName, appVersion, krogerGroceryRow, aiRow, householdSyncRow, siriRow: siriAvailable(Platform.OS, Platform.Version) }),
     [memberName, householdName, appVersion, krogerGroceryRow, aiRow, householdSyncRow]
   )
 }

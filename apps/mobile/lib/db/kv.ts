@@ -226,6 +226,12 @@ export async function kvGet(d: Driver, key: KvKey): Promise<string | null> {
   return row?.value ?? null
 }
 
+/** Several values in one statement. A key that is not stored is missing. */
+export async function kvGetAll(d: Driver, keys: readonly KvKey[]): Promise<Partial<Record<KvKey, string>>> {
+  const rows = await d.all<{ key: KvKey; value: string | null }>(`SELECT key, value FROM kv WHERE key IN (${keys.map(() => '?').join(', ')})`, [...keys])
+  return Object.fromEntries(rows.filter((row) => row.value !== null).map((row) => [row.key, row.value]))
+}
+
 /**
  * Insert or overwrite. Upsert via ON CONFLICT (never the OR-REPLACE form).
  * Emits on the bus only when the row changed: the DO UPDATE is skipped when

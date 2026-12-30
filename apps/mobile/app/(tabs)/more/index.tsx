@@ -26,6 +26,7 @@ import {
 } from '../../../components/settings/SettingsMenuSection'
 import { WallDisplaySection } from '../../../components/settings/WallDisplaySection'
 import { useSettingsItems } from '../../../hooks/useSettingsItems'
+import { useTodaySettings } from '../../../hooks/useTodaySettings'
 import {
   SETTINGS_CATEGORIES,
   categoryOfDetail,
@@ -36,6 +37,7 @@ import {
   type SettingsItem,
 } from '../../../lib/settings/menu'
 import { DETAIL_MIN_WIDTH } from '../../../lib/layout'
+import { TODAY_PATH } from '../../../lib/shell/route'
 import ProfileScreen from '../../settings/profile'
 import HouseholdSettingsScreen from '../../settings/household'
 import NotificationPreferencesScreen from '../../settings/notifications'
@@ -81,6 +83,7 @@ export default function MoreScreen() {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const itemsOf = useSettingsItems()
+  const { moreOnToday } = useTodaySettings()
   const [showMemberPicker, setShowMemberPicker] = useState(false)
   const [selected, setSelected] = useState<DetailKey>('profile')
   // Detail screens mount on first visit and then stay mounted (hidden), so
@@ -166,26 +169,19 @@ export default function MoreScreen() {
     }
   }
 
+  const backRow = (label: string, onPress: () => void) => (
+    <TouchableOpacity style={styles.backRow} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Back to ${label}`}>
+      <Ionicons name="chevron-back" size={20} color={colors.primary} accessibilityElementsHidden importantForAccessibility="no" />
+      <Text style={[styles.backLabel, { color: colors.primary }]}>{label}</Text>
+    </TouchableOpacity>
+  )
+
   const renderMenu = (split: boolean) => {
     const category = openCategory ? findSettingsCategory(openCategory) : undefined
     if (category) {
       return (
         <>
-          <TouchableOpacity
-            style={styles.backRow}
-            onPress={closeCategory}
-            accessibilityRole="button"
-            accessibilityLabel="Back to More"
-          >
-            <Ionicons
-              name="chevron-back"
-              size={20}
-              color={colors.primary}
-              accessibilityElementsHidden
-              importantForAccessibility="no"
-            />
-            <Text style={[styles.backLabel, { color: colors.primary }]}>More</Text>
-          </TouchableOpacity>
+          {backRow('More', closeCategory)}
           <Text ref={headingRef} style={styles.screenTitle} accessibilityRole="header">
             {category.title}
           </Text>
@@ -200,6 +196,8 @@ export default function MoreScreen() {
     const shownCategory = split ? categoryOfDetail(selected)?.id : undefined
     return (
       <>
+        {/* Without its tab this screen was opened from Today (or by a link), and leads back there. */}
+        {moreOnToday ? backRow('Today', () => router.navigate(TODAY_PATH as never)) : null}
         <Text ref={titleRef} style={styles.screenTitle} accessibilityRole="header">
           More
         </Text>

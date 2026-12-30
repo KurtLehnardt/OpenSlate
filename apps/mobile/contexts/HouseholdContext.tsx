@@ -15,7 +15,7 @@ import {
   type MemberSwitchGuard as SwitchGuard,
 } from '../lib/household/current-member'
 import { isPadDevice } from '../lib/is-pad'
-import { startsOnToday, WITHOUT_TODAY } from '../lib/today/settings'
+import { sameTodayDevice, startsOnToday, WITHOUT_TODAY, type TodayDevice } from '../lib/today/settings'
 import { todayDeviceAtStart } from '../lib/today/store'
 import { deviceTimeZone } from '../lib/wallclock'
 import { logError } from '../lib/logger'
@@ -145,9 +145,11 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       const [snapshot, today] = await Promise.all([loadHouseholdSnapshot(repos, d), todayDeviceAtStart(d, { isPad: isPadDevice() })])
       if (myRequest === 1) mark('household:loaded')
       if (isStale()) return
-      // Until the tabs read it themselves: their first frame then has the Today tab in its place. Not on an iPhone: there
-      // nothing reads it, so each write to kv would draw the calendar again.
-      if (today?.isPad && !queryClient.getQueryCache().find({ queryKey: TODAY_DEVICE_KEY })?.isActive()) queryClient.setQueryData(TODAY_DEVICE_KEY, today)
+      // Until the tabs read it themselves: their first frame then has the Today tab in its place. On an iPhone they never
+      // do (useTodaySettings), so what cannot be read at the start counts as not chosen there.
+      const known = queryClient.getQueryCache().find<TodayDevice>({ queryKey: TODAY_DEVICE_KEY })
+      const next = today ?? (isPadDevice() || known?.state.data ? null : WITHOUT_TODAY)
+      if (next && !known?.isActive() && !sameTodayDevice(known?.state.data, next)) queryClient.setQueryData(TODAY_DEVICE_KEY, next)
       // Keep the previous objects when nothing changed (same ids and
       // updated_at), so an unrelated kv emit does not re-render the tree.
       setHousehold((prev) => (sameVersion(prev, snapshot.household) ? prev : snapshot.household))

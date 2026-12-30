@@ -25,8 +25,11 @@ export interface TodayDevice {
   noticeSeen: boolean
 }
 
-/** A device without Today, and any device until its settings are read. */
+/** A personal iPhone whose owner never chose, and any device until its settings are read. */
 export const WITHOUT_TODAY: TodayDevice = { isPad: false, mode: 'personal', settings: {}, noticeSeen: true }
+
+/** Whether nothing changed, so that nobody has to be told. */
+export const sameTodayDevice = (a: TodayDevice | undefined, b: TodayDevice): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /** The stored JSON, or null when it is missing or broken. */
 function stored(raw: string | null | undefined): unknown {
@@ -51,9 +54,14 @@ function booleans<Name extends string>(raw: string | null | undefined, names: re
 
 export const parseTodaySettings = (raw: string | null | undefined): TodayDeviceSettings => booleans(raw, DEVICE_FIELDS)
 
-/** Whether the Today tab shows: on every iPad, unless it was turned off. An iPhone is not offered it yet (section 14, step 9). */
-export function showsToday({ isPad, settings }: TodayDevice): boolean {
-  return isPad && settings.show !== false
+/** Whether the Today tab shows: on every iPad and on a shared iPhone, unless somebody chose. */
+export function showsToday({ isPad, mode, settings }: TodayDevice): boolean {
+  return settings.show ?? (isPad || mode === 'shared')
+}
+
+/** Whether More is a button on Today and has no tab: on an iPhone that shows Today, whose bar has room for five. */
+export function moreIsOnToday(device: TodayDevice): boolean {
+  return !device.isPad && showsToday(device)
 }
 
 /** Whether the app opens on Today: on a shared display, unless somebody chose. Without its tab, never. */
@@ -61,15 +69,19 @@ export function startsOnToday(device: TodayDevice): boolean {
   return showsToday(device) && (device.settings.start ?? device.mode === 'shared')
 }
 
-/** Whether the app goes back to Today under the screensaver or sleep mode: on a shared display, unless somebody chose. */
+/** Whether the app goes back to Today under the screensaver or sleep mode: on a shared iPad, unless somebody chose. */
 export function goesBackToToday(device: TodayDevice): boolean {
-  return showsToday(device) && (device.settings.goBack ?? device.mode === 'shared')
+  return showsToday(device) && (device.settings.goBack ?? (device.isPad && device.mode === 'shared'))
 }
 
 /** Whether to say that the app now opens on Today: only where that is the default, until it is answered or chosen. */
 export function owesTodayNotice(device: TodayDevice): boolean {
   return startsOnToday(device) && device.settings.start === undefined && !device.noticeSeen
 }
+
+/** What the notice says: where the thing went that stood in Today's place. */
+export const todayNoticeText = (moreOnToday: boolean): string =>
+  moreOnToday ? 'New: Today. More is now the button at the top.' : 'New: Today. The calendar is the next tab.'
 
 /** The notice's "Open on Calendar". Today keeps its tab. */
 export const OPEN_ON_CALENDAR: TodayDeviceSettings = { start: false, goBack: false }

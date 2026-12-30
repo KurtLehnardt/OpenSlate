@@ -465,7 +465,8 @@ describe('where it is off, nothing changes', () => {
     ['"Go back to Today" off', { chosen: { goBack: false } }, 'ipad'],
     ['Today off', { chosen: { show: false } }, 'ipad'],
     ['a personal iPhone', { mode: 'personal' }, 'iphone'],
-    ['a shared iPhone, whatever is stored', { chosen: { show: true, goBack: true } }, 'iphone'],
+    ['a shared iPhone', {}, 'iphone'],
+    ['a personal iPhone with Today', { mode: 'personal', chosen: { show: true } }, 'iphone'],
   ] as const)('%s', async (_, setup, device) => {
     const app = await open(setup, { device: DEVICES[device] })
     await app.navigate('/list/shop')

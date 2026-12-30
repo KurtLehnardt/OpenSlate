@@ -10,7 +10,7 @@
 import type { Driver } from '../db/driver'
 import type { DeviceMode } from '../device-mode'
 import { effectiveDeviceMode } from '../device-mode-store'
-import { KV_KEYS, kvGet, kvSet } from '../db/kv'
+import { KV_KEYS, kvGet, kvGetAll, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 
@@ -108,15 +108,13 @@ export interface HouseholdSnapshot {
 
 /** Read-only: never writes, so refetching on a bus event cannot loop. */
 export async function loadHouseholdSnapshot(repos: Repos, d: Driver): Promise<HouseholdSnapshot> {
-  const [household, onboardingFlag] = await Promise.all([
-    repos.households.get(),
-    kvGet(d, KV_KEYS.onboardingComplete),
-  ])
-  const onboardingComplete = onboardingFlag === '1'
+  const [household, kv] = await Promise.all([repos.households.get(), kvGetAll(d, [KV_KEYS.onboardingComplete, KV_KEYS.currentMemberId])])
+  const onboardingComplete = kv[KV_KEYS.onboardingComplete] === '1'
   if (!household) {
     return { household: null, members: [], currentMember: null, onboardingComplete, memberChosen: false, currentMemberStored: false }
   }
-  const [members, storedId] = await Promise.all([repos.members.list(household.id), readCurrentMemberId(d)])
+  const storedId = kv[KV_KEYS.currentMemberId] ?? null
+  const members = await repos.members.list(household.id)
   return {
     household,
     members,

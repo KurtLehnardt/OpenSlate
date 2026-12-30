@@ -24,6 +24,7 @@ import { useAppTheme } from '../../theme'
 import { PartBoundary } from '../PartBoundary'
 import { AgendaCard } from './AgendaCard'
 import { AllDayChips, EventRow, linesOf, NowRow, type AgendaPart } from './AgendaRows'
+import { MoreButton } from './MoreButton'
 import { RetryingText } from './RetryingText'
 import { makeStyles, type TodayStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
@@ -64,16 +65,18 @@ function useMeasuredHeights(agenda: Agenda<CalendarEventData> | null): { heights
 interface TodayViewProps {
   /** Which tiles the family wants beside or below the agenda. Without any the agenda has the whole width. */
   tileSettings: TodayTileSettings
+  /** The header has the button to More, which has no tab on this device. */
+  more: boolean
 }
 
 /** The Today screen: date and time, the household's day and the tiles (docs/specs/today-screen.md). */
-export function TodayView({ tileSettings }: TodayViewProps) {
+export function TodayView({ tileSettings, more }: TodayViewProps) {
   const clock = useNewTodayClock()
   const { tiles, leftOut } = useShownTiles(tileSettings, clock)
   // The agenda is read and drawn in a part of its own: what goes wrong there leaves the date and the tiles.
   return (
-    <PartBoundary scope="today-agenda" Watch={TodayRetry} fallback={<WithoutAgenda clock={clock} tiles={tiles} />}>
-      <WithAgenda clock={clock} tiles={tiles} leftOut={leftOut} />
+    <PartBoundary scope="today-agenda" Watch={TodayRetry} fallback={<WithoutAgenda clock={clock} tiles={tiles} more={more} />}>
+      <WithAgenda clock={clock} tiles={tiles} more={more} leftOut={leftOut} />
     </PartBoundary>
   )
 }
@@ -81,22 +84,23 @@ export function TodayView({ tileSettings }: TodayViewProps) {
 interface PageProps {
   clock: TodayClock
   tiles: readonly TodayTile[]
+  more: boolean
 }
 
-function WithAgenda({ clock, tiles, leftOut }: PageProps & { leftOut?: ShownTile['leftOut'] }) {
+function WithAgenda({ clock, tiles, more, leftOut }: PageProps & { leftOut?: ShownTile['leftOut'] }) {
   const { today, content } = useTodayAgenda(clock, leftOut)
-  return <TodayPage clock={clock} tiles={tiles} today={today} content={content} />
+  return <TodayPage clock={clock} tiles={tiles} more={more} today={today} content={content} />
 }
 
 const BROKEN = { state: 'broken' } as const
 
 /** The page with a line where the agenda would be. It reads no event. */
-function WithoutAgenda({ clock, tiles }: PageProps) {
+function WithoutAgenda({ clock, tiles, more }: PageProps) {
   useClockRuns(clock)
-  return <TodayPage clock={clock} tiles={tiles} today={useHouseholdToday()} content={BROKEN} />
+  return <TodayPage clock={clock} tiles={tiles} more={more} today={useHouseholdToday()} content={BROKEN} />
 }
 
-function TodayPage({ clock, tiles, today, content }: PageProps & { today: string; content: TodayAgenda | typeof BROKEN }) {
+function TodayPage({ clock, tiles, more, today, content }: PageProps & { today: string; content: TodayAgenda | typeof BROKEN }) {
   const router = useRouter()
   const { colors } = useAppTheme()
   const { formatHHmm } = useTimeFormat()
@@ -112,7 +116,8 @@ function TodayPage({ clock, tiles, today, content }: PageProps & { today: string
     setMeasured((was) => (was?.width === width && was.height === height ? was : { width, height }))
   }, [])
   const { width, height } = measured ?? {
-    width: tabWidth,
+    // An iPhone on its side has the Dynamic Island at one of them; beside the rail there is nothing to keep clear of.
+    width: tabWidth - (beside ? 0 : insets.left + insets.right),
     height: window.height - insets.top - (beside ? 0 : TAB_BAR_HEIGHT + insets.bottom),
   }
 
@@ -182,8 +187,8 @@ function TodayPage({ clock, tiles, today, content }: PageProps & { today: string
           ]}
         >
           <View onLayout={measure(HEADER_KEY)}>
-            <PartBoundary scope="today-header" Watch={TodayRetry} fallback={<TodayText style={styles.messageText}>The date could not be shown.</TodayText>}>
-              <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
+            <PartBoundary scope="today-header" Watch={TodayRetry} fallback={<WithoutHeader styles={styles} more={more} />}>
+              <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} withMore={more} />
             </PartBoundary>
           </View>
           <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
@@ -206,6 +211,16 @@ function TodayPage({ clock, tiles, today, content }: PageProps & { today: string
         </ScrollView>
       </TodayToasts>
     </View>
+  )
+}
+
+/** The button to More stays: there is no other way to the settings. */
+function WithoutHeader({ styles, more }: { styles: TodayStyles; more: boolean }) {
+  return (
+    <>
+      <TodayText style={styles.messageText}>The date could not be shown.</TodayText>
+      {more ? <MoreButton /> : null}
+    </>
   )
 }
 

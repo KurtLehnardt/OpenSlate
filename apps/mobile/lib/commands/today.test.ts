@@ -18,7 +18,7 @@ vi.mock('expo-calendar', () => ({
 }))
 
 const { BACKUP_KV_KEYS, eraseAll, exportJson } = await import('../db/backup')
-const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
+const { KV_KEYS, kvGet, kvRemove, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')
 const { EVENTS_WAIT_MS, eventsWait } = await import('./agenda')
 const { loadOutLoud, saveOutLoud } = await import('./settings')
@@ -166,7 +166,12 @@ it('a device without the Today screen has no dinner tile, so the dinner is in th
   await saveTodaySettings(db, { show: false })
   expect(await agenda()).toBe(said)
   await saveTodaySettings(db, { show: true })
+  // An iPhone has it only when it was turned on.
   isPad = false
+  expect(await agenda()).toBe('Nothing is planned for today.')
+  await saveTodaySettings(db, { show: false })
+  expect(await agenda()).toBe(said)
+  await kvRemove(db, KV_KEYS.todayDevice)
   expect(await agenda()).toBe(said)
 })
 

@@ -4,7 +4,8 @@
  * 'today.tiles' says what the family wants to see, so it is in BACKUP_KV_KEYS.
  */
 import type { Driver } from '../db/driver'
-import { KV_KEYS, kvGet, kvSet, kvSetQuietly } from '../db/kv'
+import { KV_KEYS, kvGet, kvGetAll, kvSet, kvSetQuietly } from '../db/kv'
+import { defaultDeviceMode, parseDeviceMode } from '../device-mode'
 import { effectiveDeviceMode } from '../device-mode-store'
 import { logError } from '../logger'
 import {
@@ -30,9 +31,20 @@ export async function saveTodaySettings(d: Driver, changes: TodayDeviceSettings)
   })
 }
 
-/** Everything that decides about Today on this device. It only reads. An iPhone is not offered Today, so there it reads nothing. */
+/**
+ * Everything that decides about Today on this device. It only reads. On an iPhone, where nearly nobody turns Today on,
+ * that is one statement: HouseholdContext runs it at each change of kv.
+ */
 export async function loadTodayDevice(d: Driver, { isPad }: { isPad: boolean }): Promise<TodayDevice> {
-  if (!isPad) return WITHOUT_TODAY
+  if (!isPad) {
+    const kv = await kvGetAll(d, [KV_KEYS.todayDevice, KV_KEYS.deviceMode, KV_KEYS.todayNotice])
+    return {
+      isPad,
+      mode: parseDeviceMode(kv[KV_KEYS.deviceMode]) ?? defaultDeviceMode(isPad),
+      settings: parseTodaySettings(kv[KV_KEYS.todayDevice]),
+      noticeSeen: KV_KEYS.todayNotice in kv,
+    }
+  }
   const [settings, mode, notice] = await Promise.all([loadTodaySettings(d), effectiveDeviceMode(d, { isPad }), kvGet(d, KV_KEYS.todayNotice)])
   return { isPad, mode, settings, noticeSeen: notice !== null }
 }

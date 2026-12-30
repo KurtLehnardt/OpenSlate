@@ -27,7 +27,7 @@ export default function TabLayout() {
   const tabContentWidth = sidebar ? contentWidth(width, RAIL_WIDTH) : width
   // Always registered, so a link to it finds a screen. Without its tab it stands last: the first route is where Back
   // leads from another tab, and that must stay the calendar.
-  const { show: showToday } = useTodaySettings()
+  const { show: showToday, moreOnToday } = useTodaySettings()
   const today = (
     <Tabs.Screen
       key="today"
@@ -114,6 +114,8 @@ export default function TabLayout() {
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="cog" size={size} color={color} />
             ),
+            // An iPhone has room for five tabs. With Today, More is a button there; links still find the screen.
+            href: moreOnToday ? null : undefined,
           }}
         />
         {showToday ? [] : [today]}

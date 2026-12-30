@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native'
-import { BAR_WIDTH, BUTTON_PADDING, CARD_DETAIL_GAP, CARD_TITLE_GAP, lineHeight, NOW_BORDER, ROW_GAP, type TodayMetrics } from '../../lib/today/layout'
+import { BAR_WIDTH, BUTTON_PADDING, CARD_DETAIL_GAP, CARD_TITLE_GAP, HEADER_GAP, lineHeight, NOW_BORDER, ROW_GAP, type TodayMetrics } from '../../lib/today/layout'
 import { MIN_TAP_TARGET, type Palette } from '../../theme'
 
 const type = (fontSize: number) => ({ fontSize, lineHeight: lineHeight(fontSize) })
@@ -11,12 +11,14 @@ const type = (fontSize: number) => ({ fontSize, lineHeight: lineHeight(fontSize)
 export function makeStyles(colors: Palette, m: TodayMetrics) {
   return StyleSheet.create({
     // The header. Its text has its limits applied already, so it is not scaled again.
-    header: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: m.headerHeight },
+    header: { flexDirection: 'row', alignItems: 'center', gap: HEADER_GAP, minHeight: m.headerHeight },
     // What stands left of the clock: the date, and the forecast beside or below it.
-    whenBeside: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 16 },
+    whenBeside: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: HEADER_GAP },
     whenBelow: { flex: 1, alignItems: 'flex-start' },
     dateBeside: { flex: 1 },
     dateBelow: { alignSelf: 'stretch' },
+    // The date with the button to More at its right, on an iPhone.
+    dateLine: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: HEADER_GAP },
     date: { ...type(m.dateSize), fontWeight: '700' },
     away: { ...type(m.size.second) },
     clock: { ...type(m.clockSize), fontWeight: '700', letterSpacing: -0.5 },
