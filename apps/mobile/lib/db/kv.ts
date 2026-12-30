@@ -234,11 +234,19 @@ export async function kvGet(d: Driver, key: KvKey): Promise<string | null> {
  * may itself write kv, so an unconditional emit could loop.
  */
 export async function kvSet(d: Driver, key: KvKey, value: string): Promise<void> {
+  if (await kvSetQuietly(d, key, value)) emit(KV_TABLE)
+}
+
+/**
+ * kvSet without the emit, for a value that no screen shows: every open screen would read its settings again for nothing.
+ * Resolves true when the value changed.
+ */
+export async function kvSetQuietly(d: Driver, key: KvKey, value: string): Promise<boolean> {
   const { changes } = await d.run(
     'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE kv.value IS NOT excluded.value',
     [key, value]
   )
-  if (changes > 0) emit(KV_TABLE)
+  return changes > 0
 }
 
 /** Resolves true when a value was removed. */

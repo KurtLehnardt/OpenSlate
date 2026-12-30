@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 1, a plan. Nothing in this document is built yet.
+Issue: #512. Status: phase 1 has begun. The command layer with adding to and hearing the groceries is built (S2, section 5.1). It has no voice yet: the link to Siri is the work of S1, S4 and S5. What is not described in section 5.1 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -40,7 +40,7 @@ These are the phrases of the first phases. The words in *italics* are a second s
 
 | Phase | Said | Answer |
 |---|---|---|
-| 2 | "Add to groceries in OpenSlate" - "What should I add?" - *"Milk and eggs"* | "Added milk and eggs to Groceries." |
+| 2 | "Add to groceries in OpenSlate" - "What should I add?" - *"Milk and eggs"* | "Added 2 things to Groceries: milk and eggs." |
 | 2 | "Add an event in OpenSlate" - "What and when?" - *"Dentist tomorrow at three"* | "Dentist, tomorrow at 3 PM. Shall I add it?" - *"Yes"* - "Added." |
 | 2 | "What's on today in OpenSlate" | "Three things today. Next is soccer at 4 PM." |
 | 2 | "What's for dinner in OpenSlate" | "Tacos, with green salad." |
@@ -166,11 +166,25 @@ Rules of the layer:
 - Groceries go to the list that the app already uses for meal plans. If there is none, `Groceries` is created, as the app does today.
 - "Add to the store cart" is a grocery item first. Choosing the product and sending it to Kroger stays in the app, because it needs a choice of a person and a sign-in that is readable only on an unlocked device. The answer says so.
 
+### 5.1 What the first commands decided (S2)
+
+- **"And".** Commas, semicolons and line breaks separate two items. "And" separates them too, except in four cases: inside a name of a short list ("macaroni and cheese", "half and half"); after words that only describe what follows ("red and green peppers"); in an amount ("one and a half pounds", "a pound and a half of ground beef", "one hundred and fifty grams"); and in what a product is free of ("peanut and tree nut free granola", "nut, dairy and gluten free bread"), because otherwise the allergen itself would be on the list. "&" never separates. The rules and the lists are in `split.ts`.
+- **How a wrong split is heard.** The names alone do not tell it: "milk and eggs" sounds the same as one item and as two. The answer therefore says the number when there are several items, or when one name contains "and": "Added 2 things to Groceries: milk and eggs.", "Added one thing to Groceries: macaroni and cheese." One plain item is "Added milk to Groceries."
+- **An item that is already on the list,** open or checked off, gets a line of its own, exactly as when it is typed. Nothing is merged and no check mark is removed. "Organize" merges.
+- **Which list.** The one of the meal plan settings, else the default shopping list, else the first shopping list. Without one, adding makes `Groceries`; a question makes nothing.
+- **A long list** is answered with the number of things and the first five names, in the order of the screen.
+- **The transaction** holds everything from the first read to the note. The claim is asked within it, directly before the first write. It must answer at once, because nothing else in the app can use the database in the meantime.
+- **The note** keeps the newest 1,000 ids, without a limit of time, so that a clock that was wrong for a while cannot bring a command back. The queue brings a command back without a question for 7 days. Writing the note does not announce a change to the open screens: none of them shows it.
+- **The file in the queue.** Each result says what to do with it: delete it, keep it, ask a person, or set it aside. When something that adds is kept, the sentence is always "I saved that. OpenSlate will add it when it opens next.", because "Nothing was changed" would make a person say it again. When a rule refuses something that adds, a person is asked in the app. A question, a change and a delete are never kept.
+- **Claim and keep.** When the advice is to keep the command, the native side must release its claim. Otherwise the next run cannot claim it, and it is never added.
+- **Never an exception.** Whatever goes wrong, the result is a sentence and an advice. A command that cannot be understood, also one with a time zone that does not exist, is set aside.
+- **Place.** The lock decides which column of section 6 counts, not the speaker. Unlocked: the column of the unlocked iPhone, or of the wall iPad for a shared display. Locked, or the lock is not known: the column of the locked iPhone, also for a shared display. Locked and known to be voice only (iOS 27): the column of the HomePod. Groceries are allowed everywhere, so this has no effect before S3 and S8.
+
 ## 6. Who may do what
 
 A speaker hears everybody in the room. The rules are therefore about the **device**, not about the voice.
 
-| Action | Own iPhone, unlocked | Own iPhone, locked | HomePod | Wall iPad |
+| Action | Own iPhone, unlocked | A locked device | HomePod with a locked device | Wall iPad, unlocked |
 |---|---|---|---|---|
 | Add a grocery item | yes | yes | yes, recognized voice | yes |
 | Add an event | yes, after a confirmation | yes, after a confirmation | the same | the same |
@@ -184,8 +198,10 @@ A speaker hears everybody in the room. The rules are therefore about the **devic
 - **PIN.** Today a delete needs the PIN on every device where one is set, and everyday changes do not. Voice follows exactly that. A PIN is never spoken.
 - **Children.** On the wall iPad a child can add by voice what it can add by touch, and no more. With their own iPhone, the rules of a personal device apply.
 - **Guests.** The HomePod treats a voice that it does not know as a guest, without Personal Requests [8]. Apple's guide also has a page about access for unrecognized people, which was not read. The device test must include a voice that is not recognized.
-- **The setting "Say calendar and meals out loud".** It is per device and lies in Settings, Siri. The choices are "Only when this device is unlocked" (the default on personal devices) and "Also when it is locked and on HomePod". Groceries are not affected.
-- **How the app knows.** `isProtectedDataAvailable` tells whether the device is locked, if it has a passcode [28]. `isVoiceOnly` exists from iOS 27 [29]. Whether a request came from a HomePod is not told to the app by any interface that was found. If it cannot be known, the stricter rule applies.
+- **The setting "Say calendar and meals out loud".** It is per device and lies in Settings, Siri. The choices are "Only when this device is unlocked" (the default) and "Also when it is locked", which includes a HomePod that uses the locked device. Groceries are not affected.
+- **Unlocked or locked.** An unlocked device may say the calendar and dinner, because somebody is using it. A locked device needs the setting, whatever speaker asked. A shared display that is locked is a locked device.
+- **How the app knows.** `isProtectedDataAvailable` tells whether the device is locked, if it has a passcode [28]. A lock that is not known counts as locked. `isVoiceOnly` exists from iOS 27 [29]. On an unlocked device it does not make a rule stricter. On a locked one it selects the column of the HomePod. Whether a request came from a HomePod is not told to the app by any interface that was found.
+- **A HomePod and the wall iPad.** A HomePod can use the wall iPad as its device, if a family sets My Location to it. The app then may not know which speaker asked, and the column of the wall iPad applies. The calendar and dinner are said, as they are on its screen. A change still needs the read back and a delete the confirmation, or the app when a PIN is set. The same is true for an unlocked iPhone. The answer to a read back or a confirmation may come from anybody in the room, so it must name the event.
 - **No private flag.** Events have no "private" mark in OpenSlate. A family that turns the setting on hears all titles. The setting says this in plain words.
 
 ## 7. Questions about people
@@ -265,7 +281,7 @@ The calendar bridge needs **no code**. It needs one help page (issue S14).
 |---|---|---|---|
 | iPhone with iOS 27 | All phrases, also locked (family matters by setting) | One-sentence groceries and events, change, delete | "What is X doing" |
 | Wall iPad, 6th generation, iPadOS 17 | All phrases. Whether Siri answers during a Guided Access session was not found and must be tried | Change and delete with fixed phrases. No Siri AI on this device | The same phrase |
-| HomePod | Groceries and adding events. Reading the calendar only by setting | No change and no delete. Natural sentences on HomePod mini 2: not found for apps of others | Only by setting |
+| HomePod | Groceries and adding events. Reading the calendar only by setting while the device it uses is locked | No change and no delete while that device is locked. Natural sentences on HomePod mini 2: not found for apps of others | Only by setting |
 | Shortcuts app | All actions as building blocks | More actions | The action |
 | Google and Alexa speakers | The calendar bridge (S14) | - | - |
 
@@ -412,7 +428,7 @@ S1 and S2 can be built at the same time. S14 and S15 are independent of everythi
 
 **Accepted when**
 - The event is read back and added only after "yes". "No" writes nothing. "Change it" opens the form with the values.
-- With the setting off, a locked iPhone and a HomePod give no title, no number of events and no dish. They say "Please unlock your device for that."
+- With the setting off, a locked device gives no title, no number of events and no dish, also when a HomePod asked. They say "Please unlock your device for that."
 - With the setting on, they answer. Changing the setting on a device with a PIN asks for the PIN.
 - On the wall iPad both questions work without a setting.
 - The answer for today was compared with the Today screen on the real iPad, including an event of a device calendar while the app was not running.
@@ -445,7 +461,7 @@ S1 and S2 can be built at the same time. S14 and S15 are independent of everythi
 **Accepted when**
 - These intents require an unlocked device.
 - The way into the app works with iPadOS 17 (`ForegroundContinuableIntent`) and with iOS 26 and later (`supportedModes`).
-- On a HomePod the answer is "Please use your phone or the iPad for that."
+- On a HomePod that uses a locked device nothing is changed. The answer is "Please use your phone for that." when iOS tells that the request is voice only, else "Please unlock your device for that."
 - Every row of the table in section 6 was tried on a device, with and without a PIN, and the result is in the pull request.
 
 **Tier** opus. **Migration** no. **Native rebuild** yes. **Owner by hand:** try a delete with a PIN on both devices.
@@ -558,7 +574,7 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 
 The recommended answer is used unless the owner says otherwise.
 
-1. **May Siri say your calendar and dinner out loud when the phone is locked, or on a HomePod?** Recommended: no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
+1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Recommended: no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
 2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Recommended: yes. Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy will say so.
 3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone.
 
