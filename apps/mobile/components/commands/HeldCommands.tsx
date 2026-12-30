@@ -2,6 +2,7 @@ import React, { useState, useSyncExternalStore } from 'react'
 import { AccessibilityInfo, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { MIN_TAP_TARGET, useAppTheme } from '../../theme'
 import { Text } from '../ui/Text'
+import type { HeldStep } from '../../lib/commands/bridge'
 import { heldCommands } from './commandRuntime'
 
 /**
@@ -13,17 +14,17 @@ export function HeldCommands() {
   const { colors, accent } = useAppTheme()
   const all = useSyncExternalStore(heldCommands.subscribe, heldCommands.get)
   const [busy, setBusy] = useState(false)
-  /** Why the one on the screen could not be added. */
-  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null)
+  /** Why the one on the screen could not be added, or what has to be read first. Then Add goes on with `next`. */
+  const [problem, setProblem] = useState<{ id: string; text: string; next?: HeldStep } | null>(null)
   const first = all[0]
   if (!first) return null
 
   const add = async () => {
     if (busy) return
     setBusy(true)
-    const { done, sentence } = await heldCommands.add(first.id)
+    const { done, sentence, next } = await heldCommands.add(first.id, problem?.id === first.id ? problem.next : undefined)
     setBusy(false)
-    setProblem(done ? null : { id: first.id, text: sentence })
+    setProblem(done ? null : { id: first.id, text: sentence, next })
     AccessibilityInfo.announceForAccessibility(sentence)
   }
 

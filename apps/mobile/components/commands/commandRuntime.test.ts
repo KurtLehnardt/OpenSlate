@@ -19,6 +19,7 @@ vi.mock('expo-calendar', () => ({ getCalendarPermissionsAsync: async () => ({ st
 vi.mock('expo', () => ({ requireOptionalNativeModule: () => null }))
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
 vi.mock('../../lib/db/client', () => ({ getDb: app.getDb }))
+vi.mock('../../lib/notifications/run', () => ({ rescheduleNotifications: async () => undefined }))
 
 let runtime: typeof import('./commandRuntime')
 let commands: typeof import('../../modules/openslate-commands')
@@ -174,6 +175,28 @@ describe('what a person has to see', () => {
     runtime.heldCommands.discard(id(1))
     expect(runtime.heldCommands.get()).toEqual([])
     expect(q.files).toEqual([])
+  })
+})
+
+describe('an event on the card', () => {
+  const event = (n: number, createdAt: string) =>
+    JSON.stringify({ version: 1, id: id(n), command: { kind: 'event.add', title: 'Call', start: '2030-01-05T20:00:00Z' }, createdAt, timeZone: 'America/New_York', source: 'siri', locked: true, voiceOnly: null })
+
+  it('has the time of the household and the time format of the device, and Add adds it', async () => {
+    await db.exec("UPDATE households SET timezone = 'America/Denver'")
+    await db.exec("INSERT INTO kv (key, value) VALUES ('time_format', '24h') ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+    q.put(id(1), event(1, new Date().toISOString()))
+    app.state = 'active'
+    runtime.startCommandRuntime(module)
+    await settled()
+    expect(runtime.heldCommands.get()).toMatchObject([{ id: id(1), question: 'Add Call, Saturday, January 5, 2030, at 13:00?' }])
+    const first = await runtime.heldCommands.add(id(1))
+    // The device is in New York, so the time zone is said first.
+    expect(first).toMatchObject({ done: false, sentence: expect.stringContaining('Mountain Time') })
+    expect(await runtime.heldCommands.add(id(1), first.next)).toMatchObject({ done: true })
+    await settled()
+    expect(await db.all('SELECT start_time FROM events')).toEqual([{ start_time: '2030-01-05T13:00:00' }])
+    expect(runtime.heldCommands.get()).toEqual([])
   })
 })
 

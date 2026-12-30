@@ -32,6 +32,7 @@ export interface Confirmation {
   /** Everything that the yes is about. If any of it is different the next time, the person is asked again. */
   about: unknown
   event?: EventDraft
+  warns?: true
 }
 
 /**

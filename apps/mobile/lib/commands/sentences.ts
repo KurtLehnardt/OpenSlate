@@ -93,6 +93,8 @@ export const SAY = {
   savedToAsk: 'I saved that. OpenSlate will ask you about it when it opens next.',
   /** It was started, and nobody knows whether it was done. */
   unsure: "I'm not sure that worked. Please check in OpenSlate.",
+  /** The same in the app, where a person can look. After it, Add adds the event again. */
+  maybeThere: 'This may already be in your calendar. Please look there first. Add it again?',
   /** For everything that does not. */
   failed: "That didn't work. Nothing was changed.",
 } as const

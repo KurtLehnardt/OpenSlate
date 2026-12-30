@@ -106,7 +106,7 @@ describe('what is read out', () => {
   ])('%j', async (said, words) => {
     const result = await say(said)
     expect(result).toEqual({
-      outcome: { kind: 'confirm', sentence: words, token: expect.stringMatching(/^[0-9a-f]{32}$/), event: expect.any(Object) },
+      outcome: { kind: 'confirm', sentence: words, token: expect.stringMatching(/^[0-9a-f]{32}$/), event: expect.any(Object), ...(words.includes('already passed') && { warns: true }) },
       wrote: false,
       queue: 'ask',
     })

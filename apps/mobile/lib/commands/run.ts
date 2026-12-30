@@ -171,9 +171,9 @@ async function apply(
   if ('outcome' in decision) return { outcome: decision.outcome, wrote: false, queue: handler.adds && decision.outcome.kind === 'failed' ? 'aside' : over }
   if (verdict === 'confirm') {
     if (!decision.confirm) return refused(verdict)
-    const { sentence, about, event } = decision.confirm
+    const { sentence, about, event, warns } = decision.confirm
     const token = confirmationToken(id, command.kind, about)
-    if (command.confirmed !== token) return { outcome: { kind: 'confirm', sentence, token, ...(event && { event }) }, wrote: false, queue: over }
+    if (command.confirmed !== token) return { outcome: { kind: 'confirm', sentence, token, ...(event && { event }), ...(warns && { warns }) }, wrote: false, queue: over }
   }
 
   at('claim')

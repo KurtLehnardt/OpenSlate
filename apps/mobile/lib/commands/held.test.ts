@@ -23,6 +23,43 @@ describe('describeHeld', () => {
     expect(describeHeld(file(add(items), days), NOW)).toEqual({ id: ID, question, when, canAdd: true })
   })
 
+  const CLOCK = { zone: 'America/New_York', format: '12h' as const }
+  const event = (command: object, clock: typeof CLOCK | null = CLOCK, daysAgo = 0) => describeHeld(file({ kind: 'event.add', ...command }, daysAgo), NOW, clock)
+
+  it.each([
+    [{ text: 'Dentist tomorrow at three' }, 'Add Dentist, tomorrow, Wednesday, December 30, at 3 PM?'],
+    [{ text: 'Soccer on Friday from four to five' }, 'Add Soccer, Friday, January 1, 2027, from 4 to 5 PM?'],
+    [{ text: "Grandma's birthday on May 3" }, "Add Grandma's birthday, Monday, May 3, 2027, all day?"],
+    [{ title: 'Dentist', start: '2026-12-30T15:00', text: null }, 'Add Dentist, tomorrow, Wednesday, December 30, at 3 PM?'],
+  ])('an event is named with its day and its time: %j', (command, question) => {
+    expect(event(command)).toMatchObject({ question, canAdd: true, when: 'You said this today.' })
+  })
+
+  it('it keeps the day that was meant, in the time zone of the household', () => {
+    expect(event({ text: 'Dentist tomorrow at three' }, CLOCK, 2)).toMatchObject({
+      question: 'Add Dentist, yesterday, Monday, December 28, at 3 PM?', event: { title: 'Dentist', start: '2026-12-28T15:00:00', end: '2026-12-28T16:00:00', allDay: false },
+    })
+    const call = { title: 'Call', start: '2026-12-30T20:00:00Z' }
+    expect(event(call, { zone: 'America/Denver', format: '12h' }).question).toBe('Add Call, tomorrow, Wednesday, December 30, at 1 PM?')
+    // Before the settings were read, the time zone of the command.
+    expect(event(call, null).event?.start).toBe('2026-12-30T15:00:00')
+  })
+
+  it.each([
+    [{ text: 'Dentist' }, 'This could not be added: “Dentist”'],
+    [{ text: 'Party tomorrow evening' }, 'This could not be added: “Party tomorrow evening”'],
+    [{ start: 'soon', confirmed: 'abc', title: 'Dentist' }, 'This could not be added: “Dentist”'],
+  ])('an event without everything that it needs cannot be added with a tap: %j', (command, question) => {
+    expect(event(command)).toEqual({ id: ID, question, when: 'You said this today.', canAdd: false })
+  })
+
+  it.each([
+    ['dinner.read', 'A question about dinner was not answered.'],
+    ['agenda.read', 'A question about today was not answered.'],
+  ])('%s has nothing to add', (kind, question) => {
+    for (const place of ['ask', 'aside'] as const) expect(describeHeld(file({ kind }, 0, place), NOW)).toMatchObject({ question, canAdd: false })
+  })
+
   it('what is set aside says what it was, and cannot be added', () => {
     expect(describeHeld(file(add('milk\n and  eggs'), 2, 'aside'), NOW)).toEqual({
       id: ID, question: 'This could not be added: “milk and eggs”', when: 'You said this 2 days ago.', canAdd: false,

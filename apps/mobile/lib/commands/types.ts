@@ -66,14 +66,15 @@ export interface EventDraft {
  * Every one has a sentence to say. `choose` and `open` are for the commands that follow (section 5).
  *
  * `confirm`: nothing was written. After a yes, the same command comes again, with the same id and with `token` as its
- * `confirmed`. `event` is what the form shows when a person wants to change it first.
+ * `confirmed`. `event` is what the form shows when a person wants to change it first. `warns`: the sentence says more than
+ * the event, which a person has to know: it has passed, it goes into another calendar, or its times are of another zone.
  * `missing`: nothing was written, because something was not said. For `title`, `day` and `time` the answer goes behind the
  * text, after a comma. For `again` the whole text is said anew.
  */
 export type Outcome =
   | { kind: 'done' | 'answer'; sentence: string }
   | { kind: 'choose'; sentence: string; options: { id: string; label: string }[] }
-  | { kind: 'confirm'; sentence: string; token: string; event?: EventDraft }
+  | { kind: 'confirm'; sentence: string; token: string; event?: EventDraft; warns?: true }
   | { kind: 'missing'; sentence: string; what: 'title' | 'day' | 'time' | 'again' }
   | { kind: 'open'; sentence: string; route: string }
   | { kind: 'refused' | 'failed'; sentence: string }
