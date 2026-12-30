@@ -46,7 +46,7 @@ const up = (app: App) => {
   const large = shown(app, 'large')
   return large ? `large: ${large.textContent}` : shown(app, 'small') ? 'small' : null
 }
-const said = (app: App) => app.natives.announcements.filter((a) => /^Well done|finished all chores/.test(a))
+const said = (app: App) => app.natives.announcements.filter((a) => a.startsWith('Well done') || a.includes('finished all chores'))
 const celebrationDays = (app: App) =>
   Object.keys(JSON.parse(app.db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'celebrations.shown'`)?.value ?? '{}') as object).length
 
