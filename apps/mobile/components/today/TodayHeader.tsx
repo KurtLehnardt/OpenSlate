@@ -91,7 +91,7 @@ export const TodayHeader = memo(function TodayHeader({ clock, today, metrics, wi
   const forecast = useWallForecast(clock, today)
   const look = { icon: metrics.size.weatherIcon, text: metrics.size.weather, factor: metrics.factor }
   const weatherWidth = forecast.today ? HEADER_GAP + wallChipWidth(forecast.today, look) : 0
-  const more = withMore ? (moreBelowDate(metrics, width, forms[forms.length - 1]!) ? 'below' : 'beside') : undefined
+  const more = withMore ? (moreBelowDate(metrics, width) ? 'below' : 'beside') : undefined
   const below = more !== undefined || (weatherWidth > 0 && (!showTime || width - clockWidth - weatherWidth < textWidth(forms[forms.length - 1]!, metrics.dateSize)))
   const room = width - clockWidth - (below ? 0 : weatherWidth) - (more === 'beside' ? moreButtonRoom(metrics.factor) : 0)
   const text = firstThatFits(forms, metrics.dateSize, room)

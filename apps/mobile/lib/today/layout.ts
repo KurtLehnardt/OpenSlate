@@ -297,9 +297,15 @@ export const HEADER_GAP = 16
 export const moreButtonRoom = (factor: number): number =>
   HEADER_GAP + 2 * MORE_BUTTON.padding + MORE_BUTTON.gap + (MORE_BUTTON.icon + textWidth(MORE_WORD, MORE_BUTTON.text)) * factor
 
-/** Whether even the shortest form of the date does not fit beside the button, which then goes on a line of its own below it. */
-export const moreBelowDate = ({ factor, dateSize }: Pick<TodayMetrics, 'factor' | 'dateSize'>, width: number, shortest: string): boolean =>
-  textWidth(shortest, dateSize) > width - moreButtonRoom(factor)
+/** The widest day of the year in the shortest form of the date. */
+export const WIDEST_DATE = 'Mon, May 22'
+
+/**
+ * Whether the button goes on a line of its own below the date, because beside it not even the shortest form fits. It is
+ * decided for the widest day of the year, so that the button does not move from one day to the next.
+ */
+export const moreBelowDate = ({ factor, dateSize }: Pick<TodayMetrics, 'factor' | 'dateSize'>, width: number): boolean =>
+  textWidth(WIDEST_DATE, dateSize) > width - moreButtonRoom(factor)
 
 /** A tile card's edge, a button's side padding and the space beside an icon. */
 export const TILE_EDGE = { border: 1, buttonPadding: 20, iconGap: 6 }
