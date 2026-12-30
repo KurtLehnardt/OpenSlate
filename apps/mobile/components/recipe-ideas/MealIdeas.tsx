@@ -3,9 +3,9 @@ import { useRouter } from 'expo-router'
 import { useIdeaSettingsActions } from '../../hooks/useIdeaSettings'
 import { useSuggestions } from '../../hooks/useSuggestions'
 import { createAfterDismiss } from '../../lib/after-dismiss'
-import { logError } from '../../lib/logger'
+import { planAndTell } from '../../lib/recipe-ideas/plan-toast'
 import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
-import { notPlannedText, plannedText, takenText } from '../../lib/recipe-ideas/words'
+import { takenText } from '../../lib/recipe-ideas/words'
 import type { ToastMessage } from '../pantry/PantryToast'
 import { IdeasSheet } from './IdeasSheet'
 import { SuggestedLine } from './SuggestedLine'
@@ -66,34 +66,7 @@ export function MealIdeas({ active, touching, showToast }: Props) {
   }
 
   const planIt = async (idea: Idea) => {
-    if (!day) return
-    const { when } = day
-    try {
-      const result = await plan(idea.recipeId)
-      if (result.outcome === 'busy') return
-      close()
-      if (result.outcome === 'planned') {
-        const { meal } = result
-        showToast({
-          text: plannedText(idea.title, when),
-          undo: () => {
-            undo(meal).then(
-              (undone) => showToast({ text: undone ? `${idea.title} is not planned any more.` : 'This dinner was changed since, so it stays.' }),
-              (err) => {
-                logError('ideas', err, { op: 'undo' })
-                showToast({ text: 'Could not undo. Please try again.' })
-              }
-            )
-          },
-        })
-      } else {
-        showToast({ text: notPlannedText(result.outcome, idea.title, dinnerName, when) })
-      }
-    } catch (err) {
-      logError('ideas', err, { op: 'plan' })
-      close()
-      showToast({ text: 'Could not save the meal. Please try again.' })
-    }
+    if (day) await planAndTell({ idea, when: day.when, dinnerName, plan, undo, showToast, done: close })
   }
 
   const notNow = (idea: Idea) => day && void dismiss(idea.recipeId, day.date, today)

@@ -1,6 +1,7 @@
 /**
  * What the dinner tile shows, its side of the calendar and its words (docs/specs/today-screen.md 3.3, 3.4). Pure, so that
- * the tile and the answer to "what is for dinner" (lib/commands/dinner.ts) are the same.
+ * the tile and the answer to "what is for dinner" (lib/commands/dinner.ts) are the same. And what the tile says of the
+ * dinner it suggests when none is planned (docs/specs/recipe-ideas.md 5.1).
  */
 import type { CalendarEventData } from '../calendar-event'
 import { MEAL_SERIES_KIND, mealSeriesSourceName } from '../external-calendar/meals/provider'
@@ -9,6 +10,8 @@ import type { MealSeriesRecord } from '../db/rows'
 import { mealEventTimes, mealEventTitle } from '../meal-event-time'
 import { categoriesOf, type MealCategory } from '../meal-plan/categories'
 import { occurrencesBySlot, slotKeyOf, slotView } from '../meal-repeat'
+import type { Idea } from '../recipe-ideas/suggestions'
+import { CHECK_SETTINGS, ideaLabel, ideasHeading, notKnownText } from '../recipe-ideas/words'
 
 /** The dinner category as far as it decides what its meals put on the calendar. */
 export interface DinnerCategory {
@@ -94,4 +97,34 @@ interface Titled {
 export function dinnerWords(slot: { dishes: readonly Titled[]; rows: readonly { dishes: readonly Titled[] }[] }, category: string, more?: string): { titles: string[]; sides: string | null } {
   const titled = (dish: Titled) => dish.title.trim() || category
   return { titles: slot.dishes.map(titled), sides: sidesLine(slot.rows.map((r) => r.dishes.map(titled)), more) }
+}
+
+// --- the suggestion -------------------------------------------------------------------------------------------------
+
+/**
+ * The idea the tile shows: the one that "Another idea" stepped to, else the first, which is the one on Meals. `next` is
+ * the one after it, round and round; null when there is no other.
+ */
+export function shownIdea<I extends { recipeId: string }>(ideas: readonly I[], chosen: string | null): { idea: I; next: string | null } | null {
+  const at = Math.max(0, ideas.findIndex((i) => i.recipeId === chosen))
+  const idea = ideas[at]
+  if (!idea) return null
+  return { idea, next: ideas.length > 1 ? ideas[(at + 1) % ideas.length]!.recipeId : null }
+}
+
+/**
+ * The words of a suggestion on the tile: one reason, because of the tile's size, and every warning that the family must
+ * know before it plans the dish. `warning`: food settings that nobody enforces.
+ */
+export function tileIdeaWords(idea: Idea, { warning, foodRules }: { warning: boolean; foodRules: boolean }) {
+  const heading = ideasHeading('today')
+  const notKnown = notKnownText(idea, foodRules)
+  const check = warning ? CHECK_SETTINGS : null
+  return {
+    heading,
+    reason: idea.sentences[0]?.text ?? null,
+    warnings: [check, notKnown].filter((text): text is string => text !== null),
+    // All of it for VoiceOver, as on Meals.
+    label: `${heading}. ${ideaLabel(idea, notKnown, check)}`,
+  }
 }

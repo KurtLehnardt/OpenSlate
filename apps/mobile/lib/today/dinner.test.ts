@@ -1,7 +1,8 @@
 /** What the dinner tile says, and what the agenda leaves out for it (docs/specs/today-screen.md 3.3, 3.4). */
 import { describe, expect, it } from 'vitest'
 import type { CalendarEventData } from '../calendar-event'
-import { dinnerEvents, sidesLine } from './dinner'
+import type { Idea } from '../recipe-ideas/suggestions'
+import { dinnerEvents, shownIdea, sidesLine, tileIdeaWords } from './dinner'
 
 const event = (more: Partial<CalendarEventData>): CalendarEventData => ({ id: 'e', title: 'x', start_time: '2027-05-13T18:00:00', all_day: false, ...more })
 const fromProvider = (sourceKind: string, sourceName: string) => event({ external: { sourceKind }, sourceName } as never)
@@ -75,5 +76,58 @@ describe('sidesLine', () => {
     expect(sidesLine([['Fish'], ['Nuggets', 'peas']])).toBe('also Nuggets, 1 more')
     expect(sidesLine([['Soup', 'fruit'], ['Nuggets']])).toBe('with fruit, also Nuggets')
     expect(sidesLine([['Soup', 'fruit', 'bread'], ['Nuggets', 'peas']])).toBe('with fruit, 1 more, also Nuggets, 1 more')
+  })
+})
+
+describe('shownIdea', () => {
+  const ideas = [{ recipeId: 'a' }, { recipeId: 'b' }, { recipeId: 'c' }]
+  const shown = (chosen: string | null, of = ideas) => {
+    const s = shownIdea(of, chosen)
+    return s && [s.idea.recipeId, s.next]
+  }
+
+  it('shows the first idea, as Meals does, and steps round the three', () => {
+    expect(shown(null)).toEqual(['a', 'b'])
+    expect(shown('b')).toEqual(['b', 'c'])
+    expect(shown('c')).toEqual(['c', 'a'])
+  })
+
+  it('shows the first one when the one stepped to is gone', () => {
+    expect(shown('z')).toEqual(['a', 'b'])
+  })
+
+  it('offers no other when there is one, and nothing without an idea', () => {
+    expect(shown(null, [{ recipeId: 'a' }])).toEqual(['a', null])
+    expect(shown('a', [])).toBeNull()
+  })
+})
+
+describe('tileIdeaWords', () => {
+  const idea = {
+    recipeId: 'a',
+    title: 'Beef stew',
+    sentences: [{ text: 'You have everything.' }, { text: 'A favorite.' }],
+    toBuy: 'To buy: lemon.',
+    ingredientsKnown: true,
+  } as unknown as Idea
+
+  it('shows one reason and says all of it to VoiceOver', () => {
+    expect(tileIdeaWords(idea, { warning: false, foodRules: true })).toEqual({
+      heading: 'Suggested for tonight',
+      reason: 'You have everything.',
+      warnings: [],
+      label: 'Suggested for tonight. Beef stew. You have everything. A favorite. To buy: lemon.',
+    })
+  })
+
+  it('shows every warning, also both at once', () => {
+    const words = tileIdeaWords({ ...idea, ingredientsKnown: false }, { warning: true, foodRules: true })
+    expect(words.warnings).toEqual(['Check your food settings.', 'Ingredients not known.'])
+    expect(words.label).toMatch(/Ingredients not known\. Check your food settings\.$/)
+  })
+
+  it('says nothing of ingredients to a family without food rules, and has no reason without a sentence', () => {
+    const words = tileIdeaWords({ ...idea, ingredientsKnown: false, sentences: [] }, { warning: false, foodRules: false })
+    expect([words.reason, words.warnings]).toEqual([null, []])
   })
 })

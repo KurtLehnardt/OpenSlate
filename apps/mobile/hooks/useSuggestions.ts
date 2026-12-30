@@ -93,6 +93,13 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
 const SETTLE_MS = 1000
 
 const NONE: readonly string[] = []
+
+// "Not tonight" as the last screen read it: the same list for every screen, because the sources are compared by identity.
+let lastDismissed = NONE
+function sharedDismissed(now: readonly string[]): readonly string[] {
+  if (JSON.stringify(now) !== JSON.stringify(lastDismissed)) lastDismissed = now
+  return lastDismissed
+}
 const NO_RECIPES: IdeaSources['recipes'] = []
 
 export interface Suggestions {
@@ -126,8 +133,10 @@ export interface Suggestions {
  * Reads and calculates only while the screen is in front, `active` is true and a dinner is missing; and only when
  * something changed since the last result. The work runs in pieces of at most 8 ms after the screen was drawn. An idea
  * that no longer fits leaves in the same drawing in which the change arrives (suitableIdeas), before the new result.
+ *
+ * `tonightOnly` is for the dinner tile of Today: tomorrow's dinner is neither suggested nor calculated.
  */
-export function useSuggestions(active = true): Suggestions {
+export function useSuggestions(active = true, tonightOnly = false): Suggestions {
   const queryClient = useQueryClient()
   const { household, timezone } = useHousehold()
   const { today, minute, inFront } = useIdeaTime(timezone)
@@ -143,10 +152,10 @@ export function useSuggestions(active = true): Suggestions {
     () => (mealsQuery.data && seriesQuery.data ? { meals: mealsQuery.data, repeats: occurrencesBySlot(seriesQuery.data, today, dayAfter(today)) } : null),
     [mealsQuery.data, seriesQuery.data, today]
   )
-  const day = useMemo(
-    () => (settings?.enabled && dinners ? ideaDay({ today, minute }, food.hidden, dinners) : null),
-    [settings?.enabled, dinners, today, minute, food.hidden]
-  )
+  const day = useMemo(() => {
+    const missing = settings?.enabled && dinners ? ideaDay({ today, minute }, food.hidden, dinners) : null
+    return tonightOnly && missing?.when !== 'today' ? null : missing
+  }, [settings?.enabled, dinners, today, minute, food.hidden, tonightOnly])
   const date = day?.date ?? today
 
   const [planning, setPlanning] = useState(false)
@@ -155,7 +164,7 @@ export function useSuggestions(active = true): Suggestions {
   const pantryQuery = usePantryQuery(wanted)
   const historyQuery = useMealHistoryQuery('ideas', today, historyThrough(date, food.constraints.noRepeatDays), wanted)
   const never = settings?.never ?? NONE
-  const dismissed = useMemo(() => (settings ? dismissedOn(settings.dismissed, today) : NONE), [settings?.dismissed, today])
+  const dismissed = useMemo(() => (settings ? sharedDismissed(dismissedOn(settings.dismissed, today)) : NONE), [settings?.dismissed, today])
 
   const pantry = pantryQuery.data
   const history = historyQuery.data

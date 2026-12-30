@@ -305,3 +305,10 @@ export function buttonBelow(
   const words = Math.max(...lines.map((l) => widthOf(l.text, l.size, l.icon)))
   return words + tileGap + widthOf(button.text, size.action, button.icon) + 2 * TILE_EDGE.buttonPadding > inner
 }
+
+/** Whether buttons cannot stand side by side in their tile, `width` wide, and go one below the other. */
+export function buttonsStacked({ factor, size, tile, tileGap }: TodayMetrics, width: number, texts: readonly string[]): boolean {
+  const inner = width - 2 * (tile.paddingHorizontal + TILE_EDGE.border)
+  const needed = texts.reduce((sum, text) => sum + textWidth(text, size.action) * factor + 2 * TILE_EDGE.buttonPadding, 0)
+  return needed + (texts.length - 1) * tileGap > inner
+}
