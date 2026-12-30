@@ -225,14 +225,19 @@ It appears in three places, and always means the same list.
 - When the dinner is planned elsewhere while the sheet is open, the sheet closes and a toast says so. It closes without a toast when dinner is hidden, when suggestions are turned off, or at 20:00 when tomorrow has a dinner. At midnight it stays.
 - There is no line when the dinners of today and tomorrow are planned, when nothing can be suggested, when suggestions are off, or in another week. Then neither the history of the year nor the pantry is read for it, and nothing is calculated.
 
-**Today, dinner tile.** Today shows "Not planned" with "Plan" when there is no dinner (PR #502). With this feature that state becomes:
+**Today, dinner tile.** Today shows "Not planned" with "Plan" when there is no dinner (PR #502). With this feature that state becomes, for tonight:
 
 > Suggested for tonight\
 > **Chicken and rice skillet**\
 > You have 7 of 9 ingredients.\
 > [Plan it] [Another idea]
 
-The tile shows one idea and one sentence, because of its size. "Another idea" steps through the three and then starts again. A tap on the text opens the Meals tab as before. When there is nothing to suggest, the tile is what PR #502 builds. This changes the rule of the Today spec that Today changes no data: "Plan it" writes one dinner, with Undo, and planning a meal needs no PIN today either.
+- "Suggested for tonight" is the heading of the tile, in place of the category's name, which saves a line.
+- The tile shows one idea and one sentence (the first of 4.5), because of its size. The first idea is the one on Meals, from the same calculation: a screen that opens with nothing changed calculates nothing. "Another idea" steps through the three and then starts again. With one idea the button is absent. A new day starts with the first idea.
+- "Check your food settings." and "Ingredients not known." stand below the reason, as on the Meals line, and both when both apply. They have no line limit. The title has up to three lines, in the size of a planned dish. VoiceOver reads all sentences and what is to buy, as on Meals.
+- A tap on the text opens the Meals tab as before. "Plan it" plans tonight as on Meals, with the same rights: no PIN, also on a shared display and for a child. The tile then shows the planned dinner, and a toast on Today says so, with "Undo". For one second after "Plan it" a tap on the planned dinner does not leave Today, because the second tap of a double tap lands there.
+- The suggestion is only for tonight. Its code runs only when tonight has no dinner and "Suggest meals" is on, and it calculates only before 20:00 while the screen is in front. When tonight is planned, suggestions are off, there are no recipes, the food rules leave all of them out, or it is 20:00, the tile is what PR #502 builds. Until the first calculation is done it is that too.
+- This changes the rule of the Today spec that Today changes no data: "Plan it" writes one dinner, with Undo, and planning a meal needs no PIN today either.
 
 **Plan my week.** The planner goes on choosing the week, because it looks at all days together. Two things change. Its rows use the sentences of section 4.5, and "Swap" opens "Other ideas for Thursday" with the three best recipes for that day, their reasons, and "Choose a recipe". Today "Swap" replaces the dish without saying why.
 

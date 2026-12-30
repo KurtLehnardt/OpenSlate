@@ -28,7 +28,7 @@ So nothing that a person needs from across the kitchen is smaller than 20 pt. Wi
 
 1. The wall shows an agenda on the left (528 pt wide) and tiles on the right (332 pt wide). The next event is a large card. Events that are over leave the list.
 2. Portrait and Split View stack the same pieces. An iPhone shows them as one scrolling page.
-3. Every region opens the screen that already does that job. Today itself changes no data. Chores are ticked off on the chore wall, one tap away, with the rules that exist there.
+3. Every region opens the screen that already does that job. Today changes data in one place: "Plan it" on a suggested dinner, with Undo. Chores are ticked off on the chore wall, one tap away, with the rules that exist there.
 4. Today is the first tab on every iPad and on every shared display. The app opens on it only on shared displays. A personal iPhone keeps its five tabs unless its owner turns Today on; then More becomes a button on Today.
 5. The tile choices go into backups. Everything about where and when Today appears belongs to the device. Nothing is synced.
 6. When the screensaver or sleep mode has covered the app for five minutes, a shared display goes back to Today, except from a screen that may hold unfinished work.
@@ -74,14 +74,14 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Later | One row per event: start, colour bar, title on up to 2 lines, up to 3 avatars | time 24, title 28, avatars 36, row at least 60 high | 17, 20, 28, row 52 |
 | Next days | "Tomorrow", then dates, only while there is room | heading 22, rows as above | heading 17 |
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
-| Dinner | Label, dish on up to 2 lines, side dishes on one line (two when there are several meals), and below them up to 3 avatars when every meal of the day is for some members only | label 20, dish 30, sides 22 | 15, 22, 17 |
+| Dinner | Label, dish on up to 2 lines, side dishes on one line (two when there are several meals), and below them up to 3 avatars when every meal of the day is for some members only. Without a dinner tonight, a suggestion: "Suggested for tonight", the title on up to 3 lines, one reason, the warnings, "Plan it" and "Another idea" (`recipe-ideas.md` 5.1). The two buttons stand one below the other where they do not fit side by side | label 20, dish 30, sides, reason and warnings 22, buttons 52 high | 15, 22, 17, buttons 44 |
 | Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44. In two columns: name 15, count 18 |
 | Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with 4 or more people or in the medium form | title 22, days 24, row 48 (no higher with "roomy": the column has no room for it) | 17 and 19, row 44 |
 
 In the wide form the side padding is 24, the gap between the columns 20 and the gap between tiles 12. The right column is 332 wide, or 400 when the content is at least 1200 wide; the agenda takes the rest. In the medium form the agenda has the full width and the tiles stand below it in two columns: chores on the left; dinner, groceries and one countdown on the right.
 
-Corners are 20 for cards and 12 for chips. Cards use `surface`, the next event uses `primaryLight` with `primaryDark` for its label, dinner uses its category's tint, and all other colours are theme tokens or member and event colours. There are no divider lines between rows; space separates them. That keeps the soft look of the default pastel theme.
+Corners are 20 for cards and 12 for chips. Cards use `surface`, the next event uses `primaryLight` with `primaryDark` for its label, a planned dinner uses its category's tint (a suggested one is a plain card), and all other colours are theme tokens or member and event colours. There are no divider lines between rows; space separates them. That keeps the soft look of the default pastel theme.
 
 Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others have a fixed or a natural width. The chore tile's two columns are two plain columns, not a wrapping row.
 
@@ -103,7 +103,7 @@ Yoga note: no row wraps. Each row has one child with `flex: 1`, and all others h
 | No events today | A calm card "Nothing planned today", then the next days |
 | All events are over | The card says "Nothing more today", then the next days. The footer still says "3 earlier" |
 | Nothing in the next seven days | The card alone, and the footer "See the calendar" |
-| No dinner planned | "Not planned" and a Plan button |
+| No dinner planned | A suggestion for tonight. "Not planned" and a Plan button when there is none to make: suggestions off, no recipes, all left out by the food rules, past 20:00, or not calculated yet |
 | Dinner category hidden in settings | No dinner tile |
 | No chores today | "No chores today" on one line |
 | The household has no chores at all | No chore tile |
@@ -135,6 +135,9 @@ Text goes through `components/ui/Text.tsx`, so both the app's text size and Dyna
 | "+2" and the agenda footer | The Calendar tab on today in the day view, for everybody: `?day=2027-05-13` clears the member filter | Today tab |
 | Dinner | The Meals tab in this week: `?week=2027-05-13` | Today tab |
 | Plan | The same, as the tile without a plan | Today tab |
+| A suggested dinner's words | The same | Today tab |
+| Plan it | Nothing opens: it plans tonight, and a toast offers Undo | |
+| Another idea | Nothing opens: the tile shows the next of the three ideas | |
 | A person's chore row | The chore wall with that person's column in view: `?wall=1&member=<id>&from=today` | Exit on the wall returns to Today |
 | "+2 more" in the chore tile | The same wall, with the column of the first person left out of the tile in view | Exit on the wall returns to Today |
 | "No chores today" | The chore wall: `?wall=1&from=today` | Exit on the wall returns to Today |
@@ -144,7 +147,7 @@ Text goes through `components/ui/Text.tsx`, so both the app's text size and Dyna
 
 Today is always one tap away as the first item of the rail or the tab bar. Pushed screens return to it with Back.
 
-**Children and the PIN.** Today adds no new permission. A child can open everything above without a PIN, as they can today from the tabs. On a shared display a child ticks off a chore on the chore wall without a PIN, with Undo. The chore tile on Today only shows progress and opens the wall, for three reasons:
+**Children and the PIN.** Today adds no new permission. A child can open everything above without a PIN, as they can today from the tabs, and can plan a suggested dinner, as on the Meals tab. On a shared display a child ticks off a chore on the chore wall without a PIN, with Undo. The chore tile on Today only shows progress and opens the wall, for three reasons:
 
 - One place decides who did a chore. The rules for the own column, "Who did it?", the PIN on personal devices and Undo stay in the chore wall.
 - A checkbox on Today could only show each person's next chore. After a tap the following chore would take its place under the finger, and a second quick tap would tick off that one too.
@@ -293,9 +296,11 @@ If a real need for private OpenSlate events appears, it deserves its own issue, 
 1. One minute timer, aligned to the minute (`msToNextMinute`), in the small components `TodayClock` and `NextLabel`. Only these two render each minute.
 2. One timer for the next change of the list (an event starts or ends, a chore block changes, midnight), modelled on `hooks/useBoardClock.ts` and `hooks/usePastEvents.ts`.
 
-Both stop when another tab is in front, when the screensaver or sleep overlay is up (`presentation.isOverlayActive`) and when the app is in the background. They read the clock again when they resume. The weather chip has its own minute interval today; it takes the shared minute instead.
+While tonight has no dinner and "Suggest meals" is on, the suggestion adds one for its next change (14:00, 20:00, midnight; `hooks/useSuggestions.ts`).
 
-**Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Today starts no network request of its own, except when somebody presses Try again and a subscription has no saved copy. External calendars are polled every 5 minutes only while one is active, as now, or while Today says that something could not be read. Coming back to Today from another tab reads at once what is older than that.
+All stop when another tab is in front, when the screensaver or sleep overlay is up (`presentation.isOverlayActive`) and when the app is in the background. They read the clock again when they resume. The weather chip has its own minute interval today; it takes the shared minute instead.
+
+**Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Today starts no network request of its own, except when somebody presses Try again and a subscription has no saved copy. External calendars are polled every 5 minutes only while one is active, as now, or while Today says that something could not be read. Coming back to Today from another tab reads at once what is older than that. Only while tonight has no dinner and "Suggest meals" is on, the dinner tile also reads what the suggestions need, as the Meals tab does: the recipes, the pantry, two days of meals and the meal history. It calculates as there, in small pieces after the screen was drawn, and takes the result of the Meals tab when nothing has changed.
 
 **Budget on the 6th generation iPad.** At rest: 2 small renders per minute, no query, no list render. First display after a cold start: the header before any query has answered, the agenda within 1 second of the household being loaded. The pure work (sorting 200 events, 40 tasks) stays under 16 ms in the unit test's budget (`lib/testing/perf-budget.ts`). The last two numbers are targets that the build must measure.
 
@@ -304,7 +309,8 @@ Both stop when another tab is in front, when the screensaver or sleep overlay is
 - **Order for VoiceOver.** Date and time as one element ("Thursday, May 13, 3:12 PM"), More button (iPhone), weather, all-day events, now, next, later, next days, footer, dinner, chores by person, groceries, Add, countdowns.
 - **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: the list's name, as in "Costco, 7 to buy", and "Add to Costco" for the button. The rows reuse the label of `ScheduleView`.
 - "Today", "Dinner", "Chores", the grocery list's name and the day headings have the role header, so the rotor can jump.
-- The clock and "in 48 minutes" are not live regions. Nothing speaks by itself.
+- A suggested dinner: "Suggested for tonight. Beef stew. You have everything. To buy: lemon." with the warnings, hint "Opens the meal planner"; then "Plan it", hint "Plans Beef stew for tonight", and "Another idea".
+- The clock and "in 48 minutes" are not live regions. Nothing speaks by itself, except the toast after "Plan it" and after Undo.
 - Every target is at least 44 pt high; on the wall 48 to 60.
 - Colour is never the only sign. A person has an initial, "done" has a check mark, an event has its time and title. The chore bars are decoration for the count beside them, because some member colours have less than 3:1 against the track.
 - Contrast was calculated for all five themes. The lowest value for text is 4.5:1 (the out-of-date weather chip in the light theme; next is 4.6:1 in pastel). The dinner label must use `textPrimary`: `textSecondary` on the meal tint has only 4.2:1 in the light theme.
@@ -317,7 +323,7 @@ Both stop when another tab is in front, when the screensaver or sleep overlay is
 | Events | `hooks/queries` `useEventsQuery`, `useExternalEvents` (`lib/external-calendar/providers.ts`), `eventsOnDay`, `toHouseholdDate`, `localDayStart` (`lib/calendar-layout.ts`), `resolveEventColor` (`lib/event-colors.ts`), `MemberAvatarStack` | The merging of local, external and meal events and the hiding of meal categories move out of `app/(tabs)/calendar/index.tsx` into `hooks/useCalendarEvents.ts`, used by both screens |
 | Now, next, later | `lib/past-events.ts` | New and pure: `lib/today/agenda.ts` (`buildAgenda`, `fitRows`, `nextLabel`) |
 | Whole day | `DayView`, `handleOpenDay` | The calendar tab learns `?day=`, read once and cleared like `?week=` in Meals |
-| Dinner | `useMealsQuery`, `useMealSeriesQuery`, `occurrencesBySlot` and `slotView` (`lib/meal-repeat.ts`), `cellLines` and `cellSentence` (`lib/meal-sheet.ts`), `categoriesOf`, `categoryName`, `categoryTint` (`lib/meal-plan/categories.ts`) | Nothing |
+| Dinner | `useMealsQuery`, `useMealSeriesQuery`, `occurrencesBySlot` and `slotView` (`lib/meal-repeat.ts`), `cellLines` and `cellSentence` (`lib/meal-sheet.ts`), `categoriesOf`, `categoryName`, `categoryTint` (`lib/meal-plan/categories.ts`), `useSuggestions`, `useIdeaSettings`, `useAddedToast`, `PantryToast` | `useSuggestions` can be asked for tonight only. What "Plan it" says moves to `lib/recipe-ideas/plan-toast.ts` |
 | Chores | `useTasksQuery`, `buildWallColumns` (`lib/task-wall.ts`; its columns already have done, total, percent and the VoiceOver label), `ProgressBar` (`components/tasks/MemberProgress.tsx`), `useBoardClock` | The tasks tab learns `?wall=1&member=&from=`. `TasksWallView` gets an optional first member and scope |
 | Groceries | `useListsQuery`, `resolveTargetListId` (`lib/meal-plan/review.ts`), `useCreateList`, `GROCERIES_LIST_NAME` | `ListDetail` learns to focus its add field (`?add=1`) |
 | Countdowns | `useCountdowns({ limit })`, `countdownWords` | The tile is a new small view. `CountdownBand` stays with the calendar, because it takes its number of slots from the window's width |
@@ -341,6 +347,8 @@ Both stop when another tab is in front, when the screensaver or sleep overlay is
 - `mayReturnHome` for each row of the table in section 7, and the test that classifies all routes.
 - `bandPlace`: no overlap of clock, caption, mute button and band for all nine clock places, clock sizes 50 to 200, iPad and iPhone.
 - Normalizers for `today.device`, `today.tiles` and the new screensaver field, with a round trip through a backup for `today.tiles` and a proof that `today.device` is not in the backup.
+
+The suggested dinner has its journey in `integration/journeys/today-dinner-idea.test.tsx`.
 
 **Journeys** in `integration/journeys/today.test.tsx`, unless noted. The harness uses an iPad of 1080 x 810 and an iPhone of 393 x 852.
 

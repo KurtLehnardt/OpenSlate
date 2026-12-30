@@ -68,7 +68,7 @@ function Suggested({ metrics, width, onOpen, onPlanIt, children }: Props) {
           </TodayText>
         ))}
       </TileOpen>
-      <View style={[stacked ? styles.stacked : styles.row, { gap: metrics.tileGap, marginTop: metrics.tileGap }]}>
+      <View style={[stacked ? styles.stacked : styles.row, { gap: metrics.tileGap, marginTop: metrics.tile.gap }]}>
         <TileButton metrics={metrics} strong text={PLAN} label={PLAN} hint={`Plans ${idea.title} for tonight`} onPress={planIt} disabled={planning} busy={planning} />
         {next ? <TileButton metrics={metrics} text={ANOTHER} label={ANOTHER} onPress={() => setChosen(next)} disabled={planning} /> : null}
       </View>
