@@ -68,6 +68,8 @@ describe('splitItems', () => {
     ['milk, egg and gluten free bread', ['Milk', 'Egg and gluten free bread']],
     ['nut bread, milk and egg free cake', ['Nut bread', 'Milk', 'Egg free cake']],
     ['nut, milk and egg', ['Nut', 'Milk', 'Egg']],
+    // Before a comma a word that can also be bought is an item, as long as the list has not begun.
+    ['sesame, nut and egg free cake', ['Sesame', 'Nut and egg free cake']],
     ['nut, oat milk and egg free cake', ['Nut', 'Oat milk', 'Egg free cake']],
     ['apples and gluten free bread', ['Apples', 'Gluten free bread']],
     ['almond milk and gluten free bread', ['Almond milk', 'Gluten free bread']],

@@ -285,9 +285,9 @@ const QUEUE = `${TOOLS}
     _ = queue.add(told, "T"); _ = queue.add(asked, "A"); queue.file(asked, .ask); _ = queue.add(later, "L")
     check("the commands of a question are deleted, a later one stays", queue.clear([told, asked, id()]) && queue.undone() == [later])
     _ = queue.add(told, "T"); _ = queue.add(asked, "A"); queue.file(asked, .ask)
-    chmod(root.appendingPathComponent("ask").path, 0o500)
-    check("a file that cannot be deleted is told, and does not stop the others", !queue.clear([asked, told]) && queue.undone() == [later, asked])
-    chmod(root.appendingPathComponent("ask").path, 0o700)
+    chmod(root.appendingPathComponent("waiting").path, 0o500)
+    check("a file that cannot be deleted is told, and does not stop the others", !queue.clear([told, asked]) && queue.undone() == [later, told])
+    chmod(root.appendingPathComponent("waiting").path, 0o700)
 
     // Limits.
     _ = queue.clear(everything())
@@ -295,7 +295,7 @@ const QUEUE = `${TOOLS}
     let all = queue.waiting()
     all.forEach { queue.file($0, .aside) }
     check("of those set aside the newest 20 stay", queue.held().map(\\.id) == Array(all.suffix(20)))
-    check("clear leaves nothing", queue.clear(everything()) && queue.held().isEmpty && Place(root))
+    check("clear leaves nothing", queue.clear(everything()) && queue.held().isEmpty && noFiles(root))
     check("a command that cannot be written is not saved", { chmod(root.appendingPathComponent("drafts").path, 0o500); defer { chmod(root.appendingPathComponent("drafts").path, 0o700) }; return !queue.add(id(), "x") && queue.undone().count == 0 }())
     try? FileManager.default.removeItem(at: root)
 
@@ -307,7 +307,7 @@ const QUEUE = `${TOOLS}
     check("later it can be made", CommandQueue(root: shut.appendingPathComponent("queue")).isReadable())
     try? FileManager.default.removeItem(at: shut)
   }
-  static func Place(_ root: URL) -> Bool { ["waiting", "ask", "aside", "drafts"].allSatisfy { files(root, $0).isEmpty } }
+  static func noFiles(_ root: URL) -> Bool { ["waiting", "ask", "aside", "drafts"].allSatisfy { files(root, $0).isEmpty } }
 }
 `
 
