@@ -75,6 +75,15 @@ describe('advancing', () => {
   })
 })
 
+describe('the photo that was in front before', () => {
+  it('is still loaded in its layer, so in a playlist of two it can fade in again without a new load', () => {
+    let s = showingA()
+    s = run([{ type: 'loaded', slot: 0, uri: B.uri }, { type: 'sync', current: B, next: A }, { type: 'swapStart' }, { type: 'swapDone' }, { type: 'sync', current: B, next: A }], s)
+    s = run([{ type: 'sync', current: A, next: B }], s)
+    expect(incomingSlot(s, A)).toBe(1)
+  })
+})
+
 describe('late load events', () => {
   it('a load from an earlier photo does not start the fade', () => {
     // b is placed behind, then replaced by c before b reports loaded.

@@ -721,6 +721,82 @@ describe('swipes: showNext and showPrevious', () => {
   })
 })
 
+describe('a finger on the screen', () => {
+  const clip = (id: string, seconds: number): PlaylistEntry => ({ id, fileName: `${id}.mov`, caption: null, kind: 'video', durationSeconds: seconds })
+
+  it('a photo does not change under a finger that went down just before its time was over, and a swipe moves on once', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.start()
+    vi.advanceTimersByTime(9_950)
+    s.touchStart()
+    vi.advanceTimersByTime(300)
+    expect(cur(s)).toBe('a')
+    s.touchEnd() // the overlay reports the finger up before it acts on the swipe
+    s.showNext()
+    expect(cur(s)).toBe('b')
+    vi.advanceTimersByTime(9_999)
+    expect(cur(s)).toBe('b')
+    vi.advanceTimersByTime(1)
+    expect(cur(s)).toBe('c')
+  })
+
+  it('a touch that never ends does not stop the show, and at most one timer is pending', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b', 'c'))
+    s.start()
+    s.touchStart()
+    s.touchStart()
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(20_000)
+    expect(cur(s)).toBe('c')
+  })
+
+  it('a video that ends under a finger waits for the finger, then moves on; its own time is not changed', () => {
+    const s = make(10_000)
+    s.setEntries([clip('v', 15), entry('b'), entry('c')])
+    s.start()
+    vi.advanceTimersByTime(14_900)
+    s.touchStart()
+    vi.advanceTimersByTime(100)
+    s.reportVideoEnded('v')
+    vi.advanceTimersByTime(200)
+    expect(cur(s)).toBe('v')
+    s.touchEnd()
+    vi.advanceTimersByTime(0)
+    expect(cur(s)).toBe('b')
+  })
+
+  it('a swipe off a video that ended under the finger moves on once', () => {
+    const s = make(10_000)
+    s.setEntries([clip('v', 8), entry('b'), entry('c')])
+    s.start()
+    vi.advanceTimersByTime(8_000)
+    s.reportVideoEnded('v')
+    vi.advanceTimersByTime(1_900)
+    s.touchStart()
+    vi.advanceTimersByTime(200) // the shortest time of the video passes under the finger
+    expect(cur(s)).toBe('v')
+    s.touchEnd()
+    s.showNext()
+    vi.advanceTimersByTime(9_000)
+    expect(cur(s)).toBe('b')
+  })
+
+  it('arms nothing before start, while paused or with one photo', () => {
+    const s = make(10_000)
+    s.setEntries(list('a', 'b'))
+    s.touchStart()
+    s.touchEnd()
+    expect(vi.getTimerCount()).toBe(0)
+    s.start()
+    s.pause()
+    s.touchStart()
+    s.touchEnd()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('Previous across a pass boundary with shuffle', () => {
   const shuffled: Arrange = (entries, pass) => buildPlaylist(entries, { shuffle: true, seed: passSeed(7, pass) })
   const photos = Array.from({ length: 12 }, (_, i) => entry(`p${i}`))

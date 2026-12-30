@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderApp } from '../harness/app'
 import { seedHousehold, type SeedFn } from '../harness/seed'
+import { typeLong } from '../harness/long-text'
 
 const DAMAGED = [{ name: 'peanut butter' }, { item: '', quantity: '', unit: '' }, null]
 const RICE = { item: '1 cup rice', quantity: '', unit: '' }
@@ -28,7 +29,7 @@ describe('a recipe with lines that cannot be read', () => {
     expect(stored()).toEqual([RICE, ...DAMAGED, { item: '1 onion', quantity: '', unit: '' }])
 
     await app.press('Edit recipe')
-    await app.type('Ingredients, one per line', '1 cup rice\npeanut butter\n1 onion')
+    await typeLong(app, 'Ingredients, one per line', '1 cup rice\npeanut butter\n1 onion')
     await app.press('Save recipe')
     expect(stored().map((i: { item: string }) => i.item)).toEqual(['1 cup rice', 'peanut butter', '1 onion'])
     expect(app.screen.has(/ould not be read/)).toBe(false)
@@ -48,7 +49,7 @@ describe('a recipe with lines that cannot be read', () => {
     expect(stored()[1]).toEqual(line)
 
     await app.press('Edit recipe')
-    await app.type('Ingredients, one per line', '1 cup rice\n2 tbsp soft butter')
+    await typeLong(app, 'Ingredients, one per line', '1 cup rice\n2 tbsp soft butter')
     await app.press('Save recipe')
     expect(app.screen.has('2 tbsp soft butter')).toBe(true)
     expect(app.screen.queryByLabel(/not every word could be read/)).toBeNull()

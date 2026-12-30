@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { fakeFs } from '../harness/files'
 import { imagePicker } from '../harness/natives'
+import { longText, typeLong } from '../harness/long-text'
 
 const LEFT = ['58 OLD SOUPS', 'Tomato soup', 'Ingredients', '2 lb tomatoes', '1 onion, chopped', '1 tsp salt']
 const RIGHT = ['OLD SOUPS 59', 'Method', '1. Soften the onion in a wide pan.', '2. Add the tomatoes and simmer for 20 minutes.']
@@ -56,8 +57,9 @@ async function openPhotoImport(device: 'ipad' | 'iphone' = 'ipad') {
   return { app, vision: vision.state }
 }
 
-const boxText = (app: App) => app.screen.fields().find((f) => /^Recipe text/.test(f.getAttribute('aria-label') ?? ''))!.value
-const field = (app: App, label: string) => app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
+const boxText = (app: App) => longText(app, /^Recipe text/)
+const field = (app: App, label: string) =>
+  /^(Ingredients|Instructions)/.test(label) ? longText(app, label) : app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
 
 it.each(['ipad', 'iphone'] as const)('two pages become one review form with the text in the right order (%s)', async (device) => {
   const { app, vision } = await openPhotoImport(device)
@@ -192,7 +194,7 @@ it('corrected text is kept when a page is added, and replaced only after a quest
   const { app } = await openPhotoImport()
   app.natives.pickers.photos.push(['left.jpg'], ['right.jpg'])
   await app.press('Choose photos from your library')
-  await app.type('Recipe text read from the photo', boxText(app).replace('2 lb', '3 lb'))
+  await typeLong(app, 'Recipe text read from the photo', boxText(app).replace('2 lb', '3 lb'))
   await app.press('Add another page from your library')
 
   // A page that is not read yet is not left out in silence.
@@ -227,7 +229,7 @@ it('a page added after corrections goes below them, also when it is read before 
   const { app, vision } = await openPhotoImport()
   app.natives.pickers.photos.push(['left.jpg'], ['right.jpg'], ['third.jpg'])
   await app.press('Take a photo of the recipe')
-  await app.type('Recipe text read from the photo', `${boxText(app)}\n1 basil leaf`)
+  await typeLong(app, 'Recipe text read from the photo', `${boxText(app)}\n1 basil leaf`)
   await app.press('Add another page with the camera')
   await app.press('Add another page with the camera')
   await app.press('Read 2 pages')

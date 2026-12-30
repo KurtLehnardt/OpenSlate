@@ -132,10 +132,9 @@ export function layersReducer(state: LayersState, action: LayersAction): LayersS
       return state.swapping ? { ...state, swapping: false } : state
     case 'swapDone': {
       if (!state.swapping) return state
-      const old = state.front
-      const loaded: [string | null, string | null] = [state.loaded[0], state.loaded[1]]
-      loaded[old] = null
-      return { ...state, front: backOf(old), swapping: false, loaded }
+      // The old photo stays loaded in its layer until the layer is refilled. The image reports a load only when its
+      // source changes, so forgetting it here would leave that photo waiting for ever when it is the next one again.
+      return { ...state, front: backOf(state.front), swapping: false }
     }
   }
 }

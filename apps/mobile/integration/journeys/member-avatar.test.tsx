@@ -12,6 +12,7 @@ import { FakeCloudKit } from '../../lib/sync/testing/fake-cloudkit'
 import { makeDevice, seedHousehold, setupHousehold, type SimDevice } from '../../lib/sync/testing/device'
 import { fakeNativeModule } from '../../lib/sync/testing/fake-native'
 import type { SeedFn } from '../harness/seed'
+import { typeLong } from '../harness/long-text'
 
 const stored = (app: App, name: string) => app.db.get<{ avatar_url: string | null }>('SELECT avatar_url FROM members WHERE name = ?', name)!.avatar_url
 /** The text of the element with this label: what is drawn inside it. */
@@ -238,7 +239,7 @@ describe('the forms and lists that show a picture', () => {
     await app.press('Cancel')
 
     await app.navigate('/event/import')
-    await app.type('Text to read for events', 'Soccer practice December 5 at 4pm')
+    await typeLong(app, 'Text to read for events', 'Soccer practice December 5 at 4pm')
     await app.press('Find events in the text')
     await app.press('Edit details of Soccer practice')
     expect(drawn(app, 'Assign to Bo')).toBe('🐼')

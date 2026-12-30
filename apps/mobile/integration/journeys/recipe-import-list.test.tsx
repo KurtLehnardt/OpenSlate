@@ -3,6 +3,7 @@ import { act } from 'react'
 import { expect, it } from 'vitest'
 import { renderApp, type App } from '../harness/app'
 import { fakeFs } from '../harness/files'
+import { longText, typeLong } from '../harness/long-text'
 
 const recipe = (title: string, line: string) =>
   `# ${title}\n\n## Ingredients\n- ${line}\n- 2 eggs\n\n## Method\n1. Mix it all in a bowl.\n2. Bake it for 20 minutes.\n`
@@ -49,7 +50,8 @@ async function twice(app: App, button: string) {
   })
   await app.waitForIdle()
 }
-const field = (app: App, label: string) => app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
+const field = (app: App, label: string) =>
+  /^(Ingredients|Instructions)/.test(label) ? longText(app, label) : app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
 const saved = (app: App) => app.db.all<{ title: string }>('SELECT title FROM recipes ORDER BY created_at, rowid').map((r) => r.title)
 const ticked = (app: App) => app.screen.getAllByLabel(/^Choose (Pancakes|Waffles|Crepes)$/).map((e) => [e.getAttribute('aria-label')!.slice(7), e.getAttribute('aria-checked')])
 
@@ -254,7 +256,7 @@ it.each([
   await app.press('Create a new recipe')
   await app.press('Import a recipe')
   await app.press('Paste text')
-  await app.type('Recipe text to import', labelled ? LABELLED : THREE)
+  await typeLong(app, 'Recipe text to import', labelled ? LABELLED : THREE)
   await app.press('Continue to review')
   if (!labelled) {
     expect(app.route().pathname).toBe('/recipe/new')

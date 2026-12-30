@@ -11,6 +11,7 @@ import { AI_ERRORS } from '../../lib/ai/errors'
 import type { App } from '../harness/app'
 import type { AppStateName } from '../harness/world'
 import { answerOf, consent, KEY, KEY_NAME, kv, launch, pinIfAsked, type Fake, type MessagesBody } from './ai-settings-kit'
+import { typeLong } from '../harness/long-text'
 
 const NEW = 'New recipe from these'
 const WRITING = 'Asking Claude for a recipe. This can take up to a minute.'
@@ -227,7 +228,7 @@ describe('from the button to the review form', () => {
     }
     expect(app.route().file).toBe('app/recipe/new.tsx')
     expect(app.screen.has(USES_MILK)).toBe(true)
-    await app.type('Ingredients, one per line', RECIPE.ingredients.join('\n'))
+    await typeLong(app, 'Ingredients, one per line', RECIPE.ingredients.join('\n'))
     await app.advance(1000)
     expect(app.screen.has(USES_MILK)).toBe(false)
   })
