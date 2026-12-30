@@ -129,6 +129,8 @@ const PARTS: Record<PartName, (min: number, open: boolean) => number | null> = {
  */
 export function timeInPart({ min, open }: Clock, part: PartName): number | null {
   const small = open || min < HALF_DAY ? min : null
+  // "Tonight at 4:30" is before the evening for one and before the morning for another.
+  if (part === 'night' && min >= (open ? 4 : 16) * HOUR_MINUTES && min < (open ? 5 : 17) * HOUR_MINUTES) return open ? null : min
   if (small !== null && part === 'night' && small < 5 * HOUR_MINUTES) return small + DAY_MINUTES
   if (small !== null && part === 'evening' && small < HOUR_MINUTES) return small + DAY_MINUTES
   return PARTS[part](min, open)

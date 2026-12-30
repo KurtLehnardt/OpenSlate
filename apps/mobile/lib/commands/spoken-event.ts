@@ -108,6 +108,8 @@ const RELATED = '(?:to|until|till|through|thru|by|before|after|since|or|and|not|
 const GOES_ON = `(?:with|from|to|until|till|through|for|in|on|at|and|or|by|the|my|our|his|her|their|your|not|no|but|before|after|then|because|if|when|per|of|a|an|is|are)`
 const nextIs = (words: string) => new RegExp(`^\\s*${words}\\b`, 'i')
 const ENDS = new RegExp(`^\\s*(?:$|[,.;!?)–-]|[\\ue000-\\uefff])`)
+/** What may follow "the 15th" when it is a day: the end of the phrase, or a clear time. "The 5th grade" is none. */
+const DAY_ENDS = `(?=\\s*(?:$|[,.;!?\\ue000-\\uefff-]|${GOES_ON}\\b|\\d{1,2}(?::\\d\\d)?\\s?[ap]\\.?m\\b))`
 const isEnd = (after: string) => ENDS.test(after)
 const isWord = (after: string) => !isEnd(after) && ![GOES_ON, UNIT, NUMBER].some((words) => nextIs(words).test(after))
 
@@ -151,6 +153,12 @@ const HOLIDAYS: readonly { words: string; own?: boolean; day: ((year: number) =>
 const NAMED_DAYS = `(?:sunday\\s+school|taco\\s+tuesday)`
 /** "9 to 5" is not in here: as a title it is rare, and as a time it is common. */
 const NOT_NUMBERS = '(?:1\\s+on\\s+1|one\\s+on\\s+one|7-?eleven|24\\s*/\\s*7)'
+
+/** "Half day Friday", "last day of school June 11". Not "for a half day", and not the last day of a month. */
+const SCHOOL_DAYS = `(?:(?<!\\b(?:for|in|an?|and|of)\\s)(?:half|½)[- ]day\\b|\\blast\\s+day(?=\\s+(?:(?:to|for|at)\\s+[a-z]|of\\s+(?!(?:(?:the|this|next|each|every)\\s+)?(?:${LONG}|${MONTH})\\b)\\w)))`
+/** "Two week follow up" is how old something is, and "two week summer camp" how long it lasts. Of other weeks nobody knows. */
+const CHECKS = '(?:follow|check|recheck|re-check|well|visit(?!\\s+(?:to|with|from)\\b)|scan|ultrasound|shots?|vaccin|appointment|weigh)'
+const TRIPS = "(?:[\\w']+\\s+)?(?:vacation|holiday|trip|cruise|tour|camp|break|stay|visit|retreat|course|class|program|workshop|conference|festival)"
 
 const FIRST_WORDS = /^\s*(?:(?:please|can\s+you|could\s+you)\s+)*(?:(?:add|schedule)\s+(?:(?:an?\s+|the\s+)?(?:new\s+)?event\s+(?:called\s+|named\s+|for\s+)?)?|(?:create|make)\s+(?:an?\s+|the\s+)?(?:new\s+)?event\s+(?:called\s+|named\s+|for\s+)?|put\s+(?=.*\bon\s+(?:my|our|the)\s+calendar\b))/i
 const CALENDAR = /\s+(?:to|on|in|into)\s+(?:my|our|the)\s+calendar\b/i
@@ -242,11 +250,16 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
   let s = text.replace(ANY_MARK, ' ').replace(/[’`´‘]/g, "'").replace(/\s+/g, ' ').trim()
   s = s.replace(FIRST_WORDS, '').replace(CALENDAR, '').replace(/[\s,]+please\s*[.!?]*$/i, '').replace(/[\s.!?]+$/, '')
   const whole = s
+  // One way to write it. "1 1/2 hours" would be January 2, and "at 2 1/2 hour massage" is a time and half an hour.
+  s = s
+    .replace(re(`(\\b(?:at|from)\\s+|@\\s*)?(?:\\b(\\d{1,2})(?:\\s+and)?\\s*)?(?:½|\\b1/2)(?=[\\s-]*(?:hours?|hrs?|days?)\\b)`), (_, lead = '', n = '') => `${lead}${n}${lead && n ? ' ' : ''}½`)
+    .replace(/(^|\s)'?til\b/gi, '$1till')
   const unclear = (what: Unclear, rest = ''): SpokenResult => ({ ok: false, what, title: what === 'again' ? '' : titleOf(rest) })
   // "For two nights" and "two Fridays from now" are counted, and not repeated.
   if (REPEATS.test(s.replace(re(`\\b(?!(?:an?|one|1)\\s)${COUNT}\\s+(?:nights|weekends|${WEEKDAY}s)\\b(?!\\s+(?:an?|per|every|each)\\b)`), ' '))) return unclear('repeats', s)
 
   s = s.replace(re(`\\b${NOT_NUMBERS}(?!\\w)`), (words) => put({ kind: 'name' }, words))
+  s = s.replace(re(SCHOOL_DAYS), (words) => put({ kind: 'name', day: true }, words))
   s = takeDays(s)
   s = takeLengths(s)
   s = takeTimes(s)
@@ -308,10 +321,12 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
     }
 
     // "Friday the 15th": both have to be true.
-    s = s.replace(re(`\\b(${WEEKDAY}),?\\s+(?:the\\s+)?(${ORDINAL})(?=\\s*(?:$|[,.;!?\\ue000-\\uefff-]|${GOES_ON}\\b))`), (words, name: string, day: string) => {
+    s = s.replace(re(`\\b(${WEEKDAY}),?\\s+(?:the\\s+)?(${ORDINAL})${DAY_ENDS}`), (words, name: string, day: string) => {
       const number = ordinalOf(day)
       return one(comingNumber(today, number, weekdayIndex(name)!), 'date', words, { number })
     })
+    // "Next Friday the 15th", "next Friday, January 15": the date says which one.
+    s = s.replace(re(`\\bnext\\s+(${D})`), (w, c: string) => (nextIs(WEEKDAY).test(entry(c).text) ? c : w))
 
     const window = (first: string, last: string) => (words: string) => put({ kind: 'window', first, last }, words)
     const saturday = comingWeekday(today, 6)
@@ -340,7 +355,7 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
       .replace(re(`\\b(?:later\\s+)?this\\s+month\\b`), window(today, month.last))
       .replace(re(`\\bthis\\s+(?:coming\\s+)?(${WEEKDAY})\\b`), (w, name: string) => one(comingWeekday(today, weekdayIndex(name)!), 'date', w, { weekday: weekdayIndex(name)! }))
       // "The first grade", "the second visit" are no days: a day of the month ends the phrase.
-      .replace(re(`\\bthe\\s+(${ORDINAL})(?=\\s*(?:$|[,.;!?\\ue000-\\uefff-]|${GOES_ON}\\b))`), (w, day: string) => one(comingNumber(today, ordinalOf(day)), 'number', w, { number: ordinalOf(day) }))
+      .replace(re(`\\bthe\\s+(${ORDINAL})${DAY_ENDS}`), (w, day: string) => one(comingNumber(today, ordinalOf(day)), 'number', w, { number: ordinalOf(day) }))
       .replace(re(`(^|,\\s*)(\\d{1,2}(?:st|nd|rd|th))(?=\\s*(?:$|[,\\ue000-\\uefff]))`), (_, before: string, day: string) => `${before}${one(comingNumber(today, ordinalOf(day)), 'number', day, { number: ordinalOf(day) })}`)
       .replace(re(`\\b${WEEKDAY}\\b`), (w) => one(comingWeekday(today, weekdayIndex(w)!), 'weekday', w, { weekday: weekdayIndex(w)! }))
       // "Two weeks from Friday", "a week from now".
@@ -358,10 +373,12 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
   function takeLengths(from: string): string {
     const HOURS = `(?:hours?|hrs?)`
     const MINUTES = `(?:minutes?|mins?)`
+    const HALVES = `\\d{0,2}½`
+    const hoursOf = (n: string) => (n.endsWith('½') ? Number(n.slice(0, -1)) + 0.5 : n.includes('.') ? Number(n) : numberOf(n))
     // Three ways to say it: the hours with what follows them, half an hour, and minutes.
-    const LENGTH = `(?:(${COUNT}|\\d{1,2}\\.\\d{1,2})(\\s+and\\s+a\\s+half)?\\s+${HOURS}(?:(\\s+and\\s+a\\s+half)|(?:\\s+and)?\\s+(${COUNT})\\s+${MINUTES}|\\s+and\\s+(a\\s+quarter))?|(half\\s+an?\\s+hour|an?\\s+half[- ]hour)|(${COUNT})\\s+${MINUTES})(?!\\w)`
+    const LENGTH = `(?:(${COUNT}|\\d{1,2}\\.\\d{1,2}|${HALVES})(\\s+and\\s+a\\s+half)?\\s*${HOURS}(?:(\\s+and\\s+a\\s+half)|(?:\\s+and)?\\s+(${COUNT})\\s*${MINUTES}|\\s+and\\s+(a\\s+quarter))?|(half\\s+an?\\s+hour|an?\\s+half[- ]hour)|(${COUNT})\\s*${MINUTES})(?!\\w)`
     const minutesIn = (n?: string, a?: string, b?: string, m?: string, quarter?: string, half?: string, alone?: string): number =>
-      half ? 30 : alone ? numberOf(alone) : (n!.includes('.') ? Number(n) : numberOf(n!)) * HOUR_MINUTES + (a || b ? 30 : quarter ? 15 : m ? numberOf(m) : 0)
+      half ? 30 : alone ? numberOf(alone) : hoursOf(n!) * HOUR_MINUTES + (a || b ? 30 : quarter ? 15 : m ? numberOf(m) : 0)
     type Groups = [string?, string?, string?, string?, string?, string?, string?]
     const long = (minutes: number, words: string) => (minutes > 0 && minutes <= DAY_MINUTES && Number.isInteger(minutes) ? put({ kind: 'length', minutes, days: 0 }, words) : words)
     const later = (w: string, g: Groups) => {
@@ -380,15 +397,16 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
           return days > 0 && days <= MAX_DAYS ? put({ kind: 'length', minutes: 0, days }, w) : w
         })
         // "A two hour meeting": its length, and these words stay in the title.
-        .replace(re(`\\b(${COUNT})([- ])(hour|minute|day|night|week|month|year)(?=\\s+[a-z])`), (w, n: string, _, unit: string, at: number, text: string) => {
+        .replace(re(`(?<![\\w.,/½])(${COUNT}|${HALVES}(?=.hour))([- ])(hour|minute|day|night|week|month|year)(?=\\s+[a-z])`), (w, n: string, _, unit: string, at: number, text: string) => {
           // "With a 30 minute break": that is not how long it is.
           if (/^an?$/i.test(n) || !isWord(text.slice(at + w.length)) || /\b(?:with|after|before|during|and|plus)\s+(?:an?\s+|the\s+)?$/i.test(text.slice(0, at))) return w
-          const count = numberOf(n)
+          const count = hoursOf(n)
+          const next = (words: string) => new RegExp(`^\\s+${words}`, 'i').test(text.slice(at + w.length))
           const days = /^d/i.test(unit) ? count : /^n/i.test(unit) ? count + 1 : /^w/i.test(unit) ? count * 7 : 0
           const minutes = /^h/i.test(unit) ? count * HOUR_MINUTES : /^mi/i.test(unit) ? count : 0
           // "6 month checkup", "20 week scan": only a name.
-          if (/^(?:mo|y)/i.test(unit) || days > MAX_DAYS) return put({ kind: 'name' }, w)
-          if (minutes > DAY_MINUTES) return w
+          if (/^(?:mo|y)/i.test(unit) || days > MAX_DAYS || (days > 0 && next(CHECKS))) return put({ kind: 'name' }, w)
+          if (minutes > DAY_MINUTES || (/^w/i.test(unit) && !next(TRIPS))) return w
           return `${put({ kind: 'name' }, w)}${put({ kind: 'length', minutes, days }, '')}`
         })
         .replace(re(`\\b(?:for\\s+)?(?:all|the\\s+whole|the\\s+entire)[- ]day\\b(?:\\s+long)?`), (w) => put({ kind: 'wholeDay' }, w))
@@ -453,7 +471,6 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
       .replace(re(`(${D}(?:'s)?),?\\s+(?:in\\s+the\\s+)?(?:early\\s+|late\\s+)?(${PART})\\b`), (_, day: string, p: string) => `${day}${part(p)}`)
       .replace(re(`\\b(?:early\\s+|late\\s+)?(?:in\\s+the\\s+(?:early\\s+|late\\s+)?${PART}|at\\s+night)\\b`), part)
       .replace(re(`(,\\s*)(${PART})(?=\\s*(?:$|[,${WHEN}]))`), (_, before: string, p: string) => `${before}${part(p)}`)
-      .replace(re(`\\bearly\\s+(?=${D})|(${D}),?\\s+early\\b`), (_, day: string | undefined) => `${day ?? ''}${put({ kind: 'part', part: 'morning' }, '')}`)
   }
 
   function joinTimes(from: string): string {
@@ -685,9 +702,13 @@ function leftOver(s: string, { day, dayOpen, dayName, time }: { day: Day | null;
       `${M}\\s*,?\\s*(?:or|until|till|through|thru|ago|later|earlier|early|late|week|and\\s+(?:on|at)|to\\s+(?:the\\s+)?${number})(?![\\w'])`,
       `\\b(?:late|later|earlier|early|week|the\\s+following|a\\s+week\\s+on|sometime|no\\s+wait|wait|sorry|actually|i\\s+mean)\\s+(?:on\\s+)?${M}`,
       `${M}\\s*,?\\s*(?:no\\s+wait|wait|sorry|actually|i\\s+mean|and\\s+${M})`,
+      // "Friday the 15th dentist": the number was not used.
+      `${D}\\s*,?\\s*the\\s+${ORDINAL}(?!\\w)`,
+      // "The third Thursday" of which month? "Emma's first Friday" is only a name for it.
+      `(?<!'s\\s)\\b(?:first|second|third|fourth|fifth|[1-5](?:st|nd|rd|th))\\s+${D}`,
       // Between marks: "at 3 and 30", "tomorrow 3 people".
       `${M}\\s*(?:and\\s+)?${number}(?=\\s*(?:$|[,.;!?\\ue000-\\uefff-]|(?:${GOES_ON}|${UNIT}|${NUMBER})\\b))`,
-      `${M}\\s*and\\s+(?:an?\\s+)?(?:half|quarter)\\b`,
+      `${M}\\s*(?:and|&)\\s+(?:an?\\s+)?(?:half|quarter)\\b`,
       `${M}\\s*(?:after|before)\\s+(?:the\\s+)?[${blockOf('name')}]`,
       `\\b(?:all|whole|entire)\\s+${M}`,
       `${D}\\s*(?:and|or|,)\\s*(?:the\\s+)?(?:${ORDINAL})(?!\\w)`,
@@ -707,6 +728,8 @@ function leftOver(s: string, { day, dayOpen, dayName, time }: { day: Day | null;
       `\\b${UNIT}\\s+(?:later|earlier|ago)\\b`,
       `\\bthe\\s+\\d+(?:st|nd|rd|th)\\s*(?:$|[,.;!?\\ue000-\\uefff])`,
       `\\d\\s?[:.]\\s?\\d`,
+      // A length as it is written: "¾ hour", "2hrs", "for 1 h".
+      `[¼-¾⅐-⅟]|\\d\\s?/\\s?\\d|\\d(?:hrs?|hours?|mins?|minutes?)\\b|\\bfor\\s+\\d+\\s?h(?![a-z])`,
       `\\d\\s*[ap]\\.?m\\b`,
       `${M}\\s*,?\\s*(?:in\\s+the\\s+)?(?:[ap]\\.?\\s?m\\b|${PART}\\s*(?:$|[,.;!?\\ue000-\\uefff]))`,
       `\\b(?:in|by|during|until|since)\\s+(?:${MONTH}|(?:the\\s+)?(?:spring|summer|fall|autumn|winter))\\s*(?:(?:at|on|from)\\s+)?(?:$|[,.;!?\\ue000-\\uefff])`,
@@ -742,8 +765,9 @@ function numbersLeft(s: string, time: boolean): boolean {
     }
     const name = (/^[A-Z]/.test(said) && /^\s*[A-Z]/.test(after)) || streetLike(`${said}${after.split(/[,\ue000-\uefff]/)[0]}`)
     if (/^(?:until|till|by|before|after|since)$/.test(word) && !name) return true
-    // "At 7 Oak" with a time is a place. Without one, the 7 may be the time.
-    if (place && !name && !time) return true
+    // "Party at 7 Oak" with a time is a place. "Friday at 6 lands at 9" are two times.
+    const oneMore = /^\s*\p{Ll}/u.test(after) || new RegExp(`${M}$`).test(s.slice(0, m.index))
+    if (place && !name && (!time || oneMore)) return true
   }
   return false
 }
