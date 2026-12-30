@@ -24,7 +24,7 @@ import { readableOnLoose, useAppTheme, type Palette } from '../../theme'
 
 const SIZES = {
   small: { avatar: 72, star: 22, stars: starOffsets(5, 66) },
-  large: { avatar: 128, star: 34, stars: starOffsets(8, 150) },
+  large: { avatar: 128, star: 34, stars: starOffsets(8, 120) },
 } as const
 
 /** The drawing is decoration: the announcement says it. */

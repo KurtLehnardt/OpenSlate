@@ -4,9 +4,10 @@
  * Only a tick on this device comes here: the two completion mutations report what they wrote
  * (hooks/mutations/useTaskMutations.ts). A change by sync or by Siri, an Undo and a launch write through other paths.
  *
- * A celebration shows only while this screen is in front, the app is active and neither the screensaver nor the dark
- * screen covers it; when that ends, it ends too, with those that wait. While there is nothing to celebrate, nothing is
- * mounted here and no timer runs.
+ * A celebration shows only while this screen is in front and neither the screensaver nor the dark screen covers it;
+ * when that ends, it ends too, with those that wait. An app that is only inactive (Face ID for the PIN, Control Center)
+ * keeps it: the tick behind a PIN is celebrated too. While there is nothing to celebrate, nothing is mounted here and
+ * no timer runs.
  *
  * The screen below is handed in as `children` and the context value never changes, so a celebration draws nothing again
  * but itself.
@@ -14,7 +15,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useFocusEffect } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { useAppActive } from '../../hooks/useAppActive'
 import { useReduceMotionState } from '../../hooks/useReduceMotion'
 import {
   EMPTY_STAGE,
@@ -52,9 +52,8 @@ export function CelebrationScope({ children, resetKey }: { children: React.React
       return () => setFocused(false)
     }, [])
   )
-  const active = useAppActive()
   const covered = useSyncExternalStore(presentation.subscribeOverlayUp, presentation.isOverlayUp)
-  const visible = focused && active && !covered
+  const visible = focused && !covered
   const { reduceMotion, ready } = useReduceMotionState()
 
   const [stage, setStage] = useState<CelebrationStage>(EMPTY_STAGE)
@@ -106,6 +105,12 @@ export function CelebrationScope({ children, resetKey }: { children: React.React
 
   const end = useCallback(() => setStage(nextCelebration), [])
   const member = current ? members.find((m) => m.id === current.memberId) : undefined
+
+  // Somebody who was removed meanwhile: nothing to draw, and the next one must not wait for it.
+  const gone = current !== null && !member
+  useEffect(() => {
+    if (gone) end()
+  }, [gone, current, end])
 
   return (
     <CelebrationContext.Provider value={celebrate}>

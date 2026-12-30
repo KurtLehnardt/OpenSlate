@@ -154,12 +154,12 @@ describe('words and stars', () => {
     expect(choreCelebrationAnnouncement('large', ' ')).toBe('Someone finished all chores for today')
   })
 
-  it('places the stars around the middle', () => {
-    expect(starOffsets(4, 100)).toEqual([
-      { x: 71, y: 71 },
-      { x: -71, y: 71 },
-      { x: -71, y: -71 },
-      { x: 71, y: -71 },
+  it('places the stars in an arc over the picture, clear of the words below', () => {
+    expect(starOffsets(3, 100)).toEqual([
+      { x: -94, y: 34 },
+      { x: 0, y: -100 },
+      { x: 94, y: 34 },
     ])
+    expect(starOffsets(8, 120).every((o) => o.y < 50)).toBe(true)
   })
 })

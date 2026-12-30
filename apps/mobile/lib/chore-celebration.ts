@@ -127,10 +127,15 @@ export function choreCelebrationAnnouncement(kind: CelebrationKind, name: string
   return kind === 'large' ? `${who} finished all chores for today` : `Well done, ${who}`
 }
 
-/** Where the stars end up around the middle: deterministic, so renders are stable. */
+/** The arc of the stars, in degrees on the screen (270 is straight up): over the picture, clear of the words below it. */
+const STARS_FROM = 160
+const STARS_TO = 380
+
+/** Where the stars end up around the picture: deterministic, so renders are stable. */
 export function starOffsets(count: number, radius: number): { x: number; y: number }[] {
   return Array.from({ length: count }, (_, i) => {
-    const angle = ((i + 0.5) * Math.PI * 2) / count
-    return { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * radius) }
+    const angle = ((STARS_FROM + (i * (STARS_TO - STARS_FROM)) / Math.max(1, count - 1)) * Math.PI) / 180
+    // + 0: no -0 straight up.
+    return { x: Math.round(Math.cos(angle) * radius) + 0, y: Math.round(Math.sin(angle) * radius) + 0 }
   })
 }
