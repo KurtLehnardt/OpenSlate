@@ -30,5 +30,7 @@ export function spokenWhen(start: string, end: string | null, allDay: boolean, t
   // "At midnight" alone could be the end of the day too.
   if (!end) return `${on}, at ${from}${start.slice(11, 16) === '00:00' ? ', when the day begins' : ''}`
   const to = spokenTime(end.slice(11, 16), format)
-  return last > first && end.slice(11) > start.slice(11) ? `${on}, from ${from} to ${date(last, today)}, ${to}` : `${on}, from ${formatTimeSpan(from, to)}`
+  // Until some hour of the next night needs no day: "from 10 PM to 1 AM".
+  const overnight = last === addDaysTo(first, 1) && end.slice(11) <= start.slice(11)
+  return last > first && !overnight ? `${on}, from ${from} to ${date(last, today)}, ${to}` : `${on}, from ${formatTimeSpan(from, to)}`
 }
