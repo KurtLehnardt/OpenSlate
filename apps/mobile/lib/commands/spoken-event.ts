@@ -95,7 +95,8 @@ const ANY_MARK = /[\ue000-\uefff]/g
 // ---------------------------------------------------------------------------
 
 const WEEKDAY = '(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)'
-const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)'
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const MONTH = `(?:${MONTHS.join('|')})`
 /** Without the ones that are also names or words. */
 const ONLY_MONTH = '(?:january|february|july|september|october|november|december)'
 const LONG = '(?:day|night|week|fortnight|weekend|month|year)'
@@ -270,6 +271,9 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
       })
     }
 
+    // "4 Jan" and "the 4th of Jan". Alone, Jan is somebody.
+    s = s.replace(new RegExp(`((?:\\d(?:st|nd|rd|th)?|${ORDINAL})\\s+(?:of\\s+)?)(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?(?!')`, 'g'), (_, day: string, name: string) => `${day}${MONTHS.find((m) => m.startsWith(name.slice(0, 3)))!}`)
+
     const theMonth = `(?:next\\s+month|this\\s+month|the\\s+month)`
     s = s
       // "The first Monday of February", "the last Friday of the month".
@@ -279,7 +283,11 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
         const [y, m] = today.split('-').map(Number) as [number, number]
         if (/month$/i.test(month)) {
           const [year, mm] = monthOf(today, /^next/i.test(month) ? 1 : 0).first.split('-').map(Number) as [number, number]
-          return one(nthWeekday(year, mm, weekday, n), 'date', words)
+          const found = nthWeekday(year, mm, weekday, n)
+          if (found >= today) return one(found, 'date', words)
+          // "The month" has only its days that are still to come. One of "this month" that is over stays, and is asked about.
+          const [y2, m2] = monthOf(today, 1).first.split('-').map(Number) as [number, number]
+          return /^this/i.test(month) ? ' at 99 ' : one(nthWeekday(y2, m2, weekday, n), 'date', words)
         }
         const mm = findDates(`${month} 1`)[0]?.month ?? m
         const soon = nthWeekday(y, mm, weekday, n)
@@ -336,7 +344,9 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
       .replace(re(`(^|,\\s*)(\\d{1,2}(?:st|nd|rd|th))(?=\\s*(?:$|[,\\ue000-\\uefff]))`), (_, before: string, day: string) => `${before}${one(comingNumber(today, ordinalOf(day)), 'number', day, { number: ordinalOf(day) })}`)
       .replace(re(`\\b${WEEKDAY}\\b`), (w) => one(comingWeekday(today, weekdayIndex(w)!), 'weekday', w, { weekday: weekdayIndex(w)! }))
       // "Two weeks from Friday", "a week from now".
-      .replace(re(`\\b(${COUNT})\\s+(day|week)s?\\s+from\\s+(?:(${D})|now\\b)`), (w, n: string, unit: string, c: string | undefined) => {
+      .replace(re(`\\b(${COUNT})\\s+(day|week)s?\\s+from\\s+(?:(${D})|now\\b)`), (w, n: string, unit: string, c: string | undefined, at: number, text: string) => {
+        // "For two weeks from Monday" is a length.
+        if (/\bfor\s+$/i.test(text.slice(0, at))) return w
         const from = c ? (entry(c).mark as Day) : null
         return from && from.first !== from.last ? w : one(addDays(from?.first ?? today, numberOf(n) * (/^d/i.test(unit) ? 1 : 7)), 'near', w)
       })
@@ -349,7 +359,7 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
     const HOURS = `(?:hours?|hrs?)`
     const MINUTES = `(?:minutes?|mins?)`
     // Three ways to say it: the hours with what follows them, half an hour, and minutes.
-    const LENGTH = `(?:(${COUNT}|\\d{1,2}\\.\\d{1,2})(\\s+and\\s+a\\s+half)?\\s+${HOURS}(?:(\\s+and\\s+a\\s+half)|(?:\\s+and)?\\s+(${COUNT})\\s+${MINUTES}|\\s+and\\s+(a\\s+quarter))?|(half\\s+an?\\s+hour)|(${COUNT})\\s+${MINUTES})(?!\\w)`
+    const LENGTH = `(?:(${COUNT}|\\d{1,2}\\.\\d{1,2})(\\s+and\\s+a\\s+half)?\\s+${HOURS}(?:(\\s+and\\s+a\\s+half)|(?:\\s+and)?\\s+(${COUNT})\\s+${MINUTES}|\\s+and\\s+(a\\s+quarter))?|(half\\s+an?\\s+hour|an?\\s+half[- ]hour)|(${COUNT})\\s+${MINUTES})(?!\\w)`
     const minutesIn = (n?: string, a?: string, b?: string, m?: string, quarter?: string, half?: string, alone?: string): number =>
       half ? 30 : alone ? numberOf(alone) : (n!.includes('.') ? Number(n) : numberOf(n!)) * HOUR_MINUTES + (a || b ? 30 : quarter ? 15 : m ? numberOf(m) : 0)
     type Groups = [string?, string?, string?, string?, string?, string?, string?]
@@ -370,12 +380,15 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
           return days > 0 && days <= MAX_DAYS ? put({ kind: 'length', minutes: 0, days }, w) : w
         })
         // "A two hour meeting": its length, and these words stay in the title.
-        .replace(re(`\\b(${COUNT})([- ])(hour|minute|day|week)(?=\\s+[a-z])`), (w, n: string, _, unit: string, at: number, text: string) => {
-          if (/^an?$/i.test(n) || !isWord(text.slice(at + w.length))) return w
+        .replace(re(`\\b(${COUNT})([- ])(hour|minute|day|night|week|month|year)(?=\\s+[a-z])`), (w, n: string, _, unit: string, at: number, text: string) => {
+          // "With a 30 minute break": that is not how long it is.
+          if (/^an?$/i.test(n) || !isWord(text.slice(at + w.length)) || /\b(?:with|after|before|during|and|plus)\s+(?:an?\s+|the\s+)?$/i.test(text.slice(0, at))) return w
           const count = numberOf(n)
-          const days = /^d/i.test(unit) ? count : /^w/i.test(unit) ? count * 7 : 0
-          const minutes = /^h/i.test(unit) ? count * HOUR_MINUTES : /^m/i.test(unit) ? count : 0
-          if (days > MAX_DAYS || minutes > DAY_MINUTES) return w
+          const days = /^d/i.test(unit) ? count : /^n/i.test(unit) ? count + 1 : /^w/i.test(unit) ? count * 7 : 0
+          const minutes = /^h/i.test(unit) ? count * HOUR_MINUTES : /^mi/i.test(unit) ? count : 0
+          // "6 month checkup", "20 week scan": only a name.
+          if (/^(?:mo|y)/i.test(unit) || days > MAX_DAYS) return put({ kind: 'name' }, w)
+          if (minutes > DAY_MINUTES) return w
           return `${put({ kind: 'name' }, w)}${put({ kind: 'length', minutes, days }, '')}`
         })
         .replace(re(`\\b(?:for\\s+)?(?:all|the\\s+whole|the\\s+entire)[- ]day\\b(?:\\s+long)?`), (w) => put({ kind: 'wholeDay' }, w))
@@ -572,6 +585,10 @@ export function readSpokenEvent(text: string, { today, minute }: SaidWhen): Spok
     if (!span) return unclear('again')
     let { start, end } = span
     let first = day?.first ?? today
+    // The midnight of New Year's Eve is the one that ends it.
+    if (time.min === 0 && !time.open && !part && days.some((d) => /\beve\b/i.test(entry(d.c).text))) {
+      ;[start, end] = [start + DAY_MINUTES, end === null ? null : end + DAY_MINUTES]
+    }
     if (first === today && start <= minute) {
       // The midnight that is still to come, and "on Tuesday at nine", said on a Tuesday at ten.
       const midnight = time.min === 0 && !time.open && !part && (!day || day.by === 'near')
@@ -670,11 +687,14 @@ function leftOver(s: string, { day, dayOpen, dayName, time }: { day: Day | null;
       `${M}\\s*,?\\s*(?:no\\s+wait|wait|sorry|actually|i\\s+mean|and\\s+${M})`,
       // Between marks: "at 3 and 30", "tomorrow 3 people".
       `${M}\\s*(?:and\\s+)?${number}(?=\\s*(?:$|[,.;!?\\ue000-\\uefff-]|(?:${GOES_ON}|${UNIT}|${NUMBER})\\b))`,
+      `${M}\\s*and\\s+(?:an?\\s+)?(?:half|quarter)\\b`,
+      `${M}\\s*(?:after|before)\\s+(?:the\\s+)?[${blockOf('name')}]`,
+      `\\b(?:all|whole|entire)\\s+${M}`,
       `${D}\\s*(?:and|or|,)\\s*(?:the\\s+)?(?:${ORDINAL})(?!\\w)`,
       // The end alone, or how a day is filled: "ending at 5", "the whole week", "first thing", "at the latest".
       `\\b(?:ending|finishing)\\s+(?:at\\s+|on\\s+|by\\s+|around\\s+)?${M}`,
       `\\b(?:all|whole|entire)\\s+(?:${LONG}|${PART})s?\\b`,
-      `\\bfirst\\s+thing\\b|\\bend\\s+of\\s+(?:the\\s+)?day\\b|\\bthe\\s+${LONG}\\s+(?:after|before)\\b(?!\\s+[a-z])|\\b(?:no|not)\\s+(?:later|earlier|sooner)\\s+than\\b|\\bat\\s+the\\s+(?:latest|earliest)\\b|\\b[ap]\\.m\\b|\\bpm\\b|\\d\\s?ish\\b`,
+      `\\bfirst\\s+thing\\b|\\bend\\s+of\\s+(?:the\\s+)?day\\b|\\bthe\\s+${LONG}\\s+(?:after|before)\\b|\\b(?:no|not)\\s+(?:later|earlier|sooner)\\s+than\\b|\\bat\\s+the\\s+(?:latest|earliest)\\b|\\b[ap]\\.m\\b|\\bpm\\b|\\d\\s?ish\\b`,
       `\\b(?:in|during)\\s+${ONLY_MONTH}\\b`,
       // A time in another zone.
       `${T}\\s*,?\\s*(?:(?:[a-z]+\\s+){1,2}time\\b|(?:eastern|central|mountain|pacific|e[sd]?t|c[sd]t|m[sd]t|p[sd]?t|gmt|utc)\\b)`,
