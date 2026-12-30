@@ -64,7 +64,8 @@ Entry and sources
 - R4. A PDF is read with PDFKit's text layer (first 30 pages). The temporary copy is deleted after reading.
   A PDF with no text says so.
 - R5. Whatever the source, the text appears in an editable box. "Find events" parses that text, so the person
-  can fix a misread digit before the parser runs. Paste text starts with an empty box.
+  can fix a misread digit before the parser runs. Paste text starts with an empty box. The page shows only the
+  first lines of the box; a tap opens the whole text in a full screen editor with Cancel and Save.
 
 Parser (pure, no network, no AI, no native imports)
 
