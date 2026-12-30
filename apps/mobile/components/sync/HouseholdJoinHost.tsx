@@ -37,8 +37,14 @@ const {
 /** CloudKit's codes for a zone that is not there any more: the household was deleted after it was found. */
 const ZONE_GONE: ReadonlySet<string | null> = new Set(['zoneNotFound', 'userDeletedZone'])
 
-/** What the join is told of the question: it said that this device has no household, so one that came since is not replaced (#479). */
-const expecting = (on: JoinImpact): { expectNoHousehold?: true } => (on.hasHousehold === false ? { expectNoHousehold: true } : {})
+/**
+ * What the join is told of the question: it said that this device has no household, so one that came since is not replaced
+ * (#479), and it mentioned these commands from Siri, so no later one is deleted.
+ */
+const expecting = (on: JoinImpact): { expectNoHousehold?: true; waiting?: readonly string[] } => ({
+  ...(on.hasHousehold === false ? { expectNoHousehold: true } : {}),
+  ...(on.waiting?.length ? { waiting: on.waiting } : {}),
+})
 
 /** Where the sheet is: asking (the paste field, or the question), waiting for the PIN, joining, or asking who you are. */
 type Phase = 'ask' | 'pin' | 'joining' | 'who'
@@ -292,7 +298,7 @@ export function HouseholdJoinHost() {
    * `onlyRejoin`, accept again an invitation for the household this device already syncs, which
    * asked nothing: that never joins (#335 B2).
    */
-  const join = async (inv: Invitation, opts: { onlyRejoin?: boolean; expectNoHousehold?: true } = {}) => {
+  const join = async (inv: Invitation, opts: { onlyRejoin?: boolean } & ReturnType<typeof expecting> = {}) => {
     const rt = householdSyncRuntime()
     if (!rt) return
     setPhase('joining')

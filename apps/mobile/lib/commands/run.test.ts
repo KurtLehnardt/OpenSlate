@@ -86,6 +86,8 @@ describe('grocery.add', () => {
     ['Milk and eggs', ['Milk', 'Eggs'], 'Added 2 things to Groceries: milk and eggs.'],
     ['milk, eggs and bread', ['Milk', 'Eggs', 'Bread'], 'Added 3 things to Groceries: milk, eggs and bread.'],
     ['macaroni and cheese', ['Macaroni and cheese'], 'Added one thing to Groceries: macaroni and cheese.'],
+    ['milk and egg free bread', ['Milk', 'Egg free bread'], 'Added 2 things to Groceries: milk and egg free bread.'],
+    ['nut, milk and egg free cake', ['Nut, milk and egg free cake'], 'Added one thing to Groceries: nut, milk and egg free cake.'],
   ])('%s', async (said, items, sentence) => {
     await makeList('Groceries')
     expect(await add(said)).toEqual({ outcome: { kind: 'done', sentence }, wrote: true, queue: 'delete' })

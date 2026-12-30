@@ -9,10 +9,13 @@
  * (lib/startup/native-startup.test.ts).
  */
 
+import type { QueueNative } from '../../lib/commands/bridge'
 import { lastMark, mark } from '../../lib/startup/trace'
 
 /** `payload` is what the intent sent, JSON or empty. The answer is the text for the intent. */
 export type CommandHandler = (payload: string) => string | Promise<string>
+/** Runs a command of the command layer and ends the run itself, with `finish`. Never rejects. */
+export type CommandRunner = (run: string, envelope: string) => Promise<void>
 
 /** `unknown`: no handler for this kind. `failed`: the handler threw. An error's text stays here, it can hold household data. */
 export type CommandFailure = 'unknown' | 'failed'
@@ -23,7 +26,11 @@ export interface CommandRequest {
   payload: string
 }
 
-export interface CommandsModule {
+/** The kind of request that holds a command of the command layer (ios/SpokenCommand.swift). */
+const COMMAND = 'command'
+
+/** The queue and the claims are described in lib/commands/bridge.ts, the only file that uses them. */
+export interface CommandsModule extends QueueNative {
   addListener(event: 'onCommand', listener: (request: CommandRequest) => void): { remove(): void }
   /** False when Swift no longer waits (time limit). */
   answer(id: string, text: string): boolean
@@ -31,6 +38,7 @@ export interface CommandsModule {
 }
 
 const handlers = new Map<string, CommandHandler>()
+let runner: CommandRunner | null = null
 let started = false
 
 /** Adds the handler for a kind of command. A later one for the same kind replaces it. */
@@ -38,8 +46,14 @@ export function registerCommandHandler(kind: string, handler: CommandHandler): v
   handlers.set(kind, handler)
 }
 
+/** Who runs the commands of the command layer: components/commands/commandRuntime.ts. Without one they fail, and stay in the queue. */
+export function setCommandRunner(next: CommandRunner): void {
+  runner = next
+}
+
 async function run(native: CommandsModule, { id, kind, payload }: CommandRequest): Promise<void> {
   try {
+    if (kind === COMMAND && runner) return await runner(id, payload)
     const handler = handlers.get(kind)
     if (!handler) {
       native.fail(id, 'unknown')
@@ -59,7 +73,7 @@ async function run(native: CommandsModule, { id, kind, payload }: CommandRequest
 }
 
 /** The native module, or null when this build does not contain it (Expo Go, Android, web, tests). */
-function load(): CommandsModule | null {
+export function commandsModule(): CommandsModule | null {
   try {
     return (require('expo') as typeof import('expo')).requireOptionalNativeModule<CommandsModule>('OpenSlateCommands')
   } catch {
@@ -68,7 +82,7 @@ function load(): CommandsModule | null {
 }
 
 /** Listens for commands. Register the handlers first: commands that waited arrive right after this. Never throws. */
-export function startCommands(native: CommandsModule | null = load()): void {
+export function startCommands(native: CommandsModule | null = commandsModule()): void {
   if (started || !native) return
   try {
     native.addListener('onCommand', (request) => {

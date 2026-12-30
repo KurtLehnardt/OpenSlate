@@ -1,0 +1,356 @@
+/** The rows of the table in docs/specs/smart-home.md 4.4, with the command layer on a real database and the native side in memory. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { currentBackupJob, endBackupJob, tryStartBackupJob } from '../backup/busy'
+import { createDriver, type Driver } from '../db/driver'
+import { runMigrations } from '../db/migrations'
+import { openNodeConnection } from '../db/testing/node-driver'
+import { fakeQueue, type FakeQueue } from './testing/native-queue'
+import type { Command, Envelope } from './types'
+
+vi.mock('expo-calendar', () => ({ getCalendarPermissionsAsync: async () => ({ status: 'denied', granted: false, canAskAgain: false }) }))
+vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
+
+const { createCommandBridge } = await import('./bridge')
+const { eraseAll, exportJson } = await import('../db/backup')
+const { restoreFlow } = await import('../backup/flows')
+
+const NOW = Date.parse('2026-12-29T15:00:00Z')
+const SAVED = 'I saved that. OpenSlate will add it when it opens next.'
+const BUSY = 'OpenSlate is busy. Please try again.'
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const text = (n: number, command: Command | Record<string, unknown>, over: Partial<Envelope> = {}) =>
+  JSON.stringify({ version: 1, id: id(n), command, createdAt: '2026-12-29T14:59:58Z', timeZone: 'America/New_York', source: 'siri', locked: true, voiceOnly: null, ...over })
+const add = (n: number, items: string, over: Partial<Envelope> = {}) => text(n, { kind: 'grocery.add', items }, over)
+const nineDaysAgo = { createdAt: '2026-12-20T15:00:00Z' }
+
+let conn: ReturnType<typeof openNodeConnection>
+let db: Driver
+let q: FakeQueue
+/** Fails the next statement that contains it. */
+let failAt: string | null
+/** Runs before each transaction begins. */
+let beforeTx: (() => void) | null
+let open: () => Promise<Driver>
+let changed: ReturnType<typeof vi.fn<() => void>>
+let logged: string[]
+
+const bridge = () => createCommandBridge({ native: q, db: () => open(), busy: () => currentBackupJob() !== null, changed, isPad: false, now: () => NOW })
+const items = async () => (await db.all<{ text: string }>('SELECT text FROM list_items ORDER BY sort_order, id')).map((r) => r.text)
+const places = () => q.files.map((f) => `${f.id.slice(-1)} ${f.place}`)
+const heard = () => q.said.map((s) => s.sentence)
+async function say(n: number, command: string, opts?: { saved?: boolean }) {
+  await bridge().fromIntent(q.intent(id(n), command, opts), command)
+  return heard().at(-1)
+}
+
+beforeEach(async () => {
+  vi.stubGlobal('__DEV__', true)
+  logged = []
+  for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...args) => void logged.push(JSON.stringify(args)))
+  conn = openNodeConnection()
+  failAt = null
+  beforeTx = null
+  const real = createDriver(
+    {
+      ...conn,
+      exec: async (sql) => {
+        if (failAt && sql.includes(failAt)) {
+          failAt = null
+          throw new Error('disk I/O error near milk')
+        }
+        return conn.exec(sql)
+      },
+    },
+    { watchdogMs: false }
+  )
+  db = { ...real, tx: (fn) => (beforeTx?.(), real.tx(fn)) }
+  open = async () => db
+  await runMigrations(db)
+  await db.exec("INSERT INTO households (id, name) VALUES ('h1', 'Home')")
+  q = fakeQueue()
+  changed = vi.fn()
+})
+afterEach(() => {
+  const job = currentBackupJob()
+  if (job) endBackupJob(job)
+  conn.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('a command from an intent', () => {
+  it('is applied, its file is deleted, and Siri says what was done', async () => {
+    expect(await say(1, add(1, 'milk'))).toBe('Added milk to Groceries.')
+    expect(await items()).toEqual(['Milk'])
+    expect(q.files).toEqual([])
+    expect(q.working.size).toBe(0)
+  })
+
+  it('is not written after Swift has given up, and waits', async () => {
+    const run = q.intent(id(1), add(1, 'milk'))
+    q.giveUp(run)
+    await bridge().fromIntent(run, add(1, 'milk'))
+    expect(await items()).toEqual([])
+    expect(places()).toEqual(['1 waiting'])
+    await bridge().drain()
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+    expect(q.files).toEqual([])
+  })
+
+  it('that was given up after the claim is written once', async () => {
+    const run = q.intent(id(1), add(1, 'milk'))
+    const claim = q.claim
+    q.claim = (r) => {
+      const ok = claim(r)
+      q.giveUp(r)
+      return ok
+    }
+    await bridge().fromIntent(run, add(1, 'milk'))
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+    expect(q.files).toEqual([])
+    expect(heard()).toEqual([null])
+  })
+
+  it('that asks something is answered, and has no file', async () => {
+    await say(1, add(1, 'milk'))
+    expect(await say(2, text(2, { kind: 'grocery.read' }), { saved: false })).toBe('There is one thing on Groceries: milk.')
+    expect(q.files).toEqual([])
+  })
+
+  it('is not said to be saved when it was not', async () => {
+    open = () => Promise.reject(new Error('locked'))
+    expect(await say(1, add(1, 'milk'), { saved: false })).toBe("That didn't work. Nothing was changed.")
+  })
+
+  it('that cannot be understood, or waits for a person, stays where a person sees it', async () => {
+    await say(1, add(1, ' , '))
+    await say(2, add(2, 'milk', nineDaysAgo))
+    expect(places()).toEqual(['1 aside', '2 ask'])
+  })
+})
+
+describe('the commit fails after the claim', () => {
+  it('Siri says that it was saved, and the next run adds it once', async () => {
+    failAt = 'COMMIT'
+    expect(await say(1, add(1, 'milk'))).toBe(SAVED)
+    expect(failAt).toBeNull()
+    expect(await items()).toEqual([])
+    expect(places()).toEqual(['1 waiting'])
+    await bridge().drain()
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+    expect(q.files).toEqual([])
+  })
+})
+
+describe('the app ends after the commit, before the file is deleted', () => {
+  it.each(['', "DELETE FROM list_items"])('the next start only deletes the file, also when the item is gone since (%j)', async (since) => {
+    const finish = q.finish
+    q.finish = () => {
+      throw new Error('ended')
+    }
+    await say(1, add(1, 'milk'))
+    expect(places()).toEqual(['1 waiting'])
+    if (since) await db.exec(since)
+    q.finish = finish
+    q.endApp()
+    await bridge().drain()
+    expect(await items()).toEqual(since ? [] : ['Milk'])
+    expect(q.files).toEqual([])
+  })
+})
+
+describe('the queue', () => {
+  it('is done once and in order, also when it is asked for several times at once and a command arrives meanwhile', async () => {
+    for (const [n, what] of ['one tea', 'two tea', 'three tea'].entries()) q.put(id(n + 1), add(n + 1, what))
+    const b = bridge()
+    const live = q.intent(id(9), add(9, 'milk'))
+    await Promise.all([b.drain(), b.drain(), b.fromIntent(live, add(9, 'milk')), b.drain()])
+    expect((await items()).filter((t) => t !== 'Milk')).toEqual(['One tea', 'Two tea', 'Three tea'])
+    expect((await items()).filter((t) => t === 'Milk')).toHaveLength(1)
+    expect(q.files).toEqual([])
+  })
+
+  it('takes what is saved while it is being emptied', async () => {
+    q.put(id(1), add(1, 'milk'))
+    const take = q.take
+    q.take = (i) => {
+      if (i === id(1)) q.put(id(2), add(2, 'eggs'))
+      return take(i)
+    }
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk', 'Eggs'])
+  })
+
+  it('goes on after files that are broken, unknown, or hold another command than their name says', async () => {
+    q.put(id(1), '{"version":1,')
+    q.put(id(2), undefined)
+    q.put(id(3), text(3, { kind: 'house.explode' }))
+    q.put(id(4), add(5, 'poison'))
+    q.put(id(6), '[]')
+    q.put(id(7), add(7, 'milk'))
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+    expect(places()).toEqual(['1 aside', '2 aside', '3 aside', '4 aside', '6 aside'])
+  })
+
+  it('tries each command once per pass, also when the writes fail', async () => {
+    q.put(id(1), add(1, 'milk'))
+    q.put(id(2), add(2, 'eggs'))
+    failAt = 'COMMIT'
+    await bridge().drain()
+    expect(await items()).toEqual(['Eggs'])
+    expect(places()).toEqual(['1 waiting'])
+  })
+
+  it('ends the pass when the database does not open, and keeps all of them', async () => {
+    q.put(id(1), add(1, 'milk'))
+    q.put(id(2), add(2, 'eggs'))
+    open = vi.fn(() => Promise.reject(new Error('unable to open database file')))
+    await bridge().drain()
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(places()).toEqual(['1 waiting', '2 waiting'])
+    open = async () => db
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk', 'Eggs'])
+  })
+
+  it('waits until there is a household', async () => {
+    await db.exec('DELETE FROM households')
+    q.put(id(1), add(1, 'milk'))
+    await bridge().drain()
+    expect(places()).toEqual(['1 waiting'])
+  })
+
+  it('never rejects when the native side is gone', async () => {
+    q.waiting = () => {
+      throw new Error('module destroyed')
+    }
+    await expect(bridge().drain()).resolves.toBeUndefined()
+  })
+})
+
+describe('while the data of the device is replaced or copied', () => {
+  it.each(['backup', 'restore', 'erase', 'join'] as const)('nothing runs (%s)', async (job) => {
+    tryStartBackupJob(job)
+    expect(await say(1, add(1, 'milk'))).toBe(SAVED)
+    expect(await say(2, text(2, { kind: 'grocery.read' }), { saved: false })).toBe(BUSY)
+    await bridge().drain()
+    expect(await items()).toEqual([])
+    expect(places()).toEqual(['1 waiting'])
+    endBackupJob(job)
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+  })
+
+  it('a join that begins between the call and the transaction is seen', async () => {
+    beforeTx = () => void tryStartBackupJob('join')
+    expect(await say(1, add(1, 'milk'))).toBe(SAVED)
+    expect(await items()).toEqual([])
+    beforeTx = null
+    endBackupJob('join')
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+  })
+
+  it('a key that an app left behind when it ended during a join holds up nothing', async () => {
+    await db.run("INSERT INTO kv (key, value) VALUES ('sync.join', 'old')")
+    expect(await say(1, add(1, 'milk'))).toBe('Added milk to Groceries.')
+  })
+
+  it('a queue that was emptied for it is not said to be saved, and nothing comes back afterwards', async () => {
+    const command = add(1, 'milk')
+    const run = q.intent(id(1), command)
+    tryStartBackupJob('erase')
+    q.clear([id(1)])
+    await bridge().fromIntent(run, command)
+    expect(heard()).toEqual(["That didn't work. Nothing was changed."])
+    await eraseAll(db)
+    endBackupJob('erase')
+    await db.exec("INSERT INTO households (id, name) VALUES ('h2', 'New')")
+    await bridge().drain()
+    expect(await items()).toEqual([])
+  })
+})
+
+describe('a command that is said while the question before a restore is on the screen', () => {
+  it('stays, is called saved, and is added to the household that came; the one of the question goes', async () => {
+    await db.exec("INSERT INTO members (id, household_id, name, role, color) VALUES ('m1', 'h1', 'Alex', 'admin', '#f00')")
+    const backup = JSON.stringify(await exportJson(db))
+    q.put(id(1), add(1, 'old tea'))
+    const asked: string[] = []
+    const waiting = { ids: () => q.undone(), clear: (ids: readonly string[]) => q.clear(ids) }
+    const restored = await restoreFlow(
+      {
+        waiting,
+        currentMember: () => ({ role: 'admin' }),
+        isPinSet: async () => false,
+        requestPin: async () => true,
+        hasAdminAccessNow: async () => true,
+        confirm: async (_title: string, message?: string) => {
+          asked.push(message ?? '')
+          await say(2, add(2, 'milk'))
+          return true
+        },
+        alert: async () => undefined,
+        getDb: async () => db,
+        pickFile: async () => ({ uri: 'file:///x.json', size: backup.length }),
+        readText: async () => backup,
+        deleteFile: () => undefined,
+      },
+      { requireAdmin: true, pin: true }
+    )
+    expect(restored).not.toBeNull()
+    expect(asked[0]).toContain('One thing you told Siri')
+    expect(heard()).toEqual([SAVED])
+    expect(places()).toEqual(['2 waiting'])
+    await bridge().drain()
+    expect(await items()).toEqual(['Milk'])
+  })
+})
+
+describe('what a person decides', () => {
+  const nine = add(1, 'milk', nineDaysAgo)
+
+  it('an old command is asked about, not added, and Add adds it once', async () => {
+    q.put(id(1), nine)
+    await bridge().drain()
+    expect(places()).toEqual(['1 ask'])
+    await bridge().drain()
+    expect(await items()).toEqual([])
+    const b = bridge()
+    const [first, second] = await Promise.all([b.addHeld(id(1)), b.addHeld(id(1))])
+    expect(first).toEqual({ done: true, sentence: 'Added milk to Groceries.' })
+    expect(second.done).toBe(false)
+    expect(await items()).toEqual(['Milk'])
+    expect(q.files).toEqual([])
+    expect(changed).toHaveBeenCalled()
+  })
+
+  it('it stays when Add does not work, and does not promise to be added later', async () => {
+    q.put(id(1), nine, 'ask')
+    failAt = 'COMMIT'
+    expect(await bridge().addHeld(id(1))).toEqual({ done: false, sentence: "That didn't work. Nothing was changed." })
+    expect(places()).toEqual(['1 ask'])
+    expect((await bridge().addHeld(id(1))).done).toBe(true)
+  })
+
+  it('a file that was changed into something else is set aside', async () => {
+    q.put(id(1), 'null', 'ask')
+    expect((await bridge().addHeld(id(1))).done).toBe(false)
+    expect(places()).toEqual(['1 aside'])
+  })
+})
+
+it('nothing that was said reaches the log', async () => {
+  failAt = 'COMMIT'
+  await say(1, add(1, 'milk'))
+  await say(2, add(2, 'milk'))
+  q.put(id(3), '{"milk')
+  q.put(id(4), add(5, 'milk'))
+  await bridge().drain()
+  expect(logged.length).toBeGreaterThan(0)
+  expect(logged.join('\n')).not.toMatch(/milk/i)
+})

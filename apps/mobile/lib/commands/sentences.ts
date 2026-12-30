@@ -47,14 +47,18 @@ export function joinSpoken(names: readonly string[]): string {
 const SOUNDS_LIKE_TWO = /\band\b|&/i
 
 /**
- * Names everything that was added. The names alone do not tell how "and" was understood: "milk and eggs" sounds the same as
- * one thing and as two. So the number is said, except for one name in which nothing could be split.
+ * The number, to be said with the names. They alone do not tell how "and" was understood: "milk and eggs" sounds the same as
+ * one thing and as two. null for one name in which nothing could be split.
  */
+export const countToHear = (items: readonly string[], names: string): string | null =>
+  items.length > 1 ? `${items.length} things` : SOUNDS_LIKE_TWO.test(names) ? 'one thing' : null
+
+/** Names everything that was added, with the number where it is needed. */
 export function addedSentence(items: readonly string[], list: string): string {
   const names = joinSpoken(items.map(spokenName))
   const on = listName(list)
-  if (items.length === 1 && !SOUNDS_LIKE_TWO.test(names)) return `Added ${names} to ${on}.`
-  return `Added ${items.length === 1 ? 'one thing' : `${items.length} things`} to ${on}: ${names}.`
+  const count = countToHear(items, names)
+  return count ? `Added ${count} to ${on}: ${names}.` : `Added ${names} to ${on}.`
 }
 
 /** What is still to buy, in the order of the screen. */
@@ -81,6 +85,8 @@ export const SAY = {
   longTitle: 'That name is too long to read back. Please say it shorter.',
   repeats: "I can't add events that repeat. Please add it in OpenSlate.",
   endFirst: 'The event has to end after it starts. Nothing was added.',
+  /** A question while a backup, a restore, an erase or a join runs. */
+  busy: 'OpenSlate is busy. Please try again.',
   /** For everything that stays in the queue. "Nothing was changed" would make a person say it again, and add it twice. */
   saved: 'I saved that. OpenSlate will add it when it opens next.',
   /** The same for what a person has to confirm first. */

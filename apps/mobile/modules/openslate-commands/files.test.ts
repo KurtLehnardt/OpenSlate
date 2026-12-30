@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SAY } from '../../lib/commands/sentences'
 
 /** The native files must be in git and named as autolinking and the config plugin expect. */
 const MODULE_DIR = join(import.meta.dirname)
@@ -13,8 +14,10 @@ const REQUIRED = [
   'expo-module.config.json',
   'index.ts',
   'ios/CommandBridge.swift',
+  'ios/CommandQueue.swift',
   'ios/OpenSlateCommands.podspec',
   'ios/OpenSlateCommandsModule.swift',
+  'ios/SpokenCommand.swift',
 ]
 const read = (file: string): string => readFileSync(join(MODULE_DIR, file), 'utf8')
 const code = (file: string): string => read(file).replace(/^\s*\/\/.*$/gm, '')
@@ -50,11 +53,22 @@ describe('openslate-commands native files', () => {
     const js = read('index.ts')
     expect(swift).toContain('Events("onCommand")')
     expect(js).toContain("addListener(event: 'onCommand'")
-    expect([...swift.matchAll(/\bFunction\("(\w+)"\)/g)].map((m) => m[1])).toEqual(['answer', 'fail'])
+    const native = [...swift.matchAll(/\bFunction\("(\w+)"\)/g)].map((m) => m[1])
+    const queue = [...read('../../lib/commands/bridge.ts').split('export interface QueueNative {')[1].split('\n}')[0].matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1])
+    expect(native.sort()).toEqual(['answer', 'fail', ...queue].sort())
+    // The claim is asked within a transaction: a promise would count as no.
+    expect(swift).not.toMatch(/AsyncFunction\(/)
     for (const name of ['answer', 'fail']) expect(js).toContain(`  ${name}(id: string, `)
     const fields = [...swift.matchAll(/"(\w+)": request\./g)].map((m) => m[1])
     expect(fields).toEqual(['id', 'kind', 'payload'])
     for (const field of fields) expect(js).toContain(`  ${field}: string\n`)
+  })
+
+  it('nothing that was said is logged by Swift or put into an error, and "saved" is said in the same words', () => {
+    for (const file of readdirSync(join(MODULE_DIR, 'ios'), { recursive: true }).filter((f) => f.endsWith('.swift'))) {
+      expect(code(`ios/${file}`), file).not.toMatch(/\b(?:print|NSLog|os_log|debugPrint|dump|fatalError|precondition|assert)\s*\(|\bLogger\b/)
+    }
+    expect(read('ios/SpokenCommand.swift')).toContain(`static let saved = ${JSON.stringify(SAY.saved)}`)
   })
 
   it('no intent is in the pod: iOS reads them from the main app target only', () => {
@@ -80,7 +94,7 @@ describe('the config plugin', () => {
   const plugin = require('./app.plugin.js') as {
     (config: object, props?: { testIntent?: boolean }): { mods?: { ios?: Record<string, unknown> } }
     addToAppTarget(project: object, projectName: string, files: string[]): object
-    removeTestIntent(project: object, projectName: string): object
+    removeTestIntent(project: object, projectName: string, intents?: string[]): object
   }
   const folders: string[] = []
 
@@ -141,6 +155,16 @@ describe('the config plugin', () => {
     // Nothing to remove: the project stays as it is.
     plugin.removeTestIntent(project, 'OpenSlate')
     expect(project.writeSync()).toBe(before)
+  })
+
+  it('leaves the framework when an intent of every build needs it', () => {
+    const project = emptyProject()
+    plugin.addToAppTarget(project, 'OpenSlate', ['GroceryIntents.swift'])
+    const before = project.writeSync()
+    plugin.addToAppTarget(project, 'OpenSlate', ['GroceryIntents.swift', 'OpenSlateTestIntent.swift'])
+    plugin.removeTestIntent(project, 'OpenSlate', ['GroceryIntents.swift'])
+    expect(project.writeSync()).toBe(before)
+    expect(before).toMatch(/AppIntents\.framework in Frameworks/)
   })
 
   it('copies the file with the flag, and deletes it from an existing ios folder without the flag', async () => {

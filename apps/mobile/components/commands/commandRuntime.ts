@@ -1,0 +1,150 @@
+/**
+ * The real pieces around the commands from Siri and Shortcuts (lib/commands/bridge.ts): the native queue, the one
+ * connection to the database, the lock of backup, restore, erase and join, and the state of the app.
+ *
+ * index.ts starts it while the bundle loads, outside of React. When iOS starts the app in the background for a command,
+ * no component is mounted and nothing else has opened the database. `getDb` opens it then, and a screen that comes later
+ * gets the same connection.
+ *
+ * In a build without the native module (Expo Go, Android) nothing here does anything.
+ */
+import { AppState } from 'react-native'
+import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
+import { createCommandBridge, type CommandBridge } from '../../lib/commands/bridge'
+import { describeHeld, type HeldCommand } from '../../lib/commands/held'
+import { SAY } from '../../lib/commands/sentences'
+import { getDb } from '../../lib/db/client'
+import { isPadDevice } from '../../lib/is-pad'
+import { commandsModule, setCommandRunner, type CommandsModule } from '../../modules/openslate-commands'
+
+const NONE: readonly HeldCommand[] = []
+
+/** When a command that was kept is tried once more, while the app stays on the screen. */
+export const RETRY_MS = 5 * 60_000
+
+let native: CommandsModule | null = null
+let bridge: CommandBridge | null = null
+let held: readonly HeldCommand[] = NONE
+const listeners = new Set<() => void>()
+
+/** How many commands are to be done at the next chance. */
+function waitingNow(): number {
+  try {
+    return native?.waiting().length ?? 0
+  } catch {
+    return 0
+  }
+}
+
+/** Reads again what a person has to see. The files are few and small. */
+function refresh(): void {
+  let next: readonly HeldCommand[] = NONE
+  try {
+    const now = Date.now()
+    next = native?.held().map((file) => describeHeld(file, now)) ?? NONE
+  } catch {
+    // Nothing to show is better than a screen that fails.
+  }
+  if (JSON.stringify(next) === JSON.stringify(held)) return
+  held = next
+  for (const fn of [...listeners]) fn()
+}
+
+/**
+ * Listens for commands and empties the queue now, at each return to the foreground, after each command and after a
+ * backup. What is still waiting then is tried once more some minutes later: the iPad on the wall can stay on the screen
+ * for days. Returns what ends the listening. Only tests need that.
+ */
+export function startCommandRuntime(module: CommandsModule | null = commandsModule()): () => void {
+  if (bridge || !module) return () => undefined
+  native = module
+  const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh, isPad: isPadDevice() })
+  bridge = made
+  let away = true
+  let retry: ReturnType<typeof setTimeout> | null = null
+  const cancelRetry = (): void => {
+    if (retry !== null) clearTimeout(retry)
+    retry = null
+  }
+  const drain = async (): Promise<void> => {
+    await made.drain()
+    if (waitingNow() === 0) cancelRetry()
+    if (away || retry !== null || waitingNow() === 0) return
+    retry = setTimeout(() => {
+      retry = null
+      // Not `drain`: a command that fails again waits for the next of the other occasions.
+      void made.drain()
+    }, RETRY_MS)
+  }
+  setCommandRunner(async (run, envelope) => {
+    await made.fromIntent(run, envelope)
+    // Not before the answer. What was said earlier is done now too, and what took longer than Siri waited.
+    void drain()
+  })
+  // A start for a command has no screen: then the line above empties the queue. A start with one becomes active.
+  // 'inactive' (Control Center, a prompt) is not a return to the foreground.
+  const onState = (state: string): void => {
+    if (state === 'background') {
+      away = true
+      cancelRetry()
+    }
+    if (state !== 'active' || !away) return
+    away = false
+    void drain()
+  }
+  const sub = AppState.addEventListener('change', onState)
+  onState(AppState.currentState ?? '')
+  const unsubscribe = subscribeBackupJob(() => {
+    if (currentBackupJob() === null && !away) void drain()
+  })
+  return () => {
+    cancelRetry()
+    sub.remove()
+    unsubscribe()
+  }
+}
+
+/** What a person has to see: the commands to decide about, then the ones that cannot be done. For useSyncExternalStore. */
+export const heldCommands = {
+  get: (): readonly HeldCommand[] => held,
+  subscribe(fn: () => void): () => void {
+    listeners.add(fn)
+    return () => void listeners.delete(fn)
+  },
+  add: (id: string): Promise<{ done: boolean; sentence: string }> => bridge?.addHeld(id) ?? Promise.resolve({ done: false, sentence: SAY.failed }),
+  discard(id: string): void {
+    native?.discard(id)
+    refresh()
+  },
+}
+
+/**
+ * The commands that have not been done, for the flows that replace or erase the data of this device: such a command was
+ * said about the household that goes. The question reads them, and only those are deleted. One that is said later was
+ * called saved, and nobody was told that it would go, so it stays.
+ */
+export const waitingCommands = {
+  /** Empty when that cannot be read: then the question does not mention them, and none is deleted. */
+  ids(): readonly string[] {
+    try {
+      return native?.undone() ?? []
+    } catch {
+      return []
+    }
+  },
+  /**
+   * Deletes these. `withAside`: also what could not be done and is only shown, because after an erase nothing that was
+   * said may be left. False when something is left.
+   */
+  clear(ids: readonly string[], { withAside = false } = {}): boolean {
+    if (!native) return true
+    try {
+      const aside = withAside ? native.held().filter((file) => file.place === 'aside').map((file) => file.id) : []
+      return native.clear([...ids, ...aside])
+    } catch {
+      return false
+    } finally {
+      refresh()
+    }
+  },
+}

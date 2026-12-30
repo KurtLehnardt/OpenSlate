@@ -18,6 +18,7 @@ import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
 import { hasPinOrUnknown } from '../../lib/pin'
 import { logError } from '../../lib/logger'
 import { getIcsRefresher } from '../external-calendar/icsRuntime'
+import { waitingCommands } from '../commands/commandRuntime'
 import { householdSyncFlags } from '../sync/syncStore'
 import { cancelScheduledNotifications } from '../../hooks/useNotificationScheduler'
 
@@ -66,6 +67,7 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     requestPin: (title) => requireAdminAccess(title),
     hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
+    waiting: waitingCommands,
     pickFile: async () => {
       const picked = await DocumentPicker.getDocumentAsync({
         type: RESTORE_PICKER_TYPES,
@@ -98,6 +100,7 @@ export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDep
     requestPin: (title) => requireAdminAccess(title),
     hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
+    waiting: waitingCommands,
     cancelNotifications: cancelScheduledNotifications,
     sweepCaches: eraseLocalFiles,
     onError: onError('erase'),

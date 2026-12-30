@@ -16,6 +16,7 @@
  *   Both are skipped during onboarding (no household, or onboarding not
  *   complete: there is nobody to protect yet), via Gate.
  */
+import { COMMANDS_LEFT, waitingNote } from '../commands/held'
 import type { MemberRecord } from '../db/rows'
 import type { Driver } from '../db/driver'
 import { formatDateTime } from '../dates'
@@ -93,6 +94,23 @@ export interface GateDeps {
    * by someone else after the window closed (idle, or 2+ minutes away).
    */
   hasAdminAccessNow(): Promise<boolean>
+}
+
+/**
+ * The commands from Siri that have not been done yet (components/commands/commandRuntime.ts). They were said about the
+ * household that a restore or an erase takes away, so they are deleted with it, and the question says so.
+ */
+export interface WaitingCommands {
+  /** Read once, for the question. */
+  ids(): readonly string[]
+  /** Deletes these and no later one. `withAside`: also what is only shown any more. False when something is left. */
+  clear(ids: readonly string[], opts?: { withAside?: boolean }): boolean
+}
+
+/** The sentence for the question, as a paragraph of its own. Empty when nothing waits. */
+const waitingParagraph = (ids: readonly string[]): string => {
+  const note = waitingNote(ids.length)
+  return note && `\n\n${note}`
 }
 
 export interface Gate {
@@ -215,6 +233,7 @@ async function stillAllowed(deps: GateDeps & FlowUi, gate: Gate): Promise<boolea
 // ---------------------------------------------------------------- restore
 
 export interface RestoreDeps extends GateDeps, FlowUi {
+  waiting?: WaitingCommands
   getDb(): Promise<Driver>
   /** The picked file (already copied to the cache), or null when cancelled. */
   pickFile(): Promise<{ uri: string; size?: number } | null>
@@ -345,18 +364,19 @@ async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportRes
     const checked = await validateBackup(d, text)
     text = null // only the validated copy is kept from here on
 
+    const waiting = deps.waiting?.ids() ?? []
     const ok = await deps.confirm(
       'Replace all data on this device?',
       `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts, checked.backup.tables)}\n\n` +
         'Everything currently on this device will be replaced. The Security PIN is not part of a backup and will ' +
-        `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
+        `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}${waitingParagraph(waiting)}`,
       'Replace'
     )
     if (!ok) return null
     if (!(await stillAllowed(deps, gate))) return null
 
     const result = await importBackup(d, checked)
-    await finishRestore(deps, d, result, false)
+    await finishRestore(deps, d, result, { waiting, filesFailed: false })
     return result
   } catch (err) {
     return cannotRestore(deps, err)
@@ -382,12 +402,13 @@ async function restoreArchive(
   const scan = await scanArchive(io, picked.uri, paths, wanted, { tick: archive.tick })
   if (!hasRoomFor(io, scan.bytes)) throw new BackupError(notEnoughSpaceMessage(scan.bytes))
 
+  const waiting = deps.waiting?.ids() ?? []
   const ok = await deps.confirm(
     'Replace all data on this device?',
     `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts, checked.backup.tables)}\n\n` +
       `${restoreArchiveNote(scan)}\n\n` +
       'Everything currently on this device will be replaced. The Security PIN is not part of a backup and will ' +
-      `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
+      `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}${waitingParagraph(waiting)}`,
     'Replace'
   )
   if (!ok) return null
@@ -397,11 +418,18 @@ async function restoreArchive(
   const staged = await extractArchive(io, picked.uri, paths, wanted, { tick: archive.tick })
   const result = await importBackup(d, checked)
   const placed = placeStagedFiles(io, paths, staged)
-  await finishRestore(deps, d, result, placed.failed > 0)
+  await finishRestore(deps, d, result, { waiting, filesFailed: placed.failed > 0 })
   return result
 }
 
-async function finishRestore(deps: RestoreDeps, d: Driver, result: ImportResult, filesFailed: boolean): Promise<void> {
+/** `waiting`: the commands from Siri that the question mentioned. They go only now: a backup can still be refused by the import. */
+async function finishRestore(
+  deps: RestoreDeps,
+  d: Driver,
+  result: ImportResult,
+  { waiting, filesFailed }: { waiting: readonly string[]; filesFailed: boolean }
+): Promise<void> {
+  const cleared = deps.waiting?.clear(waiting) ?? true
   try {
     await deps.afterRestore?.(d)
   } catch (err) {
@@ -411,12 +439,13 @@ async function finishRestore(deps: RestoreDeps, d: Driver, result: ImportResult,
     ? 'Your data has been restored. Set a Security PIN again in More > Security & data > Security PIN.'
     : 'Your data has been restored, but the old Security PIN could not be removed from this device yet ' +
       '(it may be locked). It will be removed automatically; until then you cannot set a new PIN.'
-  await deps.alert('Restore complete', filesFailed ? `${base}\n\n${RESTORE_FILES_FAILED}` : base)
+  await deps.alert('Restore complete', [base, filesFailed && RESTORE_FILES_FAILED, !cleared && COMMANDS_LEFT].filter(Boolean).join('\n\n'))
 }
 
 // ---------------------------------------------------------------- erase
 
 export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions, 'cancelNotifications' | 'sweepCaches'>> {
+  waiting?: WaitingCommands
   getDb(): Promise<Driver>
   onError?(err: unknown): void
 }
@@ -424,6 +453,10 @@ export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions,
 export const ERASE_CACHES_FAILED =
   'All data was erased, but some files (backup copies, reward pictures or photos) could not be deleted. ' +
   'They are removed the next time OpenSlate starts.'
+
+/** Some of them can be gone already. */
+export const ERASE_COMMANDS_FAILED =
+  'Not everything you told Siri could be deleted, so nothing else was erased. Please try again.'
 
 export const ERASE_SECURE_FAILED =
   'All data was erased, but the Security PIN could not be removed from this device (it may be locked). ' +
@@ -442,10 +475,11 @@ export function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Promise<Er
 async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise<EraseResult | null> {
   const gate: Gate = { requireAdmin: true, pin: true }
   if (!(await passGate(deps, gate, 'Erase all data'))) return null
+  const waiting = deps.waiting?.ids() ?? []
   const first = await deps.confirm(
     'Erase all data?',
     'This deletes every member, event, chore, list, meal, recipe, reward, photo album, photo and video on this ' +
-      'device, and the Security PIN.',
+      `device, and the Security PIN.${waitingParagraph(waiting)}`,
     'Continue'
   )
   if (!first) return null
@@ -460,6 +494,8 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
   if (!(await stillAllowed(deps, gate))) return null
 
   try {
+    // First, because nothing that was said before the question may outlive an erase, also when the app ends in the middle of it.
+    if (deps.waiting?.clear(waiting, { withAside: true }) === false) throw new BackupError(ERASE_COMMANDS_FAILED)
     const result = await eraseAll(await deps.getDb(), {
       cancelNotifications: deps.cancelNotifications,
       sweepCaches: deps.sweepCaches,

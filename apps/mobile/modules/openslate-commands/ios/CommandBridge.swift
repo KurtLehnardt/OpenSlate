@@ -1,24 +1,33 @@
 import Foundation
 
 /// What became of a command. `failed` carries a code, never the text of an error, which could hold
-/// words of the household.
+/// words of the household. `saved` says whether the command was in the queue when Swift stopped waiting for it. It is read
+/// before another run can take the command, because that run could be done with it before anybody asks.
 public enum CommandOutcome: Equatable, Sendable {
   case answered(String)
-  case failed(String)
-  /// JavaScript did not answer in time. An answer that comes later is dropped.
-  case timedOut
+  case failed(String, saved: Bool)
+  /// JavaScript did not answer in time and had not claimed the command: from now on it cannot. An answer that comes
+  /// later is dropped.
+  case timedOut(saved: Bool)
+  /// JavaScript had claimed the command and did not say in time what became of it.
+  case unsure
 }
 
 /// Hands commands from Swift (an App Intent) to JavaScript and waits for the answers.
 ///
 /// A command may be asked before JavaScript runs: it waits here until the bundle has registered
-/// its listener (index.ts, startCommands). Every command has its own id, so several can wait at
+/// its listener (index.ts, startCommands). Every request has its own id, so several can wait at
 /// the same time, and each is settled exactly once: by the first answer or by its time limit.
+///
+/// It is also the only referee of the writes (docs/specs/smart-home.md, 4.2 and 4.4). Each time a command is handed to
+/// JavaScript, by an intent or out of the queue, is a run. A run claims its command directly before it writes. That
+/// works once, for one run at a time, and never after Swift has given up on the run. `finish` ends the run and with it
+/// the claim, so a command that was kept can be claimed by a later run.
 ///
 /// This class does not start JavaScript. The caller does, with AppDelegate.startReactHost()
 /// (modules/openslate-scene-delegate).
 public final class CommandBridge: @unchecked Sendable {
-  public static let shared = CommandBridge()
+  public static let shared = CommandBridge(queue: CommandQueue())
 
   struct Request: Sendable {
     let id = UUID().uuidString
@@ -29,23 +38,57 @@ public final class CommandBridge: @unchecked Sendable {
   private struct Waiting {
     let continuation: CheckedContinuation<CommandOutcome, Never>
     var timer: Task<Void, Never>?
+    /// The time after the limit in which a claimed command may still answer has begun.
+    var inGrace = false
   }
 
+  private struct Run {
+    let command: String
+    /// An intent has registered it and does not wait for its answer yet.
+    var starting = false
+    var claimed = false
+    /// Swift has given up on it.
+    var over = false
+  }
+
+  /// After the claim only the write is left. So a claimed command gets this much more before the answer is "not sure".
+  static let grace: TimeInterval = 2
+
+  let queue: CommandQueue
   private let lock = NSLock()
   // Guarded by `lock`.
   private var waiting: [String: Waiting] = [:]
+  private var runs: [String: Run] = [:]
   /// Asked while JavaScript did not listen yet.
   private var undelivered: [Request] = []
   private var listener: (owner: ObjectIdentifier, deliver: (Request) -> Void)?
 
-  init() {}
+  init(queue: CommandQueue) {
+    self.queue = queue
+  }
+
+  // MARK: - For Swift
 
   /// Asks JavaScript and waits at most `limit` seconds. `payload` is JSON or empty.
   public func ask(_ kind: String, payload: String = "", limit: TimeInterval) async -> CommandOutcome {
-    let request = Request(kind: kind, payload: payload)
-    return await withCheckedContinuation { continuation in
+    await ask(Request(kind: kind, payload: payload), limit: limit)
+  }
+
+  /// Registers the run of a command that an intent is about to save and to ask for. From here on no pass over the queue
+  /// can take the command, so the intent is the one that hears what became of it. `ask` has to follow.
+  func begin(_ command: String, payload: String) -> Request {
+    let request = Request(kind: "command", payload: payload)
+    lock.lock()
+    runs[request.id] = Run(command: command, starting: true)
+    lock.unlock()
+    return request
+  }
+
+  func ask(_ request: Request, limit: TimeInterval) async -> CommandOutcome {
+    await withCheckedContinuation { continuation in
       lock.lock()
       waiting[request.id] = Waiting(continuation: continuation)
+      runs[request.id]?.starting = false
       let deliver = listener?.deliver
       if deliver == nil { undelivered.append(request) }
       lock.unlock()
@@ -58,7 +101,7 @@ public final class CommandBridge: @unchecked Sendable {
     let timer = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(max(0, limit) * 1_000_000_000))
       guard !Task.isCancelled else { return }
-      self?.settle(id, .timedOut)
+      self?.giveUp(id)
     }
     lock.lock()
     let known = waiting[id] != nil
@@ -67,17 +110,109 @@ public final class CommandBridge: @unchecked Sendable {
     if !known { timer.cancel() }  // Already answered.
   }
 
-  /// Settles a command. False when it was settled before or is not known: the answer came too late.
-  @discardableResult
-  func settle(_ id: String, _ outcome: CommandOutcome) -> Bool {
+  /// The time limit. In one step with the end of the wait the run loses its right to claim.
+  private func giveUp(_ id: String) {
     lock.lock()
+    let claimed = runs[id]?.claimed == true
+    if claimed, waiting[id]?.inGrace == false {
+      waiting[id]?.inGrace = true
+      lock.unlock()
+      startTimer(id, Self.grace)
+      return
+    }
+    let saved = isSaved(id)
     let command = waiting.removeValue(forKey: id)
+    if undelivered.contains(where: { $0.id == id }) {
+      undelivered.removeAll { $0.id == id }
+      runs[id] = nil
+    } else {
+      runs[id]?.over = !claimed
+    }
+    lock.unlock()
+    command?.continuation.resume(returning: claimed ? .unsure : .timedOut(saved: saved))
+  }
+
+  /// Whether the command of a run is in the queue. Under `lock`, and before the run is over: until then nobody else can
+  /// take the command, so the queue says what is true.
+  private func isSaved(_ id: String) -> Bool {
+    runs[id].map { queue.holds($0.command) } ?? false
+  }
+
+  // MARK: - For JavaScript
+
+  /// The answer to a request that has no command of the queue. False when it was settled before or is not known: the
+  /// answer came too late.
+  @discardableResult
+  func answer(_ id: String, _ text: String) -> Bool {
+    settle(id) { _ in .answered(text) }
+  }
+
+  /// JavaScript could not run it. `code` never holds words of a person.
+  @discardableResult
+  func fail(_ id: String, _ code: String) -> Bool {
+    settle(id) { .failed(code, saved: $0) }
+  }
+
+  private func settle(_ id: String, _ outcome: (_ saved: Bool) -> CommandOutcome) -> Bool {
+    lock.lock()
+    let saved = isSaved(id)
+    let command = waiting.removeValue(forKey: id)
+    runs[id] = nil
     undelivered.removeAll { $0.id == id }
     lock.unlock()
     guard let command else { return false }
     command.timer?.cancel()
-    command.continuation.resume(returning: outcome)
+    command.continuation.resume(returning: outcome(saved))
     return true
+  }
+
+  /// Directly before the write. True for one run of a command, and only while somebody still waits for that run.
+  func claim(_ id: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let run = runs[id], !run.over, !run.claimed else { return false }
+    guard !runs.values.contains(where: { $0.command == run.command && $0.claimed }) else { return false }
+    runs[id]?.claimed = true
+    return true
+  }
+
+  /// The end of a run: the file first, then the claim, then the answer. When the command should be kept and is not in
+  /// the queue (it could not be saved, or the queue was emptied), nobody may hear that it was saved: `lost` is said.
+  /// False when nobody waits for the answer any more.
+  @discardableResult
+  func finish(_ id: String, _ advice: CommandQueue.Advice, _ sentence: String, lost: String) -> Bool {
+    lock.lock()
+    // Out of the reach of the time limit from here on.
+    let command = waiting.removeValue(forKey: id)
+    let run = runs[id]
+    lock.unlock()
+    command?.timer?.cancel()
+    var said = sentence
+    if let run {
+      queue.file(run.command, advice)
+      if advice == .keep, !queue.holds(run.command) { said = lost }
+    }
+    lock.lock()
+    runs[id] = nil
+    lock.unlock()
+    command?.continuation.resume(returning: .answered(said))
+    return command != nil
+  }
+
+  /// Begins a run for a command of the queue, to be ended with `finish`. Nil when it is not there, cannot be read, or is
+  /// in the hands of another run.
+  func take(_ command: String) -> (run: String, text: String)? {
+    let id = UUID().uuidString
+    lock.lock()
+    let busy = runs.values.contains { $0.command == command && !$0.over }
+    if !busy { runs[id] = Run(command: command) }
+    lock.unlock()
+    guard !busy else { return nil }
+    if let text = queue.read(command) { return (id, text) }
+    lock.lock()
+    runs[id] = nil
+    lock.unlock()
+    return nil
   }
 
   /// JavaScript listens from now on, and gets what was asked before.
@@ -86,6 +221,8 @@ public final class CommandBridge: @unchecked Sendable {
     listener = (ObjectIdentifier(owner), deliver)
     let requests = undelivered
     undelivered = []
+    // After a reload in development nobody finishes the runs of the JavaScript before.
+    runs = runs.filter { waiting[$0.key] != nil || $0.value.starting }
     lock.unlock()
     requests.forEach(deliver)
   }
