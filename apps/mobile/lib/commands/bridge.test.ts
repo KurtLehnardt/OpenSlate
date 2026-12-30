@@ -135,7 +135,7 @@ describe('a command from an intent', () => {
   })
 
   it('that cannot be understood, or waits for a person, stays where a person sees it', async () => {
-    await say(1, add(1, ' , '))
+    await say(1, add(1, 'milk '.repeat(500)))
     await say(2, add(2, 'milk', nineDaysAgo))
     expect(places()).toEqual(['1 aside', '2 ask'])
   })
@@ -345,6 +345,28 @@ describe('what a person decides', () => {
     expect(await bridge().addHeld(id(1))).toEqual({ done: false, sentence: "That didn't work. Nothing was changed." })
     expect(places()).toEqual(['1 ask'])
     expect((await bridge().addHeld(id(1))).done).toBe(true)
+  })
+
+  it('nothing heard is said so, and leaves no file and no card', async () => {
+    for (const [n, said] of ['', '   ', ', and'].entries()) expect(await say(n + 1, add(n + 1, said)), said).toBe("I didn't hear what to add.")
+    expect(q.files).toEqual([])
+    expect(q.held()).toEqual([])
+  })
+
+  it.each<[object, string]>([
+    [{ text: '' }, "I didn't hear what to add."],
+    [{ text: ' , . ' }, "I didn't hear what to add."],
+    [{ text: 'and the' }, "What day is it?"],
+    [{ title: ' ', start: '2026-12-30T15:00' }, "I didn't hear what the event is called. What is it?"],
+  ])('an event without any words leaves no card either: %j', async (values, sentence) => {
+    expect(await say(1, text(1, { kind: 'event.add', ...values }))).toBe(sentence)
+    expect([q.files, q.held()]).toEqual([[], []])
+  })
+
+  it('an event with some words is still there for a person', async () => {
+    await say(1, text(1, { kind: 'event.add', text: 'tomorrow at three' }))
+    await say(2, text(2, { kind: 'event.add', text: 'Dentist' }))
+    expect(places()).toEqual(['1 ask', '2 ask'])
   })
 
   it('a file that was changed into something else is set aside', async () => {

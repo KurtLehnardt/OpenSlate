@@ -154,7 +154,6 @@ describe('what has to be asked', () => {
     ['Soccer every Friday at four', "I can't add events that repeat. Please add it in OpenSlate."],
     [{ title: 'Dentist', start: '2026-12-30T15:00', end: '2026-12-30T14:00' }, 'The event has to end after it starts. Nothing was added.'],
     [{ title: 'Camp', start: '2026-12-30', end: '2026-12-29' }, 'The event has to end after it starts. Nothing was added.'],
-    ['', "I didn't hear what to add."],
     ['x'.repeat(501), 'That was too much at once. Nothing was added.'],
     [{ title: 'x'.repeat(201), start: '2026-12-30' }, 'That was too much at once. Nothing was added.'],
     [`Dentist${String.fromCharCode(0)} tomorrow`, "I couldn't read that. Nothing was changed."],

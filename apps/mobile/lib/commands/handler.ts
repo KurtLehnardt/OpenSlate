@@ -42,7 +42,8 @@ export interface Confirmation {
  * note that it was done also when it ends later.
  */
 export type Decision =
-  | { outcome: Outcome }
+  /** `nothingHeard`: no words that a card could show, so its file is deleted. */
+  | { outcome: Outcome; nothingHeard?: boolean }
   | { write: (context: WriteContext) => Promise<Outcome>; confirm?: Confirmation }
   | { writeOutside: () => Promise<Outcome>; confirm?: Confirmation }
 

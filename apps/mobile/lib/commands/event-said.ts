@@ -25,7 +25,8 @@ export function understandEvent(command: Record<string, unknown>): { ok: true; w
   const free = command.text != null
   const said = readText(free ? command.text : command.title, free ? MAX_TEXT_CHARS : MAX_TITLE_CHARS)
   if (!said.ok) return { ok: false, sentence: said.reason === 'long' ? SAY.tooLong : SAY.unreadable }
-  const text = said.text.replace(/\s+/g, ' ').trim()
+  // Without a letter or a number nothing was heard.
+  const text = /[\p{L}\p{N}]/u.test(said.text) ? said.text.replace(/\s+/g, ' ').trim() : ''
   if (free) return text === '' ? { ok: false, sentence: SAY.nothingHeard } : { ok: true, wanted: { text } }
   const { start, end, allDay } = command
   if (!isWhen(start) || !(end == null || isWhen(end)) || !(allDay == null || typeof allDay === 'boolean')) return { ok: false, sentence: SAY.unreadable }

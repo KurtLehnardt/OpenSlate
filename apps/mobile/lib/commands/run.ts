@@ -168,7 +168,7 @@ async function apply(
   at('rules')
   if (refuses(verdict)) return refused(verdict)
   // What cannot be done as it was said is set aside. What a person can still complete is not lost.
-  if ('outcome' in decision) return { outcome: decision.outcome, wrote: false, queue: handler.adds && decision.outcome.kind === 'failed' ? 'aside' : over }
+  if ('outcome' in decision) return { outcome: decision.outcome, wrote: false, queue: decision.nothingHeard ? 'delete' : handler.adds && decision.outcome.kind === 'failed' ? 'aside' : over }
   if (verdict === 'confirm') {
     if (!decision.confirm) return refused(verdict)
     const { sentence, about, event, warns } = decision.confirm
@@ -222,7 +222,8 @@ export async function runCommand(input: unknown, deps: CommandDeps): Promise<Com
     const asks = Object.values(RULES[handler.action]).includes('confirm') && envelope.command.confirmed == null
     saved = handler.adds ? (asks ? SAY.savedToAsk : SAY.saved) : null
     const understood = handler.understand(envelope.command, { createdAt: envelope.createdAt, timeZone: envelope.timeZone })
-    if (!understood.ok) return finish(failed(understood.sentence, 'aside'))
+    // Nothing heard leaves nothing to show a person, so no card. What else cannot be understood is set aside.
+    if (!understood.ok) return finish(failed(understood.sentence, understood.sentence === SAY.nothingHeard ? 'delete' : 'aside'))
 
     step = 'open'
     started = clock()

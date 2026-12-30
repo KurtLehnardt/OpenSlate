@@ -10,6 +10,8 @@ import { SAY } from '../../lib/commands/sentences'
 const MODULE_DIR = join(import.meta.dirname)
 const REQUIRED = [
   'app.plugin.js',
+  'app-target/GroceryIntents.swift',
+  'app-target/OpenSlateShortcuts.swift',
   'app-target/OpenSlateTestIntent.swift',
   'expo-module.config.json',
   'index.ts',
@@ -77,15 +79,26 @@ describe('openslate-commands native files', () => {
     }
   })
 
-  it('every type in the app target starts only on iOS 17 or later, and none opens the app or needs an unlocked device', () => {
+  it('every type in the app target starts only on iOS 17 or later, and no intent opens the app or needs an unlocked device', () => {
     for (const file of readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true })) {
       const swift = code(`app-target/${file}`)
       const types = swift.match(/^(struct|enum|class|actor|extension) .*$/gm) ?? []
       expect(types.length).toBeGreaterThan(0)
       expect(swift.match(/@available\(iOS 17\.0, \*\)\n(struct|enum|class|actor|extension) /g)).toHaveLength(types.length)
-      expect(swift).toContain('static let openAppWhenRun = false')
-      expect(swift).toContain('static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed')
+      const intents = swift.match(/: AppIntent \{/g)?.length ?? 0
+      expect(swift.match(/static let openAppWhenRun = false/g)?.length ?? 0, String(file)).toBe(intents)
+      expect(swift.match(/static let authenticationPolicy = IntentAuthenticationPolicy\.alwaysAllowed/g)?.length ?? 0, String(file)).toBe(intents)
     }
+  })
+
+  it('the app has one provider of App Shortcuts, and its intents reach the queue only through SpokenCommand', () => {
+    const all = readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true }).map((file) => code(`app-target/${file}`))
+    expect(all.join('\n').match(/: AppShortcutsProvider\b/g)).toHaveLength(1)
+    const groceries = code('app-target/GroceryIntents.swift')
+    expect(groceries).toContain('SpokenCommand("grocery.add", ["items": items], adds: true)')
+    expect(groceries).toContain('SpokenCommand("grocery.read", adds: false)')
+    expect(groceries).toContain('requestValueDialog: "What should I add?"')
+    expect(groceries).not.toMatch(/CommandBridge|CommandQueue/)
   })
 })
 
@@ -94,7 +107,7 @@ describe('the config plugin', () => {
   const plugin = require('./app.plugin.js') as {
     (config: object, props?: { testIntent?: boolean }): { mods?: { ios?: Record<string, unknown> } }
     addToAppTarget(project: object, projectName: string, files: string[]): object
-    removeTestIntent(project: object, projectName: string, intents?: string[]): object
+    removeTestIntent(project: object, projectName: string): object
   }
   const folders: string[] = []
 
@@ -144,12 +157,16 @@ describe('the config plugin', () => {
     return (require('xcode') as { project(file: string): { parseSync(): { writeSync(): string } } }).project(file).parseSync()
   }
 
-  it('adds the test intent with its flag, and takes it out of the same project without the flag', () => {
+  it('takes the test intent out of a project that had it, and leaves the other intents and the framework', () => {
+    const intents = ['GroceryIntents.swift', 'OpenSlateShortcuts.swift']
     const project = emptyProject()
+    plugin.addToAppTarget(project, 'OpenSlate', intents)
     const before = project.writeSync()
-    plugin.addToAppTarget(project, 'OpenSlate', ['OpenSlateTestIntent.swift'])
+    expect(before).toMatch(/GroceryIntents\.swift in Sources/)
+    expect(before).toMatch(/OpenSlateShortcuts\.swift in Sources/)
+    expect(before).toMatch(/AppIntents\.framework in Frameworks \*\/;? = \{[^\n]*Weak/)
+    plugin.addToAppTarget(project, 'OpenSlate', [...intents, 'OpenSlateTestIntent.swift'])
     expect(project.writeSync()).toMatch(/OpenSlateTestIntent\.swift in Sources/)
-    expect(project.writeSync()).toMatch(/AppIntents\.framework in Frameworks \*\/;? = \{[^\n]*Weak/)
     plugin.removeTestIntent(project, 'OpenSlate')
     expect(project.writeSync()).toBe(before)
     // Nothing to remove: the project stays as it is.
@@ -157,17 +174,7 @@ describe('the config plugin', () => {
     expect(project.writeSync()).toBe(before)
   })
 
-  it('leaves the framework when an intent of every build needs it', () => {
-    const project = emptyProject()
-    plugin.addToAppTarget(project, 'OpenSlate', ['GroceryIntents.swift'])
-    const before = project.writeSync()
-    plugin.addToAppTarget(project, 'OpenSlate', ['GroceryIntents.swift', 'OpenSlateTestIntent.swift'])
-    plugin.removeTestIntent(project, 'OpenSlate', ['GroceryIntents.swift'])
-    expect(project.writeSync()).toBe(before)
-    expect(before).toMatch(/AppIntents\.framework in Frameworks/)
-  })
-
-  it('copies the file with the flag, and deletes it from an existing ios folder without the flag', async () => {
+  it('copies the intents of every build, and the test intent and its phrase only with the flag', async () => {
     const root = mkdtempSync(join(tmpdir(), 'commands-plugin-'))
     folders.push(root)
     mkdirSync(join(root, 'OpenSlate'))
@@ -178,9 +185,21 @@ describe('the config plugin', () => {
       await mod({ ...config, modRequest: { platform: 'ios', modName: 'dangerous', platformProjectRoot: root, projectName: 'OpenSlate' }, modResults: {} })
       return readdirSync(join(root, 'OpenSlate'), { recursive: true }).sort()
     }
-    expect(await prebuild(false)).toEqual(['AppDelegate.swift'])
-    expect(await prebuild(true)).toEqual(['AppDelegate.swift', 'OpenSlateTestIntent.swift'])
-    expect(await prebuild(false)).toEqual(['AppDelegate.swift'])
+    const always = ['AppDelegate.swift', 'GroceryIntents.swift', 'OpenSlateShortcuts.swift']
+    const provider = () => readFileSync(join(root, 'OpenSlate/OpenSlateShortcuts.swift'), 'utf8')
+    const plain = async () => {
+      expect(await prebuild(false)).toEqual(always)
+      expect(provider()).not.toMatch(/OpenSlateTestIntent|start test/)
+      expect(provider().match(/AppShortcut\(/g)).toHaveLength(2)
+    }
+    await plain()
+    expect(await prebuild(true)).toEqual([...always, 'OpenSlateTestIntent.swift'])
+    expect(provider()).toBe(read('app-target/OpenSlateShortcuts.swift'))
+    expect(provider()).toContain('intent: OpenSlateTestIntent()')
+    expect(provider()).toContain('"\\(.applicationName) start test"')
+    expect(provider().match(/AppShortcut\(/g)).toHaveLength(3)
+    // Over the ios folder that the build with the flag left.
+    await plain()
   })
 
   it('app.config.ts passes OPENSLATE_TEST_INTENT on, and refuses it in the store build', async () => {

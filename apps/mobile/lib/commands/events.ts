@@ -113,7 +113,9 @@ export const eventAdd: Handler<Wanted, Found, Target> = {
     if ('unclear' in what) {
       if (what.unclear === 'repeats') return { outcome: { kind: 'failed', sentence: SAY.repeats } }
       if (what.unclear === 'end') return { outcome: { kind: 'failed', sentence: SAY.endFirst } }
-      return { outcome: { kind: 'missing', sentence: QUESTIONS[what.unclear](cutText(what.title)), what: what.unclear } }
+      // Neither a name nor a day, or separate values without a name.
+      const nothingHeard = what.title === '' && (what.unclear === 'day' || !('text' in wanted))
+      return { outcome: { kind: 'missing', sentence: QUESTIONS[what.unclear](cutText(what.title)), what: what.unclear }, nothingHeard }
     }
 
     // Who hears only the beginning of a title cannot say yes to all of it.

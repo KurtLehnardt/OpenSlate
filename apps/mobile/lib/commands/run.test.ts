@@ -181,7 +181,9 @@ describe('grocery.add', () => {
     ['no text', undefined, "I couldn't read that. Nothing was changed."],
     ['a list', ['milk'], "I couldn't read that. Nothing was changed."],
   ])('refuses %s and writes nothing', async (_name, items, sentence) => {
-    expect(await add(items as string)).toEqual({ outcome: { kind: 'failed', sentence }, wrote: false, queue: 'aside' })
+    // Nothing heard has nothing to show a person: its file is deleted.
+    const queue = sentence === "I didn't hear what to add." ? 'delete' : 'aside'
+    expect(await add(items as string)).toEqual({ outcome: { kind: 'failed', sentence }, wrote: false, queue })
     expect(await names()).toEqual([])
     expect(claim).not.toHaveBeenCalled()
   })

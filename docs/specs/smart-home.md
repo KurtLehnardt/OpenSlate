@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 1 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so is the bridge between it and App Intents (S1 and S4, section 5.2). There are no phrases for Siri yet: they are the work of S5 and S7. What is not described in sections 5.1 to 5.3 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2) and the first Siri actions with their settings page (S5, section 5.4). There are no phrases for events, today and dinner yet: they are the work of S7. S5 has not been tried on a real device yet. What is not described in sections 5.1 to 5.4 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -192,7 +192,7 @@ Rules of the layer:
 - **When the queue is emptied.** When the app comes to the screen, at each return from the background, after each command, and when a backup has ended. Only one pass runs at a time, in the order in which the commands were said, and each command is tried once per pass. A pass ends when the database does not open. When something still waits while the app stays on the screen, as on the wall iPad, there is one more pass five minutes later, and not another one after that.
 - **Backup, restore, erase and join** hold one lock. A command asks for it inside its own transaction, so one that begins in between is seen. The key `sync.join` is not asked: a join takes the lock before it writes the key and gives it back after it has deleted it, and an app that ended during a join leaves the key behind. The lock ends with the app.
 - **When the data is replaced.** The question before a restore, an erase and a join says how many commands wait, and only when some do. Exactly those are deleted. A command that was said after the question was shown stays, because Siri called it saved, and it is added when the lock ends. A restore and a join delete them after the commit and still under the lock, so a backup that is refused, a full disk and a join that is cancelled lose nothing. When a file cannot be deleted, the message at the end says so. An erase deletes them first, together with what is only shown on the card, and stops when that does not work. An app that ends between the commit and the deleting leaves the commands, and they are added to the household that came.
-- **What a person sees.** The first screen (Today, or Calendar when Today is off) and Lists show one small card when a command needs a person: "Add milk? You said this 9 days ago." with Add and Discard, or "This could not be added" with OK. A question about several things begins with their number, because it is cut off after three lines. Nothing is shown otherwise.
+- **What a person sees.** The first screen (Today, or Calendar when Today is off) and Lists show one small card when a command needs a person: "Add milk? You said this 9 days ago." with Add and Discard, or "This could not be added" with OK. A question about several things begins with their number, because it is cut off after three lines. The question about an event is never cut off. Nothing is shown otherwise.
 - **Before the first unlock**, or when the folder of the queue cannot be made, neither JavaScript nor the database is started. The answer is "Please unlock your device once, then ask again."
 
 ### 5.3 What adding an event, today and dinner decided (S3)
@@ -214,19 +214,21 @@ Rules of the layer:
 | Said | Meant |
 |---|---|
 | "at three" | 12 and 1 to 6 are in the afternoon, 7 to 11 in the morning. A part of the day ("in the evening") or a word such as dinner or breakfast in the title decides first. For today, when that half of the day is over and the other one is still ahead, the other one |
-| "Friday night at one", "tonight at twelve" | The night that begins on that day, so the time is after midnight. "Tonight" is the night of today. "Friday at one at night" can be either end of the night, so it asks |
+| "Friday night at one", "tonight at twelve" | The night that begins on that day, so the time is after midnight. "Tonight" is the night of today. "Tonight at 4:30" without AM or PM asks. "Friday at one at night" can be either end of the night, so it asks |
 | "on Friday" | The next one. On a Friday it is today, or in a week when the time has passed. The other half of the day is not tried |
-| "Friday the 15th" | Both have to be true for the next 15th, else it asks |
+| "Friday the 15th", "next Friday the 15th" | Both have to be true for the next 15th, else it asks |
+| "the third Thursday" | It asks. With a month ("the third Thursday of January") it is that day |
 | "next week", "this weekend", "next month" | It asks for the day. The answer "Monday" is then the Monday of that week |
 | "on Christmas", "on New Year's Eve" | Days with a fixed date, and Thanksgiving. For others, such as Easter, it asks. "Christmas dinner at five" asks for the day, because such a dinner can be on another one |
 | "next Friday" | The Friday of the next calendar week. Weeks begin on Sunday |
 | "on May 3" | The next one. A year or a fitting weekday decides first |
 | A time and no day | Today when the time is still ahead, else it asks for the day |
-| A day and no time | All day. With a part of the day ("tomorrow evening") it asks for the time |
-| "from noon to two", "for 1 hour 30 minutes", "for two weeks", "Monday through Friday" | The end or the length. Two nights are three days. An event of several days has no time |
+| A day and no time | All day. With a part of the day ("tomorrow evening") it asks for the time. "Half day Friday" and "last day of school June 11" are names |
+| "from noon to two", "until four", "for 1 1/2 hours", "for two weeks", "Monday through Friday" | The end or the length. Two nights are three days. An event of several days has no time |
 | "in two hours" | Counted from the moment when it was said |
 | No end | One hour, as in the form. The end is then not read out |
-| Two days or two times that do not belong together | It asks to say it again |
+| Two days or two times that do not belong together, also "Friday at 6 lands at 9" | It asks to say it again |
+| "two week vacation" and "two week follow up" | The first is how long it lasts, the second only a name |
 | "by five", "before Friday", "until five", "five or six" | It asks to say it again |
 | Something that repeats: "every Friday", "Tuesdays", "daily" | It is not added. The sentence points to OpenSlate. "Daily standup tomorrow" is a name |
 
@@ -242,7 +244,7 @@ All of these are rules and not certainties. The confirmation therefore always sa
 
 - Add is the yes to exactly that event. When another event would be added than the one on the card, or when there is more to say (it has passed, the device is in another time zone, it goes into OpenSlate instead), the card shows the sentence of the confirmation first, and the next Add is the yes.
 - When an event was started and nobody knows whether it was added, the card says "This may already be in your calendar. Please look there first. Add it again?" Only the next Add after that sentence adds it again.
-- An event without a day, a time or a name, one that repeats, and one with a name that is too long cannot be added with a tap. The card says what was said, with OK.
+- An event without a day, a time or a name, one that repeats, and one with a name that is too long cannot be added with a tap. The card says what was said, with OK. When nothing was heard at all, there is no card.
 
 **What is on today** comes from the functions of the Today screen, so it holds the same events: own ones, device calendars, subscriptions and meals, without the dinner that has its own tile. On a device that does not show the Today screen there is no tile, so the dinner is among the events. First the number of what is running or still to come, then all-day events, then what is on now, then the next ones. What is on now and is not named is counted there. An event that ends at midnight tonight is "until midnight". At most five are named, at most two of them all-day when there are more than five. When earlier events are over, the number says "more", or the answer is "Nothing more today."
 
@@ -252,6 +254,15 @@ All of these are rules and not certainties. The confirmation therefore always sa
 **Dinner** is what the tile shows: the dish, what goes with it, and for whom. When the meal planner hides the category, the answer says so.
 
 **The setting** "Say calendar and meals out loud" is `commands.outLoud` in `kv`: per device, not synced and not in backups. Everything except the stored word `locked` means "only when unlocked". A locked device without it says "Please unlock your device for that.", also when nothing is planned, and no calendar is read.
+
+### 5.4 What the first Siri actions decided (S5)
+
+- **Two intents** in the app target, `app-target/GroceryIntents.swift`: "Add to Groceries" takes one text, and iOS asks "What should I add?" when there is none. "Read Groceries" takes nothing. Both only build a `SpokenCommand`, so there is one way into the queue. They run on a locked device and do not open the app.
+- **The answer** is the sentence of the command layer, as the dialog. Only the reading one also gives it back as a result, for other actions of a shortcut. Adding gives none: it has nothing to hand on.
+- **App Shortcuts.** One provider for the whole app, `app-target/OpenSlateShortcuts.swift`, with three phrases for each of the two. A build without `OPENSLATE_TEST_INTENT=1` gets the provider without the lines of the test intent; the config plugin takes them out. Later intents add their App Shortcuts to the same file.
+- **Nothing heard** (an empty text) is answered with "I didn't hear what to add." and is not kept, so that no card asks about it.
+- **Settings, Tasks & meals, Siri,** from iOS 17 on: the same phrases (a test compares them with the Swift file), a button to the Shortcuts app, what a HomePod needs, and every command that waits for a person, with the card of 5.2. It asks for no PIN, like that card. The setting "Say calendar and meals out loud" comes with S7.
+- **Not decided by a build in a simulator:** Siri by voice, a HomePod, a locked device and the wall iPad. They are section 13.
 
 ## 6. Who may do what
 
