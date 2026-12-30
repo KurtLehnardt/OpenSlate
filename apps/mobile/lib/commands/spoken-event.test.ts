@@ -1,5 +1,6 @@
 /** From what was said to a title, a day and a time (docs/specs/smart-home.md 5.3). */
 import { describe, expect, it } from 'vitest'
+import { perfBudget } from '../testing/perf-budget'
 import { readSpokenEvent } from './spoken-event'
 
 /** Tuesday, 29 December 2026, 10:00 in the household. */
@@ -275,5 +276,5 @@ it('never throws, and is quick with odd text', () => {
   const odd = ['', ' ', ',', '¦', 'at', 'at at at', 'to to', '3', 'from to', 'at 99', '2026-13-45', 'tomorrow '.repeat(60), 'at three '.repeat(60), '9'.repeat(500), 'a '.repeat(250), 'to '.repeat(160), 'from four to '.repeat(38)]
   const began = performance.now()
   for (const text of odd) expect(() => readSpokenEvent(text, TUESDAY)).not.toThrow()
-  expect(performance.now() - began).toBeLessThan(1000)
+  expect(performance.now() - began).toBeLessThan(perfBudget(1000))
 })
