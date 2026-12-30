@@ -116,6 +116,13 @@ export interface Slideshow {
    * From the first slide it wraps to the last one of the pass. Nothing happens with no other slide.
    */
   showPrevious: () => void
+  /**
+   * A finger went down. The photo on screen gets a full interval from now, so it never changes by itself under the
+   * finger (the swipe would then move on a second time). A video keeps its timer, but its end does not move on yet.
+   */
+  touchStart: () => void
+  /** The finger is up, or the touch was cancelled. A video that ended meanwhile moves on now. */
+  touchEnd: () => void
 }
 
 /** Floor for the interval, so a bad value can never spin. */
@@ -161,6 +168,8 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
   // The video slide on screen: has the interval passed, and has the video ended.
   let videoPlay = true
   let video: { id: string; minElapsed: boolean; ended: boolean } | null = null
+  // A finger is on the screen. It only holds back the end of a video: every timer still fires, so a lost touch end cannot stop the show.
+  let touched = false
 
   const emit = () => {
     for (const l of [...listeners]) l()
@@ -274,7 +283,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
     if (!video || video.id !== v.id) video = { id: v.id, minElapsed: false, ended: false }
     if (video.minElapsed) {
       // Past the interval: leave now when it ended, else at the limit.
-      const rest = video.ended ? 0 : Math.max(0, videoMaxHoldMs(v.durationSeconds, intervalMs) - intervalMs)
+      const rest = video.ended && !touched ? 0 : Math.max(0, videoMaxHoldMs(v.durationSeconds, intervalMs) - intervalMs)
       handle = timers.setTimeout(onTimer, rest)
     } else {
       handle = timers.setTimeout(onVideoMinimum, intervalMs)
@@ -285,7 +294,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
   function onVideoMinimum(): void {
     handle = null
     if (video) video.minElapsed = true
-    if (video?.ended) {
+    if (video?.ended && !touched) {
       advance()
       return
     }
@@ -298,6 +307,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
   }
 
   function advance(): void {
+    touched = false
     if (nextRef) {
       if (nextRef.order) {
         backStep = { entries, pass, cursor }
@@ -412,11 +422,19 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
         return
       }
     },
+    touchStart() {
+      touched = true
+      if (!playingVideo()) arm()
+    },
+    touchEnd() {
+      touched = false
+      if (video?.ended && video.minElapsed) arm()
+    },
     reportVideoEnded(id) {
       if (!video || video.id !== id || snapshot.current?.id !== id) return
       video.ended = true
       // Waiting for the end: go now. Otherwise the minimum timer moves on when it fires.
-      if (video.minElapsed && started && !paused && snapshot.next) {
+      if (video.minElapsed && !touched && started && !paused && snapshot.next) {
         clearTimer()
         advance()
       }

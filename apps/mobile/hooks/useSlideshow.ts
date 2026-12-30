@@ -31,6 +31,10 @@ export function useSlideshow(
   showNext: () => void
   /** A swipe the other way: the previous slide (wrapping), with a full interval. */
   showPrevious: () => void
+  /** A finger went down: the slide does not change by itself under it. */
+  touchStart: () => void
+  /** The finger is up, or the touch was cancelled. */
+  touchEnd: () => void
 } {
   const [{ store, prefetcher }] = useState<{ store: Slideshow; prefetcher: LibraryPrefetcher }>(() => {
     // The prefetcher's callbacks run after a fetch settles, when the store exists.
@@ -82,5 +86,14 @@ export function useSlideshow(
   const reportVideoEnded = useCallback((id: string) => store.reportVideoEnded(id), [store])
   const showNext = useCallback(() => store.showNext(), [store])
   const showPrevious = useCallback(() => store.showPrevious(), [store])
-  return { current: snapshot.current, next: snapshot.next, reportFailed, reportVideoEnded, showNext, showPrevious }
+  return {
+    current: snapshot.current,
+    next: snapshot.next,
+    reportFailed,
+    reportVideoEnded,
+    showNext,
+    showPrevious,
+    touchStart: store.touchStart,
+    touchEnd: store.touchEnd,
+  }
 }

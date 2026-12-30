@@ -3,6 +3,7 @@ import { Animated, Easing, StyleSheet, View, type LayoutChangeEvent } from 'reac
 import { Image } from 'expo-image'
 import { incomingSlot, initialLayers, isLibraryUri, layersReducer, libraryStallMs, videoLayerLingers } from '../../lib/screensaver/layers'
 import { REST_PATH, motionPath, type MotionPath, type Size } from '../../lib/screensaver/photo-motion'
+import { CROSSFADE_FINISH_MS } from '../../lib/screensaver/motion'
 import type { PhotoMotion } from '../../lib/screensaver/settings'
 import type { Slide } from '../../lib/screensaver/slideshow'
 import { VideoLayer } from './VideoLayer'
@@ -80,9 +81,18 @@ function useSlotTransform(progress: Animated.Value, slideId: string | null, moti
  * incoming layer reports THAT photo loaded (a late event from an earlier
  * photo is ignored); a photo that fails to load is reported and the scheduler
  * moves on.
+ *
+ * A crossfade that has begun is always finished, never taken back: when another
+ * slide is asked for meanwhile (a swipe, two fast swipes, the timer), the layers
+ * keep to the slide that is fading in, finish it quickly, and only then go to the
+ * one asked for last. Dropping the half-shown photo made the old one jump back.
  */
-export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVideos, onVideoEnded, motion = 'none', motionMs = 20_000, intervalMs }: SlideshowLayersProps) {
+export function SlideshowLayers({ current: wanted, next: wantedNext, fadeMs, onFailed, muted, playVideos, onVideoEnded, motion = 'none', motionMs = 20_000, intervalMs }: SlideshowLayersProps) {
   const [state, dispatch] = useReducer(layersReducer, initialLayers)
+  // The slide the layers work on: the one asked for, except while a crossfade runs.
+  const working = useRef({ current: wanted, next: wantedNext })
+  if (!state.swapping) working.current = { current: wanted, next: wantedNext }
+  const { current, next } = working.current
   const opacity = useRef([new Animated.Value(0), new Animated.Value(0)]).current
   // Photo motion: one 0-to-1 value per layer, and one native animation on it while that photo shows.
   const progress = useRef([new Animated.Value(0), new Animated.Value(0)]).current
@@ -149,25 +159,31 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
   }, [current.id, current.kind])
   const lingering = videoLayerLingers(lastVideo, current, state)
   const videoSlide = current.kind === 'video' ? current : lingering ? lastVideo : null
+  // The video that has faded in completely, so nothing of the photo layers shows behind it.
+  const coveringVideo = useRef<string | null>(null)
+  const videoSlideId = videoSlide?.id ?? null
+  // Forgotten with its layer: the same video fades in afresh the next time.
+  useEffect(() => () => void (coveringVideo.current = null), [videoSlideId])
 
   // A Photos library photo whose turn it is but that has not appeared (its iCloud download failed or stalled: expo-image's
   // PhotoKit loader then reports neither a load nor an error) is skipped just before its interval ends, so it is marked
   // failed instead of being tried again every pass. Files in the app's own storage load at once and are left as they always were.
-  const currentShown = state.slots[state.front]?.id === current.id
-  const waitingLibraryPhoto = current.kind === 'photo' && isLibraryUri(current.uri) && !currentShown
+  const wantedShown = state.slots[state.front]?.id === wanted.id
+  const waitingLibraryPhoto = wanted.kind === 'photo' && isLibraryUri(wanted.uri) && !wantedShown
   const stallMs = libraryStallMs(intervalMs)
   const onFailedRef = useRef(onFailed)
   onFailedRef.current = onFailed
   useEffect(() => {
     if (!waitingLibraryPhoto) return
-    const id = current.id
+    const id = wanted.id
     const t = setTimeout(() => onFailedRef.current(id), stallMs)
     return () => clearTimeout(t)
-  }, [waitingLibraryPhoto, current.id, stallMs])
+  }, [waitingLibraryPhoto, wanted.id, stallMs])
 
   // The incoming photo is loaded: fade it in. The old photo stays fully visible underneath until the new one is opaque: no dip to black.
   const incoming = current.kind === 'video' ? null : incomingSlot(state, current)
   const front = state.front
+  const finishFade = useRef<() => void>(() => {})
   useEffect(() => {
     if (incoming === null) return
     let finished = false
@@ -191,12 +207,16 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
       done()
       return
     }
+    finishFade.current = done
+    // Behind a video that covers everything the photo is there at once and only the video fades: with both half faded,
+    // the photo from before the video would show through them.
+    if (lingering && coveringVideo.current === lastVideo?.id) opacity[incoming].setValue(1)
     Animated.timing(opacity[incoming], { toValue: 1, duration: fadeMs, useNativeDriver: true }).start((r) => {
       if (r.finished) done()
     })
     return () => {
       if (finished) return
-      // Interrupted (the photo changed again, or Reduce Motion flipped): drop the half-faded layer and unlock the layers.
+      // Interrupted (Reduce Motion flipped, or the overlay closed): drop the half-faded layer and unlock the layers.
       opacity[incoming].stopAnimation()
       opacity[incoming].setValue(0)
       progress[incoming].stopAnimation()
@@ -205,13 +225,24 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
     }
   }, [incoming, front, fadeMs, opacity, progress])
 
+  // Another slide has been asked for during the crossfade: finish it quickly, from where it is. A video that fades out over it keeps its pace.
+  const hurry = state.swapping && incoming !== null && !videoSlide && wanted.id !== current.id
+  useEffect(() => {
+    if (!hurry || incoming === null) return
+    Animated.timing(opacity[incoming], { toValue: 1, duration: CROSSFADE_FINISH_MS, useNativeDriver: true }).start((r) => {
+      if (r.finished) finishFade.current()
+    })
+  }, [hurry, incoming, opacity])
+
   const layer = (i: 0 | 1) => {
     const slide = state.slots[i]
     if (!slide) return null
     return (
       <Animated.View
         key={i}
-        style={[StyleSheet.absoluteFill, { opacity: opacity[i], zIndex: i === front ? 1 : 2 }]}
+        // The front photo is on top, except while the other one fades in over it. So the order never changes at the end of a fade,
+        // where the old photo's opacity (written by the native driver) and the order (a React commit) can arrive in different frames.
+        style={[StyleSheet.absoluteFill, { opacity: opacity[i], zIndex: (i === front) === (incoming === null) ? 2 : 1 }]}
         pointerEvents="none"
       >
         {/* The motion lives on this view only (the fade above is on its own view): its transform is all Animated nodes. */}
@@ -252,6 +283,9 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
           fadeOut={current.kind !== 'video' && incoming !== null}
           onEnded={onVideoEnded}
           onFailed={onFailed}
+          onCovering={() => {
+            coveringVideo.current = videoSlide.id
+          }}
           onGone={() => setLastVideo(null)}
         />
       )}

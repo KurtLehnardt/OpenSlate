@@ -207,6 +207,16 @@ describe('SlideshowLayers motion', () => {
     m.unmount()
   })
 
+  it('a new screen size (rotation) starts no animation: the photo keeps its place in its motion', () => {
+    const m = start({ motion: 'ken-burns' })
+    const calls = timing.mock.calls.length
+    act(() => layout(byTestId(m.host, 'slideshow-layers')!, 768, 1024))
+    const path = motionPath('ken-burns', 'a', { width: 768, height: 1024 })!
+    expect(transformOf(m.host, 1)![0].translateX.interpolation.outputRange).toEqual([path.from.x, path.to.x])
+    expect(timing.mock.calls.length).toBe(calls)
+    m.unmount()
+  })
+
   it('re-rendering (a clock tick) keeps the same transform nodes and starts nothing', () => {
     const m = start({ motion: 'ken-burns' })
     const before = JSON.stringify(transformOf(m.host, 1))
