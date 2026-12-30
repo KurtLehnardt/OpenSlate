@@ -84,7 +84,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     items: [
       { label: 'Shared display', subtitle: 'On the wall for the family, or a personal device', route: '/settings/shared-display' },
       { label: 'Today screen', subtitle: "The day's events at a glance, as the first tab", route: '/settings/today', iPadOnly: true },
-      { label: 'Appearance', subtitle: 'Theme, text size, time format, calendar, celebrations', route: '/settings/appearance' },
+      { label: 'Appearance', subtitle: 'Theme, text size, time format, calendar, countdowns, celebrations', route: '/settings/appearance' },
       { label: 'Screensaver', subtitle: 'Idle clock, timeout, hours', route: '/settings/screensaver' },
       { label: 'Sleep mode', subtitle: 'Bedtime and wake time', route: '/settings/sleep' },
       { label: 'Photos', subtitle: 'Albums and pictures on this device', route: '/photos' },
