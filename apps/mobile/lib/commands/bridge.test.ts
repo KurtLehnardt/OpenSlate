@@ -7,9 +7,9 @@ import { openNodeConnection } from '../db/testing/node-driver'
 import { fakeQueue, type FakeQueue } from './testing/native-queue'
 import type { Command, Envelope } from './types'
 
-const ios = vi.hoisted(() => ({ create: async (): Promise<string> => 'ek-1', created: 0 }))
+const ios = vi.hoisted(() => ({ create: async (): Promise<string> => 'ek-1', created: 0, granted: true }))
 vi.mock('expo-calendar', () => ({
-  getCalendarPermissionsAsync: async () => ({ status: 'granted', granted: true, canAskAgain: false }),
+  getCalendarPermissionsAsync: async () => ({ status: ios.granted ? 'granted' : 'denied', granted: ios.granted, canAskAgain: false }),
   getCalendarsAsync: async () => [{ id: 'ek-work', title: 'Work', color: '#336699', allowsModifications: true, source: { id: 's', name: 'iCloud', type: 'caldav' } }],
   createEventAsync: () => (ios.created++, ios.create()),
 }))
@@ -78,7 +78,7 @@ beforeEach(async () => {
   q = fakeQueue()
   changed = vi.fn()
   eventAdded.mockReset().mockResolvedValue(undefined)
-  Object.assign(ios, { create: async () => 'ek-1', created: 0 })
+  Object.assign(ios, { create: async () => 'ek-1', created: 0, granted: true })
 })
 afterEach(() => {
   const job = currentBackupJob()
@@ -397,10 +397,26 @@ describe('an event, which needs a yes', () => {
 
   it('a yes is only for the event that was read out', async () => {
     q.put(id(1), text(1, { kind: 'event.add', title: 'Call', start: '2026-12-30T20:00:00Z' }), 'ask')
-    const first = await bridge().addHeld(id(1))
     await db.exec("UPDATE households SET timezone = 'America/Denver'")
-    // Also when the card has changed with it.
-    expect(await bridge().addHeld(id(1), first.next, shown(1, { ...CLOCK, zone: 'America/Denver' }))).toMatchObject({ done: false, sentence: 'Call, tomorrow, Wednesday, December 30, at 1 PM, Mountain Time. Shall I add it?' })
+    const first = await bridge().addHeld(id(1))
+    expect(first.sentence).toBe('Call, tomorrow, Wednesday, December 30, at 1 PM, Mountain Time. Shall I add it?')
+    await db.exec("UPDATE households SET timezone = 'America/New_York'")
+    // Also when the card has changed with it, and there is nothing more to say.
+    expect(await bridge().addHeld(id(1), first.next, shown())).toMatchObject({ done: false, sentence: 'Call, tomorrow, Wednesday, December 30, at 3 PM. Shall I add it?' })
+    expect(await events()).toEqual([])
+  })
+
+  it.each([{ title: 'Dentists' }, { start: '2026-12-30T14:00:00' }, { end: '2026-12-30T17:00:00' }, { allDay: true }])('the card has to name exactly the event: not %j', async (other) => {
+    q.put(id(1), text(1, DENTIST), 'ask')
+    expect((await bridge().addHeld(id(1), undefined, { ...shown()!, ...other })).done).toBe(false)
+    expect(await events()).toEqual([])
+  })
+
+  it('that goes into OpenSlate, because the calendar of iOS cannot be reached, says so first', async () => {
+    await useIos()
+    ios.granted = false
+    q.put(id(1), text(1, DENTIST), 'ask')
+    expect(await bridge().addHeld(id(1), undefined, shown())).toMatchObject({ done: false, sentence: expect.stringContaining('It goes into OpenSlate') })
     expect(await events()).toEqual([])
   })
 

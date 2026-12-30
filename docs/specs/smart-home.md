@@ -94,6 +94,7 @@ This is the largest technical risk of the plan. Therefore it is the first issue,
 |---|---|---|
 | Everything works | Applied, noted, queue file deleted | "Added milk to Groceries." |
 | JavaScript does not answer in time, not yet claimed, the command **adds** something | It stays in the queue and is applied at the next start or return to the foreground | "I saved that. OpenSlate will add it when it opens next." |
+| The same, and the command is an **event** that nobody has confirmed yet | It stays in the queue and is not added by itself. The app shows it and asks | "I saved that. OpenSlate will ask you about it when it opens next." |
 | The same, but it is a **question, a change or a delete** | It is withdrawn. It can no longer be claimed | "OpenSlate didn't answer. Nothing was changed." |
 | Claimed, but no result in time | The queue file stays for an add. The note in `commands.applied` prevents a second write | "I'm not sure that worked. Please check in OpenSlate." |
 | The app is ended after the commit and before the queue file is deleted | The next run finds the id in `commands.applied` and only deletes the file. This holds even if somebody deleted the item in the meantime | - |
@@ -102,7 +103,7 @@ This is the largest technical risk of the plan. Therefore it is the first issue,
 
 An intent has 30 seconds [22]. Our limit is much lower and is set by the measurement of the first issue. iOS 27 has a way to extend the time [22]. We do not use it: nobody waits that long in front of a speaker.
 
-**One exception.** If the new-event default of the device is a calendar of iOS and not OpenSlate, the event is written by EventKit and not by our database, so one transaction is impossible. Such a command is marked as started before the write, and a started one is never repeated by itself. The app shows it with "Was this added?".
+**One exception.** If the new-event default of the device is a calendar of iOS and not OpenSlate, the event is written by EventKit and not by our database, so one transaction is impossible. Such a command is marked as started before the write, and a started one is never repeated by itself. The app shows it and asks the person to look into the calendar first (section 5.3).
 
 ### 4.5 The other devices of the household
 
@@ -234,8 +235,14 @@ All of these are rules and not certainties. The confirmation therefore always sa
 **What is written** is what the form saves for the same values: nobody in particular, the reminder of the settings, and the calendar for new events of this device.
 
 - When that is a calendar of iOS, the transaction ends with a note that the command was started (`commands.started` in `kv`), and EventKit writes after it. If that fails or takes longer than four seconds, the sentence is "I'm not sure that worked. Please check in OpenSlate.", the advice is `ask` and the result says `unsure`. The command is only done again with `allowStarted`, after a person said that the event is not there. A save that ends after the four seconds is still noted as done, and until it has ended not even `allowStarted` starts another one.
-- The reminder of an event is planned by `rescheduleNotifications` in `lib/notifications/run.ts`. It needs no screen. The bridge calls it after a command that wrote. Without that call the reminder is planned when the app is opened next.
+- The reminder of an event is planned by `rescheduleNotifications` in `lib/notifications/run.ts`. It needs no screen. The bridge calls it after an event was added and the answer was given, and waits at most five seconds for it. If it fails, the reminder is planned when the app is opened next.
 - When iOS does not give the calendar at that moment, the confirmation says that the event goes into OpenSlate instead.
+
+**The card for an event that waits** names it with its day and its time: "Add Dentist, tomorrow, Wednesday, December 30, at 3 PM?" It uses the time zone of the household and the time format of the device.
+
+- Add is the yes to exactly that event. When another event would be added than the one on the card, or when there is more to say (it has passed, the device is in another time zone, it goes into OpenSlate instead), the card shows the sentence of the confirmation first, and the next Add is the yes.
+- When an event was started and nobody knows whether it was added, the card says "This may already be in your calendar. Please look there first. Add it again?" Only the next Add after that sentence adds it again.
+- An event without a day, a time or a name, one that repeats, and one with a name that is too long cannot be added with a tap. The card says what was said, with OK.
 
 **What is on today** comes from the functions of the Today screen, so it holds the same events: own ones, device calendars, subscriptions and meals, without the dinner that has its own tile. On a device that does not show the Today screen there is no tile, so the dinner is among the events. First the number of what is running or still to come, then all-day events, then what is on now, then the next ones. What is on now and is not named is counted there. An event that ends at midnight tonight is "until midnight". At most five are named, at most two of them all-day when there are more than five. When earlier events are over, the number says "more", or the answer is "Nothing more today."
 
