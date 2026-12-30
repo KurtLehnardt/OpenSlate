@@ -60,7 +60,7 @@ function render(initial = 'one\ntwo', disabled?: boolean) {
   const m = mount(createElement(Field, { initial, disabled }))
   const get = (selector: string) => m.host.querySelector<HTMLElement>(selector)
   const preview = () => get('[aria-label="Steps, one per line"][role="button"]')!
-  const editor = () => get('textarea')
+  const editor = () => get('textarea') as HTMLTextAreaElement | null
   const click = (el: HTMLElement) => void m.act(() => el.click())
   const type = (text: string) =>
     void m.act(() => {
