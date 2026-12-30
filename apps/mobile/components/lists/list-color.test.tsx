@@ -38,7 +38,7 @@ vi.mock('react-native', async () => {
     RefreshControl: () => null,
     ActivityIndicator: () => null,
     KeyboardAvoidingView: ({ children, style }: { children?: ReactNode; style?: unknown }) => h(reactNativeMock.View, { style } as never, children),
-    Keyboard: { addListener: () => ({ remove: () => undefined }), dismiss: () => undefined },
+    Keyboard: { metrics: () => undefined, addListener: () => ({ remove: () => undefined }), dismiss: () => undefined },
     useWindowDimensions: () => ({ width: 1024, height: 768 }),
     Alert: { alert: (title: string) => void state.alerts.push(title) },
   }
@@ -59,7 +59,7 @@ vi.mock('../../theme', async () => {
 })
 vi.mock('expo-router', () => ({
   Stack: { Screen: ({ options }: { options: { headerTitle: () => ReactNode } }) => ((state.header = options), null) },
-  useRouter: () => ({ push: () => undefined }),
+  useNavigation: () => ({ addListener: () => () => undefined }), useRouter: () => ({ push: () => undefined }),
 }))
 vi.mock('react-native-safe-area-context', async () => {
   const { createElement: h } = await import('react')

@@ -30,7 +30,7 @@ vi.mock('react-native', async () => {
       h('div', null, p.ListHeaderComponent ?? null, p.data.map((item, index) => h('div', { key: index }, p.renderItem({ item, index }))), p.ListFooterComponent ?? null),
     RefreshControl: () => null,
     KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => h('div', null, children),
-    Keyboard: { addListener: () => ({ remove: () => undefined }), dismiss: () => undefined },
+    Keyboard: { metrics: () => undefined, addListener: () => ({ remove: () => undefined }), dismiss: () => undefined },
     useWindowDimensions: () => ({ width: 1024, height: 768 }),
     Alert: {
       alert: (title: string, _m: string | undefined, buttons: Button[] = []) => {
@@ -40,7 +40,7 @@ vi.mock('react-native', async () => {
     },
   }
 })
-vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, useRouter: () => ({ push: () => undefined }) }))
+vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, useNavigation: () => ({ addListener: () => () => undefined }), useRouter: () => ({ push: () => undefined }) }))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: () => null, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, deleteItemAsync: async () => undefined }))
