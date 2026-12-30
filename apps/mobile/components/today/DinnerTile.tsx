@@ -11,10 +11,9 @@ import { useMealSeriesQuery } from '../../hooks/queries/useMealSeriesQuery'
 import { useMealsQuery } from '../../hooks/queries/useMealsQuery'
 import { dayKeyLabel } from '../../lib/dates'
 import { mealSlotTime } from '../../lib/meal-event-time'
-import { occurrencesBySlot, slotKeyOf, slotView } from '../../lib/meal-repeat'
-import { categoriesOf, categoryTint, type MealCategory } from '../../lib/meal-plan/categories'
+import { categoryTint } from '../../lib/meal-plan/categories'
 import { cellSentence } from '../../lib/meal-sheet'
-import { dinnerEvents, sidesLine } from '../../lib/today/dinner'
+import { dinnerEvents, dinnerOf, dinnerSlot, dinnerWords } from '../../lib/today/dinner'
 import { buttonBelow, MAX_AVATARS } from '../../lib/today/layout'
 import { useAppTheme } from '../../theme'
 import { MemberAvatarStack } from '../household/MemberAvatarStack'
@@ -23,11 +22,6 @@ import { TileButton, TileCard, TileHeading, TileOpen, tileText, TileUnread, Tile
 import { TodayText } from './TodayText'
 
 const NOT_PLANNED = 'Not planned'
-/** The tile says nothing about diets: the meal planner does. */
-const NO_RECIPES: Parameters<typeof slotView>[0]['recipesById'] = new Map()
-
-/** There are always four categories. */
-const dinnerOf = (settings: unknown): MealCategory => categoriesOf(settings).find((c) => c.key === 'dinner')!
 
 function useDinnerTile(on: boolean): ShownTile | null {
   const { household, timezone } = useHousehold()
@@ -48,16 +42,7 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
   const category = dinnerOf(settings)
   const slot = useMemo(() => {
     if (!meals.data || !series.data) return null
-    const ids = members.map((m) => m.id)
-    return slotView({
-      meal: meals.data.find((m) => m.date === today && m.meal_type === 'dinner'),
-      series: occurrencesBySlot(series.data, today, today).get(slotKeyOf(today, 'dinner')) ?? [],
-      recipesById: NO_RECIPES,
-      settings,
-      members,
-      selection: [],
-      activeMemberIds: ids,
-    })
+    return dinnerSlot({ today, meals: meals.data, series: series.data, settings, members })
   }, [meals.data, series.data, today, settings, members])
 
   const open = () => router.navigate(`/(tabs)/meals?week=${today}` as never)
@@ -66,15 +51,14 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
   const heading = <TileHeading metrics={metrics} icon="silverware-fork-knife" label={category.name} tone={slot ? 'textPrimary' : 'textSecondary'} />
 
   if (slot) {
-    const titled = (d: (typeof slot.dishes)[number]) => d.title.trim() || category.name
-    const dishes = slot.dishes.map((d) => ({ ...d, title: titled(d) }))
-    const sides = sidesLine(slot.rows.map((r) => r.dishes.map(titled)))
+    const { titles, sides } = dinnerWords(slot, category.name)
+    const dishes = slot.dishes.map((d, i) => ({ ...d, title: titles[i]! }))
     return (
       <TileCard metrics={metrics} tint={categoryTint(colors, category)}>
         {heading}
         <TileOpen metrics={metrics} label={cellSentence(category.name, dayKeyLabel(today), dishes, slot.members.map((m) => m.name))} hint={hint} onPress={open}>
           <TodayText style={[tileText(metrics.size.dish), styles.dish]} numberOfLines={lines(2)}>
-            {dishes[0]!.title}
+            {titles[0]}
           </TodayText>
           {/* Another meal has a line's room of its own, so that its name is not cut away. */}
           {sides ? (

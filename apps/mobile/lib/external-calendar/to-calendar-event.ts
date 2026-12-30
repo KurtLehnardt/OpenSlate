@@ -2,7 +2,7 @@
  * An ExternalEvent as the entry the calendar views already take
  * (CalendarEventData), so no view needs to know where an event comes from.
  */
-import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
+import type { CalendarEventData } from '../calendar-event'
 import { isEventColor } from '../event-colors'
 import { avatarOf, joinNames } from '../member-assign'
 import { deviceTimeZone, toWallClock } from '../wallclock'

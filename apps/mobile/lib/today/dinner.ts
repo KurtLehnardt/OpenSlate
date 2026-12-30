@@ -1,10 +1,14 @@
 /**
- * The dinner tile's side of the calendar and its words (docs/specs/today-screen.md 3.3, 3.4). Pure.
+ * What the dinner tile shows, its side of the calendar and its words (docs/specs/today-screen.md 3.3, 3.4). Pure, so that
+ * the tile and the answer to "what is for dinner" (lib/commands/dinner.ts) are the same.
  */
-import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
+import type { CalendarEventData } from '../calendar-event'
 import { MEAL_SERIES_KIND, mealSeriesSourceName } from '../external-calendar/meals/provider'
 import { isExternalCalendarEvent } from '../external-calendar/to-calendar-event'
+import type { MealSeriesRecord } from '../db/rows'
 import { mealEventTimes, mealEventTitle } from '../meal-event-time'
+import { categoriesOf, type MealCategory } from '../meal-plan/categories'
+import { occurrencesBySlot, slotKeyOf, slotView } from '../meal-repeat'
 
 /** The dinner category as far as it decides what its meals put on the calendar. */
 export interface DinnerCategory {
@@ -51,4 +55,43 @@ export function sidesLine(meals: readonly (readonly string[])[]): string | null 
   const part = (word: string, dishes: readonly string[]) =>
     dishes.length === 0 ? null : `${word} ${dishes[0]}${dishes.length > 1 ? `, ${dishes.length - 1} more` : ''}`
   return [part('with', first.slice(1)), part('also', others.flat())].filter(Boolean).join(', ') || null
+}
+
+/** There are always four categories. */
+export const dinnerOf = (settings: unknown): MealCategory => categoriesOf(settings).find((c) => c.key === 'dinner')!
+
+type SlotInput = Parameters<typeof slotView>[0]
+/** The tile says nothing about diets: the meal planner does. */
+const NO_RECIPES: SlotInput['recipesById'] = new Map()
+
+export interface DinnerInput<M> {
+  today: string
+  /** `meals.listRange` and `mealSeries.listRange` for today. */
+  meals: readonly (NonNullable<SlotInput['meal']> & { date: string; meal_type: string })[]
+  series: readonly MealSeriesRecord[]
+  settings: unknown
+  members: readonly M[]
+}
+
+/** Everything that is planned for dinner today, for everybody: the meal and the repeating ones. Null when nothing is. */
+export function dinnerSlot<M extends { id: string; name: string }>({ today, meals, series, settings, members }: DinnerInput<M>) {
+  return slotView({
+    meal: meals.find((m) => m.date === today && m.meal_type === 'dinner'),
+    series: occurrencesBySlot([...series], today, today).get(slotKeyOf(today, 'dinner')) ?? [],
+    recipesById: NO_RECIPES,
+    settings,
+    members,
+    selection: [],
+    activeMemberIds: members.map((m) => m.id),
+  })
+}
+
+interface Titled {
+  title: string
+}
+
+/** The titles of every dish, the first of which is the dish in large letters, and the line below it (sidesLine). */
+export function dinnerWords(slot: { dishes: readonly Titled[]; rows: readonly { dishes: readonly Titled[] }[] }, category: string): { titles: string[]; sides: string | null } {
+  const titled = (dish: Titled) => dish.title.trim() || category
+  return { titles: slot.dishes.map(titled), sides: sidesLine(slot.rows.map((r) => r.dishes.map(titled))) }
 }

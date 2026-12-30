@@ -1,6 +1,6 @@
 /** What the dinner tile says, and what the agenda leaves out for it (docs/specs/today-screen.md 3.3, 3.4). */
 import { describe, expect, it } from 'vitest'
-import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
+import type { CalendarEventData } from '../calendar-event'
 import { dinnerEvents, sidesLine } from './dinner'
 
 const event = (more: Partial<CalendarEventData>): CalendarEventData => ({ id: 'e', title: 'x', start_time: '2027-05-13T18:00:00', all_day: false, ...more })
