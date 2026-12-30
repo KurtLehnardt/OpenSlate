@@ -87,6 +87,13 @@ export type PhotoMotion = (typeof PHOTO_MOTIONS)[number]
 export const PHOTO_TRANSITIONS = ['crossfade', 'cut'] as const
 export type PhotoTransition = (typeof PHOTO_TRANSITIONS)[number]
 
+/**
+ * Today on the screensaver (docs/specs/today-screen.md 8): a band with the next event and tonight's dinner, without the
+ * event's title ('times') or with it ('titles').
+ */
+export const TODAY_BANDS = ['off', 'times', 'titles'] as const
+export type TodayBand = (typeof TODAY_BANDS)[number]
+
 export interface ScreensaverSettings {
   enabled: boolean
   /** One of IDLE_MINUTES_OPTIONS. */
@@ -128,6 +135,8 @@ export interface ScreensaverSettings {
   photoTransition: PhotoTransition
   /** Photos source: videos start without sound each time the screensaver appears. The speaker button on a video turns sound on for that showing only. */
   videosMuted: boolean
+  /** The band with the next event and dinner. Missing: not chosen, so it follows the device (today-band.ts bandChoice). */
+  today?: TodayBand
 }
 
 /** An hour (0-23) as the 'HH:mm' value the time picker uses. Stored settings stay whole hours. */
@@ -238,6 +247,7 @@ export function normalizeSettings(raw: unknown): ScreensaverSettings {
     photoMotion: oneOf(PHOTO_MOTIONS, s.photoMotion) ? s.photoMotion : d.photoMotion,
     photoTransition: oneOf(PHOTO_TRANSITIONS, s.photoTransition) ? s.photoTransition : d.photoTransition,
     videosMuted: typeof s.videosMuted === 'boolean' ? s.videosMuted : d.videosMuted,
+    ...(oneOf(TODAY_BANDS, s.today) ? { today: s.today } : null),
   }
 }
 
