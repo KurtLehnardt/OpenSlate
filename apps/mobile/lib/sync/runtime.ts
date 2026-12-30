@@ -42,8 +42,9 @@
  *     read and set back to none if anything else made it public (7.3 step 1).
  *   - One run after a write by voice, while the app is not on the screen
  *     (syncOffScreen; docs/specs/smart-home.md 5.5). It is a run of the same scheduler,
- *     so the checks, the locks and the rule of one run at a time are the same. A run off
- *     the screen moves rows only: photos and pictures wait for the next run on the screen.
+ *     so the checks, the locks and the rule of one run at a time are the same. Off the
+ *     screen no transfer of a photo or picture begins, also in a run that began on the
+ *     screen: they wait for the next run on the screen.
  */
 import { ALL_TABLES } from '../db/bus'
 import type { Driver } from '../db/driver'
@@ -428,7 +429,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
   const db = deps.db
   const now = deps.now ?? (() => new Date())
   const listeners = new Set<() => void>()
-  const engines = new Map<string, SyncEngine>()
+  const engines = new Map<Scope, SyncEngine>()
   // The app is on the screen. 'inactive' (Control Center, Siri over the app) changes nothing here (appState).
   let onScreen = false
   let started: Promise<void> | null = null
@@ -468,16 +469,14 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     markOwn(ALL_TABLES)
   }
 
-  /**
-   * One engine per database scope, made after the copied-device check (the engine keeps the device_id). `rowsOnly`: one
-   * without this device's files, which leaves the photos and pictures out of a run off the screen.
-   */
-  const engine = (scope: Scope, rowsOnly = false): SyncEngine => {
-    const key = rowsOnly ? `${scope} rows` : scope
-    let e = engines.get(key)
+  /** One engine per database scope, made after the copied-device check (the engine keeps the device_id). */
+  const engine = (scope: Scope): SyncEngine => {
+    let e = engines.get(scope)
     if (!e) {
       e = new SyncEngine({
-        ...(deps.files && !rowsOnly ? { files: deps.files } : {}),
+        ...(deps.files ? { files: deps.files } : {}),
+        // Asked again before every file, so a run that began on the screen stops its photos when the app leaves.
+        filesAllowed: () => onScreen,
         ...deps.engine,
         db,
         transport: deps.transport(scope),
@@ -487,7 +486,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         emit: engineEmit,
         emitAll: engineEmitAll,
       })
-      engines.set(key, e)
+      engines.set(scope, e)
     }
     return e
   }
@@ -570,7 +569,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         if (check.copied) return { kind: 'turned_off', notice: 'device_copied' }
         const zone = await readZone(db)
         if (zone?.scope === 'private') await checkSharePermission(zone)
-        return await engine(zone?.scope ?? 'private', !onScreen).run()
+        return await engine(zone?.scope ?? 'private').run()
       } finally {
         running = false
         // The next timer is set from the result: slower while the screensaver is up.

@@ -94,6 +94,46 @@ describe('a run off the screen', () => {
     await allWell()
   })
 
+  it.each([
+    { way: 'uploads', method: 'saveFile' },
+    { way: 'downloads', method: 'downloadFile' },
+  ] as const)('comes after the one photo under way when the app leaves during $way, and the screen goes on with the rest', async ({ way, method }) => {
+    f = await Family.sharing({ setDate })
+    const list = (await f.wall.addList('Groceries'))!
+    await f.sync()
+    const d = f.phoneB
+    await d.leaveApp()
+    for (let i = 0; i < 5; i++) await (way === 'uploads' ? f.ben : f.wall).addPhoto(null, `photo ${i}`)
+    if (way === 'downloads') await f.ipad.sync()
+    let from = -1
+    let run: ReturnType<typeof d.rt.syncOffScreen> | undefined
+    d.onRequest = async (called, when) => {
+      if (called !== method || when !== 'before') return
+      d.onRequest = null
+      d.leave()
+      from = f.house.ck.calls.length
+      await f.ben.addItem(list.id, 'spoken')
+      run = d.call(() => d.rt.syncOffScreen())
+    }
+    await d.openApp()
+    expect(from).toBeGreaterThan(0)
+    expect(await run).toMatchObject({ kind: 'ok' })
+    await f.house.settle()
+    const after = requests(d, from).map((c) => c.method)
+    expect(after.filter((m) => m === 'saveFile' || m === 'downloadFile').length).toBeLessThanOrEqual(1)
+    expect(after).toContain('modifyAtomic')
+    // The other four wait as they were: neither done nor failed.
+    const waiting = way === 'uploads' ? 'upload' : 'download'
+    const files = d.read<{ state: string; attempts: number; last_error: string | null }>('SELECT state, attempts, last_error FROM sync_files')
+    expect(files.filter((e) => e.state === waiting)).toEqual(Array(4).fill({ state: waiting, attempts: 0, last_error: null }))
+    expect(files.filter((e) => e.state === 'done')).toHaveLength(1)
+
+    await d.openApp()
+    expect(d.read('SELECT name FROM sync_files WHERE state <> ?', 'done')).toEqual([])
+    await allWell()
+    expect(items(f.ipad)).toEqual(['spoken'])
+  })
+
   it('does not go on with a first upload: the screen does', async () => {
     f = await Family.atHome({ setDate })
     f.ipad.onRequest = async (method, when) => {

@@ -55,7 +55,7 @@ against the mobile source on 2026-12-28 (#258, #296). These are
 
 | Not claimed | Why |
 |---|---|
-| Live sync, or sync in the background | Household sharing works only while the app is open. The copy says so. |
+| Live sync, or sync in the background | Household sharing works while the app is open, and once right after something is added with Siri or a shortcut. The copy says so. |
 | Sharing with Android or the web | Household sharing uses iCloud. |
 | A web dashboard, wall-display pairing, Google Photos or Drive import, Instacart | Web app only (`apps/web`), a separate product. The mobile app points to none of them. |
 | AI meal plans, AI recipes (recipes by Apple's on-device model too), AI with your own key | Not in the store build: the production profile sets `EXPO_PUBLIC_OPENSLATE_AI` to `off` (`lib/ai/build.ts`). |

@@ -3,7 +3,7 @@
  * sync off, app start, foreground, local writes and timers never call the
  * transport.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, seedHousehold } from './testing/device'
 import { createSyncScheduler, FOREGROUND_INTERVAL_MS, FOREGROUND_MIN_GAP_MS, LOCAL_WRITE_DELAY_MS, DIMMED_INTERVAL_MS, MAX_BACKOFF_MS } from './scheduler'
@@ -417,6 +417,53 @@ describe('the screensaver going away (#330 N3)', () => {
     release()
     expect((await run)?.kind).toBe('ok')
     expect(t.queue.map((q) => q.ms)).toEqual([FOREGROUND_INTERVAL_MS])
+    s.stop()
+  })
+})
+
+describe('a local write during a run (#561)', () => {
+  /** A scheduler whose runs end when the test says so, on a device with sharing on. */
+  async function heldRuns() {
+    const { phone } = await makePair(new FakeCloudKit())
+    const t = timers()
+    const ends: (() => void)[] = []
+    const s = createSyncScheduler({
+      db: phone.db,
+      run: () => new Promise<CycleResult>((resolve) => ends.push(() => resolve({ kind: 'ok', applied: 0, pushed: 0 }))),
+      isBlocked: () => false,
+      setTimer: t.setTimer,
+      clearTimer: t.clearTimer,
+    })
+    const begun = (n: number) => vi.waitFor(() => expect(ends).toHaveLength(n))
+    return { s, t, ends, begun }
+  }
+
+  it('with a second run queued already goes with that run, and no third one is asked for', async () => {
+    const { s, t, ends, begun } = await heldRuns()
+    s.foreground()
+    await begun(1)
+    s.localWrite()
+    const all = s.runNow()
+    ends[0]()
+    await begun(2)
+    ends[1]()
+    await all
+    expect(ends).toHaveLength(2)
+    expect(t.queue.map((q) => q.ms)).toEqual([FOREGROUND_INTERVAL_MS])
+    s.stop()
+  })
+
+  it('during the second run is sent by a run about 3 seconds later', async () => {
+    const { s, t, ends, begun } = await heldRuns()
+    s.foreground()
+    await begun(1)
+    const all = s.runNow()
+    ends[0]()
+    await begun(2)
+    s.localWrite()
+    ends[1]()
+    await all
+    expect(t.queue.map((q) => q.ms)).toEqual([LOCAL_WRITE_DELAY_MS])
     s.stop()
   })
 })

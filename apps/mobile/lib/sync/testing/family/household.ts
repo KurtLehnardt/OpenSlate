@@ -190,10 +190,15 @@ export class FamilyDevice {
 
   /** The app goes to the background. */
   async leaveApp(): Promise<void> {
+    this.leave()
+    await this.house.settle()
+  }
+
+  /** The same, without waiting for the sync that is under way: for the middle of a request (`onRequest`). */
+  leave(): void {
     if (!this.running || !this.active) return
     this.active = false
     for (const fn of [...this.activeListeners]) fn(false)
-    await this.house.settle()
   }
 
   /** The app comes to the foreground, started again if it was closed. */

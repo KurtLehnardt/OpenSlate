@@ -157,6 +157,8 @@ export interface SyncEngineOptions {
   onMasterChoice?: (choice: MasterChoice) => void
   /** This device's photo and picture files (phase 5): with them, a cycle ends with the file step (./files.ts). */
   files?: SyncFileStore
+  /** False: no file transfer begins now, and the files wait for a later cycle. Asked before the file step and each file. */
+  filesAllowed?: () => boolean
   /** Uploads and downloads per cycle at most (tests make it small). */
   filesPerCycle?: number
 }
@@ -405,6 +407,7 @@ export class SyncEngine {
   private deviceIdCache: string | null = null
   private readonly fkCache = new Map<string, readonly ForeignKeyRef[]>()
   private readonly files: FileSync | null
+  private readonly filesAllowed: () => boolean
   /** When the last page of the zone's feed was asked for (ms): what this device knows of the zone is that old. */
   private fetchedAt = 0
 
@@ -424,6 +427,7 @@ export class SyncEngine {
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
     this.onFold = opts.onFold ?? (() => undefined)
     this.onMasterChoice = opts.onMasterChoice ?? (() => undefined)
+    this.filesAllowed = opts.filesAllowed ?? (() => true)
     this.files = opts.files
       ? new FileSync({
           db: this.db,
@@ -434,6 +438,7 @@ export class SyncEngine {
           emit: this.emit,
           batchSize: this.batchSize,
           perCycle: opts.filesPerCycle,
+          allowed: this.filesAllowed,
         })
       : null
   }
@@ -527,7 +532,7 @@ export class SyncEngine {
       // the next cycle tries the files again (#345 M2). The zone, the account or the permission going away is handled
       // as for any call of the cycle (8.9).
       let files: { stop?: { code: string; retryAfterSeconds?: number } } = {}
-      if (this.files) {
+      if (this.files && this.filesAllowed()) {
         try {
           files = await this.files.run(ctx.zone, ctx.epoch, () => this.guard(ctx), { uploads: !push.stop })
         } catch (err) {
