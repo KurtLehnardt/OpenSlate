@@ -210,6 +210,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      */
     infoPlist: {
       CFBundleAllowMixedLocalizations: true,
+      // A second name for the phrases of Siri (docs/specs/smart-home.md, 5.7): "OpenSlate" may be heard as the order to
+      // open an app called Slate. Apple allows three at most, based on the app's own name. Needs a native rebuild.
+      INAlternativeAppNames: [{ INAlternativeAppName: 'Slate' }],
       ...homeNetwork(),
       NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
       // iOS needs this text for recognition on the device too, and terminates an app that asks without it.

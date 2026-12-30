@@ -229,6 +229,24 @@ describe('the config plugin', () => {
     await plain()
   })
 
+  it('app.config.ts gives Siri a second name without "open", in the form and number that Apple allows', async () => {
+    vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '00000000-0000-4000-8000-000000000000')
+    const { default: makeConfig } = await import('../../app.config')
+    const config = makeConfig({ config: {} } as never)
+    expect(config.name).toBe('OpenSlate')
+    const names = config.ios!.infoPlist!.INAlternativeAppNames as { INAlternativeAppName: string }[]
+    expect(names).toEqual([{ INAlternativeAppName: 'Slate' }])
+    expect(names.length).toBeLessThanOrEqual(3)
+    for (const { INAlternativeAppName: name } of names) {
+      expect(name).not.toMatch(/^open/i)
+      expect(config.name).toContain(name)
+    }
+    // Siri puts the second name only where a phrase has the token, never where the name is written out.
+    const phrases = [...code('app-target/OpenSlateShortcuts.swift').matchAll(/phrases: \[([^\]]*)\]/g)].flatMap((m) => m[1].match(/"[^"]*"/g) ?? [])
+    expect(phrases).toHaveLength(16)
+    for (const phrase of phrases) expect(phrase).toContain('\\(.applicationName)')
+  })
+
   it('app.config.ts passes OPENSLATE_TEST_INTENT on, and refuses it in the store build', async () => {
     vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '00000000-0000-4000-8000-000000000000')
     const { default: makeConfig } = await import('../../app.config')

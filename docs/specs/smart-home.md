@@ -322,6 +322,28 @@ When iOS runs the intent once more from the start, it is a new command with a ne
 
 **Not decided by tests or a simulator:** what Siri takes as "Yes" by voice, how the question sounds on iPadOS 17, a HomePod, a device that is really locked, and the time on the wall iPad. They are section 13.
 
+### 5.7 The name that Siri listens for
+
+**What happened.** On an iPhone 17 with iOS 27.3.1, Siri answered a request with "I don't see an app for that, you'll need to download one from the App Store". The exact words are not known, and the cause is **not proven**.
+
+**The guess behind the change.** "OpenSlate" sounds like "open Slate", the order to open an app called Slate. No source describes this for an app name. One user report says that Siri takes "Open" at the start of the name of a shortcut for such an order [38].
+
+**What was changed.** `INAlternativeAppNames` in `app.config.ts` gives the app a second name, "Slate". The app is not renamed. The token `\(.applicationName)` in our phrases also stands for such names [1], so "Add to groceries in Slate" should work without another phrase. This needs a native rebuild and has not been tried on a device. The page Settings, Siri does not show the second name before it has been tried.
+
+- **Apple's rules** [39]: at most three names for each language, based on the name of the app or common among its users, and not the name of another app to draw requests away from it. "Slate" is a part of our name, but other apps in the App Store are called Slate too. That is a risk in App Review, and on a device that has one of them.
+- **Two statements of Apple differ.** The page about the key says that Siri uses the names only for apps with an Intents extension [39], which we do not have. An Apple engineer wrote in June 2026 that the key will continue to work for App Shortcuts [40]. The device decides.
+- **`updateAppShortcutParameters()` is not called.** Apple asks for it when a phrase holds a parameter whose values change [1][3]. None of ours does.
+
+**Other causes that are still open**
+
+| Cause | What is known |
+|---|---|
+| Siri AI treats App Shortcuts differently | One developer reports that phrases stopped working when Siri AI was turned on, with other answers than ours [41]. On iOS 27.3 a build signed for development also gets the Siri AI Developer Preview [42]. Apple says that App Shortcuts stop working with Siri when an app has a tool intent [43]. We have none |
+| The device has not taken in the shortcuts of this build | Apple says that they are there as soon as the app is installed [44]. Whether many installs over each other disturb that was not found |
+| The phrases have no translation | Unlikely: the app is in English, and so are the phrases. It matters when Siri is set to another language |
+
+**HomePod.** The sentence "I'm having problems with the connection to iPhone" is not one of ours. When our code runs and gets no answer in time, Siri says one of our own sentences, such as "OpenSlate didn't answer. Nothing was changed." or "I saved that. OpenSlate will add it when it opens next." If the app ends in the middle, Siri uses words of its own, which we do not know. To tell the two apart, ask the same HomePod for something personal that has nothing to do with OpenSlate, such as "What's on my calendar today?". If that fails too, the link between the HomePod and the iPhone is the fault.
+
 ## 6. Who may do what
 
 A speaker hears everybody in the room. The rules are therefore about the **device**, not about the voice.
@@ -700,6 +722,13 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 5. On the wall iPad: try Siri during a Guided Access session. If it does not work there, the family uses the HomePod or the iPhone in the kitchen.
 6. If the HomePod answers instead of the iPad: that is Apple's rule, a HomePod answers most requests first [37]. The button of the device reaches the device itself.
 
+**When Siri does not find the app (section 5.7)**
+
+1. In the Siri app, open the conversation with the failed request and read what Siri wrote down. If the app opens with a new conversation, the Close button leads to the earlier ones [45].
+2. In the Shortcuts app, look for OpenSlate and tap "Add to Groceries". If it is missing there, the iPhone has not taken in the shortcuts. If it works, only the way through Siri is the problem.
+3. In the Siri app, type "Add to groceries in OpenSlate" with the keyboard, the name as one word. If that works, the name was misheard.
+4. With a build that has the second name, say "Add to groceries in Slate".
+
 **For events, today and dinner (S7)**
 
 Do the steps on the iPhone, and steps 1, 2, 4 and 6 on the wall iPad too. "Siri says" is what you should hear.
@@ -778,6 +807,16 @@ All read on 2026-12-29, unless noted.
 | 35 | Apple, CloudKit Web Services: https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/SettingUpWebServices.html |
 | 36 | Apple, IntentDialog: https://developer.apple.com/documentation/appintents/intentdialog |
 | 37 | Apple, How Siri works with multiple devices: https://support.apple.com/en-us/105077 |
+| 38 | Apple Support Community, a user report about a shortcut named "Open G1", seen only as a search result: https://discussions-cn-prz.apple.com/thread/256173666 |
+| 39 | Apple, Specifying synonyms for your app name: https://developer.apple.com/documentation/sirikit/specifying-synonyms-for-your-app-name |
+| 40 | Apple Developer Forums, answer of an Apple engineer about INAlternativeAppNames: https://developer.apple.com/forums/thread/832258 |
+| 41 | Apple Developer Forums, a developer's report about App Shortcuts and Siri AI: https://developer.apple.com/forums/thread/847230 |
+| 42 | Apple, Siri AI Developer Preview: https://developer.apple.com/documentation/appintents/siri-ai-developer-preview |
+| 43 | Apple, Bringing custom actions and content to Siri: https://developer.apple.com/documentation/appintents/bringing-custom-actions-and-content-to-siri |
+| 44 | Apple, App Shortcuts: https://developer.apple.com/documentation/appintents/app-shortcuts |
+| 45 | Apple, iPhone User Guide, the Siri app: https://support.apple.com/guide/iphone/p7ny364ngxlj/ios |
+
+Sources 38 to 45 were read on 2026-12-30.
 
 ### Not found, or not certain
 
@@ -790,6 +829,7 @@ All read on 2026-12-29, unless noted.
 | Does the wake-up of a closed app work after it was swiped away? | Not found. S1 measures it |
 | Does our build need no new profile for App Intents in the main app? | Concluded from [24], not stated word for word. S1 proves it |
 | Do fixed phrases work without internet on both devices? | Not found. Owner test |
+| Does Siri take "OpenSlate" for "open Slate", and does the second name help? | Not found. Owner test (sections 5.7 and 13) |
 | Can events be changed by voice on Google speakers? | Google's pages disagree ([10] and [30]) |
 | Are Alexa+ add-ons open to everybody? | Not confirmed. A search summary says selected partners only |
 | Can encrypted CloudKit fields be read through the web services? | Not found |
