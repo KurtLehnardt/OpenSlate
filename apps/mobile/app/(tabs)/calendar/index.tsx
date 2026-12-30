@@ -389,8 +389,8 @@ export default function CalendarScreen() {
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
     <View style={styles.container}>
-      {/* On the first screen only. Today has it when it is on. */}
-      {today.show || today.loading ? null : <HeldCommands />}
+      {/* On the screen the app opens on. Today always has it. */}
+      {today.start || today.loading ? null : <HeldCommands />}
       {/* View Switcher, capped at 480pt and centred. The weather chip sits at the right edge when
           there is room for it on both sides of the switcher, and on a row of its own below when
           there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}

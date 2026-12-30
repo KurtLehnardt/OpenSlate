@@ -19,7 +19,8 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { runRestoreFlow } from '../../components/backup/restoreFlow'
 import { householdJoin } from '../../components/sync/syncStore'
 import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
-import { HOME_PATH } from '../../lib/shell/route'
+import { homePath } from '../../lib/shell/route'
+import { readStartsOnToday, skipTodayNotice } from '../../lib/today/store'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getDb, getRepos } from '../../lib/db/client'
 import { logError } from '../../lib/logger'
@@ -134,6 +135,13 @@ export default function OnboardingScreen() {
   // Household sharing (docs/specs/household-sync.md 7.4): only in a build made with household sync.
   const { available: canJoinHousehold } = useHouseholdSyncFlags()
 
+  // Today is not news to an install that is only being set up, however that ends (the wizard, a restore, a household from iCloud).
+  useEffect(() => {
+    getDb()
+      .then(skipTodayNotice)
+      .catch((err) => logError('onboarding', err, { phase: 'today-notice' }))
+  }, [])
+
   // Restore replaces everything (household, members, onboarding_complete) in
   // one transaction, so on success the wizard is simply skipped.
   const restoreFromBackup = async () => {
@@ -144,7 +152,7 @@ export default function OnboardingScreen() {
       // resumed wizard already has a household, and maybe a PIN: ask for it.
       if (await runRestoreFlow(() => currentMember, { requireAdmin: false, pin: !!household })) {
         await refresh()
-        router.replace(HOME_PATH as never)
+        router.replace(homePath(await readStartsOnToday(await getDb(), { isPad: isPadDevice() })) as never)
       }
     } finally {
       setRestoring(false)

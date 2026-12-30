@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useRouter, useSegments } from 'expo-router'
 import { useHousehold } from '../contexts/HouseholdContext'
-import { decideShellRoute, shellRedirect } from '../lib/shell/route'
+import { decideShellRoute, homePath, shellRedirect } from '../lib/shell/route'
 
 /**
  * The single place that decides which shell the device belongs in, from
@@ -11,7 +11,7 @@ import { decideShellRoute, shellRedirect } from '../lib/shell/route'
  * and no session.
  */
 export function useFirstRunGate(): void {
-  const { household, onboardingComplete, loading, error } = useHousehold()
+  const { household, onboardingComplete, startOnToday, loading, error } = useHousehold()
   // expo-router types `useSegments()` as a fixed-length tuple per route.
   const segments = useSegments() as string[]
   const router = useRouter()
@@ -19,7 +19,7 @@ export function useFirstRunGate(): void {
 
   useEffect(() => {
     const route = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete })
-    const target = shellRedirect(route, root)
+    const target = shellRedirect(route, root, homePath(startOnToday))
     if (target) router.replace(target as never)
-  }, [household, onboardingComplete, loading, error, root, router])
+  }, [household, onboardingComplete, startOnToday, loading, error, root, router])
 }

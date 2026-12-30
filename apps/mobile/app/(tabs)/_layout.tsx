@@ -8,7 +8,7 @@ import { RAIL_WIDTH, contentWidth, useSidebar } from '../../lib/tab-shell'
 import { INITIAL_TAB_ROUTE } from '../../lib/shell/route'
 import { useTodaySettings } from '../../hooks/useTodaySettings'
 
-// Launch lands on the Calendar tab (issue #96); see lib/shell/route.ts.
+// Where the app opens: homePath() in lib/shell/route.ts.
 export const unstable_settings = { initialRouteName: INITIAL_TAB_ROUTE }
 
 export default function TabLayout() {

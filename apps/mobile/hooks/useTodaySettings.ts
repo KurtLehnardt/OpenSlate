@@ -3,29 +3,45 @@ import { Alert } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
-import { showsToday, TODAY_DEFAULTS, type TileName, type TodayDeviceSettings, type TodayTileSettings } from '../lib/today/settings'
-import { loadTodaySettings, loadTodayTiles, saveTodaySettings, saveTodayTile } from '../lib/today/store'
+import {
+  OPEN_ON_CALENDAR,
+  owesTodayNotice,
+  showsToday,
+  startsOnToday,
+  WITHOUT_TODAY,
+  type TileName,
+  type TodayDevice,
+  type TodayDeviceSettings,
+  type TodayTileSettings,
+} from '../lib/today/settings'
+import { answerTodayNotice, loadTodayDevice, loadTodayTiles, saveTodaySettings, saveTodayTile } from '../lib/today/store'
 import { isPadDevice } from './useDeviceMode'
 
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
 export const TODAY_DEVICE_KEY = ['today-device'] as const
 
+const shown = (device: TodayDevice) => ({ show: showsToday(device), start: startsOnToday(device), notice: owesTodayNotice(device) })
+
 /**
- * Whether this device shows the Today tab (docs/specs/today-screen.md 6; kv, this device only). Until the first read has
- * finished `show` is false and `loading` true. On a device that is not offered Today nothing is read.
+ * Whether this device shows the Today tab, opens on it and still owes the notice about that (docs/specs/today-screen.md
+ * 5 and 6; kv, this device only). HouseholdContext reads it before the first screen. Until then all are false and
+ * `loading` is true. On a device that is not offered Today nothing is read.
  */
-export function useTodaySettings(): { show: boolean; loading: boolean } {
+export function useTodaySettings(): { show: boolean; start: boolean; notice: boolean; loading: boolean } {
   const offered = isPadDevice()
-  // A caller that reads only `show` is not drawn again when the first read says what the placeholder said.
+  // The selected object keeps its identity while its values do, so a caller is drawn again only when one of them changes.
   const query = useQuery({
     queryKey: TODAY_DEVICE_KEY,
-    queryFn: async () => loadTodaySettings(await getDb()),
+    queryFn: async () => loadTodayDevice(await getDb(), { isPad: offered }),
     enabled: offered,
-    placeholderData: TODAY_DEFAULTS,
-    select: (settings) => showsToday(settings, { isPad: offered }),
+    placeholderData: WITHOUT_TODAY,
+    select: shown,
   })
+  const { show, start, notice } = offered && query.data ? query.data : shown(WITHOUT_TODAY)
   return {
-    show: query.data ?? false,
+    show,
+    start,
+    notice,
     get loading() {
       return offered && query.isPlaceholderData
     },
@@ -38,21 +54,20 @@ export function useTodaySettings(): { show: boolean; loading: boolean } {
  */
 export function useTodayShownNow(): () => boolean {
   const queryClient = useQueryClient()
-  return useCallback(
-    () => showsToday(queryClient.getQueryData<TodayDeviceSettings>(TODAY_DEVICE_KEY) ?? TODAY_DEFAULTS, { isPad: isPadDevice() }),
-    [queryClient]
-  )
+  return useCallback(() => {
+    const device = queryClient.getQueryData<TodayDevice>(TODAY_DEVICE_KEY) ?? WITHOUT_TODAY
+    return isPadDevice() && showsToday(device)
+  }, [queryClient])
 }
 
-/** Turns the Today tab of this device on or off. */
-export function useSetShowToday(): (show: boolean) => Promise<void> {
+/** Shows `change` at once and then writes it; the bus confirms it. What could not be written is taken back, and said. */
+function useChangeTodayDevice() {
   const queryClient = useQueryClient()
   return useCallback(
-    async (show: boolean) => {
-      // Show it at once; the write follows and the bus confirms it.
-      queryClient.setQueryData(TODAY_DEVICE_KEY, { show })
+    async (change: (device: TodayDevice) => TodayDevice, write: () => Promise<void>) => {
+      queryClient.setQueryData<TodayDevice>(TODAY_DEVICE_KEY, (was) => was && change(was))
       try {
-        await saveTodaySettings(await getDb(), { show })
+        await write()
       } catch (err) {
         logError('today', err, { op: 'save' })
         await queryClient.invalidateQueries({ queryKey: TODAY_DEVICE_KEY })
@@ -60,6 +75,32 @@ export function useSetShowToday(): (show: boolean) => Promise<void> {
       }
     },
     [queryClient]
+  )
+}
+
+/** Turns the Today tab of this device, or the start on it, on or off. */
+export function useSetTodayDevice(): (changes: TodayDeviceSettings) => Promise<void> {
+  const change = useChangeTodayDevice()
+  return useCallback(
+    (changes) =>
+      change(
+        (was) => ({ ...was, settings: { ...was.settings, ...changes } }),
+        async () => saveTodaySettings(await getDb(), changes)
+      ),
+    [change]
+  )
+}
+
+/** Answers the notice that the app now opens on Today: keep that, or open on the calendar from now on. */
+export function useAnswerTodayNotice(): (answer: 'today' | 'calendar') => Promise<void> {
+  const change = useChangeTodayDevice()
+  return useCallback(
+    (answer) =>
+      change(
+        (was) => ({ ...was, noticeSeen: true, settings: answer === 'calendar' ? { ...was.settings, ...OPEN_ON_CALENDAR } : was.settings }),
+        async () => answerTodayNotice(await getDb(), answer)
+      ),
+    [change]
   )
 }
 

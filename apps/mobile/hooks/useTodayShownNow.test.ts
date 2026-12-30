@@ -6,7 +6,7 @@ vi.mock('react', () => ({ useCallback: (fn: unknown) => fn }))
 vi.mock('react-native', () => ({ Alert: { alert: () => {} } }))
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({}),
-  useQueryClient: () => ({ getQueryData: () => ({ show: true }) }),
+  useQueryClient: () => ({ getQueryData: () => ({ isPad: true, mode: 'shared', settings: { show: true }, noticeSeen: true }) }),
 }))
 vi.mock('../lib/db/client', () => ({ getDb: async () => ({}) }))
 vi.mock('../lib/today/store', () => ({}))

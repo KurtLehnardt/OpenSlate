@@ -5,7 +5,7 @@ import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { TODAY_TILES } from '../../components/today/TodayTiles'
 import { isPadDevice } from '../../hooks/useDeviceMode'
-import { useSetShowToday, useSetTodayTile, useTodaySettings, useTodayTiles } from '../../hooks/useTodaySettings'
+import { useSetTodayDevice, useSetTodayTile, useTodaySettings, useTodayTiles } from '../../hooks/useTodaySettings'
 import { tileOn } from '../../lib/today/settings'
 import { useAppTheme, type Palette } from '../../theme'
 
@@ -17,8 +17,8 @@ export default function TodaySettingsScreen() {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
-  const { show } = useTodaySettings()
-  const setShow = useSetShowToday()
+  const { show, start } = useTodaySettings()
+  const setDevice = useSetTodayDevice()
   const tiles = useTodayTiles(isPadDevice()) ?? {}
   const setTile = useSetTodayTile()
 
@@ -34,8 +34,9 @@ export default function TodaySettingsScreen() {
               label="Show Today"
               hint="The first tab. The other tabs stay where they are."
               value={show}
-              onValueChange={(next) => void setShow(next)}
+              onValueChange={(next) => void setDevice({ show: next })}
             />
+            {show ? <ToggleRow label="Open the app on Today" value={start} onValueChange={(next) => void setDevice({ start: next })} /> : null}
           </View>
           <Text style={styles.note}>
             Today shows the calendars that are turned on for this device: to keep a calendar off this display, turn it
