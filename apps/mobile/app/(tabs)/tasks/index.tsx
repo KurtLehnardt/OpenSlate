@@ -59,6 +59,7 @@ import { PantryToast } from '../../../components/pantry/PantryToast';
 import { AlwaysCountdownBand } from '../../../components/calendar/CountdownBand';
 import { DeviceModeNotice } from '../../../components/tasks/DeviceModeNotice';
 import { MemberMark } from '../../../components/household/MemberAvatar';
+import { CelebrationScope } from '../../../components/tasks/CelebrationScope';
 
 /** Minimum task card width; more columns appear as the screen widens. */
 const MIN_CARD_WIDTH = 340;
@@ -309,6 +310,8 @@ export default function TasksScreen() {
   };
 
   return (
+    // Celebrations for chores ticked on this screen (issue #525), over the list and the wall alike.
+    <CelebrationScope resetKey={segment}>
     <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container} onLayout={onLayout}>
       <View
@@ -540,6 +543,7 @@ export default function TasksScreen() {
       <PantryToast toast={toast} onDismiss={dismissToast} />
     </View>
     </SafeAreaView>
+    </CelebrationScope>
   );
 }
 
