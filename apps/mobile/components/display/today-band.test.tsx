@@ -16,7 +16,7 @@ import { layout } from '../testing/rn-dom-mock'
 import { touch } from '../testing/rn-touch'
 
 const VIDEO: Slide = { id: 'v', uri: 'file:///photos/v.mov', caption: 'At the lake', kind: 'video', durationSeconds: 9 }
-const h = vi.hoisted(() => ({ parts: undefined as unknown, tell: null as null | (() => void), modes: [] as string[], layers: 0, playlists: 0 }))
+const h = vi.hoisted(() => ({ parts: undefined as unknown, tell: null as null | (() => void), broken: false, modes: [] as string[], layers: 0, playlists: 0 }))
 
 vi.mock('react-native', async () => ({ ...(await import('../testing/rn-dom-mock')).reactNativeMock, useWindowDimensions: () => ({ width: 1024, height: 768, fontScale: 1 }) }))
 vi.mock('react-native-safe-area-context', async () => ({ SafeAreaInsetsContext: (await import('react')).createContext(null) }))
@@ -37,6 +37,7 @@ vi.mock('../../hooks/useTodayBand', async () => {
   return {
     useTodayBand: (mode: string) => {
       h.modes.push(mode)
+      if (h.broken) throw new TypeError('a row that is no meal')
       h.tell = useReducer((n: number) => n + 1, 0)[1]
       return h.parts
     },
@@ -75,7 +76,7 @@ function show(today: Mode | undefined, over: Partial<ScreensaverSettings> = {}, 
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START })
-  Object.assign(h, { parts: [EVENT, DINNER], tell: null, modes: [], layers: 0, playlists: 0 })
+  Object.assign(h, { parts: [EVENT, DINNER], tell: null, broken: false, modes: [], layers: 0, playlists: 0 })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -109,7 +110,8 @@ describe('on', () => {
       { fontSize: 30 },
     ])
     const panel = s.band()!.firstElementChild as HTMLElement
-    expect(style(panel)).toMatchObject({ maxWidth: 944, flexDirection: 'row', paddingVertical: 14 })
+    // The screen less 40, and less 100 where the mute button can stand.
+    expect(style(panel)).toMatchObject({ maxWidth: 884, flexDirection: 'row', paddingVertical: 14 })
     expect(style(panel.firstElementChild as HTMLElement)).toMatchObject({ backgroundColor: 'black', opacity: 0.6, borderRadius: 28 })
     s.unmount()
   })
@@ -132,14 +134,17 @@ describe('on', () => {
     s.unmount()
   })
 
-  it('caption and mute button move up by the band, and the clock stays clear of it in every place', () => {
+  it('the caption moves up by the band, the mute button stays beside it, and the clock stays clear of both in every place', () => {
     for (const clockPosition of CLOCK_POSITIONS) {
       for (const size of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
         const s = show('titles', { clockPosition, clockScalePercent: 200 }, size)
         s.act(() => layout(s.at('screensaver-clock-box')!, 900, 460))
         const { caption, mute, fit } = s.places()
-        // 40 to the edge, 92 high, 16 above it.
-        expect([caption, mute]).toEqual([32 + 148, 32 + 148])
+        // 40 to the edge, 92 high, 16 above it. The button is where it is without a band, and ends 84 above the edge.
+        expect([caption, mute]).toEqual([32 + 148, 32])
+        const corner = clockPosition === 'bottom-right' || clockPosition === 'bottom-center' ? 'left' : 'right'
+        expect(style(s.at('screensaver-mute-toggle'))[corner]).toBe(32)
+        expect(style(s.band())[corner]).toBeGreaterThanOrEqual(32 + 52 + 8 + 8)
         // 96 for the caption, and the clock's margins and panel.
         expect(460 * fit).toBeLessThanOrEqual(size.height - 148 - 96 - 80)
         expect(style(s.band()).bottom).toBe(40)
@@ -161,6 +166,28 @@ describe('on', () => {
     expect(s.places()).toEqual({ caption: 32, mute: 32, fit: 1 })
     expect(s.label()).toMatch(/^Screensaver\. [^.]+$/)
     s.unmount()
+  })
+
+  it('what goes wrong in it takes only the band away: photos, clock and caption stay, where they are without it', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const s = show('titles')
+    h.broken = true
+    s.act(() => h.tell!())
+    expect(s.band()).toBeNull()
+    expect(s.places()).toEqual({ caption: 32, mute: 32, fit: 1 })
+    expect(s.label()).toMatch(/^Screensaver\. [^.]+$/)
+    expect(h.layers).toBeGreaterThan(0)
+    s.unmount()
+    // Also from the first moment on, and the next time it is tried again.
+    const again = show('titles')
+    expect(again.at('screensaver-clock')).not.toBeNull()
+    expect(again.places().caption).toBe(32)
+    again.unmount()
+    h.broken = false
+    const later = show('titles')
+    expect(later.band()).not.toBeNull()
+    later.unmount()
+    quiet.mockRestore()
   })
 
   it('hops with each burn-in step, and never moves in between', () => {

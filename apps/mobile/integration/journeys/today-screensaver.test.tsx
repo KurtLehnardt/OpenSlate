@@ -4,7 +4,8 @@
  * screensaver comes up after 5 minutes without a touch.
  */
 import { act } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { layout } from '../../components/testing/rn-dom-mock'
 import { touch } from '../../components/testing/rn-touch'
 import { patchDeviceSettings } from '../../lib/external-calendar/device/settings'
 import { saveDeviceMode } from '../../lib/device-mode-store'
@@ -12,7 +13,7 @@ import type { DeviceMode } from '../../lib/device-mode'
 import { patchScreensaverSettings } from '../../lib/screensaver/persist'
 import type { ScreensaverSettings } from '../../lib/screensaver/settings'
 import { patchSleepSettings } from '../../lib/screensaver/sleep-persist'
-import { saveTodayTile, skipTodayNotice } from '../../lib/today/store'
+import { saveTodaySettings, saveTodayTile, skipTodayNotice } from '../../lib/today/store'
 import { DEVICE_EVENT, withDeviceCalendar } from '../dataflow/fixture'
 import { renderApp, type App, type RenderAppOptions } from '../harness/app'
 import { seedHousehold, type SeedContext, type SeedFn } from '../harness/seed'
@@ -91,6 +92,16 @@ async function arrives(app: App, write: (home: Pick<Home, 'repos' | 'hid'>) => P
   await act(async () => void (await write({ repos, hid })))
   await app.waitForIdle()
 }
+/** Counts what is asked of the device's calendars, and lets them answer after `ms`. */
+function calendarReads(app: App, ms = 0): { count: number } {
+  const reads = { count: 0 }
+  const { calendars } = app.natives.calendar
+  Object.defineProperty(app.natives.calendar, 'calendars', {
+    configurable: true,
+    get: () => ((reads.count += 1), ms ? new Promise((done) => setTimeout(() => done(calendars), ms)) : calendars),
+  })
+  return reads
+}
 async function appState(app: App, state: AppStateName) {
   await act(async () => {
     app.natives.appState.current = state
@@ -142,6 +153,8 @@ describe('journey 13', () => {
     expect(app.route().pathname).toBe('/settings/screensaver')
     expect(app.screen.getByLabel(choice('Times and titles')).getAttribute('aria-selected')).toBe('true')
 
+    // What a parent has to know before choosing it for visitors.
+    expect(app.screen.getByText(/Times only leaves out the event's title\. Dinner still shows its dish\./)).toBeTruthy()
     await choose('Times only')
     expect(band(app)).toEqual(['Next', '4:00 PM', 'Dinner', 'Vegetable lasagna'])
     expect(spoken(app)).toBe('Next: 4:00 PM. Dinner: Vegetable lasagna')
@@ -273,6 +286,47 @@ describe('data changes', () => {
   })
 })
 
+describe('when something is slow or broken', () => {
+  it('a meal that cannot be read as one takes the band away, not the screensaver', async () => {
+    // Without the Today screen, whose dinner tile reads the same row.
+    const app = await open({ more: ({ driver }) => saveTodaySettings(driver, { show: false }) })
+    app.allowConsoleError(/no meal|TodayBand|<Band>|reading 'map'/)
+    const repos = await app.repos()
+    repos.meals.listRange = (async () => [{ id: 'm', date: TODAY, meal_type: 'dinner', title: null, extra_dishes: null, member_ids: null }]) as never
+    await idle(app)
+    expect(band(app)).toBeNull()
+    expect(document.body.textContent).not.toContain('Something went wrong')
+    await wake(app)
+  })
+
+  it('the clock does not move while a slow calendar is read and no dinner is planned', async () => {
+    const app = await open(
+      {
+        saver: { clockPosition: 'bottom-left' },
+        plan: (home) => event(home, 'Vet', `${TOMORROW}T08:00`, `${TOMORROW}T09:00`),
+        // Nothing under the screensaver has read the calendar before.
+        more: async ({ driver }) => void (await patchDeviceSettings(driver, { selected: ['ek-work'] }), await saveTodaySettings(driver, { show: false })),
+      },
+      { natives: withDeviceCalendar, now: `${TODAY}T15:12:54` }
+    )
+    calendarReads(app, 9_000)
+    for (let i = 0; i < 4_000 && !saverUp(app); i++) await act(async () => void (await vi.advanceTimersByTimeAsync(100)))
+    act(() => {
+      layout(app.screen.getByTestId('screensaver-area'), 1024, 768)
+      layout(app.screen.getByTestId('screensaver-clock-box'), 600, 220)
+    })
+    const places = new Set<string>()
+    for (let i = 0; i < 80; i++) {
+      places.add(/"translateY":([-0-9.]+)/.exec(app.screen.getByTestId('screensaver-clock').getAttribute('data-style')!)![1]!)
+      if (i === 60) expect(band(app)).toBeNull()
+      // Past the full minute, when the clock is drawn again.
+      await act(async () => void (await vi.advanceTimersByTimeAsync(i < 70 ? 100 : 1_000)))
+    }
+    expect([...places]).toHaveLength(1)
+    expect(band(app)).toEqual(['Tomorrow, 8:00 AM', 'Vet'])
+  })
+})
+
 describe('the same dinner and events as Today', () => {
   it('a repeating dinner is dinner, and not an event as well', async () => {
     const app = await open({
@@ -331,6 +385,24 @@ describe('what it costs', () => {
     expect(reads).toEqual([])
     await wake(app)
     expect(clocks(app)).toBe(0)
+  })
+
+  it.each([
+    ['Today tab', 'titles'],
+    ['Today tab', 'off'],
+    ['Meals tab', 'titles'],
+  ] as const)("on the %s, with the band on %s: the device's calendars are read every 5 minutes and no more, day after day", async (tab, today) => {
+    const app = await open({ saver: { today }, more: ({ driver }) => patchDeviceSettings(driver, { selected: ['ek-work'] }) }, { natives: withDeviceCalendar })
+    await app.press(tab)
+    await app.advance(12 * MINUTE)
+    const reads = calendarReads(app)
+    for (const day of [1, 2]) {
+      reads.count = 0
+      await app.advance(24 * HOUR)
+      // One each 5 minutes is 288. At midnight the new day is read, and once more yesterday's.
+      expect(reads.count, `day ${day}`).toBeGreaterThan(270)
+      expect(reads.count, `day ${day}`).toBeLessThanOrEqual(292)
+    }
   })
 
   it('off: no timer and no read, as before', async () => {

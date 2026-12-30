@@ -41,6 +41,14 @@ function setup(start = NOON) {
 }
 
 describe('the clock of the Today screen', () => {
+  it('looks again when it is told to, also while it is stopped, and starts no timer for that', () => {
+    const t = setup()
+    t.clock.look()
+    expect(t.clock.changes()).toBe(1)
+    expect(t.seen).toEqual({ minutes: 0, changes: 1 })
+    expect(t.timers.size).toBe(0)
+  })
+
   it('holds one timer and tells the minute once, on the minute', () => {
     const t = setup(NOON + 12_345)
     t.clock.setChangesAt(NOON + 60 * MINUTE)

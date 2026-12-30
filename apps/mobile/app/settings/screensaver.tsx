@@ -200,7 +200,7 @@ export default function ScreensaverSettingsScreen() {
             chip(BAND_LABELS[b], bandChoice(settings.today, band) === b, () => void change({ today: b }), b, undefined, `Today on the screensaver: ${BAND_LABELS[b]}`)
           )}
         </View>
-        <Text style={styles.hint}>The next event and dinner, at the bottom.</Text>
+        <Text style={styles.hint}>The next event and dinner, at the bottom. Times only leaves out the event's title. Dinner still shows its dish.</Text>
       </View>
 
       <View style={[styles.section, !settings.enabled && styles.dimmed]}>

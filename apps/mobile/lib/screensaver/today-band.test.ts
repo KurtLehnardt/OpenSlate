@@ -9,7 +9,7 @@ import { BURN_IN_POSITIONS } from './burnin'
 import { clockLook, NO_INSETS, PIN_DRIFT, pinnedMargins, pinnedPlace, placeClock, withPanelPadding, type Insets } from './clock-look'
 import { BAND_LABEL_OPACITY, CLOCK_SCRIM_OPACITY } from './legibility'
 import { applyPatch, CLOCK_POSITIONS, parseSettings, SCREENSAVER_DEFAULTS, serializeSettings, TODAY_BANDS } from './settings'
-import { BAND_GAP, bandChoice, bandDefault, bandPlace, dinnerPart, eventPart, partWidths, type BandInput } from './today-band'
+import { bandChoice, bandDefault, bandPlace, bandSides, dinnerPart, eventPart, partWidths, type BandInput } from './today-band'
 
 describe('whether there is a band', () => {
   it('a shared iPad shows times and titles, a personal one and every iPhone nothing, until somebody chooses', () => {
@@ -159,14 +159,29 @@ describe.each(SCREENS)('bandPlace on $name', ({ isPad, width, height, insets }) 
     expect(compared).toBeGreaterThan(1000)
   })
 
-  it('the caption and the mute button stand above it', () => {
+  it('the caption stands above it', () => {
     for (const factor of FACTORS) {
       const band = place({ factor, captionReserve: CAPTION.reserve })
       if (!band) continue
       const top = band.bottom + band.height + PIN_DRIFT
       expect(CAPTION.bottom + band.lift - top).toBeGreaterThanOrEqual(CAPTION.bottom)
-      // The button may be pressed 8 points around it.
-      expect(Math.max(32, insets.bottom + 16) + band.lift - 8 - top).toBeGreaterThanOrEqual(BAND_GAP)
+    }
+  })
+
+  it('the mute button stands beside it and under the clock, in either corner, whatever the band says', () => {
+    for (const factor of FACTORS) {
+      for (const side of ['left', 'right'] as const) {
+        // As in Screensaver.tsx: 52 wide, 32 from the edge, more inside a safe area; the band hops by PIN_DRIFT.
+        const edge = Math.max(32, insets[side] + 16) + 52
+        const band = place({ factor, corner: { side, room: edge + PIN_DRIFT + 8 } })!
+        for (const title of ['Soup', 'Vegetable lasagna', 'Parents and teachers meet about the summer trip to the lake']) {
+          const sides = bandSides([{ label: 'Next, 4:00 PM', title }, { label: 'Dinner', title }], band)
+          expect(sides[side] - PIN_DRIFT).toBeGreaterThanOrEqual(edge + 8)
+          expect(sides.left + sides.right + (sides.left === sides.right ? 0 : band.maxWidth)).toBeLessThanOrEqual(width)
+        }
+        // The clock's area ends at the lift.
+        expect(Math.max(32, insets.bottom + 16) + 52).toBeLessThan(band.lift)
+      }
     }
   })
 
@@ -189,6 +204,23 @@ describe('bandPlace', () => {
     expect(bandPlace(phone)).toMatchObject({ stacked: true, label: { fontSize: 17 }, title: { fontSize: 22 }, height: 134, bottom: 42 })
     expect(bandPlace({ ...phone, parts: 1 })).toMatchObject({ height: 76 })
     expect(bandPlace({ ...phone, area: { width: 852, height: 393 }, insets: INSETS.landscape! })).toMatchObject({ stacked: false, height: 76, maxWidth: 718 })
+  })
+
+  it('an iPhone in landscape has the parts side by side at every text size, and the clock keeps its room', () => {
+    for (const area of [{ width: 852, height: 393 }, { width: 667, height: 375 }]) {
+      for (const factor of [1, 1.25, 1.5, 2]) expect(bandPlace({ ...phone, area, insets: INSETS.landscape!, factor }), `${area.width} text ${factor}`).toMatchObject({ stacked: false })
+    }
+    expect(bandPlace({ ...phone, area: { width: 852, height: 393 }, insets: INSETS.landscape!, factor: 1.5 })).toMatchObject({ height: 100, title: { fontSize: 33 } })
+  })
+
+  it('stands in the middle, and beside the middle only when it would reach the mute button', () => {
+    const corner = { side: 'right', room: 100 } as const
+    const short = [{ label: 'Next, 4:00 PM', title: 'Swim class' }, { label: 'Dinner', title: 'Soup' }]
+    const long = short.map((part) => ({ ...part, title: 'Parents and teachers meet about the summer trip' }))
+    expect(bandPlace({ ...wall, corner })).toMatchObject({ maxWidth: 884, sides: { left: 40, right: 100 }, height: 92, lift: 148 })
+    expect(bandSides(short, bandPlace({ ...wall, corner })!)).toEqual({ left: 100, right: 100 })
+    expect(bandSides(long, bandPlace({ ...wall, corner })!)).toEqual({ left: 40, right: 100 })
+    expect(bandSides(long, bandPlace(wall)!)).toEqual({ left: 40, right: 40 })
   })
 
   it('grows with the text, and the parts then stand one above the other', () => {
@@ -225,9 +257,22 @@ describe('partWidths', () => {
     expect(partWidths([long, long], place)).toEqual([(inside - place.gap) / 2, (inside - place.gap) / 2])
   })
 
+  it('a part is not cut at the estimate, also with Bold Text', () => {
+    // Widths of the system font in heavy, the heaviest that Bold Text gives, per point of size.
+    const real = { 'Vegetable lasagna': 9.4, Good: 2.6, WWOW: 3.9 }
+    for (const [title, em] of Object.entries(real)) {
+      const widths = partWidths([{ label: 'Next, 4:00 PM', title }, short], place)
+      expect(widths[0], title).toBeGreaterThan(em * 30)
+      // Next to one that takes all it can get.
+      expect(partWidths([{ label: 'Dinner', title }, long], place)[0], title).toBeGreaterThan(em * 30)
+    }
+  })
+
   it('two short ones, one alone and stacked ones are not cut before the edge', () => {
+    // Each may have all that the other does not need.
     const [a, b] = partWidths([short, short], place)
-    expect(a! + b! + place.gap).toBeLessThan(inside)
+    expect(a).toBe(b)
+    expect(a).toBeGreaterThan((inside - place.gap) / 2)
     expect(partWidths([long], place)).toEqual([inside])
     expect(partWidths([long, short], { ...place, stacked: true })).toEqual([inside, inside])
   })

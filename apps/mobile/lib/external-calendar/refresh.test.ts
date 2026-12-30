@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, createPoller, externalEventsKey, isForegroundTransition, providerEventsKey } from './refresh'
+import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, createDuePoller, createPoller, externalEventsKey, isForegroundTransition, providerEventsKey } from './refresh'
 
 describe('refresh policy (R7)', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -16,6 +16,28 @@ describe('refresh policy (R7)', () => {
     expect(tick).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(POLL_INTERVAL_MS * 2)
     expect(tick).toHaveBeenCalledTimes(3)
+  })
+
+  it('a due poll leaves out what somebody else has read in the meantime, and reads when nobody has', () => {
+    vi.setSystemTime(0)
+    let readAt = 0
+    const read = vi.fn(() => void (readAt = Date.now()))
+    const poller = createDuePoller({ read, readAt: () => readAt })
+    poller.start()
+    poller.start()
+    expect(vi.getTimerCount()).toBe(1)
+    // Another screen polls the same range for an hour, in any phase.
+    for (let i = 0; i < 12; i++) {
+      vi.advanceTimersByTime(POLL_INTERVAL_MS)
+      readAt = Date.now()
+    }
+    expect(read).not.toHaveBeenCalled()
+    // It stops: from now on this one reads.
+    vi.advanceTimersByTime(60 * 60_000)
+    expect(read.mock.calls.length).toBeGreaterThanOrEqual(11)
+    expect(read.mock.calls.length).toBeLessThanOrEqual(12)
+    poller.stop()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('stops polling when the screen is not visible', () => {

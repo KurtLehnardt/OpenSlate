@@ -320,10 +320,12 @@ function refetchExternalEvents(queryClient: QueryClient): Promise<unknown> {
  * `status`; left out, the caller is not drawn again for it. With it, a screen that comes back into view reads again
  * what is as old as a poll: nothing polled while it was away. And what could not be read is tried again as often as a
  * poll, also when no provider is active.
+ * `poll: 'due'` is for an instance that lies over a screen that may poll itself (the screensaver's band): it reads only
+ * its own range, and only when nobody has read that for as long as a poll. `onPoll` is called before each poll.
  */
 export function useExternalEvents(
   range: ExternalRange | null,
-  options: { poll?: boolean; staleTime?: number; status?: boolean } = {}
+  options: { poll?: boolean | 'due'; staleTime?: number; status?: boolean; onPoll?: () => void } = {}
 ): { events: ExternalEvent[]; refresh: () => Promise<unknown>; status?: ExternalStatus; expired?: () => boolean } {
   const queryClient = useQueryClient()
   // Under the external events key, so the foreground and permission handlers that invalidate it ask again.
@@ -331,7 +333,8 @@ export function useExternalEvents(
     queryKey: [EXTERNAL_EVENTS_KEY, 'active'],
     queryFn: () => anyProviderActive(),
   })
-  const poll = (options.poll ?? true) && active
+  const poll = options.poll !== false && active
+  const onlyDue = options.poll === 'due'
   // Read by the combine, which TanStack also calls outside render (when a query answers).
   const hasRange = useRef(range !== null)
   hasRange.current = range !== null
@@ -358,7 +361,21 @@ export function useExternalEvents(
     [queryClient, range]
   )
   const unread = !Array.isArray(results) && results.partial
-  useExternalRefresh(refresh, range !== null && (poll || unread))
+  const due = useMemo(() => {
+    if (!onlyDue || !range) return undefined
+    const queryKey = externalEventsKey(range)
+    return {
+      read: () => void queryClient.refetchQueries({ queryKey, type: 'active' }),
+      // A read that failed was a read too.
+      readAt: () => Math.min(...queryClient.getQueryCache().findAll({ queryKey }).map(({ state }) => Math.max(state.dataUpdatedAt, state.errorUpdatedAt))),
+    }
+  }, [onlyDue, range, queryClient])
+  const { onPoll } = options
+  const tick = useCallback(() => {
+    onPoll?.()
+    return refresh()
+  }, [onPoll, refresh])
+  useExternalRefresh(tick, range !== null && (poll || unread), due)
   const catchUp = wantStatus && poll
   useFocusEffect(
     useCallback(() => {

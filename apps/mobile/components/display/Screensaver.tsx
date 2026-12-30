@@ -23,6 +23,7 @@ import { DEFAULT_TIME_FORMAT, type TimeFormatPreference } from '../../lib/dates'
 import { formatClock, msToNextMinute } from '../../lib/screensaver/clock'
 import { BURN_IN_MARGIN, burnInPosition, burnInStep, shouldGlide } from '../../lib/screensaver/burnin'
 import {
+  PIN_DRIFT,
   NO_INSETS,
   clockLook,
   pinnedDrift,
@@ -78,6 +79,8 @@ const NATURAL_WIDTH = 4096
 
 /** The mute toggle's distance from the screen edge (more inside a safe area). */
 const MUTE_EDGE = 32
+/** The mute toggle's width and height. */
+const MUTE_SIZE = MIN_TAP_TARGET + 8
 
 /** The moving clock's margin on every side: the burn-in margin, as it always was. */
 const AUTO_MARGINS: Insets = { left: BURN_IN_MARGIN, top: BURN_IN_MARGIN, right: BURN_IN_MARGIN, bottom: BURN_IN_MARGIN }
@@ -136,7 +139,7 @@ function ScreensaverContent({ tz, timeFormat, settings, today, onDismiss }: Cont
   const [hasVideo, setHasVideo] = useState(false)
   // The next countdown's words, for VoiceOver (ScreensaverCountdown draws it).
   const [countdown, setCountdown] = useState<string | null>(null)
-  // The Today band: how far everything else at the bottom moves up for it, and its words for VoiceOver.
+  // The Today band: how far the clock's area and the caption move up for it, and its words for VoiceOver.
   const [band, setBand] = useState(NO_BAND)
   // Videos start as the setting says (muted unless turned off) every time the overlay appears; the toggle is for this showing only.
   const [muted, setMuted] = useState(settings.videosMuted)
@@ -273,7 +276,10 @@ function ScreensaverContent({ tz, timeFormat, settings, today, onDismiss }: Cont
   const muteShown = photos && showMuteToggle({ isVideo: hasVideo, reduceMotion })
   const muteSide = muteTogglePlace(settings.clockPosition, settings.clockScalePercent)
   const muteInset = Math.max(MUTE_EDGE, insets[muteSide] + MUTE_EDGE / 2)
-  const captionPad = muteShown ? { [muteSide === 'left' ? 'paddingLeft' : 'paddingRight']: muteInset + MIN_TAP_TARGET + 8 + MUTE_EDGE / 2 } : null
+  // Beside the band, which keeps clear of the corner from the start, so that it stays where it is when a video comes.
+  const muteCanShow = photos && showMuteToggle({ isVideo: true, reduceMotion })
+  // Above the band the caption has the whole width.
+  const captionPad = muteShown && band.lift === 0 ? { [muteSide === 'left' ? 'paddingLeft' : 'paddingRight']: muteInset + MIN_TAP_TARGET + 8 + MUTE_EDGE / 2 } : null
 
   const haloStyle = look.shadow &&
     !big && {
@@ -389,7 +395,16 @@ function ScreensaverContent({ tz, timeFormat, settings, today, onDismiss }: Cont
         </View>
       </Animated.View>
       {today !== 'off' && (
-        <TodayBand mode={today} width={area.width} height={area.height} captionReserve={reserve} step={burnInStep(now)} onChange={setBand} />
+        <TodayBand
+          mode={today}
+          width={area.width}
+          height={area.height}
+          captionReserve={reserve}
+          muteSide={muteCanShow ? muteSide : null}
+          muteRoom={muteInset + MUTE_SIZE + PIN_DRIFT + 8}
+          step={burnInStep(now)}
+          onChange={setBand}
+        />
       )}
       {photos && settings.showCaption && caption ? (
         <View style={[styles.captionWrap, { bottom: CAPTION_BOTTOM + band.lift }, captionPad]} testID="screensaver-caption" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -403,7 +418,7 @@ function ScreensaverContent({ tz, timeFormat, settings, today, onDismiss }: Cont
           style={[
             styles.muteButton,
             // A corner inside the safe area, away from a clock pinned to the bottom right.
-            { bottom: Math.max(MUTE_EDGE, insets.bottom + MUTE_EDGE / 2) + band.lift },
+            { bottom: Math.max(MUTE_EDGE, insets.bottom + MUTE_EDGE / 2) },
             muteSide === 'left' ? { left: muteInset } : { right: muteInset },
           ]}
           onPress={() => setMuted((m) => !m)}
@@ -561,9 +576,9 @@ const makeStyles = (colors: Palette) =>
     // 44pt (MIN_TAP_TARGET) circle at the bottom right, on a dark scrim so the icon reads on any video.
     muteButton: {
       position: 'absolute',
-      width: MIN_TAP_TARGET + 8,
-      height: MIN_TAP_TARGET + 8,
-      borderRadius: (MIN_TAP_TARGET + 8) / 2,
+      width: MUTE_SIZE,
+      height: MUTE_SIZE,
+      borderRadius: MUTE_SIZE / 2,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: colors.overlayDark,
