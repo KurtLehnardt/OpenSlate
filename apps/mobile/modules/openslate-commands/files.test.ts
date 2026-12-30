@@ -92,7 +92,7 @@ describe('openslate-commands native files', () => {
   })
 
   it('the app has one provider of App Shortcuts, and its intents reach the queue only through SpokenCommand', () => {
-    const all = readdirSync(join(MODULE_DIR, 'app-target')).map((file) => code(`app-target/${file}`))
+    const all = readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true }).map((file) => code(`app-target/${file}`))
     expect(all.join('\n').match(/: AppShortcutsProvider\b/g)).toHaveLength(1)
     const groceries = code('app-target/GroceryIntents.swift')
     expect(groceries).toContain('SpokenCommand("grocery.add", ["items": items], adds: true)')
