@@ -7,11 +7,14 @@ import { View } from 'react-native'
 import type { TodayClock } from '../../lib/today/clock'
 import { tileOn, type TodayTileSettings } from '../../lib/today/settings'
 import { createSettle } from '../../lib/today/settle'
+import { PartBoundary } from '../PartBoundary'
 import { choresTile } from './ChoresTile'
 import { dinnerTile } from './DinnerTile'
 import { groceriesTile } from './GroceriesTile'
 import { countdownTile } from './CountdownTile'
 import type { ShownTile, TileProps, TodayTile } from './tile'
+import { TileFailed } from './TileCard'
+import { TodayRetry } from './TodayRetry'
 
 /** In the order of the spec, which is the order on screen and for VoiceOver: dinner, chores, groceries, countdowns. */
 export const TODAY_TILES: readonly TodayTile[] = [
@@ -44,9 +47,11 @@ export const TodayTiles = memo(function TodayTiles({ tiles, clock, today, metric
   const tileWidth = two ? (width - gap) / 2 : width
   // The view around a tile has no style: it only says where the tile is.
   const stack = (some: readonly TodayTile[]) =>
-    some.map(({ name, Tile }) => (
+    some.map(({ name, label, Tile }) => (
       <View key={name} onLayout={(e) => laidOut(name, e.nativeEvent.layout)}>
-        <Tile clock={clock} today={today} metrics={metrics} width={tileWidth} />
+        <PartBoundary scope={`today-${name}`} Watch={TodayRetry} fallback={<TileFailed metrics={metrics} what={label} />}>
+          <Tile clock={clock} today={today} metrics={metrics} width={tileWidth} />
+        </PartBoundary>
       </View>
     ))
   if (!two) {

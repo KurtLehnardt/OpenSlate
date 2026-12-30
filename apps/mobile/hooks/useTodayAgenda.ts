@@ -17,7 +17,7 @@ const PATIENCE_MS = 300
 const NEVER = () => false
 
 /** The clock runs while Today is in front: not on another tab, under the screensaver or sleep mode, or in the background. */
-function useClockRuns(clock: TodayClock): void {
+export function useClockRuns(clock: TodayClock): void {
   useFocusEffect(
     useCallback(() => {
       let app: AppStateStatus = AppState.currentState

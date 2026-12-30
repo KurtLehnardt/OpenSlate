@@ -8,7 +8,9 @@ import type { TodayClock as Clock } from '../../lib/today/clock'
 import type { TodayMetrics } from '../../lib/today/layout'
 import { firstThatFits, textWidth } from '../../lib/today/text-width'
 import type { TodayStyles } from './styles'
+import { TodayRetry } from './TodayRetry'
 import { TodayText } from './TodayText'
+import { PartBoundary } from '../PartBoundary'
 import { useWallForecast, WallWeatherChip, wallChipWidth } from '../weather/WeatherChip'
 
 /** Between the date and the clock (styles.header). */
@@ -88,7 +90,12 @@ export const TodayHeader = memo(function TodayHeader({ clock, today, metrics, wi
       showTime={showTime}
       styles={styles}
       below={below}
-      weather={<WallWeatherChip forecast={forecast} look={look} />}
+      weather={
+        // Its own part: a forecast that cannot be drawn leaves the date and the time.
+        <PartBoundary scope="today-weather" Watch={TodayRetry}>
+          <WallWeatherChip forecast={forecast} look={look} />
+        </PartBoundary>
+      }
     >
       <TodayText style={[styles.date, fit < 1 && { fontSize: Math.floor(metrics.dateSize * fit) }]} numberOfLines={metrics.uncut ? undefined : 1} allowFontScaling={false} maxTextScale={1}>
         {text}

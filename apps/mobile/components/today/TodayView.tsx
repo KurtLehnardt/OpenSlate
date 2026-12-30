@@ -8,7 +8,8 @@ import { useTabContentWidth } from '../../contexts/TabContentWidthContext'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
-import { useNewTodayClock, useTodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
+import { useHouseholdToday } from '../../hooks/useHouseholdToday'
+import { useClockRuns, useNewTodayClock, useTodayAgenda, type TodayAgenda, type Unread } from '../../hooks/useTodayAgenda'
 import { routeForExternalEvent } from '../../lib/external-calendar/providers'
 import { isExternalCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
@@ -20,11 +21,14 @@ import { firstThatFits } from '../../lib/today/text-width'
 import { agendaView, cardKey, CHIPS_KEY, HEADER_KEY, pruneHeights, TILES_KEY, UNREAD_LINE_KEY, type AgendaView } from '../../lib/today/units'
 import { footerForms, UNREAD_WORDS, type FooterCounts } from '../../lib/today/words'
 import { useAppTheme } from '../../theme'
+import { PartBoundary } from '../PartBoundary'
 import { AgendaCard } from './AgendaCard'
 import { AllDayChips, EventRow, linesOf, NowRow, type AgendaPart } from './AgendaRows'
 import { RetryingText } from './RetryingText'
 import { makeStyles, type TodayStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
+import { TodayRetry } from './TodayRetry'
+import type { ShownTile, TodayTile } from './tile'
 import { TodayText } from './TodayText'
 import { TodayTiles, useShownTiles } from './TodayTiles'
 import { TodayToasts } from './TodayToasts'
@@ -64,12 +68,38 @@ interface TodayViewProps {
 
 /** The Today screen: date and time, the household's day and the tiles (docs/specs/today-screen.md). */
 export function TodayView({ tileSettings }: TodayViewProps) {
+  const clock = useNewTodayClock()
+  const { tiles, leftOut } = useShownTiles(tileSettings, clock)
+  // The agenda is read and drawn in a part of its own: what goes wrong there leaves the date and the tiles.
+  return (
+    <PartBoundary scope="today-agenda" Watch={TodayRetry} fallback={<WithoutAgenda clock={clock} tiles={tiles} />}>
+      <WithAgenda clock={clock} tiles={tiles} leftOut={leftOut} />
+    </PartBoundary>
+  )
+}
+
+interface PageProps {
+  clock: TodayClock
+  tiles: readonly TodayTile[]
+}
+
+function WithAgenda({ clock, tiles, leftOut }: PageProps & { leftOut?: ShownTile['leftOut'] }) {
+  const { today, content } = useTodayAgenda(clock, leftOut)
+  return <TodayPage clock={clock} tiles={tiles} today={today} content={content} />
+}
+
+const BROKEN = { state: 'broken' } as const
+
+/** The page with a line where the agenda would be. It reads no event. */
+function WithoutAgenda({ clock, tiles }: PageProps) {
+  useClockRuns(clock)
+  return <TodayPage clock={clock} tiles={tiles} today={useHouseholdToday()} content={BROKEN} />
+}
+
+function TodayPage({ clock, tiles, today, content }: PageProps & { today: string; content: TodayAgenda | typeof BROKEN }) {
   const router = useRouter()
   const { colors } = useAppTheme()
   const { formatHHmm } = useTimeFormat()
-  const clock = useNewTodayClock()
-  const { tiles, leftOut } = useShownTiles(tileSettings, clock)
-  const { today, content } = useTodayAgenda(clock, leftOut)
 
   // The size of the content: beside the rail, or above the tab bar.
   const window = useWindowDimensions()
@@ -152,7 +182,9 @@ export function TodayView({ tileSettings }: TodayViewProps) {
           ]}
         >
           <View onLayout={measure(HEADER_KEY)}>
-            <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
+            <PartBoundary scope="today-header" Watch={TodayRetry} fallback={<TodayText style={styles.messageText}>The date could not be shown.</TodayText>}>
+              <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
+            </PartBoundary>
           </View>
           <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
             <View style={[{ flex: 1, gap: metrics.gap }, over > 0 && { maxHeight: tall.room }]}>
@@ -162,6 +194,10 @@ export function TodayView({ tileSettings }: TodayViewProps) {
                 <Failed part={part} unread={content} />
               ) : content.state === 'loading' ? (
                 <Waiting part={part} />
+              ) : content.state === 'broken' ? (
+                <View style={styles.message}>
+                  <TodayText style={styles.messageText}>The calendar could not be shown.</TodayText>
+                </View>
               ) : null}
             </View>
             {column && wide ? <View style={{ width: metrics.tileColumn }}>{column}</View> : null}
