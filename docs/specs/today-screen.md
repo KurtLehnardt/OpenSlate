@@ -219,7 +219,7 @@ There is a new screen `app/settings/today.tsx` under Settings, Display. Like App
 | Open the app on Today | `today.device` → `start` | on for shared displays | no | no |
 | Go back to Today | `today.device` → `goBack` | on for shared displays | no | no |
 | Tiles: Dinner, Chores, Groceries, Countdowns | `today.tiles` | all on | yes | no |
-| Today on the screensaver: Off, Times only, Times and titles | `screensaver.settings` → `today` | Times and titles for shared displays, Off for personal devices | no, like all screensaver settings | no |
+| Today on the screensaver: Off, Times only, Times and titles | `screensaver.settings` → `today` | Times and titles for shared iPads, Off for personal devices and for every iPhone (until step 9, as in 5.2) | no, like all screensaver settings | no |
 | The notice was answered | `today.notice` | | no | no |
 
 - `today.device` is a JSON object with three optional booleans. A missing field means "not chosen". `today.tiles` is a JSON object with four optional booleans; a missing field means on, so a tile added later appears.
@@ -269,24 +269,34 @@ So #367's "close open sheets" is not needed: a sheet that is open keeps the scre
 
 ## 8. Today on the screensaver
 
-**What.** One band at the bottom with the next event ("Next, 4:00 PM" over "Soccer practice") and dinner ("Dinner" over "Vegetable lasagna"). With "Times only" the event part says "Next" over "4:00 PM"; dinner still shows. A part without content is left out, and without both there is no band. After the last event of the day the event part shows tomorrow's first event ("Tomorrow, 8:00 AM"). The band appears over photos and over the plain clock. Sleep mode never shows it.
+**What.** One band at the bottom with the next event ("Next, 4:00 PM" over "Soccer practice") and dinner ("Dinner" over "Vegetable lasagna"). With "Times only" the event part says "Next" over "4:00 PM"; dinner still shows. A part without content is left out, and without both there is no band. After the last event of the day the event part shows tomorrow's first event ("Tomorrow, 8:00 AM"): the first with a time, or one that takes the whole day ("Tomorrow, all day") when there is no other. When nothing more starts today but an event is still on, it says so, as the card on Today does ("Now, until 5:30 PM"). All-day events of today are not in the band. The band appears over photos and over the plain clock. Sleep mode never shows it.
+
+**The same as on Today.** The events and dinner come from the same functions as the Today screen (`useAgenda`, `usePlannedDinner`), so repeating events, the household's day and the hidden dinner category are treated alike. Where the dinner tile is switched off, the band has no dinner, and dinner's event counts as an event, as on Today. A dinner is never suggested here. When some calendars could not be read, the band shows what is known of today, and nothing about tomorrow, because that would mean that today is over.
 
 **Why a band and not lines inside the clock's panel.** The clock's panel can be scaled from small to large, moves through eight places and would grow to about 300 pt with four more lines. A low band leaves the middle of the photo free.
 
-**Geometry.** On an iPad the band is 92 high, centred, at most as wide as the screen less 40 on each side, and 40 above the bottom edge. Labels are 22, titles 30 on one line. On an iPhone the two parts stand one above the other in 17 and 22. A pure function `bandPlace()` in `lib/screensaver/today-band.ts` gives position and height.
+**Geometry.** On an iPad the band is 92 high, centred, at most as wide as the screen less 40 on each side, and 40 above the bottom edge. Labels are 22, titles 30 on one line. On an iPhone, and in a narrow Split View, the texts are 17 and 22. The parts stand one above the other where the width, divided by the text factor, is under 600: on an iPhone in portrait, and on the wall at the largest text sizes. An iPhone in landscape has them side by side at every text size, because it is too low for two rows. The texts grow with the text size setting and Dynamic Type up to factor 2. A long title is cut; a short part leaves its room to the other, and two long ones share the line equally. The widths are estimated with 10 percent to spare, so that Bold Text in the iOS settings cuts nothing. When a low screen would leave the clock less than 140 points, the band takes smaller text, and when even factor 1 has no room (a small iPhone in landscape with captions and the largest text) it is not shown. A pure function `bandPlace()` in `lib/screensaver/today-band.ts` gives position, height and `lift`, by how much everything else moves up.
 
 - The clock keeps clear: `placeClock` gets the area without the band's height, its margin and a gap of 16. This covers the moving clock and all nine fixed places.
-- The caption (`CAPTION_RESERVE`) and the mute button move up by the same amount.
+- The caption (`CAPTION_RESERVE`) moves up by the same amount.
+- The mute button stays in its corner, beside the band. Raised above the band it would lie on the clock much more often. The band leaves that corner free whenever the screensaver shows photos, not only during a video, so it does not move when one starts. It still stands in the middle of the screen unless it is too wide for that.
+- The room is kept from the first moment, before the events are read, so the clock does not move when the band comes, however long a slow calendar takes (it is given up on after 10 seconds). Only when everything has answered and there is nothing to say is the room given back.
 
 **Legibility.** The panel is the clock's: black at `CLOCK_SCRIM_OPACITY` 0.6 with radius 28 and padding 24 and 14. On a pure white photo the white title has 5.7:1 and the label at 85 percent opacity 4.7:1. The clock's own options for transparency do not apply to the band, so nobody can make it unreadable by changing the clock.
 
 **Burn-in.** The band hops with `pinnedDrift(burnInStep(now))`, the 8 pt ring that a pinned clock uses, every 4 minutes. It never glides.
 
+**Time.** The clock of the Today screen stands still under the screensaver, so the band has one of its own (`lib/today/clock.ts`), with one timer. It runs while the band is there and not in the background. Both parts change in one step, also at midnight. External calendars are read every 5 minutes only while one is active, as on Today. A screen under the screensaver may poll them too, so the band reads only its own days, and only when nobody has read them for 5 minutes. At its first poll after midnight the covered Today screen goes on to the new day, so that both read the same days: one read every 5 minutes, as without the band.
+
+**Errors.** The band has an error boundary of its own. What goes wrong in it takes the band away and gives its room back; the photos and the clock stay.
+
+**Photos.** The photo and video layers are not drawn again for the band: `PhotoBackdrop` is drawn only for the slideshow itself.
+
 **Video.** The band stays over videos with the same panel. It has no touches of its own: a tap on it dismisses the screensaver like a tap anywhere else.
 
-**Privacy.** On a personal device it is off, because a phone on a table shows it to anybody. On the wall it shows no more than Today does. "Times only" is for families with visitors. The band never shows a place, a description or a person.
+**Privacy.** On a personal device and on an iPhone it is off until somebody turns it on, because a phone on a table shows it to anybody. On the wall it shows no more than Today does. "Times only" is for families with visitors. The band never shows a place, a description or a person.
 
-**VoiceOver.** The screensaver's one label gets "Next: Soccer practice, 4:00 PM. Dinner: Vegetable lasagna." after date and countdown. It is not announced when it changes.
+**VoiceOver.** The screensaver's one label gets "Next: Soccer practice, 4:00 PM. Dinner: Vegetable lasagna" after date and countdown, and with "Times only" "Next: 4:00 PM". It is not announced when it changes.
 
 ## 9. A private event on a shared display
 
@@ -315,7 +325,7 @@ If a real need for private OpenSlate events appears, it deserves its own issue, 
 
 While tonight has no dinner and "Suggest meals" is on, the suggestion adds one for its next change (14:00, 20:00, midnight; `hooks/useSuggestions.ts`).
 
-All stop when another tab is in front, when the screensaver or sleep overlay is up (`presentation.isOverlayActive`) and when the app is in the background. They read the clock again when they resume. The weather chip has its own minute interval today; it takes the shared minute instead.
+The screensaver's band has a clock of its own (section 8). All of Today's timers stop when another tab is in front, when the screensaver or sleep overlay is up (`presentation.isOverlayActive`) and when the app is in the background. They read the clock again when they resume. The weather chip has its own minute interval today; it takes the shared minute instead.
 
 **Queries.** All read the local database, and all but the first are shared with the tabs through the query cache: events for today and the next seven days, external events for the same range, meals and repeating meals of the day, tasks, lists, countdowns, weather. Today starts no network request of its own, except when somebody presses Try again and a subscription has no saved copy. External calendars are polled every 5 minutes only while one is active, as now, or while Today says that something could not be read. Coming back to Today from another tab reads at once what is older than that. Only while tonight has no dinner and "Suggest meals" is on, the dinner tile also reads what the suggestions need, as the Meals tab does: the recipes, the pantry, two days of meals and the meal history. It calculates as there, in small pieces after the screen was drawn, and takes the result of the Meals tab when nothing has changed.
 
@@ -347,7 +357,7 @@ All stop when another tab is in front, when the screensaver or sleep overlay is 
 | Weather | `useWeather`, `chipText`, `todayEntry`, `ForecastSheet` | `WeatherChip` gets a `size` ("bar" or "wall") and takes the minute from its parent |
 | Undo, profiles, PIN | On the chore wall, unchanged | Nothing |
 | Text | `components/ui/Text.tsx` | Nothing |
-| Screensaver band | `CLOCK_SCRIM_*`, `pinnedDrift`, `burnInStep`, `placeClock` | `lib/screensaver/today-band.ts`, `components/display/TodayBand.tsx` |
+| Screensaver band | `CLOCK_SCRIM_*`, `pinnedDrift`, `burnInStep`, `placeClock`, `createTodayClock` | `lib/screensaver/today-band.ts`, `hooks/useTodayBand.ts`, `components/display/TodayBand.tsx`; `useAgenda` and `hooks/useTodayDinner.ts` are taken out of the Today screen for both |
 
 **Leftovers.** Saved leftovers are a pantry item (`recipe-ideas.md` 3.3). Without a dinner tonight, the dinner tile suggests them before any recipe: "Leftovers: Beef stew", "Use by Saturday.", "Plan it", "Used up" and, with more to show, "Another idea". "Used up" removes the item, with Undo on a toast. Planned leftovers are a typed dinner like any other.
 
@@ -362,7 +372,7 @@ All stop when another tab is in front, when the screensaver or sleep overlay is 
 - `todayForm`: every size in 3.2, the rail's edge at 996, factors 1, 1.25, 1.5 and 2.
 - `homePath` and the visible tabs for each row of the table in 5.2, for missing and broken settings.
 - `mayReturnHome` for each row of the table in section 7, and the test that classifies all routes.
-- `bandPlace`: no overlap of clock, caption, mute button and band for all nine clock places, clock sizes 50 to 200, iPad and iPhone.
+- `bandPlace`: no overlap of clock, caption, mute button and band for the moving clock and all nine fixed places, clock sizes 50 to 200, every text size, with and without a caption, on iPads and iPhones in both directions. `components/display/today-band.test.tsx` checks the same in the real overlay, and that the photo layers are not drawn again.
 - Normalizers for `today.device`, `today.tiles` and the new screensaver field, with a round trip through a backup for `today.tiles` and a proof that `today.device` is not in the backup.
 
 The suggested dinner has its journey in `integration/journeys/today-dinner-idea.test.tsx`.
@@ -381,7 +391,7 @@ The suggested dinner has its journey in `integration/journeys/today-dinner-idea.
 10. An existing install on a shared iPad is updated. The notice shows once. "Open on Calendar" is respected after a relaunch.
 11. An existing personal iPhone is updated. The five tabs are unchanged, and the app starts on the calendar. After "Show Today" is turned on, More is reachable from Today, and every settings screen still opens.
 12. `integration/journeys/today-return.test.tsx`: the display sits on the Meals tab and the screensaver covers it for 4 minutes: Meals is still there. After 6 minutes: Today. The same from `list/[id]` with an empty field (Today) and with typed text (stays, text intact), from `recipe/[id]` and from `event/import` (both stay). Also there: links and notifications during the cover, system alerts, sleep mode, a device that iOS locked, and the devices on which nothing changes.
-13. `integration/journeys/today-screensaver.test.tsx`: the band shows the next event and dinner, "Times only" hides the title, "Off" hides the band, and sleep mode never shows it.
+13. `integration/journeys/today-screensaver.test.tsx`: the band shows the next event and dinner, "Times only" hides the title, "Off" hides the band, and sleep mode never shows it. Also there: what each kind of device does by itself, events and midnight passing without a moment in which the band is gone, changes from another device, and that "Off" reads nothing.
 
 **On a real 6th generation iPad**, before the sixth PR is merged: read it from 1.5 m by day and in the evening, in pastel and dark; measure the cold start; leave it on for a day and check memory and the time; test VoiceOver once through the screen; pop a pushed screen under the screensaver.
 

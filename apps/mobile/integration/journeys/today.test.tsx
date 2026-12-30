@@ -8,6 +8,7 @@ import { layout } from '../../components/testing/rn-dom-mock'
 import { providerEventsKey } from '../../lib/external-calendar/refresh'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
+import { patchScreensaverSettings } from '../../lib/screensaver/persist'
 import { saveTodaySettings } from '../../lib/today/store'
 import { DEVICE_EVENT, seedEverything, withDeviceCalendar } from '../dataflow/fixture'
 import { renderApp, type App, type RenderAppOptions } from '../harness/app'
@@ -1144,7 +1145,12 @@ describe('what it costs on the wall', () => {
     ['the screensaver', '/settings/screensaver', 'Enable screensaver', 5 * MINUTE + 2_000, 10 * MINUTE],
     ['sleep mode', '/settings/sleep', 'Enable sleep mode', 7 * HOUR, HOUR],
   ])('under %s nothing runs', async (_, screen, enable, until, during) => {
-    const app = await renderApp({ seed: family(PLANNED), now: AFTERNOON })
+    // The screensaver's band has a clock of its own (today-screensaver.test.tsx).
+    const seed: SeedFn = async (ctx) => {
+      await family(PLANNED)(ctx)
+      await patchScreensaverSettings(ctx.driver, { today: 'off' })
+    }
+    const app = await renderApp({ seed, now: AFTERNOON })
     await app.navigate(screen)
     await app.press(enable)
     await app.press('Back')

@@ -8,9 +8,11 @@ import { useReturnHome } from '../../hooks/useReturnHome'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
 import { useSleepMode } from '../../hooks/useSleepMode'
 import { useSleepOverlay } from '../../hooks/useSleepOverlay'
+import { useTodaySettings } from '../../hooks/useTodaySettings'
 import { overlayWiring } from '../../lib/screensaver/overlay'
 import { isModalRoute, presentation } from '../../lib/screensaver/presented'
 import { sleepControl } from '../../lib/screensaver/sleep-control'
+import { bandChoice } from '../../lib/screensaver/today-band'
 import { deviceTimeZone } from '../../lib/wallclock'
 import { Screensaver } from './Screensaver'
 import { SleepOverlay } from './SleepOverlay'
@@ -54,6 +56,7 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { household } = useHousehold()
   const { settings } = useScreensaverSettings()
   const { preference: timeFormat } = useTimeFormat()
+  const { band } = useTodaySettings(household !== null)
   const tz = household?.timezone ?? deviceTimeZone()
   const sleep = useSleepMode(tz)
   const { on: keepScreenOn } = useKeepScreenOn()
@@ -109,7 +112,7 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
         {children}
       </View>
       {/* Outside the listening view (see above). A Modal takes no room in the layout, and a hidden one renders nothing. */}
-      <Screensaver visible={wiring.mounted} tz={tz} timeFormat={timeFormat} settings={settings} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
+      <Screensaver visible={wiring.mounted} tz={tz} timeFormat={timeFormat} settings={settings} today={bandChoice(settings.today, band)} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
       <SleepOverlay visible={sleepPresented} tz={tz} timeFormat={timeFormat} settings={sleep.settings} onWake={wake} onDismissed={presentation.overlayDismissed} />
     </ScreensaverContext.Provider>
   )

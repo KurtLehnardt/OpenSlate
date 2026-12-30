@@ -67,21 +67,30 @@ export interface Unread {
   retrying: boolean
 }
 
-/** The clock of one Today screen: it runs once useTodayAgenda has it. */
+/** The clock of one Today screen, which runs once useTodayAgenda has it, or of the screensaver's band. */
 export function useNewTodayClock(): TodayClock {
   const [clock] = useState(() => createTodayClock())
   return clock
 }
 
 /**
- * The household's day for the Today screen: its key and the agenda, which follow `clock`. The screen that calls
- * this is drawn again when an event starts or ends, at the household's midnight and when events change, but not each
- * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10). Events that `leftOut`
- * names are shown elsewhere on the screen and are not in the agenda; keep it stable.
+ * The household's day for the Today screen: its key and the agenda (useAgenda), which follow `clock` while the screen is
+ * in front.
  */
 export function useTodayAgenda(clock: TodayClock, leftOut?: (event: CalendarEventData) => boolean): { today: string; content: TodayAgenda } {
-  const { timezone } = useHousehold()
   useClockRuns(clock)
+  return useAgenda(clock, leftOut)
+}
+
+/**
+ * The household's day and its agenda, which follow `clock`; the caller says when that runs. What calls
+ * this is drawn again when an event starts or ends, at the household's midnight and when events change, but not each
+ * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10). Events that `leftOut`
+ * names are shown elsewhere on the screen and are not in the agenda; keep it stable. `over`: the caller lies over the
+ * screens, one of which may poll the same days.
+ */
+export function useAgenda(clock: TodayClock, leftOut?: (event: CalendarEventData) => boolean, over = false): { today: string; content: TodayAgenda } {
+  const { timezone } = useHousehold()
 
   // The clock says when to look again; the time itself is read here.
   const changes = useSyncExternalStore(clock.subscribeChanges, clock.changes)
@@ -91,8 +100,13 @@ export function useTodayAgenda(clock: TodayClock, leftOut?: (event: CalendarEven
   }, [timezone, changes])
 
   const range = useMemo(() => agendaRange(day.key), [day.key])
+  // Under the screensaver the clock stands still but the calendars are still polled: after midnight for the new day, which
+  // the screensaver's band reads too, and not for yesterday's.
+  const onPoll = useCallback(() => {
+    if (Date.now() >= day.endsAt) clock.look()
+  }, [clock, day])
   // The calendar tab may show the same days: joining what it read moments ago reads nothing again.
-  const { events, status } = useCalendarEvents(range, { staleTime: POLL_INTERVAL_MS, awaitLocal: true, status: true })
+  const { events, status } = useCalendarEvents(range, { poll: over ? 'due' : true, onPoll, staleTime: POLL_INTERVAL_MS, awaitLocal: true, status: true })
   const listed = useMemo(() => (leftOut ? events?.filter((e) => !leftOut(e)) : events), [events, leftOut])
   const agenda = useMemo(() => (listed ? buildAgenda(listed, Date.now(), timezone) : null), [listed, timezone, changes])
 

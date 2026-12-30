@@ -38,6 +38,37 @@ export interface Timers {
   clearInterval: (id: unknown) => void
 }
 
+/** How much later than a poll createDuePoller reads: a screen that polls the same range has read it by then. */
+export const DUE_GRACE_MS = 10_000
+
+/**
+ * A poll for a range that another screen may be polling too: `read` runs only when the last read (`readAt`, epoch ms)
+ * is older than a poll, whoever made it. One timer.
+ */
+export function createDuePoller(
+  { read, readAt }: { read: () => void; readAt: () => number },
+  { now, setTimer, clearTimer } = { now: () => Date.now(), setTimer: (fn: () => void, ms: number): unknown => setTimeout(fn, ms), clearTimer: (id: unknown) => clearTimeout(id as never) }
+): { start(): void; stop(): void } {
+  let id: unknown = null
+  const wait = (ms: number) => {
+    id = setTimer(() => {
+      const left = readAt() + POLL_INTERVAL_MS + DUE_GRACE_MS - now()
+      if (left <= 0) read()
+      // After a read, and after a clock that was set back, no longer than a whole poll.
+      wait(left <= 0 ? POLL_INTERVAL_MS + DUE_GRACE_MS : Math.min(left, POLL_INTERVAL_MS + DUE_GRACE_MS))
+    }, ms)
+  }
+  return {
+    start() {
+      if (id === null) wait(POLL_INTERVAL_MS + DUE_GRACE_MS)
+    },
+    stop() {
+      if (id !== null) clearTimer(id)
+      id = null
+    },
+  }
+}
+
 /** A repeating tick that can be started and stopped; starting twice does not double it. */
 export function createPoller(
   tick: () => void,

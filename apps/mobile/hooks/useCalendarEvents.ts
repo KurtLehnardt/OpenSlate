@@ -13,8 +13,10 @@ import { useExternalRefresh } from './useExternalRefresh'
 export interface CalendarEventsOptions {
   /** False reads no device, subscribed or repeating-meal events. */
   external?: boolean
-  /** As for useExternalEvents: false leaves polling to another instance on the same screen. */
-  poll?: boolean
+  /** As for useExternalEvents: false leaves polling to another instance on the same screen, 'due' reads only what nobody else has. */
+  poll?: boolean | 'due'
+  /** As for useExternalEvents: called before each poll. Keep it stable. */
+  onPoll?: () => void
   /** As for useExternalEvents: how old an external read may be before this instance reads it again. */
   staleTime?: number
   /** False merges nothing: `events` is undefined, and the reads above still run. */
@@ -68,7 +70,7 @@ const NEVER = () => false
 export function useCalendarEvents(range: DateRange): CalendarEvents & { events: CalendarEventData[] }
 export function useCalendarEvents(range: DateRange, options: CalendarEventsOptions): CalendarEvents
 export function useCalendarEvents(range: DateRange, options: CalendarEventsOptions = {}): CalendarEvents {
-  const { external = true, poll, staleTime, merge = true, awaitLocal = false, trace = 'screen.merge', status: wantStatus = false } = options
+  const { external = true, poll, onPoll, staleTime, merge = true, awaitLocal = false, trace = 'screen.merge', status: wantStatus = false } = options
   const { household, members, timezone } = useHousehold()
   // TanStack draws the screen again only for the fields it read, so the others are read only for `status`.
   const localQuery = useEventsQuery(range.start, range.end)
@@ -85,7 +87,7 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     () => (external && timezone ? wallClockRange(range, timezone) : null),
     [external, range, timezone]
   )
-  const { events: externalRaw, refresh, status: externalStatus, expired = NEVER } = useExternalEvents(externalRange, { poll, staleTime, status: wantStatus })
+  const { events: externalRaw, refresh, status: externalStatus, expired = NEVER } = useExternalEvents(externalRange, { poll, onPoll, staleTime, status: wantStatus })
 
   const skip = !merge || (awaitLocal && !local)
   const events = useMemo(() => {

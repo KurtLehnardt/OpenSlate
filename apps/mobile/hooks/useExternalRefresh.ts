@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
 import { useFocusEffect } from 'expo-router'
-import { createPoller, isForegroundTransition } from '../lib/external-calendar/refresh'
+import { createDuePoller, createPoller, isForegroundTransition } from '../lib/external-calendar/refresh'
 
 /**
  * Keeps device events fresh (R7): `refetch` runs when the app returns to the
  * foreground, when the screen comes into view, and every five minutes while
  * the screen is visible (expo-calendar has no change notification).
+ * With `due` the poll is createDuePoller's: it leaves out what another screen has read in the meantime. Keep it stable.
  */
-export function useExternalRefresh(refetch: () => unknown, enabled: boolean): void {
+export function useExternalRefresh(refetch: () => unknown, enabled: boolean, due?: Parameters<typeof createDuePoller>[0]): void {
   const refetchRef = useRef(refetch)
   useEffect(() => {
     refetchRef.current = refetch
@@ -28,9 +29,9 @@ export function useExternalRefresh(refetch: () => unknown, enabled: boolean): vo
   useFocusEffect(
     useCallback(() => {
       if (!enabled) return
-      const poller = createPoller(() => void refetchRef.current())
+      const poller = due ? createDuePoller(due) : createPoller(() => void refetchRef.current())
       poller.start()
       return () => poller.stop()
-    }, [enabled])
+    }, [enabled, due])
   )
 }

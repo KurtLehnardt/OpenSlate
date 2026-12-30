@@ -18,6 +18,8 @@ export interface TodayClock {
   subscribeChanges(listener: () => void): () => void
   /** When the clock alone changes the list next (Agenda.changesAt). */
   setChangesAt(at: number): void
+  /** The list is put together again, also while the clock is stopped. No timer starts. */
+  look(): void
   /** Start or stop. Starting always reads the time. */
   setRunning(running: boolean): void
 }
@@ -85,6 +87,10 @@ export function createTodayClock({ now, setTimer, clearTimer }: TodayClockDeps =
       if (at === changesAt) return
       changesAt = at
       schedule()
+    },
+    look() {
+      changes += 1
+      changeListeners.forEach((l) => l())
     },
     setRunning(on) {
       running = on

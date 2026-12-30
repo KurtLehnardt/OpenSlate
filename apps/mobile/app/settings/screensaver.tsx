@@ -11,16 +11,20 @@ import { ClockOverlaySettings } from '../../components/display/ClockOverlaySetti
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { useTodaySettings } from '../../hooks/useTodaySettings'
 import {
   IDLE_MINUTES_OPTIONS,
   KEEP_AWAKE_HINT,
   hhmmToHour,
   hourToHHmm,
   NIGHT_WINDOW,
+  TODAY_BANDS,
   type HoursMode,
   type ScreensaverSettings,
   type ScreensaverSource,
+  type TodayBand,
 } from '../../lib/screensaver/settings'
+import { bandChoice } from '../../lib/screensaver/today-band'
 import { TimeSelect } from '../../components/ui/TimeSelect'
 import { useAppTheme, type Palette } from '../../theme'
 
@@ -28,6 +32,8 @@ const HOURS_MODE_ORDER: HoursMode[] = ['always', 'night', 'custom']
 
 const SOURCE_LABELS: Record<ScreensaverSource, string> = { clock: 'Clock and date', photos: 'Photos with clock' }
 const SOURCE_ORDER: ScreensaverSource[] = ['clock', 'photos']
+
+const BAND_LABELS: Record<TodayBand, string> = { off: 'Off', times: 'Times only', titles: 'Times and titles' }
 
 const DIFFER_HINT = 'Start and end must differ, so the hour chosen for one is unavailable for the other.'
 
@@ -45,6 +51,7 @@ export default function ScreensaverSettingsScreen() {
   const contentStyle = useContentStyle('form')
   const { household } = useHousehold()
   const { settings, loading, update } = useScreensaverSettings()
+  const { band } = useTodaySettings()
   const { formatHour: hourLabel, formatHHmm } = useTimeFormat()
   const timeLabel = (h: number) => formatHHmm(hourToHHmm(h))
   const HOURS_MODE_LABELS: Record<HoursMode, string> = {
@@ -88,13 +95,13 @@ export default function ScreensaverSettingsScreen() {
 
   if (!allowed || loading) return <View style={styles.container} />
 
-  const chip = (label: string, selected: boolean, onPress: () => void, key: string, hint?: string) => (
+  const chip = (label: string, selected: boolean, onPress: () => void, key: string, hint?: string, spoken = label) => (
     <TouchableOpacity
       key={key}
       style={[styles.chip, selected && { backgroundColor: accent }]}
       onPress={onPress}
       accessibilityRole="radio"
-      accessibilityLabel={label}
+      accessibilityLabel={spoken}
       accessibilityHint={hint}
       accessibilityState={{ selected }}
     >
@@ -183,6 +190,17 @@ export default function ScreensaverSettingsScreen() {
             onAddAlbums={() => router.push('/settings/screensaver-albums')}
           />
         )}
+      </View>
+
+      <View style={[styles.section, !settings.enabled && styles.dimmed]}>
+        <Text style={styles.sectionTitle}>Today on the screensaver</Text>
+        <View style={styles.chipRow} accessibilityRole="radiogroup">
+          {TODAY_BANDS.map((b) =>
+            // "Off" alone would not say what: the clock's shadow has one too.
+            chip(BAND_LABELS[b], bandChoice(settings.today, band) === b, () => void change({ today: b }), b, undefined, `Today on the screensaver: ${BAND_LABELS[b]}`)
+          )}
+        </View>
+        <Text style={styles.hint}>The next event and dinner, at the bottom. Times only leaves out the event's title. Dinner still shows its dish.</Text>
       </View>
 
       <View style={[styles.section, !settings.enabled && styles.dimmed]}>

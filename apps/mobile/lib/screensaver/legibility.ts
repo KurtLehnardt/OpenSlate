@@ -22,3 +22,6 @@ export const PHOTO_SCRIM_OPACITY = 0.2
 
 /** The date's opacity over a photo: full, so it passes the same contrast as the time. */
 export const DATE_OPACITY_ON_PHOTO = 1
+
+/** The small lines of the Today band, on the same panel as the clock: 4.5:1 or more on a white photo. */
+export const BAND_LABEL_OPACITY = 0.85
