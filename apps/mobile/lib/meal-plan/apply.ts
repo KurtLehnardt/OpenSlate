@@ -64,9 +64,9 @@
  * so a listener that refetches then is certain to see the committed rows.
  */
 import { readIngredients } from '../recipe-form'
-import { createSuggestCache, PLAN_SLOTS, type FoodConstraints, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
+import { createSuggestCache, PLAN_SLOTS, type FoodConstraints, type MealPlan, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
 import { emit } from '../db/bus'
-import { effectiveStaples, resolveMealPlanSettings } from './settings'
+import { resolveMealPlanSettings } from './settings'
 import type { Repos } from '../db/repos/types'
 import type { EventRecord, ListItemRecord, MealRecord, MealSeriesRecord, RecipeRecord } from '../db/rows'
 import {
@@ -80,6 +80,7 @@ import {
 import { mealCalendarEvent, type HouseholdSettings } from './calendar'
 import { linkedRecipeIds } from '../meal-dishes'
 import { seriesOccurrences } from '../meal-series'
+import { ideaStock } from '../recipe-ideas/stock'
 import { isFavorite } from '../recipe-ideas/favorite'
 import { checkRecipe, storedFoodRules, type Refusal } from '../recipe-ideas/food-check'
 
@@ -489,13 +490,9 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
         return recipe ? [{ date, recipe }] : []
       })
     )
-    const pantryRows = await r.pantry.list(householdId)
-    const pantry: PlannerPantryItem[] = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
-    // The same staples the Plan my week preview skipped: names saved in the meal planning settings plus pantry staples.
-    const staples = effectiveStaples(
-      resolveMealPlanSettings(household.settings).staples,
-      pantryRows.filter((p) => p.is_staple).map((p) => p.name)
-    )
+    // The same stock the Plan my week preview skipped: the pantry without leftovers, and the staples of the meal
+    // planning settings and of the pantry.
+    const { pantry, staples } = ideaStock(await r.pantry.list(householdId), resolveMealPlanSettings(household.settings).staples)
     const items = await r.listItems.list(wantGroceries.listId)
     const result = groceryAdditions({
       meals: buyFor.map(({ date, recipe }) => ({ recipe: toPlannerRecipe(recipe), date })),

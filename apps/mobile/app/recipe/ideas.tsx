@@ -6,6 +6,7 @@ import { Text, TextInput, useTextSize } from '../../components/ui/Text';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { PantryToast, type ToastMessage } from '../../components/pantry/PantryToast';
 import { CHIP_HEIGHT, IngredientChips } from '../../components/recipe-ideas/IngredientChips';
+import { LeftoversBlock } from '../../components/recipe-ideas/LeftoversBlock';
 import { LATER_SOURCES } from '../../components/recipe-ideas/sources';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { useHousehold } from '../../contexts/HouseholdContext';
@@ -223,13 +224,14 @@ export default function WhatCanIMakeScreen() {
     },
     [],
   );
-  const say = (text: string) => {
+  const tell = useCallback((next: ToastMessage) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ text });
+    setToast(next);
     // Android: the toast's live region already speaks it.
-    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(text);
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(next.text);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
-  };
+  }, []);
+  const say = (text: string) => tell({ text });
   const notInPantry = useMemo(
     () => (pantry ? chosen.filter((name) => !findByName(pantry, name) && !isChosen(staples, name)) : []),
     [pantry, chosen, staples],
@@ -288,6 +290,8 @@ export default function WhatCanIMakeScreen() {
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets
       >
+        <LeftoversBlock showToast={tell} />
+
         <View style={styles.row}>
           {source('pantry', 'From the pantry', () => setMode('pantry'))}
           {source('type', 'Type', type)}

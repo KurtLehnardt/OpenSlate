@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { missingText } from './check-text'
 import { ideaStock, missingInLines, stillOnHand } from './stock'
 
-const item = (name: string, expires_on: string | null = null, is_staple = false) => ({ name, expires_on, is_staple })
+const item = (name: string, expires_on: string | null = null, is_staple = false, category: string | null = null) => ({ name, expires_on, is_staple, category })
 
 describe('ideaStock', () => {
   it('gives every item with its date, staples and expired items too', () => {

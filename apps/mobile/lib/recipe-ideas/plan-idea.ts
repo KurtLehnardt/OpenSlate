@@ -24,16 +24,25 @@ export type PlanIdeaResult =
   | { outcome: 'other_meal' }
   /** The recipe was deleted. */
   | { outcome: 'gone' }
+  /** Leftovers that somebody used up meanwhile. */
+  | { outcome: 'used_up' }
+  /** Leftovers that are past their use-by date on that day. */
+  | { outcome: 'past_date' }
+
+/** Whether the day has a dinner, written or repeating. */
+export async function dinnerTaken(r: Repos, householdId: string, date: string): Promise<boolean> {
+  const meals = await r.meals.listRange(householdId, date, date)
+  if (meals.some((m) => m.meal_type === IDEA_SLOT)) return true
+  const series = await r.mealSeries.listRange(householdId, date, date)
+  return occurrencesBySlot(series, date, date).has(slotKeyOf(date, IDEA_SLOT))
+}
 
 export function planIdea(repos: Repos, { recipeId, date, today }: { recipeId: string; date: string; today: string }): Promise<PlanIdeaResult> {
   return repos.tx(async (r): Promise<PlanIdeaResult> => {
     if (date < today) return { outcome: 'over' }
     const household = await r.households.get()
     if (!household) throw new Error('No household')
-    const meals = await r.meals.listRange(household.id, date, date)
-    if (meals.some((m) => m.meal_type === IDEA_SLOT)) return { outcome: 'taken' }
-    const series = await r.mealSeries.listRange(household.id, date, date)
-    if (occurrencesBySlot(series, date, date).has(slotKeyOf(date, IDEA_SLOT))) return { outcome: 'taken' }
+    if (await dinnerTaken(r, household.id, date)) return { outcome: 'taken' }
     const recipe = await r.recipes.get(recipeId)
     if (!recipe || recipe.household_id !== household.id) return { outcome: 'gone' }
     // One recipe, nothing kept from before.

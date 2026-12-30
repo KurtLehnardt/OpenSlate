@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { usePresented } from '../../hooks/usePresented'
 import { ALLERGY_DISCLAIMER } from '../../lib/meal-plan/settings'
+import { leftoverLabel, type Leftover } from '../../lib/recipe-ideas/leftover-food'
 import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
 import { emptyWords, ideaLabel, ideaReason, ideasHeading, notKnownText, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
@@ -14,6 +15,11 @@ interface Props {
   visible: boolean
   when: IdeaDay['when']
   ideas: readonly Idea[]
+  /** Listed above the ideas. */
+  leftovers: readonly Leftover[]
+  onOpenLeftover: (leftover: Leftover) => void
+  onPlanLeftover: (leftover: Leftover) => void
+  onUsedUp: (leftover: Leftover) => void
   empty: Parameters<typeof emptyWords>[0]
   /** Food settings that nobody enforces. */
   warnings: readonly string[]
@@ -36,7 +42,7 @@ interface Props {
 
 /** "More ideas" (docs/specs/recipe-ideas.md 5.1): the three ideas with their pictures and reasons, or why there are none. */
 export function IdeasSheet(props: Props) {
-  const { visible, when, ideas, empty, warnings, foodRules, onClose, onClosed, onShowAgain, onAddRecipe, onFoodSettings, onMake } = props
+  const { visible, when, ideas, leftovers, empty, warnings, foodRules, onClose, onClosed, onShowAgain, onAddRecipe, onFoodSettings, onMake } = props
   const modalVisible = usePresented(visible)
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -67,6 +73,9 @@ export function IdeasSheet(props: Props) {
               </TouchableOpacity>
             </View>
           ) : null}
+          {leftovers.map((leftover) => (
+            <LeftoverCard key={leftover.id} leftover={leftover} {...props} />
+          ))}
           {ideas.map((idea) => (
             <IdeaCard key={idea.recipeId} idea={idea} {...props} />
           ))}
@@ -149,6 +158,52 @@ function IdeaCard({ idea, when, foodRules, busy, onOpen, onPlan, onNotNow, onNev
         </TouchableOpacity>
         <TouchableOpacity ref={menuRef} style={styles.button} onPress={openMenu} accessibilityRole="button" accessibilityLabel={`More for ${idea.title}`}>
           <Ionicons name="ellipsis-horizontal" size={22} color={colors.textPrimary} />
+        </TouchableOpacity>
+      </View>
+    </View>
+  )
+}
+
+function LeftoverCard({ leftover, when, busy, onOpenLeftover, onPlanLeftover, onUsedUp }: Props & { leftover: Leftover }) {
+  const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+
+  return (
+    <View style={styles.card}>
+      <TouchableOpacity
+        style={styles.dish}
+        onPress={() => onOpenLeftover(leftover)}
+        accessibilityRole="button"
+        accessibilityLabel={leftoverLabel(leftover)}
+        accessibilityHint="Opens it in the pantry"
+      >
+        <View style={styles.words}>
+          <Text style={styles.title}>{leftover.title}</Text>
+          {leftover.problem ? <Text style={styles.text}>{leftover.problem}</Text> : null}
+          <Text style={styles.text}>{leftover.useBy}</Text>
+        </View>
+      </TouchableOpacity>
+      <View style={styles.actions}>
+        <TouchableOpacity
+          style={[styles.button, styles.plan, { backgroundColor: accent, borderColor: accent }, busy && styles.busy]}
+          onPress={() => onPlanLeftover(leftover)}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={`Plan it: ${leftover.title}`}
+          accessibilityHint={`Plans it for ${whenWord(when)}`}
+          accessibilityState={{ disabled: busy, busy }}
+        >
+          <Text style={[styles.buttonText, styles.planText]}>Plan it</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.button, busy && styles.busy]}
+          onPress={() => onUsedUp(leftover)}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={`Used up: ${leftover.dish}`}
+          accessibilityState={{ disabled: busy, busy }}
+        >
+          <Text style={styles.buttonText}>Used up</Text>
         </TouchableOpacity>
       </View>
     </View>

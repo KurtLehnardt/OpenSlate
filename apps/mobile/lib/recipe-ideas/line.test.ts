@@ -19,3 +19,11 @@ describe('lineLayout', () => {
     expect(lineLayout(896, 2).stacked).toBe(false)
   })
 })
+
+describe('lineLayout with "Used up"', () => {
+  it('the wall keeps words and the reason beside the third button, a phone gives up the words first', () => {
+    expect(lineLayout(896, 1, true)).toEqual({ more: 'words', reason: true, stacked: false })
+    expect(lineLayout(393, 1, true)).toEqual({ more: 'icon', reason: false, stacked: false })
+    expect(lineLayout(320, 1, true)).toEqual({ more: 'words', reason: false, stacked: true })
+  })
+})

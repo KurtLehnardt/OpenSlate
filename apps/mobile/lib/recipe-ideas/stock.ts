@@ -2,14 +2,17 @@
  * What the family has at home, as the recipe ideas read it (docs/specs/recipe-ideas.md, section 3.1).
  * The one place between the pantry rows and `suggestMeals`, so that every idea counts the same stock.
  * Expired items stay in: `suggestMeals` knows the day of the meal and ignores what is no longer good then.
+ * Leftovers (the category `Leftovers`, leftovers.ts) are taken out here: they are never an ingredient, so the planner,
+ * the recipe screen, the ideas, the shopping lists and what is sent to an AI service never see them.
  */
 import { isCloseMatch, isSectionHeader, parseIngredientLine, type PlannerPantryItem } from '@skylite/shared'
 import type { PantryItemRecord } from '../db/rows'
 import { effectiveStaples } from '../meal-plan/settings'
 import { chosenKey } from './chosen'
+import { withoutLeftovers } from './leftovers'
 
 export interface IdeaStock {
-  /** Every pantry item, the staples too. */
+  /** Every pantry item but the leftovers, the staples too. */
   pantry: PlannerPantryItem[]
   /** Always on hand: the names in the meal settings, then the pantry items marked as staples, each once. */
   staples: string[]
@@ -55,11 +58,11 @@ export function missingInLines(missing: readonly string[], lines: readonly strin
 
 /** `settingsStaples` is `resolveMealPlanSettings(household.settings).staples`, `onHand` is `stillOnHand`. */
 export function ideaStock(
-  items: readonly Pick<PantryItemRecord, 'name' | 'expires_on' | 'is_staple'>[],
+  items: readonly Pick<PantryItemRecord, 'name' | 'expires_on' | 'is_staple' | 'category'>[],
   settingsStaples: readonly string[],
   onHand: (name: string) => boolean = () => true
 ): IdeaStock {
-  const there = items.filter((p) => onHand(p.name))
+  const there = withoutLeftovers(items).filter((p) => onHand(p.name))
   return {
     pantry: there.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
     staples: effectiveStaples(settingsStaples, there.filter((p) => p.is_staple).map((p) => p.name)).filter(onHand),

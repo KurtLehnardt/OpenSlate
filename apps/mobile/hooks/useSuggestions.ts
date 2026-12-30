@@ -8,9 +8,15 @@ import { boardTimerDelay } from '../lib/board-clock'
 import { calTrace } from '../lib/calendar-trace'
 import { householdTodayKey } from '../lib/dates'
 import { getRepos } from '../lib/db/client'
-import type { MealRecord } from '../lib/db/rows'
+import type { MealRecord, PantryItemRecord } from '../lib/db/rows'
 import { logError } from '../lib/logger'
+import { dishesOf } from '../lib/meal-dishes'
 import { occurrencesBySlot } from '../lib/meal-repeat'
+import { dietProblems } from '../lib/recipe-ideas/food-check'
+import * as leftoverWrites from '../lib/recipe-ideas/leftover-actions'
+import { leftoversFor, type Leftover } from '../lib/recipe-ideas/leftover-food'
+import { titleKey } from '../lib/recipe-ideas/leftovers'
+import { createOnce } from '../lib/recipe-ideas/once'
 import { runInPieces } from '../lib/recipe-ideas/pieces'
 import { planIdea, undoPlanIdea, type PlanIdeaResult } from '../lib/recipe-ideas/plan-idea'
 import { dismissedOn } from '../lib/recipe-ideas/store'
@@ -89,9 +95,6 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
   return state
 }
 
-/** How long after a plan another tap counts as the same one. */
-const SETTLE_MS = 1000
-
 const NONE: readonly string[] = []
 
 // "Not tonight" as the last screen read it: the same list for every screen, because the sources are compared by identity.
@@ -101,6 +104,7 @@ function sharedDismissed(now: readonly string[]): readonly string[] {
   return lastDismissed
 }
 const NO_RECIPES: IdeaSources['recipes'] = []
+const NO_LEFTOVERS: Leftover[] = []
 
 export interface Suggestions {
   /** The dinner that is missing. Null when nothing is to be suggested: it is planned, suggestions are off or dinner is hidden. */
@@ -125,6 +129,14 @@ export interface Suggestions {
   plan: (recipeId: string) => Promise<PlanIdeaResult | { outcome: 'busy' }>
   /** Takes back what `plan` wrote. False when somebody changed that dinner since. */
   undo: (meal: MealRecord) => Promise<boolean>
+  /** The leftovers for `day`, the first to go first. They are offered before any of the ideas. */
+  leftovers: Leftover[]
+  /** Plans leftovers for `day`, as `plan` plans a recipe. */
+  planLeftover: (itemId: string) => Promise<PlanIdeaResult | { outcome: 'busy' }>
+  /** "Used up": the item that was removed, null when it is gone already, 'busy' for a second tap. */
+  markUsedUp: (itemId: string) => Promise<PantryItemRecord | null | 'busy'>
+  /** Undo of "Used up". */
+  putBack: (item: PantryItemRecord) => Promise<void>
 }
 
 /**
@@ -135,6 +147,9 @@ export interface Suggestions {
  * that no longer fits leaves in the same drawing in which the change arrives (suitableIdeas), before the new result.
  *
  * `tonightOnly` is for the dinner tile of Today: tomorrow's dinner is neither suggested nor calculated.
+ *
+ * Leftovers (docs/specs/recipe-ideas.md 3.3) need no calculation and no recipe: they are there as soon as the pantry is
+ * read. They are what every screen offers first.
  */
 export function useSuggestions(active = true, tonightOnly = false): Suggestions {
   const queryClient = useQueryClient()
@@ -161,8 +176,10 @@ export function useSuggestions(active = true, tonightOnly = false): Suggestions 
 
   const [planning, setPlanning] = useState(false)
   // Not while a dinner is written: most likely nothing is missing afterwards.
-  const wanted = active && inFront && !planning && day !== null && recipes !== undefined && recipes.length > 0
-  const pantryQuery = usePantryQuery(wanted)
+  const looking = active && inFront && !planning && day !== null
+  const wanted = looking && recipes !== undefined && recipes.length > 0
+  // Without a recipe there can still be leftovers.
+  const pantryQuery = usePantryQuery(looking)
   const historyQuery = useMealHistoryQuery('ideas', today, historyThrough(date, food.constraints.noRepeatDays), wanted)
   const never = settings?.never ?? NONE
   const dismissed = useMemo(() => (settings ? sharedDismissed(dismissedOn(settings.dismissed, today)) : NONE), [settings?.dismissed, today])
@@ -220,37 +237,79 @@ export function useSuggestions(active = true, tonightOnly = false): Suggestions 
     if (readError) logError('ideas', readError, { op: 'read' })
   }, [readError])
 
+  // Not before the pantry is there: an idea that is kept from before must not stand where leftovers belong.
   const ideas = useMemo(
-    () => (active && day ? suitableIdeas(made, { date: day.date, recipes: recipes ?? NO_RECIPES, food, never, dismissed }) : []),
-    [active, made, day, recipes, food, never, dismissed]
+    () => (active && day && pantry ? suitableIdeas(made, { date: day.date, recipes: recipes ?? NO_RECIPES, food, never, dismissed }) : []),
+    [active, made, day, pantry, recipes, food, never, dismissed]
+  )
+  // Leftovers that are tonight's or tomorrow's dinner already are not offered for the other of the two.
+  const planned = useMemo(
+    () => new Set((mealsQuery.data ?? []).filter((m) => m.meal_type === 'dinner').flatMap((m) => dishesOf(m).map((d) => titleKey(d.title)))),
+    [mealsQuery.data]
+  )
+  const rawSettings = household?.settings
+  // Not without the recipes: the warning of the dish comes from them.
+  const leftovers = useMemo(
+    () => (active && day && pantry && recipes ? leftoversFor({ pantry, recipes, settings: rawSettings, today, date: day.date, planned }) : NO_LEFTOVERS),
+    [active, day, pantry, recipes, rawSettings, today, planned]
   )
   const answered = made !== null && sources !== null && sameSources(made.sources, sources)
-  const warnings = useMemo(() => (made?.sources.food.rulesKey === food.rulesKey ? made.result.warnings.map((w) => w.message) : []), [made, food.rulesKey])
+  const hasLeftovers = leftovers.length > 0
+  const warnings = useMemo(() => {
+    if (made?.sources.food.rulesKey === food.rulesKey) return made.result.warnings.map((w) => w.message)
+    // With leftovers there may be nothing to calculate, and what is not enforced is said all the same.
+    return hasLeftovers ? dietProblems(food.constraints.dietaryRestrictions, food.constraints.excludeIngredients) : []
+  }, [made, food, hasLeftovers])
 
-  const busy = useRef(false)
-  // By the clock that only runs forward: the time of day can be set back.
-  const plannedAt = useRef(-Infinity)
+  const [removing, setRemoving] = useState(false)
+  // One change at a time, and none right after it: the next idea takes its place under the same finger.
+  const [once] = useState(createOnce)
+
   const householdId = household?.id
   const plannedDate = day?.date
-  const plan = useCallback(
-    async (recipeId: string): Promise<PlanIdeaResult | { outcome: 'busy' }> => {
-      // Once a dinner is planned the idea for the next day takes its place, under the same finger.
-      if (busy.current || plannedDate === undefined || performance.now() - plannedAt.current < SETTLE_MS) return { outcome: 'busy' }
-      busy.current = true
-      setPlanning(true)
-      try {
-        const result = await planIdea(await getRepos(), { recipeId, date: plannedDate, today: householdTodayKey(timezone) })
-        // Waits until the screen has read the new dinner, so that no third tap meets the old idea.
-        await queryClient.invalidateQueries({ queryKey: ['meals', householdId] })
-        if (result.outcome === 'gone' || result.outcome === 'unsuitable' || result.outcome === 'other_meal') await queryClient.invalidateQueries({ queryKey: ['recipes', householdId] })
-        return result
-      } finally {
-        busy.current = false
-        plannedAt.current = performance.now()
-        setPlanning(false)
-      }
+  const writeDinner = useCallback(
+    async (write: (at: { date: string; today: string }) => Promise<PlanIdeaResult>): Promise<PlanIdeaResult | { outcome: 'busy' }> => {
+      if (plannedDate === undefined) return { outcome: 'busy' }
+      const result = await once(async () => {
+        setPlanning(true)
+        try {
+          const result = await write({ date: plannedDate, today: householdTodayKey(timezone) })
+          // Waits until the screen has read the new dinner, so that no third tap meets the old idea.
+          await queryClient.invalidateQueries({ queryKey: ['meals', householdId] })
+          if (result.outcome === 'gone' || result.outcome === 'unsuitable' || result.outcome === 'other_meal') await queryClient.invalidateQueries({ queryKey: ['recipes', householdId] })
+          if (result.outcome === 'used_up' || result.outcome === 'past_date') await queryClient.invalidateQueries({ queryKey: ['pantry', householdId] })
+          return result
+        } finally {
+          setPlanning(false)
+        }
+      })
+      return result === 'busy' ? { outcome: 'busy' } : result
     },
-    [plannedDate, timezone, queryClient, householdId]
+    [plannedDate, timezone, queryClient, householdId, once]
+  )
+  const plan = useCallback((recipeId: string) => writeDinner(async (at) => planIdea(await getRepos(), { recipeId, ...at })), [writeDinner])
+  const planLeftover = useCallback((itemId: string) => writeDinner(async (at) => leftoverWrites.planLeftover(await getRepos(), { itemId, ...at })), [writeDinner])
+  const markUsedUp = useCallback(
+    (itemId: string) =>
+      once(async () => {
+        // Not `planning`: that stops the reading, and the pantry is read again here.
+        setRemoving(true)
+        try {
+          const removed = await leftoverWrites.markUsedUp(await getRepos(), itemId)
+          await queryClient.invalidateQueries({ queryKey: ['pantry', householdId] })
+          return removed
+        } finally {
+          setRemoving(false)
+        }
+      }),
+    [once, queryClient, householdId]
+  )
+  const putBack = useCallback(
+    async (item: PantryItemRecord) => {
+      await leftoverWrites.putBackLeftover(await getRepos(), item)
+      await queryClient.invalidateQueries({ queryKey: ['pantry', householdId] })
+    },
+    [queryClient, householdId]
   )
   const undo = useCallback(
     async (meal: MealRecord) => {
@@ -273,8 +332,12 @@ export function useSuggestions(active = true, tonightOnly = false): Suggestions 
     warnings,
     foodRules: constraints.excludeIngredients!.length + constraints.dietaryRestrictions!.length + constraints.includeTags!.length + constraints.excludeTags!.length > 0,
     dinnerName: food.dinnerName,
-    planning,
+    planning: planning || removing,
     plan,
     undo,
+    leftovers,
+    planLeftover,
+    markUsedUp,
+    putBack,
   }
 }

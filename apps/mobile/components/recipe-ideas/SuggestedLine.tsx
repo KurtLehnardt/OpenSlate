@@ -3,6 +3,7 @@ import { StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-n
 import { Ionicons } from '@expo/vector-icons'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { leftoverLabel, type Leftover } from '../../lib/recipe-ideas/leftover-food'
 import { LINE, lineLayout } from '../../lib/recipe-ideas/line'
 import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
 import { CHECK_SETTINGS, ideaLabel, ideaReason, ideasHeading, notKnownText, notNowLabel, whenWord } from '../../lib/recipe-ideas/words'
@@ -10,8 +11,11 @@ import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { Text, useTextSize } from '../ui/Text'
 
+/** A recipe to cook, or what is left of a meal. */
+export type LineOffer = { idea: Idea; leftover?: undefined; onNotNow: () => void } | { leftover: Leftover; idea?: undefined; onUsedUp: () => void }
+
 interface Props {
-  idea: Idea
+  offer: LineOffer
   when: IdeaDay['when']
   /** Food settings that nobody enforces: said in place of the reason. */
   warning: boolean
@@ -20,14 +24,15 @@ interface Props {
   onOpen: () => void
   onPlan: () => void
   onMore: () => void
-  onNotNow: () => void
 }
 
 /**
  * One slim line above the week (docs/specs/recipe-ideas.md 5.1): the best idea for the dinner that is missing, "Plan it"
- * and "More ideas". It takes one row, because the wall iPad shows the whole week below it.
+ * and "More ideas". It takes one row, because the wall iPad shows the whole week below it. Leftovers come before any
+ * idea (3.3), with "Used up" beside "Plan it" where the line is wide enough for it.
  */
-export function SuggestedLine({ idea, when, warning, foodRules, busy, onOpen, onPlan, onMore, onNotNow }: Props) {
+export function SuggestedLine({ offer, when, warning, foodRules, busy, onOpen, onPlan, onMore }: Props) {
+  const { idea, leftover } = offer
   const { accent, colors } = useAppTheme()
   const { factorFor } = useTextSize()
   const { breakpoint } = useBreakpoint()
@@ -36,13 +41,25 @@ export function SuggestedLine({ idea, when, warning, foodRules, busy, onOpen, on
   const roomy = breakpoint !== 'compact'
   const styles = useMemo(() => makeStyles(colors), [colors])
   const limit = { maxFontSizeMultiplier: MAX_TOTAL_TEXT_SCALE }
-  const { more, reason, stacked } = lineLayout(width, factorFor(limit) * Math.min(fontScale, MAX_TOTAL_TEXT_SCALE))
+  const scale = factorFor(limit) * Math.min(fontScale, MAX_TOTAL_TEXT_SCALE)
+  // "Used up" stands here only where the words of "More ideas" stay beside it. The sheet and VoiceOver have it always.
+  const three = lineLayout(width, scale, true)
+  const showUsedUp = leftover !== undefined && three.more === 'words' && !three.stacked
+  const { more, reason, stacked } = showUsedUp ? three : lineLayout(width, scale)
   const button = [styles.button, roomy && styles.buttonRoomy]
   // What the family must know before it plans the dish. It takes the place of the reason, and of the heading where there
   // is no room for both.
-  const notKnown = notKnownText(idea, foodRules)
-  const note = warning ? CHECK_SETTINGS : notKnown
-  const why = note ?? ideaReason(idea)
+  const check = warning ? CHECK_SETTINGS : null
+  const notKnown = leftover ? null : notKnownText(offer.idea, foodRules)
+  const note = leftover ? (leftover.problem ?? check) : (check ?? notKnown)
+  const why = note ?? (leftover ? leftover.useBy : ideaReason(offer.idea))
+  // Without room for a reason, the use-by date is worth more than the heading.
+  const dated = leftover && !reason ? (when === 'tomorrow' ? `Tomorrow · ${leftover.useBy}` : leftover.useBy) : null
+  const title = leftover ? leftover.title : idea!.title
+  const dish = leftover ? leftover.dish : title
+  const words = leftover ? leftoverLabel(leftover, check) : ideaLabel(offer.idea, notKnown, check)
+  // The other thing to do than to plan it.
+  const other = leftover ? { name: 'usedUp', label: 'Used up', run: offer.onUsedUp } : { name: 'notNow', label: notNowLabel(when), run: offer.onNotNow }
 
   return (
     <View style={[styles.line, stacked && styles.stacked]} onLayout={onLayout} testID="suggested-line">
@@ -50,20 +67,20 @@ export function SuggestedLine({ idea, when, warning, foodRules, busy, onOpen, on
         style={[styles.dish, stacked && styles.dishStacked]}
         onPress={onOpen}
         accessibilityRole="button"
-        accessibilityLabel={`${ideasHeading(when)}. ${ideaLabel(idea, notKnown, warning ? CHECK_SETTINGS : null)}`}
-        accessibilityHint="Opens the recipe"
+        accessibilityLabel={`${ideasHeading(when)}. ${words}`}
+        accessibilityHint={leftover ? 'Opens it in the pantry' : 'Opens the recipe'}
         accessibilityActions={[
           { name: 'plan', label: 'Plan it' },
-          { name: 'notNow', label: notNowLabel(when) },
+          { name: other.name, label: other.label },
         ]}
-        onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'plan' ? onPlan() : onNotNow())}
+        onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'plan' ? onPlan() : other.run())}
       >
         <Text {...limit} style={[styles.heading, roomy && styles.headingRoomy]} numberOfLines={note ? 2 : 1}>
-          {reason || !note ? ideasHeading(when) : note}
+          {reason || !note ? (dated ?? ideasHeading(when)) : note}
           {reason && why ? <Text style={styles.reason}>{` · ${why}`}</Text> : null}
         </Text>
         <Text {...limit} style={[styles.title, roomy && styles.titleRoomy]} numberOfLines={stacked ? 2 : 1}>
-          {idea.title}
+          {title}
         </Text>
       </TouchableOpacity>
       <View style={styles.buttons}>
@@ -73,13 +90,28 @@ export function SuggestedLine({ idea, when, warning, foodRules, busy, onOpen, on
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel="Plan it"
-          accessibilityHint={`Plans ${idea.title} for ${whenWord(when)}`}
+          accessibilityHint={`Plans ${dish} for ${whenWord(when)}`}
           accessibilityState={{ disabled: busy, busy }}
         >
           <Text {...limit} style={[styles.buttonText, styles.planText]} numberOfLines={1}>
             Plan it
           </Text>
         </TouchableOpacity>
+        {leftover && showUsedUp ? (
+          <TouchableOpacity
+            style={[button, busy && styles.busy]}
+            onPress={offer.onUsedUp}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Used up"
+            accessibilityHint={`Removes ${dish} from the leftovers`}
+            accessibilityState={{ disabled: busy, busy }}
+          >
+            <Text {...limit} style={styles.buttonText} numberOfLines={1}>
+              Used up
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity style={[button, more === 'icon' && styles.icon]} onPress={onMore} accessibilityRole="button" accessibilityLabel="More ideas">
           {more === 'icon' ? (
             <Ionicons name="ellipsis-horizontal" size={22} color={colors.textPrimary} />
@@ -117,7 +149,7 @@ const makeStyles = (colors: Palette) =>
     reason: { fontWeight: '400' },
     title: { fontSize: 15, fontWeight: '700', color: colors.textPrimary },
     titleRoomy: { fontSize: 19 },
-    buttons: { flexDirection: 'row', gap: LINE.gap },
+    buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: LINE.gap },
     button: {
       minHeight: MIN_TAP_TARGET,
       minWidth: MIN_TAP_TARGET,

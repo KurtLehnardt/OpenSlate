@@ -74,7 +74,7 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Later | One row per event: start, colour bar, title on up to 2 lines, up to 3 avatars | time 24, title 28, avatars 36, row at least 60 high | 17, 20, 28, row 52 |
 | Next days | "Tomorrow", then dates, only while there is room | heading 22, rows as above | heading 17 |
 | Agenda footer | "1 more later, 3 earlier: see the whole day" | 22, 46 high | 17, 44 high |
-| Dinner | Label, dish on up to 2 lines, side dishes on one line (two when there are several meals), and below them up to 3 avatars when every meal of the day is for some members only. Without a dinner tonight, a suggestion: "Suggested for tonight", the title on up to 3 lines, one reason, the warnings, "Plan it" and "Another idea" (`recipe-ideas.md` 5.1). The two buttons stand one below the other where they do not fit side by side | label 20, dish 30, sides, reason and warnings 22, buttons 52 high | 15, 22, 17, buttons 44 |
+| Dinner | Label, dish on up to 2 lines, side dishes on one line (two when there are several meals), and below them up to 3 avatars when every meal of the day is for some members only. Without a dinner tonight, a suggestion: "Suggested for tonight", the title on up to 3 lines, one reason, the warnings, "Plan it" and "Another idea", and "Used up" for leftovers (`recipe-ideas.md` 5.1 and 3.3). The buttons stand one below the other where they do not fit side by side | label 20, dish 30, sides, reason and warnings 22, buttons 52 high | 15, 22, 17, buttons 44 |
 | Chores | 1 to 4 people: avatar, name, bar, count. 5 to 8 people: two columns with the name above the count, no bar | label 20, name and count 24, bar 12 high, rows 48. In two columns: name 18, count 22, rows 52 | label 15, 18, bar 10, rows 44. In two columns: name 15, count 18 |
 | Groceries | The list's name on one line, "7 to buy" and an Add button | 30, button 52 high | 22, button 44 |
 | Countdowns | Up to 2 lines, or 1 with 4 or more people or in the medium form | title 22, days 24, row 48 (no higher with "roomy": the column has no room for it) | 17 and 19, row 44 |
@@ -334,7 +334,7 @@ All stop when another tab is in front, when the screensaver or sleep overlay is 
 | Text | `components/ui/Text.tsx` | Nothing |
 | Screensaver band | `CLOCK_SCRIM_*`, `pinnedDrift`, `burnInStep`, `placeClock` | `lib/screensaver/today-band.ts`, `components/display/TodayBand.tsx` |
 
-**Leftovers.** The code and the specs have no leftovers feature; "Leftovers" can only be the title of a planned meal, and the dinner tile shows it like any other.
+**Leftovers.** Saved leftovers are a pantry item (`recipe-ideas.md` 3.3). Without a dinner tonight, the dinner tile suggests them before any recipe: "Leftovers: Beef stew", "Use by Saturday.", "Plan it", "Used up" and, with more to show, "Another idea". "Used up" removes the item, with Undo on a toast. Planned leftovers are a typed dinner like any other.
 
 **Picture chores.** The pictures appear on the chore wall. The tile has only counts, so it does not need them.
 

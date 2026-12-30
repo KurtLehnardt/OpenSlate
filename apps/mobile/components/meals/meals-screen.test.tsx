@@ -115,6 +115,7 @@ vi.mock('../../hooks/usePresented', () => ({ usePresented: (v: boolean) => v }))
 vi.mock('../../hooks/useAddedToast', () => ({ useAddedToast: () => ({ toast: null, dismiss: () => {}, showToast: () => {}, onAdded: () => {} }) }))
 // The suggestion above the week has its own tests (components/recipe-ideas).
 vi.mock('../recipe-ideas/MealIdeas', () => ({ MealIdeas: ({ active }: { active: boolean }) => (active ? createElement('div', { 'data-testid': 'ideas' }) : null) }))
+vi.mock('../../lib/db/client', () => ({ getRepos: async () => ({}) }))
 vi.mock('../../hooks/queries/useMealsQuery', () => ({
   useMealsQuery: () => ({ data: state.meals, isLoading: false, refetch: () => {} }),
 }))

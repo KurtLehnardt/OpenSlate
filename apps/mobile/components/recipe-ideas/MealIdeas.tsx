@@ -3,7 +3,8 @@ import { useRouter } from 'expo-router'
 import { useIdeaSettingsActions } from '../../hooks/useIdeaSettings'
 import { useSuggestions } from '../../hooks/useSuggestions'
 import { createAfterDismiss } from '../../lib/after-dismiss'
-import { planAndTell } from '../../lib/recipe-ideas/plan-toast'
+import type { Leftover } from '../../lib/recipe-ideas/leftover-food'
+import { planAndTell, usedUpAndTell } from '../../lib/recipe-ideas/plan-toast'
 import type { Idea, IdeaDay } from '../../lib/recipe-ideas/suggestions'
 import { takenText } from '../../lib/recipe-ideas/words'
 import type { ToastMessage } from '../pantry/PantryToast'
@@ -24,14 +25,16 @@ const TOUCH_MS = 150
 /** "Suggested for tonight" on the Meals tab: the line above the week, and the sheet behind "More ideas". */
 export function MealIdeas({ active, touching, showToast }: Props) {
   const router = useRouter()
-  const { day, dinnerOn, today, ideas, empty, warnings, foodRules, planning, plan, undo, dinnerName } = useSuggestions(active)
+  const { day, dinnerOn, today, ideas, empty, warnings, foodRules, planning, plan, undo, dinnerName, leftovers, planLeftover, markUsedUp, putBack } = useSuggestions(active)
   const { setEnabled, setNever, dismiss, showAgain } = useIdeaSettingsActions()
   const [open, setOpen] = useState(false)
+  // Leftovers come before any recipe.
+  const leftover = leftovers[0]
   const best = ideas[0]
 
   // Coming in waits for the finger; going away never waits.
   const [arrived, setArrived] = useState(false)
-  const waiting = best !== undefined
+  const waiting = leftover !== undefined || best !== undefined
   useEffect(() => {
     if (!waiting) {
       setArrived(false)
@@ -69,6 +72,12 @@ export function MealIdeas({ active, touching, showToast }: Props) {
     if (day) await planAndTell({ idea, when: day.when, dinnerName, plan, undo, showToast, done: close })
   }
 
+  const planLeft = async (left: Leftover) => {
+    if (day) await planAndTell({ idea: { recipeId: left.id, title: left.mealTitle }, when: day.when, dinnerName, plan: planLeftover, undo, showToast, done: close })
+  }
+  const usedUp = (left: Leftover) => void usedUpAndTell({ leftover: left, markUsedUp, putBack, showToast, done: close })
+  const openLeft = (left: Leftover) => router.push({ pathname: '/pantry/[id]', params: { id: left.id } })
+
   const notNow = (idea: Idea) => day && void dismiss(idea.recipeId, day.date, today)
   const hide = async () => {
     close()
@@ -79,26 +88,29 @@ export function MealIdeas({ active, touching, showToast }: Props) {
 
   return (
     <>
-      {day && best && arrived ? (
+      {day && waiting && arrived ? (
         <SuggestedLine
-          idea={best}
+          offer={leftover ? { leftover, onUsedUp: () => usedUp(leftover) } : { idea: best!, onNotNow: () => notNow(best!) }}
           when={day.when}
           warning={warnings.length > 0}
           foodRules={foodRules}
           busy={planning}
-          onOpen={() => router.push(`/recipe/${best.recipeId}`)}
-          onPlan={() => void planIt(best)}
+          onOpen={() => (leftover ? openLeft(leftover) : router.push(`/recipe/${best!.recipeId}`))}
+          onPlan={() => void (leftover ? planLeft(leftover) : planIt(best!))}
           onMore={() => {
             afterClose.cancel()
             setOpen(true)
           }}
-          onNotNow={() => notNow(best)}
         />
       ) : null}
       <IdeasSheet
         visible={open}
         when={(day ?? last.current)?.when ?? 'today'}
         ideas={ideas}
+        leftovers={leftovers}
+        onOpenLeftover={(left) => leave(() => openLeft(left))}
+        onPlanLeftover={(left) => void planLeft(left)}
+        onUsedUp={usedUp}
         empty={empty}
         warnings={warnings}
         foodRules={foodRules}

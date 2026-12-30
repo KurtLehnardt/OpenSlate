@@ -15,6 +15,8 @@ import type { MealDish, MealRecord, MealSeriesRecord, RecipeRecord } from './db/
 import { MAX_DISH_TITLE_CHARS, MAX_EXTRA_DISHES, MAX_MEAL_ID_CHARS, MAX_MEAL_MEMBERS } from './db/row-validator'
 import { effectiveSelection } from './calendar-filter'
 import { recipeDietProblem } from './meal-plan/diet-check'
+import { leftoverProblem } from './recipe-ideas/leftover-food'
+import { isLeftoverTitle } from './recipe-ideas/leftovers'
 
 export type Dish = MealDish
 
@@ -233,7 +235,10 @@ export function linkedRecipeIds(row: DishRow): string[] {
   return dishesOf(row).flatMap((d) => (d.recipe_id ? [d.recipe_id] : []))
 }
 
-/** The diet problem of each linked dish that has one, by dish id (recipeDietProblem). */
+/**
+ * The diet problem of each linked dish that has one, by dish id (recipeDietProblem). A dish that is leftovers has no
+ * link, and is warned of as the recipe of its name is (leftover-food.ts).
+ */
 export function dishDietProblems(
   dishes: readonly Dish[],
   recipesById: ReadonlyMap<string, Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>>,
@@ -242,8 +247,11 @@ export function dishDietProblems(
   const out = new Map<string, string>()
   for (const dish of dishes) {
     const recipe = linkedRecipe(dish, recipesById)
-    if (!recipe) continue
-    const problem = recipeDietProblem(recipe, householdSettings)
+    const problem = recipe
+      ? recipeDietProblem(recipe, householdSettings)
+      : isLeftoverTitle(dish.title)
+        ? leftoverProblem(dish.title, recipesById.values(), householdSettings)
+        : null
     if (problem) out.set(dish.id, problem)
   }
   return out

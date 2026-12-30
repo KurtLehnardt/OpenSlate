@@ -58,19 +58,28 @@ The first two must be good on the wall iPad with no network and no AI. The third
 
 ### 3.3 Leftovers
 
-"Save leftovers" is on the sheet of a meal of today or yesterday, and on the leftovers line of the ideas screen. It opens a small form:
+"Save leftovers" is on the sheet of a meal of today or yesterday, and on the ideas screen ("What can I make?"), where the name is typed. It opens a small form:
 
 > **Save leftovers**\
 > Name: Beef stew\
 > Use by: Saturday, October 17\
-> *USDA advice: keep leftovers 3 to 4 days in the refrigerator.*\
+> *FDA advice: use leftovers from the refrigerator within 3 to 4 days.*\
 > [Save]
 
-- The date is filled in as the day of the meal plus 3 days, the careful end of the USDA range [S1]. The person can change it. A model is never asked.
-- It is stored as a pantry item named "Beef stew (leftovers)" in the category `Leftovers`. No new column is needed.
-- It is not an ingredient. One adapter, `lib/recipe-ideas/stock.ts`, removes the category before the planner, the recipe screen and the shopping lists read the pantry. A device with an older version has no adapter, and it is still harmless there: `pantryCoversIngredient('Rice (leftovers)', '1 cup rice')` is false in today's code. This was tried for six names, and a test in PR 6 keeps it so.
-- Leftovers are offered before any recipe: "Leftovers: Beef stew. Use by Saturday." with "Plan it" and "Used up". "Plan it" writes a typed meal without a recipe link, so nothing is added to the shopping list and the stew does not count as made again. "Used up" removes the pantry item, with Undo.
-- After the date they are not offered. The pantry shows them as expired, as it does for everything.
+- The date is filled in as the day of the meal plus 3 days, the careful end of the range [S1]. On the ideas screen it is today plus 3. The person can change it, from today to 13 days ahead. A model is never asked.
+- The line about how long leftovers keep is fixed, and it is the only text of the leftovers feature about it. Elsewhere the app keeps what a recipe says of its own dish, as some starter recipes do.
+- It is stored as a pantry item named "Beef stew (leftovers)" in the category `Leftovers`. No new column is needed. "Beef stew leftovers", typed as a name, is stored the same way.
+- **The name is in the pantry already.** One name is one item, and saving writes over it. Its amount, unit and staple mark stay. When its date is still good and earlier than the one that would be filled in, the form starts with that earlier date, so an older portion does not get a later one. A date that the person sets in the form is used as set. A date that has passed is replaced. When the item is not in the category `Leftovers` (a frozen "Turkey leftovers"), the form says that the name is in the pantry already, and the button reads "Replace".
+- The toast says the date that was stored, with Undo. Undo removes what was new, and gives an item that was there its category and date back. It does nothing when the item was changed since.
+- Two devices that save a dish at once end with one item and the same date on both.
+- The name filled in is the title of the linked recipe, else the dish of the meal. With several dishes, one is chosen. A dish that is leftovers already is not offered, so a date does not start again.
+- It is not an ingredient. One adapter, `lib/recipe-ideas/stock.ts`, removes the category before the planner, the recipe screen and the shopping lists read the pantry. The pantry chips of the ideas screen and the names suggested while typing leave the category out too, so leftovers are not sent to an AI service as an ingredient. The category decides, not the name, also for an item marked as a staple.
+- A device with an older version has no adapter. Its planner and shopping lists are still right, because `pantryCoversIngredient('Rice (leftovers)', '1 cup rice')` is false in today's code. This was tried for six names, and a test keeps it so. Its Pantry screen shows the item with its date. Its "What can I make?" does offer the name as a pantry chip.
+- Leftovers are offered before any recipe: "Leftovers: Beef stew. Use by Saturday." with "Plan it" and "Used up", on Meals, on Today and in the sheet of the ideas. The earliest date comes first. They are offered without any recipe in the app, and not when "Suggest meals" is off. There is no "Not tonight" or "Never suggest" for them. A tap on the text of the Meals line or of a card opens the pantry item.
+- "Plan it" writes a typed meal "Beef stew (leftovers)" without a recipe link, so nothing is added to the shopping list and the stew does not count as made again. The pantry item stays, because a dinner may not finish it. Leftovers that are the dinner of today or tomorrow are not offered for the other of the two.
+- "Used up" removes the pantry item, with Undo. It is also on the ideas screen. A second tap within a second does not count, because the next suggestion takes the place of the one used up.
+- **Food warning.** Leftovers keep the warning of their dish. The dish is found by its title among the recipes. A recipe with that title can add its warning and never clears one: the food may be takeout of the same name, or the recipe may have changed since the dinner. So in a family with food rules, leftovers without such a warning say "Ingredients not known." The warning is on the suggestion, on the card, on the ideas screen and on the planned meal. Leftovers that break a food setting are still offered, with the warning, because they are food that was already served.
+- After the date they are not offered. The pantry shows them as expired, as it does for everything. An item without a date is not offered either.
 
 ## 4. Flavor A: the scoring
 
@@ -236,7 +245,7 @@ It appears in three places, and always means the same list.
 - The tile shows one idea and one sentence (the first of 4.5), because of its size. The first idea is the one on Meals, from the same calculation: a screen that opens with nothing changed calculates nothing. "Another idea" steps through the three and then starts again. With one idea the button is absent. A new day starts with the first idea.
 - "Check your food settings." and "Ingredients not known." stand below the reason, as on the Meals line, and both when both apply. They have no line limit. The title has up to three lines, in the size of a planned dish. VoiceOver reads the heading, and then all sentences and what is to buy, as on Meals. After "Another idea" it is told the new title and its warnings.
 - A tap on the text opens the Meals tab as before. "Plan it" plans tonight as on Meals, with the same rights: no PIN, also on a shared display and for a child. The tile then shows the planned dinner, and a toast on Today says so, with "Undo". The tile is higher with a suggestion than without one, so for half a second after a tile of Today moved or changed its height the tiles take no touch (`docs/specs/today-screen.md` 4). A double tap on "Undo" takes the dinner back once.
-- The suggestion is only for tonight. Its code runs only when tonight has no dinner and "Suggest meals" is on, and it calculates only before 20:00 while the screen is in front. When tonight is planned, suggestions are off, there are no recipes, the food rules leave all of them out, or it is 20:00, the tile is what PR #502 builds. Until the first calculation is done it is that too.
+- The suggestion is only for tonight. Its code runs only when tonight has no dinner and "Suggest meals" is on, and it calculates only before 20:00 while the screen is in front. Leftovers come before the recipes (3.3): the tile shows them with "Use by Saturday.", a third button "Used up", and "Another idea" steps on through all of them and then the recipes. When tonight is planned, suggestions are off, there are no leftovers and either no recipes or none that the food rules allow, or it is 20:00, the tile is what PR #502 builds. Until the first calculation is done it is that too.
 - This changes the rule of the Today spec that Today changes no data: "Plan it" writes one dinner, with Undo, and planning a meal needs no PIN today either.
 
 **Plan my week.** The planner goes on choosing the week, because it looks at all days together. Two things change. Its rows use the sentences of section 4.5, and "Swap" opens "Other ideas for Thursday" with the three best recipes for that day, their reasons, and "Choose a recipe". Today "Swap" replaces the dish without saying why.
@@ -866,7 +875,7 @@ A device that receives a newer sync shape stops syncing until its app is updated
 | 3. Suggested for tonight, on Meals | The line and its sheet, Plan it, Not tonight, the settings page, work in small pieces | `lib/recipe-ideas/{stock,suggestions,store}.ts`, `hooks/useSuggestions.ts`, `components/recipe-ideas/*`, `app/(tabs)/meals/index.tsx`, `app/settings/recipe-ideas.tsx`, `lib/settings/menu.ts` | opus | no | no | Journeys 1 to 3. Every row of 4.6. Speed on the real iPad |
 | 4. Suggested for tonight, on Today | The "Not planned" state of the dinner tile | `components/today/DinnerTile.tsx`, `lib/today/dinner.ts`, `docs/specs/today-screen.md` | sonnet | no | no | Readable from 1.5 m. With suggestions off, the tile is as before |
 | 5. What can I make? | The screen, chips, pantry and typing, close matches, `ideaCapabilities` | `app/recipe/ideas.tsx`, `components/recipe-ideas/IngredientChips.tsx`, `lib/recipe-ideas/{chosen,capabilities}.ts`, `packages/shared/src/meal-planner/close-match.ts` | sonnet | no | no | Journey 7. The route is in the list of the Today spec once that list exists |
-| 6. Leftovers | Save, offer first, used up, the adapter | `components/meals/SaveLeftoversSheet.tsx`, `lib/recipe-ideas/{leftovers,stock}.ts`, `lib/pantry-view.ts` | sonnet | no | no | Journey 5 |
+| 6. Leftovers | Save, offer first, used up, the adapter | `components/meals/SaveLeftoversSheet.tsx`, `components/recipe-ideas/LeftoversBlock.tsx`, `lib/recipe-ideas/{leftovers,leftover-food,leftover-actions,stock}.ts` | sonnet | no | no | Journey 5 |
 | 7. Reasons and Swap in Plan my week | The same sentences, "Other ideas for Thursday" | `components/meals/PlanWeekSheet.tsx`, `lib/meal-plan/review.ts` | sonnet | no | no | Swap never offers something the planner leaves out |
 | 8. Speaking | A local speech module that can only work on the device, the splitter, permissions, policy | `modules/openslate-speech`, `lib/recipe-ideas/spoken.ts`, `app.config.ts`, `PRIVACY.md`, `store/*` | opus | no | yes | Journey 8. Works in airplane mode on both devices. No code path without `requiresOnDeviceRecognition` |
 | 9. Photo of the fridge, on the device | The measurement. Its gate failed, so the rest is only what PRs 11 and 15 share: the screen and the files, with nobody to read a photo and no button | `docs/research/fridge-photo`, `lib/recipe-ideas/{photo,photo-words,photo-reader}.ts`, `hooks/useFridgePhotos.ts`, `components/recipe-ideas/{PhotoSource,pickPhotos}` | opus | no | no | Gate of 6.1. Journey 9 with a stand-in for the reader. "Photo" is absent in this build |
@@ -952,7 +961,7 @@ All read on 2026-12-27.
 
 | | Source |
 |---|---|
-| S1 | USDA FSIS, Leftovers and Food Safety: `https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/leftovers-and-food-safety`. The site refused the automatic request; the 3 to 4 days come from a search result that quotes it. Open the page before PR 6 |
+| S1 | FDA, Food Safety Tips for Healthy Holidays (content current as of 2025-01-31): `https://www.fda.gov/consumers/consumer-updates/food-safety-tips-healthy-holidays`: "Leftovers should be used within three to four days." The USDA FSIS page "Leftovers and Food Safety" and the storage chart of foodsafety.gov refused the automatic request (HTTP 403), so the text of the app names the FDA |
 | S2 | Apple, WWDC 2019, Advances in Speech Recognition: `https://developer.apple.com/videos/play/wwdc2019/256/` |
 | S3 | Apple, Foundation Models: `https://developer.apple.com/documentation/foundationmodels` |
 | S4 | Apple, Analyzing images with multimodal prompting: `https://developer.apple.com/documentation/foundationmodels/analyzing-images-with-multimodal-prompting`, and Attachment (iOS 27): `https://developer.apple.com/documentation/foundationmodels/attachment` |
