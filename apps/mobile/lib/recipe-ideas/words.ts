@@ -38,6 +38,10 @@ export function notPlannedText(outcome: Exclude<PlanIdeaResult['outcome'], 'plan
       return `${title} does not fit your food settings any more, so it was not planned.`
     case 'gone':
       return `${title} is no longer among your recipes.`
+    case 'used_up':
+      return `${title} is used up already.`
+    case 'past_date':
+      return `${title} is past its use-by date, so it was not planned.`
   }
 }
 

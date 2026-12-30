@@ -2,7 +2,7 @@
  * What "Plan it" says and offers to take back, the same on Meals and on Today (docs/specs/recipe-ideas.md 5.1). The
  * screen passes `plan` and `undo` of useSuggestions and its own toast.
  */
-import type { MealRecord } from '../db/rows'
+import type { MealRecord, PantryItemRecord } from '../db/rows'
 import { logError } from '../logger'
 import type { PlanIdeaResult } from './plan-idea'
 import type { IdeaDay } from './suggestions'
@@ -49,5 +49,47 @@ export async function planAndTell({ idea, when, dinnerName, plan, undo, showToas
     logError('ideas', err, { op: 'plan' })
     done?.()
     showToast({ text: 'Could not save the meal. Please try again.' })
+  }
+}
+
+export interface UsedUpAndTell {
+  leftover: { id: string; dish: string }
+  /** Resolves the item that was removed, null when there is none any more, 'busy' for a second tap. */
+  markUsedUp: (id: string) => Promise<PantryItemRecord | null | 'busy'>
+  putBack: (item: PantryItemRecord) => Promise<void>
+  showToast: (toast: { text: string; undo?: () => void }) => void
+  /** Called before the toast, unless another change is at work: a sheet closes here. */
+  done?: () => void
+}
+
+/** "Used up" on leftovers, the same on Meals, on Today and on "What can I make?", with its Undo. */
+export async function usedUpAndTell({ leftover, markUsedUp, putBack, showToast, done }: UsedUpAndTell): Promise<void> {
+  try {
+    const removed = await markUsedUp(leftover.id)
+    if (removed === 'busy') return
+    done?.()
+    if (!removed) {
+      showToast({ text: notPlannedText('used_up', leftover.dish, '', 'today') })
+      return
+    }
+    let undoing = false
+    showToast({
+      text: `${leftover.dish} is used up.`,
+      undo: () => {
+        if (undoing) return
+        undoing = true
+        putBack(removed).then(
+          () => showToast({ text: `${leftover.dish} is back.` }),
+          (err) => {
+            logError('ideas', err, { op: 'put-back' })
+            showToast({ text: 'Could not undo. Please try again.' })
+          }
+        )
+      },
+    })
+  } catch (err) {
+    logError('ideas', err, { op: 'use-up' })
+    done?.()
+    showToast({ text: 'Could not remove the leftovers. Please try again.' })
   }
 }
