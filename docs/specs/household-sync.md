@@ -31,7 +31,7 @@ Non-goals (for this design):
 - Field-level or character-level merging. Last write wins per row, as issue #244 suggests.
 - Syncing device settings (theme, screensaver, notification preferences, the chosen device calendars, the Kroger connection, the "who am I" choice). See section 10.
 - Copying EventKit device calendar events. They are not OpenSlate rows (`docs/specs/eventkit-sync.md`); each device shows its own iPadOS accounts.
-- Background sync while the app is closed (v1 syncs while the app is open; the wall iPad is always open). Silent push is listed as a later option in section 19.
+- Background sync while the app is closed (v1 syncs while the app is open; the wall iPad is always open). The one exception came with Siri: one run after a write by voice (8.8). Silent push is listed as a later option in section 19.
 - More than one household per device. `households` is a singleton table (`singleton ... UNIQUE CHECK (singleton = 1)`).
 
 ## 3. Options compared
@@ -536,7 +536,13 @@ Nothing runs unless kv `sync.enabled` is `1` on this device (G1). When it is:
 - Never while a backup, restore, erase, join or photo import holds its lock (`lib/backup/busy.ts`, `lib/photo-import-lock.ts`). A cycle already running when one of them starts is stopped by the sync epoch (8.10).
 - Retries back off exponentially up to 15 minutes, and always wait at least the `retryAfterSeconds` CloudKit returns, up to one hour. The backoff holds back the timer and local writes only: the return to the foreground runs at once, so a device back on a network after a run of failures syncs as soon as it is opened (#331). The only exception is a return within 5 seconds of a failed run, which sets the backoff timer again instead, so going back and forth during an outage starts no burst of failing runs (#341). CloudKit's own wait is kept in `sync.status.retryAt`, capped at one hour ahead when it is written, and it holds back every run, the foreground and Sync now included. A `retryAt` more than an hour ahead can therefore only mean that the device clock was moved back after it was written, and it is ignored. An answer that never came (`responseLost`) is retried exactly as no network (`networkUnavailable`) is (8.9): the phase 3 runtime (#279) must not pause, show an error of its own or retry it differently. The engine tells the two apart only for `sync.inflight` (8.3, rule 4).
 
-No background task and no silent push in v1. The phone syncs when OpenSlate is opened on it.
+No silent push and no regular sync in the background in v1. The phone syncs when OpenSlate is opened on it, with one exception (#561):
+
+- **After a write by voice while the app is not on the screen, one run** (`SyncRuntime.syncOffScreen`), within a background task of iOS. It is a run of the same scheduler, so everything above holds for it: one run at a time, `sync.enabled`, the locks and `retryAt`. The copied-device check of the start comes first, also when iOS has started the app without a screen. No timer is set, and an invitation is not taken until the app is on the screen.
+- **It moves rows only.** Its engine is made without this device's files, so photos and pictures wait for the next run on the screen. It does nothing while `sync.upload` exists: a first upload or a Replace goes on when the app is opened.
+- **It can be cut off anywhere.** For the database that is the same as an app that is closed in the middle of a cycle. Each step is a transaction that checks the epoch (8.10). The change log keeps an entry until iCloud has confirmed it, the change token moves only together with the rows that were applied, and a save whose answer was lost is recognised by its stamp in `sync.inflight` (8.3, rule 4). The next run therefore does the rest, and nothing is lost or doubled.
+
+What starts it is described in `docs/specs/smart-home.md`, 5.5.
 
 ### 8.9 Errors and recovery
 

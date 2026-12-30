@@ -249,6 +249,20 @@ describe('a build with household sync, sync off', () => {
   })
 })
 
+describe('a start that failed (#561)', () => {
+  it('without a screen, does not leave the screen that comes later without sync', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    state.native = spyModule(true).mod
+    state.db = await freshDb()
+    loaded = await load()
+    getDb.mockRejectedValueOnce(new Error('unable to open database file'))
+    await loaded.runtimeModule.syncAfterVoiceWrite()
+    expect(loaded.runtimeModule.householdSyncRuntime()).toBeNull()
+    expect(await loaded.runtimeModule.startHouseholdSync()).not.toBeNull()
+    vi.mocked(console.error).mockRestore()
+  })
+})
+
 describe('a build with household sync: what counts as a return to the foreground (#341 N2)', () => {
   it("only 'active' after the background (through 'inactive' or not); 'inactive' and back (Face ID, Control Center) is not one", async () => {
     const spy = spyModule(true)

@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2) and the first Siri actions with their settings page (S5, section 5.4). There are no phrases for events, today and dinner yet: they are the work of S7. S5 has not been tried on a real device yet. What is not described in sections 5.1 to 5.4 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4) and the sync after a write by voice (S6, section 5.5). There are no phrases for events, today and dinner yet: they are the work of S7. S5 and S6 have not been tried on a real device yet. What is not described in sections 5.1 to 5.5 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -107,11 +107,11 @@ An intent has 30 seconds [22]. Our limit is much lower and is set by the measure
 
 ### 4.5 The other devices of the household
 
-Sync runs only while the app is open, and PRIVACY.md says so. An item that is spoken to a locked iPhone would therefore reach the wall iPad only after somebody opens OpenSlate on the phone. For the main use, that is not good enough.
+Built as section 5.5 describes. Before, sync ran only while the app was open. An item that is spoken to a locked iPhone would then reach the wall iPad only after somebody opens OpenSlate on the phone. For the main use, that is not good enough.
 
-Proposal: a **write by voice**, and only that, is followed by one sync run through `syncNow()` of the existing runtime, protected by a background task of iOS. It starts after Siri's answer, so that a slow network never delays the answer. If iOS ends it early, the normal sync finishes the work later. The sync marker in the Keychain is already readable on a locked device after the first unlock. The wall iPad asks iCloud about once a minute, or every five minutes while the screensaver or sleep mode is on, so the item appears there within that time.
+The proposal was: a **write by voice**, and only that, is followed by one sync run through `syncNow()` of the existing runtime, protected by a background task of iOS. It starts after Siri's answer, so that a slow network never delays the answer. If iOS ends it early, the normal sync finishes the work later. The sync marker in the Keychain is already readable on a locked device after the first unlock. The wall iPad asks iCloud about once a minute, or every five minutes while the screensaver or sleep mode is on, so the item appears there within that time.
 
-This changes a promise in PRIVACY.md ("never in the background"), so it is an open decision (section 15) and the text changes in the same pull request.
+This changed a promise in PRIVACY.md ("never in the background"), so it was a decision for the owner (section 15, number 2), and the text changed in the same pull request.
 
 ### 4.6 Locked devices
 
@@ -263,6 +263,18 @@ All of these are rules and not certainties. The confirmation therefore always sa
 - **Nothing heard** (an empty text) is answered with "I didn't hear what to add." and is not kept, so that no card asks about it.
 - **Settings, Tasks & meals, Siri,** from iOS 17 on: the same phrases (a test compares them with the Swift file), a button to the Shortcuts app, what a HomePod needs, and every command that waits for a person, with the card of 5.2. It asks for no PIN, like that card. The setting "Say calendar and meals out loud" comes with S7.
 - **Not decided by a build in a simulator:** Siri by voice, a HomePod, a locked device and the wall iPad. They are section 13.
+
+### 5.5 What the sync after a write by voice decided (S6)
+
+- **When.** After a command that wrote something, when Siri has the answer and the reminders are planned. Nothing is started by a question, a refused command, one that has to wait, one that was done before, or one that a person adds on the card. With sharing off, `sync.enabled` is the only thing that is read, and the sync code is not loaded.
+- **On the screen** the write asks for a normal run about 3 seconds later, like any other change, and that is enough. When the app leaves the screen within 5 seconds of the command, the run is started at once instead.
+- **One runtime.** `components/commands/voiceSync.ts` calls `syncOffScreen` of the runtime that the screen uses. When iOS has started the app for the command, the runtime starts then, and a screen that comes later gets the same one. What the run does and leaves out is in `docs/specs/household-sync.md`, 8.8.
+- **Several commands.** A command that comes during a run gets one more run after it, however many come. There are never two at once.
+- **Time.** Each command asks iOS for time before its own has ended. JavaScript waits at most 20 seconds for the run. Together with at most 5 seconds for the reminders, that is less than the 30 seconds or so that iOS gives. If iOS wants to end it earlier, the handler of the background task in Swift ends it. Then the app is suspended, and the run goes on or fails when the app runs again.
+- **The app is opened during the run.** The return to the screen asks for a run, as always. It follows when the first one has ended, with the photos, and the regular timer starts after it.
+- **A locked device.** After the first unlock everything that the run needs can be read. The database has the usual protection of iOS (until the first unlock), and the marker of the copied-device check is saved as `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`. Files of photos are not touched. If the marker cannot be read, the run ends before the first contact with iCloud, changes no device identifier, and leaves everything to the next normal run.
+- **Known limit.** If iOS suspended the app in the middle of an earlier run, a new command first waits for that run to end. It may then be sent only by the next run.
+- **Not decided by tests:** whether iCloud answers in time on a locked device, and how long a run takes there. That needs both devices (section 13).
 
 ## 6. Who may do what
 
@@ -659,7 +671,7 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 The recommended answer is used unless the owner says otherwise.
 
 1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Recommended: no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
-2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Recommended: yes. Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy will say so.
+2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Decided: yes (S6, section 5.5). Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy says so.
 3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone.
 
 ## 16. Sources

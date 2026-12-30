@@ -23,7 +23,7 @@ file.
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **168** | see below |
-| Description | 4,000 chars | **3,640** | see below |
+| Description | 4,000 chars | **3,685** | see below |
 | Keywords | 100 **bytes** | **97** | see below |
 | What's New | 4,000 chars | **154** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
@@ -74,7 +74,7 @@ THE WEEK'S MEALS
 Let Plan my week suggest meals from your own recipes, swap what you don't like, and add the ingredients to a shopping list. Start with the starter recipes, or add yours by typing, pasting, from a web page or from a photo of a recipe card. "What can I make?" finds recipes for what you have in the kitchen: pick it, type it or say it. Speech is turned into text on your device, and the sound is never stored or sent.
 
 SHARE THE HOUSEHOLD (OPTIONAL)
-Turn on Household sharing to keep your iPhone and iPad in step through your own iCloud, and invite the other parent to the same household. Only the people you invite can open it. OpenSlate cannot see it. Needs iCloud on each device; changes travel while the app is open.
+Turn on Household sharing to keep your iPhone and iPad in step through your own iCloud, and invite the other parent to the same household. Only the people you invite can open it. OpenSlate cannot see it. Needs iCloud on each device; changes travel while the app is open, and right after you add something with Siri.
 
 ON THE KITCHEN COUNTER
 Leave an iPad where everyone can see it. Turn on the Today screen to see the day's events, chores and dinner. When nobody is using it, a screensaver shows the time and your family photos, and sleep mode dims it overnight. A PIN keeps settings and reward approvals for grown-ups.
