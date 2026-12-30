@@ -4,6 +4,7 @@ import { useSegments } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useIdle } from '../../hooks/useIdle'
 import { useKeepScreenOn } from '../../hooks/useKeepScreenOn'
+import { useReturnHome } from '../../hooks/useReturnHome'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
 import { useSleepMode } from '../../hooks/useSleepMode'
 import { useSleepOverlay } from '../../hooks/useSleepOverlay'
@@ -92,6 +93,9 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
     else presentation.overlayHidden()
   }, [overlayUp])
 
+  // After five minutes under either overlay the app goes back to Today, where that is on.
+  const touchedApp = useReturnHome({ covered: wiring.mounted || sleepOverlay.covering, sleeping: sleepOverlay.covering, ready: household !== null })
+
   return (
     <ScreensaverContext.Provider value={controls}>
       <View
@@ -99,6 +103,7 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
         {...touchCapture(() => {
           idle.onTouch()
           sleep.onTouch()
+          touchedApp()
         })}
       >
         {children}

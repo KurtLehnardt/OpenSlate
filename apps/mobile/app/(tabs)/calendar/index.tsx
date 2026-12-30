@@ -16,6 +16,7 @@ import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
 import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
+import { useOnReturnHome } from '../../../hooks/useReturnHome'
 import { useTodaySettings } from '../../../hooks/useTodaySettings'
 import { useSaveNewEvent } from '../../../hooks/useSaveNewEvent'
 import { HeldCommands } from '../../../components/commands/HeldCommands'
@@ -120,6 +121,16 @@ export default function CalendarScreen() {
   const [offer, setOffer] = useState<NewEventOffer | null>(null)
   const shownWeek = currentWeekStart.getTime()
   useEffect(() => setOffer(null), [viewType, shownWeek, showEventForm])
+  // The app went back to Today by itself: whoever opens the calendar next finds today, in the view it had.
+  const backToToday = useCallback(() => {
+    const now = new Date()
+    keptDay.current = null
+    setSelectedDate(now)
+    setCurrentMonth(now)
+    setWeekDay(now)
+    setOffer(null)
+  }, [])
+  useOnReturnHome(backToToday)
   const handleSelectSlot = useCallback((date: Date, hour: number) => {
     setSelectedDate(date)
     setOffer({ day: formatDateForInput(date), hour })

@@ -11,6 +11,8 @@ export const SLEEP_YIELD_FALLBACK_MS = 3000
 export interface SleepOverlayGate {
   /** The dark Modal should be on screen: it is wanted and nothing else is presented. */
   visible: boolean
+  /** The dark Modal is up, or comes up as soon as the screensaver before it has gone. */
+  covering: boolean
   /** Something else needs the screen (a notification link, the PIN prompt): take the dark screen down WITHOUT waking. */
   yieldToOthers: () => void
 }
@@ -61,5 +63,5 @@ export function useSleepOverlay(wanted: boolean): SleepOverlayGate {
   mine.current = input
   const visible = usePresented(input)
   const yieldToOthers = useCallback(() => setYielded(true), [])
-  return { visible, yieldToOthers }
+  return { visible, covering: input, yieldToOthers }
 }

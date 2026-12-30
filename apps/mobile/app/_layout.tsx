@@ -13,6 +13,7 @@ import { useWeatherAutoRefresh } from '../hooks/useWeather'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
+import { linkArrived } from '../hooks/useReturnHome'
 import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
 import { useHouseholdSyncStart } from '../hooks/useHouseholdSync'
 import { useHouseholdJoinPrompt } from '../hooks/useHouseholdSyncFlags'
@@ -161,7 +162,9 @@ function RootLayoutInner() {
       sleepControl.wake()
       // A deep link can open a modal route, which iOS refuses while the screensaver overlay is up: that
       // request takes the overlay down first and navigates after it is gone.
-      if (target) presentation.requestPresent(() => router.push(target as never))
+      if (!target) return
+      linkArrived()
+      presentation.requestPresent(() => router.push(target as never))
     })
     return () => {
       responseListener.remove()
@@ -181,6 +184,7 @@ function RootLayoutInner() {
       // The app was opened by a notification tap: wake the dark screen like a tap on it (it would be dark again in 3 s).
       if (target) {
         sleepControl.wake()
+        linkArrived()
         presentation.requestPresent(() => router.push(target as never))
       }
     } catch (err) {

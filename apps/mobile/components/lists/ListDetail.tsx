@@ -21,6 +21,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
 import { useKrogerLabs } from '../../hooks/useKrogerLabs';
+import { useUnsavedInput } from '../../hooks/useUnsavedInput';
 import { entryVisible } from '../../lib/grocery/kroger/entry';
 import {
   useAddItem,
@@ -127,6 +128,7 @@ export function ListDetail({ id, embedded = false, onDeleted, focusAdd = false, 
   const krogerLabsOn = useKrogerLabs();
 
   const [newItemText, setNewItemText] = useState('');
+  useUnsavedInput(newItemText.trim() !== '');
   // The Edit list dialog: what it opened with and what it holds now; null while closed.
   const [edit, setEdit] = useState<{ opened: ListDraft; draft: ListDraft } | null>(null);
   const saving = useRef(false);

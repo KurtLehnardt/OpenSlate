@@ -332,7 +332,11 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     },
     async openLink(href) {
       const { store } = current()
-      await act(async () => store.openLink(href))
+      await act(async () => {
+        const url = `skylite://${typeof href === 'string' ? href : href.pathname}`
+        for (const listener of [...w.linkListeners]) listener({ url })
+        store.openLink(href)
+      })
       await waitForIdle()
     },
     route: () => current().store.route(),

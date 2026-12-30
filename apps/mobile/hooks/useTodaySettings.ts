@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
 import {
+  goesBackToToday,
   OPEN_ON_CALENDAR,
   owesTodayNotice,
   showsToday,
@@ -20,27 +21,33 @@ import { isPadDevice } from './useDeviceMode'
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
 export const TODAY_DEVICE_KEY = ['today-device'] as const
 
-const shown = (device: TodayDevice) => ({ show: showsToday(device), start: startsOnToday(device), notice: owesTodayNotice(device) })
+const shown = (device: TodayDevice) => ({
+  show: showsToday(device),
+  start: startsOnToday(device),
+  goBack: goesBackToToday(device),
+  notice: owesTodayNotice(device),
+})
 
 /**
- * Whether this device shows the Today tab, opens on it and still owes the notice about that (docs/specs/today-screen.md
- * 5 and 6; kv, this device only). HouseholdContext reads it before the first screen. Until then all are false and
- * `loading` is true. On a device that is not offered Today nothing is read.
+ * Whether this device shows the Today tab, opens on it, goes back to it and still owes the notice about the start
+ * (docs/specs/today-screen.md 5 to 7; kv, this device only). HouseholdContext reads it before the first screen. Until then all are false and
+ * `loading` is true. On a device that is not offered Today nothing is read, nor while `enabled` is false.
  */
-export function useTodaySettings(): { show: boolean; start: boolean; notice: boolean; loading: boolean } {
+export function useTodaySettings(enabled = true): { show: boolean; start: boolean; goBack: boolean; notice: boolean; loading: boolean } {
   const offered = isPadDevice()
   // The selected object keeps its identity while its values do, so a caller is drawn again only when one of them changes.
   const query = useQuery({
     queryKey: TODAY_DEVICE_KEY,
     queryFn: async () => loadTodayDevice(await getDb(), { isPad: offered }),
-    enabled: offered,
+    enabled: offered && enabled,
     placeholderData: WITHOUT_TODAY,
     select: shown,
   })
-  const { show, start, notice } = offered && query.data ? query.data : shown(WITHOUT_TODAY)
+  const { show, start, goBack, notice } = offered && query.data ? query.data : shown(WITHOUT_TODAY)
   return {
     show,
     start,
+    goBack,
     notice,
     get loading() {
       return offered && query.isPlaceholderData
