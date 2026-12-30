@@ -17,6 +17,7 @@ import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
 import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
+import { useTodaySettings } from '../../../hooks/useTodaySettings'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import { HeldCommands } from '../../../components/commands/HeldCommands'
 import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
@@ -247,6 +248,7 @@ export default function CalendarScreen() {
   )
   const createEvent = useCreateEvent()
   const queryClient = useQueryClient()
+  const today = useTodaySettings()
   const { targets, defaultId } = useCalendarTargets()
 
   /**
@@ -410,7 +412,8 @@ export default function CalendarScreen() {
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
     <View style={styles.container}>
-      <HeldCommands />
+      {/* On the first screen only. Today has it when it is on. */}
+      {today.show || today.loading ? null : <HeldCommands />}
       {/* View Switcher, capped at 480pt and centred. The weather chip sits at the right edge when
           there is room for it on both sides of the switcher, and on a row of its own below when
           there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}

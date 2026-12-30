@@ -151,8 +151,6 @@ export interface SyncEngineOptions {
   maxGroup?: number
   /** The join's busy lock (lib/backup/busy.ts, job 'join'). */
   joinLock?: { tryStart(): boolean; end(): void }
-  /** Called directly before a join replaces the data of this device, under the lock. When it throws, nothing is replaced. */
-  beforeReplace?: () => void
   /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
   onFold?: (fold: Fold) => void
   /** Called after a commit for each override edit that took, or kept, a master it could not compare (8.3, #347; tests count them). */
@@ -197,7 +195,8 @@ export type TurnOnResult =
   | { kind: 'conflict' }
 
 export type JoinResult =
-  | { kind: 'joined'; quarantined: number }
+  /** `commandsLeft`: commands from Siri that the question mentioned could not be deleted (set by the runtime). */
+  | { kind: 'joined'; quarantined: number; commandsLeft?: true }
   | { kind: 'busy' }
   /** Cancelled or turned off during the join: nothing was written. */
   | { kind: 'cancelled' }
@@ -209,6 +208,14 @@ export type JoinResult =
   | { kind: 'changed' }
   /** The person was asked about a device with no household, and it has one by now (a restore finished meanwhile): nothing was written (#479). */
   | { kind: 'household_here' }
+
+export interface JoinOptions {
+  householdId?: string | null
+  stopped?: boolean
+  expectNoHousehold?: boolean
+  /** Called when the data of this device has been replaced, still under the lock, and in no other case. It must not throw. */
+  onReplaced?: () => void
+}
 
 interface Ctx {
   epoch: string
@@ -393,7 +400,6 @@ export class SyncEngine {
   private readonly pageSize: number
   private readonly maxGroup: number
   private readonly joinLock: { tryStart(): boolean; end(): void }
-  private readonly beforeReplace: () => void
   private readonly onFold: (fold: Fold) => void
   private readonly onMasterChoice: (choice: MasterChoice) => void
   private deviceIdCache: string | null = null
@@ -416,7 +422,6 @@ export class SyncEngine {
     this.pageSize = opts.pageSize ?? PAGE_SIZE
     this.maxGroup = opts.maxGroup ?? MAX_GROUP
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
-    this.beforeReplace = opts.beforeReplace ?? (() => undefined)
     this.onFold = opts.onFold ?? (() => undefined)
     this.onMasterChoice = opts.onMasterChoice ?? (() => undefined)
     this.files = opts.files
@@ -3388,7 +3393,7 @@ export class SyncEngine {
    * With `stopped` (7.2 step 4, #432) the household may be one whose upload stopped before it finished. This device
    * takes that upload over before it changes anything here, and finishes it after the join, with nothing deleted.
    */
-  async join(zone: ZoneRef, opts: { householdId?: string | null; stopped?: boolean; expectNoHousehold?: boolean } = {}): Promise<JoinResult> {
+  async join(zone: ZoneRef, opts: JoinOptions = {}): Promise<JoinResult> {
     if (!this.joinLock.tryStart()) return { kind: 'busy' }
     const token = newEpoch()
     // A household that came since the question would go with no warning, backup or PIN (#479).
@@ -3477,8 +3482,6 @@ export class SyncEngine {
           await writeStatus(t, { lastSuccessAt: this.nowIso(), ...(await this.counts(t)) })
           return r
         })
-      await stillOurs()
-      this.beforeReplace()
       let res: ApplyResult | 'household_here' | null
       try {
         res = await attempt()
@@ -3488,6 +3491,7 @@ export class SyncEngine {
       }
       if (res === null) return { kind: 'cancelled' }
       if (res === 'household_here') return { kind: 'household_here' }
+      opts.onReplaced?.()
       for (const f of res.folds) this.onFold(f)
       for (const c of res.masterChoices) this.onMasterChoice(c)
       this.emitAll()

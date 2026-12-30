@@ -36,7 +36,7 @@ export function HeldCommands() {
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <View style={styles.words}>
-        <Text style={[styles.question, { color: colors.textPrimary }]}>{first.question}</Text>
+        <Text style={[styles.question, { color: colors.textPrimary }]} numberOfLines={3}>{first.question}</Text>
         <Text style={[styles.detail, { color: colors.textSecondary }]}>{details.filter(Boolean).join(' ')}</Text>
       </View>
       <View style={styles.actions}>

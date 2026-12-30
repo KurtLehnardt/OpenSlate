@@ -15,8 +15,9 @@ const add = (items: string) => ({ kind: 'grocery.add', items })
 describe('describeHeld', () => {
   it.each([
     ['milk', 9, 'Add milk?', 'You said this 9 days ago.'],
-    ['Milk and eggs', 1, 'Add milk and eggs?', 'You said this yesterday.'],
-    ['a, b, c, d, e, f, g', 0, 'Add a, b, c, d, e and 2 more?', 'You said this today.'],
+    ['Milk and eggs', 1, 'Add 2 things: milk and eggs?', 'You said this yesterday.'],
+    ['a, b, c, d, e, f, g', 0, 'Add 7 things: a, b, c, d, e and 2 more?', 'You said this today.'],
+    ['mac and cheese', 2, 'Add one thing: mac and cheese?', 'You said this 2 days ago.'],
     ['milk', -3, 'Add milk?', 'You said this today.'],
   ])('%s, %i days ago', (items, days, question, when) => {
     expect(describeHeld(file(add(items), days), NOW)).toEqual({ id: ID, question, when, canAdd: true })

@@ -2,7 +2,9 @@
 import { expect, it } from 'vitest'
 import { fakeQueue } from '../../lib/commands/testing/native-queue'
 import type { CommandsModule } from '../../modules/openslate-commands'
+import { saveTodaySettings } from '../../lib/today/store'
 import { renderApp } from '../harness/app'
+import { seedHousehold } from '../harness/seed'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const said = (n: number, command: object, createdAt: string) =>
@@ -34,5 +36,31 @@ it('an old command is asked about; Add adds it, Discard and OK take it away, and
   expect(app.screen.has('Something you said could not be read.')).toBe(false)
   expect(queue.files).toEqual([])
   expect(app.db.all('SELECT text FROM list_items')).toHaveLength(1)
+  stop()
+})
+
+it('with Today on, the card is there and on Lists, and not on Calendar', async () => {
+  const queue = fakeQueue()
+  const items = Array.from({ length: 30 }, (_, n) => `number ${n} of a very long list that somebody said in one breath`).join(', ')
+  queue.put(id(1), said(1, { kind: 'grocery.add', items }, '2026-11-22T14:00:00Z'))
+  const app = await renderApp({
+    seed: async (ctx) => {
+      await seedHousehold(ctx)
+      await saveTodaySettings(ctx.driver, { show: true })
+    },
+  })
+  const { startCommandRuntime } = await import('../../components/commands/commandRuntime')
+  const stop = startCommandRuntime(queue as unknown as CommandsModule)
+  await app.waitForIdle()
+  // Hidden tabs are not counted.
+  const cards = () => (app.screen.has('Discard') ? app.screen.getAllByLabel('Discard').length : 0)
+  expect(app.route().pathname).toBe('/calendar')
+  expect(cards()).toBe(0)
+  await app.press('Today tab')
+  expect(cards()).toBe(1)
+  // The number comes first, because the end of a long question is cut off.
+  expect(app.screen.getAllByText(/^Add 30 things: number 0 /)).toHaveLength(1)
+  await app.press('Lists tab')
+  expect(cards()).toBe(1)
   stop()
 })

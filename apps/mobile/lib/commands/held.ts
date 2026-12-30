@@ -1,6 +1,6 @@
 /** The words for the commands that a person has to see in the app: what to decide about, and what can never be done. */
 import { readEnvelope } from './envelope'
-import { cutText, joinSpoken, SPOKEN_NAMES, spokenName } from './sentences'
+import { countToHear, cutText, joinSpoken, SPOKEN_NAMES, spokenName } from './sentences'
 import { splitItems } from './split'
 
 /** A command that was held back, as the native queue lists it. Without `text` the file could not be read. */
@@ -51,7 +51,9 @@ function question(file: HeldFile, raw: Record<string, unknown>): string | null {
   if (command.kind !== 'grocery.add' || typeof command.items !== 'string') return `Add “${saidIn(raw) ?? '…'}”?`
   const items = splitItems(command.items)
   const more = items.length - SPOKEN_NAMES
-  return `Add ${joinSpoken([...items.slice(0, SPOKEN_NAMES).map(spokenName), ...(more > 0 ? [`${more} more`] : [])])}?`
+  const names = joinSpoken([...items.slice(0, SPOKEN_NAMES).map(spokenName), ...(more > 0 ? [`${more} more`] : [])])
+  const count = countToHear(items, names)
+  return count ? `Add ${count}: ${names}?` : `Add ${names}?`
 }
 
 export function describeHeld(file: HeldFile, now: number): HeldCommand {
@@ -67,6 +69,9 @@ export function describeHeld(file: HeldFile, now: number): HeldCommand {
     canAdd: asked !== null,
   }
 }
+
+/** Said after the data was replaced, when the files of those commands could not be deleted. */
+export const COMMANDS_LEFT = 'Something you told Siri before could not be deleted, so it may still be added.'
 
 /** For the question before the data of the device is replaced or erased. Empty when nothing waits. */
 export function waitingNote(count: number): string {

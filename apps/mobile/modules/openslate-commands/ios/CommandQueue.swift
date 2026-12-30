@@ -29,7 +29,7 @@ public final class CommandQueue: @unchecked Sendable {
   static let maxFiles = 200
   static let maxAside = 20
   /// Starts of a command from the queue that never ended, because the app ended each time. Then a person is asked.
-  static let maxTries = 5
+  static let maxTries = 2
   private static let lastNumber = 999_999_999_999
 
   private let root: URL
@@ -83,8 +83,9 @@ public final class CommandQueue: @unchecked Sendable {
       close(probe)
       return true
     }
-    // Any other reason, such as a full disk, is not the lock.
-    return errno != EPERM && errno != EACCES
+    // ENOENT: the folder is not there and could not be made, so nothing can be saved in it either. Any other reason, such
+    // as a full disk, is not the lock.
+    return ![EPERM, EACCES, ENOENT].contains(errno)
   }
 
   // MARK: - Names
@@ -242,19 +243,20 @@ public final class CommandQueue: @unchecked Sendable {
     if let entry = find(id), entry.place != .waiting { try? files.removeItem(at: entry.url) }
   }
 
-  /// How many commands would still be done.
-  func count() -> Int {
+  /// The commands that would still be done, now or after a person was asked.
+  func undone() -> [String] {
     lock.lock()
     defer { lock.unlock() }
-    return entries(.waiting).count + entries(.ask).count
+    return (entries(.waiting) + entries(.ask)).map(\.id)
   }
 
-  /// Before the data of the household is replaced or erased. False when something is still there.
-  func clear() -> Bool {
+  /// Deletes these commands, wherever they are, because the household that they were said about is replaced or erased.
+  /// Any other command stays. False when one of them is still there.
+  func clear(_ ids: [String]) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    for url in Place.allCases.map(folder) + [drafts] { try? files.removeItem(at: url) }
-    prepare()
-    return Place.allCases.allSatisfy { names($0).isEmpty }
+    let gone = Set(ids)
+    let all = Place.allCases.flatMap(entries).filter { gone.contains($0.id) }
+    return all.reduce(true) { done, entry in (try? files.removeItem(at: entry.url)) != nil && done }
   }
 }

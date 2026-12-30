@@ -7,7 +7,8 @@
  *    - after words that only describe what follows: "red and green peppers", "small and large eggs";
  *    - in an amount: "one and a half pounds", "a pound and a half of beef", "one hundred and fifty grams";
  *    - in what a product is free of: "peanut and tree nut free granola". Split, it would put peanut on the list. Here a comma
- *      does not separate either: "nut, dairy and gluten free bread".
+ *      does not separate either: "nut, dairy and gluten free bread". "Milk" is mostly bought by itself, so it belongs to
+ *      such a list only when the list has begun already: "nut, milk and egg free cake".
  * 3. "&" never separates: it is written in names, and somebody who lists things says "and".
  *
  * Nobody can be sure whether "macaroni and cheese" was one thing or two, and the names sound the same both ways. So the
@@ -40,9 +41,14 @@ const ONLY_FREE_OF = new Set(
 )
 /**
  * These are hardly ever bought by this name alone. They count only when they stand alone: "ground wheat and gluten free bread"
- * is two things. What is mostly bought by itself is not here, so "milk and gluten free bread" is two things too.
+ * is two things.
  */
 const ALSO_FREE_OF = new Set('fat wheat grain oat sesame shellfish alcohol'.split(' '))
+/**
+ * These are mostly bought by this name, so "milk and gluten free bread" is two things. After a word of ONLY_FREE_OF they are
+ * one more that the product is free of. Splitting there would put on the list what somebody must not eat.
+ */
+const BOUGHT_TOO = new Set('milk sugar salt corn yeast coconut mustard celery fish meat pork'.split(' '))
 
 const isNumber = (word: string | undefined): boolean => word !== undefined && (/^\d+$/.test(word) || NUMBERS.has(word))
 const isFraction = (word: string | undefined): boolean => word !== undefined && (/^(?:\d\/\d+|[¼-¾⅐-⅞])$/.test(word) || FRACTIONS.has(word))
@@ -71,10 +77,32 @@ function saysFreeOf(words: readonly string[]): boolean {
   return near.some((w, i) => /.-free$/.test(w) || (i > 0 && (w === 'free' || w === 'less') && near[i + 1] !== 'range'))
 }
 
-/** The words, the beginning of an item, name only what something can be free of. */
-function namesFreeOf(words: readonly string[]): boolean {
-  const said = words.filter((w) => !isArticle(w) && w !== 'and')
-  return ONLY_FREE_OF.has(said[said.length - 1]) || (said.length === 1 && ALSO_FREE_OF.has(said[0]))
+/** `parts` are the words between the commas and the "and"s of the beginning of an item. They name only what something can be free of. */
+function namesFreeOf(parts: readonly (readonly string[])[]): boolean {
+  const said = parts.map((words) => words.filter((w) => !isArticle(w))).filter((words) => words.length > 0)
+  const last = said[said.length - 1] ?? []
+  const isOnly = (words: readonly string[]) => ONLY_FREE_OF.has(words[words.length - 1])
+  if (isOnly(last)) return true
+  if (last.length !== 1) return false
+  const begun = said.slice(0, -1).some(isOnly)
+  return begun ? ALSO_FREE_OF.has(last[0]) || BOUGHT_TOO.has(last[0]) : said.length === 1 && ALSO_FREE_OF.has(last[0])
+}
+
+/** The words between the commas and the "and"s. */
+function partsOf(said: readonly string[]): string[][] {
+  const parts: string[][] = [[]]
+  for (const word of said) {
+    if (plain(word) !== 'and') parts[parts.length - 1].push(plain(word))
+    if (plain(word) === 'and' || word.endsWith(',')) parts.push([])
+  }
+  return parts
+}
+
+/** What follows an "and" goes on with the list `begun`: "gluten free bread", or one more name, "and" and the same again. */
+function goesOnFreeOf(begun: readonly string[][], rest: readonly string[]): boolean {
+  if (saysFreeOf(rest)) return namesFreeOf(begun)
+  const and = rest.indexOf('and')
+  return and > 0 && namesFreeOf(begun) && goesOnFreeOf([...begun, ...partsOf(rest.slice(0, and))], rest.slice(and + 1))
 }
 
 /** The places of an "and" that is part of a name of the list. */
@@ -103,7 +131,7 @@ function splitAtAnd(part: string): string[] {
     const next = words[at + 1]
     if (before.length > 0 && next !== undefined) {
       const described = before.some(describes) && before.every((w) => describes(w) || isNumber(w) || isArticle(w) || w === 'and')
-      if (described || inAmount(words, at) || (namesFreeOf(before) && saysFreeOf(words.slice(at + 1)))) return
+      if (described || inAmount(words, at) || goesOnFreeOf(partsOf(said.slice(from, at)), words.slice(at + 1))) return
     }
     items.push(said.slice(from, at).join(' '))
     from = at + 1
@@ -114,14 +142,20 @@ function splitAtAnd(part: string): string[] {
 /** Puts "nut, dairy and gluten free bread" together again. */
 function joinFreeOf(parts: readonly string[]): string[] {
   const out: string[] = []
-  for (const part of [...parts].reverse()) {
-    const words = wordsOf(part).map(plain)
-    const next = out[0] === undefined ? [] : wordsOf(out[0]).map(plain)
-    // What follows is "and gluten free ...", or it names one more and goes on like that.
-    const and = next.indexOf('and')
-    const goesOn = and >= 0 && (and === 0 || namesFreeOf(next.slice(0, and))) && saysFreeOf(next.slice(and + 1))
-    if (goesOn && !words.includes('and') && ONLY_FREE_OF.has(words[words.length - 1])) out[0] = `${part.trim()}, ${out[0].trim()}`
-    else out.unshift(part)
+  for (let at = 0; at < parts.length; at++) {
+    // From here to the part with the "and": what stands between are names of such a list, one for each comma.
+    const end = parts.findIndex((part, i) => i > at && wordsOf(part).map(plain).includes('and'))
+    const words = wordsOf(parts[end] ?? '').map(plain)
+    const begun = end < 0 ? [] : parts.slice(at, end).map((part) => wordsOf(part).map(plain))
+    const and = words.indexOf('and')
+    // "nut, dairy, and gluten free bread": nothing stands before the "and".
+    const all = and > 0 ? [...begun, words.slice(0, and)] : begun
+    const isList = end >= 0 && all.every((_, i) => namesFreeOf(all.slice(0, i + 1))) && goesOnFreeOf(all, words.slice(and + 1))
+    if (!isList || !ONLY_FREE_OF.has(begun[0][begun[0].length - 1])) out.push(parts[at])
+    else {
+      out.push(parts.slice(at, end + 1).map((part) => part.trim()).join(', '))
+      at = end
+    }
   }
   return out
 }

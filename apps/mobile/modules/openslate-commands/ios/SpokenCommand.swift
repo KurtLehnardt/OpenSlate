@@ -70,13 +70,14 @@ public struct SpokenCommand {
     // JavaScript is not even started then: it would find a database that it cannot open.
     guard bridge.queue.isReadable() else { return Say.locked }
     guard let envelope = envelope(locked: locked) else { return Say.noAnswer }
+    // In this order: a pass over the queue that finds the file must also find that it is in the hands of this run.
+    let request = bridge.begin(id, payload: envelope)
     if adds { _ = bridge.queue.add(id, envelope) }
     start()
-    switch await bridge.ask("command", payload: envelope, command: id, limit: limit) {
+    switch await bridge.ask(request, limit: limit) {
     case .answered(let sentence): return sentence
     case .unsure: return Say.unsure
-    // Asked again here, because the queue can have been emptied in the meantime.
-    case .timedOut, .failed: return bridge.queue.holds(id) ? Say.saved : Say.noAnswer
+    case .timedOut(let saved), .failed(_, let saved): return saved ? Say.saved : Say.noAnswer
     }
   }
 }

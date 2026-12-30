@@ -110,6 +110,51 @@ describe('the queue is emptied', () => {
   })
 })
 
+describe('a command that was kept while the app stays on the screen (the iPad on the wall)', () => {
+  const minutes = async (n: number) => {
+    await vi.advanceTimersByTimeAsync(n * 60_000)
+  }
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  afterEach(() => void vi.useRealTimers())
+  const start = async () => {
+    app.state = 'active'
+    q.put(id(1), add(1, 'milk'))
+    app.getDb.mockRejectedValue(new Error('unable to open database file'))
+    runtime.startCommandRuntime(module)
+    await minutes(1)
+    expect(app.getDb).toHaveBeenCalledTimes(1)
+  }
+
+  it('is tried once more some minutes later', async () => {
+    await start()
+    app.getDb.mockImplementation(async () => db)
+    await minutes(5)
+    expect(await items()).toEqual(['Milk'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('and not again and again', async () => {
+    await start()
+    await minutes(60)
+    expect(app.getDb).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(q.waiting()).toEqual([id(1)])
+  })
+
+  it('there is no timer when nothing waits, and none in the background', async () => {
+    await start()
+    expect(vi.getTimerCount()).toBe(1)
+    app.state = 'background'
+    for (const fn of [...app.listeners]) fn('background')
+    expect(vi.getTimerCount()).toBe(0)
+    q.clear([id(1)])
+    app.state = 'active'
+    for (const fn of [...app.listeners]) fn('active')
+    await minutes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('what a person has to see', () => {
   it('changes only when something changed, and Discard takes it away', async () => {
     q.put(id(1), add(1, 'milk', '2026-01-01T10:00:00Z'))
@@ -131,18 +176,31 @@ describe('what a person has to see', () => {
 })
 
 describe('before the data is replaced', () => {
-  it('counts and deletes them, and stops the caller when something is left', () => {
+  it('deletes the commands of the question and no others, and says when one is left', () => {
     q.put(id(1), add(1, 'milk'))
+    q.put(id(2), add(2, 'eggs'), 'ask')
+    q.put(id(3), '{', 'aside')
     runtime.startCommandRuntime(module)
-    expect(runtime.waitingCommands.count()).toBe(1)
+    const asked = runtime.waitingCommands.ids()
+    expect(asked).toEqual([id(1), id(2)])
+    q.put(id(4), add(4, 'later'))
+    expect(runtime.waitingCommands.clear(asked)).toBe(true)
+    expect(q.files.map((f) => f.id)).toEqual([id(3), id(4)])
+    // After an erase nothing that was said before is left, also not on the card.
+    expect(runtime.waitingCommands.clear([], { withAside: true })).toBe(true)
+    expect(q.files.map((f) => f.id)).toEqual([id(4)])
     q.clear = () => false
-    expect(() => runtime.waitingCommands.clear()).toThrow('Nothing was changed.')
+    expect(runtime.waitingCommands.clear([id(4)])).toBe(false)
+    q.clear = () => {
+      throw new Error('gone')
+    }
+    expect(runtime.waitingCommands.clear([id(4)])).toBe(false)
   })
 
   it('a build without the native module has none', async () => {
     runtime.startCommandRuntime(null)
-    expect(runtime.waitingCommands.count()).toBe(0)
-    expect(() => runtime.waitingCommands.clear()).not.toThrow()
+    expect(runtime.waitingCommands.ids()).toEqual([])
+    expect(runtime.waitingCommands.clear([])).toBe(true)
     expect(await runtime.heldCommands.add(id(1))).toEqual({ done: false, sentence: "That didn't work. Nothing was changed." })
     expect(app.listeners.size).toBe(0)
   })

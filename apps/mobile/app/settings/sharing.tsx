@@ -314,7 +314,8 @@ export default function HouseholdSharingScreen() {
   const useHouseholdInICloud = (zone: ZoneRef, householdId: string | null, stopped = false) =>
     run('join', async () => {
       // Read now, not from the last view: the count of changes it loses, and whether it removes this device's photos.
-      const q = joinQuestion({ ...(await runtime.joinPreview(householdId)), stopped })
+      const impact = await runtime.joinPreview(householdId)
+      const q = joinQuestion({ ...impact, stopped })
       const pick = await ask(q.title, q.message, [
         { text: q.backUp, value: 'backup' },
         { text: 'Use the household in iCloud', value: 'join', destructive: true },
@@ -326,7 +327,7 @@ export default function HouseholdSharingScreen() {
       }
       if (pick !== 'join' || !(await mayAct('Use the household in iCloud'))) return
       // The household the question was about: another one in iCloud by now answers 'changed', and nothing is joined (#331 item 3).
-      const r = await runtime.useHouseholdInICloud(zone, householdId, { stopped })
+      const r = await runtime.useHouseholdInICloud(zone, householdId, { stopped, waiting: impact.waiting })
       if (r.kind === 'joined') {
         setChoice(null)
         await refreshHousehold()

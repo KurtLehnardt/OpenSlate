@@ -18,10 +18,22 @@ import { commandsModule, setCommandRunner, type CommandsModule } from '../../mod
 
 const NONE: readonly HeldCommand[] = []
 
+/** When a command that was kept is tried once more, while the app stays on the screen. */
+export const RETRY_MS = 5 * 60_000
+
 let native: CommandsModule | null = null
 let bridge: CommandBridge | null = null
 let held: readonly HeldCommand[] = NONE
 const listeners = new Set<() => void>()
+
+/** How many commands are to be done at the next chance. */
+function waitingNow(): number {
+  try {
+    return native?.waiting().length ?? 0
+  } catch {
+    return 0
+  }
+}
 
 /** Reads again what a person has to see. The files are few and small. */
 function refresh(): void {
@@ -39,33 +51,53 @@ function refresh(): void {
 
 /**
  * Listens for commands and empties the queue now, at each return to the foreground, after each command and after a
- * backup. Returns what ends the listening. Only tests need that.
+ * backup. What is still waiting then is tried once more some minutes later: the iPad on the wall can stay on the screen
+ * for days. Returns what ends the listening. Only tests need that.
  */
 export function startCommandRuntime(module: CommandsModule | null = commandsModule()): () => void {
   if (bridge || !module) return () => undefined
   native = module
   const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh })
   bridge = made
+  let away = true
+  let retry: ReturnType<typeof setTimeout> | null = null
+  const cancelRetry = (): void => {
+    if (retry !== null) clearTimeout(retry)
+    retry = null
+  }
+  const drain = async (): Promise<void> => {
+    await made.drain()
+    if (waitingNow() === 0) cancelRetry()
+    if (away || retry !== null || waitingNow() === 0) return
+    retry = setTimeout(() => {
+      retry = null
+      // Not `drain`: a command that fails again waits for the next of the other occasions.
+      void made.drain()
+    }, RETRY_MS)
+  }
   setCommandRunner(async (run, envelope) => {
     await made.fromIntent(run, envelope)
     // Not before the answer. What was said earlier is done now too, and what took longer than Siri waited.
-    void made.drain()
+    void drain()
   })
   // A start for a command has no screen: then the line above empties the queue. A start with one becomes active.
   // 'inactive' (Control Center, a prompt) is not a return to the foreground.
-  let away = true
   const onState = (state: string): void => {
-    if (state === 'background') away = true
+    if (state === 'background') {
+      away = true
+      cancelRetry()
+    }
     if (state !== 'active' || !away) return
     away = false
-    void made.drain()
+    void drain()
   }
   const sub = AppState.addEventListener('change', onState)
   onState(AppState.currentState ?? '')
   const unsubscribe = subscribeBackupJob(() => {
-    if (currentBackupJob() === null && !away) void made.drain()
+    if (currentBackupJob() === null && !away) void drain()
   })
   return () => {
+    cancelRetry()
     sub.remove()
     unsubscribe()
   }
@@ -86,21 +118,32 @@ export const heldCommands = {
 }
 
 /**
- * The commands that have not been done, for the flows that replace or erase the data of this device. They count them for
- * their question and delete them first: a command was said about the household that goes.
+ * The commands that have not been done, for the flows that replace or erase the data of this device: such a command was
+ * said about the household that goes. The question reads them, and only those are deleted. One that is said later was
+ * called saved, and nobody was told that it would go, so it stays.
  */
 export const waitingCommands = {
-  /** 0 when that cannot be read: the question is only shorter then. */
-  count(): number {
+  /** Empty when that cannot be read: then the question does not mention them, and none is deleted. */
+  ids(): readonly string[] {
     try {
-      return native?.count() ?? 0
+      return native?.undone() ?? []
     } catch {
-      return 0
+      return []
     }
   },
-  /** Throws when something is left: it would be added to the household that comes. */
-  clear(): void {
-    if (native && !native.clear()) throw new Error('The commands that wait could not be deleted. Nothing was changed. Please try again.')
-    refresh()
+  /**
+   * Deletes these. `withAside`: also what could not be done and is only shown, because after an erase nothing that was
+   * said may be left. False when something is left.
+   */
+  clear(ids: readonly string[], { withAside = false } = {}): boolean {
+    if (!native) return true
+    try {
+      const aside = withAside ? native.held().filter((file) => file.place === 'aside').map((file) => file.id) : []
+      return native.clear([...ids, ...aside])
+    } catch {
+      return false
+    } finally {
+      refresh()
+    }
   },
 }

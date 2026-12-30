@@ -27,11 +27,11 @@ public final class OpenSlateCommandsModule: Module {
 
     // False: the command was settled before, so nobody hears this answer.
     Function("answer") { (id: String, text: String) -> Bool in
-      CommandBridge.shared.settle(id, .answered(text))
+      CommandBridge.shared.answer(id, text)
     }
 
     Function("fail") { (id: String, code: String) -> Bool in
-      CommandBridge.shared.settle(id, .failed(code))
+      CommandBridge.shared.fail(id, code)
     }
 
     // Everything below is a Function and not an AsyncFunction: the claim is asked within a transaction of the database,
@@ -65,12 +65,12 @@ public final class OpenSlateCommandsModule: Module {
       CommandBridge.shared.queue.discard(id)
     }
 
-    Function("count") { () -> Int in
-      CommandBridge.shared.queue.count()
+    Function("undone") { () -> [String] in
+      CommandBridge.shared.queue.undone()
     }
 
-    Function("clear") { () -> Bool in
-      CommandBridge.shared.queue.clear()
+    Function("clear") { (ids: [String]) -> Bool in
+      CommandBridge.shared.queue.clear(ids)
     }
 
     // Time from iOS to finish something after the intent has ended or the app has left the screen. iOS may end it early.

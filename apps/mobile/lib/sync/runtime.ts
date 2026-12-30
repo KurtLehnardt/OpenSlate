@@ -48,7 +48,7 @@ import { generateId } from '../utils'
 import { isSyncTable, parseRecordName } from './codec'
 import type { SyncFileStore } from './files'
 import { lookForHousehold, type HouseholdLookup } from './lookup'
-import { readMeta, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
+import { readMeta, SyncEngine, type CycleResult, type JoinOptions, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
   compactTombstones,
@@ -129,8 +129,8 @@ export interface SyncRuntimeDeps {
   engine?: Partial<Omit<SyncEngineOptions, 'db' | 'transport' | 'now' | 'build' | 'osVersion' | 'emit' | 'emitAll'>>
   /** This device's photo and picture files (phase 5, ./files.ts); absent: a cycle syncs rows only. */
   files?: SyncFileStore
-  /** The commands from Siri that have not been done yet: the question before a join counts them, and a join deletes them first. */
-  waitingCommands?: { count(): number; clear(): void }
+  /** The commands from Siri that have not been done yet: the question before a join reads them, and the join deletes those. */
+  waitingCommands?: { ids(): readonly string[]; clear(ids: readonly string[]): boolean }
 }
 
 /** What Settings, Household sharing shows. */
@@ -327,8 +327,9 @@ export interface SyncRuntime {
    * household already. `stopped`: the person was told that its upload stopped before it finished (7.2
    * step 4, #432); it is joined all the same, unless another device goes on with that upload by now ('not_ready').
    * `expectNoHousehold`: the question said that this device has no household; if it has one by now, nothing is joined ('household_here', #479).
+   * `waiting`: the commands from Siri that the question mentioned (JoinImpact). They are deleted once the household is replaced.
    */
-  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null, opts?: { stopped?: boolean; expectNoHousehold?: boolean }): Promise<JoinResult | MarkerFailed | AppBusy>
+  useHouseholdInICloud(zone: ZoneRef, householdId?: string | null, opts?: { stopped?: boolean; expectNoHousehold?: boolean; waiting?: readonly string[] }): Promise<JoinResult | MarkerFailed | AppBusy>
   /**
    * Replace iCloud with this device's data (11.2); the caller asked for confirmation
    * and the PIN. Meta is read again first: an upload that another device resumed
@@ -406,9 +407,9 @@ export interface SyncRuntime {
    * so does a run that did not happen (CloudKit's wait, sync.status.retryAt; a lock taken meanwhile)
    * or failed, which leaves what this device knows unchecked (#338).
    * `expectNoHousehold`: the question said that this device has no household. If it has one by now,
-   * the answer is household_here and nothing changes here (#479).
+   * the answer is household_here and nothing changes here (#479). `waiting`: as for useHouseholdInICloud.
    */
-  joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean; expectNoHousehold?: boolean }): Promise<InvitationJoinResult>
+  joinInvitation(invitation: Invitation, opts?: { onlyRejoin?: boolean; expectNoHousehold?: boolean; waiting?: readonly string[] }): Promise<InvitationJoinResult>
   /** Forget the warning that the share was public and was set back to none. */
   dismissShareWarning(): Promise<void>
 }
@@ -461,7 +462,6 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     if (!e) {
       e = new SyncEngine({
         ...(deps.files ? { files: deps.files } : {}),
-        beforeReplace: () => deps.waitingCommands?.clear(),
         ...deps.engine,
         db,
         transport: deps.transport(scope),
@@ -679,9 +679,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       if (logged.size === 0) return 0
       return (await db.all<{ id: string }>(`SELECT id FROM ${table}`)).filter((r) => logged.has(r.id)).length
     }
-    const waiting = deps.waitingCommands?.count() ?? 0
+    const waiting = deps.waitingCommands?.ids() ?? []
     return {
-      ...(waiting > 0 ? { waiting } : {}),
+      ...(waiting.length > 0 ? { waiting } : {}),
       pending: await pendingChangeCount(db),
       sameHousehold: householdId !== null && local === householdId,
       albums: await count('albums'),
@@ -704,6 +704,13 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     } finally {
       notify()
     }
+  }
+
+  /** A join. When it has replaced the data here, the commands from Siri that its question mentioned go too, and no others. */
+  const joinWith = async (e: SyncEngine, zone: ZoneRef, opts: JoinOptions, waiting: readonly string[] = []): Promise<JoinResult> => {
+    let cleared = true
+    const r = await e.join(zone, { ...opts, onReplaced: () => void (cleared = deps.waitingCommands?.clear(waiting) ?? true) })
+    return r.kind === 'joined' && !cleared ? { ...r, commandsLeft: true } : r
   }
 
   /** The share's title: the household's name. */
@@ -787,7 +794,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       if (!(await ensureMarker())) return { kind: 'marker_failed' }
       try {
         if (opts.stopped && (await uploadState(zone)) === 'busy') return { kind: 'not_ready' }
-        const r = await (await current()).join(zone, { householdId: householdId ?? null, stopped: opts.stopped, expectNoHousehold: opts.expectNoHousehold })
+        const r = await joinWith(await current(), zone, { householdId: householdId ?? null, stopped: opts.stopped, expectNoHousehold: opts.expectNoHousehold }, opts.waiting)
         if (r.kind === 'joined') kick()
         return r
       } finally {
@@ -1023,7 +1030,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
           zone = await deps.sharing.acceptInvitation(inv.id)
           accepted.set(inv.id, zone)
         }
-        const r = await engine('shared').join(zone, { expectNoHousehold: opts.expectNoHousehold })
+        const r = await joinWith(engine('shared'), zone, { expectNoHousehold: opts.expectNoHousehold }, opts.waiting)
         if (r.kind === 'joined') {
           accepted.delete(inv.id)
           if (pendingInvitation?.id === inv.id) setInvitation(null)

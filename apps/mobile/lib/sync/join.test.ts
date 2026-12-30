@@ -6,7 +6,7 @@
  * turn-off from racing it.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { BACKUP_BUSY_TITLE, backupBusyMessage, currentBackupJob, endBackupJob, tryStartBackupJob } from '../backup/busy'
+import { BACKUP_BUSY_TITLE, backupBusyMessage, currentBackupJob, endBackupJob, subscribeBackupJob, tryStartBackupJob } from '../backup/busy'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makeDevice, makePair, ownerZone, putRow, seedHousehold, setupHousehold, type SimDevice } from './testing/device'
 import { cancelJoin, turnOffSync } from './state'
@@ -178,25 +178,33 @@ describe('races with the join', () => {
     expect(currentBackupJob()).toBeNull()
   })
 
-  it('what waits to be done here is deleted under the lock, before the first row is replaced (smart-home.md 4.4)', async () => {
+  it('says that the data was replaced after the commit, still under the lock, and in no other case (smart-home.md 5.2)', async () => {
     const ck = new FakeCloudKit()
     const { zone } = await ownerReady(ck)
     const seen: unknown[] = []
-    const beforeReplace = vi.fn(() => void seen.push(currentBackupJob()))
-    const phone = await phoneWithData(ck, { joinLock: realLock, beforeReplace })
-    expect(await phone.engine.join(zone)).toMatchObject({ kind: 'joined' })
+    let phone = await phoneWithData(ck, { joinLock: realLock })
+    const lockEnds: number[] = []
+    const stop = subscribeBackupJob(() => void (currentBackupJob() === null && lockEnds.push(seen.length)))
+    const onReplaced = vi.fn(() => void seen.push(currentBackupJob()))
+    expect(await phone.engine.join(zone, { onReplaced })).toMatchObject({ kind: 'joined' })
     expect(seen).toEqual(['join'])
+    expect(lockEnds).toEqual([1])
+    stop()
 
-    const other = await phoneWithData(ck, {
-      joinLock: realLock,
-      beforeReplace: () => {
-        throw new Error('not deleted')
-      },
+    onReplaced.mockClear()
+    phone = await phoneWithData(ck, { joinLock: realLock })
+    expect(await phone.engine.join(zone, { onReplaced, expectNoHousehold: true })).toEqual({ kind: 'household_here' })
+    ck.onBefore(async () => {
+      await cancelJoin(phone.db)
     })
-    await expect(other.engine.join(zone)).rejects.toThrow('not deleted')
-    expect((await other.all('households')).map((r) => r.id)).toEqual(['hp'])
-    expect(currentBackupJob()).toBeNull()
-    expect(await other.kv('sync.join')).toBeNull()
+    expect(await phone.engine.join(zone, { onReplaced })).toEqual({ kind: 'cancelled' })
+    ck.onBefore(null)
+    const tx = phone.db.tx
+    phone.db.tx = async (fn) => tx(async (t) => (await fn(t), Promise.reject(new Error('disk full'))))
+    await expect(phone.engine.join(zone, { onReplaced })).rejects.toThrow('disk full')
+    phone.db.tx = tx
+    expect((await phone.all('households')).map((r) => r.id)).toEqual(['hp'])
+    expect(onReplaced).not.toHaveBeenCalled()
   })
 
   it('a second join cannot start while one runs', async () => {

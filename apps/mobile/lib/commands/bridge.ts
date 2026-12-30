@@ -28,10 +28,10 @@ export interface QueueNative {
   take(id: string): { run: string; text: string } | null
   held(): HeldFile[]
   discard(id: string): void
-  /** How many would still be done: the waiting ones and those that a person is asked about. */
-  count(): number
-  /** Deletes all of them. False when something is left. */
-  clear(): boolean
+  /** The ids of the commands that would still be done: the waiting ones and those that a person is asked about. */
+  undone(): string[]
+  /** Deletes these, wherever they are, and no other. False when one of them is left. */
+  clear(ids: readonly string[]): boolean
   /** Time from iOS to finish something in the background. */
   beginWork(): number
   endWork(id: number): void
@@ -61,8 +61,9 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 
 export function createCommandBridge({ native, db, busy, changed, now }: BridgeDeps): CommandBridge {
   /** One run, from the claim to the end. `id` is given for a file of the queue, which must hold the command of its name. */
-  async function run(runId: string, input: unknown, opts: { id?: string; allowOld?: boolean } = {}): Promise<CommandResult> {
+  async function run(runId: string, input: unknown, opts: { id?: string; allowOld?: boolean } = {}): Promise<CommandResult & { opened: boolean }> {
     let work: number | null = null
+    let opened = true
     let blocked = false
     let result: CommandResult = { outcome: { kind: 'failed', sentence: SAY.failed }, wrote: false, queue: 'keep' }
     try {
@@ -76,7 +77,9 @@ export function createCommandBridge({ native, db, busy, changed, now }: BridgeDe
         result = { outcome: { kind: 'failed', sentence: SAY.unreadable }, wrote: false, queue: 'aside' }
       } else {
         const guarded = async (): Promise<Driver> => {
+          opened = false
           const d = await db()
+          opened = true
           return {
             ...d,
             tx: (fn) =>
@@ -100,7 +103,7 @@ export function createCommandBridge({ native, db, busy, changed, now }: BridgeDe
         // The native side is gone (a reload in development). The file stays, and the note keeps it from being applied twice.
       }
     }
-    return result
+    return { ...result, opened }
   }
 
   async function drainAll(): Promise<void> {
@@ -113,7 +116,8 @@ export function createCommandBridge({ native, db, busy, changed, now }: BridgeDe
         if (busy()) return
         seen.add(id)
         const taken = native.take(id)
-        if (taken) await run(taken.run, taken.text, { id })
+        // The others need the same database, and each try to open it takes time.
+        if (taken && !(await run(taken.run, taken.text, { id })).opened) return
       }
     }
   }

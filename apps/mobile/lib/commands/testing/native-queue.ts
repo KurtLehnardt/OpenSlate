@@ -79,9 +79,9 @@ export function fakeQueue(): FakeQueue {
     },
     held: () => (['ask', 'aside'] as const).flatMap((place) => q.files.filter((f) => f.place === place).map((f) => ({ id: f.id, place, text: f.text }))),
     discard: (id) => drop(id),
-    count: () => q.files.filter((f) => f.place !== 'aside').length,
-    clear() {
-      q.files = []
+    undone: () => (['waiting', 'ask'] as const).flatMap((place) => q.files.filter((f) => f.place === place).map((f) => f.id)),
+    clear(ids) {
+      ids.forEach(drop)
       return true
     },
     beginWork() {

@@ -46,7 +46,7 @@ struct OpenSlateTestIntent: AppIntent {
       start()
       switch await CommandBridge.shared.ask("test.\(question)", limit: question == "late" ? 2 : 25) {
       case .answered(let word): answer = word
-      case .failed(let code): answer = "failed (\(code))"
+      case .failed(let code, _): answer = "failed (\(code))"
       case .timedOut, .unsure: answer = "no answer in time"
       }
     }

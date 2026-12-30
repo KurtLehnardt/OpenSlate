@@ -194,12 +194,21 @@ describe('the queue', () => {
     expect(places()).toEqual(['1 aside', '2 aside', '3 aside', '4 aside', '6 aside'])
   })
 
-  it('tries each command once per pass when nothing works, and keeps them', async () => {
+  it('tries each command once per pass, also when the writes fail', async () => {
+    q.put(id(1), add(1, 'milk'))
+    q.put(id(2), add(2, 'eggs'))
+    failAt = 'COMMIT'
+    await bridge().drain()
+    expect(await items()).toEqual(['Eggs'])
+    expect(places()).toEqual(['1 waiting'])
+  })
+
+  it('ends the pass when the database does not open, and keeps all of them', async () => {
     q.put(id(1), add(1, 'milk'))
     q.put(id(2), add(2, 'eggs'))
     open = vi.fn(() => Promise.reject(new Error('unable to open database file')))
     await bridge().drain()
-    expect(open).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenCalledTimes(1)
     expect(places()).toEqual(['1 waiting', '2 waiting'])
     open = async () => db
     await bridge().drain()
@@ -253,7 +262,7 @@ describe('while the data of the device is replaced or copied', () => {
     const command = add(1, 'milk')
     const run = q.intent(id(1), command)
     tryStartBackupJob('erase')
-    q.clear()
+    q.clear([id(1)])
     await bridge().fromIntent(run, command)
     expect(heard()).toEqual(["That didn't work. Nothing was changed."])
     await eraseAll(db)
