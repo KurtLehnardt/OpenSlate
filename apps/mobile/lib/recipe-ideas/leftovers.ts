@@ -72,6 +72,9 @@ export function useByText(useBy: string, today: string): string {
   return `Use by ${MONTHS[day.getUTCMonth()]} ${day.getUTCDate()}.`
 }
 
+/** What "Save leftovers" says when it is done. */
+export const savedText = (dish: string, useBy: string, today: string): string => `${dish} saved. ${useByText(useBy, today)}`
+
 /**
  * The leftovers that may be suggested for a meal on `date`, the first to go first. Not offered: past the date on that
  * day, without a date (nobody knows how old they are), or already planned under their name (`planned`, by `titleKey`).

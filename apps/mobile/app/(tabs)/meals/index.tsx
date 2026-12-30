@@ -40,6 +40,7 @@ import {
 import { MealCell } from '../../../components/meals/MealCell';
 import { MealsActionBar } from '../../../components/meals/MealsActionBar';
 import { MealSheet } from '../../../components/meals/MealSheet';
+import { SaveLeftoversSheet } from '../../../components/meals/SaveLeftoversSheet';
 import { MealRepeatRow, OccurrenceSection } from '../../../components/meals/RepeatSection';
 import { RepeatRuleSheet } from '../../../components/meals/RepeatRuleSheet';
 import { MealRepeatEditor } from '../../../components/meals/MealRepeatEditor';
@@ -51,6 +52,9 @@ import { PantryToast } from '../../../components/pantry/PantryToast';
 import { MealIdeas } from '../../../components/recipe-ideas/MealIdeas';
 import { useAddedToast } from '../../../hooks/useAddedToast';
 import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
+import { getRepos } from '../../../lib/db/client';
+import { saveLeftovers } from '../../../lib/recipe-ideas/leftover-actions';
+import { isLeftoverTitle, savedText } from '../../../lib/recipe-ideas/leftovers';
 import { weekDateKeys, weekOffsetOf, weekRangeLabel } from '../../../lib/meal-week';
 import { mealWeekStart } from '../../../lib/calendar-display';
 import { weekdayName } from '../../../lib/weather/labels';
@@ -110,13 +114,14 @@ const slotId = (date: string, mealType: string) => `${date}|${mealType}`;
  * plans an empty slot, the picker in add mode, which appends a dish to the
  * slot's meal or to the repeat being edited, the edit of one repeat on the day
  * ('series', P6), or the repeat of the meal itself ('repeat': make it repeat,
- * or change its repeat) (docs/specs/meal-planner-depth.md 10.2, 10.3). One
+ * or change its repeat) (docs/specs/meal-planner-depth.md 10.2, 10.3), or
+ * "Save leftovers" of a meal of today or yesterday ('leftovers'). One
  * Modal holds them all, so nothing stacks two sheets.
  */
 type Panel = {
   date: string;
   mealType: MealType;
-  view: 'sheet' | 'plan' | 'add' | 'series' | 'repeat';
+  view: 'sheet' | 'plan' | 'add' | 'series' | 'repeat' | 'leftovers';
   /** 'series' (and 'add' from it): the repeat edited, the member covering the day. */
   seriesId?: string;
   /** 'add': where the picked dish goes; 'draft' is the repeat being edited. */
@@ -653,6 +658,20 @@ export default function MealsScreen() {
   const headerColor = panelCategory ? categoryColor(colors, panelCategory) : colors.border;
   const headerTint = panelCategory ? categoryTint(colors, panelCategory) : colors.surface;
 
+  // What of the sheet's day can be saved as leftovers: today's and yesterday's dishes that are no leftovers themselves.
+  // A dish of a recipe is named as the recipe is, which is how its food warning is found again.
+  const leftoverDishes =
+    panel && (panel.date === todayKey || panel.date === addDays(todayKey, -1))
+      ? [
+          ...new Set(
+            (panelView?.rows ?? [])
+              .flatMap((r) => r.dishes)
+              .filter((d) => !isLeftoverTitle(d.title))
+              .map((d) => (d.recipeId ? recipesById.get(d.recipeId)?.title : undefined) ?? d.title)
+          ),
+        ]
+      : [];
+
   /** The repeats that fall on the sheet's day, each with its repeat in words, Skip this day, Edit and Stop repeating. */
   const occurrenceSections = panel
     ? panelSeries.map((x) => (
@@ -829,7 +848,7 @@ export default function MealsScreen() {
         visible={pickerVisible}
         animationType="slide"
         presentationStyle="pageSheet"
-        onRequestClose={panel?.view === 'add' ? closePicker : panel?.view === 'series' || panel?.view === 'repeat' ? backToSheet : closePanel}
+        onRequestClose={panel?.view === 'add' ? closePicker : panel?.view === 'series' || panel?.view === 'repeat' || panel?.view === 'leftovers' ? backToSheet : closePanel}
       >
         {panel?.view === 'sheet' ? (
           panelMeal || panelSeries.length > 0 ? (
@@ -860,6 +879,7 @@ export default function MealsScreen() {
             members={members}
             memberIds={panelMeal?.member_ids ?? []}
             onSetMembers={(ids) => void changeMembers(ids)}
+            onSaveLeftovers={leftoverDishes.length > 0 ? () => setPanel({ ...panel, view: 'leftovers' }) : undefined}
             hasCalendarEvent={panelHasEvent === true}
             mealRepeat={
               panelMeal ? (
@@ -884,6 +904,18 @@ export default function MealsScreen() {
           ) : (
             <View style={styles.pickerContainer} />
           )
+        ) : panel?.view === 'leftovers' ? (
+          <SaveLeftoversSheet
+            dishes={leftoverDishes}
+            mealDate={panel.date}
+            today={todayKey}
+            onCancel={backToSheet}
+            onSave={async (dish, useBy) => {
+              await saveLeftovers(await getRepos(), { dish, useBy });
+              closePanel();
+              showToast({ text: savedText(dish, useBy, todayKey) });
+            }}
+          />
         ) : panel?.view === 'series' && draft && editSeries ? (
           // One repeat on the day, as a draft: saving asks "This day only" or "This and future days" (10.3).
           <MealSheet

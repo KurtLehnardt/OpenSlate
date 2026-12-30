@@ -72,6 +72,8 @@ export interface MealSheetProps {
   mealRepeat?: ReactNode;
   /** More sections after the meal: the repeats that fall on the day (P6). */
   children?: ReactNode;
+  /** "Save leftovers" of a meal of today or yesterday. Without it there is no button. */
+  onSaveLeftovers?: () => void;
   /** The Save and removal buttons, for an action sheet to point at on a regular-width screen. */
   saveRef?: Ref<ButtonHandle>;
   removeRef?: Ref<ButtonHandle>;
@@ -122,6 +124,7 @@ export function MealSheet({
   confirmRemoval = true,
   mealRepeat,
   children,
+  onSaveLeftovers,
   saveRef,
   removeRef,
 }: MealSheetProps) {
@@ -185,6 +188,19 @@ export function MealSheet({
     const next = movedDishIds(ids, dishId, delta);
     if (next) onReorder(next);
   };
+
+  const leftovers = onSaveLeftovers ? (
+    <TouchableOpacity
+      style={[styles.wideButton, styles.addButton, busy && styles.wideButtonDisabled]}
+      onPress={onSaveLeftovers}
+      disabled={busy}
+      accessibilityRole="button"
+      accessibilityLabel="Save leftovers"
+      accessibilityState={{ disabled: busy }}
+    >
+      <Text style={styles.wideButtonText}>Save leftovers</Text>
+    </TouchableOpacity>
+  ) : null;
 
   return (
     <View style={styles.container}>
@@ -374,6 +390,7 @@ export function MealSheet({
           <Text style={styles.wideButtonText}>Add dish</Text>
         </TouchableOpacity>
         {full ? <Text style={styles.hint}>{TOO_MANY_DISHES_MESSAGE}</Text> : null}
+        {leftovers}
 
         {onSetMembers && members.length > 0 ? (
           <View style={styles.forSection} testID="meal-for">
@@ -422,6 +439,8 @@ export function MealSheet({
         </TouchableOpacity>
           </>
         ) : null}
+        {/* A day with only repeating meals has no dishes of its own above. */}
+        {planned ? null : leftovers}
         {children}
       </ScrollView>
     </View>

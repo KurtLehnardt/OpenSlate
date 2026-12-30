@@ -10,6 +10,7 @@ import type { MealSeriesRecord } from '../db/rows'
 import { mealEventTimes, mealEventTitle } from '../meal-event-time'
 import { categoriesOf, type MealCategory } from '../meal-plan/categories'
 import { occurrencesBySlot, slotKeyOf, slotView } from '../meal-repeat'
+import { leftoverLabel, type Leftover } from '../recipe-ideas/leftover-food'
 import type { Idea } from '../recipe-ideas/suggestions'
 import { CHECK_SETTINGS, ideaLabel, ideasHeading, notKnownText } from '../recipe-ideas/words'
 
@@ -126,5 +127,16 @@ export function tileIdeaWords(idea: Idea, { warning, foodRules }: { warning: boo
     warnings: [check, notKnown].filter((text): text is string => text !== null),
     // All of it for VoiceOver, as on Meals, but for the heading: the tile has one of its own, which is read before it.
     label: ideaLabel(idea, notKnown, check),
+  }
+}
+
+/** The same words for leftovers, which are offered before any recipe (3.3). */
+export function tileLeftoverWords(leftover: Leftover, { warning }: { warning: boolean }) {
+  const check = warning ? CHECK_SETTINGS : null
+  return {
+    heading: ideasHeading('today'),
+    reason: leftover.useBy,
+    warnings: [leftover.problem, check].filter((text): text is string => text !== null),
+    label: leftoverLabel(leftover, check),
   }
 }

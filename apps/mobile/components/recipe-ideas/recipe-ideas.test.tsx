@@ -32,7 +32,7 @@ const { MealIdeas } = await import('./MealIdeas')
 
 const idea = { recipeId: 'r1', title: 'Beef stew', sentences: [{ code: 'stock', text: 'You have everything.' }], toBuy: 'To buy: lemon.', recipe: { image_url: null }, ingredientsKnown: true }
 const suggest = (more: Partial<Suggestions> | { ideas: unknown[] } = {}) => {
-  state.suggestions = { day: { date: '2026-12-01', when: 'today' }, dinnerOn: () => false, today: '2026-12-01', ideas: [idea], empty: null, warnings: [], foodRules: false, dinnerName: 'Dinner', planning: false, ...more }
+  state.suggestions = { day: { date: '2026-12-01', when: 'today' }, dinnerOn: () => false, today: '2026-12-01', ideas: [idea], leftovers: [], empty: null, warnings: [], foodRules: false, dinnerName: 'Dinner', planning: false, ...more }
 }
 const touching = { current: false }
 const element = () => createElement(MealIdeas, { active: true, touching, showToast: (t) => void state.toasts.push(t) })

@@ -16,6 +16,7 @@ import { dietProblems } from '../lib/recipe-ideas/food-check'
 import * as leftoverWrites from '../lib/recipe-ideas/leftover-actions'
 import { leftoversFor, type Leftover } from '../lib/recipe-ideas/leftover-food'
 import { titleKey } from '../lib/recipe-ideas/leftovers'
+import { createOnce } from '../lib/recipe-ideas/once'
 import { runInPieces } from '../lib/recipe-ideas/pieces'
 import { planIdea, undoPlanIdea, type PlanIdeaResult } from '../lib/recipe-ideas/plan-idea'
 import { dismissedOn } from '../lib/recipe-ideas/store'
@@ -93,9 +94,6 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
   )
   return state
 }
-
-/** How long after a plan another tap counts as the same one. */
-const SETTLE_MS = 1000
 
 const NONE: readonly string[] = []
 
@@ -264,21 +262,8 @@ export function useSuggestions(active = true, tonightOnly = false): Suggestions 
   }, [made, food, hasLeftovers])
 
   const [removing, setRemoving] = useState(false)
-  const busy = useRef(false)
-  // By the clock that only runs forward: the time of day can be set back.
-  const changedAt = useRef(-Infinity)
-  // One change at a time, and none right after it: once a dinner is planned or leftovers are used up, the next idea
-  // takes their place, under the same finger.
-  const once = useCallback(async <T,>(run: () => Promise<T>): Promise<T | 'busy'> => {
-    if (busy.current || performance.now() - changedAt.current < SETTLE_MS) return 'busy'
-    busy.current = true
-    try {
-      return await run()
-    } finally {
-      busy.current = false
-      changedAt.current = performance.now()
-    }
-  }, [])
+  // One change at a time, and none right after it: the next idea takes its place under the same finger.
+  const [once] = useState(createOnce)
 
   const householdId = household?.id
   const plannedDate = day?.date
