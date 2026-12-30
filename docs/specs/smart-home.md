@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 1 has begun. The command layer with adding to and hearing the groceries is built (S2, section 5.1), and so is the bridge between it and App Intents (S1 and S4, section 5.2). There are no phrases for Siri yet: they are the work of S5. What is not described in sections 5.1 and 5.2 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer with adding to and hearing the groceries is built (S2, section 5.1), so is the bridge between it and App Intents (S1 and S4, section 5.2), and so are the first Siri actions with their settings page (S5, section 5.4). S5 has not been tried on a real device yet. What is not described in sections 5.1, 5.2 and 5.4 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -191,6 +191,15 @@ Rules of the layer:
 - **When the data is replaced.** The question before a restore, an erase and a join says how many commands wait, and only when some do. Exactly those are deleted. A command that was said after the question was shown stays, because Siri called it saved, and it is added when the lock ends. A restore and a join delete them after the commit and still under the lock, so a backup that is refused, a full disk and a join that is cancelled lose nothing. When a file cannot be deleted, the message at the end says so. An erase deletes them first, together with what is only shown on the card, and stops when that does not work. An app that ends between the commit and the deleting leaves the commands, and they are added to the household that came.
 - **What a person sees.** The first screen (Today, or Calendar when Today is off) and Lists show one small card when a command needs a person: "Add milk? You said this 9 days ago." with Add and Discard, or "This could not be added" with OK. A question about several things begins with their number, because it is cut off after three lines. Nothing is shown otherwise.
 - **Before the first unlock**, or when the folder of the queue cannot be made, neither JavaScript nor the database is started. The answer is "Please unlock your device once, then ask again."
+
+### 5.4 What the first Siri actions decided (S5)
+
+- **Two intents** in the app target, `app-target/GroceryIntents.swift`: "Add to Groceries" takes one text, and iOS asks "What should I add?" when there is none. "Read Groceries" takes nothing. Both only build a `SpokenCommand`, so there is one way into the queue. They run on a locked device and do not open the app.
+- **The answer** is the sentence of the command layer, as the dialog. Only the reading one also gives it back as a result, for other actions of a shortcut. Adding gives none: it has nothing to hand on.
+- **App Shortcuts.** One provider for the whole app, `app-target/OpenSlateShortcuts.swift`, with three phrases for each of the two. A build without `OPENSLATE_TEST_INTENT=1` gets the provider without the lines of the test intent; the config plugin takes them out. Later intents add their App Shortcuts to the same file.
+- **Nothing heard** (an empty text) is answered with "I didn't hear what to add." and is not kept, so that no card asks about it.
+- **Settings, Tasks & meals, Siri,** from iOS 17 on: the same phrases (a test compares them with the Swift file), a button to the Shortcuts app, what a HomePod needs, and every command that waits for a person, with the card of 5.2. It asks for no PIN, like that card. The setting "Say calendar and meals out loud" comes with S7.
+- **Not decided by a build in a simulator:** Siri by voice, a HomePod, a locked device and the wall iPad. They are section 13.
 
 ## 6. Who may do what
 

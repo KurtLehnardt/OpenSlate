@@ -124,7 +124,7 @@ describe('a command from an intent', () => {
   })
 
   it('that cannot be understood, or waits for a person, stays where a person sees it', async () => {
-    await say(1, add(1, ' , '))
+    await say(1, add(1, 'milk '.repeat(500)))
     await say(2, add(2, 'milk', nineDaysAgo))
     expect(places()).toEqual(['1 aside', '2 ask'])
   })
@@ -334,6 +334,12 @@ describe('what a person decides', () => {
     expect(await bridge().addHeld(id(1))).toEqual({ done: false, sentence: "That didn't work. Nothing was changed." })
     expect(places()).toEqual(['1 ask'])
     expect((await bridge().addHeld(id(1))).done).toBe(true)
+  })
+
+  it('nothing heard is said so, and leaves no file and no card', async () => {
+    for (const [n, said] of ['', '   ', ', and'].entries()) expect(await say(n + 1, add(n + 1, said)), said).toBe("I didn't hear what to add.")
+    expect(q.files).toEqual([])
+    expect(q.held()).toEqual([])
   })
 
   it('a file that was changed into something else is set aside', async () => {
