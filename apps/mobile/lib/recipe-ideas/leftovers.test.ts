@@ -8,6 +8,7 @@ import {
   dishOf,
   isLeftover,
   isLeftoverTitle,
+  keptUseBy,
   LEFTOVERS_ADVICE,
   leftoverInput,
   leftoverName,
@@ -38,6 +39,14 @@ describe('the names', () => {
     expect(leftoverName('x'.repeat(500)).endsWith(' (leftovers)')).toBe(true)
   })
 
+  it('does not say "leftovers" twice when a person typed it', () => {
+    expect(leftoverName('Beef stew leftovers')).toBe('Beef stew (leftovers)')
+    expect(leftoverName('Beef stew Leftovers (leftovers)')).toBe('Beef stew (leftovers)')
+    expect(dishOf('Turkey leftovers')).toBe('Turkey')
+    expect(dishOf('Leftovers')).toBe('Leftovers')
+    expect(dishOf('Leftover chicken')).toBe('Leftover chicken')
+  })
+
   it('knows leftovers by the category, however it is typed', () => {
     expect([' leftovers ', 'LEFTOVERS', 'Leftovers'].every((category) => isLeftover({ category }))).toBe(true)
     expect([null, '', 'Dairy', 'Left overs'].some((category) => isLeftover({ category }))).toBe(false)
@@ -49,10 +58,19 @@ describe('the names', () => {
     expect(history.get('r')).toBeUndefined()
   })
 
-  it('saves in mode set, so that the new date replaces an old one', () => {
+  it('saves in mode set, and states no amount and no staple', () => {
     expect(leftoverInput('h', 'Beef stew', '2026-10-17')).toEqual({
-      household_id: 'h', name: 'Beef stew (leftovers)', category: 'Leftovers', expires_on: '2026-10-17', quantity: null, unit: null, is_staple: false, mode: 'set',
+      household_id: 'h', name: 'Beef stew (leftovers)', category: 'Leftovers', expires_on: '2026-10-17', mode: 'set',
     })
+  })
+
+  it('starts with the date of an older portion only while that one is good and ends sooner', () => {
+    const today = '2026-10-14'
+    const kept = (expires_on: string | null) => keptUseBy({ expires_on }, '2026-10-17', today)
+    expect([kept('2026-10-14'), kept('2026-10-16'), kept('2026-10-13'), kept('2026-10-20'), kept(null)]).toEqual([
+      '2026-10-14', '2026-10-16', '2026-10-17', '2026-10-17', '2026-10-17',
+    ])
+    expect(keptUseBy(undefined, '2026-10-17', today)).toBe('2026-10-17')
   })
 })
 
@@ -139,8 +157,13 @@ describe('the food rules', () => {
     expect(leftoverProblem('Toast (leftovers)', [recipe('Toast', [])], NO_PEANUTS)).toBe('Ingredients not known')
   })
 
-  it('says nothing of a recipe that passes, nor to a family without food rules', () => {
-    expect(leftoverProblem('Toast (leftovers)', [recipe('Toast', ['bread'])], NO_PEANUTS)).toBeNull()
+  // Takeout of the same name, or a recipe changed after the dinner: a title never says that the food is fine.
+  it('a recipe that passes does not clear them', () => {
+    expect(leftoverProblem('Toast (leftovers)', [recipe('Toast', ['bread'])], NO_PEANUTS)).toBe('Ingredients not known')
+  })
+
+  it('says nothing to a family without food rules', () => {
+    expect(leftoverProblem('Toast (leftovers)', [recipe('Toast', ['bread'])], {})).toBeNull()
     expect(leftoverProblem('Grandma surprise (leftovers)', [], {})).toBeNull()
   })
 

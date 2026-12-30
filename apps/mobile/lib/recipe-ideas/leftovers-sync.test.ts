@@ -6,10 +6,15 @@ import { describe, expect, it } from 'vitest'
 import { createRepos } from '../db/repos'
 import { FakeCloudKit } from '../sync/testing/fake-cloudkit'
 import { makePair, syncUntilQuiet, type SimDevice } from '../sync/testing/device'
-import { markUsedUp, planLeftover, putBackLeftover, saveLeftovers } from './leftover-actions'
+import { markUsedUp, planLeftover, putBackLeftover, saveLeftovers, undoSaveLeftovers } from './leftover-actions'
 
 const TODAY = '2026-12-01'
-const save = (d: SimDevice, useBy = '2026-12-04') => saveLeftovers(createRepos(d.db), { dish: 'Beef stew', useBy })
+const save = (d: SimDevice, useBy = '2026-12-04', more: { byHand?: boolean; replace?: boolean; dish?: string; today?: string } = {}) =>
+  saveLeftovers(createRepos(d.db), { dish: 'Beef stew', useBy, today: TODAY, byHand: false, replace: false, ...more })
+/** A pantry item of the family that has the name of the leftovers and is none. */
+const turkey = (d: SimDevice) =>
+  createRepos(d.db).pantry.upsert({ household_id: 'h1', name: 'Turkey leftovers', quantity: '3', unit: 'lb', category: 'Frozen', expires_on: '2027-03-01' })
+const full = async (d: SimDevice) => (await d.all('pantry_items')).map((p) => [p.name, p.quantity, p.unit, p.category, p.expires_on])
 const state = async (d: SimDevice) => ({
   pantry: (await d.all('pantry_items')).map((p) => [p.name, p.category, p.expires_on]),
   meals: (await d.all('meals')).map((m) => [m.date, m.meal_type, m.title, m.recipe_id]),
@@ -17,7 +22,7 @@ const state = async (d: SimDevice) => ({
 
 async function home() {
   const pair = await makePair(new FakeCloudKit())
-  const item = await save(pair.ipad)
+  const { item } = await save(pair.ipad)
   await syncUntilQuiet([pair.ipad, pair.phone])
   return { ...pair, item }
 }
@@ -87,9 +92,70 @@ describe('leftovers on two devices', () => {
     expect((await state(ipad)).pantry).toEqual([['Beef stew (leftovers)', 'Leftovers', '2026-12-09']])
   })
 
-  it('saving the same dish again states the new date', async () => {
+  it('saving again keeps the earlier date of what is still there, unless a person set one', async () => {
     const { ipad } = await home()
-    await save(ipad, '2026-12-09')
+    expect((await save(ipad, '2026-12-09')).item.expires_on).toBe('2026-12-04')
+    expect((await save(ipad, '2026-12-09', { byHand: true })).item.expires_on).toBe('2026-12-09')
     expect((await state(ipad)).pantry).toEqual([['Beef stew (leftovers)', 'Leftovers', '2026-12-09']])
+  })
+
+  it('a date that has passed is replaced', async () => {
+    const { ipad } = await home()
+    expect((await save(ipad, '2026-12-09', { today: '2026-12-05' })).item.expires_on).toBe('2026-12-09')
+  })
+
+  it('an amount that the family wrote on the leftovers stays', async () => {
+    const { ipad, item } = await home()
+    await createRepos(ipad.db).pantry.update(item.id, { quantity: '2', unit: 'bowls', is_staple: true })
+    const saved = await save(ipad)
+    expect(await full(ipad)).toEqual([['Beef stew (leftovers)', '2', 'bowls', 'Leftovers', '2026-12-04']])
+    expect(saved.item.is_staple).toBe(true)
+  })
+
+  it('an item that is no leftovers is taken over only when asked, and Undo gives it back', async () => {
+    const { ipad } = await home()
+    await turkey(ipad)
+    const before = await full(ipad)
+    await expect(save(ipad, '2026-12-04', { dish: 'Turkey' })).rejects.toThrow('has this name')
+    expect(await full(ipad)).toEqual(before)
+
+    const saved = await save(ipad, '2026-12-04', { dish: 'Turkey', replace: true })
+    expect(await full(ipad)).toContainEqual(['Turkey leftovers', '3', 'lb', 'Leftovers', '2026-12-04'])
+    expect(await undoSaveLeftovers(createRepos(ipad.db), saved)).toBe(true)
+    expect(await full(ipad)).toEqual(before)
+  })
+
+  it('Undo of a new save removes it, and leaves what was changed since', async () => {
+    const { ipad } = await home()
+    const repos = createRepos(ipad.db)
+    const chili = await save(ipad, '2026-12-04', { dish: 'Chili' })
+    expect(await undoSaveLeftovers(repos, chili)).toBe(true)
+    expect((await state(ipad)).pantry).toEqual([['Beef stew (leftovers)', 'Leftovers', '2026-12-04']])
+
+    const again = await save(ipad, '2026-12-03', { byHand: true })
+    await save(ipad, '2026-12-09', { byHand: true })
+    expect(await undoSaveLeftovers(repos, again)).toBe(false)
+    expect((await state(ipad)).pantry).toEqual([['Beef stew (leftovers)', 'Leftovers', '2026-12-09']])
+  })
+
+  it('saved again on both at once over an older portion ends the same, with the older date', async () => {
+    const { ipad, phone } = await home()
+    await save(ipad, '2026-12-06')
+    await save(phone, '2026-12-07')
+    await syncUntilQuiet([ipad, phone])
+    const one = [['Beef stew (leftovers)', 'Leftovers', '2026-12-04']]
+    expect((await state(ipad)).pantry).toEqual(one)
+    expect((await state(phone)).pantry).toEqual(one)
+  })
+
+  it('an item taken over on both at once ends the same', async () => {
+    const { ipad, phone } = await home()
+    await turkey(ipad)
+    await syncUntilQuiet([ipad, phone])
+    await save(ipad, '2026-12-04', { dish: 'Turkey', replace: true })
+    await save(phone, '2026-12-03', { dish: 'Turkey', replace: true, byHand: true })
+    await syncUntilQuiet([ipad, phone])
+    expect(await full(ipad)).toEqual(await full(phone))
+    expect((await full(ipad)).filter((r) => r[0] === 'Turkey leftovers')).toHaveLength(1)
   })
 })

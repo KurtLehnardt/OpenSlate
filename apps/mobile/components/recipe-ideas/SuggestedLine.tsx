@@ -29,7 +29,7 @@ interface Props {
 /**
  * One slim line above the week (docs/specs/recipe-ideas.md 5.1): the best idea for the dinner that is missing, "Plan it"
  * and "More ideas". It takes one row, because the wall iPad shows the whole week below it. Leftovers come before any
- * idea (3.3), with "Used up" beside "Plan it".
+ * idea (3.3), with "Used up" beside "Plan it" where the line is wide enough for it.
  */
 export function SuggestedLine({ offer, when, warning, foodRules, busy, onOpen, onPlan, onMore }: Props) {
   const { idea, leftover } = offer
@@ -41,7 +41,11 @@ export function SuggestedLine({ offer, when, warning, foodRules, busy, onOpen, o
   const roomy = breakpoint !== 'compact'
   const styles = useMemo(() => makeStyles(colors), [colors])
   const limit = { maxFontSizeMultiplier: MAX_TOTAL_TEXT_SCALE }
-  const { more, reason, stacked } = lineLayout(width, factorFor(limit) * Math.min(fontScale, MAX_TOTAL_TEXT_SCALE), leftover !== undefined)
+  const scale = factorFor(limit) * Math.min(fontScale, MAX_TOTAL_TEXT_SCALE)
+  // "Used up" stands here only where the words of "More ideas" stay beside it. The sheet and VoiceOver have it always.
+  const three = lineLayout(width, scale, true)
+  const showUsedUp = leftover !== undefined && three.more === 'words' && !three.stacked
+  const { more, reason, stacked } = showUsedUp ? three : lineLayout(width, scale)
   const button = [styles.button, roomy && styles.buttonRoomy]
   // What the family must know before it plans the dish. It takes the place of the reason, and of the heading where there
   // is no room for both.
@@ -49,6 +53,8 @@ export function SuggestedLine({ offer, when, warning, foodRules, busy, onOpen, o
   const notKnown = leftover ? null : notKnownText(offer.idea, foodRules)
   const note = leftover ? (leftover.problem ?? check) : (check ?? notKnown)
   const why = note ?? (leftover ? leftover.useBy : ideaReason(offer.idea))
+  // Without room for a reason, the use-by date is worth more than the heading.
+  const dated = leftover && !reason ? (when === 'tomorrow' ? `Tomorrow · ${leftover.useBy}` : leftover.useBy) : null
   const title = leftover ? leftover.title : idea!.title
   const dish = leftover ? leftover.dish : title
   const words = leftover ? leftoverLabel(leftover, check) : ideaLabel(offer.idea, notKnown, check)
@@ -70,7 +76,7 @@ export function SuggestedLine({ offer, when, warning, foodRules, busy, onOpen, o
         onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'plan' ? onPlan() : other.run())}
       >
         <Text {...limit} style={[styles.heading, roomy && styles.headingRoomy]} numberOfLines={note ? 2 : 1}>
-          {reason || !note ? ideasHeading(when) : note}
+          {reason || !note ? (dated ?? ideasHeading(when)) : note}
           {reason && why ? <Text style={styles.reason}>{` · ${why}`}</Text> : null}
         </Text>
         <Text {...limit} style={[styles.title, roomy && styles.titleRoomy]} numberOfLines={stacked ? 2 : 1}>
@@ -91,7 +97,7 @@ export function SuggestedLine({ offer, when, warning, foodRules, busy, onOpen, o
             Plan it
           </Text>
         </TouchableOpacity>
-        {leftover ? (
+        {leftover && showUsedUp ? (
           <TouchableOpacity
             style={[button, busy && styles.busy]}
             onPress={offer.onUsedUp}

@@ -1,4 +1,4 @@
-import { canonicalUnit, isSectionHeader, normalizeIngredientName, parseIngredientLine, type RecipeIngredient } from '@skylite/shared'
+import { canonicalUnit, type RecipeIngredient } from '@skylite/shared'
 import { recipeImageFileNameOf } from './recipe-image'
 
 /** One entry per non-empty line; surrounding whitespace trimmed. */
@@ -121,13 +121,6 @@ export const isWhole = ({ readable, lines, unreadText }: StoredIngredient): bool
 
 /** How many entries are not known in full. */
 export const unreadableEntries = (stored: unknown): number => readIngredients(stored).filter((e) => !isWhole(e)).length
-
-/** At least one ingredient can be read, and there is no entry that cannot, or only in part. */
-export function ingredientsKnown(recipe: { ingredients: unknown }): boolean {
-  const read = readIngredients(recipe.ingredients)
-  if (!read.every(isWhole)) return false
-  return read.some((e) => e.lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== ''))
-}
 
 /** True when an entry names something to buy, also when what stands beside it cannot be read. */
 export const hasItem = ({ entry }: StoredIngredient): boolean => isText(entry) || isText((entry as { item?: unknown } | null | undefined)?.item)

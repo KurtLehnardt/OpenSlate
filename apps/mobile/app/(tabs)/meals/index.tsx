@@ -53,8 +53,9 @@ import { MealIdeas } from '../../../components/recipe-ideas/MealIdeas';
 import { useAddedToast } from '../../../hooks/useAddedToast';
 import { dayKeyLabel, householdTodayKey } from '../../../lib/dates';
 import { getRepos } from '../../../lib/db/client';
-import { saveLeftovers } from '../../../lib/recipe-ideas/leftover-actions';
-import { isLeftoverTitle, savedText } from '../../../lib/recipe-ideas/leftovers';
+import { saveLeftovers, undoSaveLeftovers } from '../../../lib/recipe-ideas/leftover-actions';
+import { isLeftoverTitle } from '../../../lib/recipe-ideas/leftovers';
+import { savedAndTell } from '../../../lib/recipe-ideas/plan-toast';
 import { weekDateKeys, weekOffsetOf, weekRangeLabel } from '../../../lib/meal-week';
 import { mealWeekStart } from '../../../lib/calendar-display';
 import { weekdayName } from '../../../lib/weather/labels';
@@ -910,10 +911,10 @@ export default function MealsScreen() {
             mealDate={panel.date}
             today={todayKey}
             onCancel={backToSheet}
-            onSave={async (dish, useBy) => {
-              await saveLeftovers(await getRepos(), { dish, useBy });
+            onSave={async (choice) => {
+              const saved = await saveLeftovers(await getRepos(), { ...choice, today: todayKey });
               closePanel();
-              showToast({ text: savedText(dish, useBy, todayKey) });
+              savedAndTell({ saved, today: todayKey, takeBack: async (what) => undoSaveLeftovers(await getRepos(), what), showToast });
             }}
           />
         ) : panel?.view === 'series' && draft && editSeries ? (

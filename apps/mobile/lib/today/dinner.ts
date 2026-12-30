@@ -78,12 +78,13 @@ export interface DinnerInput<M> {
 }
 
 /** Everything that is planned for dinner today, for everybody: the meal and the repeating ones. Null when nothing is. */
-export function dinnerSlot<M extends { id: string; name: string }>({ today, meals, series, settings, members }: DinnerInput<M>) {
+export function dinnerSlot<M extends { id: string; name: string }>({ today, meals, series, members }: DinnerInput<M>) {
   return slotView({
     meal: meals.find((m) => m.date === today && m.meal_type === 'dinner'),
     series: occurrencesBySlot([...series], today, today).get(slotKeyOf(today, 'dinner')) ?? [],
     recipesById: NO_RECIPES,
-    settings,
+    // Without the recipes no warning could be the one Meals gives, so Today gives none.
+    settings: null,
     members,
     selection: [],
     activeMemberIds: members.map((m) => m.id),

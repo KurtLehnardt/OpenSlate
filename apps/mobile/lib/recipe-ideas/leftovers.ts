@@ -32,6 +32,8 @@ export const withoutLeftovers = <T extends Pick<PantryItemRecord, 'category'>>(i
 
 const SUFFIX = ' (leftovers)'
 const SUFFIX_AT_END = /\s*\(leftovers\)\s*$/i
+// Also what a person types after the name: "Beef stew leftovers".
+const SAID_AT_END = /(\s*\(leftovers\)|\s+leftovers)+$/i
 
 /** Whether a meal or an item is named as leftovers are. */
 export const isLeftoverTitle = (title: string): boolean => SUFFIX_AT_END.test(title)
@@ -41,7 +43,7 @@ const squash = (text: string): string => text.trim().replace(/\s+/g, ' ')
 /** "Beef stew (leftovers)" -> "Beef stew". A name that is only the suffix stays. */
 export function dishOf(name: string): string {
   const all = squash(name)
-  return all.replace(SUFFIX_AT_END, '') || all
+  return all.replace(SAID_AT_END, '') || all
 }
 
 /** The name of the pantry item and of the planned meal: "Beef stew (leftovers)", cut to what a pantry name can hold. */
@@ -90,8 +92,17 @@ export function offeredLeftovers<T extends Pick<PantryItemRecord, 'id' | 'name' 
 }
 
 /**
+ * The date "Save leftovers" starts with. One name is one item: where it still holds an older portion that is good for
+ * less long, that date holds for both.
+ */
+export function keptUseBy(existing: Pick<PantryItemRecord, 'expires_on'> | null | undefined, filled: string, today: string): string {
+  const before = existing?.expires_on
+  return before && before >= today && before < filled ? before : filled
+}
+
+/**
  * What "Save leftovers" writes. Mode `set`: saving the same dish again states its new date, where an add would keep the
- * older one.
+ * older one. Amount and staple are not stated, so what an item of that name has stays.
  */
 export function leftoverInput(householdId: string, dish: string, useBy: string): PantryUpsertInput {
   return {
@@ -99,9 +110,6 @@ export function leftoverInput(householdId: string, dish: string, useBy: string):
     name: leftoverName(dish),
     category: LEFTOVERS_CATEGORY,
     expires_on: useBy,
-    quantity: null,
-    unit: null,
-    is_staple: false,
     mode: 'set',
   }
 }

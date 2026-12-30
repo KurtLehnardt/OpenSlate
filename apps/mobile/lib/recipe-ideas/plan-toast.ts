@@ -4,6 +4,8 @@
  */
 import type { MealRecord, PantryItemRecord } from '../db/rows'
 import { logError } from '../logger'
+import type { SavedLeftovers } from './leftover-actions'
+import { dishOf, savedText } from './leftovers'
 import type { PlanIdeaResult } from './plan-idea'
 import type { IdeaDay } from './suggestions'
 import { notPlannedText, plannedText } from './words'
@@ -50,6 +52,35 @@ export async function planAndTell({ idea, when, dinnerName, plan, undo, showToas
     done?.()
     showToast({ text: 'Could not save the meal. Please try again.' })
   }
+}
+
+export interface SavedAndTell {
+  saved: SavedLeftovers
+  today: string
+  /** False when the item was changed since. */
+  takeBack: (saved: SavedLeftovers) => Promise<boolean>
+  showToast: (toast: { text: string; undo?: () => void }) => void
+}
+
+/** After "Save leftovers": the date that was stored, with Undo. */
+export function savedAndTell({ saved, today, takeBack, showToast }: SavedAndTell): void {
+  const { item, before } = saved
+  const dish = dishOf(item.name)
+  let undoing = false
+  showToast({
+    text: savedText(dish, item.expires_on!, today),
+    undo: () => {
+      if (undoing) return
+      undoing = true
+      takeBack(saved).then(
+        (undone) => showToast({ text: !undone ? 'It was changed since, so it stays.' : before ? `${before.name} is as before.` : `${dish} is not saved.` }),
+        (err) => {
+          logError('ideas', err, { op: 'undo-save' })
+          showToast({ text: 'Could not undo. Please try again.' })
+        }
+      )
+    },
+  })
 }
 
 export interface UsedUpAndTell {

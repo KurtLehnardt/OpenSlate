@@ -10,11 +10,10 @@ import { usePantryQuery } from '../../hooks/queries/usePantryQuery'
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery'
 import { useHouseholdToday } from '../../hooks/useHouseholdToday'
 import { getRepos } from '../../lib/db/client'
-import { markUsedUp, putBackLeftover, saveLeftovers } from '../../lib/recipe-ideas/leftover-actions'
+import { markUsedUp, putBackLeftover, saveLeftovers, undoSaveLeftovers } from '../../lib/recipe-ideas/leftover-actions'
 import { leftoverLabel, leftoversFor } from '../../lib/recipe-ideas/leftover-food'
-import { savedText } from '../../lib/recipe-ideas/leftovers'
 import { createOnce } from '../../lib/recipe-ideas/once'
-import { usedUpAndTell } from '../../lib/recipe-ideas/plan-toast'
+import { savedAndTell, usedUpAndTell } from '../../lib/recipe-ideas/plan-toast'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { SaveLeftoversSheet } from '../meals/SaveLeftoversSheet'
 import type { ToastMessage } from '../pantry/PantryToast'
@@ -72,10 +71,10 @@ export function LeftoversBlock({ showToast }: { showToast: (toast: ToastMessage)
               mealDate={today}
               today={today}
               onCancel={() => setSaving(false)}
-              onSave={async (dish, useBy) => {
-                await saveLeftovers(await getRepos(), { dish, useBy })
+              onSave={async (choice) => {
+                const saved = await saveLeftovers(await getRepos(), { ...choice, today })
                 setSaving(false)
-                showToast({ text: savedText(dish, useBy, today) })
+                savedAndTell({ saved, today, takeBack: async (what) => undoSaveLeftovers(await getRepos(), what), showToast })
               }}
             />
           </SafeAreaView>

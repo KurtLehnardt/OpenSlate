@@ -164,6 +164,42 @@ describe('journey 5: leftovers', () => {
     expect(app.screen.queryByLabel('Rice, not chosen')).toBeNull()
   })
 
+  it('starts with the earlier date of an older portion, and a date set by hand is used', async () => {
+    const app = await openMeals(
+      home(async (h) => {
+        await leftovers(h, 'Beef stew', '2026-12-02')
+        await cooked(h, 'Beef stew', 'r0', TODAY)
+      })
+    )
+    await openMeal(app, 'Beef stew')
+    await app.press('Save leftovers')
+    expect(app.screen.getByText('Use by: Wednesday, December 2')).toBeTruthy()
+    await app.press('Sat, Dec 5, 2026')
+    await app.press('Save')
+    expect(pantry(app)).toEqual([{ name: 'Beef stew (leftovers)', category: 'Leftovers', expires_on: '2026-12-05' }])
+    expect(app.screen.getByText('Beef stew saved. Use by Saturday.')).toBeTruthy()
+    await app.press('Undo')
+    expect(pantry(app)).toEqual([{ name: 'Beef stew (leftovers)', category: 'Leftovers', expires_on: '2026-12-02' }])
+    expect(app.screen.getByText('Beef stew (leftovers) is as before.')).toBeTruthy()
+  })
+
+  it('asks before it takes over an item of the pantry with their name', async () => {
+    const app = await openMeals(home((h) => h.repos.pantry.upsert({ household_id: h.hid, name: 'Turkey leftovers', quantity: '3', unit: 'lb', category: 'Frozen', expires_on: '2027-03-01' })))
+    await app.navigate('/recipe/ideas')
+    await app.press('Save leftovers')
+    await app.type('Name of the leftovers', 'Turkey')
+    expect(app.screen.text()).toContain('“Turkey leftovers” is already in the pantry. Replace it?')
+    expect(app.screen.queryByLabel('Save')).toBeNull()
+    await app.press('Replace')
+    expect(app.db.all('SELECT name, quantity, unit, category, expires_on FROM pantry_items')).toEqual([
+      { name: 'Turkey leftovers', quantity: '3', unit: 'lb', category: 'Leftovers', expires_on: '2026-12-04' },
+    ])
+    await app.press('Undo')
+    expect(app.db.all('SELECT name, quantity, unit, category, expires_on FROM pantry_items')).toEqual([
+      { name: 'Turkey leftovers', quantity: '3', unit: 'lb', category: 'Frozen', expires_on: '2027-03-01' },
+    ])
+  })
+
   it('keep the food warning of their dish, on the line and on the planned meal', async () => {
     const app = await openMeals(home((h) => cooked(h, 'Peanut noodles', 'r2'), { meal_plan: { exclude_ingredients: ['peanuts'] } }))
     await openMeal(app, 'Peanut noodles')

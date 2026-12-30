@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CalendarEventData } from '../calendar-event'
 import type { Idea } from '../recipe-ideas/suggestions'
-import { dinnerEvents, shownIdea, sidesLine, tileIdeaWords } from './dinner'
+import { dinnerEvents, dinnerSlot, shownIdea, sidesLine, tileIdeaWords } from './dinner'
 
 const event = (more: Partial<CalendarEventData>): CalendarEventData => ({ id: 'e', title: 'x', start_time: '2027-05-13T18:00:00', all_day: false, ...more })
 const fromProvider = (sourceKind: string, sourceName: string) => event({ external: { sourceKind }, sourceName } as never)
@@ -129,5 +129,14 @@ describe('tileIdeaWords', () => {
   it('says nothing of ingredients to a family without food rules, and has no reason without a sentence', () => {
     const words = tileIdeaWords({ ...idea, ingredientsKnown: false, sentences: [] }, { warning: false, foodRules: false })
     expect([words.reason, words.warnings]).toEqual([null, []])
+  })
+})
+
+describe('a planned dinner of leftovers', () => {
+  // Without the recipes "not known" would stand beside the warning that Meals reads out.
+  it('has no warning on Today, as no planned dish has one there', () => {
+    const meal = { id: 'm', date: '2026-12-01', meal_type: 'dinner', title: 'Satay (leftovers)', recipe_id: null, first_dish_id: null, extra_dishes: [], member_ids: [] }
+    const slot = dinnerSlot({ today: '2026-12-01', meals: [meal as never], series: [], settings: { meal_plan: { exclude_ingredients: ['peanut'] } }, members: [] })
+    expect(slot!.dishes.map((d) => d.problem ?? null)).toEqual([null])
   })
 })

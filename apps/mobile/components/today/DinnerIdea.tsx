@@ -59,7 +59,7 @@ function Suggested({ metrics, width, onOpen, children }: Props) {
   const titleOf = (of: Offer) => of.leftover?.title ?? of.idea!.title
   const words = wordsOf(offer)
   const dish = leftover?.dish ?? offer.idea!.title
-  const stacked = buttonsStacked(metrics, width, [PLAN, ...(leftover ? [USED_UP] : []), ...(next ? [ANOTHER] : [])])
+  const stacked = buttonsStacked(metrics, width, next ? [PLAN, ANOTHER] : [PLAN])
   const planIt = () =>
     void planAndTell(
       leftover
@@ -88,7 +88,8 @@ function Suggested({ metrics, width, onOpen, children }: Props) {
           </TodayText>
         ))}
       </TileOpen>
-      <View style={[stacked ? styles.stacked : styles.row, { gap: metrics.tileGap, marginTop: metrics.tile.gap }]}>
+      {/* Leftovers have a third button: the row wraps, so that "Plan it" and "Used up" stay side by side. */}
+      <View style={[leftover ? styles.wrap : stacked ? styles.stacked : styles.row, { gap: metrics.tileGap, marginTop: metrics.tile.gap }]}>
         <TileButton metrics={metrics} strong text={PLAN} label={PLAN} hint={`Plans ${dish} for tonight`} onPress={planIt} disabled={planning} busy={planning} />
         {leftover ? (
           <TileButton
@@ -111,4 +112,5 @@ const styles = StyleSheet.create({
   warning: { fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center' },
   stacked: { alignItems: 'flex-start' },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
 })

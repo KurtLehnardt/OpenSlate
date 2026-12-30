@@ -11,6 +11,9 @@
 import {
   dayToDate,
   dayNumber,
+  isSectionHeader,
+  normalizeIngredientName,
+  parseIngredientLine,
   startSuggestMeals,
   suggestionDay,
   TOMORROW_MINUTE,
@@ -23,7 +26,7 @@ import {
 } from '@skylite/shared'
 import type { MealRecord, MealSeriesRecord, PantryItemRecord, RecipeRecord } from '../db/rows'
 import { toPlannerRecipe } from '../meal-plan/apply'
-import { ingredientsKnown } from '../recipe-form'
+import { isWhole, readIngredients } from '../recipe-form'
 import { categoriesFromOverrides, categoryName, isHidden } from '../meal-plan/categories'
 import { resolveMealPlanSettings } from '../meal-plan/settings'
 import { getMealPreferences } from '../meal-prefs'
@@ -185,7 +188,12 @@ export interface Idea extends Suggestion {
   ingredientsKnown: boolean
 }
 
-export { ingredientsKnown }
+/** At least one ingredient can be read, and there is no entry that cannot, or only in part. */
+export function ingredientsKnown(recipe: IdeaRecipe): boolean {
+  const read = readIngredients(recipe.ingredients)
+  if (!read.every(isWhole)) return false
+  return read.some((e) => e.lines.some((line) => !isSectionHeader(line) && normalizeIngredientName(parseIngredientLine(line).item) !== ''))
+}
 
 /** The same by id, each recipe looked at once and only when it is asked for. A recipe that is not there is not known. */
 export function ingredientsKnownIn(recipes: readonly IdeaRecipe[]): (recipeId: string) => boolean {

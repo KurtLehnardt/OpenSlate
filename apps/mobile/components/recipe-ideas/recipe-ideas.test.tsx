@@ -106,6 +106,37 @@ describe('the line', () => {
   })
 })
 
+describe('the line with leftovers', () => {
+  const leftover = { id: 'p1', dish: 'Chili', title: 'Leftovers: Chili', mealTitle: 'Chili (leftovers)', useBy: 'Use by Saturday.', problem: null }
+  const withLeftovers = (more: object = {}) => suggest({ leftovers: [leftover], ...more } as never)
+
+  it('has "Used up" beside "Plan it" where the words of "More ideas" stay', () => {
+    withLeftovers()
+    expect(line(mount(element()).host)!.textContent).toBe('Suggested for tonight · Use by Saturday.Leftovers: ChiliPlan itUsed upMore ideas')
+  })
+
+  it('on a phone keeps the layout of a recipe, with the date in place of the heading', () => {
+    withLeftovers()
+    state.width = 393
+    const { host } = mount(element())
+    expect(line(host)!.textContent).toBe('Use by Saturday.Leftovers: ChiliPlan itMore ideas')
+    expect(labelled(host, 'Used up')).toBeNull()
+    expect(labelled(host, 'Suggested for tonight. Leftovers: Chili. Use by Saturday.')).toBeTruthy()
+  })
+
+  it('on a phone says that it is for tomorrow', () => {
+    withLeftovers({ day: { date: '2026-12-02', when: 'tomorrow' } })
+    state.width = 393
+    expect(line(mount(element()).host)!.textContent).toContain('Tomorrow · Use by Saturday.Leftovers: Chili')
+  })
+
+  it('puts a warning before the date', () => {
+    withLeftovers({ leftovers: [{ ...leftover, problem: 'Ingredients not known.' }] })
+    state.width = 393
+    expect(line(mount(element()).host)!.textContent).toBe('Ingredients not known.Leftovers: ChiliPlan itMore ideas')
+  })
+})
+
 describe('the sheet', () => {
   const opened = (more: Parameters<typeof suggest>[0]) => {
     const m = mount(element())

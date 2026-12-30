@@ -5,16 +5,51 @@
 import type { Repos } from '../db/repos/types'
 import type { PantryItemRecord } from '../db/rows'
 import { planSlot } from '../meal-picker'
-import { restoreInput } from '../pantry-view'
-import { isLeftover, leftoverInput, leftoverName } from './leftovers'
+import { findByName, restoreInput } from '../pantry-view'
+import { isLeftover, keptUseBy, leftoverInput, leftoverName } from './leftovers'
 import { dinnerTaken, type PlanIdeaResult } from './plan-idea'
 import { IDEA_SLOT } from './suggestions'
 
-export function saveLeftovers(repos: Repos, { dish, useBy }: { dish: string; useBy: string }): Promise<PantryItemRecord> {
+/** What the form of "Save leftovers" hands over. */
+export interface LeftoverChoice {
+  dish: string
+  useBy: string
+  /** A person set the date in the form: it is used as it is. */
+  byHand: boolean
+  /** The form said that an item of the family has this name, and the person chose to replace it. */
+  replace: boolean
+}
+
+export interface SavedLeftovers {
+  item: PantryItemRecord
+  /** The item of that name as it was before; null when there was none. */
+  before: PantryItemRecord | null
+}
+
+/**
+ * "Save leftovers". An item of the same name is written over: its date is stated anew, unless it is still good for less
+ * long and nobody set a date by hand. One that is not in Leftovers is the family's own, and is taken over only when
+ * `replace` says so.
+ */
+export function saveLeftovers(repos: Repos, { dish, useBy, byHand, replace, today }: LeftoverChoice & { today: string }): Promise<SavedLeftovers> {
   return repos.tx(async (r) => {
     const household = await r.households.get()
     if (!household) throw new Error('No household')
-    return r.pantry.upsert(leftoverInput(household.id, dish, useBy))
+    const before = findByName(await r.pantry.list(household.id), leftoverName(dish)) ?? null
+    if (before && !isLeftover(before) && !replace) throw new Error('An item of the pantry has this name')
+    const item = await r.pantry.upsert(leftoverInput(household.id, dish, byHand ? useBy : keptUseBy(before, useBy, today)))
+    return { item, before }
+  })
+}
+
+/** Undo of "Save leftovers". False, and nothing is written, when the item was changed or removed since. */
+export function undoSaveLeftovers(repos: Repos, { item, before }: SavedLeftovers): Promise<boolean> {
+  return repos.tx(async (r) => {
+    const now = await r.pantry.get(item.id)
+    if (!now || now.category !== item.category || now.expires_on !== item.expires_on) return false
+    if (!before) return r.pantry.remove(item.id)
+    await r.pantry.update(item.id, { category: before.category, expires_on: before.expires_on })
+    return true
   })
 }
 

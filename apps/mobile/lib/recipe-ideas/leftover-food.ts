@@ -3,12 +3,12 @@
  * (docs/specs/recipe-ideas.md 3.3). Pure.
  *
  * A pantry item keeps no link to a recipe. So the warning of a dish is found again by its name: leftovers are warned of
- * as the recipe with the same title is. Where no recipe has the title, or its ingredients cannot all be read, nobody
- * knows, and a family with food rules is told so.
+ * as a recipe with the same title is. That recipe may not be what was eaten (takeout of the same name), or not in the
+ * form it had then. So a title can add a warning and never clears one: without one, nobody knows, and a family with food
+ * rules is told so.
  */
 import type { PantryItemRecord, RecipeRecord } from '../db/rows'
 import { recipeDietProblem } from '../meal-plan/diet-check'
-import { ingredientsKnown } from '../recipe-form'
 import { hasFoodRules, storedFoodRules } from './food-check'
 import { dishOf, leftoverName, offeredLeftovers, titleKey, useByText } from './leftovers'
 
@@ -22,16 +22,11 @@ export const LEFTOVERS_NOT_KNOWN = 'Ingredients not known'
  */
 export function leftoverProblem(title: string, recipes: Iterable<LeftoverRecipe>, householdSettings: unknown): string | null {
   const wanted = new Set([titleKey(title), titleKey(dishOf(title))])
-  let found = false
-  let known = true
   for (const recipe of recipes) {
     if (!wanted.has(titleKey(recipe.title))) continue
     const problem = recipeDietProblem(recipe, householdSettings)
     if (problem !== null) return problem
-    found = true
-    known = known && ingredientsKnown(recipe)
   }
-  if (found && known) return null
   return hasFoodRules(storedFoodRules(householdSettings)) ? LEFTOVERS_NOT_KNOWN : null
 }
 

@@ -1,9 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { usePantryQuery } from '../../hooks/queries/usePantryQuery'
 import { MAX_PANTRY_NAME } from '../../lib/db/repos/pantry'
 import { logError } from '../../lib/logger'
 import { pantryNameKey } from '../../lib/pantry-key'
-import { dishOf, LEFTOVERS_ADVICE, longDate, useByFrom } from '../../lib/recipe-ideas/leftovers'
+import { findByName } from '../../lib/pantry-view'
+import type { LeftoverChoice } from '../../lib/recipe-ideas/leftover-actions'
+import { dishOf, isLeftover, keptUseBy, leftoverName, LEFTOVERS_ADVICE, longDate, useByFrom } from '../../lib/recipe-ideas/leftovers'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { DateChipStrip } from '../ui/DateChipStrip'
 import { Text, TextInput } from '../ui/Text'
@@ -16,7 +19,7 @@ interface Props {
   /** The household's date. */
   today: string
   /** Rejects when it could not be saved. */
-  onSave: (dish: string, useBy: string) => Promise<void>
+  onSave: (choice: LeftoverChoice) => Promise<void>
   onCancel: () => void
 }
 
@@ -31,20 +34,27 @@ export function SaveLeftoversSheet({ dishes = [], mealDate, today, onSave, onCan
   const { colors, isDark } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [name, setName] = useState(dishes[0] ?? '')
-  const [useBy, setUseBy] = useState(() => useByFrom(mealDate))
+  const [picked, setPicked] = useState<string | null>(null)
+  const { data: pantry } = usePantryQuery()
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)
   const unnamed = pantryNameKey(dishOf(name)) === ''
-  const off = unnamed || saving
+  // Not before the pantry is read: it says whether something has this name already.
+  const off = unnamed || saving || !pantry
+  const existing = unnamed ? undefined : findByName(pantry ?? [], leftoverName(name))
+  const useBy = picked ?? keptUseBy(existing, useByFrom(mealDate), today)
+  // An item of the family that is no leftovers: saving takes it over, so the form says so first.
+  const taken = existing !== undefined && !isLeftover(existing)
+  const action = taken ? 'Replace' : 'Save'
 
   const save = async () => {
-    if (busy.current || unnamed) return
+    if (busy.current || off) return
     busy.current = true
     setSaving(true)
     setFailed(false)
     try {
-      await onSave(dishOf(name), useBy)
+      await onSave({ dish: dishOf(name), useBy, byHand: picked !== null, replace: taken })
     } catch (error) {
       logError('ideas', error, { op: 'save-leftovers' })
       setFailed(true)
@@ -67,10 +77,10 @@ export function SaveLeftoversSheet({ dishes = [], mealDate, today, onSave, onCan
           onPress={() => void save()}
           disabled={off}
           accessibilityRole="button"
-          accessibilityLabel="Save"
+          accessibilityLabel={action}
           accessibilityState={{ disabled: off, busy: saving }}
         >
-          <Text style={[styles.headerText, styles.saveText]}>Save</Text>
+          <Text style={[styles.headerText, styles.saveText]}>{action}</Text>
         </TouchableOpacity>
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
@@ -90,6 +100,11 @@ export function SaveLeftoversSheet({ dishes = [], mealDate, today, onSave, onCan
             returnKeyType="done"
             accessibilityLabel="Name of the leftovers"
           />
+          {taken ? (
+            <Text style={styles.error} accessibilityRole="alert">
+              {`“${existing.name}” is already in the pantry. Replace it?`}
+            </Text>
+          ) : null}
           {dishes.length > 1 ? (
             <View style={styles.chips}>
               {dishes.map((dish) => (
@@ -109,7 +124,7 @@ export function SaveLeftoversSheet({ dishes = [], mealDate, today, onSave, onCan
         </View>
         <View>
           <Text style={styles.label}>Use by: {longDate(useBy)}</Text>
-          <DateChipStrip anchor={today} count={DAYS} value={useBy} onChange={setUseBy} />
+          <DateChipStrip anchor={today} count={DAYS} value={useBy} onChange={setPicked} />
         </View>
         <Text style={styles.advice}>{LEFTOVERS_ADVICE}</Text>
       </ScrollView>
