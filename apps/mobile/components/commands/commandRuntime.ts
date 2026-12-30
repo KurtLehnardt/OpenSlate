@@ -19,6 +19,7 @@ import { isPadDevice } from '../../lib/is-pad'
 import { logError } from '../../lib/logger'
 import { rescheduleNotifications } from '../../lib/notifications/run'
 import { loadTimeFormat } from '../../lib/time-format-store'
+import { syncVoiceWrite } from './voiceSync'
 import { commandsModule, setCommandRunner, type CommandsModule } from '../../modules/openslate-commands'
 
 const NONE: readonly HeldCommand[] = []
@@ -30,6 +31,12 @@ async function eventAdded(): Promise<void> {
     logError('notifications', err, { step: 'reschedule' })
   }
 }
+
+/**
+ * How long after a write by voice on the screen the app may leave it and still sync at once. The run that the write asked
+ * for comes about 3 seconds after it (docs/specs/household-sync.md 8.8), and leaving the screen cancels that run.
+ */
+export const LEFT_SOON_MS = 5000
 
 /** When a command that was kept is tried once more, while the app stays on the screen. */
 export const RETRY_MS = 5 * 60_000
@@ -94,9 +101,15 @@ function show(): void {
 export function startCommandRuntime(module: CommandsModule | null = commandsModule()): () => void {
   if (bridge || !module) return () => undefined
   native = module
-  const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh, isPad: isPadDevice(), eventAdded })
-  bridge = made
   let away = true
+  let wroteOnScreen = -Infinity
+  // On the screen the household is synced as after any other change.
+  const wrote = (): void => {
+    if (away) void syncVoiceWrite(module)
+    else wroteOnScreen = Date.now()
+  }
+  const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh, isPad: isPadDevice(), eventAdded, wrote })
+  bridge = made
   let retry: ReturnType<typeof setTimeout> | null = null
   const cancelRetry = (): void => {
     if (retry !== null) clearTimeout(retry)
@@ -123,6 +136,8 @@ export function startCommandRuntime(module: CommandsModule | null = commandsModu
     if (state === 'background') {
       away = true
       cancelRetry()
+      if (Date.now() - wroteOnScreen < LEFT_SOON_MS) void syncVoiceWrite(module)
+      wroteOnScreen = -Infinity
     }
     if (state !== 'active' || !away) return
     away = false

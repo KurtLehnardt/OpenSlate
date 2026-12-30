@@ -40,6 +40,11 @@
  *     confirms (joinInvitation), and the join goes through the engine (12.4). At the
  *     start of every run on the owner's device the share's public permission is
  *     read and set back to none if anything else made it public (7.3 step 1).
+ *   - One run after a write by voice, while the app is not on the screen
+ *     (syncOffScreen; docs/specs/smart-home.md 5.5). It is a run of the same scheduler,
+ *     so the checks, the locks and the rule of one run at a time are the same. Off the
+ *     screen no transfer of a photo or picture begins, also in a run that began on the
+ *     screen: they wait for the next run on the screen.
  */
 import { ALL_TABLES } from '../db/bus'
 import type { Driver } from '../db/driver'
@@ -350,6 +355,12 @@ export interface SyncRuntime {
   turnOff(): Promise<void>
   /** Sync now: a run at once, or the one under way. Null when nothing ran (sync off, or a lock held). */
   syncNow(): Promise<CycleResult | null>
+  /**
+   * One run while the app is not on the screen, after a write by voice. Null when it is left to the next normal run:
+   * the app is on the screen (the write has asked for a run already), a first upload or a Replace is under way (it is
+   * long, and nobody can read the household before it ends), sync is off, or a lock is held.
+   */
+  syncOffScreen(): Promise<CycleResult | null>
   /** Forget the notice of a turn-off the person did not ask for. */
   dismissNotice(): Promise<void>
   /** The development-only CloudKit check; null when this build has none. */
@@ -419,6 +430,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
   const now = deps.now ?? (() => new Date())
   const listeners = new Set<() => void>()
   const engines = new Map<Scope, SyncEngine>()
+  // The app is on the screen. 'inactive' (Control Center, Siri over the app) changes nothing here (appState).
+  let onScreen = false
   let started: Promise<void> | null = null
   let stopped = false
   let running = false
@@ -462,6 +475,8 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     if (!e) {
       e = new SyncEngine({
         ...(deps.files ? { files: deps.files } : {}),
+        // Asked again before every file, so a run that began on the screen stops its photos when the app leaves.
+        filesAllowed: () => onScreen,
         ...deps.engine,
         db,
         transport: deps.transport(scope),
@@ -729,6 +744,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         if (stopped) return
         unsubscribe = [
           deps.appState.subscribe((active) => {
+            onScreen = active
             if (!active) {
               scheduler.background()
               return
@@ -746,9 +762,14 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
         // The screensaver going away cuts a slow timer short (#330 N3).
         if (deps.subscribeDimmed) unsubscribe.push(deps.subscribeDimmed(() => scheduler.setDimmed(deps.isDimmed())))
         scheduler.setDimmed(deps.isDimmed())
-        if (deps.appState.isActive()) scheduler.start()
-        // A link that launched the app: iOS held it before JavaScript ran.
-        void takeInvitation()
+        // Without a screen (iOS started the app for Siri) no timer starts and no invitation is taken, because its
+        // question needs a person. Both follow when the app comes to the screen, in the subscription above.
+        onScreen = deps.appState.isActive()
+        if (onScreen) {
+          scheduler.start()
+          // A link that launched the app: iOS held it before JavaScript ran.
+          void takeInvitation()
+        }
         notify()
       })()
       return started
@@ -829,6 +850,13 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       // Not before the start's copied-device check has run: a second check alongside it would move device_id twice.
       await ready()
       return scheduler.runNow()
+    },
+
+    async syncOffScreen() {
+      await ready()
+      if (await readUploadMarker(db)) return null
+      // Asked last: the app may have come to the screen meanwhile, and then its own run has begun.
+      return onScreen ? null : scheduler.runNow()
     },
 
     async dismissNotice() {

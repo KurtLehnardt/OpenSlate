@@ -163,14 +163,14 @@ export class FamilyDevice {
     return this.launch !== null && !this.launch.dead
   }
 
-  /** Start the app: a new driver, new repositories and a new sync runtime on the same database, as lib/db/client.ts and components/sync/syncRuntime.ts do. */
-  async start(): Promise<void> {
+  /** Start the app: a new driver, new repositories and a new sync runtime on the same database, as lib/db/client.ts and components/sync/syncRuntime.ts do. `onScreen` false: iOS started it for a command. */
+  async start({ onScreen = true } = {}): Promise<void> {
     if (this.running) throw new Error(`${this.name}: the app already runs`)
     const launch = new Launch(() => this.onDeath())
     this.launch = launch
     this.db = createDriver(this.connection(launch))
     this.locked = false
-    this.active = true
+    this.active = onScreen
     await this.as(async () => {
       const fresh = !this.installed
       await runMigrations(this.db)
@@ -190,10 +190,15 @@ export class FamilyDevice {
 
   /** The app goes to the background. */
   async leaveApp(): Promise<void> {
+    this.leave()
+    await this.house.settle()
+  }
+
+  /** The same, without waiting for the sync that is under way: for the middle of a request (`onRequest`). */
+  leave(): void {
     if (!this.running || !this.active) return
     this.active = false
     for (const fn of [...this.activeListeners]) fn(false)
-    await this.house.settle()
   }
 
   /** The app comes to the foreground, started again if it was closed. */

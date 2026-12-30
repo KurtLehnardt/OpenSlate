@@ -247,6 +247,8 @@ export interface FileSyncOptions {
   /** Records a batch of deletions carries at most. */
   batchSize: number
   perCycle?: number
+  /** Whether a file request may begin now; asked right before each one. */
+  allowed: () => boolean
 }
 
 /** Why the file step stopped the uploads: iCloud storage full pauses pushes (8.9). */
@@ -277,7 +279,9 @@ export class FileSync {
    * photos and videos on), then download. `guard` reads the epoch before every
    * transport call and throws when it changed. A whole-call failure throws, as for
    * any transport call of the cycle; quotaExceeded on an upload ends the uploads
-   * and is returned, so the downloads still run.
+   * and is returned, so the downloads still run. When `allowed` turns false, no
+   * further request begins: the entries keep their state, nothing is counted as a
+   * failure, and the next run goes on with them.
    */
   async run(zone: ZoneRef, epoch: string, guard: () => Promise<void>, opts: { uploads: boolean }): Promise<FileStepResult> {
     const touched = new Set<string>()
@@ -339,6 +343,7 @@ export class FileSync {
     for (let i = 0; i < inCloud.length; i += this.o.batchSize) {
       const batch = inCloud.slice(i, i + this.o.batchSize)
       await guard()
+      if (!this.o.allowed()) return
       const res = await this.o.transport.modifyAtomic(
         zone,
         batch.map((e) => ({ kind: 'delete' as const, name: fileRecordName(e.kind, e.name) }))
@@ -378,6 +383,7 @@ export class FileSync {
       if (!tooLarge) sent += size
       const fields: FileFields = { kind: e.kind, name: e.name, bytes: size, stamp: makeStamp(this.o.now().toISOString(), deviceId) }
       await guard()
+      if (!this.o.allowed()) break
       let res: SaveFileResult
       try {
         res = await this.o.transport.saveFile(zone, fields, e.system_fields, tooLarge ? null : this.o.store.path(e.kind, e.name))
@@ -449,6 +455,7 @@ export class FileSync {
       }
       await this.o.store.prepare?.(e.kind)
       await guard()
+      if (!this.o.allowed()) break
       const res = await this.o.transport.downloadFile(zone, fileRecordName(e.kind, e.name), this.o.store.path(e.kind, e.name))
       // The device is out of space: no more downloads this cycle (the file is not to blame, nothing is counted).
       const full = !res.ok && res.code === 'diskFull'
