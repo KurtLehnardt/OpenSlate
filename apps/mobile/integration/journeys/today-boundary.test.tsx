@@ -53,9 +53,7 @@ const family =
     if (badDinner) await driver.run(`UPDATE meals SET extra_dishes = '[null]'`)
   }
 
-const logged = vi.fn()
 async function open(badDinner: boolean): Promise<App> {
-  logged.mockClear()
   const app = await renderApp({ seed: family(badDinner), now: `${TODAY}T15:12:00`, start: 'default' })
   app.allowConsoleError(/could not be shown|cannot be read|reading 'trim'|The above error/)
   return app
@@ -90,7 +88,6 @@ describe('a meal row that cannot be read', () => {
   it('is tried again when Today comes to the front, once, and not by itself', async () => {
     const times = caught('today-dinner')
     const app = await open(true)
-    app.allowConsoleError(/could not be shown|reading 'trim'/)
     await app.press('Calendar tab')
     const before = times()
     await app.advance(10 * MINUTE)
