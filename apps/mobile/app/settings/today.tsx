@@ -17,7 +17,7 @@ export default function TodaySettingsScreen() {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
-  const { show, start } = useTodaySettings()
+  const { show, start, goBack } = useTodaySettings()
   const setDevice = useSetTodayDevice()
   const tiles = useTodayTiles(isPadDevice()) ?? {}
   const setTile = useSetTodayTile()
@@ -36,7 +36,17 @@ export default function TodaySettingsScreen() {
               value={show}
               onValueChange={(next) => void setDevice({ show: next })}
             />
-            {show ? <ToggleRow label="Open the app on Today" value={start} onValueChange={(next) => void setDevice({ start: next })} /> : null}
+            {show ? (
+              <>
+                <ToggleRow label="Open the app on Today" value={start} onValueChange={(next) => void setDevice({ start: next })} />
+                <ToggleRow
+                  label="Go back to Today"
+                  hint="When the screensaver or sleep mode has been on for 5 minutes."
+                  value={goBack}
+                  onValueChange={(next) => void setDevice({ goBack: next })}
+                />
+              </>
+            ) : null}
           </View>
           <Text style={styles.note}>
             Today shows the calendars that are turned on for this device: to keep a calendar off this display, turn it

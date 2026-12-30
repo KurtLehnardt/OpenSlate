@@ -466,6 +466,9 @@ export class RouterStore {
     dismissTo: (href: Href) => {
       const target = resolveHref(this.table, href)
       const name = target.chain[0].name
+      // From one tab to another expo-router sends POP_TO to the tab navigator, which does not know it: nothing happens.
+      const front = this.state.entries[this.state.index]
+      if (front?.child?.kind === 'tabs' && front.node.name === name) return
       const i = this.state.entries.findIndex((e) => e.node.name === name)
       if (i < 0) return this.navigate(href, 'replace')
       const removed = this.state.entries.slice(i + 1)
@@ -849,6 +852,26 @@ export const router = new Proxy({} as RouterStore['router'], {
 /** Unused by app/ today; present so an import does not crash. */
 export const useRootNavigationState = () => ({ key: 'root' })
 
+/** React Navigation's state of `state`: expo-router names a screen by its path below the layout that holds it. */
+function reactNavigationState(state: NavState): object {
+  return {
+    type: state.kind === 'tabs' ? 'tab' : 'stack',
+    index: state.index,
+    routes: state.entries.map((e) => ({ name: e.node.name, key: e.key, params: e.params, ...(e.child ? { state: reactNavigationState(e.child) } : {}) })),
+  }
+}
+
+export function useNavigationContainerRef() {
+  const store = useStore()
+  return useMemo(
+    () => ({
+      isReady: () => store.ready,
+      getRootState: () => ({ type: 'stack', index: 0, routes: [{ name: '__root', key: '__root', state: reactNavigationState(store.state) }] }),
+    }),
+    [store]
+  )
+}
+
 export const expoRouter = {
   /** The harness's handle on this module instance (a relaunch loads a fresh one). */
   __harness: { RouterRoot, RouterStore, buildRouteTable, loadRouteModules, appRouteFiles },
@@ -866,4 +889,5 @@ export const expoRouter = {
   useIsFocused,
   useNavigation,
   useRootNavigationState,
+  useNavigationContainerRef,
 }

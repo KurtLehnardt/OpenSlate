@@ -10,7 +10,7 @@ export interface TodayDeviceSettings {
   show?: boolean
   /** Open the app on Today. */
   start?: boolean
-  /** Go back to Today when nobody has used the display for a while (section 7, built later). */
+  /** Go back to Today when nobody has used the display for a while (section 7). */
   goBack?: boolean
 }
 
@@ -59,6 +59,11 @@ export function showsToday({ isPad, settings }: TodayDevice): boolean {
 /** Whether the app opens on Today: on a shared display, unless somebody chose. Without its tab, never. */
 export function startsOnToday(device: TodayDevice): boolean {
   return showsToday(device) && (device.settings.start ?? device.mode === 'shared')
+}
+
+/** Whether the app goes back to Today under the screensaver or sleep mode: on a shared display, unless somebody chose. */
+export function goesBackToToday(device: TodayDevice): boolean {
+  return showsToday(device) && (device.settings.goBack ?? device.mode === 'shared')
 }
 
 /** Whether to say that the app now opens on Today: only where that is the default, until it is answered or chosen. */

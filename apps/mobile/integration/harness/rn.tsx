@@ -434,11 +434,13 @@ const AccessibilityInfo = {
   },
 }
 
+/** Without buttons, or without a text on the last one, iOS draws its own "OK". */
+const alertButtons = (buttons: AlertButton[] = []): AlertButton[] =>
+  buttons.length === 0 ? [{ text: 'OK' }] : buttons.map((b, i) => (b.text || i < buttons.length - 1 ? b : { ...b, text: 'OK' }))
+
 const Alert = {
-  alert: (title: string, message?: string, buttons?: AlertButton[]) =>
-    void world().alerts.push({ title, message, buttons: buttons && buttons.length > 0 ? buttons : [{ text: 'OK' }], open: true }),
-  prompt: (title: string, message?: string, buttons?: AlertButton[]) =>
-    void world().alerts.push({ title, message, buttons: buttons && buttons.length > 0 ? buttons : [{ text: 'OK' }], open: true }),
+  alert: (title: string, message?: string, buttons?: AlertButton[]) => void world().alerts.push({ title, message, buttons: alertButtons(buttons), open: true }),
+  prompt: (title: string, message?: string, buttons?: AlertButton[]) => void world().alerts.push({ title, message, buttons: alertButtons(buttons), open: true }),
 }
 
 const ActionSheetIOS = {
@@ -460,7 +462,10 @@ const Linking = {
   openSettings: async () => void world().openedUrls.push('app-settings:'),
   canOpenURL: async () => true,
   getInitialURL: async () => null,
-  addEventListener: () => remover,
+  addEventListener: (_type: string, fn: (e: { url: string }) => void) => {
+    world().linkListeners.add(fn)
+    return { remove: () => void world().linkListeners.delete(fn) }
+  },
 }
 
 const Share = {

@@ -53,6 +53,7 @@ import {
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 import { isPadDevice, useDeviceMode } from '../../../hooks/useDeviceMode';
 import { useCompletionUndo } from '../../../hooks/useCompletionUndo';
+import { useOnReturnHome } from '../../../hooks/useReturnHome';
 import { useTodayShownNow } from '../../../hooks/useTodaySettings';
 import { PantryToast } from '../../../components/pantry/PantryToast';
 import { AlwaysCountdownBand } from '../../../components/calendar/CountdownBand';
@@ -251,12 +252,17 @@ export default function TasksScreen() {
   );
   const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
   const todayShows = useTodayShownNow();
-  const exitWall = useCallback(() => {
+  const closeWall = useCallback(() => {
     setWall(false);
     setWallLink(null);
+  }, []);
+  // The app went back to Today by itself: the wall closes too.
+  useOnReturnHome(closeWall);
+  const exitWall = useCallback(() => {
+    closeWall();
     // Back to where it was opened from. A link from elsewhere may name Today on a device that does not show it.
     if (wallLink?.back && todayShows()) router.navigate('/(tabs)/today' as never);
-  }, [wallLink, todayShows, router]);
+  }, [closeWall, wallLink, todayShows, router]);
   const openCountdown = useCallback((id: string) => router.push(`/event/${id}`), [router]);
 
   const handleCloseForm = useCallback(() => {

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 import type { DeviceMode } from '../device-mode'
-import { owesTodayNotice, parseTodaySettings, showsToday, startsOnToday, type TodayDevice, type TodayDeviceSettings } from './settings'
+import { goesBackToToday, owesTodayNotice, parseTodaySettings, showsToday, startsOnToday, type TodayDevice, type TodayDeviceSettings } from './settings'
 
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => {}, getItemAsync: async () => null, setItemAsync: async () => {} }))
 
@@ -112,6 +112,17 @@ describe('what each device gets (section 5.2)', () => {
     expect(startsOnToday(device(true, 'shared', { show: false }))).toBe(false)
     expect(startsOnToday(device(true, 'shared', { show: false, start: true }))).toBe(false)
     expect([showsToday, startsOnToday].map((f) => f(device(false, 'shared', { show: true, start: true })))).toEqual([false, false])
+  })
+
+  it('goes back to Today on a shared iPad, unless somebody chose; never without the tab, never on an iPhone', () => {
+    expect(goesBackToToday(device(true, 'shared'))).toBe(true)
+    expect(goesBackToToday(device(true, 'personal'))).toBe(false)
+    expect(goesBackToToday(device(true, 'personal', { goBack: true }))).toBe(true)
+    expect(goesBackToToday(device(true, 'shared', { goBack: false }))).toBe(false)
+    expect(goesBackToToday(device(true, 'shared', { show: false, goBack: true }))).toBe(false)
+    expect(goesBackToToday(device(false, 'shared', { show: true, goBack: true }))).toBe(false)
+    // "Open the app on Today" is another question.
+    expect(goesBackToToday(device(true, 'shared', { start: false }))).toBe(true)
   })
 
   it('the notice is owed only where Today became the start by itself, until it is answered', () => {
