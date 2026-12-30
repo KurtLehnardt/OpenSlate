@@ -66,13 +66,16 @@ describe('J1 onboarding (fresh install)', () => {
     expect(app.db.all('SELECT id FROM households')).toEqual([])
     await app.press('Finish setup')
 
-    // Home: the Calendar tab of the tab shell, with the rail's Calendar item selected, and nothing
+    // Home: a shared display opens on Today, with the rail's Today item selected, and nothing
     // over it: the wizard chose the current profile, so the "Switch profile" picker stays down.
-    expect(app.route()).toMatchObject({ pathname: '/calendar', segments: ['(tabs)', 'calendar'], stack: ['(tabs)'] })
+    // A new install has no older start screen, so no notice explains this one.
+    expect(app.route()).toMatchObject({ pathname: '/today', segments: ['(tabs)', 'today'], stack: ['(tabs)'] })
     expectNothingPresented(app)
-    expect(app.screen.getByLabel('Calendar tab').getAttribute('aria-selected')).toBe('true')
+    expect(app.screen.getByLabel('Today tab').getAttribute('aria-selected')).toBe('true')
     expect(app.screen.queryByText('Welcome to OpenSlate')).toBeNull()
+    expect(app.screen.queryByLabel('Keep Today')).toBeNull()
     // The calendar shows the new members (its member filter).
+    await app.press('Calendar tab')
     expect(app.screen.getByText('Mom')).toBeTruthy()
     expect(app.screen.getByText('Bo')).toBeTruthy()
 
@@ -111,12 +114,12 @@ describe('J1 onboarding (fresh install)', () => {
     expect(app.natives.notifications.permission).toBe('denied')
     expect(app.natives.notifications.scheduled.size).toBe(0)
 
-    // A cold start on the same database and Keychain: straight to the calendar, no profile picker.
+    // A cold start on the same database and Keychain: straight to Today, no profile picker.
     await app.relaunch()
-    expect(app.route()).toMatchObject({ pathname: '/calendar', stack: ['(tabs)'] })
+    expect(app.route()).toMatchObject({ pathname: '/today', stack: ['(tabs)'] })
     expectNothingPresented(app)
     expect(app.screen.queryByText('Welcome to OpenSlate')).toBeNull()
-    expect(app.screen.getByLabel('Calendar tab').getAttribute('aria-selected')).toBe('true')
+    expect(app.screen.getByLabel('Today tab').getAttribute('aria-selected')).toBe('true')
     expect(app.natives.keychain.get(SECURE_KEYS.pinHash)).toBe(pin)
   })
 })

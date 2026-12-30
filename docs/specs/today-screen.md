@@ -185,12 +185,16 @@ The wall opened from Today uses the scope "all", so that its counts are the coun
 | iPhone, shared | first | Today | button on Today |
 | iPhone, personal | none, until turned on | Calendar, as now | tab, as now |
 
+The row "iPhone, shared" applies from step 9 of section 14 on. Until More is a button on Today, the tab would be the sixth on an iPhone, so every iPhone stays as it is: five tabs, and it opens on the calendar.
+
 An iPad has no five-tab limit here: the app draws its own rail, and the bottom bar shows six items of at least 53 pt even in the narrowest Split View (320 pt).
 
 ### 5.3 Existing installs
 
-- **The wall iPad after the update.** The app opens on Today. Below it are Calendar, Tasks, Lists, Meals and More in their old order. A notice on Today appears once: "New: Today. The calendar is the next tab down." It has two buttons, "Open on Calendar" and "Keep Today". The first one turns "Open the app on Today" and "Go back to Today" off and goes to the calendar.
-- **An existing iPhone that is set as a shared display.** It opens on Today too, and More moves to the button. Its notice says so: "More is now the button at the top."
+- **The wall iPad after the update.** The app opens on Today. Below it are Calendar, Tasks, Lists, Meals and More in their old order. A notice above the page says once: "New: Today. The calendar is the next tab." (Not "down": in portrait the tabs are at the bottom.) It has two buttons, "Open on Calendar" and "Keep Today". The first one turns "Open the app on Today" and "Go back to Today" off and goes to the calendar. The second one chooses nothing, so the start still follows the device mode.
+- **How long the notice stays.** Until one of its buttons is tapped, also after a restart, because on a wall nobody may have been there to read it. After that it never comes back. It is not shown where the app opens on the calendar, nor once "Open the app on Today" was chosen in Settings.
+- **A new install.** The onboarding screen marks the notice as seen, because nothing is new there. This holds for a restore and for a household from iCloud on that screen too.
+- **An existing iPhone that is set as a shared display** (from step 9 on). It opens on Today too, and More moves to the button. Its notice says so: "More is now the button at the top."
 - **An existing personal iPhone.** Nothing changes. Settings, Display has a new row "Today screen".
 - **Switching it off.** Settings, Display, Today screen, "Show Today". The tab goes away, More returns as a tab on an iPhone, and the app opens on the calendar.
 
@@ -199,7 +203,9 @@ A notification or a deep link still opens its own target. The start screen only 
 ### 5.4 How it works
 
 - The new route is `app/(tabs)/today/index.tsx`. The tab layout always registers it and hides it with `href: null` when Today is off. expo-router 6 supports this for the stock bar; `railItems` in `lib/tab-shell.ts` must drop hidden routes for the rail.
-- `HOME_PATH` becomes a function `homePath(settings)` in `lib/shell/route.ts`. Its callers are `app/index.tsx`, `hooks/useFirstRunGate.ts`, `app/onboarding/index.tsx` and `app/settings/data.tsx`. `HouseholdContext` reads the settings together with `onboarding_complete`, so the first redirect already knows the answer and the calendar does not flash.
+- `HOME_PATH` becomes a function `homePath(startOnToday)` in `lib/shell/route.ts`. Its callers are `app/index.tsx`, `hooks/useFirstRunGate.ts`, `app/onboarding/index.tsx` and `app/settings/data.tsx`. `HouseholdContext` reads the settings and the device mode together with `onboarding_complete`, so the first redirect already knows the answer and the calendar does not flash. It also puts them into the query cache, so the first frame of the tab bar has Today in its place.
+- `lib/today/settings.ts` holds the table of 5.2 as pure functions: `showsToday`, `startsOnToday` and `owesTodayNotice`.
+- What was said to Siri and needs a person (`smart-home.md` 4.4) shows on Today, on Lists, and also on Calendar where the app opens there.
 - If reading the settings fails, the app opens on the calendar.
 - On an iPhone with Today on, the More tab is hidden with `href: null` but stays registered, so all `/(tabs)/more` links keep working. The More screen then shows a back button to Today.
 
@@ -214,7 +220,7 @@ There is a new screen `app/settings/today.tsx` under Settings, Display. Like App
 | Go back to Today | `today.device` → `goBack` | on for shared displays | no | no |
 | Tiles: Dinner, Chores, Groceries, Countdowns | `today.tiles` | all on | yes | no |
 | Today on the screensaver: Off, Times only, Times and titles | `screensaver.settings` → `today` | Times and titles for shared displays, Off for personal devices | no, like all screensaver settings | no |
-| The notice was seen | `today.notice` | | no | no |
+| The notice was answered | `today.notice` | | no | no |
 
 - `today.device` is a JSON object with three optional booleans. A missing field means "not chosen". `today.tiles` is a JSON object with four optional booleans; a missing field means on, so a tile added later appears.
 - Both are read with a normalizer that checks each field, as `lib/screensaver/settings.ts` does. A broken value gives the defaults and never an error.
@@ -352,7 +358,7 @@ All stop when another tab is in front, when the screensaver or sleep overlay is 
 
 The suggested dinner has its journey in `integration/journeys/today-dinner-idea.test.tsx`.
 
-**Journeys** in `integration/journeys/today.test.tsx`, unless noted. The harness uses an iPad of 1080 x 810 and an iPhone of 393 x 852.
+**Journeys** in `integration/journeys/today.test.tsx`, unless noted. The harness uses an iPad of 1080 x 810 and an iPhone of 393 x 852. Its seeded iPads open on the calendar with Today off; `start: 'default'` gives what the device itself does. What the app opens on (1, 10, the first half of 11, links, notifications, a restore) is in `integration/journeys/today-start.test.tsx`.
 
 1. A shared iPad starts on Today. The next event, dinner, chores and groceries of the seeded household are visible. The other five tabs are there in their order.
 2. Tapping the next event opens it. Closing it returns to Today.
@@ -386,7 +392,7 @@ Each PR is useful by itself, can ship by itself, and needs no migration and no c
 | 6. Today becomes the first screen of shared displays | Defaults by device mode, `homePath`, the notice, "Open the app on Today" | `lib/shell/route.ts`, `contexts/HouseholdContext.tsx`, `app/index.tsx`, `hooks/useFirstRunGate.ts`, `app/onboarding/index.tsx`, `app/settings/data.tsx`, `components/today/TodayNotice.tsx` | opus | Journeys 1, 10 and the unchanged part of 11. No flash of the calendar at launch. Deep links and notifications open their target. The check on the real iPad is done |
 | 7. Return to Today | The rule of section 7 with both safeguards | `lib/shell/return-home.ts`, `hooks/useReturnHome.ts`, `hooks/useUnsavedInput.ts`, `components/display/ScreensaverProvider.tsx`, `components/lists/ListDetail.tsx` | opus | Journey 12. Every route is classified. Nothing typed is lost in any case of the table |
 | 8. Today on the screensaver | The band and its setting | `lib/screensaver/{settings,today-band}.ts`, `components/display/{Screensaver,TodayBand}.tsx`, `app/settings/screensaver.tsx` | opus | Journey 13. No overlap in the placement test. With "Off" the screensaver is the same as before, to the point |
-| 9. Today on the iPhone | "Show Today" on personal iPhones; More as a button | `app/(tabs)/_layout.tsx`, `components/today/TodayHeader.tsx`, `app/(tabs)/more/index.tsx`, `app/settings/today.tsx` | sonnet | Journey 11. Never more than five tabs on an iPhone. All More entries are reachable |
+| 9. Today on the iPhone | "Show Today" on personal iPhones, and Today as the start of shared ones with its notice; More as a button | `app/(tabs)/_layout.tsx`, `components/today/TodayHeader.tsx`, `app/(tabs)/more/index.tsx`, `app/settings/today.tsx` | sonnet | Journey 11. Never more than five tabs on an iPhone. All More entries are reachable |
 
 PR 7 and 8 both touch `ScreensaverProvider.tsx` or `Screensaver.tsx`, and the open PR #493 (keep the screen on, Guided Access) touches the provider, `lib/screensaver/settings.ts`, `lib/screensaver/presented.ts`, `lib/db/kv-keys.ts`, `hooks/useLocalInvalidation.ts` and the More screen. It should be merged before PR 2, or PR 2 has to be rebased. PRs 3, 4 and 5 can be built in parallel after PR 2; PRs 7, 8 and 9 after PR 6.
 

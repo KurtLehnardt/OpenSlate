@@ -39,14 +39,17 @@ it('an old command is asked about; Add adds it, Discard and OK take it away, and
   stop()
 })
 
-it('with Today on, the card is there and on Lists, and not on Calendar', async () => {
+it.each([
+  ['Today', '/today', 0],
+  ['the calendar', '/calendar', 1],
+] as const)('with the Today tab, on an app that opens on %s: the card is on that screen, on Today and on Lists', async (_, path, onCalendar) => {
   const queue = fakeQueue()
   const items = Array.from({ length: 30 }, (_, n) => `number ${n} of a very long list that somebody said in one breath`).join(', ')
   queue.put(id(1), said(1, { kind: 'grocery.add', items }, '2026-11-22T14:00:00Z'))
   const app = await renderApp({
     seed: async (ctx) => {
       await seedHousehold(ctx)
-      await saveTodaySettings(ctx.driver, { show: true })
+      await saveTodaySettings(ctx.driver, { show: true, start: path === '/today' })
     },
   })
   const { startCommandRuntime } = await import('../../components/commands/commandRuntime')
@@ -54,8 +57,10 @@ it('with Today on, the card is there and on Lists, and not on Calendar', async (
   await app.waitForIdle()
   // Hidden tabs are not counted.
   const cards = () => (app.screen.has('Discard') ? app.screen.getAllByLabel('Discard').length : 0)
-  expect(app.route().pathname).toBe('/calendar')
-  expect(cards()).toBe(0)
+  expect(app.route().pathname).toBe(path)
+  expect(cards()).toBe(1)
+  await app.press('Calendar tab')
+  expect(cards()).toBe(onCalendar)
   await app.press('Today tab')
   expect(cards()).toBe(1)
   // The number comes first, because the end of a long question is cut off.

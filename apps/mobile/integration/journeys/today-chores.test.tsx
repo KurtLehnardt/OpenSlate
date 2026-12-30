@@ -41,7 +41,8 @@ const family =
     const ids = Object.fromEntries((await repos.members.list(hid)).map((m) => [m.name, m.id]))
     await driver.run(`INSERT OR REPLACE INTO kv (key, value) VALUES ('device.mode', 'shared')`)
     await more?.({ repos, driver, hid, ids })
-    if (show) await saveTodaySettings(driver, { show: true })
+    // The app opens on the calendar, so that the test decides when Today is drawn for the first time.
+    if (show) await saveTodaySettings(driver, { show: true, start: false })
   }
 
 /** A daily chore of `who` (names); without anybody it is anyone's. */

@@ -38,6 +38,11 @@ export interface RenderAppOptions {
   now?: string | Date
   /** 'ipad' (default, 1080x810 landscape) or 'iphone', or a full spec. */
   device?: DeviceSpec['kind'] | DeviceSpec
+  /**
+   * 'calendar' (default): a seeded iPad has Today turned off, unless the seed stored a choice, and owes no notice about
+   * it, so journeys about other screens begin on the calendar. 'default': what the device itself does with this seed.
+   */
+  start?: 'calendar' | 'default'
   /** Change the fakes before launch (permission answers, native modules, fetch routes). */
   natives?: (w: World) => void
 }
@@ -393,7 +398,7 @@ export async function renderApp(opts: RenderAppOptions = {}): Promise<App> {
     clock = installClock(typeof opts.now === 'object' ? opts.now : new Date(opts.now ?? '2026-12-01T09:00:00'))
     consoleCapture = captureConsoleErrors()
     opts.natives?.(w)
-    await seedDatabase(w.dbPath, opts.seed ?? 'household')
+    await seedDatabase(w.dbPath, opts.seed ?? 'household', opts.start ?? 'calendar')
     await start()
   } catch (err) {
     await teardown().catch(() => {})
