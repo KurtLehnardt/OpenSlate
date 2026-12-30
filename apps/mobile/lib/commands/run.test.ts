@@ -9,6 +9,7 @@ import { toStoredPatch } from '../meal-plan/settings'
 import type { Envelope } from './types'
 
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
+vi.mock('expo-calendar', () => ({}))
 
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')
@@ -57,7 +58,7 @@ afterEach(() => {
 
 const claim = vi.fn<(id: string) => boolean>()
 beforeEach(() => void claim.mockReset().mockImplementation(() => (steps.push('claim'), true)))
-const deps = () => ({ db: async () => db, claim, now: () => NOW })
+const deps = () => ({ db: async () => db, claim, isPad: false, now: () => NOW })
 
 let next = 100
 const envelope = (command: Envelope['command'], over: Partial<Envelope> = {}): Envelope => ({

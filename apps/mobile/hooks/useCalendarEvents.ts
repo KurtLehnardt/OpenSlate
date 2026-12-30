@@ -2,13 +2,12 @@ import { useMemo, useRef } from 'react'
 import { downloadMissingFeeds } from '../components/external-calendar/icsRuntime'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { useEventsQuery, type CalendarEventData } from './queries/useEventsQuery'
+import { hiddenMealTypes, mergeCalendarEvents } from '../lib/calendar-events'
 import { withoutHiddenMealEvents } from '../lib/calendar-filter'
 import type { DateRange } from '../lib/calendar-layout'
 import { wallClockRange } from '../lib/calendar-layout'
 import { calTimed } from '../lib/calendar-trace'
 import { useExternalEvents } from '../lib/external-calendar/providers'
-import { externalToCalendarEvent } from '../lib/external-calendar/to-calendar-event'
-import { categoriesOf } from '../lib/meal-plan/categories'
 import { useExternalRefresh } from './useExternalRefresh'
 
 export interface CalendarEventsOptions {
@@ -76,15 +75,9 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
   const localAll = localQuery.data
   // Meal events of a hidden meal category are left out, as the meal planner leaves those meals out (spec 10.4).
   // Keyed on the hidden keys, not the settings object, so an unrelated settings change keeps the same arrays.
-  const hiddenMealKey = useMemo(
-    () => categoriesOf(household?.settings).filter((c) => c.hidden).map((c) => c.key).join(','),
-    [household?.settings]
-  )
-  const hiddenMealTypes = useMemo(() => new Set(hiddenMealKey ? hiddenMealKey.split(',') : []), [hiddenMealKey])
-  const local = useMemo(
-    () => (localAll ? withoutHiddenMealEvents(localAll, hiddenMealTypes) : undefined),
-    [localAll, hiddenMealTypes]
-  )
+  const hiddenMealKey = useMemo(() => hiddenMealTypes(household?.settings).join(','), [household?.settings])
+  const hidden = useMemo(() => new Set(hiddenMealKey ? hiddenMealKey.split(',') : []), [hiddenMealKey])
+  const local = useMemo(() => (localAll ? withoutHiddenMealEvents(localAll, hidden) : undefined), [localAll, hidden])
 
   // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
   // visible range and merged with OpenSlate's own. Nothing is copied into the database.
@@ -100,7 +93,7 @@ export function useCalendarEvents(range: DateRange, options: CalendarEventsOptio
     const own = local ?? NO_EVENTS
     return calTimed(
       trace,
-      () => [...own, ...(timezone ? externalRaw.map((e) => externalToCalendarEvent(e, { tz: timezone, members })) : [])],
+      () => mergeCalendarEvents(own, externalRaw, { timezone, members }),
       () => ({ local: own.length, external: externalRaw.length })
     )
   }, [skip, local, externalRaw, timezone, members, trace])

@@ -54,6 +54,9 @@ vi.mock('expo-secure-store', () => secureStore)
 vi.mock('expo-file-system', () => fileSystem.module)
 vi.mock('expo', () => ({ requireOptionalNativeModule: () => state.native }))
 vi.mock('../../lib/db/client', () => ({ getDb }))
+// What the command layer brings with it: no part of household sync.
+vi.mock('expo-calendar', () => ({}))
+vi.mock('../../lib/notifications/run', () => ({ rescheduleNotifications: async () => undefined }))
 vi.mock('../../lib/app-info', () => ({ appBuildKey: () => '1.0.0 (7)' }))
 
 const { openNodeDriver } = await import('../../lib/db/testing/node-driver')

@@ -80,7 +80,7 @@ describe('the Calendar screen applies it', () => {
     // Both read through useCalendarEvents, which leaves them out.
     expect(screen).toMatch(/useCalendarEvents\(dateRange\)/)
     expect(screen).toMatch(/useCalendarEvents\(dayQuery,/)
-    expect(src).toMatch(/withoutHiddenMealEvents\(localAll, hiddenMealTypes\)/)
-    expect(src).toMatch(/categoriesOf\(household\?\.settings\)/)
+    expect(src).toMatch(/withoutHiddenMealEvents\(localAll, hidden\)/)
+    expect(src).toMatch(/hiddenMealTypes\(household\?\.settings\)/)
   })
 })

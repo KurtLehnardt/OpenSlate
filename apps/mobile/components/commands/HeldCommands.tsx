@@ -2,6 +2,7 @@ import React, { useState, useSyncExternalStore } from 'react'
 import { AccessibilityInfo, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { MIN_TAP_TARGET, useAppTheme } from '../../theme'
 import { Text } from '../ui/Text'
+import type { HeldStep } from '../../lib/commands/bridge'
 import type { HeldCommand } from '../../lib/commands/held'
 import { heldCommands } from './commandRuntime'
 
@@ -32,23 +33,26 @@ export function HeldCommandList() {
 
 const useHeld = () => useSyncExternalStore(heldCommands.subscribe, heldCommands.get)
 
-/** One command. `more` is how many follow it where only one is shown. In the list the page sets the width. */
+/**
+ * One command. An event is never cut off, because Add is the yes to its day and its time. `more` is how many follow it where
+ * only one is shown. In the list the page sets the width.
+ */
 function HeldCard({ command, more = 0, inList = false }: { command: HeldCommand; more?: number; inList?: boolean }) {
   const { colors, accent } = useAppTheme()
   const [busy, setBusy] = useState(false)
-  /** Why it could not be added. */
-  const [problem, setProblem] = useState<string | null>(null)
+  /** Why it could not be added, or what has to be read first. Then the next Add goes on with `next`. */
+  const [problem, setProblem] = useState<{ text: string; next?: HeldStep } | null>(null)
 
   const add = async () => {
     if (busy) return
     setBusy(true)
-    const { done, sentence } = await heldCommands.add(command.id)
+    const { done, sentence, next } = await heldCommands.add(command.id, problem?.next)
     setBusy(false)
-    setProblem(done ? null : sentence)
+    setProblem(done ? null : { text: sentence, next })
     AccessibilityInfo.announceForAccessibility(sentence)
   }
 
-  const details = [problem ?? command.when, more > 0 ? `${more} more after this.` : null]
+  const details = [problem?.text ?? command.when, more > 0 ? `${more} more after this.` : null]
   const button = (label: string, color: string, onPress: () => void) => (
     <TouchableOpacity style={styles.action} onPress={onPress} disabled={busy} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy }}>
       <Text style={[styles.actionText, { color }]}>{label}</Text>
@@ -57,7 +61,7 @@ function HeldCard({ command, more = 0, inList = false }: { command: HeldCommand;
   return (
     <View style={[styles.card, inList && styles.inList, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <View style={styles.words}>
-        <Text style={[styles.question, { color: colors.textPrimary }]} numberOfLines={3}>{command.question}</Text>
+        <Text style={[styles.question, { color: colors.textPrimary }]} numberOfLines={command.event ? undefined : 3}>{command.question}</Text>
         <Text style={[styles.detail, { color: colors.textSecondary }]}>{details.filter(Boolean).join(' ')}</Text>
       </View>
       <View style={styles.actions}>

@@ -8,7 +8,7 @@
  * It holds ids and nothing that was said. It is not in a backup, it is not synced, and Erase all data removes it.
  */
 import type { Driver } from '../db/driver'
-import { KV_KEYS, kvGet, kvSetQuietly } from '../db/kv'
+import { KV_KEYS, kvGet, kvSet, kvSetQuietly } from '../db/kv'
 
 /** An older command is not applied silently: a person is asked (section 4.4). */
 export const QUEUE_DAYS = 7
@@ -21,9 +21,11 @@ export const MAX_NOTES = 1000
 /** Swift writes a UUID in capitals. */
 const keyOf = (id: string): string => id.toLowerCase()
 
-async function read(d: Driver): Promise<string[]> {
+type NoteKey = typeof KV_KEYS.commandsApplied | typeof KV_KEYS.commandsStarted
+
+async function read(d: Driver, key: NoteKey): Promise<string[]> {
   try {
-    const value: unknown = JSON.parse((await kvGet(d, KV_KEYS.commandsApplied)) ?? '[]')
+    const value: unknown = JSON.parse((await kvGet(d, key)) ?? '[]')
     return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
   } catch (err) {
     // A value that is broken must not stop every command from now on. An error of the database is not that.
@@ -32,13 +34,33 @@ async function read(d: Driver): Promise<string[]> {
   }
 }
 
-export async function wasApplied(d: Driver, id: string): Promise<boolean> {
-  return (await read(d)).includes(keyOf(id))
-}
+const has = async (d: Driver, key: NoteKey, id: string): Promise<boolean> => (await read(d, key)).includes(keyOf(id))
+const withId = async (d: Driver, key: NoteKey, id: string): Promise<string> => JSON.stringify([...(await read(d, key)), keyOf(id)].slice(-MAX_NOTES))
+
+export const wasApplied = (d: Driver, id: string): Promise<boolean> => has(d, KV_KEYS.commandsApplied, id)
 
 /** Pass the driver of the transaction that writes. The open screens are not told, because none of them shows the note. */
 export async function noteApplied(d: Driver, id: string): Promise<void> {
-  await kvSetQuietly(d, KV_KEYS.commandsApplied, JSON.stringify([...(await read(d)), keyOf(id)].slice(-MAX_NOTES)))
+  await kvSetQuietly(d, KV_KEYS.commandsApplied, await withId(d, KV_KEYS.commandsApplied, id))
+}
+
+/**
+ * The same for what was written outside of our database, into a calendar of iOS. Here the open screens are told: the
+ * settings are among what the calendars of iOS are read again for (hooks/useLocalInvalidation.ts), and nothing else tells
+ * them of the new event.
+ */
+export async function noteAppliedOutside(d: Driver, id: string): Promise<void> {
+  await kvSet(d, KV_KEYS.commandsApplied, await withId(d, KV_KEYS.commandsApplied, id))
+}
+
+/**
+ * The commands that write outside of our database are marked as started before the write (section 4.4). One that is started
+ * and not applied may have been done, so it is never done again by itself.
+ */
+export const wasStarted = (d: Driver, id: string): Promise<boolean> => has(d, KV_KEYS.commandsStarted, id)
+
+export async function noteStarted(d: Driver, id: string): Promise<void> {
+  await kvSetQuietly(d, KV_KEYS.commandsStarted, await withId(d, KV_KEYS.commandsStarted, id))
 }
 
 export const isTooOld = (createdAt: string, now: number): boolean => now - Date.parse(createdAt) > QUEUE_DAYS * 86_400_000

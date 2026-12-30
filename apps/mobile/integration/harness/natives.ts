@@ -136,8 +136,13 @@ export const calendar = {
     if (!event) throw new Error('expo-calendar fake: no such event')
     return event
   },
-  createEventAsync: async () => {
-    throw new Error('expo-calendar fake: createEventAsync is not modelled')
+  /** A single event. A repeat and an alarm are not modelled. */
+  createEventAsync: async (calendarId: string, details: { title: string; startDate: Date; endDate: Date; allDay?: boolean }) => {
+    const { calendars, events } = granted()
+    if (!calendars.some((c) => c.id === calendarId && c.allowsModifications)) throw new Error('expo-calendar fake: no such calendar to write to')
+    const id = `ek-new-${events.length + 1}`
+    events.push({ id, calendarId, title: details.title, startDate: details.startDate.toISOString(), endDate: details.endDate.toISOString(), allDay: details.allDay === true })
+    return id
   },
   updateEventAsync: async () => {
     throw new Error('expo-calendar fake: updateEventAsync is not modelled')
