@@ -16,6 +16,7 @@ import {
 import type { PantryItemRecord } from '../db/rows'
 import { MAX_PANTRY_NAME } from '../db/repos/pantry'
 import { addDaysToKey } from '../meal-week'
+import { withoutLeftovers } from './leftovers'
 import { ideaReason } from './words'
 
 /** What expires within this many days is chosen already when the pantry is opened. */
@@ -25,7 +26,7 @@ export const MAX_IDEAS = 10
 /** The most names suggested under the text field. */
 export const MAX_NAME_SUGGESTIONS = 6
 
-type PantryRow = Pick<PantryItemRecord, 'name' | 'expires_on' | 'is_staple'>
+type PantryRow = Pick<PantryItemRecord, 'name' | 'expires_on' | 'is_staple' | 'category'>
 
 /** Two names with the same key are the same ingredient. */
 export const chosenKey = (name: string): string => ingredientStorageKey(name)
@@ -33,10 +34,10 @@ const keyOf = chosenKey
 
 const stillGood = (item: PantryRow, today: string): boolean => item.expires_on === null || item.expires_on >= today
 
-/** The pantry items that are worth choosing: not a staple, which counts as on hand anyway, and not expired. */
+/** The pantry items that are worth choosing: no leftovers, which are no ingredient, no staple, which counts as on hand anyway, and not expired. */
 function choosable(items: readonly PantryRow[], staples: readonly string[], today: string): PantryRow[] {
   const always = new Set(staples.map(keyOf))
-  return items.filter((i) => !i.is_staple && keyOf(i.name) !== '' && !always.has(keyOf(i.name)) && stillGood(i, today))
+  return withoutLeftovers(items).filter((i) => !i.is_staple && keyOf(i.name) !== '' && !always.has(keyOf(i.name)) && stillGood(i, today))
 }
 
 /** Whether the screen opens with the pantry (4.6): the same count as `suggestMeals` makes, so no staples. */
@@ -66,7 +67,7 @@ export function pantryOffer(items: readonly PantryRow[], staples: readonly strin
  * nothing is dropped.
  */
 export function dropGone(list: readonly string[], fromPantry: ReadonlySet<string>, items: readonly PantryRow[], today: string): readonly string[] {
-  const there = new Set(items.filter((i) => stillGood(i, today)).map((i) => keyOf(i.name)))
+  const there = new Set(withoutLeftovers(items).filter((i) => stillGood(i, today)).map((i) => keyOf(i.name)))
   const kept = list.filter((name) => !fromPantry.has(keyOf(name)) || there.has(keyOf(name)))
   return kept.length === list.length ? list : kept
 }

@@ -12,6 +12,7 @@ import { logError } from '../lib/logger';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
 import { knownNameSteps, stillValid, type KnownNames } from '../lib/recipe-ideas/chosen';
 import { chosenSteps, type ChosenResult, type ChosenSources } from '../lib/recipe-ideas/chosen-steps';
+import { withoutLeftovers } from '../lib/recipe-ideas/leftovers';
 import type { MealHistoryRows } from '../lib/recipe-ideas/history';
 import { runInPieces } from '../lib/recipe-ideas/pieces';
 import { dismissedOn } from '../lib/recipe-ideas/store';
@@ -136,7 +137,8 @@ export function useKnownNames(cache: SuggestCache): KnownNames {
     const into: KnownNames = new Map();
     const reader = createAnalyzer([], cache.lines);
     const steps = knownNameSteps(
-      pantry.map((p) => p.name),
+      // Leftovers are no ingredient, so typing does not suggest them.
+      withoutLeftovers(pantry).map((p) => p.name),
       lines(),
       into,
       (line) => {

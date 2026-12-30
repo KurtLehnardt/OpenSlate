@@ -52,7 +52,8 @@ import {
 import { categoriesOf, isHidden } from './categories'
 import { linkedRecipeIds } from '../meal-dishes'
 import { seriesOccurrences } from '../meal-series'
-import { effectiveStaples, resolveMealPlanSettings } from './settings'
+import { ideaStock } from '../recipe-ideas/stock'
+import { resolveMealPlanSettings } from './settings'
 
 /** One line of the preview sheet. */
 export interface WeekRow {
@@ -288,18 +289,14 @@ export async function loadWeekGroceries(options: WeekOptions): Promise<WeekPrevi
     return found
   })
 
-  const pantryRows = await repos.pantry.list(household.id)
-  const staples = effectiveStaples(
-    resolveMealPlanSettings(household.settings).staples,
-    pantryRows.filter((p) => p.is_staple).map((p) => p.name)
-  )
+  const { pantry, staples } = ideaStock(await repos.pantry.list(household.id), resolveMealPlanSettings(household.settings).staples)
   const found = await repos.lists.get(options.listId)
   const list = found && found.household_id === household.id ? found : null
   const items = list ? await repos.listItems.list(list.id) : []
 
   const built = buildWeekGroceries({
     meals: planned,
-    pantry: pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
+    pantry,
     staples,
     householdSize: options.householdSize,
     list,

@@ -30,7 +30,7 @@ import {
 import { foodSettings } from './suggestions'
 
 const TODAY = '2026-10-30'
-const item = (name: string, expires_on: string | null = null, is_staple = false) => ({ name, expires_on, is_staple })
+const item = (name: string, expires_on: string | null = null, is_staple = false, category: string | null = null) => ({ name, expires_on, is_staple, category })
 
 describe('what the pantry offers', () => {
   const pantry = [
