@@ -109,7 +109,7 @@ afterEach(() => {
 function harness(
   ck: FakeCloudKit,
   d: SimDevice,
-  opts: { marker?: string | null; active?: boolean; engine?: { batchSize?: number } } = {}
+  opts: { marker?: string | null; active?: boolean; engine?: { batchSize?: number }; waitingCommands?: { count(): number; clear(): void } } = {}
 ): Harness {
   const timers = fakeTimers()
   const app = fakeAppState(opts.active ?? true)
@@ -139,6 +139,7 @@ function harness(
     clearTimer: timers.clearTimer,
     onError: (err) => errors.push(err),
     engine: opts.engine,
+    waitingCommands: opts.waitingCommands,
   })
   runtimes.push(rt)
   const dim = (dimmed: boolean) => {
@@ -530,6 +531,24 @@ describe('turning on again, and a second device on the same Apple ID (11.2, 7.5)
     expect((await ha.rt.joinPreview('h-other')).sameHousehold).toBe(false)
     // Not known (a household_mismatch pause): always another household.
     expect((await ha.rt.joinPreview(null)).sameHousehold).toBe(false)
+  })
+
+  it('the preview counts the commands from Siri that wait, and the join deletes them', async () => {
+    const ck = new FakeCloudKit()
+    await turnOnAndUpload(harness(ck, await owner(ck, 'ipad')))
+    let waiting = 2
+    const clear = vi.fn(() => void (waiting = 0))
+    const b = await makeDevice(ck, { name: 'mac', user: 'owner', scope: 'private' })
+    await seedHousehold(b, 'h-mac')
+    const h = harness(ck, b, { waitingCommands: { count: () => waiting, clear } })
+    await h.rt.start()
+    const choice = await h.rt.turnOn()
+    if (choice.kind !== 'choose') throw new Error(JSON.stringify(choice))
+    expect((await h.rt.joinPreview(choice.householdId)).waiting).toBe(2)
+    expect(clear).not.toHaveBeenCalled()
+    expect(await h.rt.useHouseholdInICloud(choice.zone, choice.householdId)).toMatchObject({ kind: 'joined' })
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(await h.rt.joinPreview('h1')).not.toHaveProperty('waiting')
   })
 
   it('#331 item 3: another device ran Replace with another household while the question and the PIN were up: \'changed\', and this device\'s albums and photos stay', async () => {

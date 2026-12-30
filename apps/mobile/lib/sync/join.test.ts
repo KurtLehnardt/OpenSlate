@@ -178,6 +178,27 @@ describe('races with the join', () => {
     expect(currentBackupJob()).toBeNull()
   })
 
+  it('what waits to be done here is deleted under the lock, before the first row is replaced (smart-home.md 4.4)', async () => {
+    const ck = new FakeCloudKit()
+    const { zone } = await ownerReady(ck)
+    const seen: unknown[] = []
+    const beforeReplace = vi.fn(() => void seen.push(currentBackupJob()))
+    const phone = await phoneWithData(ck, { joinLock: realLock, beforeReplace })
+    expect(await phone.engine.join(zone)).toMatchObject({ kind: 'joined' })
+    expect(seen).toEqual(['join'])
+
+    const other = await phoneWithData(ck, {
+      joinLock: realLock,
+      beforeReplace: () => {
+        throw new Error('not deleted')
+      },
+    })
+    await expect(other.engine.join(zone)).rejects.toThrow('not deleted')
+    expect((await other.all('households')).map((r) => r.id)).toEqual(['hp'])
+    expect(currentBackupJob()).toBeNull()
+    expect(await other.kv('sync.join')).toBeNull()
+  })
+
   it('a second join cannot start while one runs', async () => {
     const ck = new FakeCloudKit()
     const { zone } = await ownerReady(ck)

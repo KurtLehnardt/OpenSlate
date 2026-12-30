@@ -372,6 +372,58 @@ describe('restoreFlow', () => {
   })
 })
 
+describe('commands from Siri that wait', () => {
+  const waiting = (count: number, fails = false) => ({
+    count: () => count,
+    clear: vi.fn(() => {
+      calls.push('clear')
+      if (fails) throw new Error('The commands that wait could not be deleted.')
+    }),
+  })
+  const NOTE = 'One thing you told Siri has not been added yet. It is deleted too.'
+
+  it('a restore says that they go, and deletes them right before the data', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true] })
+    const deps = { ...restoreDeps(ui, await backupText()), waiting: waiting(1) }
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).not.toBeNull()
+    expect(String(ui.confirm.mock.calls[0][1])).toContain(`\n\n${NOTE}`)
+    expect(calls.slice(-3)).toEqual(['access-now', 'clear', 'alert:Restore complete'])
+  })
+
+  it('an erase does the same', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true, true] })
+    const deps = { ...ui, getDb: async () => db, cancelNotifications: vi.fn(async () => {}), sweepCaches: vi.fn(), waiting: waiting(1) }
+    expect(await eraseFlow(deps, { stale: false })).not.toBeNull()
+    expect(String(ui.confirm.mock.calls[0][1])).toContain(`\n\n${NOTE}`)
+    expect(calls.at(-1)).toBe('clear')
+    expect(await householdName()).toBeNull()
+  })
+
+  it('the question is as before when nothing waits', async () => {
+    await seed()
+    const text = await backupText()
+    const asked = async (extra: object) => {
+      const ui = makeUi({ confirm: [false] })
+      await restoreFlow({ ...restoreDeps(ui, text), ...extra }, { requireAdmin: true, pin: true })
+      return ui.confirm.mock.calls[0][1]
+    }
+    expect(await asked({ waiting: waiting(0) })).toBe(await asked({}))
+  })
+
+  it('cancelled: they stay. Not deleted: nothing is replaced', async () => {
+    await seed()
+    const no = waiting(2)
+    await restoreFlow({ ...restoreDeps(makeUi({ confirm: [false] }), await backupText()), waiting: no }, { requireAdmin: true, pin: true })
+    expect(no.clear).not.toHaveBeenCalled()
+    const ui = makeUi({ confirm: [true] })
+    expect(await restoreFlow({ ...restoreDeps(ui, await backupText()), waiting: waiting(2, true) }, { requireAdmin: true, pin: true })).toBeNull()
+    expect(ui.alert.mock.calls.at(-1)?.[0]).toBe('Cannot restore')
+    expect(await householdName()).toBe('Home')
+  })
+})
+
 describe('eraseFlow', () => {
   const eraseDeps = (ui: ReturnType<typeof makeUi>) => ({
     ...ui,

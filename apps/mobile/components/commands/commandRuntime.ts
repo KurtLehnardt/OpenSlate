@@ -21,7 +21,6 @@ const NONE: readonly HeldCommand[] = []
 let native: CommandsModule | null = null
 let bridge: CommandBridge | null = null
 let held: readonly HeldCommand[] = NONE
-let stop: (() => void) | null = null
 const listeners = new Set<() => void>()
 
 /** Reads again what a person has to see. The files are few and small. */
@@ -38,9 +37,12 @@ function refresh(): void {
   for (const fn of [...listeners]) fn()
 }
 
-/** Listens for commands and empties the queue now, at each return to the foreground, after each command and after a backup. */
-export function startCommandRuntime(module: CommandsModule | null = commandsModule()): void {
-  if (stop || !module) return
+/**
+ * Listens for commands and empties the queue now, at each return to the foreground, after each command and after a
+ * backup. Returns what ends the listening. Only tests need that.
+ */
+export function startCommandRuntime(module: CommandsModule | null = commandsModule()): () => void {
+  if (bridge || !module) return () => undefined
   native = module
   const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh })
   bridge = made
@@ -63,7 +65,7 @@ export function startCommandRuntime(module: CommandsModule | null = commandsModu
   const unsubscribe = subscribeBackupJob(() => {
     if (currentBackupJob() === null && !away) void made.drain()
   })
-  stop = () => {
+  return () => {
     sub.remove()
     unsubscribe()
   }
@@ -91,25 +93,14 @@ export const waitingCommands = {
   /** 0 when that cannot be read: the question is only shorter then. */
   count(): number {
     try {
-      return (native ?? commandsModule())?.count() ?? 0
+      return native?.count() ?? 0
     } catch {
       return 0
     }
   },
   /** Throws when something is left: it would be added to the household that comes. */
   clear(): void {
-    const module = native ?? commandsModule()
-    if (module && !module.clear()) throw new Error('The commands that wait could not be deleted. Nothing was changed. Please try again.')
+    if (native && !native.clear()) throw new Error('The commands that wait could not be deleted. Nothing was changed. Please try again.')
     refresh()
   },
-}
-
-/** Forget the runtime (tests). */
-export function resetCommandRuntimeForTests(): void {
-  stop?.()
-  stop = null
-  native = null
-  bridge = null
-  held = NONE
-  listeners.clear()
 }

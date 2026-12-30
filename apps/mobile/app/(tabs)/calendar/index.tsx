@@ -18,6 +18,7 @@ import { useAppTheme, type Palette } from '../../../theme'
 import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
 import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
+import { HeldCommands } from '../../../components/commands/HeldCommands'
 import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
 import WeekView, { type NewEventOffer } from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
@@ -408,6 +409,7 @@ export default function CalendarScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+    <HeldCommands />
     <View style={styles.container}>
       {/* View Switcher, capped at 480pt and centred. The weather chip sits at the right edge when
           there is room for it on both sides of the switcher, and on a row of its own below when

@@ -65,7 +65,7 @@ describe('openslate-commands native files', () => {
   })
 
   it('nothing that was said is logged by Swift or put into an error, and "saved" is said in the same words', () => {
-    for (const file of readdirSync(join(MODULE_DIR, 'ios')).filter((f) => f.endsWith('.swift'))) {
+    for (const file of readdirSync(join(MODULE_DIR, 'ios'), { recursive: true }).filter((f) => f.endsWith('.swift'))) {
       expect(code(`ios/${file}`), file).not.toMatch(/\b(?:print|NSLog|os_log|debugPrint|dump|fatalError|precondition|assert)\s*\(|\bLogger\b/)
     }
     expect(read('ios/SpokenCommand.swift')).toContain(`static let saved = ${JSON.stringify(SAY.saved)}`)
