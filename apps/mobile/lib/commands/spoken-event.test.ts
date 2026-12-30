@@ -111,10 +111,7 @@ describe('the time', () => {
     ['at three in the morning', '03:00'],
     ['at eight in the evening', '20:00'],
     ['at 9 at night', '21:00'],
-    ['at one at night', '01:00'],
-    ['at four at night', '04:00'],
     ['at five at night', '17:00'],
-    ['at 12 at night', '00:00'],
     ['3 PM', '15:00'],
     ['3:30', '15:30'],
     [', three', '15:00'],
@@ -242,6 +239,9 @@ describe('nothing is invented', () => {
     'Camp from July 6 to September 20',
     'Camp from 2027-07-10 to 2027-07-06',
     'Camp from 2027-01-01 to 2027-03-01',
+    // Which end of the night it is cannot be known. "Tomorrow night at one" can.
+    'Dentist tomorrow at one at night',
+    'Dentist tomorrow at 12 at night',
   ])('not clear: %s', (text) => {
     expect(read(text)[0]).toBe('again')
   })
