@@ -4,7 +4,7 @@
  * Without an idea it draws `children`, the tile that says "Not planned".
  */
 import React, { useRef, useState, type ReactNode } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { AccessibilityInfo, StyleSheet, View } from 'react-native'
 import { useIdeaSettings } from '../../hooks/useIdeaSettings'
 import { useSuggestions } from '../../hooks/useSuggestions'
 import { planAndTell } from '../../lib/recipe-ideas/plan-toast'
@@ -24,8 +24,6 @@ interface Props {
   width: number
   /** As a tap on the words of the planned tile. */
   onOpen: () => void
-  /** "Plan it" was pressed. */
-  onPlanIt: () => void
   children: ReactNode
 }
 
@@ -34,23 +32,28 @@ export function DinnerIdea(props: Props) {
   return useIdeaSettings()?.enabled ? <Suggested {...props} /> : <>{props.children}</>
 }
 
-function Suggested({ metrics, width, onOpen, onPlanIt, children }: Props) {
-  const { ideas, warnings, foodRules, planning, plan, undo, dinnerName } = useSuggestions(true, true)
+function Suggested({ metrics, width, onOpen, children }: Props) {
+  const { ideas, warnings, foodRules, planning, plan, undo, dinnerName, dinnerOn, today } = useSuggestions(true, true)
   const showToast = useTodayToast()
   const [chosen, setChosen] = useState<string | null>(null)
   const now = shownIdea(ideas, chosen)
-  // While the dinner is written the idea stays as it is: "Not planned" must not come up under the finger.
+  // While the dinner is written, and until the tile has read it, the idea stays as it is: "Not planned" must not come up
+  // in between.
   const kept = useRef(now)
-  if (!planning) kept.current = now
+  if (!planning && !dinnerOn?.(today)) kept.current = now
   const shown = kept.current
   if (!shown) return <>{children}</>
 
   const { idea, next } = shown
-  const words = tileIdeaWords(idea, { warning: warnings.length > 0, foodRules })
+  const settings = { warning: warnings.length > 0, foodRules }
+  const words = tileIdeaWords(idea, settings)
   const stacked = buttonsStacked(metrics, width, next ? [PLAN, ANOTHER] : [PLAN])
-  const planIt = () => {
-    onPlanIt()
-    void planAndTell({ idea, when: 'today', dinnerName, plan, undo, showToast })
+  const planIt = () => void planAndTell({ idea, when: 'today', dinnerName, plan, undo, showToast })
+  // The tile changes without a word, so VoiceOver is told the dish it shows now, and what to know before planning it.
+  const another = (recipeId: string) => {
+    setChosen(recipeId)
+    const to = shownIdea(ideas, recipeId)?.idea
+    if (to) AccessibilityInfo.announceForAccessibility([`${to.title}.`, ...tileIdeaWords(to, settings).warnings].join(' '))
   }
 
   return (
@@ -70,7 +73,7 @@ function Suggested({ metrics, width, onOpen, onPlanIt, children }: Props) {
       </TileOpen>
       <View style={[stacked ? styles.stacked : styles.row, { gap: metrics.tileGap, marginTop: metrics.tile.gap }]}>
         <TileButton metrics={metrics} strong text={PLAN} label={PLAN} hint={`Plans ${idea.title} for tonight`} onPress={planIt} disabled={planning} busy={planning} />
-        {next ? <TileButton metrics={metrics} text={ANOTHER} label={ANOTHER} onPress={() => setChosen(next)} disabled={planning} /> : null}
+        {next ? <TileButton metrics={metrics} text={ANOTHER} label={ANOTHER} onPress={() => another(next)} disabled={planning} /> : null}
       </View>
     </TileCard>
   )

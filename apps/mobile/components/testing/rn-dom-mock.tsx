@@ -49,7 +49,7 @@ function host(tag: string, role?: string, scrolls = false) {
     if (value?.text !== undefined) dom['data-value'] = value.text
     if (Array.isArray(props.accessibilityActions)) dom['data-actions'] = JSON.stringify(props.accessibilityActions)
     if (typeof props.keyboardVerticalOffset === 'number') dom['data-keyboard-offset'] = String(props.keyboardVerticalOffset)
-    if (typeof props.onScroll === 'function' || typeof props.onContentSizeChange === 'function' || typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function' || typeof props.onAccessibilityEscape === 'function' || typeof props.onTextLayout === 'function') {
+    if (typeof props.onScroll === 'function' || typeof props.onContentSizeChange === 'function' || typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function' || typeof props.onAccessibilityTap === 'function' || typeof props.onAccessibilityEscape === 'function' || typeof props.onTextLayout === 'function' || typeof props.onStartShouldSetResponderCapture === 'function') {
       const own = dom.ref
       dom.ref = (el: (HTMLElement & { __onScroll?: unknown; __onContentSizeChange?: unknown; __onLayout?: unknown; __onAccessibilityAction?: unknown; __onAccessibilityTap?: unknown; __onAccessibilityEscape?: unknown; __onTextLayout?: unknown }) | null) => {
         if (el) {
@@ -60,6 +60,7 @@ function host(tag: string, role?: string, scrolls = false) {
           el.__onAccessibilityTap = props.onAccessibilityTap
           el.__onAccessibilityEscape = props.onAccessibilityEscape
           el.__onTextLayout = props.onTextLayout
+          ;(el as HTMLElement & { __capturesTouch?: unknown }).__capturesTouch = props.onStartShouldSetResponderCapture
         }
         if (typeof own === 'function') return own(el)
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
@@ -97,6 +98,17 @@ function host(tag: string, role?: string, scrolls = false) {
 export function layout(el: HTMLElement, width: number, height: number) {
   const handler = (el as HTMLElement & { __onLayout?: (e: { nativeEvent: { layout: { width: number; height: number } } }) => void }).__onLayout
   handler?.({ nativeEvent: { layout: { width, height } } })
+}
+
+/** Report a frame, position and size, to a view's onLayout handler. Call inside act. */
+export function frameLayout(el: HTMLElement, frame: { x: number; y: number; width: number; height: number }) {
+  const handler = (el as HTMLElement & { __onLayout?: (e: { nativeEvent: { layout: typeof frame } }) => void }).__onLayout
+  handler?.({ nativeEvent: { layout: frame } })
+}
+
+/** Whether a view takes a touch that begins now away from what is in it (onStartShouldSetResponderCapture). */
+export function capturesTouch(el: HTMLElement): boolean {
+  return (el as HTMLElement & { __capturesTouch?: () => boolean }).__capturesTouch?.() ?? false
 }
 
 /** Report the lines a Text was laid out in to its onTextLayout handler. Call inside act. */

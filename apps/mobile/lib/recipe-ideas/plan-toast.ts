@@ -29,9 +29,13 @@ export async function planAndTell({ idea, when, dinnerName, plan, undo, showToas
       return
     }
     const { meal } = result
+    // The second tap of a double tap would find nothing to take back, and say that the dinner stays.
+    let undoing = false
     showToast({
       text: plannedText(idea.title, when),
       undo: () => {
+        if (undoing) return
+        undoing = true
         undo(meal).then(
           (undone) => showToast({ text: undone ? `${idea.title} is not planned any more.` : 'This dinner was changed since, so it stays.' }),
           (err) => {

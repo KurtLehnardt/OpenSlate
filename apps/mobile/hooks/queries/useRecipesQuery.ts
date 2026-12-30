@@ -3,7 +3,7 @@ import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { Recipe } from '@skylite/shared';
 
-export function useRecipesQuery() {
+export function useRecipesQuery(wanted = true) {
   const { household } = useHousehold();
 
   return useQuery({
@@ -13,6 +13,6 @@ export function useRecipesQuery() {
       const repos = await getRepos();
       return repos.recipes.list(household.id);
     },
-    enabled: !!household?.id,
+    enabled: wanted && !!household?.id,
   });
 }

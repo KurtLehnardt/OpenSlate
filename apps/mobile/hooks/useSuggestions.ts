@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFocusEffect } from 'expo-router'
-import { createSuggestCache, type EmptyReason } from '@skylite/shared'
+import { createSuggestCache, TOMORROW_MINUTE, type EmptyReason } from '@skylite/shared'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { boardTimerDelay } from '../lib/board-clock'
 import { calTrace } from '../lib/calendar-trace'
@@ -90,7 +90,7 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
 }
 
 /** How long after a plan another tap counts as the same one. */
-export const SETTLE_MS = 1000
+const SETTLE_MS = 1000
 
 const NONE: readonly string[] = []
 
@@ -140,10 +140,11 @@ export function useSuggestions(active = true, tonightOnly = false): Suggestions 
   const queryClient = useQueryClient()
   const { household, timezone } = useHousehold()
   const { today, minute, inFront } = useIdeaTime(timezone)
+  // From 20:00 there is nothing to suggest for tonight, so Today reads no recipes.
+  const recipesQuery = useRecipesQuery(!tonightOnly || minute < TOMORROW_MINUTE)
+  const recipes = recipesQuery.data
   const settings = useIdeaSettings()
   const food = useFoodSettings(household?.settings)
-  const recipesQuery = useRecipesQuery()
-  const recipes = recipesQuery.data
 
   // Two days, read whether the screen is in front or not: a dinner planned elsewhere must not find an idea here.
   const mealsQuery = useMealsQuery(today, dayAfter(today))

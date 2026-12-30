@@ -2,10 +2,11 @@
  * The tiles beside or below the agenda (docs/specs/today-screen.md 3.3). A new tile is one file and one line in
  * TODAY_TILES: its switch in Settings, its place and its column below the agenda follow from it.
  */
-import React, { memo, useMemo } from 'react'
+import React, { memo, useMemo, useState } from 'react'
 import { View } from 'react-native'
 import type { TodayClock } from '../../lib/today/clock'
 import { tileOn, type TodayTileSettings } from '../../lib/today/settings'
+import { createSettle } from '../../lib/today/settle'
 import { choresTile } from './ChoresTile'
 import { dinnerTile } from './DinnerTile'
 import { groceriesTile } from './GroceriesTile'
@@ -34,21 +35,29 @@ export function useShownTiles(settings: TodayTileSettings, clock: TodayClock): {
  * stand in. Drawn again only when the tiles, the day or the layout change: each tile follows its own data.
  */
 export const TodayTiles = memo(function TodayTiles({ tiles, clock, today, metrics, width }: TileProps & { tiles: readonly TodayTile[] }) {
+  // A tile that grows or shrinks puts another control under the finger (lib/today/settle.ts).
+  const [{ laidOut, settling }] = useState(createSettle)
   const gap = metrics.tileGap
   const left = tiles.filter((t) => t.column === 'left')
   const right = tiles.filter((t) => t.column === 'right')
   const two = metrics.form === 'medium' && left.length > 0 && right.length > 0
   const tileWidth = two ? (width - gap) / 2 : width
-  const stack = (some: readonly TodayTile[]) => some.map(({ name, Tile }) => <Tile key={name} clock={clock} today={today} metrics={metrics} width={tileWidth} />)
+  // The view around a tile has no style: it only says where the tile is.
+  const stack = (some: readonly TodayTile[]) =>
+    some.map(({ name, Tile }) => (
+      <View key={name} onLayout={(e) => laidOut(name, e.nativeEvent.layout)}>
+        <Tile clock={clock} today={today} metrics={metrics} width={tileWidth} />
+      </View>
+    ))
   if (!two) {
     return (
-      <View testID="today-tiles" style={{ gap }}>
+      <View testID="today-tiles" style={{ gap }} onStartShouldSetResponderCapture={settling}>
         {stack(tiles)}
       </View>
     )
   }
   return (
-    <View testID="today-tiles" style={{ flexDirection: 'row', alignItems: 'flex-start', gap }}>
+    <View testID="today-tiles" style={{ flexDirection: 'row', alignItems: 'flex-start', gap }} onStartShouldSetResponderCapture={settling}>
       <View style={{ flex: 1, gap }}>{stack(left)}</View>
       <View style={{ flex: 1, gap }}>{stack(right)}</View>
     </View>

@@ -3,13 +3,12 @@
  * planned, a suggestion (DinnerIdea.tsx), or "Not planned" and the way to plan it. What it shows of a planned dinner is
  * left out of the agenda, and nothing of it while the dinner category is hidden.
  */
-import React, { memo, useMemo, useRef } from 'react'
+import React, { memo, useMemo } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useMealSeriesQuery } from '../../hooks/queries/useMealSeriesQuery'
 import { useMealsQuery } from '../../hooks/queries/useMealsQuery'
-import { SETTLE_MS } from '../../hooks/useSuggestions'
 import { dayKeyLabel } from '../../lib/dates'
 import { mealSlotTime } from '../../lib/meal-event-time'
 import { categoryTint } from '../../lib/meal-plan/categories'
@@ -47,12 +46,7 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
     return dinnerSlot({ today, meals: meals.data, series: series.data, settings, members })
   }, [meals.data, series.data, today, settings, members])
 
-  const openMeals = () => router.navigate(`/(tabs)/meals?week=${today}` as never)
-  // The second tap of a double tap on "Plan it" may land on the dinner that it planned: it does not leave Today.
-  const planItAt = useRef(-Infinity)
-  const open = () => {
-    if (performance.now() - planItAt.current >= SETTLE_MS) openMeals()
-  }
+  const open = () => router.navigate(`/(tabs)/meals?week=${today}` as never)
   const hint = 'Opens the meal planner'
   const lines = (n: number) => (metrics.uncut ? undefined : n)
   const heading = <TileHeading metrics={metrics} icon="silverware-fork-knife" label={category.name} tone={slot ? 'textPrimary' : 'textSecondary'} />
@@ -105,7 +99,7 @@ function DinnerTileView({ today, metrics, width }: TileProps) {
   if (read.failed || !read.answered) return notPlanned
   // A new day starts again with the first idea.
   return (
-    <DinnerIdea key={today} metrics={metrics} width={width} onOpen={openMeals} onPlanIt={() => void (planItAt.current = performance.now())}>
+    <DinnerIdea key={today} metrics={metrics} width={width} onOpen={open}>
       {notPlanned}
     </DinnerIdea>
   )

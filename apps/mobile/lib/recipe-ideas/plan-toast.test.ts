@@ -38,6 +38,15 @@ describe('planAndTell', () => {
     expect(toasts[1]!.text).toBe('Beef stew is not planned any more.')
   })
 
+  it('takes back once for a double tap on Undo', async () => {
+    let undone = 0
+    await tell({ undo: async () => ++undone === 1 })
+    toasts[0]!.undo!()
+    toasts[0]!.undo!()
+    await settled()
+    expect([undone, toasts.map((t) => t.text).slice(1)]).toEqual([1, ['Beef stew is not planned any more.']])
+  })
+
   it.each([
     ['a dinner changed since stays', async () => false, 'This dinner was changed since, so it stays.'],
     ['a failed undo is said', async () => Promise.reject(new Error('no')), 'Could not undo. Please try again.'],

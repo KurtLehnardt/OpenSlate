@@ -4,6 +4,7 @@
  */
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
+import { capturesTouch, frameLayout } from '../../components/testing/rn-dom-mock'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { saveTodaySettings } from '../../lib/today/store'
@@ -55,11 +56,23 @@ const open = async (tab: 'Today' | 'Meals', seed = home(), now = AFTERNOON) => {
 
 const tiles = (app: App) => app.screen.queryByTestId('today-tiles')!
 const inTiles = (app: App) => Array.from(tiles(app).querySelectorAll('[aria-label]'), (e) => e.getAttribute('aria-label')!)
-const dishIn = (label: string | null | undefined) => label?.match(/^Suggested for tonight\. ([^.]+)\./)?.[1] ?? null
+/** The headings of the tiles and what can be tapped in them, as VoiceOver reads them. */
+const read = (app: App) => Array.from(tiles(app).querySelectorAll('[role=header], [role=button]'), (e) => e.getAttribute('aria-label') ?? e.textContent!)
+/** The words of the suggestion, which follow its heading; undefined without one. */
+const idea = (app: App) => {
+  const all = read(app)
+  const at = all.indexOf('Suggested for tonight')
+  return at < 0 ? undefined : all[at + 1]
+}
 /** The dish the tile suggests, or null. */
-const suggested = (app: App) => dishIn(inTiles(app).find((l) => l.startsWith('Suggested for tonight. ')))
+const suggested = (app: App) => idea(app)?.split('.')[0] ?? null
 /** The dish on the line of the Meals tab, or null. */
-const onMeals = (app: App) => dishIn(app.screen.queryByTestId('suggested-line')?.querySelector('[aria-label^="Suggested for tonight."]')?.getAttribute('aria-label'))
+const onMeals = (app: App) =>
+  app.screen
+    .queryByTestId('suggested-line')
+    ?.querySelector('[aria-label^="Suggested for tonight."]')
+    ?.getAttribute('aria-label')
+    ?.match(/^Suggested for tonight\. ([^.]+)\./)?.[1] ?? null
 const dinners = (app: App) => app.db.all<{ date: string; title: string }>("SELECT date, title FROM meals WHERE meal_type = 'dinner' ORDER BY date")
 /** Since the app started: its trace begins anew with each start. */
 async function calculations(): Promise<number> {
@@ -103,6 +116,7 @@ describe('the suggestion on Today', () => {
     for (let i = 0; i < 2; i++) {
       await app.press('Another idea')
       seen.push(suggested(app)!)
+      expect(app.natives.announcements.at(-1)).toBe(`${seen.at(-1)}.`)
     }
     expect(new Set(seen).size).toBe(3)
     await app.press('Another idea')
@@ -126,28 +140,62 @@ describe('the suggestion on Today', () => {
     expect(suggested(app)).not.toBeNull()
   })
 
-  it('a double tap plans once and stays on Today', async () => {
+  it('a double tap plans once, and one on Undo takes it back without another word', async () => {
     const app = await open('Today')
-    const button = app.screen.getByLabel('Plan it') as HTMLElement
-    await act(async () => {
-      button.click()
-      button.click()
-    })
-    await app.waitForIdle()
+    const twice = async (label: string) => {
+      const button = app.screen.getByLabel(label) as HTMLElement
+      await act(async () => {
+        button.click()
+        button.click()
+      })
+      await app.waitForIdle()
+    }
+    await twice('Plan it')
     expect(dinners(app)).toHaveLength(1)
-    // The second tap, when it comes after the tile has changed, lands on the planned dinner.
-    await app.press(/^Dinner, /)
-    expect(app.route().pathname).toBe('/today')
-    await app.advance(1100)
-    await app.press(/^Dinner, /)
-    expect(app.route().pathname).toBe('/meals')
-    expect(dinners(app)).toHaveLength(1)
+    const said = app.natives.announcements.length
+    await twice('Undo')
+    expect(dinners(app)).toEqual([])
+    expect(app.natives.announcements.slice(said)).toEqual([expect.stringMatching(/ is not planned any more\.$/)])
+  })
+
+  it('"Not planned" does not come up between the suggestion and the planned dinner', async () => {
+    const app = await open('Today')
+    const drawn = new Set<string>()
+    const watch = new MutationObserver(() => inTiles(app).forEach((l) => drawn.add(l)))
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true })
+    await app.press('Plan it')
+    watch.disconnect()
+    expect(inTiles(app).find((l) => l.startsWith('Dinner, '))).toBeDefined()
+    expect([...drawn]).not.toContain('Dinner: Not planned')
   })
 
   it('a tap on the words opens the week on Meals', async () => {
     const app = await open('Today')
-    await app.press(/^Suggested for tonight\. /)
+    await app.press(/^(Rice bowl|Peanut noodles|Beef stew|Baked salmon)\. /)
     expect(app.route().pathname).toBe('/meals')
+  })
+
+  // A touch is not stopped by the test's DOM, so the pause is asked for what it would take.
+  it('for half a second after a tile moved or changed its height, the tiles take no touch', async () => {
+    const app = await open('Today')
+    const column = tiles(app)
+    // Each tile stands in a view of its own that takes no room.
+    expect(Array.from(column.children, (c) => c.getAttribute('data-style'))).toEqual(Array.from(column.children, () => null))
+    const dinner = column.firstElementChild as HTMLElement
+    const report = (height: number) => act(async () => frameLayout(dinner, { x: 0, y: 0, width: 332, height }))
+
+    expect(capturesTouch(column)).toBe(false)
+    await report(254)
+    expect(capturesTouch(column)).toBe(true)
+    await app.advance(600)
+    expect(capturesTouch(column)).toBe(false)
+    await report(254)
+    expect(capturesTouch(column)).toBe(false)
+    // The minute clock moves nothing.
+    await app.advance(3 * 60_000)
+    expect(capturesTouch(column)).toBe(false)
+    await report(196)
+    expect(capturesTouch(column)).toBe(true)
   })
 
   it('a dinner that arrives from another device replaces it', async () => {
@@ -190,7 +238,7 @@ describe('the warnings of the suggestion', () => {
     expect(app.screen.getByText(LONG).getAttribute('data-lines')).toBe('3')
     for (const text of ['Check your food settings.', 'Ingredients not known.']) {
       expect(app.screen.getByText(text).getAttribute('data-lines'), text).toBeNull()
-      expect(inTiles(app).find((l) => l.startsWith('Suggested for tonight. '))).toContain(text)
+      expect(idea(app)).toContain(text)
     }
     expect(app.screen.queryByLabel('Another idea')).toBeNull()
   })
@@ -214,9 +262,12 @@ describe('the tile as it was, and nothing calculated', () => {
     const app = await renderApp({ seed, now })
     const reads: string[] = []
     await onHistoryRead(app, (from) => void reads.push(from))
+    app.natives.sql!.start()
     await app.press('Today tab')
     await app.advance(11_000)
-    return { app, reads, calculated: await calculations() }
+    // The recipe list, not the recipes of planned meals.
+    const recipes = app.natives.sql!.stop().filter((s) => /FROM recipes\b/i.test(s.sql) && !/ IN \(/.test(s.sql)).length
+    return { app, reads, recipes, calculated: await calculations() }
   }
 
   it.each([
@@ -227,6 +278,10 @@ describe('the tile as it was, and nothing calculated', () => {
     const { app, reads, calculated } = await quiet(seed, now)
     expect(inTiles(app).slice(0, 2)).toEqual(['Dinner: Not planned', 'Plan Dinner'])
     expect([reads, calculated]).toEqual([[], 0])
+  })
+
+  it('reads no recipes past 20:00', async () => {
+    expect((await quiet(home(), '2026-12-01T20:05:00')).recipes).toBe(0)
   })
 
   it('when the food rules leave out every recipe', async () => {

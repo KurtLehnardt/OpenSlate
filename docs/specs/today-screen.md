@@ -57,7 +57,7 @@ A pure function `todayForm({ width, height, factor })` in `lib/today/layout.ts` 
 | Medium | width ≥ 600 and factor ≤ 1.5 | iPad in portrait, two thirds of Split View, iPhone in landscape |
 | Narrow | everything else | iPhone in portrait, half and one third of Split View, the largest text sizes |
 
-The wide form does not scroll. The medium form does not scroll while the agenda gets at least 420 pt of height; otherwise the whole page scrolls (iPhone in landscape, Split View in landscape). The narrow form always scrolls as one page. There is never a list that scrolls inside the page, because on a wall such a list is left half scrolled.
+The wide form does not scroll, with one exception: when the tiles beside the agenda are higher than the screen leaves them, the page scrolls by that, so that no tile is cut. A 1024 x 768 wall with all four tiles and a suggested dinner with a long title can do this, and it is accepted. The medium form does not scroll while the agenda gets at least 420 pt of height; otherwise the whole page scrolls (iPhone in landscape, Split View in landscape). The narrow form always scrolls as one page. There is never a list that scrolls inside the page, because on a wall such a list is left half scrolled.
 
 ### 3.3 Regions and sizes
 
@@ -146,6 +146,8 @@ Text goes through `components/ui/Text.tsx`, so both the app's text size and Dyna
 | Countdown | The event | Close or Back returns to Today |
 
 Today is always one tap away as the first item of the rail or the tab bar. Pushed screens return to it with Back.
+
+**A tile that moves.** A tile can grow or shrink under a finger: the dinner tile gets a suggestion, or loses it after "Plan it". Then "Plan it" could lie where a chore row was, or the second tap of a double tap could fall on the tile below. So for half a second after a tile moved or changed its height, the tiles take no new touch (`lib/today/settle.ts`). React Native picks the target when the finger comes down, so waiting for the finger to lift would not help. A layout report without a change starts no pause.
 
 **Children and the PIN.** Today adds no new permission. A child can open everything above without a PIN, as they can today from the tabs, and can plan a suggested dinner, as on the Meals tab. On a shared display a child ticks off a chore on the chore wall without a PIN, with Undo. The chore tile on Today only shows progress and opens the wall, for three reasons:
 
@@ -309,7 +311,7 @@ All stop when another tab is in front, when the screensaver or sleep overlay is 
 - **Order for VoiceOver.** Date and time as one element ("Thursday, May 13, 3:12 PM"), More button (iPhone), weather, all-day events, now, next, later, next days, footer, dinner, chores by person, groceries, Add, countdowns.
 - **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: the list's name, as in "Costco, 7 to buy", and "Add to Costco" for the button. The rows reuse the label of `ScheduleView`.
 - "Today", "Dinner", "Chores", the grocery list's name and the day headings have the role header, so the rotor can jump.
-- A suggested dinner: "Suggested for tonight. Beef stew. You have everything. To buy: lemon." with the warnings, hint "Opens the meal planner"; then "Plan it", hint "Plans Beef stew for tonight", and "Another idea".
+- A suggested dinner: the heading "Suggested for tonight", then "Beef stew. You have everything. To buy: lemon." with the warnings, hint "Opens the meal planner"; then "Plan it", hint "Plans Beef stew for tonight", and "Another idea", after which the new title and its warnings are announced.
 - The clock and "in 48 minutes" are not live regions. Nothing speaks by itself, except the toast after "Plan it" and after Undo.
 - Every target is at least 44 pt high; on the wall 48 to 60.
 - Colour is never the only sign. A person has an initial, "done" has a check mark, an event has its time and title. The chore bars are decoration for the count beside them, because some member colours have less than 3:1 against the track.

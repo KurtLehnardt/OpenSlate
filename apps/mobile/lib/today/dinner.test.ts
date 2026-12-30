@@ -116,7 +116,7 @@ describe('tileIdeaWords', () => {
       heading: 'Suggested for tonight',
       reason: 'You have everything.',
       warnings: [],
-      label: 'Suggested for tonight. Beef stew. You have everything. A favorite. To buy: lemon.',
+      label: 'Beef stew. You have everything. A favorite. To buy: lemon.',
     })
   })
 

@@ -124,7 +124,7 @@ export function tileIdeaWords(idea: Idea, { warning, foodRules }: { warning: boo
     heading,
     reason: idea.sentences[0]?.text ?? null,
     warnings: [check, notKnown].filter((text): text is string => text !== null),
-    // All of it for VoiceOver, as on Meals.
-    label: `${heading}. ${ideaLabel(idea, notKnown, check)}`,
+    // All of it for VoiceOver, as on Meals, but for the heading: the tile has one of its own, which is read before it.
+    label: ideaLabel(idea, notKnown, check),
   }
 }
