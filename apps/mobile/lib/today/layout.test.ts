@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RAIL_WIDTH } from '../tab-shell'
-import { MIN_AGENDA_HEIGHT, buttonBelow, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
+import { MIN_AGENDA_HEIGHT, buttonBelow, buttonsStacked, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
 import { firstThatFits, textLines, textWidth } from './text-width'
 
 const TWELVE = ['10:30 PM', '12:30 AM']
@@ -209,5 +209,19 @@ describe('textWidth', () => {
     expect(textLines('one two three four five six seven eight nine', 28, 100, 2)).toBe(2)
     expect(textLines('Donaudampfschifffahrtsgesellschaft', 28, 200)).toBeGreaterThan(2)
     expect(textLines('', 28, 200)).toBe(1)
+  })
+})
+
+describe('buttonsStacked', () => {
+  const both = ['Plan it', 'Another idea']
+
+  it('keeps the two buttons of a suggestion side by side on the wall, and stacks them with larger text', () => {
+    expect(buttonsStacked(metrics(), 332, both)).toBe(false)
+    expect(buttonsStacked(metrics({ factor: 1.25 }), 332, both)).toBe(true)
+  })
+
+  it('leaves them side by side on a phone, and stacks them on a narrow one with large text', () => {
+    expect(buttonsStacked(metrics({ width: 393, height: 750, isPad: false }), 361, both)).toBe(false)
+    expect(buttonsStacked(metrics({ width: 320, height: 640, factor: 1.6, isPad: false }), 288, both)).toBe(true)
   })
 })

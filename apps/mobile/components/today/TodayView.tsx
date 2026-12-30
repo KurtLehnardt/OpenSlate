@@ -27,6 +27,7 @@ import { makeStyles, type TodayStyles } from './styles'
 import { TodayHeader } from './TodayHeader'
 import { TodayText } from './TodayText'
 import { TodayTiles, useShownTiles } from './TodayTiles'
+import { TodayToasts } from './TodayToasts'
 
 /** The bottom tab bar of React Navigation, for the first frame only: after it the screen has been measured. */
 const TAB_BAR_HEIGHT = 49
@@ -140,32 +141,34 @@ export function TodayView({ tileSettings }: TodayViewProps) {
   ) : null
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }} onLayout={onLayout}>
-      <ScrollView
-        style={{ flex: 1 }}
-        scrollEnabled={scroll || over > 0}
-        contentContainerStyle={[
-          { paddingTop: metrics.top, paddingBottom: bottom, paddingHorizontal: metrics.side, gap: metrics.gap },
-          // Exactly the screen, so the footer stands at its lower edge; a page that scrolls is as high as it is.
-          !scroll && { height: height + over },
-        ]}
-      >
-        <View onLayout={measure(HEADER_KEY)}>
-          <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
-        </View>
-        <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
-          <View style={[{ flex: 1, gap: metrics.gap }, over > 0 && { maxHeight: tall.room }]}>
-            {agenda && view ? (
-              <AgendaRegion agenda={agenda} view={view} unread={unread} clock={clock} part={part} measure={measure} onOpenDay={onOpenDay} width={agendaWidth} />
-            ) : content.state === 'failed' ? (
-              <Failed part={part} unread={content} />
-            ) : content.state === 'loading' ? (
-              <Waiting part={part} />
-            ) : null}
+      <TodayToasts>
+        <ScrollView
+          style={{ flex: 1 }}
+          scrollEnabled={scroll || over > 0}
+          contentContainerStyle={[
+            { paddingTop: metrics.top, paddingBottom: bottom, paddingHorizontal: metrics.side, gap: metrics.gap },
+            // Exactly the screen, so the footer stands at its lower edge; a page that scrolls is as high as it is.
+            !scroll && { height: height + over },
+          ]}
+        >
+          <View onLayout={measure(HEADER_KEY)}>
+            <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} />
           </View>
-          {column && wide ? <View style={{ width: metrics.tileColumn }}>{column}</View> : null}
-        </View>
-        {wide ? null : column}
-      </ScrollView>
+          <View style={[{ flexDirection: 'row', gap: metrics.columnGap }, !scroll && { flex: 1 }]}>
+            <View style={[{ flex: 1, gap: metrics.gap }, over > 0 && { maxHeight: tall.room }]}>
+              {agenda && view ? (
+                <AgendaRegion agenda={agenda} view={view} unread={unread} clock={clock} part={part} measure={measure} onOpenDay={onOpenDay} width={agendaWidth} />
+              ) : content.state === 'failed' ? (
+                <Failed part={part} unread={content} />
+              ) : content.state === 'loading' ? (
+                <Waiting part={part} />
+              ) : null}
+            </View>
+            {column && wide ? <View style={{ width: metrics.tileColumn }}>{column}</View> : null}
+          </View>
+          {wide ? null : column}
+        </ScrollView>
+      </TodayToasts>
     </View>
   )
 }
