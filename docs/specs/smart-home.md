@@ -197,6 +197,7 @@ Rules of the layer:
 - **Two intents** in the app target, `app-target/GroceryIntents.swift`: "Add to Groceries" takes one text, and iOS asks "What should I add?" when there is none. "Read Groceries" takes nothing. Both only build a `SpokenCommand`, so there is one way into the queue. They run on a locked device and do not open the app.
 - **The answer** is the sentence of the command layer, as the dialog. Only the reading one also gives it back as a result, for other actions of a shortcut. Adding gives none: it has nothing to hand on.
 - **App Shortcuts.** One provider for the whole app, `app-target/OpenSlateShortcuts.swift`, with three phrases for each of the two. A build without `OPENSLATE_TEST_INTENT=1` gets the provider without the lines of the test intent; the config plugin takes them out. Later intents add their App Shortcuts to the same file.
+- **Nothing heard** (an empty text) is answered with "I didn't hear what to add." and is not kept, so that no card asks about it.
 - **Settings, Tasks & meals, Siri,** from iOS 17 on: the same phrases (a test compares them with the Swift file), a button to the Shortcuts app, what a HomePod needs, and every command that waits for a person, with the card of 5.2. It asks for no PIN, like that card. The setting "Say calendar and meals out loud" comes with S7.
 - **Not decided by a build in a simulator:** Siri by voice, a HomePod, a locked device and the wall iPad. They are section 13.
 

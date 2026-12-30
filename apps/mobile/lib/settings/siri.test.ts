@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { siriAvailable, SIRI_PHRASES } from './siri'
 
 const SWIFT = readFileSync(join(import.meta.dirname, '../../modules/openslate-commands/app-target/OpenSlateShortcuts.swift'), 'utf8')
-/** The provider as a build without the test intent gets it. */
-const RELEASED = SWIFT.replace(/^[ \t]*\/\/ test-intent:begin\n[\s\S]*?\/\/ test-intent:end\n/gm, '')
+/** The provider as a build without the test intent gets it, without comment lines: a commented-out phrase is not there. */
+const RELEASED = SWIFT.replace(/^[ \t]*\/\/ test-intent:begin\n[\s\S]*?\/\/ test-intent:end\n/gm, '').replace(/^[ \t]*\/\/.*$/gm, '')
 /** The phrases of each App Shortcut, as they are heard. */
 const inSwift = [...RELEASED.matchAll(/phrases: \[([\s\S]*?)\]/g)].map((list) =>
   [...list[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1])

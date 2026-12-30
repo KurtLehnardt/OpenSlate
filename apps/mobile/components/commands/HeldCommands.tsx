@@ -20,7 +20,7 @@ export function HeldCommands() {
 export function HeldCommandList() {
   const { colors } = useAppTheme()
   const all = useHeld()
-  if (all.length === 0) return <Text style={[styles.detail, { color: colors.textSecondary }]}>Nothing is waiting.</Text>
+  if (all.length === 0) return <Text style={[styles.detail, { color: colors.textSecondary }]}>Nothing needs your decision.</Text>
   return (
     <>
       {all.map((command) => (

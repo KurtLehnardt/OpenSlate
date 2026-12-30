@@ -84,7 +84,7 @@ afterEach(() => {
 })
 
 describe('Settings > Siri', () => {
-  it('lists every phrase, what a HomePod needs, and that nothing waits', () => {
+  it('lists every phrase, what a HomePod needs, and that nothing needs a decision', () => {
     const { host } = mount(createElement(SiriSettingsScreen))
     for (const group of SIRI_PHRASES) {
       expect(host.textContent).toContain(group.title)
@@ -92,7 +92,7 @@ describe('Settings > Siri', () => {
     }
     expect(host.textContent).toContain('Recognize My Voice and Personal Requests')
     expect(host.textContent).toContain('Waiting from Siri')
-    expect(host.textContent).toContain('Nothing is waiting.')
+    expect(host.textContent).toContain('Nothing needs your decision.')
     const headers = Array.from(host.querySelectorAll('[role="header"]')).map((h) => h.textContent)
     expect(headers).toEqual(['Say to Siri', 'HomePod', 'Waiting from Siri'])
     expect(host.textContent).not.toMatch(/priva|stored|on this device|server/i)
@@ -112,7 +112,7 @@ describe('Settings > Siri', () => {
     state.held = [held('eggs', 'Add eggs?'), held('refused', 'Add tea?'), held('broken', 'Something you said could not be read.', false)]
     const { host, act } = mount(createElement(SiriSettingsScreen))
     for (const c of state.held) expect(host.textContent).toContain(c.question)
-    expect(host.textContent).not.toContain('Nothing is waiting.')
+    expect(host.textContent).not.toContain('Nothing needs your decision.')
     expect(host.textContent).not.toContain('more after this')
     expect(buttons(host, 'Add')).toHaveLength(2)
 
@@ -127,7 +127,7 @@ describe('Settings > Siri', () => {
     act(() => buttons(host, 'Discard')[0].click())
     act(() => buttons(host, 'OK')[0].click())
     expect(state.discarded).toEqual(['refused', 'broken'])
-    expect(host.textContent).toContain('Nothing is waiting.')
+    expect(host.textContent).toContain('Nothing needs your decision.')
   })
 
   it.each([

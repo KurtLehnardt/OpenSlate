@@ -121,7 +121,8 @@ export async function runCommand(input: unknown, deps: CommandDeps): Promise<Com
     const handler: Handler = HANDLERS[kind]
     adds = handler.adds
     const understood = handler.understand(envelope.command, { createdAt: envelope.createdAt, timeZone: envelope.timeZone })
-    if (!understood.ok) return finish(failed(understood.sentence, 'aside'))
+    // Nothing heard leaves nothing to show a person, so no card. What else cannot be understood is set aside.
+    if (!understood.ok) return finish(failed(understood.sentence, understood.sentence === SAY.nothingHeard ? 'delete' : 'aside'))
 
     step = 'open'
     started = clock()
