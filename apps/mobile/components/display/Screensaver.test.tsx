@@ -63,6 +63,8 @@ vi.mock('./SlideshowLayers', () => ({
 
 // Its own test is components/display/screensaver-countdown.test.tsx.
 vi.mock('./ScreensaverCountdown', () => ({ ScreensaverCountdown: () => null }))
+// The band is off here; it has its own test, today-band.test.tsx.
+vi.mock('./TodayBand', () => ({ NO_BAND: { lift: 0, spoken: null }, TodayBand: () => null }))
 
 const { Screensaver } = await import('./Screensaver')
 const { SafeAreaInsetsContext } = await import('react-native-safe-area-context')
@@ -661,7 +663,8 @@ describe('Screensaver touches: only a tap closes it', () => {
     const announce = vi.spyOn(reactNativeMock.AccessibilityInfo, 'announceForAccessibility')
     const { m } = overlay()
     announce.mockClear() // the overlay's own opening announcement
-    const element = () => createElement(Screensaver, { visible: true, tz: 'UTC', settings, onDismiss: () => {}, onDismissed: () => {} })
+    // A new settings object draws the photos again, as the slideshow's own store does in the app; this one is a fake.
+    const element = () => createElement(Screensaver, { visible: true, tz: 'UTC', settings: { ...settings }, onDismiss: () => {}, onDismissed: () => {} })
     const surface = byTestId(m.host, 'screensaver-overlay')!
     // An automatic change: nothing.
     state.current = { ...photo, id: 'auto' }

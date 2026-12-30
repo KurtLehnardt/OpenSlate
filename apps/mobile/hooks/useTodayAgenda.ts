@@ -67,21 +67,29 @@ export interface Unread {
   retrying: boolean
 }
 
-/** The clock of one Today screen: it runs once useTodayAgenda has it. */
+/** The clock of one Today screen, which runs once useTodayAgenda has it, or of the screensaver's band. */
 export function useNewTodayClock(): TodayClock {
   const [clock] = useState(() => createTodayClock())
   return clock
 }
 
 /**
- * The household's day for the Today screen: its key and the agenda, which follow `clock`. The screen that calls
+ * The household's day for the Today screen: its key and the agenda (useAgenda), which follow `clock` while the screen is
+ * in front.
+ */
+export function useTodayAgenda(clock: TodayClock, leftOut?: (event: CalendarEventData) => boolean): { today: string; content: TodayAgenda } {
+  useClockRuns(clock)
+  return useAgenda(clock, leftOut)
+}
+
+/**
+ * The household's day and its agenda, which follow `clock`; the caller says when that runs. What calls
  * this is drawn again when an event starts or ends, at the household's midnight and when events change, but not each
  * minute: what shows the minute subscribes to `clock` itself (docs/specs/today-screen.md 10). Events that `leftOut`
  * names are shown elsewhere on the screen and are not in the agenda; keep it stable.
  */
-export function useTodayAgenda(clock: TodayClock, leftOut?: (event: CalendarEventData) => boolean): { today: string; content: TodayAgenda } {
+export function useAgenda(clock: TodayClock, leftOut?: (event: CalendarEventData) => boolean): { today: string; content: TodayAgenda } {
   const { timezone } = useHousehold()
-  useClockRuns(clock)
 
   // The clock says when to look again; the time itself is read here.
   const changes = useSyncExternalStore(clock.subscribeChanges, clock.changes)

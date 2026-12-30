@@ -1,0 +1,117 @@
+import { memo, useContext, useLayoutEffect, useMemo } from 'react'
+import { StyleSheet, useWindowDimensions, View } from 'react-native'
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
+import { useTodayBand } from '../../hooks/useTodayBand'
+import { isPadDevice } from '../../lib/is-pad'
+import { NO_INSETS, pinnedDrift } from '../../lib/screensaver/clock-look'
+import { BAND_LABEL_OPACITY, CLOCK_SCRIM_OPACITY, CLOCK_SCRIM_PADDING, CLOCK_SCRIM_RADIUS } from '../../lib/screensaver/legibility'
+import type { TodayBand as TodayBandMode } from '../../lib/screensaver/settings'
+import { bandPlace, partWidths } from '../../lib/screensaver/today-band'
+import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
+import { totalTextFactor } from '../../lib/today/layout'
+import { useAppTheme, type Palette } from '../../theme'
+import { Text, useTextSize } from '../ui/Text'
+
+/** What the rest of the screensaver has to know of the band. */
+export interface BandState {
+  /** By how much the clock's area, the caption and the mute button move up. */
+  lift: number
+  /** Its words, for the one label that VoiceOver reads. */
+  spoken: string | null
+}
+
+export const NO_BAND: BandState = { lift: 0, spoken: null }
+
+interface Props {
+  mode: Exclude<TodayBandMode, 'off'>
+  /** The overlay's measured size; 0 before that, and then the window's is taken. */
+  width: number
+  height: number
+  /** The height kept clear for a photo's caption; 0 without one. */
+  captionReserve: number
+  /** The burn-in step: with each one the band hops, as a pinned clock does. */
+  step: number
+  /** Keep it stable. */
+  onChange: (band: BandState) => void
+}
+
+/** Text of an exact size: bandPlace has counted the text size setting and Dynamic Type already. */
+const EXACT = { allowFontScaling: false, maxTextScale: 1, numberOfLines: 1 } as const
+
+/**
+ * The next event and dinner in one line at the bottom of the screensaver (docs/specs/today-screen.md 8). It takes no
+ * touches and reads its own data, so what changes in it draws nothing but itself, and the clock when its height changes.
+ */
+export const TodayBand = memo(function TodayBand({ mode, width, height, captionReserve, step, onChange }: Props) {
+  const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const parts = useTodayBand(mode)
+  const window = useWindowDimensions()
+  const insets = useContext(SafeAreaInsetsContext) ?? NO_INSETS
+  const { factorFor } = useTextSize()
+  const place = bandPlace({
+    area: width > 0 ? { width, height } : window,
+    insets,
+    isPad: isPadDevice(),
+    factor: totalTextFactor(factorFor({ maxFontSizeMultiplier: MAX_TOTAL_TEXT_SCALE }), window.fontScale),
+    captionReserve,
+    // Until they are read there is room for both, so that the clock need not move when they come.
+    parts: parts?.length ?? 2,
+  })
+
+  const lift = place?.lift ?? 0
+  const spoken = (place && parts?.map((part) => part.spoken).join('. ')) || null
+  // Before the screen is drawn: the clock is never seen where the band will be.
+  useLayoutEffect(() => {
+    onChange({ lift, spoken })
+  }, [lift, spoken, onChange])
+  useLayoutEffect(() => () => onChange(NO_BAND), [onChange])
+
+  if (!place || !parts?.length) return null
+  const widths = partWidths(parts, place)
+  const hop = pinnedDrift(step)
+  return (
+    <View
+      style={[styles.line, { bottom: place.bottom, transform: [{ translateX: hop.x }, { translateY: hop.y }] }]}
+      pointerEvents="none"
+      // Read once through the dismiss button's label.
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      testID="screensaver-today"
+    >
+      <View style={[styles.panel, { maxWidth: place.maxWidth, flexDirection: place.stacked ? 'column' : 'row', gap: place.gap }]}>
+        <View style={styles.scrim} />
+        {parts.map((part, i) => (
+          <View key={i} style={{ maxWidth: widths[i] }}>
+            <Text {...EXACT} style={[styles.label, place.label]}>
+              {part.label}
+            </Text>
+            <Text {...EXACT} style={[styles.title, place.title]}>
+              {part.title}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  )
+})
+
+// Dark in every theme, like the rest of the screensaver: the fixed black and white tokens.
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    line: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+    panel: { paddingHorizontal: CLOCK_SCRIM_PADDING.horizontal, paddingVertical: CLOCK_SCRIM_PADDING.vertical },
+    // The clock's panel, but not its transparency setting: nobody can make the band unreadable by changing the clock.
+    scrim: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      borderRadius: CLOCK_SCRIM_RADIUS,
+      backgroundColor: colors.black,
+      opacity: CLOCK_SCRIM_OPACITY,
+    },
+    label: { color: colors.white, fontWeight: '500', opacity: BAND_LABEL_OPACITY },
+    title: { color: colors.white, fontWeight: '600' },
+  })

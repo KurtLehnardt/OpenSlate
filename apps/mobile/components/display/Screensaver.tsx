@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AccessibilityInfo,
   Animated,
@@ -45,10 +45,11 @@ import {
 import { effectivePhotoMotion, motionDurationMs, transitionMs } from '../../lib/screensaver/photo-motion'
 import { slideshowResume } from '../../lib/screensaver/resume'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
-import type { ScreensaverSettings } from '../../lib/screensaver/settings'
+import type { ScreensaverSettings, TodayBand as TodayBandMode } from '../../lib/screensaver/settings'
 import { MUTE_TOGGLE_HINT, muteTogglePlace, muteToggleLabel, showMuteToggle } from '../../lib/screensaver/video-playback'
 import { ScreensaverCountdown } from './ScreensaverCountdown'
 import { SlideshowLayers } from './SlideshowLayers'
+import { NO_BAND, TodayBand } from './TodayBand'
 
 interface ScreensaverProps {
   /** The overlay is on screen (the idle store says "shown"). The Modal stays mounted so its onDismiss can fire. */
@@ -59,6 +60,8 @@ interface ScreensaverProps {
   timeFormat?: TimeFormatPreference
   /** What to show and how (source, albums, interval, shuffle, caption). */
   settings: ScreensaverSettings
+  /** The band with the next event and dinner (docs/specs/today-screen.md 8). Off: nothing of it is mounted, read or measured. */
+  today?: TodayBandMode
   /** Called by the tap that dismisses the overlay (and by VoiceOver's activate). */
   onDismiss: () => void
   /** The Modal finished dismissing (iOS onDismiss): anything waiting to be presented may go. */
@@ -67,6 +70,8 @@ interface ScreensaverProps {
 
 /** Space kept clear at the bottom for a caption, so the clock never lands on it. */
 const CAPTION_RESERVE = 96
+/** The caption's distance from the bottom edge. */
+const CAPTION_BOTTOM = 32
 
 /** Width of the box the clock is measured in: more than the widest clock at 200 percent. */
 const NATURAL_WIDTH = 4096
@@ -105,7 +110,7 @@ const AUTO_MARGINS: Insets = { left: BURN_IN_MARGIN, top: BURN_IN_MARGIN, right:
  * slideshow store, the photo layers) mounts only while the overlay is up and
  * is released when it goes (see SlideshowLayers and lib/screensaver/slideshow).
  */
-export function Screensaver({ visible, tz, timeFormat = DEFAULT_TIME_FORMAT, settings, onDismiss, onDismissed }: ScreensaverProps) {
+export function Screensaver({ visible, tz, timeFormat = DEFAULT_TIME_FORMAT, settings, today = 'off', onDismiss, onDismissed }: ScreensaverProps) {
   return (
     <Modal
       {...SCREENSAVER_MODAL_PROPS}
@@ -114,12 +119,14 @@ export function Screensaver({ visible, tz, timeFormat = DEFAULT_TIME_FORMAT, set
       onRequestClose={onDismiss}
       onDismiss={onDismissed}
     >
-      {visible && <ScreensaverContent tz={tz} timeFormat={timeFormat} settings={settings} onDismiss={onDismiss} />}
+      {visible && <ScreensaverContent tz={tz} timeFormat={timeFormat} settings={settings} today={today} onDismiss={onDismiss} />}
     </Modal>
   )
 }
 
-function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<ScreensaverProps, 'tz' | 'timeFormat' | 'settings' | 'onDismiss'>) {
+type ContentProps = Pick<ScreensaverProps, 'tz' | 'timeFormat' | 'settings' | 'onDismiss'> & { today: TodayBandMode }
+
+function ScreensaverContent({ tz, timeFormat, settings, today, onDismiss }: ContentProps) {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { reduceMotion, ready: reduceMotionRead } = useReduceMotionState()
@@ -129,6 +136,8 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   const [hasVideo, setHasVideo] = useState(false)
   // The next countdown's words, for VoiceOver (ScreensaverCountdown draws it).
   const [countdown, setCountdown] = useState<string | null>(null)
+  // The Today band: how far everything else at the bottom moves up for it, and its words for VoiceOver.
+  const [band, setBand] = useState(NO_BAND)
   // Videos start as the setting says (muted unless turned off) every time the overlay appears; the toggle is for this showing only.
   const [muted, setMuted] = useState(settings.videosMuted)
   // What the photo layers can do for a swipe; set by the backdrop while it has something to show.
@@ -184,11 +193,11 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   }, [isPinned, insets.left, insets.top, insets.right, insets.bottom, big, look.scrimPaddingHorizontal, look.scrimPaddingVertical])
   const step = isPinned ? 0 : burnInStep(now)
   const target = useMemo(() => {
-    const spot = placeClock(pinned ?? burnInPosition(now), { width: area.width, height: Math.max(0, area.height - reserve) }, box, margins)
+    const spot = placeClock(pinned ?? burnInPosition(now), { width: area.width, height: Math.max(0, area.height - reserve - band.lift) }, box, margins)
     // Pinned: a hop every burn-in step (a jump, not a glide: its step above is constant).
     const hop = isPinned ? pinnedDrift(burnInStep(now)) : { x: 0, y: 0 }
     return { left: spot.left + hop.x, top: spot.top + hop.y, fit: spot.fit }
-  }, [settings.clockPosition, now, area.width, area.height, reserve, box.width, box.height, margins])
+  }, [settings.clockPosition, now, area.width, area.height, reserve, band.lift, box.width, box.height, margins])
   const glide = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current
   const lastStep = useRef<number | null>(null)
   // Hidden until it has a place, so it never flashes at the corner before the first layout.
@@ -273,6 +282,13 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
       textShadowRadius: look.shadow.radius,
     }
 
+  // Stable, so that PhotoBackdrop is not drawn again with the minute, the band or the clock.
+  const onBackdropState = useCallback((has: boolean, text: string | null, video: boolean) => {
+    setHasPhoto(has)
+    setCaption(text)
+    setHasVideo(video)
+  }, [])
+
   // The overlay is a plain view with the dismiss Pressable BEHIND the mute toggle (not around it):
   // a Pressable groups its children for VoiceOver, which would hide the toggle, and a tap on the
   // toggle must not dismiss.
@@ -287,11 +303,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
           announceUntil={announceUntil}
           motionReady={reduceMotionRead}
           onBrowsable={setCanBrowse}
-          onState={(has, text, video) => {
-            setHasPhoto(has)
-            setCaption(text)
-            setHasVideo(video)
-          }}
+          onState={onBackdropState}
         />
       )}
       {/*
@@ -306,7 +318,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
         onTouchCancel={onTouchCancel}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={`Screensaver. ${time}, ${date}${countdown ? `. ${countdown}` : ''}`}
+        accessibilityLabel={`Screensaver. ${time}, ${date}${countdown ? `. ${countdown}` : ''}${band.spoken ? `. ${band.spoken}` : ''}`}
         accessibilityHint="Double tap to dismiss"
         accessibilityActions={actions}
         onAccessibilityAction={onAccessibilityAction}
@@ -376,8 +388,11 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
           </View>
         </View>
       </Animated.View>
+      {today !== 'off' && (
+        <TodayBand mode={today} width={area.width} height={area.height} captionReserve={reserve} step={burnInStep(now)} onChange={setBand} />
+      )}
       {photos && settings.showCaption && caption ? (
-        <View style={[styles.captionWrap, captionPad]} testID="screensaver-caption" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={[styles.captionWrap, { bottom: CAPTION_BOTTOM + band.lift }, captionPad]} testID="screensaver-caption" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Text style={[styles.caption, styles.shadow]} numberOfLines={2}>
             {caption}
           </Text>
@@ -388,7 +403,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
           style={[
             styles.muteButton,
             // A corner inside the safe area, away from a clock pinned to the bottom right.
-            { bottom: Math.max(MUTE_EDGE, insets.bottom + MUTE_EDGE / 2) },
+            { bottom: Math.max(MUTE_EDGE, insets.bottom + MUTE_EDGE / 2) + band.lift },
             muteSide === 'left' ? { left: muteInset } : { right: muteInset },
           ]}
           onPress={() => setMuted((m) => !m)}
@@ -434,8 +449,11 @@ interface PhotoBackdropProps {
   onState: (hasPhoto: boolean, caption: string | null, isVideo: boolean) => void
 }
 
-/** The photo layers and the scrim. Renders nothing while no photo can play (the clock then shows alone on black). */
-function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, motionReady, onBrowsable, onState }: PhotoBackdropProps) {
+/**
+ * The photo layers and the scrim. Renders nothing while no photo can play (the clock then shows alone on black). Drawn
+ * again only for the slideshow itself: not each minute, nor when the Today band changes.
+ */
+const PhotoBackdrop = memo(function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, motionReady, onBrowsable, onState }: PhotoBackdropProps) {
   const { colors } = useAppTheme()
   const { entries, arrange } = useScreensaverPlaylist(settings)
   // Read once, when the overlay appears: with shuffle off it resumes where it stopped last time.
@@ -458,8 +476,7 @@ function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, m
   }, [currentId, settings.shuffle])
   useEffect(() => {
     onState(has, caption, isVideo)
-    // onState is recreated each render; only the values matter.
-  }, [has, caption, isVideo])
+  }, [has, caption, isVideo, onState])
   // After a VoiceOver Next or Previous: say what is showing now (a video says "Video").
   const currentKind = current?.kind ?? null
   useEffect(() => {
@@ -496,7 +513,7 @@ function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, m
       <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.black, opacity: PHOTO_SCRIM_OPACITY }]} pointerEvents="none" />
     </>
   )
-}
+})
 
 // The screensaver is dark in every theme (it is a dim display for a dark room), so it uses the fixed
 // black and white tokens rather than the page and surface colors.
@@ -555,7 +572,6 @@ const makeStyles = (colors: Palette) =>
       position: 'absolute',
       left: 0,
       right: 0,
-      bottom: 32,
       paddingHorizontal: 48,
       alignItems: 'center',
     },

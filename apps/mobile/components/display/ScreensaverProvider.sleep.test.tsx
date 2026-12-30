@@ -37,6 +37,7 @@ vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ preference
 vi.mock('../../hooks/useAppActive', () => ({ useAppActive: () => state.active }))
 vi.mock('../../hooks/useScreensaverSettings', () => ({ useScreensaverSettings: () => ({ settings: state.screensaver, loading: false }) }))
 vi.mock('../../hooks/useReturnHome', () => ({ useReturnHome: () => () => {} }))
+vi.mock('../../hooks/useTodaySettings', () => ({ useTodaySettings: () => ({ band: 'off' }) }))
 vi.mock('../../hooks/useKeepScreenOn', () => ({ useKeepScreenOn: () => ({ on: state.keepScreenOn, setOn: async () => {} }) }))
 vi.mock('../../hooks/useSleepSettings', () => ({ useSleepSettings: () => ({ settings: state.sleep, loading: false, update: async () => state.sleep }) }))
 vi.mock('./Screensaver', () => ({

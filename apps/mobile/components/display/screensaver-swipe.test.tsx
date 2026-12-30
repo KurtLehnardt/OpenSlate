@@ -56,6 +56,8 @@ vi.mock('../../hooks/useScreensaverPlaylist', () => ({ useScreensaverPlaylist: (
 vi.mock('../../lib/media-files', () => ({ mediaFileUri: (name: string) => `file:///photos/${name}` }))
 vi.mock('../../lib/photos-library/native', () => ({ libraryPort: {} }))
 vi.mock('./ScreensaverCountdown', () => ({ ScreensaverCountdown: () => null }))
+// The band is off here; it has its own test, today-band.test.tsx.
+vi.mock('./TodayBand', () => ({ NO_BAND: { lift: 0, spoken: null }, TodayBand: () => null }))
 
 const inOrder = (list: unknown) => list
 const nameOf = (uri: string) => uri.split('/').pop()!.split('.')[0]
