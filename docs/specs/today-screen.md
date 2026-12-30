@@ -251,13 +251,13 @@ Each new key follows the existing recipe: `lib/db/kv-keys.ts` with a comment, `B
 | `event/import`, `recipe/import*`, `photos/index`, `photos/[albumId]`, `grocery/kroger-send` | Stay. An import or a transfer may be running |
 | `settings/sharing`, `settings/data`, `settings/household` and all other settings | Stay. A settings screen may move to the "leave" list when it is shown that it saves every change at once |
 | `event/[id]`, `task/[id]`, `recipe/new`, every sheet and dialog, the household sync questions (`HouseholdJoinHost`) | Cannot be open under the screensaver: `lib/screensaver/idle.ts` does not go idle while anything is presented or the keyboard is up. They are still not on the list, as a second guard. Sleep mode does not wait for the keyboard, so at bedtime the text in a form is protected by this table alone |
-| A system alert or action sheet ("Delete List?") | The app stays. iOS draws these itself, so the screensaver does come up behind them |
+| A system alert or action sheet ("Delete List?") | The app stays, during the whole cover that began while one was open, also when it is answered meanwhile. iOS draws these itself, so the idle time goes on under them. An action sheet is presented by the app's own window, and iOS probably refuses the screensaver over it while the app believes that it is up: whoever closed the sheet would see the screen go away |
 
 So #367's "close open sheets" is not needed: a sheet that is open keeps the screensaver away.
 
 **Screens on top of each other.** Going to Today pops every screen above the tabs, so each of them must be on the "leave" list, not only the one in front. A list opened from a recipe stays, because the recipe would go too.
 
-**Links and notifications.** They win. When anything else navigated since the cover came up, or a link arrived for the screen that is open, the app stays there until the next cover. A tapped notification takes the cover down, as before, and its screen opens on top of Today when the app has gone there already.
+**Links and notifications.** They win. When anything else navigated since the cover came up, or a link or a tapped notification led to the screen that is open, the app stays there until the next cover. A tapped notification takes the cover down, as before, and its screen opens on top of Today when the app has gone there already.
 
 **Safeguards.**
 

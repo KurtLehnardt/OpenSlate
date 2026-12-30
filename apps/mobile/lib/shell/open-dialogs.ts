@@ -1,6 +1,6 @@
 /**
  * Whether a system alert or action sheet is open. iOS draws them itself, so they do not register with
- * lib/screensaver/presented.ts, and the screensaver comes up behind them. Going back to Today
+ * lib/screensaver/presented.ts, and the idle time goes on under them. Going back to Today
  * (hooks/useReturnHome.ts) must not take away the screen a question is about. Pure: the two APIs come in.
  */
 interface DialogButton {

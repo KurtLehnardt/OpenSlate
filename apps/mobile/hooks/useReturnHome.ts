@@ -18,13 +18,26 @@ export function useOnReturnHome(onReturn: () => void): void {
   }, [onReturn])
 }
 
+let links = 0
+
+/**
+ * A link or a tapped notification is about to open its screen, which wins over the return. Told apart from the navigation
+ * itself, because the screen may be the one that is open: then no place changes.
+ */
+export const linkArrived = (): void => void (links += 1)
+
 /** One time without a break in which nobody could see or touch the app. */
 interface Cover {
   since: number
   /** placeOf() when it began. */
   place: string
-  /** A link arrived. It may lead to the screen that is open, which changes no place. */
-  linked: boolean
+  /** `links` when it began. */
+  links: number
+  /**
+   * A system alert or action sheet was open when it began. iOS may then refuse to show the cover although the app
+   * believes that it is up, so whoever closes the dialog would see the screen go away.
+   */
+  overDialog: boolean
   /** The five minutes were over once: decided, one way or the other. */
   decided: boolean
 }
@@ -84,8 +97,8 @@ export function useReturnHome({ covered, sleeping, ready }: { covered: boolean; 
       coveredMs,
       screens,
       unsaved: hasUnsavedInput(),
-      presented: presentation.isBlockedExcluding(now.current.sleeping ? 1 : 0) || dialogs.current?.isOpen() === true,
-      moved: c.linked || placeOf(state) !== c.place,
+      presented: c.overDialog || presentation.isBlockedExcluding(now.current.sleeping ? 1 : 0) || dialogs.current?.isOpen() === true,
+      moved: links !== c.links || placeOf(state) !== c.place,
     })
     if (!may) return
     for (const listener of [...returnListeners]) listener()
@@ -98,7 +111,13 @@ export function useReturnHome({ covered, sleeping, ready }: { covered: boolean; 
 
   useEffect(() => {
     if (covered) {
-      cover.current ??= { since: Date.now(), place: placeOf(navState()), linked: false, decided: false }
+      cover.current ??= {
+        since: Date.now(),
+        place: placeOf(navState()),
+        links,
+        overDialog: dialogs.current?.isOpen() === true,
+        decided: false,
+      }
       check()
     } else if (AppState.currentState === 'active') {
       cover.current = null
@@ -115,12 +134,10 @@ export function useReturnHome({ covered, sleeping, ready }: { covered: boolean; 
       cover.current = null
       stopTimer()
     })
-    const links = Linking.addEventListener('url', () => {
-      if (cover.current) cover.current.linked = true
-    })
+    const urls = Linking.addEventListener('url', linkArrived)
     return () => {
       app.remove()
-      links.remove()
+      urls.remove()
       stopTimer()
     }
   }, [check, stopTimer])

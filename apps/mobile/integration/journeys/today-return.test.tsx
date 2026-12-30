@@ -73,6 +73,16 @@ async function appState(app: App, state: AppStateName) {
   await app.waitForIdle()
 }
 
+/** The morning digest, tapped in Notification Center: it leads to the Tasks tab. */
+async function tapDigest(app: App, identifier: string) {
+  const data = { kind: 'digest', url: '/(tabs)/tasks?segment=tasks' }
+  const response = { actionIdentifier: 'default', notification: { date: 1, request: { identifier, content: { data } } } }
+  await act(async () => {
+    for (const listener of [...app.natives.notifications.responseListeners]) (listener as (r: unknown) => void)(response)
+  })
+  await app.waitForIdle()
+}
+
 const field = (app: App, label: string) => (app.screen.getByLabel(label) as HTMLInputElement).value
 const ADD = 'Add item to list'
 
@@ -202,6 +212,45 @@ describe('something open over the app', () => {
   })
 })
 
+it('an alert that comes up over the cover: the screen it is about stays', async () => {
+  const app = await open()
+  await app.navigate('/list/shop')
+  await idle(app, 2)
+  const { Alert } = await import('react-native')
+  await act(async () => Alert.alert('Could not clear checked items'))
+  await app.advance(4 * MINUTE)
+  expect(at(app)).toBe('/list/shop')
+  await app.answerAlert('OK')
+})
+
+describe('an action sheet of iOS', () => {
+  const sheet = (app: App) => app.natives.actionSheets.at(-1)!
+
+  it('open when the cover begins and closed under it: the list stays, because iOS may not show the cover', async () => {
+    const app = await open()
+    await app.navigate('/list/shop')
+    await app.press('More')
+    await idle(app, 3)
+    await act(async () => sheet(app).callback(sheet(app).options.cancelButtonIndex!))
+    await app.waitForIdle()
+    await app.advance(30 * MINUTE)
+    expect(at(app)).toBe('/list/shop')
+    // The next cover is a new one.
+    await wake(app)
+    await idle(app, 6)
+    expect(at(app)).toBe('/today')
+  })
+
+  it('gone without an answer: a touch on the app proves it, and the list is left', async () => {
+    const app = await open()
+    await app.navigate('/list/shop')
+    await app.press('More')
+    await act(async () => touch(app.screen.getByLabel(ADD), 'touchstart', 600, 400))
+    await idle(app, 6)
+    expect(at(app)).toBe('/today')
+  })
+})
+
 describe('the tabs start afresh', () => {
   it('the chore wall is closed', async () => {
     const app = await open()
@@ -292,6 +341,23 @@ describe('sleep mode', () => {
     expect([at(app), field(app, ADD)]).toEqual(['/list/shop', 'Oat mi'])
   })
 
+  it('is decided once: what is saved later does not move the app when somebody looks at Control Center', async () => {
+    const app = await open(night, evening)
+    await app.press('More options tab')
+    await app.type('Your name', 'Mommy')
+    await app.advance(MINUTE + 1_000)
+    await app.advance(6 * MINUTE)
+    expect([at(app), asleep(app)]).toEqual(['/more', true])
+    // The same name arrives from another device, so nothing is unsaved any more.
+    const repos = await app.repos()
+    const { id } = app.db.get<{ id: string }>("SELECT id FROM members WHERE name = 'Mom'")!
+    await act(async () => void (await repos.members.update(id, { name: 'Mommy' })))
+    await app.waitForIdle()
+    await appState(app, 'inactive')
+    await appState(app, 'active')
+    expect(at(app)).toBe('/more')
+  })
+
   it('takes over from the screensaver without a break', async () => {
     const app = await open(night, { now: '2026-12-01T21:52:00' })
     await app.press('Meals tab')
@@ -351,6 +417,28 @@ describe('sleep mode', () => {
       expect([at(app), asleep(app)]).toEqual(['/meals', false])
       await app.advance(3 * MINUTE)
       expect([at(app), saverUp(app)]).toEqual(['/meals', false])
+      // The screensaver comes up later: it counts from its own start.
+      await app.advance(2 * MINUTE + 2_000)
+      expect(saverUp(app)).toBe(true)
+      await app.advance(4 * MINUTE)
+      expect(at(app)).toBe('/meals')
+      await app.advance(2 * MINUTE)
+      expect(at(app)).toBe('/today')
+    })
+
+    it.each(['before', 'after'])('and the tapped digest opened it, told %s the app is active: Tasks, also when it was open already', async (order) => {
+      const app = await open(night, evening)
+      await app.press('Tasks tab')
+      await app.advance(MINUTE + 1_000)
+      await app.advance(2 * MINUTE)
+      await appState(app, 'background')
+      const { vi } = await import('vitest')
+      vi.setSystemTime(Date.now() + 10 * 60 * MINUTE)
+      if (order === 'before') await tapDigest(app, 'd1')
+      await appState(app, 'active')
+      if (order === 'after') await tapDigest(app, 'd1')
+      await app.advance(2_000)
+      expect(at(app)).toBe('/tasks')
     })
 
     it('and a link opened it: the link wins', async () => {
