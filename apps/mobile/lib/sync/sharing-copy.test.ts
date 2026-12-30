@@ -118,6 +118,23 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(replace(4)).not.toContain('That includes')
   })
 
+  it('says before a join that what Siri was told and what waits goes too, and nothing when nothing waits', () => {
+    const impact = { pending: 0, sameHousehold: false, albums: 0, photos: 0 }
+    expect(joinQuestion({ ...impact, waiting: [] })).toEqual(joinQuestion(impact))
+    expect(joinQuestion({ ...impact, waiting: ['a', 'b'] }).message).toBe(
+      `${joinQuestion(impact).message} 2 things you told Siri have not been added yet. They are deleted too.`
+    )
+  })
+
+  it('says after a join that something from Siri could not be deleted', () => {
+    expect(joinMessage({ kind: 'joined', quarantined: 0 })).toBeNull()
+    expect(joinMessage({ kind: 'joined', quarantined: 0, commandsLeft: true })).toEqual({
+      title: 'Household joined',
+      message: 'Something you told Siri before could not be deleted, so it may still be added.',
+    })
+    expect(joinMessage({ kind: 'joined', quarantined: 1, commandsLeft: true })?.message).toMatch(/^1 change from iCloud .* may fix this\. Something you told Siri/)
+  })
+
   it('asks before Use the household in iCloud, with the changes that will be lost (11.2)', () => {
     const same = { pending: 0, sameHousehold: true, albums: 2, photos: 40 }
     expect(joinQuestion(same).message).not.toMatch(/will be lost/)

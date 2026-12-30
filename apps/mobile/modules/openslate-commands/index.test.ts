@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { QueueNative } from '../../lib/commands/bridge'
 import type { CommandRequest, CommandsModule } from './index'
 
 /** The native side: hands over requests and records what comes back. */
@@ -11,6 +12,8 @@ function fakeNative() {
     }),
     answer: vi.fn<CommandsModule['answer']>(() => true),
     fail: vi.fn<CommandsModule['fail']>(() => true),
+    // The queue has tests of its own (lib/commands/bridge.test.ts).
+    ...({} as QueueNative),
     ask: (id: string, kind: string, payload = '') => listener!({ id, kind, payload }),
   }
 }
@@ -80,6 +83,20 @@ describe('commands from Swift', () => {
     native.ask('1', 'nothing')
     await settled()
     expect(native.fail.mock.calls).toEqual([['1', 'unknown']])
+  })
+
+  it('gives a command of the command layer to its runner, which ends it itself', async () => {
+    commands.startCommands(native)
+    native.ask('early', 'command', '{}')
+    await settled()
+    expect(native.fail.mock.calls).toEqual([['early', 'unknown']])
+    const runner = vi.fn(async () => undefined)
+    commands.setCommandRunner(runner)
+    native.ask('1', 'command', '{"x":1}')
+    await settled()
+    expect(runner.mock.calls).toEqual([['1', '{"x":1}']])
+    expect(native.answer).not.toHaveBeenCalled()
+    expect(native.fail).toHaveBeenCalledTimes(1)
   })
 
   it('takes it when Swift no longer waits, or the native side is gone', async () => {

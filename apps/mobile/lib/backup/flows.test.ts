@@ -372,6 +372,106 @@ describe('restoreFlow', () => {
   })
 })
 
+describe('commands from Siri that wait', () => {
+  /** The queue of the device. */
+  const queue = (files: string[], works = true) => {
+    const q = {
+      files,
+      ids: () => [...q.files],
+      clear: vi.fn((ids: readonly string[], _opts?: { withAside?: boolean }) => {
+        calls.push('clear')
+        q.files = q.files.filter((id) => !works || !ids.includes(id))
+        return works
+      }),
+    }
+    return q
+  }
+  /** Answers the question with yes, and Siri saves one more command while it is on the screen. */
+  const andLater = (ui: ReturnType<typeof makeUi>, q: ReturnType<typeof queue>) => {
+    const confirm = ui.confirm.getMockImplementation()!
+    ui.confirm.mockImplementation(async (...args) => {
+      if (!q.files.includes('later')) q.files.push('later')
+      return confirm(...args)
+    })
+    return ui
+  }
+  const NOTE = 'One thing you told Siri has not been added yet. It is deleted too.'
+  const LEFT = 'Something you told Siri before could not be deleted, so it may still be added.'
+  const gate = { requireAdmin: true, pin: true }
+  const eraseWith = (ui: ReturnType<typeof makeUi>, waiting: ReturnType<typeof queue>) =>
+    eraseFlow({ ...ui, getDb: async () => db, cancelNotifications: vi.fn(async () => {}), sweepCaches: vi.fn(), waiting }, { stale: false })
+
+  it('a restore says that they go, and deletes them after the import; one that was said later stays', async () => {
+    await seed()
+    const waiting = queue(['old'])
+    const ui = andLater(makeUi({ confirm: [true] }), waiting)
+    expect(await restoreFlow({ ...restoreDeps(ui, await backupText()), waiting }, gate)).not.toBeNull()
+    expect(String(ui.confirm.mock.calls[0][1])).toContain(`\n\n${NOTE}`)
+    expect(waiting.files).toEqual(['later'])
+    expect(String(ui.alert.mock.calls.at(-1)?.[1])).not.toContain('Siri')
+  })
+
+  it('a question that mentioned none deletes none', async () => {
+    await seed()
+    const waiting = queue([])
+    const ui = andLater(makeUi({ confirm: [true] }), waiting)
+    expect(await restoreFlow({ ...restoreDeps(ui, await backupText()), waiting }, gate)).not.toBeNull()
+    expect(String(ui.confirm.mock.calls[0][1])).not.toContain('Siri')
+    expect(waiting.files).toEqual(['later'])
+  })
+
+  it('a backup that is refused by the import, or a full disk, loses none', async () => {
+    await seed()
+    const damaged = JSON.parse(await backupText())
+    damaged.tables.members[0].household_id = 'nobody'
+    const waiting = queue(['old'])
+    const ui = makeUi({ confirm: [true, true] })
+    expect(await restoreFlow({ ...restoreDeps(ui, JSON.stringify(damaged)), waiting }, gate)).toBeNull()
+    expect(ui.alert.mock.calls.at(-1)?.[1]).toMatch(/Nothing was changed/)
+    const full = { ...db, tx: <T,>(fn: (t: typeof db) => Promise<T>) => db.tx(async (t) => (await fn(t as typeof db), Promise.reject(new Error('database or disk is full')))) }
+    expect(await restoreFlow({ ...restoreDeps(ui, await backupText()), getDb: async () => full as never, waiting }, gate)).toBeNull()
+    expect(ui.alert.mock.calls.at(-1)).toEqual(['Cannot restore', 'database or disk is full'])
+    expect(waiting.clear).not.toHaveBeenCalled()
+    expect(waiting.files).toEqual(['old'])
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('a restore whose commands could not be deleted says so', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true] })
+    expect(await restoreFlow({ ...restoreDeps(ui, await backupText()), waiting: queue(['old'], false) }, gate)).not.toBeNull()
+    expect(ui.alert.mock.calls.at(-1)?.[0]).toBe('Restore complete')
+    expect(String(ui.alert.mock.calls.at(-1)?.[1])).toContain(`\n\n${LEFT}`)
+  })
+
+  it('an erase deletes them first, with what is only shown any more; one that was said later stays', async () => {
+    await seed()
+    const waiting = queue(['old'])
+    const ui = andLater(makeUi({ confirm: [true, true] }), waiting)
+    expect(await eraseWith(ui, waiting)).not.toBeNull()
+    expect(String(ui.confirm.mock.calls[0][1])).toContain(`\n\n${NOTE}`)
+    expect(waiting.clear.mock.calls).toEqual([[['old'], { withAside: true }]])
+    expect(waiting.files).toEqual(['later'])
+    expect(await householdName()).toBeNull()
+  })
+
+  it('an erase that cannot delete them erases nothing else, and says no more than that', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true, true] })
+    expect(await eraseWith(ui, queue(['old'], false))).toBeNull()
+    expect(ui.alert.mock.calls.at(-1)).toEqual(['Erase failed', 'Not everything you told Siri could be deleted, so nothing else was erased. Please try again.'])
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('cancelled: they stay', async () => {
+    await seed()
+    const waiting = queue(['old'])
+    await restoreFlow({ ...restoreDeps(makeUi({ confirm: [false] }), await backupText()), waiting }, gate)
+    await eraseWith(makeUi({ confirm: [true, false] }), waiting)
+    expect(waiting.files).toEqual(['old'])
+  })
+})
+
 describe('eraseFlow', () => {
   const eraseDeps = (ui: ReturnType<typeof makeUi>) => ({
     ...ui,

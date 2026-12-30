@@ -109,7 +109,7 @@ afterEach(() => {
 function harness(
   ck: FakeCloudKit,
   d: SimDevice,
-  opts: { marker?: string | null; active?: boolean; engine?: { batchSize?: number } } = {}
+  opts: { marker?: string | null; active?: boolean; engine?: { batchSize?: number }; waitingCommands?: { ids(): readonly string[]; clear(ids: readonly string[]): boolean } } = {}
 ): Harness {
   const timers = fakeTimers()
   const app = fakeAppState(opts.active ?? true)
@@ -139,6 +139,7 @@ function harness(
     clearTimer: timers.clearTimer,
     onError: (err) => errors.push(err),
     engine: opts.engine,
+    waitingCommands: opts.waitingCommands,
   })
   runtimes.push(rt)
   const dim = (dimmed: boolean) => {
@@ -530,6 +531,33 @@ describe('turning on again, and a second device on the same Apple ID (11.2, 7.5)
     expect((await ha.rt.joinPreview('h-other')).sameHousehold).toBe(false)
     // Not known (a household_mismatch pause): always another household.
     expect((await ha.rt.joinPreview(null)).sameHousehold).toBe(false)
+  })
+
+  it('the preview names the commands from Siri that wait, and the join deletes those and no later one', async () => {
+    const ck = new FakeCloudKit()
+    await turnOnAndUpload(harness(ck, await owner(ck, 'ipad')))
+    let waiting = ['a', 'b']
+    let works = true
+    const clear = vi.fn((ids: readonly string[]) => ((waiting = waiting.filter((id) => !ids.includes(id))), works))
+    const b = await makeDevice(ck, { name: 'mac', user: 'owner', scope: 'private' })
+    await seedHousehold(b, 'h-mac')
+    const h = harness(ck, b, { waitingCommands: { ids: () => [...waiting], clear } })
+    await h.rt.start()
+    const choice = await h.rt.turnOn()
+    if (choice.kind !== 'choose') throw new Error(JSON.stringify(choice))
+    const asked = (await h.rt.joinPreview(choice.householdId)).waiting
+    expect(asked).toEqual(['a', 'b'])
+    waiting.push('later')
+    // Another household than the one of the question: nothing is replaced, and nothing is deleted.
+    expect(await h.rt.useHouseholdInICloud(choice.zone, 'h-other', { waiting: asked })).toEqual({ kind: 'changed' })
+    expect(clear).not.toHaveBeenCalled()
+    works = false
+    expect(await h.rt.useHouseholdInICloud(choice.zone, choice.householdId, { waiting: asked })).toEqual({ kind: 'joined', quarantined: 0, commandsLeft: true })
+    expect(waiting).toEqual(['later'])
+    works = true
+    // A question that mentioned none deletes none.
+    expect(await h.rt.useHouseholdInICloud(choice.zone, choice.householdId)).toEqual({ kind: 'joined', quarantined: 0 })
+    expect(waiting).toEqual(['later'])
   })
 
   it('#331 item 3: another device ran Replace with another household while the question and the PIN were up: \'changed\', and this device\'s albums and photos stay', async () => {

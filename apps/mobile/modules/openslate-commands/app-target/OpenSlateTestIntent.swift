@@ -2,7 +2,8 @@ import AppIntents
 import OpenSlateCommands
 import UIKit
 
-/// Proves that an intent starts the app's JavaScript without a screen and gets an answer back (issue #556).
+/// Proves that an intent starts the app's JavaScript without a screen and gets an answer back (issue #556), and that it
+/// can add to the grocery list and read it (issue #559).
 /// Only a build with OPENSLATE_TEST_INTENT=1 contains this file (modules/openslate-commands/app.plugin.js).
 ///
 /// Shortcuts lists it as "OpenSlate start test". The answer says the word that JavaScript returned, how
@@ -14,9 +15,14 @@ struct OpenSlateTestIntent: AppIntent {
   static let openAppWhenRun = false
   static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
 
-  /// "word", or "throw" and "late" to test a failure and an answer after the time limit.
+  /// - "word", or "throw" and "late" to test a failure and an answer after the time limit.
+  /// - "add" puts the item on the grocery list, and "read" says what is on it.
+  /// - "add late" gives up at once, before OpenSlate can write: the item then waits until OpenSlate is opened.
   @Parameter(title: "Question", default: "word")
   var question: String
+
+  @Parameter(title: "Item", default: "milk")
+  var item: String
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
@@ -26,15 +32,23 @@ struct OpenSlateTestIntent: AppIntent {
     let scene = app.connectedScenes.isEmpty ? "no scene" : "scene in background"
     let screen = app.applicationState == .active ? "app open" : "\(delegate?.window == nil ? "no view" : "app in background"), \(scene)"
     let locked = app.isProtectedDataAvailable ? "unlocked" : "locked"
-    let cold = delegate?.startReactHost() ?? false
-
-    let outcome = await CommandBridge.shared.ask("test.\(question)", limit: question == "late" ? 2 : 25)
+    var cold = false
+    let start = { cold = delegate?.startReactHost() ?? false }
 
     let answer: String
-    switch outcome {
-    case .answered(let word): answer = word
-    case .failed(let code): answer = "failed (\(code))"
-    case .timedOut: answer = "no answer in time"
+    switch question.lowercased() {
+    case "add", "add late":
+      let command = SpokenCommand("grocery.add", ["items": item], adds: true, source: .shortcuts)
+      answer = await command.answer(limit: question.lowercased() == "add" ? SpokenCommand.limit : 0, start: start)
+    case "read":
+      answer = await SpokenCommand("grocery.read", adds: false, source: .shortcuts).answer(start: start)
+    default:
+      start()
+      switch await CommandBridge.shared.ask("test.\(question)", limit: question == "late" ? 2 : 25) {
+      case .answered(let word): answer = word
+      case .failed(let code, _): answer = "failed (\(code))"
+      case .timedOut, .unsure: answer = "no answer in time"
+      }
     }
     var parts = [answer, "\(Self.milliseconds(since: asked)) ms", cold ? "cold start" : "warm", screen, locked]
     if cold, let launched = Self.processStart() {

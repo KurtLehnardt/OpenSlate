@@ -752,6 +752,25 @@ describe('Settings, Household sharing, review follow-ups (#331)', () => {
     m.unmount()
   })
 
+  it('the join gets the commands from Siri that the question mentioned (smart-home.md 5.2)', async () => {
+    const joins: unknown[] = []
+    state.runtime = fakeRuntime({
+      joinPreview: async () => ({ pending: 0, sameHousehold: true, albums: 0, photos: 0, waiting: ['c1', 'c2'] }),
+      useHouseholdInICloud: async (_zone: unknown, _id: unknown, opts: unknown) => {
+        joins.push(opts)
+        return { kind: 'joined', quarantined: 0 }
+      },
+    })
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Turn on')
+    state.answers = ['Use the household in iCloud']
+    await press(m.host, 'Use the household in iCloud')
+    expect(state.alerts[0].message).toContain('2 things you told Siri have not been added yet.')
+    expect(joins).toEqual([{ stopped: false, waiting: ['c1', 'c2'] }])
+    m.unmount()
+  })
+
   it('a household_mismatch pause passes no household id (the question already assumed another household)', async () => {
     const rt = fakeRuntime({
       useHouseholdInICloud: async (_zone: unknown, householdId: string | null) => {

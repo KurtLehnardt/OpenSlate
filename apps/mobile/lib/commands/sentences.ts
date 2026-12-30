@@ -20,19 +20,22 @@ const cut = (text: string): string => {
 /** One line, without the marks at its end that would break the sentence. Only the beginning of an endless text is looked at. */
 const line = (text: string): string => text.slice(0, 1000).replace(/[\s\p{Cc}]+/gu, ' ').trim().replace(/[\s.,;:!?]+$/, '')
 
+/** Text of any length on one short line. */
+export const cutText = (text: string): string => cut(line(text))
+
 /**
  * An item within a sentence. The keyboard begins every item with a capital, so the first word loses it, unless another
  * word has one too ("Diet Coke") or it is more than a first letter ("BBQ").
  */
 export function spokenName(text: string): string {
-  const name = cut(line(text))
+  const name = cutText(text)
   return /^\p{Lu}(?!\p{Lu})\P{Lu}*$/u.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name
 }
 
-const listName = (name: string): string => cut(line(name)) || GROCERIES_LIST_NAME
+const listName = (name: string): string => cutText(name) || GROCERIES_LIST_NAME
 
 /** "a", "a and b", "a, b and c". With "and" inside a name there is a comma before the last one, so that it can be heard. */
-function joinSpoken(names: readonly string[]): string {
+export function joinSpoken(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''
   const comma = names.some((n) => /\sand\s/i.test(n)) ? ',' : ''
   return `${names.slice(0, -1).join(', ')}${comma} and ${names[names.length - 1]}`
@@ -42,14 +45,18 @@ function joinSpoken(names: readonly string[]): string {
 const SOUNDS_LIKE_TWO = /\band\b|&/i
 
 /**
- * Names everything that was added. The names alone do not tell how "and" was understood: "milk and eggs" sounds the same as
- * one thing and as two. So the number is said, except for one name in which nothing could be split.
+ * The number, to be said with the names. They alone do not tell how "and" was understood: "milk and eggs" sounds the same as
+ * one thing and as two. null for one name in which nothing could be split.
  */
+export const countToHear = (items: readonly string[], names: string): string | null =>
+  items.length > 1 ? `${items.length} things` : SOUNDS_LIKE_TWO.test(names) ? 'one thing' : null
+
+/** Names everything that was added, with the number where it is needed. */
 export function addedSentence(items: readonly string[], list: string): string {
   const names = joinSpoken(items.map(spokenName))
   const on = listName(list)
-  if (items.length === 1 && !SOUNDS_LIKE_TWO.test(names)) return `Added ${names} to ${on}.`
-  return `Added ${items.length === 1 ? 'one thing' : `${items.length} things`} to ${on}: ${names}.`
+  const count = countToHear(items, names)
+  return count ? `Added ${count} to ${on}: ${names}.` : `Added ${names} to ${on}.`
 }
 
 /** What is still to buy, in the order of the screen. */
@@ -71,6 +78,8 @@ export const SAY = {
   old: 'That was said more than a week ago. Please open OpenSlate to decide about it.',
   notSetUp: 'Please set up OpenSlate first.',
   noList: 'There is no grocery list yet.',
+  /** A question while a backup, a restore, an erase or a join runs. */
+  busy: 'OpenSlate is busy. Please try again.',
   /** For everything that stays in the queue. "Nothing was changed" would make a person say it again, and add it twice. */
   saved: 'I saved that. OpenSlate will add it when it opens next.',
   /** For everything that does not. */
