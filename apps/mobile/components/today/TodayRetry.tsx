@@ -3,12 +3,13 @@ import { AppState } from 'react-native'
 import { useFocusEffect, useNavigation } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useHousehold } from '../../contexts/HouseholdContext'
+import { useHouseholdToday } from '../../hooks/useHouseholdToday'
 import { ICS_STATUS_TABLE, subscribe } from '../../lib/db/bus'
 import { presentation } from '../../lib/screensaver/presented'
 
 /**
  * For a failed part of Today (components/PartBoundary.tsx): tries it again when Today comes to the front again (its tab,
- * the app, the end of the screensaver) or what it shows may have changed. It does nothing for being mounted, so a part
+ * the app, the end of the screensaver), on a new day or when what it shows may have changed. It does nothing for being mounted, so a part
  * that fails again waits for the next of these.
  */
 export function TodayRetry({ retry }: { retry: () => void }) {
@@ -51,12 +52,15 @@ export function TodayRetry({ retry }: { retry: () => void }) {
     }
   }, [again])
 
-  // The household and its members are not a query, and are read after the change that they come from.
+  // The household and its members are not a query, and are read after the change that they come from. Nor is the day.
   const { household, members } = useHousehold()
-  const seen = useRef({ household, members })
+  const today = useHouseholdToday()
+  const seen = useRef({ household, members, today })
   useEffect(() => {
-    if (seen.current.household !== household || seen.current.members !== members) again()
-  }, [household, members, again])
+    const was = seen.current
+    seen.current = { household, members, today }
+    if (was.household !== household || was.members !== members || was.today !== today) again()
+  }, [household, members, today, again])
 
   return null
 }

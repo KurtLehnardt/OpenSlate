@@ -1,9 +1,8 @@
-import { Component, memo, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react'
+import { memo, useContext, useLayoutEffect, useMemo } from 'react'
 import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
 import { useTodayBand } from '../../hooks/useTodayBand'
 import { isPadDevice } from '../../lib/is-pad'
-import { logError } from '../../lib/logger'
 import { NO_INSETS, pinnedDrift } from '../../lib/screensaver/clock-look'
 import { BAND_LABEL_OPACITY, CLOCK_SCRIM_OPACITY, CLOCK_SCRIM_PADDING, CLOCK_SCRIM_RADIUS } from '../../lib/screensaver/legibility'
 import type { TodayBand as TodayBandMode } from '../../lib/screensaver/settings'
@@ -11,6 +10,7 @@ import { bandPlace, bandSides, partWidths, type BandInput } from '../../lib/scre
 import { MAX_TOTAL_TEXT_SCALE } from '../../lib/text-size'
 import { totalTextFactor } from '../../lib/today/layout'
 import { useAppTheme, type Palette } from '../../theme'
+import { PartBoundary } from '../PartBoundary'
 import { Text, useTextSize } from '../ui/Text'
 
 /** What the rest of the screensaver has to know of the band. */
@@ -42,31 +42,13 @@ interface Props {
 /** Text of an exact size: bandPlace has counted the text size setting and Dynamic Type already. */
 const EXACT = { allowFontScaling: false, maxTextScale: 1, numberOfLines: 1 } as const
 
-/**
- * What goes wrong in the band (a row that cannot be read as an event or a meal) takes the band away and nothing else:
- * the photos and the clock stay. It is tried again when the screensaver comes up the next time.
- */
-class BandBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-
-  componentDidCatch(error: unknown) {
-    logError('screensaver-today', error)
-  }
-
-  render() {
-    return this.state.failed ? null : this.props.children
-  }
-}
-
 export const TodayBand = memo(function TodayBand(props: Props) {
   return (
-    <BandBoundary>
+    // What goes wrong in the band (a row that cannot be read as an event or a meal) takes the band away and nothing else:
+    // the photos and the clock stay. It is tried again when the screensaver comes up the next time.
+    <PartBoundary scope="screensaver-today">
       <Band {...props} />
-    </BandBoundary>
+    </PartBoundary>
   )
 })
 

@@ -15,8 +15,6 @@ interface Props {
    * happened only, never because it was mounted: the part would fail and mount it again without end.
    */
   Watch?: ComponentType<{ retry: () => void }>
-  /** A failed part is tried again when this changes. */
-  resetKey?: unknown
   children: ReactNode
 }
 
@@ -36,10 +34,6 @@ export class PartBoundary extends Component<Props, { failed: boolean }> {
 
   componentDidCatch(error: unknown) {
     logError(this.props.scope, withoutWords(error))
-  }
-
-  componentDidUpdate(previous: Props) {
-    if (this.state.failed && previous.resetKey !== this.props.resetKey) this.retry()
   }
 
   retry = () => this.setState({ failed: false })

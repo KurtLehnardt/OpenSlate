@@ -185,6 +185,15 @@ export function TileUnread({ metrics, what, read: { retry, retrying } }: { metri
   )
 }
 
+/** In the place of a tile that failed (components/PartBoundary.tsx). */
+export function TileFailed({ metrics, what }: { metrics: TodayMetrics; what: string }) {
+  return (
+    <TileCard metrics={metrics}>
+      <TodayText style={[tileText(metrics.size.message), styles.message]}>{`${what} could not be shown.`}</TodayText>
+    </TileCard>
+  )
+}
+
 /** Room for the words while they are read: empty for a moment, then a quiet shape. */
 export function TileWaiting({ metrics, what }: { metrics: TodayMetrics; what: string }) {
   const { colors } = useAppTheme()
