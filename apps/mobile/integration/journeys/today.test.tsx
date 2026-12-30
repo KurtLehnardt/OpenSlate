@@ -135,7 +135,8 @@ const family =
         memberIds: (e.for ?? []).map((i) => ids.find((m) => m.name === names[i])!.id),
       })
     }
-    if (show) await saveTodaySettings(driver, { show: true })
+    // The app opens on the calendar, so that the test decides when Today is drawn for the first time.
+    if (show) await saveTodaySettings(driver, { show: true, start: false })
   }
 
 /** The app on the Today tab. */
@@ -223,9 +224,8 @@ describe('the switch', () => {
     expect(app.db.all('SELECT * FROM change_log')).toEqual(synced)
 
     await app.relaunch()
-    expect([app.route().pathname, tabs()]).toEqual(['/calendar', ['Today tab', ...FIVE]])
+    expect([app.route().pathname, tabs()]).toEqual(['/today', ['Today tab', ...FIVE]])
     expect(rail.routes.slice(0, 2)).toEqual(['today/index', 'calendar/index'])
-    await app.press('Today tab')
     expect(app.screen.has('Soccer practice')).toBe(true)
 
     await app.navigate('/settings/today')

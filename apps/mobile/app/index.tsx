@@ -3,17 +3,17 @@ import { Redirect } from 'expo-router'
 import { View, ActivityIndicator, TouchableOpacity, StyleSheet } from 'react-native'
 import { Text } from '../components/ui/Text'
 import { useHousehold } from '../contexts/HouseholdContext'
-import { decideShellRoute, indexRedirect } from '../lib/shell/route'
+import { decideShellRoute, homePath, indexRedirect } from '../lib/shell/route'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 
 export default function Index() {
-  const { household, onboardingComplete, loading, error, retry } = useHousehold()
+  const { household, onboardingComplete, startOnToday, loading, error, retry } = useHousehold()
   const { accent, colors } = useAppTheme()
   const [retrying, setRetrying] = useState(false)
   const route = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete })
 
-  // Launch: straight to the Calendar tab (or the wizard); no picker, no PIN.
-  const target = indexRedirect(route)
+  // Launch: straight to Today or the Calendar tab (or the wizard); no picker, no PIN.
+  const target = indexRedirect(route, homePath(startOnToday))
   if (target) return <Redirect href={target as never} />
 
   if (route === 'error') {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { decideShellRoute, HOME_PATH, indexRedirect, INITIAL_TAB_ROUTE, ONBOARDING_PATH, ROOT_PATH, shellRedirect, TAB_ORDER } from './route'
+import { CALENDAR_PATH, decideShellRoute, homePath, indexRedirect, INITIAL_TAB_ROUTE, ONBOARDING_PATH, ROOT_PATH, shellRedirect, TAB_ORDER, TODAY_PATH } from './route'
 
 const base = { loading: false, error: null, hasHousehold: true, onboardingComplete: true }
 
@@ -37,37 +37,45 @@ describe('decideShellRoute', () => {
   })
 })
 
-describe('shellRedirect', () => {
-  it('does nothing while loading', () => {
-    expect(shellRedirect('loading', 'onboarding')).toBeNull()
-    expect(shellRedirect('loading', '(tabs)')).toBeNull()
+describe.each([
+  ['the calendar', false, '/(tabs)/calendar'],
+  ['Today', true, '/(tabs)/today'],
+])('an app that opens on %s', (_, startOnToday, path) => {
+  const home = homePath(startOnToday)
+
+  it('has its path as home, and the index sends a ready app straight there', () => {
+    expect(home).toBe(path)
+    expect(indexRedirect('ready', home)).toBe(path)
+    expect(indexRedirect('onboarding', home)).toBe(ONBOARDING_PATH)
+  })
+
+  it('goes nowhere before the settings are known, so no other tab is seen first', () => {
+    expect(indexRedirect('loading', home)).toBeNull()
+    expect(indexRedirect('error', home)).toBeNull()
+    expect(shellRedirect('loading', 'onboarding', home)).toBeNull()
+    expect(shellRedirect('loading', '(tabs)', home)).toBeNull()
   })
 
   it('moves everything but the index to the error screen', () => {
-    expect(shellRedirect('error', undefined)).toBeNull()
-    expect(shellRedirect('error', '(tabs)')).toBe(ROOT_PATH)
+    expect(shellRedirect('error', undefined, home)).toBeNull()
+    expect(shellRedirect('error', '(tabs)', home)).toBe(ROOT_PATH)
   })
 
   it('keeps the wizard in place and pulls other routes into it', () => {
-    expect(shellRedirect('onboarding', 'onboarding')).toBeNull()
-    expect(shellRedirect('onboarding', '(tabs)')).toBe(ONBOARDING_PATH)
-    expect(shellRedirect('onboarding', undefined)).toBe(ONBOARDING_PATH)
+    expect(shellRedirect('onboarding', 'onboarding', home)).toBeNull()
+    expect(shellRedirect('onboarding', '(tabs)', home)).toBe(ONBOARDING_PATH)
+    expect(shellRedirect('onboarding', undefined, home)).toBe(ONBOARDING_PATH)
   })
 
-  it('leaves the wizard once ready and leaves other routes alone', () => {
-    expect(shellRedirect('ready', 'onboarding')).toBe(HOME_PATH)
-    expect(shellRedirect('ready', '(tabs)')).toBeNull()
-    expect(shellRedirect('ready', 'event')).toBeNull()
+  it('leaves the wizard once ready, and leaves the target of a link or a notification alone', () => {
+    expect(shellRedirect('ready', 'onboarding', home)).toBe(path)
+    for (const root of ['(tabs)', 'event', 'list', 'task', 'settings', undefined]) expect(shellRedirect('ready', root, home)).toBeNull()
   })
 })
 
-describe('launch lands on the calendar (issue #96)', () => {
-  it('a ready app redirects from the index straight to the Calendar tab', () => {
-    expect(HOME_PATH).toBe('/(tabs)/calendar')
-    expect(indexRedirect('ready')).toBe(HOME_PATH)
-    expect(indexRedirect('onboarding')).toBe(ONBOARDING_PATH)
-    expect(indexRedirect('loading')).toBeNull()
-    expect(indexRedirect('error')).toBeNull()
+describe('the tabs', () => {
+  it('the paths are routes of the app', () => {
+    for (const path of [CALENDAR_PATH, TODAY_PATH]) expect(existsSync(resolve(import.meta.dirname, `../../app${path}/index.tsx`)), path).toBe(true)
   })
 
   it('the tab layout starts on the calendar and lists the tabs in order', () => {

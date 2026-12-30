@@ -33,6 +33,7 @@ const households = (app: App) => app.db.all<{ id: string }>('SELECT id FROM hous
 
 describe('the household in my iCloud, from the welcome screen', () => {
   it.each(['iphone', 'ipad'] as const)('%s: looks, asks once, joins, asks who you are, and lands on the home tab; a restart goes straight there', async (kind) => {
+    const home = kind === 'ipad' ? '/today' : '/calendar'
     const ck = new FakeCloudKit()
     await householdInICloud(ck)
     const before = writes(ck)
@@ -49,13 +50,13 @@ describe('the household in my iCloud, from the welcome screen', () => {
     expect(writes(ck)).toBe(before)
 
     await app.press('Choose Mom')
-    expect(app.route().pathname).toBe('/calendar')
+    expect(app.route().pathname).toBe(home)
     expect(app.screen.dialogs()).toEqual([])
     expect(app.db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'current_member_id'`)?.value).toBeTruthy()
 
     await endSync()
     await app.relaunch()
-    expect(app.route().pathname).toBe('/calendar')
+    expect(app.route().pathname).toBe(home)
     expect(app.screen.dialogs()).toEqual([])
     await endSync()
   })

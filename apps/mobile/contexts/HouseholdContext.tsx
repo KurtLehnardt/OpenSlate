@@ -5,6 +5,7 @@ import { mark, markError } from '../lib/startup/trace'
 import { ALL_TABLES, subscribe } from '../lib/db/bus'
 import type { HouseholdRecord, MemberRecord } from '../lib/db/rows'
 import { HOUSEHOLD_CONTEXT_TABLES } from '../hooks/useLocalInvalidation'
+import { TODAY_DEVICE_KEY } from '../hooks/useTodaySettings'
 import {
   createMemberSwitcher,
   loadHouseholdSnapshot,
@@ -13,6 +14,9 @@ import {
   setCurrentMemberId,
   type MemberSwitchGuard as SwitchGuard,
 } from '../lib/household/current-member'
+import { isPadDevice } from '../lib/is-pad'
+import { startsOnToday, WITHOUT_TODAY } from '../lib/today/settings'
+import { todayDeviceAtStart } from '../lib/today/store'
 import { deviceTimeZone } from '../lib/wallclock'
 import { logError } from '../lib/logger'
 
@@ -56,6 +60,11 @@ interface HouseholdContextType {
    * sends the app to the wizard until a household exists AND this is true.
    */
   onboardingComplete: boolean
+  /**
+   * The app opens on Today, not on the calendar (lib/today/settings.ts). Known together with the household, so that the
+   * first screen is the right one. Only a start asks for it: the first redirect and the end of the wizard.
+   */
+  startOnToday: boolean
   loading: boolean
   /** Alias of `loading`, kept for existing screens. */
   isLoading: boolean
@@ -87,6 +96,7 @@ const HouseholdContext = createContext<HouseholdContextType>({
   currentMember: null,
   timezone: deviceTimeZone(),
   onboardingComplete: false,
+  startOnToday: false,
   memberChosen: false,
   currentMemberStored: false,
   loading: true,
@@ -114,6 +124,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
   const [members, setMembers] = useState<Member[]>([])
   const [currentMember, setCurrentMemberState] = useState<Member | null>(null)
   const [onboardingComplete, setOnboardingComplete] = useState(false)
+  const [startOnToday, setStartOnToday] = useState(false)
   const [memberChosen, setMemberChosen] = useState(false)
   const [currentMemberStored, setCurrentMemberStored] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -125,20 +136,25 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
   const requestId = useRef(0)
   const failing = useRef(false)
 
+  const queryClient = useQueryClient()
   const refresh = useCallback(async () => {
     const myRequest = ++requestId.current
     const isStale = () => myRequest !== requestId.current
     try {
       const [repos, d] = await Promise.all([getRepos(), getDb()])
-      const snapshot = await loadHouseholdSnapshot(repos, d)
+      const [snapshot, today] = await Promise.all([loadHouseholdSnapshot(repos, d), todayDeviceAtStart(d, { isPad: isPadDevice() })])
       if (myRequest === 1) mark('household:loaded')
       if (isStale()) return
+      // Until the tabs read it themselves: their first frame then has the Today tab in its place. Not on an iPhone: there
+      // nothing reads it, so each write to kv would draw the calendar again.
+      if (today?.isPad && !queryClient.getQueryCache().find({ queryKey: TODAY_DEVICE_KEY })?.isActive()) queryClient.setQueryData(TODAY_DEVICE_KEY, today)
       // Keep the previous objects when nothing changed (same ids and
       // updated_at), so an unrelated kv emit does not re-render the tree.
       setHousehold((prev) => (sameVersion(prev, snapshot.household) ? prev : snapshot.household))
       setMembers((prev) => (sameVersions(prev, snapshot.members) ? prev : snapshot.members))
       setCurrentMemberState((prev) => (sameVersion(prev, snapshot.currentMember) ? prev : snapshot.currentMember))
       setOnboardingComplete(snapshot.onboardingComplete)
+      setStartOnToday(startsOnToday(today ?? WITHOUT_TODAY))
       setMemberChosen(snapshot.memberChosen)
       setCurrentMemberStored(snapshot.currentMemberStored)
       failing.current = false
@@ -154,9 +170,8 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
     } finally {
       if (!isStale()) setLoading(false)
     }
-  }, [])
+  }, [queryClient])
 
-  const queryClient = useQueryClient()
   const retry = useCallback(async () => {
     setLoading(true)
     // What failed along with it, such as the stored text size (#255), is read again too.
@@ -223,6 +238,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       currentMember,
       timezone: household?.timezone ?? deviceTimeZone(),
       onboardingComplete,
+      startOnToday,
       memberChosen,
       currentMemberStored,
       loading,
@@ -233,7 +249,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       retry,
       setCurrentMember,
     }),
-    [household, members, currentMember, onboardingComplete, memberChosen, currentMemberStored, loading, error, refresh, retry, setCurrentMember]
+    [household, members, currentMember, onboardingComplete, startOnToday, memberChosen, currentMemberStored, loading, error, refresh, retry, setCurrentMember]
   )
 
   return <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>

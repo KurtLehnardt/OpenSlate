@@ -6,12 +6,13 @@
  */
 import { openNodeDriver } from '../../lib/db/testing/node-driver'
 import { runMigrations } from '../../lib/db/migrations'
-import { ensureFreshInstallSecureReset } from '../../lib/db/kv'
+import { ensureFreshInstallSecureReset, KV_KEYS, kvGet } from '../../lib/db/kv'
 import { createRepos } from '../../lib/db/repos'
 import type { Repos } from '../../lib/db/repos/types'
 import type { Driver } from '../../lib/db/driver'
 import { completeOnboarding, type DraftMember } from '../../lib/onboarding/setup'
 import { MEMBER_COLORS } from '../../lib/member-colors'
+import { saveTodaySettings, skipTodayNotice } from '../../lib/today/store'
 
 export interface SeedContext {
   repos: Repos
@@ -46,7 +47,8 @@ export const seedHousehold: SeedFn = async ({ repos, driver }) => {
   })
 }
 
-export async function seedDatabase(path: string, seed: Seed): Promise<void> {
+/** `start`: RenderAppOptions.start (harness/app.tsx). */
+export async function seedDatabase(path: string, seed: Seed, start: 'calendar' | 'default' = 'calendar'): Promise<void> {
   if (seed === 'fresh') return
   const driver = openNodeDriver(path)
   try {
@@ -55,6 +57,10 @@ export async function seedDatabase(path: string, seed: Seed): Promise<void> {
     // set the flag; do the same here so a PIN a journey puts in the Keychain survives the app's launch.
     await ensureFreshInstallSecureReset(driver)
     await (seed === 'household' ? seedHousehold : seed)({ repos: createRepos(driver), driver })
+    if (start === 'calendar') {
+      if ((await kvGet(driver, KV_KEYS.todayDevice)) === null) await saveTodaySettings(driver, { show: false })
+      await skipTodayNotice(driver)
+    }
   } finally {
     driver.close()
   }

@@ -33,7 +33,9 @@ import { showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
 import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
-import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
+import { homePath, ONBOARDING_PATH } from '../../lib/shell/route'
+import { isPadDevice } from '../../lib/is-pad'
+import { readStartsOnToday } from '../../lib/today/store'
 import { RESTORE_WHILE_SYNC_MESSAGE } from '../../lib/db/backup'
 import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 
@@ -190,7 +192,7 @@ export default function DataSettingsScreen() {
         resetKrogerClient()
         sendGuard.acknowledge()
         await refresh()
-        router.replace(HOME_PATH as never)
+        router.replace(homePath(await readStartsOnToday(await getDb(), { isPad: isPadDevice() })) as never)
       }
     } finally {
       setBusy(null)

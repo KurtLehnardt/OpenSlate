@@ -161,6 +161,9 @@ it('a device without the Today screen has no dinner tile, so the dinner is in th
   const meal = await plan(['Tacos'])
   await createRepos(db).events.upsertForMeal(meal.id)
   const said = 'One thing today. Next is Tacos at 6 PM.'
+  // An iPad has it unless it is turned off.
+  expect(await agenda()).toBe('Nothing is planned for today.')
+  await saveTodaySettings(db, { show: false })
   expect(await agenda()).toBe(said)
   await saveTodaySettings(db, { show: true })
   isPad = false

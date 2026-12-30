@@ -89,6 +89,7 @@ Rules of thumb:
 | `seed` | `'household'` | `'fresh'` (no database file: a new install), `'household'` (onboarding finished: household "Home" in America/New_York, Mom (admin, current) and Bo (child)), or `async ({ repos, driver }) => { ... }` to write anything with the real repositories |
 | `now` | `'2026-12-01T09:00:00'` | Where the fake clock starts, as wall time in America/New_York |
 | `device` | `'ipad'` | `'ipad'` (1080x810 landscape, the wall display: the rail tab bar and two-pane screens) or `'iphone'` (393x852: the bottom tab bar, pushed detail screens), or a full `DeviceSpec` |
+| `start` | `'calendar'` | `'calendar'`: a seeded iPad has Today turned off unless the seed stored a choice, and owes no notice about it. `'default'`: what the device itself does, so a shared iPad opens on Today |
 | `natives` | | `(world) => { ... }` to change the fakes before launch, for example `w.notifications.answer = 'granted'` or `w.nativeModules.OpenSlateHouseholdSync = fake` |
 
 ### The `App`

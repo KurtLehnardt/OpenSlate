@@ -1,18 +1,68 @@
 /**
- * The Today screen's settings in kv, never synced (docs/specs/today-screen.md 6). 'today.device' is this device's own:
- * not in BACKUP_KV_KEYS, so a backup does not carry it and a restore keeps this device's answer. 'today.tiles' says
- * what the family wants to see, so it is in BACKUP_KV_KEYS.
+ * The Today screen's settings in kv, never synced (docs/specs/today-screen.md 6). 'today.device' and 'today.notice' are
+ * this device's own: not in BACKUP_KV_KEYS, so a backup does not carry them and a restore keeps this device's answer.
+ * 'today.tiles' says what the family wants to see, so it is in BACKUP_KV_KEYS.
  */
 import type { Driver } from '../db/driver'
-import { KV_KEYS, kvGet, kvSet } from '../db/kv'
-import { parseTodaySettings, parseTodayTiles, type TileName, type TodayDeviceSettings, type TodayTileSettings } from './settings'
+import { KV_KEYS, kvGet, kvSet, kvSetQuietly } from '../db/kv'
+import { effectiveDeviceMode } from '../device-mode-store'
+import { logError } from '../logger'
+import {
+  OPEN_ON_CALENDAR,
+  parseTodaySettings,
+  parseTodayTiles,
+  startsOnToday,
+  WITHOUT_TODAY,
+  type TileName,
+  type TodayDevice,
+  type TodayDeviceSettings,
+  type TodayTileSettings,
+} from './settings'
 
 export async function loadTodaySettings(d: Driver): Promise<TodayDeviceSettings> {
   return parseTodaySettings(await kvGet(d, KV_KEYS.todayDevice))
 }
 
-export async function saveTodaySettings(d: Driver, settings: TodayDeviceSettings): Promise<void> {
-  await kvSet(d, KV_KEYS.todayDevice, JSON.stringify(settings))
+/** Changes what `changes` names and keeps the rest, in one transaction. */
+export async function saveTodaySettings(d: Driver, changes: TodayDeviceSettings): Promise<void> {
+  await d.tx(async (t) => {
+    await kvSet(t, KV_KEYS.todayDevice, JSON.stringify({ ...(await loadTodaySettings(t)), ...changes }))
+  })
+}
+
+/** Everything that decides about Today on this device. It only reads. An iPhone is not offered Today, so there it reads nothing. */
+export async function loadTodayDevice(d: Driver, { isPad }: { isPad: boolean }): Promise<TodayDevice> {
+  if (!isPad) return WITHOUT_TODAY
+  const [settings, mode, notice] = await Promise.all([loadTodaySettings(d), effectiveDeviceMode(d, { isPad }), kvGet(d, KV_KEYS.todayNotice)])
+  return { isPad, mode, settings, noticeSeen: notice !== null }
+}
+
+/** loadTodayDevice for the start of the app, which must not fail over it: null opens the calendar. */
+export async function todayDeviceAtStart(d: Driver, opts: { isPad: boolean }): Promise<TodayDevice | null> {
+  try {
+    return await loadTodayDevice(d, opts)
+  } catch (err) {
+    logError('today', err, { op: 'start' })
+    return null
+  }
+}
+
+/** Whether the app opens on Today, read now: for a restore, after which the settings on screen may be older. */
+export async function readStartsOnToday(d: Driver, opts: { isPad: boolean }): Promise<boolean> {
+  return startsOnToday((await todayDeviceAtStart(d, opts)) ?? WITHOUT_TODAY)
+}
+
+/** The notice was answered, and is not shown again. "Keep Today" chooses nothing, so the start still follows the device mode. */
+export async function answerTodayNotice(d: Driver, answer: 'today' | 'calendar'): Promise<void> {
+  await d.tx(async (t) => {
+    await kvSet(t, KV_KEYS.todayNotice, '1')
+    if (answer === 'calendar') await kvSet(t, KV_KEYS.todayDevice, JSON.stringify({ ...(await loadTodaySettings(t)), ...OPEN_ON_CALENDAR }))
+  })
+}
+
+/** An install that is being set up now never opened on another screen, so nothing is new to it. */
+export async function skipTodayNotice(d: Driver): Promise<void> {
+  await kvSetQuietly(d, KV_KEYS.todayNotice, '1')
 }
 
 export async function loadTodayTiles(d: Driver): Promise<TodayTileSettings> {

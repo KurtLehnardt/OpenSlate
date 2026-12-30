@@ -59,7 +59,8 @@ const family =
     })
     const [{ id: hid }] = await driver.all<{ id: string }>('SELECT id FROM households')
     await more?.({ repos, driver, hid })
-    if (show) await saveTodaySettings(driver, { show: true })
+    // The app opens on the calendar, so that the test decides when Today is drawn for the first time.
+    if (show) await saveTodaySettings(driver, { show: true, start: false })
   }
 
 const dishes = (...titles: string[]) => titles.map((title) => ({ title }))

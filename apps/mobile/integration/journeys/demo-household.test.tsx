@@ -13,9 +13,9 @@ const endSync = async () => (await import('../../components/sync/syncRuntime')).
 
 describe('the demo household', () => {
   it.each([
-    ['ipad', 'Today tab', 'Swimming lesson'],
-    ['iphone', 'Tasks tab', 'Feed the cat'],
-  ] as const)('%s: one tap creates it, the %s shows it, and iCloud is never written', async (device, tab, shown) => {
+    ['ipad', 'Today tab', 'Swimming lesson', '/today'],
+    ['iphone', 'Tasks tab', 'Feed the cat', '/calendar'],
+  ] as const)('%s: one tap creates it, the %s shows it, and iCloud is never written', async (device, tab, shown, home) => {
     const ck = new FakeCloudKit()
     const app = await renderApp({
       seed: 'fresh',
@@ -26,7 +26,7 @@ describe('the demo household', () => {
     try {
       expect(app.route().pathname).toBe('/onboarding')
       await app.press('Create the demo household')
-      expect(app.route().pathname).toBe('/calendar')
+      expect(app.route().pathname).toBe(home)
       expect(app.screen.dialogs()).toEqual([])
       await app.press(tab)
       expect(app.screen.text()).toContain(shown)

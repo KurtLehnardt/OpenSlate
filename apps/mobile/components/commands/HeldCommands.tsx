@@ -10,7 +10,7 @@ import { eventToChange } from './eventToChange'
 /**
  * What was said to Siri and needs a person: something that is old or that a rule stopped ("Add milk?", with Add and
  * Discard), and something that cannot be done, so that it does not just disappear. One at a time, and nothing at all when
- * there is none, which is nearly always. It is on Lists and on the first screen: Today, or Calendar when Today is off.
+ * there is none, which is nearly always. It is on Lists, on Today and on Calendar, except where the app opens on Today.
  */
 export function HeldCommands() {
   const all = useHeld()

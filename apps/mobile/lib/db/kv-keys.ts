@@ -129,11 +129,16 @@ export const KV_KEYS = {
    */
   keepScreenOn: 'display.keepScreenOn',
   /**
-   * The Today screen on this device (docs/specs/today-screen.md 6, lib/today/settings.ts): JSON { show?: boolean }.
-   * Absent, or a missing field, means "not chosen". Device preference, this device only (a wall iPad shows Today, a
-   * parent's phone does not): never synced and not in BACKUP_KV_KEYS.
+   * The Today screen on this device (docs/specs/today-screen.md 6, lib/today/settings.ts): JSON { show?, start?,
+   * goBack? }, booleans. Absent, or a missing field, means "not chosen" and follows the device mode. Device preference,
+   * this device only (a wall iPad opens on Today, a parent's phone does not): never synced and not in BACKUP_KV_KEYS.
    */
   todayDevice: 'today.device',
+  /**
+   * '1' once the notice that this display now opens on Today was answered, and from the start on an install set up with
+   * a version that has Today (docs/specs/today-screen.md 5.3). This device only: never synced and not in BACKUP_KV_KEYS.
+   */
+  todayNotice: 'today.notice',
   /**
    * Which tiles the Today screen shows (lib/today/settings.ts): JSON { dinner?, chores?, groceries?, countdowns? },
    * booleans; a missing field means on. Absent means all on. In BACKUP_KV_KEYS, never synced.

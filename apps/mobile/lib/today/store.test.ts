@@ -1,11 +1,12 @@
 /**
- * "Show Today" (docs/specs/today-screen.md 6): a setting of this device only. Off until somebody turns it on; never
- * synced, never in a backup, kept by a restore and cleared by Erase all data.
+ * Where and when Today appears (docs/specs/today-screen.md 5.2, 5.3 and 6): settings of this device only, never synced,
+ * never in a backup, kept by a restore and cleared by Erase all data.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
-import { parseTodaySettings, showsToday } from './settings'
+import type { DeviceMode } from '../device-mode'
+import { owesTodayNotice, parseTodaySettings, showsToday, startsOnToday, type TodayDevice, type TodayDeviceSettings } from './settings'
 
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => {}, getItemAsync: async () => null, setItemAsync: async () => {} }))
 
@@ -13,7 +14,8 @@ const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { BACKUP_KV_KEYS, eraseAll, exportJson, importBackup } = await import('../db/backup')
 const { createRepos } = await import('../db/repos')
 const { completeOnboarding } = await import('../onboarding/setup')
-const { loadTodaySettings, saveTodaySettings } = await import('./store')
+const { saveDeviceMode } = await import('../device-mode-store')
+const { answerTodayNotice, loadTodayDevice, loadTodaySettings, readStartsOnToday, saveTodaySettings, skipTodayNotice, todayDeviceAtStart } = await import('./store')
 
 let db: ReturnType<typeof openNodeDriver>
 beforeEach(async () => {
@@ -35,12 +37,21 @@ describe('today.device', () => {
     }
   })
 
+  it('a change keeps the other choices', async () => {
+    await saveTodaySettings(db, { start: false, goBack: false })
+    await saveTodaySettings(db, { show: false })
+    await saveTodaySettings(db, { show: true })
+    expect(await loadTodaySettings(db)).toEqual({ show: true, start: false, goBack: false })
+  })
+
   it('a broken value counts as not chosen', async () => {
     for (const raw of ['', 'yes', '{', 'null', 'true', '1', '[]', '{}', '{"show":"true"}', '{"show":1}', '{"show":null}']) {
       expect(parseTodaySettings(raw), raw).toEqual({})
     }
     expect(parseTodaySettings(null)).toEqual({})
     expect(parseTodaySettings('{"show":true,"later":{"x":1}}')).toEqual({ show: true })
+    // Each field on its own: one that is broken does not take the others with it.
+    expect(parseTodaySettings('{"show":1,"start":false,"goBack":"no"}')).toEqual({ start: false })
     await kvSet(db, KV_KEYS.todayDevice, '{broken')
     expect(await loadTodaySettings(db)).toEqual({})
   })
@@ -79,9 +90,93 @@ describe('today.device', () => {
   })
 })
 
-it('Today shows on an iPad that turned it on, and nowhere else', () => {
-  expect(showsToday({ show: true }, { isPad: true })).toBe(true)
-  expect(showsToday({ show: true }, { isPad: false })).toBe(false)
-  expect(showsToday({ show: false }, { isPad: true })).toBe(false)
-  expect(showsToday({}, { isPad: true })).toBe(false)
+const device = (isPad: boolean, mode: DeviceMode, settings: TodayDeviceSettings = {}, noticeSeen = false): TodayDevice => ({ isPad, mode, settings, noticeSeen })
+
+describe('what each device gets (section 5.2)', () => {
+  it.each([
+    ['iPad, shared', device(true, 'shared'), true, true],
+    ['iPad, personal', device(true, 'personal'), true, false],
+    ['iPhone, shared (until step 9)', device(false, 'shared'), false, false],
+    ['iPhone, personal', device(false, 'personal'), false, false],
+  ])('%s, nothing chosen', (_, d, show, start) => expect([showsToday(d), startsOnToday(d)]).toEqual([show, start]))
+
+  it('an explicit choice wins over the device mode', () => {
+    for (const mode of ['shared', 'personal'] as const) {
+      expect(startsOnToday(device(true, mode, { start: true }))).toBe(true)
+      expect(startsOnToday(device(true, mode, { start: false }))).toBe(false)
+      expect(showsToday(device(true, mode, { start: false }))).toBe(true)
+    }
+  })
+
+  it('without its tab the app never opens on Today, and an iPhone never does, whatever is stored', () => {
+    expect(startsOnToday(device(true, 'shared', { show: false }))).toBe(false)
+    expect(startsOnToday(device(true, 'shared', { show: false, start: true }))).toBe(false)
+    expect([showsToday, startsOnToday].map((f) => f(device(false, 'shared', { show: true, start: true })))).toEqual([false, false])
+  })
+
+  it('the notice is owed only where Today became the start by itself, until it is answered', () => {
+    expect(owesTodayNotice(device(true, 'shared'))).toBe(true)
+    expect(owesTodayNotice(device(true, 'shared', { show: true }))).toBe(true)
+    expect(owesTodayNotice(device(true, 'shared', {}, true))).toBe(false)
+    expect(owesTodayNotice(device(true, 'personal'))).toBe(false)
+    expect(owesTodayNotice(device(false, 'shared'))).toBe(false)
+    for (const chosen of [{ show: false }, { start: true }, { start: false }]) expect(owesTodayNotice(device(true, 'shared', chosen)), JSON.stringify(chosen)).toBe(false)
+  })
+})
+
+describe('an install and its device mode', () => {
+  const input = { householdName: 'Home', timezone: 'UTC', members: [{ name: 'Admin', color: '#4F46E5', role: 'admin' as const }] }
+  const onIPad = () => loadTodayDevice(db, { isPad: true })
+
+  it('an existing iPad from before the shared display setting is a shared display, at its first read, which writes nothing', async () => {
+    await completeOnboarding(createRepos(db), db, input)
+    const kv = await db.all('SELECT * FROM kv')
+    expect(await onIPad()).toEqual(device(true, 'shared'))
+    expect(await readStartsOnToday(db, { isPad: true })).toBe(true)
+    expect(await db.all('SELECT * FROM kv')).toEqual(kv)
+  })
+
+  it('the start follows a mode that is changed later, and then a choice', async () => {
+    await completeOnboarding(createRepos(db), db, input, 'personal')
+    expect(startsOnToday(await onIPad())).toBe(false)
+    await saveDeviceMode(db, 'shared')
+    expect(startsOnToday(await onIPad())).toBe(true)
+    await saveTodaySettings(db, { start: false })
+    expect(startsOnToday(await onIPad())).toBe(false)
+  })
+
+  it('an iPhone reads nothing at all, and opens on the calendar', async () => {
+    await completeOnboarding(createRepos(db), db, input, 'shared')
+    const untouched = new Proxy({} as typeof db, { get: (_, name) => { throw new Error(`read: ${String(name)}`) } })
+    expect(startsOnToday(await loadTodayDevice(untouched, { isPad: false }))).toBe(false)
+    expect(await readStartsOnToday(untouched, { isPad: false })).toBe(false)
+  })
+
+  it('"Open on Calendar" is one write of the answer and the choice; "Keep Today" chooses nothing', async () => {
+    await completeOnboarding(createRepos(db), db, input, 'shared')
+    await saveTodaySettings(db, { show: true })
+    await answerTodayNotice(db, 'today')
+    expect(await onIPad()).toEqual(device(true, 'shared', { show: true }, true))
+    await answerTodayNotice(db, 'calendar')
+    expect(await onIPad()).toEqual(device(true, 'shared', { show: true, start: false, goBack: false }, true))
+    expect(await db.all('SELECT * FROM change_log WHERE table_name = ?', ['kv'])).toEqual([])
+  })
+
+  it('an install that is being set up owes no notice; the answer is not in a backup, and a restore keeps it', async () => {
+    await skipTodayNotice(db)
+    await completeOnboarding(createRepos(db), db, input, 'shared')
+    expect(owesTodayNotice(await onIPad())).toBe(false)
+    expect([...BACKUP_KV_KEYS]).not.toContain(KV_KEYS.todayNotice)
+    await saveTodaySettings(db, { start: false })
+    await importBackup(db, JSON.stringify(await exportJson(db, { appVersion: '1.0.0' })))
+    expect(await onIPad()).toMatchObject({ settings: { start: false }, noticeSeen: true })
+  })
+
+  it('settings that cannot be read open the calendar and stop nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = { get: async () => Promise.reject(new Error('disk')) } as unknown as typeof db
+    expect(await todayDeviceAtStart(broken, { isPad: true })).toBeNull()
+    expect(await readStartsOnToday(broken, { isPad: true })).toBe(false)
+    error.mockRestore()
+  })
 })

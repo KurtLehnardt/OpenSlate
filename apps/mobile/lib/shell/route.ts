@@ -29,12 +29,14 @@ export function decideShellRoute(s: ShellState): ShellRoute {
 }
 
 export const ONBOARDING_PATH = '/onboarding'
+export const CALENDAR_PATH = '/(tabs)/calendar'
+export const TODAY_PATH = '/(tabs)/today'
 /**
- * Where a ready app lands: the Calendar tab (the first tab), with the last
- * used profile restored and no picker or PIN prompt (issue #96).
+ * Where a ready app lands, with the last used profile restored and no picker or PIN prompt (issue #96): on Today where
+ * lib/today/settings.ts startsOnToday says so (a shared display), else on the Calendar tab.
  */
-export const HOME_PATH = '/(tabs)/calendar'
-/** The tab layout's initial route (app/(tabs)/_layout.tsx unstable_settings). */
+export const homePath = (startOnToday: boolean): string => (startOnToday ? TODAY_PATH : CALENDAR_PATH)
+/** The tab layout's initial route (app/(tabs)/_layout.tsx unstable_settings), which a redirect to another tab does not load. */
 export const INITIAL_TAB_ROUTE = 'calendar/index'
 /**
  * Tab order, first to last. Today (docs/specs/today-screen.md 5) comes before them where it is turned on; elsewhere the
@@ -42,10 +44,10 @@ export const INITIAL_TAB_ROUTE = 'calendar/index'
  */
 export const TAB_ORDER = ['calendar', 'tasks', 'lists', 'meals', 'more'] as const
 
-/** app/index.tsx: where to redirect at launch, or null to render (loading / error). */
-export function indexRedirect(route: ShellRoute): string | null {
+/** app/index.tsx: where to redirect at launch, or null to render (loading / error). `home` is homePath(). */
+export function indexRedirect(route: ShellRoute, home: string): string | null {
   if (route === 'onboarding') return ONBOARDING_PATH
-  if (route === 'ready') return HOME_PATH
+  if (route === 'ready') return home
   return null
 }
 /** app/index.tsx renders the error screen. */
@@ -53,9 +55,10 @@ export const ROOT_PATH = '/'
 
 /**
  * Where the first-run gate should send the user, or null to stay put.
- * `rootSegment` is the first expo-router segment (undefined on app/index).
+ * `rootSegment` is the first expo-router segment (undefined on app/index), `home` is homePath(). A ready app is only
+ * moved out of the wizard, so a deep link or a notification keeps its own target.
  */
-export function shellRedirect(route: ShellRoute, rootSegment: string | undefined): string | null {
+export function shellRedirect(route: ShellRoute, rootSegment: string | undefined, home: string): string | null {
   switch (route) {
     case 'loading':
       return null
@@ -65,6 +68,6 @@ export function shellRedirect(route: ShellRoute, rootSegment: string | undefined
     case 'onboarding':
       return rootSegment === 'onboarding' ? null : ONBOARDING_PATH
     case 'ready':
-      return rootSegment === 'onboarding' ? HOME_PATH : null
+      return rootSegment === 'onboarding' ? home : null
   }
 }

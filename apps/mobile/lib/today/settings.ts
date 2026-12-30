@@ -1,14 +1,32 @@
 /**
- * The Today screen's settings (docs/specs/today-screen.md 6), each a JSON object in kv: 'today.device', what this
- * device does, where a field that is missing means "not chosen"; and 'today.tiles', what the screen shows, where a
- * field that is missing means on. Pure; lib/today/store.ts reads and writes them.
+ * The Today screen's settings (docs/specs/today-screen.md 5.2 and 6), each a JSON object in kv: 'today.device', what
+ * this device does, where a field that is missing means "not chosen" and follows the device mode; and 'today.tiles',
+ * what the screen shows, where a field that is missing means on. Pure; lib/today/store.ts reads and writes them.
  */
+import type { DeviceMode } from '../device-mode'
+
 export interface TodayDeviceSettings {
   /** Show the Today tab. */
   show?: boolean
+  /** Open the app on Today. */
+  start?: boolean
+  /** Go back to Today when nobody has used the display for a while (section 7, built later). */
+  goBack?: boolean
 }
 
-export const TODAY_DEFAULTS: TodayDeviceSettings = {}
+const DEVICE_FIELDS = ['show', 'start', 'goBack'] as const
+
+/** What decides where and when Today appears on this device. */
+export interface TodayDevice {
+  isPad: boolean
+  mode: DeviceMode
+  settings: TodayDeviceSettings
+  /** The notice about the new first screen was answered, or this install never knew another one. */
+  noticeSeen: boolean
+}
+
+/** A device without Today, and any device until its settings are read. */
+export const WITHOUT_TODAY: TodayDevice = { isPad: false, mode: 'personal', settings: {}, noticeSeen: true }
 
 /** The stored JSON, or null when it is missing or broken. */
 function stored(raw: string | null | undefined): unknown {
@@ -19,17 +37,37 @@ function stored(raw: string | null | undefined): unknown {
   }
 }
 
-/** Each field is checked on its own, and a broken value counts as not chosen. */
-export function parseTodaySettings(raw: string | null | undefined): TodayDeviceSettings {
+/** The fields of `names` that are booleans. Any other value counts as not chosen, and an unknown name is left out. */
+function booleans<Name extends string>(raw: string | null | undefined, names: readonly Name[]): Partial<Record<Name, boolean>> {
   const value = stored(raw)
-  const show = value && typeof value === 'object' ? (value as { show?: unknown }).show : undefined
-  return typeof show === 'boolean' ? { show } : TODAY_DEFAULTS
+  const fields: Partial<Record<Name, boolean>> = {}
+  if (!value || typeof value !== 'object') return fields
+  for (const name of names) {
+    const on = (value as Record<string, unknown>)[name]
+    if (typeof on === 'boolean') fields[name] = on
+  }
+  return fields
 }
 
-/** Whether the Today tab shows. For now it is offered on iPads only, and only to those who turn it on. */
-export function showsToday(settings: TodayDeviceSettings, device: { isPad: boolean }): boolean {
-  return device.isPad && settings.show === true
+export const parseTodaySettings = (raw: string | null | undefined): TodayDeviceSettings => booleans(raw, DEVICE_FIELDS)
+
+/** Whether the Today tab shows: on every iPad, unless it was turned off. An iPhone is not offered it yet (section 14, step 9). */
+export function showsToday({ isPad, settings }: TodayDevice): boolean {
+  return isPad && settings.show !== false
 }
+
+/** Whether the app opens on Today: on a shared display, unless somebody chose. Without its tab, never. */
+export function startsOnToday(device: TodayDevice): boolean {
+  return showsToday(device) && (device.settings.start ?? device.mode === 'shared')
+}
+
+/** Whether to say that the app now opens on Today: only where that is the default, until it is answered or chosen. */
+export function owesTodayNotice(device: TodayDevice): boolean {
+  return startsOnToday(device) && device.settings.start === undefined && !device.noticeSeen
+}
+
+/** The notice's "Open on Calendar". Today keeps its tab. */
+export const OPEN_ON_CALENDAR: TodayDeviceSettings = { start: false, goBack: false }
 
 /** The tiles, in the order the screen shows them. */
 export const TILE_NAMES = ['dinner', 'chores', 'groceries', 'countdowns'] as const
@@ -37,16 +75,6 @@ export type TileName = (typeof TILE_NAMES)[number]
 
 export type TodayTileSettings = Partial<Record<TileName, boolean>>
 
-/** A field that is no boolean, and a name this version does not know, are left out. */
-export function parseTodayTiles(raw: string | null | undefined): TodayTileSettings {
-  const value = stored(raw)
-  const tiles: TodayTileSettings = {}
-  if (!value || typeof value !== 'object') return tiles
-  for (const name of TILE_NAMES) {
-    const on = (value as Record<string, unknown>)[name]
-    if (typeof on === 'boolean') tiles[name] = on
-  }
-  return tiles
-}
+export const parseTodayTiles = (raw: string | null | undefined): TodayTileSettings => booleans(raw, TILE_NAMES)
 
 export const tileOn = (tiles: TodayTileSettings, name: TileName): boolean => tiles[name] !== false
