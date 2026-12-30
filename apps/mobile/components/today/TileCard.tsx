@@ -37,7 +37,7 @@ export function TileCard({ metrics: { tile }, tint, children }: { metrics: Today
   )
 }
 
-export function TileHeading({ metrics, icon, label, tone = 'textSecondary' }: { metrics: TodayMetrics; icon: IconName; label: string; tone?: 'textPrimary' | 'textSecondary' }) {
+export function TileHeading({ metrics, icon, label, tone = 'textSecondary', lines = 1 }: { metrics: TodayMetrics; icon: IconName; label: string; tone?: 'textPrimary' | 'textSecondary'; lines?: number }) {
   const { colors } = useAppTheme()
   return (
     <View style={[styles.heading, { marginBottom: metrics.tile.gap }]}>
@@ -52,7 +52,7 @@ export function TileHeading({ metrics, icon, label, tone = 'textSecondary' }: { 
         tone={tone}
         style={[tileText(metrics.size.tileLabel), styles.headingText]}
         accessibilityRole="header"
-        numberOfLines={metrics.uncut ? undefined : 1}
+        numberOfLines={metrics.uncut ? undefined : lines}
       >
         {label}
       </TodayText>
@@ -97,6 +97,7 @@ interface TileButtonProps {
   text: string
   /** What VoiceOver says, when the word alone does not tell. */
   label: string
+  hint?: string
   onPress: () => void
   disabled?: boolean
   busy?: boolean
@@ -105,7 +106,7 @@ interface TileButtonProps {
   strong?: boolean
 }
 
-export function TileButton({ metrics, text, label, onPress, disabled, busy, icon, strong }: TileButtonProps) {
+export function TileButton({ metrics, text, label, hint, onPress, disabled, busy, icon, strong }: TileButtonProps) {
   const { colors } = useAppTheme()
   const tone = strong ? 'textOnAccent' : 'primaryDark'
   const height = metrics.tile.button
@@ -116,6 +117,7 @@ export function TileButton({ metrics, text, label, onPress, disabled, busy, icon
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled, busy: !!busy }}
     >
       {icon ? (

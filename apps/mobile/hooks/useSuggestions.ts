@@ -90,7 +90,7 @@ function useIdeaTime(timezone: string): IdeaTime & { inFront: boolean } {
 }
 
 /** How long after a plan another tap counts as the same one. */
-const SETTLE_MS = 1000
+export const SETTLE_MS = 1000
 
 const NONE: readonly string[] = []
 
