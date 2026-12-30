@@ -32,7 +32,8 @@ interface Cover {
 /**
  * Goes back to Today once the screensaver or sleep mode has covered the app for five minutes (docs/specs/today-screen.md
  * 7; the decision is lib/shell/return-home.ts). `sleeping`: the cover is sleep mode's, which registers itself as presented.
- * `ready`: the household is loaded, and with it whether this device goes back to Today. Returns what to call for every touch that reaches the app.
+ * `ready`: the household is loaded, and with it whether this device goes back to Today. Returns what to call for every
+ * touch that reaches the app.
  *
  * Both covers go away when the app leaves the foreground, and under sleep mode iOS soon locks the device and stops every
  * timer. Nobody sees the app then, so that is no break: the clock is read again when the app comes back.

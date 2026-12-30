@@ -234,29 +234,38 @@ Each new key follows the existing recipe: `lib/db/kv-keys.ts` with a comment, `B
 
 **Rule.** When the screensaver or sleep mode has covered the app for five minutes without a break, and "Go back to Today" is on, the app goes to Today underneath the cover. Whoever wakes the display sees Today at once, without a jump.
 
-**A short pause.** Whoever wakes the display before the five minutes are over finds the screen exactly as they left it. The screensaver itself only starts after its own idle time (5 minutes by default), so in total nobody has touched the display for about 10 minutes when it returns.
+**A short pause.** Whoever wakes the display before the five minutes are over finds the screen exactly as they left it. The screensaver itself only starts after its own idle time (5 minutes by default), so in total nobody has touched the display for about 10 minutes when it returns. When sleep mode takes over from the screensaver, that is one cover and not two.
+
+**When iOS locks the device.** Under sleep mode iOS may lock the device after a few minutes and stop the app's timers. Nobody sees the app then either, so this is no break: when the app comes back and five minutes have passed since the cover came up, it goes to Today at once. That is after the unlocking, not under a cover, so the old screen can be seen for a moment. Time in the background without a cover before it changes nothing.
 
 **What may be left, and what never.** The rule is a list of screens that may be left. Everything else stays.
 
 | Screen | Behaviour |
 |---|---|
-| The five other tabs | Go to Today. Tab screens stay mounted, so a half-typed search or list item is still there. The chore wall closes, and the calendar's selected day becomes today; its view (month, week, day) stays |
+| The five other tabs | Go to Today, unless text in one of them is not saved: a half-typed list item, or a changed name in the profile or household pane of More. The chore wall closes, and the calendar's selected day, month and week become today's; its view (month, week, day) stays. This happens too when Today was in front already |
 | `event/external`, `rewards/index`, `settings/menu/[category]`, `settings/about` | Go to Today. They hold nothing a person entered |
-| `list/[id]` | Go to Today, unless its add field contains text. This is the screen that Groceries on Today opens, so it is the one most often left open on a wall |
+| `list/[id]` | Goes to Today, unless its add field contains text. This is the screen that Groceries on Today opens, so it is the one most often left open on a wall |
 | `recipe/[id]` | Stays. Someone may be cooking from it |
 | `recipe/ideas` | Stays. It can hold a list of ingredients somebody is correcting (`recipe-ideas.md` 5.2) |
+| `recipe/index`, `recipe/starter`, `pantry/index`, `pantry/[id]` | Stay. They hold a search, a form or a choice somebody made |
 | `event/import`, `recipe/import*`, `photos/index`, `photos/[albumId]`, `grocery/kroger-send` | Stay. An import or a transfer may be running |
 | `settings/sharing`, `settings/data`, `settings/household` and all other settings | Stay. A settings screen may move to the "leave" list when it is shown that it saves every change at once |
-| `event/[id]`, `task/[id]`, `recipe/new`, every sheet and dialog, the household sync questions (`HouseholdJoinHost`) | Cannot be open under the screensaver: `lib/screensaver/idle.ts` does not go idle while anything is presented or the keyboard is up. They are still not on the list, as a second guard |
+| `event/[id]`, `task/[id]`, `recipe/new`, every sheet and dialog, the household sync questions (`HouseholdJoinHost`) | Cannot be open under the screensaver: `lib/screensaver/idle.ts` does not go idle while anything is presented or the keyboard is up. They are still not on the list, as a second guard. Sleep mode does not wait for the keyboard, so at bedtime the text in a form is protected by this table alone |
+| A system alert or action sheet ("Delete List?") | The app stays. iOS draws these itself, so the screensaver does come up behind them |
 
 So #367's "close open sheets" is not needed: a sheet that is open keeps the screensaver away.
 
-**Two safeguards.**
+**Screens on top of each other.** Going to Today pops every screen above the tabs, so each of them must be on the "leave" list, not only the one in front. A list opened from a recipe stays, because the recipe would go too.
 
-- `lib/shell/return-home.ts` holds the list and the pure function `mayReturnHome({ segments, coveredMs, unsaved, enabled })`. A test reads all route files under `app/` and fails when one is not classified as "leave" or "stay". A new screen therefore needs a decision.
-- A screen on the "leave" list that has an input calls `useUnsavedInput(dirty)`, a small counter modelled on `usePresented`. While it is above zero the app stays where it is.
+**Links and notifications.** They win. When anything else navigated since the cover came up, or a link arrived for the screen that is open, the app stays there until the next cover. A tapped notification takes the cover down, as before, and its screen opens on top of Today when the app has gone there already.
 
-**Limits.** If the screensaver is off and there is no sleep mode, there is no return, because the app then has no notion of "idle". The settings text says so. Popping a pushed screen while the screensaver's `Modal` is up has to be checked on a real iPad before the PR is merged; tab changes do not pop anything.
+**Safeguards.**
+
+- `lib/shell/return-home.ts` holds the list and the pure function `mayReturnHome({ enabled, coveredMs, screens, unsaved, presented, moved })`; `screens` are all those that would be left. A test reads all route files under `app/` and fails when one is not classified as "leave" or "stay". A screen without a class stays. A new screen therefore needs a decision.
+- A screen on the "leave" list that has an input calls `useUnsavedInput(dirty)`, a small counter modelled on `usePresented`. While it is above zero the app stays where it is, whatever screen the text is on. So text that somebody forgot in a tab keeps the display there until it is saved or removed. The add field of a list and every form with `useSyncedForm` report it.
+- `lib/shell/open-dialogs.ts` knows whether a system alert or action sheet is open, by watching React Native's two functions for them. A touch that reaches the app ends the watch, because an open one takes every touch.
+
+**Limits.** If the screensaver is off and there is no sleep mode, there is no return, because the app then has no notion of "idle". The switch says it: "When the screensaver or sleep mode has been on for 5 minutes." Popping a pushed screen while the screensaver's `Modal` is up has to be checked on a real iPad before the PR is merged; tab changes do not pop anything.
 
 ## 8. Today on the screensaver
 
@@ -371,7 +380,7 @@ The suggested dinner has its journey in `integration/journeys/today-dinner-idea.
 9. Tiles are switched off, a backup is made and restored into a fresh install. The tiles are still off; the start screen follows the device.
 10. An existing install on a shared iPad is updated. The notice shows once. "Open on Calendar" is respected after a relaunch.
 11. An existing personal iPhone is updated. The five tabs are unchanged, and the app starts on the calendar. After "Show Today" is turned on, More is reachable from Today, and every settings screen still opens.
-12. `integration/journeys/today-return.test.tsx`: the display sits on the Meals tab and the screensaver covers it for 4 minutes: Meals is still there. After 6 minutes: Today. The same from `list/[id]` with an empty field (Today) and with typed text (stays, text intact), from `recipe/[id]` and from `event/import` (both stay).
+12. `integration/journeys/today-return.test.tsx`: the display sits on the Meals tab and the screensaver covers it for 4 minutes: Meals is still there. After 6 minutes: Today. The same from `list/[id]` with an empty field (Today) and with typed text (stays, text intact), from `recipe/[id]` and from `event/import` (both stay). Also there: links and notifications during the cover, system alerts, sleep mode, a device that iOS locked, and the devices on which nothing changes.
 13. `integration/journeys/today-screensaver.test.tsx`: the band shows the next event and dinner, "Times only" hides the title, "Off" hides the band, and sleep mode never shows it.
 
 **On a real 6th generation iPad**, before the sixth PR is merged: read it from 1.5 m by day and in the evening, in pastel and dark; measure the cold start; leave it on for a day and check memory and the time; test VoiceOver once through the screen; pop a pushed screen under the screensaver.

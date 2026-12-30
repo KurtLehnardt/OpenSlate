@@ -334,6 +334,25 @@ describe('sleep mode', () => {
       expect([at(app), asleep(app)]).toEqual(['/meals', true])
     })
 
+    it('and the night ended meanwhile: the app does not go away under the hands of who unlocked it', async () => {
+      const app = await open(
+        { more: ({ driver }) => patchSleepSettings(driver, { enabled: true, bedtime: '22:00', wakeTime: '22:03' }) },
+        evening
+      )
+      await app.press('Meals tab')
+      await app.advance(MINUTE + 1_000)
+      expect(asleep(app)).toBe(true)
+      await app.advance(MINUTE)
+      await appState(app, 'background')
+      // Until 22:04: covered for four minutes, and awake.
+      const { vi } = await import('vitest')
+      vi.setSystemTime(Date.now() + 3 * MINUTE)
+      await appState(app, 'active')
+      expect([at(app), asleep(app)]).toEqual(['/meals', false])
+      await app.advance(3 * MINUTE)
+      expect([at(app), saverUp(app)]).toEqual(['/meals', false])
+    })
+
     it('and a link opened it: the link wins', async () => {
       const app = await locked(9 * 60)
       await app.openLink('/lists')
