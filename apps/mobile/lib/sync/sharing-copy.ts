@@ -8,6 +8,7 @@
  * (no network): both are "waiting for a connection" and neither is an error of its
  * own (8.8, 8.9; #279 R2-4).
  */
+import { waitingNote } from '../commands/held'
 import { SYNC_TABLES } from './codec'
 import type { JoinResult, TurnOnResult } from './engine'
 import type { AppBusy, HeldBackItem, ICloudHousehold, InvitationJoinResult, MarkerFailed, NotOwner, SyncView } from './runtime'
@@ -377,7 +378,12 @@ export interface JoinImpact {
   unsentPhotos?: number
   /** The upload of the household in iCloud stopped before it finished (7.2 step 4, #432). */
   stopped?: boolean
+  /** Commands from Siri that have not been done yet. The join deletes them. */
+  waiting?: number
 }
+
+/** The question with a sentence about the commands that wait. */
+const withWaiting = <Q extends Message>(q: Q, waiting: number): Q => ({ ...q, message: `${q.message} ${waitingNote(waiting)}` })
 
 /** Whether the question has its Back up first button. The wizard of the welcome screen has none: Backup & Restore is in Settings. */
 export interface QuestionOptions {
@@ -391,6 +397,7 @@ const mediaAdvice = (canBackUp: boolean): string =>
 /** The question before Use the household in iCloud (7.4 step 2, 11.2), and its Back up first button. */
 export function joinQuestion(impact: JoinImpact, opts: QuestionOptions = {}): Message & { backUp: string } {
   const canBackUp = opts.canBackUp !== false
+  if (impact.waiting) return withWaiting(joinQuestion({ ...impact, waiting: 0 }, opts), impact.waiting)
   if (impact.stopped) {
     const q = joinQuestion({ ...impact, stopped: false }, opts)
     return { ...q, message: `${q.message} The upload of the household in iCloud stopped before it finished, so some of it can be missing.` }
@@ -459,6 +466,7 @@ export const ICLOUD_HOUSEHOLD_CHANGED = 'Another device replaced the household i
 /** The question before using the household in the own iCloud. With a household on this device it is the one of Settings (11.2). */
 export function iCloudQuestion(name: string | null, impact: JoinImpact, opts: QuestionOptions = {}): Message & { backUp: string | null } {
   if (impact.hasHousehold !== false) return joinQuestion(impact, opts)
+  if (impact.waiting) return withWaiting(iCloudQuestion(name, { ...impact, waiting: 0 }, opts), impact.waiting)
   return {
     title: name ? `Use ${name}?` : 'Use the household in iCloud?',
     message:
@@ -612,6 +620,7 @@ export function ownerMessage(r: NotOwner): Message {
 
 /** The question before joining from an invitation (7.4 step 2). */
 export function invitationQuestion(inv: Invitation, impact: JoinImpact, opts: QuestionOptions & { device?: string } = {}): Message & { backUp: string | null } {
+  if (impact.waiting) return withWaiting(invitationQuestion(inv, { ...impact, waiting: 0 }, opts), impact.waiting)
   const device = opts.device ?? 'this device'
   const household = inv.title.trim() || 'a household'
   const owner = inv.ownerName.trim()

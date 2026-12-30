@@ -33,6 +33,7 @@ import { createCloudKitSharing, createCloudKitTransport, runCloudKitCheck } from
 import { createSyncRuntime, type DeviceMarker, type SyncRuntime } from '../../lib/sync/runtime'
 import { appLocksHeld } from '../../lib/sync/scheduler'
 import { FILE_FOLDER, fileCounts, includesFiles, isSafeSyncFileName, setIncludeFiles, type SyncFileStore } from '../../lib/sync/files'
+import { waitingCommands } from '../commands/commandRuntime'
 import { householdJoin, householdSyncFlags } from './syncStore'
 
 export type { SyncRuntime, SyncView, HeldBackItem, ICloudHousehold, MarkerFailed, InviteResult, InvitationJoinResult, NotOwner } from '../../lib/sync/runtime'
@@ -177,6 +178,7 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
       cloudKitCheck: isDevBuild() ? () => runCloudKitCheck() : undefined,
       sharing: (sharing && demoGuard ? demoGuard.guardSharing(sharing, () => demoGuard.isDemoHousehold(db)) : sharing) ?? undefined,
       files: deviceFiles,
+      waitingCommands,
     })
     // An invitation the runtime took (a tapped link) or resolved (a pasted one) opens the join sheet.
     rt.onInvitation((invitation) => (invitation ? householdJoin.offer(invitation) : householdJoin.forget()))

@@ -4,8 +4,9 @@
  * App Group or a new capability, and an intent there can call the AppDelegate. The module's own pod (ios/) holds
  * what the intents and JavaScript share.
  *
- * Today there is one such file, the test intent. app.config.ts passes `{ testIntent }` from OPENSLATE_TEST_INTENT.
- * Without it this plugin takes the file out of an ios folder that an earlier prebuild left with it.
+ * INTENTS lists the files that every build gets. There is none yet: the first ones come with issue #560. Besides them there
+ * is the test intent: app.config.ts passes `{ testIntent }` from OPENSLATE_TEST_INTENT. Without it this plugin takes the
+ * file out of an ios folder that an earlier prebuild left with it.
  *
  * AppIntents.framework exists from iOS 16 on and the app starts on 15.1, so it is linked weakly.
  */
@@ -15,6 +16,8 @@ const { IOSConfig, withDangerousMod, withXcodeProject } = require('expo/config-p
 
 const SOURCE_DIR = join(__dirname, 'app-target')
 const TEST_INTENT = 'OpenSlateTestIntent.swift'
+/** The files of app-target/ that every build gets. */
+const INTENTS = []
 
 /** The Xcode project with `files` compiled into the app target and AppIntents linked weakly. */
 function addToAppTarget(project, projectName, files) {
@@ -28,18 +31,21 @@ function addToAppTarget(project, projectName, files) {
   return project
 }
 
-/** The Xcode project without the test intent of an earlier prebuild, and without the framework that only it needs. */
-function removeTestIntent(project, projectName) {
+/**
+ * The Xcode project without the test intent of an earlier prebuild. The framework goes with it only when no other intent
+ * needs it.
+ */
+function removeTestIntent(project, projectName, intents = INTENTS) {
   const filepath = `${projectName}/${TEST_INTENT}`
   if (!project.hasFile(filepath)) return project
   const target = IOSConfig.XcodeUtils.getApplicationNativeTarget({ project, projectName }).uuid
   project.removeSourceFile(filepath, { target }, project.findPBXGroupKey({ name: projectName }))
-  project.removeFramework('AppIntents.framework', { target })
+  if (intents.length === 0) project.removeFramework('AppIntents.framework', { target })
   return project
 }
 
 function withCommands(config, { testIntent = false } = {}) {
-  const files = testIntent ? [TEST_INTENT] : []
+  const files = testIntent ? [...INTENTS, TEST_INTENT] : INTENTS
   config = withDangerousMod(config, [
     'ios',
     (c) => {
@@ -50,9 +56,8 @@ function withCommands(config, { testIntent = false } = {}) {
     },
   ])
   return withXcodeProject(config, (c) => {
-    c.modResults = testIntent
-      ? addToAppTarget(c.modResults, c.modRequest.projectName, files)
-      : removeTestIntent(c.modResults, c.modRequest.projectName)
+    if (!testIntent) c.modResults = removeTestIntent(c.modResults, c.modRequest.projectName)
+    if (files.length > 0) c.modResults = addToAppTarget(c.modResults, c.modRequest.projectName, files)
     return c
   })
 }

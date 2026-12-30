@@ -134,7 +134,8 @@ function resolveLocal(from: string, spec: string, platform: 'ios' | 'android'): 
 /**
  * Walks the local files `entry` loads and lists every Expo (or other non-core) module reached without a guard: a
  * static import or export-from, or a require() outside a try block. Only React and React Native core may be loaded
- * that way, because the entry must run when an Expo native module failed to register.
+ * that way, because the entry must run when an Expo native module failed to register. A local file that is required
+ * inside a try block is not followed: whatever fails in it is caught there.
  */
 function unguardedNativeDeps(entry: string, platform: 'ios' | 'android', root: string): { seen: Set<string>; bad: string[] } {
   const allowed = new Set(['react', 'react-native'])
@@ -144,8 +145,11 @@ function unguardedNativeDeps(entry: string, platform: 'ios' | 'android', root: s
     if (seen.has(file)) return
     seen.add(file)
     for (const dep of depsOf(file)) {
-      if (dep.spec.startsWith('.')) visit(resolveLocal(file, dep.spec, platform))
-      else if (!allowed.has(dep.spec) && !(dep.kind === 'require' && dep.guarded)) {
+      const guarded = dep.kind === 'require' && dep.guarded
+      if (dep.spec.startsWith('.')) {
+        const target = resolveLocal(file, dep.spec, platform)
+        if (!guarded) visit(target)
+      } else if (!allowed.has(dep.spec) && !guarded) {
         bad.push(`${file.slice(root.length + 1)} ${dep.kind}s ${dep.spec}`)
       }
     }
@@ -179,6 +183,9 @@ describe('the app entry loads no Expo native module before the startup guard is 
     expect(wrapper).toBeGreaterThan(watchdog)
     expect(router).toBeGreaterThan(wrapper)
     expect(depsOf(file).find((d) => d.spec === 'expo-router/entry')).toEqual({ spec: 'expo-router/entry', kind: 'require', guarded: true })
+    // What runs the commands of Siri loads the database, so it is behind a try of its own, after the app.
+    const commands = at(/^try \{[\s\S]*require\('\.\/components\/commands\/commandRuntime'\)[\s\S]*\} catch/)
+    expect(commands).toBeGreaterThan(router)
   })
 
   describe('the checker itself', () => {
@@ -215,6 +222,12 @@ describe('the app entry loads no Expo native module before the startup guard is 
           ].join('\n')
         )
       ).toEqual([])
+    })
+
+    it('does not follow a local file that is required inside a try, but does when it is loaded without one too', () => {
+      write('native.ts', "import 'expo-sqlite'\nexport const x = 1")
+      expect(check("try { require('./native') } catch {}")).toEqual([])
+      expect(check("try { require('./native') } catch {}\nrequire('./native')")).toEqual(['native.ts imports expo-sqlite'])
     })
 
     it("follows local files and picks the platform file first, in Metro's order", () => {

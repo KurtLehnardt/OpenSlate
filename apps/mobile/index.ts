@@ -43,3 +43,12 @@ try {
     throw err
   })
 }
+
+try {
+  // What runs those commands. It needs the database, an Expo native module, so it is required here, inside a try: a
+  // failure leaves the commands in their queue and the app as it is. Commands arrive only after this file has run.
+  const { startCommandRuntime } = require('./components/commands/commandRuntime') as typeof import('./components/commands/commandRuntime')
+  startCommandRuntime()
+} catch (err) {
+  markError('commands', err)
+}

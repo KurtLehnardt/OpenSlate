@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import UIKit
 
 /// The JavaScript side of CommandBridge. See ../index.ts.
 public final class OpenSlateCommandsModule: Module {
@@ -32,5 +33,62 @@ public final class OpenSlateCommandsModule: Module {
     Function("fail") { (id: String, code: String) -> Bool in
       CommandBridge.shared.settle(id, .failed(code))
     }
+
+    // Everything below is a Function and not an AsyncFunction: the claim is asked within a transaction of the database,
+    // and must answer at once.
+    Function("claim") { (run: String) -> Bool in
+      CommandBridge.shared.claim(run)
+    }
+
+    // An unknown advice keeps the file.
+    Function("finish") { (run: String, advice: String, sentence: String, lost: String) -> Bool in
+      CommandBridge.shared.finish(run, CommandQueue.Advice(rawValue: advice) ?? .keep, sentence, lost: lost)
+    }
+
+    Function("waiting") { () -> [String] in
+      CommandBridge.shared.queue.waiting()
+    }
+
+    Function("take") { (id: String) -> [String: String]? in
+      CommandBridge.shared.take(id).map { ["run": $0.run, "text": $0.text] }
+    }
+
+    Function("held") { () -> [[String: String]] in
+      CommandBridge.shared.queue.held().map { item in
+        var held = ["id": item.id, "place": item.place.rawValue]
+        if let text = item.text { held["text"] = text }
+        return held
+      }
+    }
+
+    Function("discard") { (id: String) in
+      CommandBridge.shared.queue.discard(id)
+    }
+
+    Function("count") { () -> Int in
+      CommandBridge.shared.queue.count()
+    }
+
+    Function("clear") { () -> Bool in
+      CommandBridge.shared.queue.clear()
+    }
+
+    // Time from iOS to finish something after the intent has ended or the app has left the screen. iOS may end it early.
+    Function("beginWork") { () -> Int in
+      let work = Work()
+      work.id = UIApplication.shared.beginBackgroundTask(withName: "OpenSlate command") {
+        UIApplication.shared.endBackgroundTask(work.id)
+      }
+      return work.id.rawValue
+    }
+
+    Function("endWork") { (id: Int) in
+      UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: id))
+    }
+  }
+
+  /// The end that iOS sets needs the identifier, which is known only after the task has begun.
+  private final class Work: @unchecked Sendable {
+    var id = UIBackgroundTaskIdentifier.invalid
   }
 }

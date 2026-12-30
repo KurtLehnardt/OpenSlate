@@ -12,6 +12,7 @@ import { Text } from '../../../components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
+import { HeldCommands } from '../../../components/commands/HeldCommands';
 import { ListCard } from '../../../components/lists/ListCard';
 import { ListDetail } from '../../../components/lists/ListDetail';
 import { ListFormModal } from '../../../components/lists/ListFormModal';
@@ -268,6 +269,7 @@ export default function ListsScreen() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top']}>
+      <HeldCommands />
       <TwoPane
         masterWidth={MASTER_WIDTH}
         master={

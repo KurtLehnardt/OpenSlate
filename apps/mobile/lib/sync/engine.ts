@@ -151,6 +151,8 @@ export interface SyncEngineOptions {
   maxGroup?: number
   /** The join's busy lock (lib/backup/busy.ts, job 'join'). */
   joinLock?: { tryStart(): boolean; end(): void }
+  /** Called directly before a join replaces the data of this device, under the lock. When it throws, nothing is replaced. */
+  beforeReplace?: () => void
   /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
   onFold?: (fold: Fold) => void
   /** Called after a commit for each override edit that took, or kept, a master it could not compare (8.3, #347; tests count them). */
@@ -391,6 +393,7 @@ export class SyncEngine {
   private readonly pageSize: number
   private readonly maxGroup: number
   private readonly joinLock: { tryStart(): boolean; end(): void }
+  private readonly beforeReplace: () => void
   private readonly onFold: (fold: Fold) => void
   private readonly onMasterChoice: (choice: MasterChoice) => void
   private deviceIdCache: string | null = null
@@ -413,6 +416,7 @@ export class SyncEngine {
     this.pageSize = opts.pageSize ?? PAGE_SIZE
     this.maxGroup = opts.maxGroup ?? MAX_GROUP
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
+    this.beforeReplace = opts.beforeReplace ?? (() => undefined)
     this.onFold = opts.onFold ?? (() => undefined)
     this.onMasterChoice = opts.onMasterChoice ?? (() => undefined)
     this.files = opts.files
@@ -3473,6 +3477,8 @@ export class SyncEngine {
           await writeStatus(t, { lastSuccessAt: this.nowIso(), ...(await this.counts(t)) })
           return r
         })
+      await stillOurs()
+      this.beforeReplace()
       let res: ApplyResult | 'household_here' | null
       try {
         res = await attempt()

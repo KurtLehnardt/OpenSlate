@@ -129,6 +129,8 @@ export interface SyncRuntimeDeps {
   engine?: Partial<Omit<SyncEngineOptions, 'db' | 'transport' | 'now' | 'build' | 'osVersion' | 'emit' | 'emitAll'>>
   /** This device's photo and picture files (phase 5, ./files.ts); absent: a cycle syncs rows only. */
   files?: SyncFileStore
+  /** The commands from Siri that have not been done yet: the question before a join counts them, and a join deletes them first. */
+  waitingCommands?: { count(): number; clear(): void }
 }
 
 /** What Settings, Household sharing shows. */
@@ -459,6 +461,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     if (!e) {
       e = new SyncEngine({
         ...(deps.files ? { files: deps.files } : {}),
+        beforeReplace: () => deps.waitingCommands?.clear(),
         ...deps.engine,
         db,
         transport: deps.transport(scope),
@@ -676,7 +679,9 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
       if (logged.size === 0) return 0
       return (await db.all<{ id: string }>(`SELECT id FROM ${table}`)).filter((r) => logged.has(r.id)).length
     }
+    const waiting = deps.waitingCommands?.count() ?? 0
     return {
+      ...(waiting > 0 ? { waiting } : {}),
       pending: await pendingChangeCount(db),
       sameHousehold: householdId !== null && local === householdId,
       albums: await count('albums'),
