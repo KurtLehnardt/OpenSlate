@@ -10,7 +10,9 @@
  */
 import { AppState } from 'react-native'
 import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
+import { noteAppliedOutside, noteStarted, wasApplied } from '../../lib/commands/applied'
 import { createCommandBridge, type CommandBridge, type HeldStep } from '../../lib/commands/bridge'
+import { readEventToChange } from '../../lib/commands/event-form'
 import { describeHeld, type HeldClock, type HeldCommand } from '../../lib/commands/held'
 import { SAY } from '../../lib/commands/sentences'
 import { getDb } from '../../lib/db/client'
@@ -19,8 +21,9 @@ import { isPadDevice } from '../../lib/is-pad'
 import { logError } from '../../lib/logger'
 import { rescheduleNotifications } from '../../lib/notifications/run'
 import { loadTimeFormat } from '../../lib/time-format-store'
+import { eventToChange } from './eventToChange'
 import { syncVoiceWrite } from './voiceSync'
-import { commandsModule, setCommandRunner, type CommandsModule } from '../../modules/openslate-commands'
+import { commandsModule, registerCommandHandler, setCommandRunner, type CommandsModule } from '../../modules/openslate-commands'
 
 const NONE: readonly HeldCommand[] = []
 
@@ -130,6 +133,17 @@ export function startCommandRuntime(module: CommandsModule | null = commandsModu
     // Not before the answer. What was said earlier is done now too, and what took longer than Siri waited.
     void drain()
   })
+  // Siri has stopped asking about an event (SpokenEvent.swift): the card may show it now.
+  registerCommandHandler('queue.changed', () => {
+    refresh()
+    return ''
+  })
+  // "Change it": the app is on the screen, or comes there now.
+  registerCommandHandler('event.form', (payload) => {
+    const event = readEventToChange(payload)
+    if (event) eventToChange.set(event)
+    return ''
+  })
   // A start for a command has no screen: then the line above empties the queue. A start with one becomes active.
   // 'inactive' (Control Center, a prompt) is not a return to the foreground.
   const onState = (state: string): void => {
@@ -167,6 +181,26 @@ export const heldCommands = {
   discard(id: string): void {
     native?.discard(id)
     refresh()
+  },
+  /**
+   * Around the save of the event form that "Change it" opened. The form writes the event by itself, so the command is marked
+   * as started before it. When the app ends in between, the card says that the event may already be there. Throws when the
+   * command was done before: then the form must not save.
+   */
+  async formSaves(id: string): Promise<void> {
+    await (await getDb()).tx(async (t) => {
+      if (await wasApplied(t, id)) throw new Error(SAY.before)
+      await noteStarted(t, id)
+    })
+  },
+  async formSaved(id: string): Promise<void> {
+    try {
+      await (await getDb()).tx((t) => noteAppliedOutside(t, id))
+    } catch (err) {
+      // The event is there. The note before it still keeps it from being added again without a question.
+      logError('commands', err, { step: 'form-saved' })
+    }
+    heldCommands.discard(id)
   },
 }
 

@@ -3,7 +3,7 @@
  * rules for files, runs and claims, in memory. The Swift files have tests of their own, which run on a Mac
  * (modules/openslate-commands/bridge.test.ts).
  */
-import type { QueueNative } from '../bridge'
+import type { QueueNative, QueueQuestion } from '../bridge'
 import type { HeldFile } from '../held'
 
 interface Stored {
@@ -16,10 +16,14 @@ export interface FakeQueue extends QueueNative {
   files: Stored[]
   /** What Siri heard, or null when nobody waited any more. */
   said: { run: string; sentence: string | null }[]
+  /** What Siri had to ask, for each entry of `said`. */
+  asked: (QueueQuestion | null)[]
   /** Work in the background that has begun and not ended. */
   working: Set<number>
   /** An intent hands over a command. It is saved first when it adds something. */
   intent(id: string, text: string, opts?: { saved?: boolean }): string
+  /** A person answered a question, or said yes: the same command again, with a new text in the same file (SpokenEvent.swift). */
+  again(id: string, text: string, opts: { yes: boolean }): string
   /** The time limit of Swift is over. */
   giveUp(run: string): void
   put(id: string, text: string | undefined, place?: Stored['place']): void
@@ -29,18 +33,30 @@ export interface FakeQueue extends QueueNative {
 
 export function fakeQueue(): FakeQueue {
   const runs = new Map<string, { command: string; claimed: boolean; over: boolean; awaited: boolean }>()
+  /** The commands whose file their own `delete` took away together with a question (`dropped` in CommandBridge.swift). */
+  const dropped = new Set<string>()
   let next = 1
   const find = (id: string) => q.files.find((f) => f.id === id)
   const drop = (id: string) => void (q.files = q.files.filter((f) => f.id !== id))
   const q: FakeQueue = {
     files: [],
     said: [],
+    asked: [],
     working: new Set(),
     put: (id, text, place = 'waiting') => void q.files.push({ id, place, text }),
     intent(id, text, { saved = true } = {}) {
       if (saved) q.put(id, text)
       const run = `run-${next++}`
       runs.set(run, { command: id, claimed: false, over: false, awaited: true })
+      return run
+    },
+    again(id, text, { yes }) {
+      if (!yes && dropped.delete(id)) q.put(id, text)
+      const file = find(id)
+      if (file) Object.assign(file, { text, place: yes ? 'waiting' : 'ask' })
+      const run = `run-${next++}`
+      // A file that is gone was taken away by somebody: then nothing may be written.
+      runs.set(run, { command: id, claimed: false, over: !file, awaited: true })
       return run
     },
     giveUp(run) {
@@ -55,14 +71,16 @@ export function fakeQueue(): FakeQueue {
       if (!r || r.over || r.claimed || [...runs.values()].some((o) => o.command === r.command && o.claimed)) return false
       return (r.claimed = true)
     },
-    finish(run, advice, sentence, lost) {
+    finish(run, advice, sentence, lost, question) {
       const r = runs.get(run)
       runs.delete(run)
       if (!r) return false
       const file = find(r.command)
+      if (advice === 'delete' && question && file) dropped.add(r.command)
       if (advice === 'delete') drop(r.command)
       else if (file && advice !== 'keep') file.place = advice
       q.said.push({ run, sentence: !r.awaited ? null : advice === 'keep' && !file ? lost : sentence })
+      q.asked.push(question)
       return r.awaited
     },
     waiting: () => q.files.filter((f) => f.place === 'waiting').map((f) => f.id),

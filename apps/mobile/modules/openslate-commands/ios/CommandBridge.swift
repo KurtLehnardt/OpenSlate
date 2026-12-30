@@ -5,12 +5,34 @@ import Foundation
 /// before another run can take the command, because that run could be done with it before anybody asks.
 public enum CommandOutcome: Equatable, Sendable {
   case answered(String)
+  /// Nothing was written yet: the sentence asks a person something. `dropped`: there was nothing in the command yet that a
+  /// card could show, so the command layer had its file deleted. Nobody else has decided about it.
+  case asks(String, CommandQuestion, dropped: Bool)
   case failed(String, saved: Bool)
   /// JavaScript did not answer in time and had not claimed the command: from now on it cannot. An answer that comes
   /// later is dropped.
   case timedOut(saved: Bool)
   /// JavaScript had claimed the command and did not say in time what became of it.
   case unsure
+}
+
+/// What a person has to say before the command can be done (`confirm` and `missing` of Outcome in lib/commands/types.ts).
+public enum CommandQuestion: Equatable, Sendable {
+  /// Yes or no. `token` stands for exactly the event that was read out, and `event` is that event as JSON, for the form.
+  case confirm(token: String, event: String?)
+  /// Something was not said. The answer is added to the text, or takes its place (`again`).
+  case missing(again: Bool)
+
+  /// The fields as JavaScript sends them (QueueQuestion in lib/commands/bridge.ts).
+  init?(_ fields: [String: String]?) {
+    switch fields?["kind"] {
+    case "confirm":
+      guard let token = fields?["token"], !token.isEmpty else { return nil }
+      self = .confirm(token: token, event: fields?["event"])
+    case "missing": self = .missing(again: fields?["what"] == "again")
+    default: return nil
+    }
+  }
 }
 
 /// Hands commands from Swift (an App Intent) to JavaScript and waits for the answers.
@@ -53,12 +75,16 @@ public final class CommandBridge: @unchecked Sendable {
 
   /// After the claim only the write is left. So a claimed command gets this much more before the answer is "not sure".
   static let grace: TimeInterval = 2
+  /// How long after the last step Siri is believed to be still talking with a person about a command.
+  static let talkTime: TimeInterval = 120
 
   let queue: CommandQueue
   private let lock = NSLock()
   // Guarded by `lock`.
   private var waiting: [String: Waiting] = [:]
   private var runs: [String: Run] = [:]
+  /// The commands about which Siri is talking with a person, and until when that is believed.
+  private var talks: [String: Date] = [:]
   /// Asked while JavaScript did not listen yet.
   private var undelivered: [Request] = []
   private var listener: (owner: ObjectIdentifier, deliver: (Request) -> Void)?
@@ -82,6 +108,35 @@ public final class CommandBridge: @unchecked Sendable {
     runs[request.id] = Run(command: command, starting: true)
     lock.unlock()
     return request
+  }
+
+  /// The run may not write any more, whatever JavaScript finds: a person has decided about the command elsewhere.
+  func forbid(_ request: Request) {
+    lock.lock()
+    runs[request.id]?.over = true
+    lock.unlock()
+  }
+
+  /// Siri talks with a person about this command from now on, or still does. Its card is not shown meanwhile: the person
+  /// is being asked already.
+  func talk(_ command: String, now: Date = Date()) {
+    lock.lock()
+    talks[command] = now.addingTimeInterval(Self.talkTime)
+    lock.unlock()
+  }
+
+  func endTalk(_ command: String) {
+    lock.lock()
+    talks[command] = nil
+    lock.unlock()
+  }
+
+  /// What a person has to see in the app (CommandQueue.held), without what Siri is asking right now.
+  func held(now: Date = Date()) -> [(id: String, place: CommandQueue.Place, text: String?)] {
+    let all = queue.held()
+    lock.lock()
+    defer { lock.unlock() }
+    return all.filter { (talks[$0.id] ?? .distantPast) <= now }
   }
 
   func ask(_ request: Request, limit: TimeInterval) async -> CommandOutcome {
@@ -177,10 +232,11 @@ public final class CommandBridge: @unchecked Sendable {
   }
 
   /// The end of a run: the file first, then the claim, then the answer. When the command should be kept and is not in
-  /// the queue (it could not be saved, or the queue was emptied), nobody may hear that it was saved: `lost` is said.
-  /// False when nobody waits for the answer any more.
+  /// the queue (it could not be saved, or the queue was emptied), nobody may hear that it was saved: `lost` is said. When
+  /// it is there but only a person can go on with it, nobody may hear that it will be added by itself. `question` is what
+  /// the sentence asks. False when nobody waits for the answer any more.
   @discardableResult
-  func finish(_ id: String, _ advice: CommandQueue.Advice, _ sentence: String, lost: String) -> Bool {
+  func finish(_ id: String, _ advice: CommandQueue.Advice, _ sentence: String, lost: String, question: CommandQuestion? = nil) -> Bool {
     lock.lock()
     // Out of the reach of the time limit from here on.
     let command = waiting.removeValue(forKey: id)
@@ -188,14 +244,21 @@ public final class CommandBridge: @unchecked Sendable {
     lock.unlock()
     command?.timer?.cancel()
     var said = sentence
+    var dropped = false
     if let run {
-      queue.file(run.command, advice)
-      if advice == .keep, !queue.holds(run.command) { said = lost }
+      dropped = queue.file(run.command, advice)
+      if advice == .keep {
+        switch queue.place(run.command) {
+        case .waiting: break
+        case .ask: said = SpokenCommand.Say.savedToAsk
+        case .aside, nil: said = lost
+        }
+      }
     }
     lock.lock()
     runs[id] = nil
     lock.unlock()
-    command?.continuation.resume(returning: .answered(said))
+    command?.continuation.resume(returning: question.map { .asks(said, $0, dropped: dropped) } ?? .answered(said))
     return command != nil
   }
 

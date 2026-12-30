@@ -22,10 +22,19 @@ import type { Handler } from './handler'
 import { cutText, joinSpoken, SPOKEN_NAMES } from './sentences'
 import { spokenTime } from './spoken-time'
 
-/** How long one source of events may take: a person is waiting, and the native side waits 10 seconds in all. */
+/** How long one source of events may take: a person is waiting. */
 export const EVENTS_WAIT_MS = 5000
-/** Within that, how long the subscriptions may take to be worked out. */
-const FEEDS_BUDGET_MS = 4000
+/**
+ * The native side waits 10 seconds in all, and the start of the app counts too. So the calendars have to be read this long
+ * after the question at the latest. Then the answer still comes, and says that some calendars could not be loaded.
+ */
+const READ_BY_MS = 8000
+const SHORTEST_WAIT_MS = 1000
+/** The part of the wait that the subscriptions may take to be worked out. */
+const FEEDS_SHARE = 0.8
+
+/** What is left for the calendars `since` ms after the question. A clock that was changed in between changes little. */
+export const eventsWait = (since: number): number => Math.min(EVENTS_WAIT_MS, Math.max(SHORTEST_WAIT_MS, READ_BY_MS - Math.max(0, since)))
 
 interface Asked {
   zone: string
@@ -97,11 +106,12 @@ export const agendaRead: Handler<null, Found, CollectedEvents> = {
   adds: false,
   understand: () => ({ ok: true, wanted: null }),
 
-  async before(repos, household, { db, createdAt }) {
-    const { zone, range } = asked(createdAt, household.timezone)
-    const { device, ics, meals } = createExternalProviders({ db: async () => db, repos: async () => repos }, { deviceMustAnswer: true, feedsBudgetMs: FEEDS_BUDGET_MS })
+  async before(repos, household, { db, createdAt, now }) {
+    const { zone, at, range } = asked(createdAt, household.timezone)
+    const wait = eventsWait(now - at)
+    const { device, ics, meals } = createExternalProviders({ db: async () => db, repos: async () => repos }, { deviceMustAnswer: true, feedsBudgetMs: wait * FEEDS_SHARE })
     // No error is logged: it could quote a title. That something is missing is said.
-    return collectWithStatus([device, ics, meals], wallClockRange(range, zone)!, undefined, EVENTS_WAIT_MS)
+    return collectWithStatus([device, ics, meals], wallClockRange(range, zone)!, undefined, wait)
   },
 
   async find(repos, household, _wanted, { db, createdAt, isPad }, external) {

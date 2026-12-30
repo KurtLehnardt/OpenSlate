@@ -40,9 +40,9 @@ public final class OpenSlateCommandsModule: Module {
       CommandBridge.shared.claim(run)
     }
 
-    // An unknown advice keeps the file.
-    Function("finish") { (run: String, advice: String, sentence: String, lost: String) -> Bool in
-      CommandBridge.shared.finish(run, CommandQueue.Advice(rawValue: advice) ?? .keep, sentence, lost: lost)
+    // An unknown advice keeps the file, and an unknown question is only a sentence.
+    Function("finish") { (run: String, advice: String, sentence: String, lost: String, question: [String: String]?) -> Bool in
+      CommandBridge.shared.finish(run, CommandQueue.Advice(rawValue: advice) ?? .keep, sentence, lost: lost, question: CommandQuestion(question))
     }
 
     Function("waiting") { () -> [String] in
@@ -54,7 +54,7 @@ public final class OpenSlateCommandsModule: Module {
     }
 
     Function("held") { () -> [[String: String]] in
-      CommandBridge.shared.queue.held().map { item in
+      CommandBridge.shared.held().map { item in
         var held = ["id": item.id, "place": item.place.rawValue]
         if let text = item.text { held["text"] = text }
         return held

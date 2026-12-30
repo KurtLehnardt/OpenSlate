@@ -45,12 +45,12 @@ describe.skipIf(!hasSimulatorSdk())('the intents compile (skipped, needs a Mac)'
         'OpenSlateCommands',
         '-emit-module-path',
         join(out, 'OpenSlateCommands.swiftmodule'),
-        ...['ios/CommandBridge.swift', 'ios/CommandQueue.swift', 'ios/SpokenCommand.swift'].map(file),
+        ...['ios/CommandBridge.swift', 'ios/CommandQueue.swift', 'ios/SpokenCommand.swift', 'ios/SpokenEvent.swift'].map(file),
       ])
       writeFileSync(join(out, 'AppDelegate.swift'), APP_DELEGATE)
       const provider = readFileSync(file('app-target/OpenSlateShortcuts.swift'), 'utf8')
       writeFileSync(join(out, 'OpenSlateShortcuts.swift'), provider.replace(/^[ \t]*\/\/ test-intent:begin\n[\s\S]*?\/\/ test-intent:end\n/gm, ''))
-      const common = [file('app-target/GroceryIntents.swift'), join(out, 'AppDelegate.swift')]
+      const common = [...['GroceryIntents', 'EventIntents', 'TodayIntents'].map((name) => file(`app-target/${name}.swift`)), join(out, 'AppDelegate.swift')]
       const check = (files: string[]) => swiftc(['-typecheck', '-module-name', 'OpenSlate', '-I', out, ...common, ...files])
       expect(() => check([join(out, 'OpenSlateShortcuts.swift')])).not.toThrow()
       expect(() => check([file('app-target/OpenSlateShortcuts.swift'), file('app-target/OpenSlateTestIntent.swift')])).not.toThrow()

@@ -200,6 +200,64 @@ describe('an event on the card', () => {
   })
 })
 
+describe('what Swift tells and asks about an event', () => {
+  const EVENT = { title: 'Dentist', start: '2030-01-05T15:07:00', end: '2030-01-05T16:07:00', allDay: false }
+  const request = (kind: string, payload = '') => send({ id: `r-${kind}`, kind, payload })
+  const answered: string[] = []
+  beforeEach(() => {
+    answered.length = 0
+    Object.assign(module, { answer: (request: string) => (answered.push(request), true), fail: (request: string) => (answered.push(`${request} failed`), true) })
+    app.state = 'active'
+    commands.startCommands(module)
+    runtime.startCommandRuntime(module)
+  })
+
+  it('the card shows a command again when Siri has stopped asking about it', async () => {
+    await settled()
+    q.put(id(1), add(1, 'milk'), 'ask')
+    expect(runtime.heldCommands.get()).toEqual([])
+    request('queue.changed')
+    await settled()
+    expect(runtime.heldCommands.get()).toMatchObject([{ id: id(1) }])
+    expect(answered).toEqual(['r-queue.changed'])
+  })
+
+  it('the form gets the event, and what is no event is left', async () => {
+    const { eventToChange } = await import('./eventToChange')
+    request('event.form', '{"id":"x"}')
+    await settled()
+    expect(eventToChange.get()).toBeNull()
+    request('event.form', JSON.stringify({ id: id(1), event: JSON.stringify(EVENT) }))
+    await settled()
+    expect(eventToChange.get()).toEqual({ id: id(1), event: EVENT })
+    expect(answered).toEqual(['r-event.form', 'r-event.form'])
+  })
+
+  const DENTIST = JSON.stringify({ version: 1, id: id(1), command: { kind: 'event.add', title: 'Dentist', start: EVENT.start }, createdAt: new Date().toISOString(), timeZone: 'America/New_York', source: 'siri', locked: true, voiceOnly: null })
+
+  it('an app that ends while the form saves leaves a card that says to look first', async () => {
+    await db.exec("UPDATE households SET timezone = 'America/New_York'")
+    q.put(id(1), DENTIST, 'ask')
+    await runtime.heldCommands.formSaves(id(1))
+    const first = await runtime.heldCommands.add(id(1))
+    expect(first).toMatchObject({ done: false, sentence: expect.stringContaining('may already be in your calendar') })
+    expect(await db.all('SELECT id FROM events')).toEqual([])
+  })
+
+  it('a saved form ends the command: no card, no file, and the same command adds nothing any more', async () => {
+    await db.exec("UPDATE households SET timezone = 'America/New_York'")
+    q.put(id(1), DENTIST, 'ask')
+    await runtime.heldCommands.formSaves(id(1))
+    await runtime.heldCommands.formSaved(id(1))
+    expect([q.files, runtime.heldCommands.get()]).toEqual([[], []])
+    await expect(runtime.heldCommands.formSaves(id(1))).rejects.toThrow('That was already done.')
+    send({ id: q.intent(id(1), DENTIST), kind: 'command', payload: DENTIST })
+    await settled()
+    expect(q.said.at(-1)!.sentence).toBe('That was already done.')
+    expect(await db.all('SELECT id FROM events')).toEqual([])
+  })
+})
+
 describe('before the data is replaced', () => {
   it('deletes the commands of the question and no others, and says when one is left', () => {
     q.put(id(1), add(1, 'milk'))

@@ -11,14 +11,13 @@ import {
 import { Text, useTextSize } from '../../../components/ui/Text'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
-import { useQueryClient } from '@tanstack/react-query'
 import { addMinutesToTime, formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useCalendarEvents } from '../../../hooks/useCalendarEvents'
 import { useCalendarDayLink } from '../../../hooks/useCalendarDayLink'
 import { useTodaySettings } from '../../../hooks/useTodaySettings'
-import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
+import { useSaveNewEvent } from '../../../hooks/useSaveNewEvent'
 import { HeldCommands } from '../../../components/commands/HeldCommands'
 import MonthView, { DOUBLE_TAP_MS } from '../../../components/calendar/MonthView'
 import WeekView, { type NewEventOffer } from '../../../components/calendar/WeekView'
@@ -37,8 +36,6 @@ import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
 import { routeForExternalEvent } from '../../../lib/external-calendar/providers'
 import { POLL_INTERVAL_MS } from '../../../lib/external-calendar/refresh'
 import { isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
-import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
-import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
 import AdjacentMonthPrefetch from '../../../components/calendar/AdjacentMonthPrefetch'
 import { installCalendarTraceFile } from '../../../lib/calendar-trace-file'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
@@ -75,7 +72,7 @@ const VIEW_TABS: { key: CalendarViewType; label: string }[] = [
 
 export default function CalendarScreen() {
   const router = useRouter()
-  const { household, members, currentMember, timezone } = useHousehold()
+  const { household, members, currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const { factor, factorFor, roomy } = useTextSize()
   const styles = useMemo(() => roomy(makeStyles(colors), ['viewSwitcher', 'viewTab', 'modalHeader']), [colors, roomy])
@@ -246,8 +243,6 @@ export default function CalendarScreen() {
         : events,
     [dayQueryRange, dayQueryEvents, filterSelection, activeMemberIds, events]
   )
-  const createEvent = useCreateEvent()
-  const queryClient = useQueryClient()
   const today = useTodaySettings()
   const { targets, defaultId } = useCalendarTargets()
 
@@ -346,32 +341,14 @@ export default function CalendarScreen() {
     if (!justOpened()) handleSelectEvent(event)
   }
 
-  // One save at a time: the form does not wait for onSave, so a double tap would create the event twice.
-  const submittingRef = useRef(false)
+  const saveNewEvent = useSaveNewEvent()
   const handleSaveNewEvent = useCallback(
     async (values: Record<string, unknown>) => {
-      if (submittingRef.current) return
-      submittingRef.current = true
-      const calendarId = typeof values.calendar_id === 'string' ? values.calendar_id : LOCAL_TARGET
-      try {
-        if (calendarId !== LOCAL_TARGET) {
-          // Saved to the iPad's own calendar through EventKit; the views read it back live.
-          if (!timezone) throw new Error('The household time zone is not known yet.')
-          await createDeviceEvent(calendarId, values as unknown as DeviceEventInput, timezone)
-          await queryClient.invalidateQueries({ queryKey: ['external-events'] })
-        } else {
-          await createEvent.mutateAsync(values as Parameters<typeof createEvent.mutateAsync>[0])
-        }
-        setShowEventForm(false)
-        setNewEventDefaults(null)
-      } catch (err) {
-        // Leave the sheet open so nothing the user typed is lost.
-        Alert.alert('Could not save event', err instanceof Error ? err.message : 'Please try again.')
-      } finally {
-        submittingRef.current = false
-      }
+      if (!(await saveNewEvent(values))) return
+      setShowEventForm(false)
+      setNewEventDefaults(null)
     },
-    [createEvent, timezone, queryClient]
+    [saveNewEvent]
   )
 
   // The "+" menu: a new event as before, or the import screen (photo, PDF or text, read on the device).

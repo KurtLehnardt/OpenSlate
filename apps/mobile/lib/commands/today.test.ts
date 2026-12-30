@@ -20,7 +20,7 @@ vi.mock('expo-calendar', () => ({
 const { BACKUP_KV_KEYS, eraseAll, exportJson } = await import('../db/backup')
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')
-const { EVENTS_WAIT_MS } = await import('./agenda')
+const { EVENTS_WAIT_MS, eventsWait } = await import('./agenda')
 const { loadOutLoud, saveOutLoud } = await import('./settings')
 const { saveTodaySettings, saveTodayTile } = await import('../today/store')
 
@@ -250,6 +250,17 @@ describe('what is for dinner', () => {
     expect(await dinner({ createdAt: '2026-12-30T04:59:59Z' })).toBe('Tacos.')
     expect(await dinner({ createdAt: '2026-12-30T05:00:00Z' })).toBe('Nothing is planned for dinner.')
     expect(await dinner({ createdAt: '2026-12-29T04:59:59Z' })).toBe('Nothing is planned for dinner.')
+  })
+})
+
+describe('the time that is left for the calendars', () => {
+  it('ends 8 seconds after the question, so that Siri, which waits for 10, still gets an answer', () => {
+    expect([0, 3000, 4000, 6500].map(eventsWait)).toEqual([EVENTS_WAIT_MS, EVENTS_WAIT_MS, 4000, 1500])
+    for (let since = 0; since <= 7000; since += 500) expect(since + eventsWait(since)).toBeLessThanOrEqual(8000)
+  })
+
+  it('is short but not nothing after a slow start, and a clock that went back changes nothing', () => {
+    expect([7500, 60_000, -60_000].map(eventsWait)).toEqual([1000, 1000, EVENTS_WAIT_MS])
   })
 })
 

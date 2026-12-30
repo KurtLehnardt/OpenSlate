@@ -31,6 +31,20 @@ The maintainer reads every issue and replies there.
   Invite a parent on the first device; they need OpenSlate and their own Apple
   Account. Changes travel while the app is open, and right after you add something
   with Siri. Android is not supported.
+- **What can I say to Siri?** On iOS 17 or later: "Add to groceries in
+  OpenSlate", "What's on the grocery list in OpenSlate", "Add an event in
+  OpenSlate", "What's on today in OpenSlate" and "What's for dinner in
+  OpenSlate". All phrases are in More > Tasks & meals > Siri. An event is read
+  back to you and added only after you say yes.
+- **Why does Siri say "Please unlock your device for that"?** A locked device
+  does not say your calendar and meals, also when you asked a HomePod. To allow
+  it, turn on Say calendar and meals out loud in More > Tasks & meals > Siri.
+  Everybody in the room can then hear them. If a Security PIN is set, the app
+  asks for it.
+- **Why does my locked device still say them?** iOS tells OpenSlate that the
+  device is locked only some seconds after you lock it. On a device without a
+  passcode iOS never tells it, so such a device answers as if it were unlocked.
+  Set a passcode if you do not want that.
 - **Sharing does not work. What can I check?** Each device must be signed in to
   iCloud (the Settings app of the device), have a connection and have OpenSlate
   open. The status in More > Security & data > Household sharing says what is

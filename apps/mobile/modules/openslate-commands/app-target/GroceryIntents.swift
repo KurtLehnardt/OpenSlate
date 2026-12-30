@@ -43,6 +43,6 @@ struct ReadGroceriesIntent: AppIntent {
 
 /// Runs the command, after starting JavaScript when iOS started the app for it.
 @MainActor
-private func said(_ command: SpokenCommand) async -> String {
+func said(_ command: SpokenCommand) async -> String {
   await command.answer(start: { _ = (UIApplication.shared.delegate as? AppDelegate)?.startReactHost() })
 }

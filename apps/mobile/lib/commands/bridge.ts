@@ -15,14 +15,23 @@ import { readEnvelope } from './envelope'
 import type { HeldFile } from './held'
 import { runCommand } from './run'
 import { SAY } from './sentences'
-import type { CommandResult, EventDraft, QueueAdvice } from './types'
+import type { CommandResult, EventDraft, Outcome, QueueAdvice } from './types'
 import { within } from './within'
+
+/**
+ * What Siri has to ask before the command can go on, for the native side (CommandQuestion in CommandBridge.swift). Only
+ * texts: `event` is the EventDraft as JSON. It comes back as it was, for the form (./event-form.ts).
+ */
+export type QueueQuestion = { kind: 'confirm'; token: string; event?: string } | { kind: 'missing'; what: string }
 
 /** The part of the native module that is used here. Every function answers at once. */
 export interface QueueNative {
   claim(run: string): boolean
-  /** Ends a run: does with the file what `advice` says and gives `sentence` to Siri, or `lost` when there is no file to keep. */
-  finish(run: string, advice: QueueAdvice, sentence: string, lost: string): boolean
+  /**
+   * Ends a run: does with the file what `advice` says and gives `sentence` to Siri, or `lost` when there is no file to keep.
+   * With `question` the sentence is a question, and Siri sends the command again with the answer.
+   */
+  finish(run: string, advice: QueueAdvice, sentence: string, lost: string, question: QueueQuestion | null): boolean
   /** The ids of the commands to do now, in order. */
   waiting(): string[]
   /** Begins a run for one of them, or for one that a person was asked about. null: gone, not readable, or in another run. */
@@ -82,6 +91,12 @@ const REMINDERS_WAIT_MS = 5000
 
 const sameEvent = (a: EventDraft, b: EventDraft): boolean => a.title === b.title && a.start === b.start && a.end === b.end && a.allDay === b.allDay
 
+function questionOf(outcome: Outcome): QueueQuestion | null {
+  if (outcome.kind === 'missing') return { kind: 'missing', what: outcome.what }
+  if (outcome.kind !== 'confirm') return null
+  return { kind: 'confirm', token: outcome.token, ...(outcome.event && { event: JSON.stringify(outcome.event) }) }
+}
+
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 function isEvent(input: unknown): boolean {
@@ -127,7 +142,7 @@ export function createCommandBridge({ native, db, busy, changed, isPad, eventAdd
       }
     } finally {
       try {
-        native.finish(runId, result.queue, result.outcome.sentence, SAY.failed)
+        native.finish(runId, result.queue, result.outcome.sentence, SAY.failed, questionOf(result.outcome))
         changed()
       } catch {
         // The native side is gone (a reload in development). The file stays, and the note keeps it from being applied twice.

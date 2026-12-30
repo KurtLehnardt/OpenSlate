@@ -156,25 +156,51 @@ public final class CommandQueue: @unchecked Sendable {
 
   // MARK: - What the bridge uses
 
-  /// Saves a new command. False when there is no room or it cannot be written: then it is not saved.
+  /// Saves a new command. False when there is no room, when it cannot be written, or when its id is there already (see
+  /// `replace`): then it is not saved.
   func add(_ id: String, _ text: String) -> Bool {
     lock.lock()
     defer { lock.unlock() }
+    guard entries(.waiting).count + entries(.ask).count < Self.maxFiles, find(id) == nil, let draft = draft(id, text) else { return false }
+    if move(draft, id: id, to: .waiting) != nil { return true }
+    try? files.removeItem(at: draft)
+    return false
+  }
+
+  /// What `replace` did. `gone`: there is no file with this id any more, and none was made.
+  enum Replaced { case stored, failed, gone }
+
+  /// Gives the command with this id a new text and puts it into `place`: the answer to a question, or the yes of a person.
+  /// The file system exchanges the text in one step, so an app that ends in between leaves the old text or the new one,
+  /// and never two files of one id. After `failed` the file is where it was.
+  func replace(_ id: String, _ text: String, to place: Place) -> Replaced {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let entry = find(id), entry.place != .aside else { return .gone }
+    guard let draft = draft(id, text) else { return .failed }
+    guard Foundation.rename(draft.path, entry.url.path) == 0 else {
+      try? files.removeItem(at: draft)
+      return .failed
+    }
+    guard entry.place != place else { return .stored }
+    return move(entry.url, id: id, to: place) != nil ? .stored : .failed
+  }
+
+  /// The text as a complete file outside of the folders of the queue. Nil when it is too large or cannot be written.
+  private func draft(_ id: String, _ text: String) -> URL? {
     let data = Data(text.utf8)
-    guard 1...Self.maxBytes ~= data.count, entries(.waiting).count + entries(.ask).count < Self.maxFiles else { return false }
+    guard 1...Self.maxBytes ~= data.count else { return nil }
     let draft = drafts.appendingPathComponent(id)
     do {
       try data.write(to: draft, options: .completeFileProtectionUntilFirstUserAuthentication)
       let handle = try FileHandle(forWritingTo: draft)
       try handle.synchronize()
       try handle.close()
+      return draft
     } catch {
       try? files.removeItem(at: draft)
-      return false
+      return nil
     }
-    if move(draft, id: id, to: .waiting) != nil { return true }
-    try? files.removeItem(at: draft)
-    return false
   }
 
   /// The commands to do now, in the order in which they were said.
@@ -185,11 +211,12 @@ public final class CommandQueue: @unchecked Sendable {
   }
 
   /// True while the command is still to be done, now or after a person was asked.
-  func holds(_ id: String) -> Bool {
+  func holds(_ id: String) -> Bool { [.waiting, .ask].contains(place(id)) }
+
+  func place(_ id: String) -> Place? {
     lock.lock()
     defer { lock.unlock() }
-    guard let place = find(id)?.place else { return false }
-    return place != .aside
+    return find(id)?.place
   }
 
   /// The text of a command that is about to be run. Nil when it is not there or cannot be read; then it is set aside.
@@ -216,17 +243,20 @@ public final class CommandQueue: @unchecked Sendable {
     try? files.moveItem(at: entry.url, to: folder(entry.place).appendingPathComponent(Self.name(entry.number, entry.id, tries)))
   }
 
-  /// Does with the file what the command layer said. Only `delete` deletes it.
-  func file(_ id: String, _ advice: Advice) {
+  /// Does with the file what the command layer said. Only `delete` deletes it. True when this call deleted it, and false
+  /// when somebody else had done so before.
+  @discardableResult
+  func file(_ id: String, _ advice: Advice) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    guard let entry = find(id) else { return }
+    guard let entry = find(id) else { return false }
     switch advice {
-    case .delete: try? files.removeItem(at: entry.url)
+    case .delete: return (try? files.removeItem(at: entry.url)) != nil
     case .keep: rename(entry, tries: 0)
     case .ask: if entry.place != .ask { move(entry.url, id: id, to: .ask) }
     case .aside: if entry.place != .aside { move(entry.url, id: id, to: .aside) }
     }
+    return false
   }
 
   /// What a person has to see: the ones to decide about, then the ones that cannot be done.

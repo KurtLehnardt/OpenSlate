@@ -17,7 +17,7 @@ const { IOSConfig, withDangerousMod, withXcodeProject } = require('expo/config-p
 const SOURCE_DIR = join(__dirname, 'app-target')
 const TEST_INTENT = 'OpenSlateTestIntent.swift'
 /** The files of app-target/ that every build gets. */
-const INTENTS = ['GroceryIntents.swift', 'OpenSlateShortcuts.swift']
+const INTENTS = ['GroceryIntents.swift', 'EventIntents.swift', 'TodayIntents.swift', 'OpenSlateShortcuts.swift']
 /** What belongs to the test intent in a file of every build. */
 const TEST_LINES = /^[ \t]*\/\/ test-intent:begin\n[\s\S]*?\/\/ test-intent:end\n/gm
 

@@ -18,6 +18,7 @@ import { useHouseholdSyncStart } from '../hooks/useHouseholdSync'
 import { useHouseholdJoinPrompt } from '../hooks/useHouseholdSyncFlags'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
+import { EventToChangeForm } from '../components/commands/EventToChangeForm'
 import { HouseholdJoinHost } from '../components/sync/HouseholdJoinHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
 import { TextSizeProvider } from '../components/ui/TextSizeProvider'
@@ -278,6 +279,8 @@ function RootLayoutInner() {
         <MemberPickerSheet visible={needsMember && !pickerDismissed && !joinPrompt.open} onClose={() => setPickerDismissed(true)} />
         {/* A household invitation (tapped or pasted): the join question, then "Who are you?" (household sync, phase 4). */}
         <HouseholdJoinHost />
+        {/* "Change it" to Siri, or Change on the card of an event that waits. */}
+        <EventToChangeForm ready={ready} />
         {/* The one PIN modal requestPin() opens (admin areas and actions, lib/pin-guard.ts). */}
         <PinPromptHost />
       </ScreensaverProvider>

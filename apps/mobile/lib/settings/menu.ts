@@ -101,7 +101,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       { label: 'Meal categories', subtitle: 'Names, colours and which ones show', route: '/settings/meal-categories' },
       { label: 'Recipe ideas', subtitle: 'Suggestions for dinner', route: '/settings/recipe-ideas' },
       { label: 'All recipes', subtitle: 'Find, edit and add recipes', route: '/recipe' },
-      { label: 'Siri', subtitle: 'Add to and hear your groceries', route: '/settings/siri', siri: true },
+      { label: 'Siri', subtitle: 'Groceries, events, today and dinner', route: '/settings/siri', siri: true },
       // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
       { label: 'Grocery store', subtitle: 'Kroger cart (Labs)', route: '/settings/grocery', krogerLabs: true },
       // Labs: while the AI switch is on, and while a key is still saved after it was turned off.
