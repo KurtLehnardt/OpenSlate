@@ -10,6 +10,9 @@
 /** Crossfade length between two photos. */
 export const CROSSFADE_MS = 1200
 
+/** How long a running crossfade still takes once another photo has been asked for: quick, but not a cut. */
+export const CROSSFADE_FINISH_MS = 250
+
 /** How long the clock takes to glide to its next place. */
 export const CLOCK_GLIDE_MS = 3000
 

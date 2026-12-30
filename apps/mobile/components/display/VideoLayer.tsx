@@ -24,6 +24,8 @@ interface VideoLayerProps {
   fadeOut: boolean
   onEnded: (id: string) => void
   onFailed: (id: string) => void
+  /** The video has faded in: it covers the photos completely. */
+  onCovering: () => void
   /** The fade-out finished: the parent may remove this layer (and so release the player). */
   onGone: () => void
 }
@@ -42,7 +44,7 @@ interface VideoLayerProps {
  * Playback is paused when the app leaves the foreground; the scheduler pauses
  * its timer at the same moment (hooks/useSlideshow).
  */
-export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving, fadeOut, onEnded, onFailed, onGone }: VideoLayerProps) {
+export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving, fadeOut, onEnded, onFailed, onCovering, onGone }: VideoLayerProps) {
   const { colors } = useAppTheme()
   const appActive = useAppActive()
   const [ready, setReady] = useState(false)
@@ -90,17 +92,21 @@ export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving,
     else player.pause()
   }, [player, play, appActive, ready, leaving])
 
-  // Fade in once the first frame can be shown.
+  // Fade in once the first frame can be shown. A video that has been left before that stays hidden (it would come up over the
+  // photo that takes over); one that is left halfway goes on until its fade-out starts, which stops this animation by itself.
   useEffect(() => {
-    if (!ready || instant) return
+    if (instant) onCovering()
+    if (!ready || instant || leaving) return
     if (fadeMs <= 0) {
       opacity.setValue(1)
+      onCovering()
       return
     }
-    const anim = Animated.timing(opacity, { toValue: 1, duration: fadeMs, useNativeDriver: true })
-    anim.start()
-    return () => anim.stop()
-  }, [ready, instant, fadeMs, opacity])
+    Animated.timing(opacity, { toValue: 1, duration: fadeMs, useNativeDriver: true }).start((r) => {
+      if (r.finished) onCovering()
+    })
+  }, [ready, instant, leaving, fadeMs, opacity])
+  useEffect(() => () => opacity.stopAnimation(), [opacity])
 
   // Fade out when the photo taking over has loaded; then the parent releases the player.
   useEffect(() => {

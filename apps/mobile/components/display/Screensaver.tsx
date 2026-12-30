@@ -231,6 +231,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   }
   const onTouchStart = (e: GestureResponderEvent) => {
     const n = e.nativeEvent
+    browse.current?.touchStart()
     // A second finger makes it no tap and no swipe, until every finger is up.
     touch.current = n.touches && n.touches.length > 1 ? 'ignore' : { x: n.pageX, y: n.pageY, travel: 0 }
   }
@@ -242,6 +243,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
     if (d > start.travel) start.travel = d
   }
   const onTouchEnd = (e: GestureResponderEvent) => {
+    if (!e.nativeEvent.touches?.length) browse.current?.touchEnd()
     const start = touch.current
     if (start === 'ignore') {
       if (!e.nativeEvent.touches?.length) touch.current = null
@@ -252,6 +254,7 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
     act(start ? classifyTouch(e.nativeEvent.pageX - start.x, e.nativeEvent.pageY - start.y, start.travel) : 'tap')
   }
   const onTouchCancel = () => {
+    browse.current?.touchEnd()
     touch.current = null
   }
   const onAccessibilityAction = (e: AccessibilityActionEvent) => act(actionMeaning(e.nativeEvent.actionName), true)
@@ -405,10 +408,13 @@ function ScreensaverContent({ tz, timeFormat, settings, onDismiss }: Pick<Screen
   )
 }
 
-/** What a swipe does to the slideshow. */
+/** What a touch does to the slideshow. */
 interface SlideshowBrowse {
   next: () => void
   previous: () => void
+  /** A finger is down: the slide does not change by itself until it is up. */
+  touchStart: () => void
+  touchEnd: () => void
 }
 
 interface PhotoBackdropProps {
@@ -436,7 +442,7 @@ function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, m
   const [startId] = useState(() => slideshowResume.startId(settings.shuffle))
   // With Reduce Motion a video does not move: its first frame stays for the interval like a photo.
   const intervalMs = effectiveIntervalMs(settings.intervalSeconds, reduceMotion)
-  const { current, next, reportFailed, reportVideoEnded, showNext, showPrevious } = useSlideshow(
+  const { current, next, reportFailed, reportVideoEnded, showNext, showPrevious, touchStart, touchEnd } = useSlideshow(
     entries,
     arrange,
     intervalMs,
@@ -463,12 +469,12 @@ function PhotoBackdrop({ settings, reduceMotion, muted, browse, announceUntil, m
   }, [currentId])
   const browsable = current !== null && next !== null
   useEffect(() => {
-    browse.current = browsable ? { next: showNext, previous: showPrevious } : null
+    browse.current = browsable ? { next: showNext, previous: showPrevious, touchStart, touchEnd } : null
     onBrowsable(browsable)
     return () => {
       browse.current = null
     }
-  }, [browsable, showNext, showPrevious])
+  }, [browsable, showNext, showPrevious, touchStart, touchEnd])
   if (!current) return null
   const fadeMs = transitionMs(settings.photoTransition, reduceMotion)
   return (

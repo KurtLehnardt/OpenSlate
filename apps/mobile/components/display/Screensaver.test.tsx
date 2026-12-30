@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   next: null as Slide | null,
   showNext: vi.fn(),
   showPrevious: vi.fn(),
+  touchStart: vi.fn(),
+  touchEnd: vi.fn(),
   slideshowArgs: null as null | unknown[],
 }))
 
@@ -47,6 +49,8 @@ vi.mock('../../hooks/useSlideshow', () => ({
       reportVideoEnded: () => {},
       showNext: state.showNext,
       showPrevious: state.showPrevious,
+      touchStart: state.touchStart,
+      touchEnd: state.touchEnd,
     }
   },
 }))
@@ -578,6 +582,24 @@ describe('Screensaver touches: only a tap closes it', () => {
     m.act(() => touch(surface, 'touchcancel', 300, 300, 0))
     m.act(() => touch(surface, 'touchend', 100, 300, 0)) // no start any more: this is not a swipe from the cancelled touch
     expect(state.showNext).not.toHaveBeenCalled()
+    m.unmount()
+  })
+
+  it('tells the slideshow when a finger goes down, and when the last one is up or the touch is cancelled', () => {
+    state.touchStart.mockClear()
+    state.touchEnd.mockClear()
+    const { m } = overlay()
+    const surface = byTestId(m.host, 'screensaver-overlay')!
+    m.act(() => touch(surface, 'touchstart', 300, 300, 1))
+    expect(state.touchStart).toHaveBeenCalledTimes(1)
+    m.act(() => touch(surface, 'touchstart', 500, 300, 2))
+    m.act(() => touch(surface, 'touchend', 500, 300, 1)) // one finger still down
+    expect(state.touchEnd).not.toHaveBeenCalled()
+    m.act(() => touch(surface, 'touchend', 300, 300, 0))
+    expect(state.touchEnd).toHaveBeenCalledTimes(1)
+    m.act(() => touch(surface, 'touchstart', 300, 300, 1))
+    m.act(() => touch(surface, 'touchcancel', 300, 300, 0))
+    expect(state.touchEnd).toHaveBeenCalledTimes(2)
     m.unmount()
   })
 

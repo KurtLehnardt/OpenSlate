@@ -34,7 +34,7 @@ const props = (over: Partial<Props> = {}): Props => ({
   fadeOut: false,
   onEnded: vi.fn(),
   onFailed: vi.fn(),
-  onGone: vi.fn(),
+  onCovering: vi.fn(), onGone: vi.fn(),
   ...over,
 })
 const layer = (p: Props) => createElement(VideoLayer, p)
