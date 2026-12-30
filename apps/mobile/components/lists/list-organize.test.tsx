@@ -31,7 +31,7 @@ vi.mock('react-native', async () => {
     FlatList: () => h('div', null),
     RefreshControl: () => null,
     KeyboardAvoidingView: reactNativeMock.View,
-    Keyboard: {
+    Keyboard: { metrics: () => undefined,
       addListener: (event: string, fn: () => void) => ((state.keyboard[event] = fn), { remove: () => undefined }),
       dismiss: () => undefined,
     },
@@ -41,7 +41,7 @@ vi.mock('react-native', async () => {
   }
 })
 vi.mock('react-native-gesture-handler', async () => ({ Swipeable: (await import('../testing/rn-dom-mock')).reactNativeMock.View }))
-vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, useRouter: () => ({ push: () => undefined }) }))
+vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, useNavigation: () => ({ addListener: () => () => undefined }), useRouter: () => ({ push: () => undefined }) }))
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }))
 vi.mock('react-native-safe-area-context', async () => ({ SafeAreaView: (await import('../testing/rn-dom-mock')).reactNativeMock.View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }))
 vi.mock('../../lib/pin', () => ({ hasPinOrUnknown: async () => false }))
