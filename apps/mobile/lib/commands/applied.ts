@@ -8,9 +8,7 @@
  * It holds ids and nothing that was said. It is not in a backup, it is not synced, and Erase all data removes it.
  */
 import type { Driver } from '../db/driver'
-import { KV_KEYS } from '../db/kv-keys'
-// These do not announce a change: no screen shows the note, and a change of kv makes the app read its settings again.
-import { kvRead, kvWrite } from '../sync/state'
+import { KV_KEYS, kvGet, kvSetQuietly } from '../db/kv'
 
 /** An older command is not applied silently: a person is asked (section 4.4). */
 export const QUEUE_DAYS = 7
@@ -25,7 +23,7 @@ const keyOf = (id: string): string => id.toLowerCase()
 
 async function read(d: Driver): Promise<string[]> {
   try {
-    const value: unknown = JSON.parse((await kvRead(d, KV_KEYS.commandsApplied)) ?? '[]')
+    const value: unknown = JSON.parse((await kvGet(d, KV_KEYS.commandsApplied)) ?? '[]')
     return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
   } catch (err) {
     // A value that is broken must not stop every command from now on. An error of the database is not that.
@@ -38,9 +36,9 @@ export async function wasApplied(d: Driver, id: string): Promise<boolean> {
   return (await read(d)).includes(keyOf(id))
 }
 
-/** Pass the driver of the transaction that writes. */
+/** Pass the driver of the transaction that writes. The open screens are not told, because none of them shows the note. */
 export async function noteApplied(d: Driver, id: string): Promise<void> {
-  await kvWrite(d, KV_KEYS.commandsApplied, JSON.stringify([...(await read(d)), keyOf(id)].slice(-MAX_NOTES)))
+  await kvSetQuietly(d, KV_KEYS.commandsApplied, JSON.stringify([...(await read(d)), keyOf(id)].slice(-MAX_NOTES)))
 }
 
 export const isTooOld = (createdAt: string, now: number): boolean => now - Date.parse(createdAt) > QUEUE_DAYS * 86_400_000

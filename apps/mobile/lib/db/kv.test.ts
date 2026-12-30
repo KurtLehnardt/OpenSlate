@@ -23,7 +23,7 @@ vi.mock('expo-secure-store', () => ({
   },
 }))
 
-const { KV_KEYS, KV_TABLE, SECURE_KEYS, assertSecureReady, clearSecureKeys, ensureFreshInstallSecureReset, kvGet, kvRemove, kvSet } =
+const { KV_KEYS, KV_TABLE, SECURE_KEYS, assertSecureReady, clearSecureKeys, ensureFreshInstallSecureReset, kvGet, kvRemove, kvSet, kvSetQuietly } =
   await import('./kv')
 
 let db: ReturnType<typeof openNodeDriver>
@@ -78,6 +78,17 @@ describe('kv', () => {
     await nextTick()
     off()
     expect(seen).toEqual([KV_TABLE])
+  })
+
+  it('kvSetQuietly writes the same and says whether it changed, without an emit', async () => {
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    expect(await kvSetQuietly(db, KV_KEYS.commandsApplied, '["a"]')).toBe(true)
+    expect(await kvSetQuietly(db, KV_KEYS.commandsApplied, '["a"]')).toBe(false)
+    await nextTick()
+    off()
+    expect(await kvGet(db, KV_KEYS.commandsApplied)).toBe('["a"]')
+    expect(seen).toEqual([])
   })
 
   it('emits nothing when kvSet writes the value already stored', async () => {

@@ -6,8 +6,8 @@
  * second command that also needs the list Groceries, waits and then sees what the first one wrote. An error anywhere
  * leaves nothing behind.
  *
- * `runCommand` always ends with a sentence and never rejects, whatever it is given. Nothing that was said is logged, and no message of an error
- * either, because it can quote the text.
+ * `runCommand` always ends with a sentence and never rejects, whatever it is given. Nothing that was said is logged, and
+ * no message of an error either, because it can quote the text.
  */
 import type { Driver } from '../db/driver'
 import { createRepos } from '../db/repos'
