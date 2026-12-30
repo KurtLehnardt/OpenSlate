@@ -1897,6 +1897,7 @@ const SENTENCES: readonly Sentences[] = [
       Two week notice before vacation July 3 => again
       6 week class starts Monday at 5 => [6 week class starts] 2027-01-11 17:00
       Two week check at camp Friday => [Two week check at camp] 2027-01-08
+      Massage Friday at 2 for an hour & a half => again
     `,
   },
   {
