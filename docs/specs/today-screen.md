@@ -318,7 +318,7 @@ All stop when another tab is in front, when the screensaver or sleep overlay is 
 - **Names.** Next: "Next, in 48 minutes: Soccer practice, 4:00 to 5:30 PM, North field, for Leo and Robin", role button, hint "Opens the event". Chores: "Mia, 3 of 5 chores done", hint "Opens the chore wall". Groceries: the list's name, as in "Costco, 7 to buy", and "Add to Costco" for the button. The rows reuse the label of `ScheduleView`.
 - "Today", "Dinner", "Chores", the grocery list's name and the day headings have the role header, so the rotor can jump.
 - A suggested dinner: the heading "Suggested for tonight", then "Beef stew. You have everything. To buy: lemon." with the warnings, hint "Opens the meal planner"; then "Plan it", hint "Plans Beef stew for tonight", and "Another idea", after which the new title and its warnings are announced.
-- The clock and "in 48 minutes" are not live regions. Nothing speaks by itself, except the toast after "Plan it" and after Undo.
+- The clock and "in 48 minutes" are not live regions. Nothing speaks by itself, except the toast after "Plan it" and after Undo, and the notice of 5.3 when it appears.
 - Every target is at least 44 pt high; on the wall 48 to 60.
 - Colour is never the only sign. A person has an initial, "done" has a check mark, an event has its time and title. The chore bars are decoration for the count beside them, because some member colours have less than 3:1 against the track.
 - Contrast was calculated for all five themes. The lowest value for text is 4.5:1 (the out-of-date weather chip in the light theme; next is 4.6:1 in pastel). The dinner label must use `textPrimary`: `textSecondary` on the meal tint has only 4.2:1 in the light theme.

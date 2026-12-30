@@ -145,8 +145,9 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       const [snapshot, today] = await Promise.all([loadHouseholdSnapshot(repos, d), todayDeviceAtStart(d, { isPad: isPadDevice() })])
       if (myRequest === 1) mark('household:loaded')
       if (isStale()) return
-      // Until the tabs read it themselves: their first frame then has the Today tab in its place.
-      if (today && !queryClient.getQueryCache().find({ queryKey: TODAY_DEVICE_KEY })?.isActive()) queryClient.setQueryData(TODAY_DEVICE_KEY, today)
+      // Until the tabs read it themselves: their first frame then has the Today tab in its place. Not on an iPhone: there
+      // nothing reads it, so each write to kv would draw the calendar again.
+      if (today?.isPad && !queryClient.getQueryCache().find({ queryKey: TODAY_DEVICE_KEY })?.isActive()) queryClient.setQueryData(TODAY_DEVICE_KEY, today)
       // Keep the previous objects when nothing changed (same ids and
       // updated_at), so an unrelated kv emit does not re-render the tree.
       setHousehold((prev) => (sameVersion(prev, snapshot.household) ? prev : snapshot.household))

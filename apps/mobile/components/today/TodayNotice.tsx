@@ -1,27 +1,33 @@
-import React, { useMemo } from 'react'
-import { StyleSheet, TouchableOpacity, View } from 'react-native'
+import React, { useEffect, useMemo } from 'react'
+import { AccessibilityInfo, Platform, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useAnswerTodayNotice } from '../../hooks/useTodaySettings'
 import { CALENDAR_PATH } from '../../lib/shell/route'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { TodayText } from './TodayText'
 
+const TEXT = 'New: Today. The calendar is the next tab.'
+
 /**
  * Says once that a shared display now opens on Today, and offers the calendar instead (docs/specs/today-screen.md 5.3).
  * It stays until one of its buttons is tapped, also after a restart, because on the wall nobody may be there to read it.
+ * It is announced when it appears (VoiceOver; Android's live region speaks it), as components/tasks/DeviceModeNotice.tsx is.
  */
 export function TodayNotice() {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const router = useRouter()
   const answer = useAnswerTodayNotice()
+  useEffect(() => {
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(TEXT)
+  }, [])
   const openOnCalendar = () => {
     void answer('calendar')
     router.navigate(CALENDAR_PATH as never)
   }
   return (
-    <View style={styles.notice} testID="today-notice">
-      <TodayText style={styles.text}>New: Today. The calendar is the next tab.</TodayText>
+    <View style={styles.notice} accessibilityRole="summary" accessibilityLiveRegion="polite" testID="today-notice">
+      <TodayText style={styles.text}>{TEXT}</TodayText>
       <View style={styles.actions}>
         <TouchableOpacity style={styles.action} onPress={openOnCalendar} accessibilityRole="button" accessibilityLabel="Open on Calendar">
           <TodayText tone="primaryDark" style={styles.actionText}>

@@ -90,6 +90,8 @@ describe('a shared iPad (journeys 1 and 10)', () => {
     const app = await open(existing('shared'))
     const synced = app.db.all('SELECT * FROM change_log')
     expect(notice(app)).toBe(true)
+    // VoiceOver says it, once.
+    expect(app.natives.announcements.filter((said) => said === NOTICE)).toHaveLength(1)
     await app.press('Open on Calendar')
     expect(app.route()).toMatchObject({ pathname: '/calendar', stack: ['(tabs)'] })
     expect(JSON.parse(kv(app, 'today.device')!)).toEqual({ start: false, goBack: false })
@@ -190,6 +192,24 @@ describe('an iPhone (journey 11)', () => {
     await app.relaunch()
     expect(app.route().pathname).toBe('/calendar')
     expect(app.db.all("SELECT key FROM kv WHERE key LIKE 'today.%'")).toEqual([])
+  })
+})
+
+describe('the calendar in front', () => {
+  it.each([
+    ['an iPhone', 'iphone', 'personal'],
+    ['a personal iPad', 'ipad', 'personal'],
+  ] as const)('%s: settings that it does not show are written, and it is not drawn again', async (_, device, mode) => {
+    const app = await open(existing(mode), { device })
+    expect(app.route().pathname).toBe('/calendar')
+    const { KV_KEYS, kvSet } = await import('../../lib/db/kv')
+    const { getDb } = await import('../../lib/db/client')
+    forget()
+    for (let i = 0; i < 5; i++) {
+      await act(async () => kvSet(await getDb(), KV_KEYS.backupIncludePhotos, String(i)))
+      await app.waitForIdle()
+    }
+    expect(seen.calendar).toBe(0)
   })
 })
 
