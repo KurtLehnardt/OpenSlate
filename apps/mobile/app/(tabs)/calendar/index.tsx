@@ -409,8 +409,8 @@ export default function CalendarScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
-    <HeldCommands />
     <View style={styles.container}>
+      <HeldCommands />
       {/* View Switcher, capped at 480pt and centred. The weather chip sits at the right edge when
           there is room for it on both sides of the switcher, and on a row of its own below when
           there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}
