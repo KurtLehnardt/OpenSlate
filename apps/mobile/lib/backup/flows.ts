@@ -494,7 +494,7 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
   if (!(await stillAllowed(deps, gate))) return null
 
   try {
-    // First, because nothing that was said may outlive an erase, also when the app ends in the middle of it.
+    // First, because nothing that was said before the question may outlive an erase, also when the app ends in the middle of it.
     if (deps.waiting?.clear(waiting, { withAside: true }) === false) throw new BackupError(ERASE_COMMANDS_FAILED)
     const result = await eraseAll(await deps.getDb(), {
       cancelNotifications: deps.cancelNotifications,
