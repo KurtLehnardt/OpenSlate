@@ -1,7 +1,8 @@
 import { detectPinterestLink, isPinterestLinkOnly, pinterestPasteNotice } from '@skylite/shared'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
-import { Text, TextInput } from '../../components/ui/Text'
+import { Text } from '../../components/ui/Text'
+import { LongTextField } from '../../components/ui/LongTextField'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
@@ -11,8 +12,9 @@ import { PinterestGuidance } from '../../components/recipes/PinterestGuidance'
 
 /**
  * Paste text import. The paste itself uses the system menu (touch and hold in
- * the box, then Paste): no clipboard module is installed. Continue parses the
- * text and opens the recipe form filled in; nothing is saved here.
+ * the editor that the box opens, then Paste): no clipboard module is installed.
+ * Continue parses the text and opens the recipe form filled in; nothing is
+ * saved here.
  */
 export default function ImportPasteScreen() {
   const { host } = useLocalSearchParams<{ host?: string }>()
@@ -80,19 +82,15 @@ export default function ImportPasteScreen() {
         automaticallyAdjustKeyboardInsets
       >
         <Text style={styles.help}>
-          Paste a recipe below: touch and hold in the box, then choose Paste. You can edit everything on the next screen
-          before saving.
+          Tap the box, then touch and hold and choose Paste. You can edit everything on the next screen before saving.
         </Text>
-        <TextInput
-          style={styles.input}
+        <LongTextField
+          label="Recipe text to import"
+          title="Recipe text"
           value={text}
-          onChangeText={setText}
-          placeholder="Paste the recipe text here"
-          placeholderTextColor={colors.placeholder}
-          accessibilityLabel="Recipe text to import"
-          multiline
-          autoFocus
-          textAlignVertical="top"
+          onChange={setText}
+          placeholder="Tap to paste the recipe text"
+          editorPlaceholder="Paste the recipe text here"
         />
         {pinterestOnly ? <PinterestGuidance message={pinterestPasteNotice(true)} /> : null}
         {pinterestInside ? <PinterestGuidance notice message={pinterestPasteNotice(false)} /> : null}
@@ -106,17 +104,6 @@ const makeStyles = (colors: Palette) =>
     container: { flex: 1, backgroundColor: colors.background },
     content: { paddingVertical: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
     help: { fontSize: 14, color: colors.textSecondary },
-    input: {
-      backgroundColor: colors.surface,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: colors.border,
-      color: colors.textPrimary,
-      fontSize: 16,
-      padding: 14,
-      minHeight: 200,
-      maxHeight: 360,
-    },
     headerButton: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
     headerButtonText: { fontSize: 17, fontWeight: '600' },
   })

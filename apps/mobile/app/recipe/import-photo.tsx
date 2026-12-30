@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ActivityIndicator, Alert, AppState, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
-import { Text, TextInput } from '../../components/ui/Text'
+import { Text } from '../../components/ui/Text'
+import { LongTextField } from '../../components/ui/LongTextField'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useAnnounce } from '../../hooks/useAnnounce'
@@ -419,16 +420,14 @@ export default function ImportPhotoScreen() {
         ) : canAsk ? (
           <Text style={styles.help}>{addAgainText(by, pages.length)}</Text>
         ) : null}
-        <TextInput
-          style={styles.input}
+        <LongTextField
+          label={pages.length > 1 ? 'Recipe text read from the photos' : 'Recipe text read from the photo'}
+          title="Recipe text"
           value={text}
-          onChangeText={setText}
-          placeholder="The text from the photo appears here. You can also type or paste a recipe."
-          placeholderTextColor={colors.placeholder}
-          accessibilityLabel={pages.length > 1 ? 'Recipe text read from the photos' : 'Recipe text read from the photo'}
-          multiline
-          editable={!busy}
-          textAlignVertical="top"
+          onChange={setText}
+          placeholder="The text from the photo appears here. You can also tap to type or paste a recipe."
+          editorPlaceholder="Type or paste the recipe text"
+          disabled={busy}
         />
       </ScrollView>
       <SendPhotoSheets question={question} onHide={hide} onAnswer={answer} />
@@ -459,17 +458,6 @@ const makeStyles = (colors: Palette) =>
     busyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     busyText: { flexShrink: 1, fontSize: 15, color: colors.textSecondary },
     message: { fontSize: 15, color: colors.textPrimary },
-    input: {
-      backgroundColor: colors.surface,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: colors.border,
-      color: colors.textPrimary,
-      fontSize: 16,
-      padding: 14,
-      minHeight: 240,
-      maxHeight: 420,
-    },
     headerButton: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
     headerButtonText: { fontSize: 17, fontWeight: '600' },
   })
