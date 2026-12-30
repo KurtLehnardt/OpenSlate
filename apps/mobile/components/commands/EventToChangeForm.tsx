@@ -23,9 +23,12 @@ export function EventToChangeForm({ ready }: { ready: boolean }) {
   const wanted = useSyncExternalStore(eventToChange.subscribe, eventToChange.get)
   const taken = useSyncExternalStore(presentation.subscribeChanges, presentation.isBlocked)
   const [open, setOpen] = useState<EventToChange | null>(null)
+  // First, because the dark screen of sleep mode counts as something that is open.
+  useEffect(() => {
+    if (ready && wanted) sleepControl.wake()
+  }, [ready, wanted])
   useEffect(() => {
     if (!ready || !wanted || open || taken) return
-    sleepControl.wake()
     setOpen(wanted)
     eventToChange.set(null)
   }, [ready, wanted, open, taken])

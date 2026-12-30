@@ -419,6 +419,109 @@ describe('what a person decides', () => {
   })
 })
 
+describe('an event that Siri adds (section 5.6)', () => {
+  const WORDS = 'Dentist tomorrow at three'
+  const said = (words: string, confirmed?: string) => text(1, { kind: 'event.add', text: words, ...(confirmed && { confirmed }) })
+  const events = async () => (await db.all<{ title: string }>('SELECT title FROM events')).map((e) => e.title)
+  beforeEach(() => db.exec("UPDATE households SET timezone = 'America/New_York'"))
+  /** The first step: the event is read back. Gives the token of the yes. */
+  const readBack = async () => {
+    expect(await say(1, said(WORDS))).toBe('Dentist, tomorrow, Wednesday, December 30, at 3 PM. Shall I add it?')
+    const question = q.asked.at(-1)!
+    if (question.kind !== 'confirm') throw new Error('No question')
+    return question.token
+  }
+  const answer = async (command: string, yes: boolean) => {
+    await bridge().fromIntent(q.again(id(1), command, { yes }), command)
+    return heard().at(-1)
+  }
+
+  it('Swift gets the question with the event for the form, and nothing is written before the yes', async () => {
+    const token = await readBack()
+    expect(q.asked).toEqual([{ kind: 'confirm', token, event: JSON.stringify({ title: 'Dentist', start: '2026-12-30T15:00:00', end: '2026-12-30T16:00:00', allDay: false }) }])
+    expect([places(), await events()]).toEqual([['1 ask'], []])
+    expect(await answer(said(WORDS, token), true)).toBe('Added.')
+    expect([q.files, await events(), q.asked.at(-1)]).toEqual([[], ['Dentist'], null])
+  })
+
+  it('what is missing is asked for, and what is no question has none', async () => {
+    expect(await say(1, said('Dentist'))).toContain('What day is it?')
+    expect(q.asked).toEqual([{ kind: 'missing', what: 'day' }])
+    expect(await answer(said('Dentist, tomorrow evening'), false)).toMatch(/\?$/)
+    expect(q.asked.at(-1)).toEqual({ kind: 'missing', what: 'time' })
+    expect(await answer(said('Dentist, tomorrow evening, at seven'), false)).toContain('Shall I add it?')
+    expect([places(), await events()]).toEqual([['1 ask'], []])
+    await say(2, add(2, 'milk'))
+    expect(q.asked.at(-1)).toBeNull()
+  })
+
+  it('a no leaves nothing', async () => {
+    await readBack()
+    q.clear([id(1)])
+    await bridge().drain()
+    expect([q.files, q.held(), await events()]).toEqual([[], [], []])
+  })
+
+  it('an app that ends before the yes adds nothing by itself, and one that ends after it adds the event once', async () => {
+    const token = await readBack()
+    q.endApp()
+    await bridge().drain()
+    expect([places(), await events()]).toEqual([['1 ask'], []])
+    q.again(id(1), said(WORDS, token), { yes: true })
+    q.endApp()
+    await bridge().drain()
+    await bridge().drain()
+    expect([q.files, await events()]).toEqual([[], ['Dentist']])
+  })
+
+  it('a yes that Siri sends again after it was done says so', async () => {
+    const token = await readBack()
+    await answer(said(WORDS, token), true)
+    expect(await say(1, said(WORDS, token))).toBe('That was already done.')
+    expect([q.files, await events()]).toEqual([[], ['Dentist']])
+  })
+
+  it('a yes after the time of Swift is over is done by the next pass, once', async () => {
+    const token = await readBack()
+    const run = q.again(id(1), said(WORDS, token), { yes: true })
+    q.giveUp(run)
+    await Promise.all([bridge().fromIntent(run, said(WORDS, token)), bridge().drain()])
+    await bridge().drain()
+    expect([q.files, await events()]).toEqual([[], ['Dentist']])
+  })
+
+  it('Add on the card and the yes at the same time add it once', async () => {
+    const token = await readBack()
+    const card = describeHeld(q.held()[0]!, NOW, { zone: 'America/New_York', format: '12h' }).event
+    const b = bridge()
+    const run = q.again(id(1), said(WORDS, token), { yes: true })
+    await Promise.all([b.addHeld(id(1), undefined, card), b.fromIntent(run, said(WORDS, token))])
+    await b.drain()
+    expect([q.files, await events()]).toEqual([[], ['Dentist']])
+  })
+
+  it('after Add on the card, or a delete of all data, the yes writes nothing', async () => {
+    const token = await readBack()
+    const card = describeHeld(q.held()[0]!, NOW, { zone: 'America/New_York', format: '12h' }).event
+    expect((await bridge().addHeld(id(1), undefined, card)).done).toBe(true)
+    expect(await answer(said(WORDS, token), true)).toBe('That was already done.')
+    expect(await events()).toEqual(['Dentist'])
+    q.said = []
+    await db.exec("DELETE FROM events; DELETE FROM kv WHERE key LIKE 'commands.%'")
+    expect(await answer(said(WORDS, token), true)).toBe("That didn't work. Nothing was changed.")
+    expect([q.files, await events()]).toEqual([[], []])
+  })
+
+  it('an event that changed between the question and the yes is read back again', async () => {
+    const call = (confirmed?: string) => text(1, { kind: 'event.add', title: 'Call', start: '2026-12-30T20:00:00Z', ...(confirmed && { confirmed }) })
+    await say(1, call())
+    const question = q.asked[0]!
+    await db.exec("UPDATE households SET timezone = 'America/Denver'")
+    expect(await answer(call(question.kind === 'confirm' ? question.token : ''), true)).toContain('at 1 PM, Mountain Time. Shall I add it?')
+    expect([places(), await events()]).toEqual([['1 ask'], []])
+  })
+})
+
 describe('an event, which needs a yes', () => {
   const DENTIST = { kind: 'event.add', text: 'Dentist tomorrow at three' }
   const events = () => db.all('SELECT title, start_time FROM events')

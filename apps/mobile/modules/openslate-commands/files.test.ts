@@ -114,7 +114,7 @@ describe('openslate-commands native files', () => {
     expect(event).toContain('SpokenEvent.add(event, asking: person,')
     expect(event).toContain('requestValueDialog: "What and when?"')
     expect(event).not.toMatch(/SpokenCommand|CommandBridge|CommandQueue|confirmed/)
-    const all = readdirSync(join(MODULE_DIR, 'app-target')).map((file) => code(`app-target/${file}`)).join('\n')
+    const all = readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true }).map((file) => code(`app-target/${file}`)).join('\n')
     expect(all.match(/supportedModes/g)).toHaveLength(1)
     expect(event).toContain('static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }')
     expect(all.match(/continueInForeground/g)).toHaveLength(1)

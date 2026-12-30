@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   added: [] as string[],
   steps: [] as unknown[],
   discarded: [] as string[],
+  outLoud: false as boolean | undefined,
+  changes: [] as boolean[],
 }))
 
 vi.mock('react-native', async () => {
@@ -42,10 +44,13 @@ vi.mock('react-native', async () => {
 })
 vi.mock('../../theme', () => ({
   MIN_TAP_TARGET: 44,
+  spacing: { md: 12 },
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
 }))
 vi.mock('../ui/Text', async () => ({ Text: (await import('../testing/rn-dom-mock')).reactNativeMock.Text }))
 vi.mock('../layout/ScreenContainer', () => ({ useContentStyle: () => ({}) }))
+// The PIN and the stored value: integration/journeys/commands-siri.test.tsx.
+vi.mock('../../hooks/useOutLoud', () => ({ useOutLoud: () => ({ on: state.outLoud, change: async (on: boolean) => void state.changes.push(on) }) }))
 vi.mock('../commands/commandRuntime', () => {
   const drop = (id: string) => {
     state.held = state.held.filter((c) => c.id !== id)
@@ -82,7 +87,7 @@ const held = (id: string, question: string, canAdd = true): HeldCommand => ({ id
 const buttons = (host: HTMLElement, label: string) => Array.from(host.querySelectorAll<HTMLElement>(`[role="button"][aria-label="${label}"]`))
 
 beforeEach(() => {
-  Object.assign(state, { os: 'ios', version: '17.5', opened: [], openFails: false, alerts: [], held: [], added: [], steps: [], discarded: [] })
+  Object.assign(state, { os: 'ios', version: '17.5', opened: [], openFails: false, alerts: [], held: [], added: [], steps: [], discarded: [], outLoud: false, changes: [] })
 })
 afterEach(() => {
   document.body.innerHTML = ''
@@ -101,6 +106,35 @@ describe('Settings > Siri', () => {
     const headers = Array.from(host.querySelectorAll('[role="header"]')).map((h) => h.textContent)
     expect(headers).toEqual(['Say to Siri', 'HomePod', 'Waiting from Siri'])
     expect(host.textContent).not.toMatch(/priva|stored|on this device|server/i)
+  })
+
+  it('has the switch for a locked device, off by default and not to be touched before it was read', () => {
+    const row = (host: HTMLElement) => host.querySelector<HTMLElement>('[role="switch"][aria-label="Say calendar and meals out loud"]')!
+    const { host, act } = mount(createElement(SiriSettingsScreen))
+    expect(host.textContent).toContain('Also while locked, and on a HomePod.')
+    expect(row(host).getAttribute('aria-checked')).toBe('false')
+    act(() => row(host).click())
+    state.outLoud = true
+    const on = mount(createElement(SiriSettingsScreen))
+    expect(row(on.host).getAttribute('aria-checked')).toBe('true')
+    act(() => row(on.host).click())
+    expect(state.changes).toEqual([true, false])
+    state.outLoud = undefined
+    const unread = mount(createElement(SiriSettingsScreen))
+    act(() => row(unread.host).click())
+    expect(state.changes).toHaveLength(2)
+  })
+
+  it('an event has Change, which opens the form with it, and groceries do not', async () => {
+    const event = { title: 'Dentist', start: '2026-12-31T15:00:00', end: '2026-12-31T16:00:00', allDay: false }
+    state.held = [{ ...held('dentist', 'Add Dentist?'), event }, held('eggs', 'Add eggs?')]
+    const { host, act } = mount(createElement(SiriSettingsScreen))
+    expect(buttons(host, 'Change')).toHaveLength(1)
+    act(() => buttons(host, 'Change')[0].click())
+    const { eventToChange } = await import('../commands/eventToChange')
+    expect(eventToChange.get()).toEqual({ id: 'dentist', event })
+    expect(host.textContent).toContain('Add Dentist?')
+    eventToChange.set(null)
   })
 
   it('opens the Shortcuts app, and says so when that fails', async () => {
