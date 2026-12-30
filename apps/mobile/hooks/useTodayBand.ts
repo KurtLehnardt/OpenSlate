@@ -40,7 +40,7 @@ export function useTodayBand(mode: Exclude<TodayBand, 'off'>): BandPart[] | unde
   const waiting = shown !== null && !read.answered && !read.failed
   const impatient = useImpatient(waiting)
 
-  // Undefined while it is read: then what was there stays (at midnight, for a moment), so that nothing blinks.
+  // Undefined while it is read.
   let event: BandPart | null | undefined
   if (tiles && content.state !== 'quiet') {
     event = content.state === 'ready' ? eventPart(content.agenda, { titles: mode === 'titles', unread: content.unread !== null, format }) : null
@@ -49,9 +49,8 @@ export function useTodayBand(mode: Exclude<TodayBand, 'off'>): BandPart[] | unde
   if (slot) dinner = dinnerPart(category.name, dinnerWords(slot, category.name).titles[0]!)
   else if (tiles && (!waiting || impatient)) dinner = null
 
-  const last = useRef<{ event?: BandPart | null; dinner?: BandPart | null }>({})
-  if (event !== undefined) last.current.event = event
-  if (dinner !== undefined) last.current.dinner = dinner
-  const parts = [last.current.event, last.current.dinner]
-  return parts.includes(undefined) ? undefined : parts.filter((part): part is BandPart => !!part)
+  // Both change together, and what was there stays for the moment in which one is read (at midnight), so nothing blinks.
+  const last = useRef<BandPart[]>(undefined)
+  if (event !== undefined && dinner !== undefined) last.current = [event, dinner].filter((part) => part !== null)
+  return last.current
 }
