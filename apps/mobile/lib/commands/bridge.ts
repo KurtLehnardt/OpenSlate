@@ -50,6 +50,11 @@ export interface BridgeDeps {
   isPad: boolean
   /** An event was added: plans the reminders again, because without a screen nothing else does. */
   eventAdded: () => Promise<void>
+  /**
+   * A command wrote something. Called after the answer and the reminders, and before the time from iOS for this command
+   * ends, so that whoever needs more time can ask for it. Not for a command that a person added on the screen.
+   */
+  wrote?: () => void
   now?: () => number
 }
 
@@ -84,7 +89,7 @@ function isEvent(input: unknown): boolean {
   return read.ok && read.envelope.command.kind === 'event.add'
 }
 
-export function createCommandBridge({ native, db, busy, changed, isPad, eventAdded, now }: BridgeDeps): CommandBridge {
+export function createCommandBridge({ native, db, busy, changed, isPad, eventAdded, wrote, now }: BridgeDeps): CommandBridge {
   /** One run, from the claim to the end. `id` is given for a file of the queue, which must hold the command of its name. */
   async function run(runId: string, input: unknown, opts: { id?: string; allowOld?: boolean; allowStarted?: boolean } = {}): Promise<CommandResult & { opened: boolean }> {
     let work: number | null = null
@@ -129,6 +134,12 @@ export function createCommandBridge({ native, db, busy, changed, isPad, eventAdd
       }
       // After the answer, and still within the time that iOS gives.
       if (result.wrote && isEvent(input)) await within(REMINDERS_WAIT_MS, eventAdded()).catch(() => undefined)
+      try {
+        // Only a person at the screen may add an old command (addHeld).
+        if (result.wrote && !opts.allowOld) wrote?.()
+      } catch {
+        // The household is synced later, by the next normal run.
+      }
       try {
         if (work !== null) native.endWork(work)
       } catch {

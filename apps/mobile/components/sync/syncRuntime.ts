@@ -118,6 +118,15 @@ export async function sharedFileCounts(): Promise<{ uploading: number; downloadi
   return fileCounts(await getDb())
 }
 
+/**
+ * One run after a write by voice, while the app is not on the screen (components/commands/voiceSync.ts). iOS may have
+ * started the app for the command alone. Then the runtime starts here, with the same checks, and the screen that comes
+ * later uses it too. Resolves when the run has ended.
+ */
+export async function syncAfterVoiceWrite(): Promise<void> {
+  await (await startHouseholdSync())?.syncOffScreen()
+}
+
 let runtime: SyncRuntime | null = null
 let starting: Promise<SyncRuntime | null> | null = null
 
@@ -127,7 +136,7 @@ export function householdSyncRuntime(): SyncRuntime | null {
 }
 
 /**
- * Start household sync once, at app start (app/_layout.tsx). Resolves null, having
+ * Start household sync once, at app start (app/_layout.tsx) or for a write by voice. Resolves null, having
  * done nothing at all, in a build that cannot sync.
  */
 export function startHouseholdSync(): Promise<SyncRuntime | null> {
@@ -195,6 +204,8 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
     return rt
   })().catch((err: unknown) => {
     logError('sync', err, { op: 'start' })
+    // A start without a screen must not leave the screen that comes later without sync.
+    if (!runtime) starting = null
     return null
   })
   return starting
