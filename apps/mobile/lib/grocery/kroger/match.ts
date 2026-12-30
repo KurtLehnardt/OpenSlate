@@ -4,6 +4,7 @@
  * here: values are copied as returned and the ranking only chooses and orders products.
  */
 import { parseIngredientLine } from '@skylite/shared'
+import { KINDS, NUMBERED_NAMES } from '../../list-organize'
 import { safeImageUrl } from './image-url'
 
 export interface KrogerPrice {
@@ -118,22 +119,55 @@ export function nextPageStart(body: unknown, start: number): number | null {
   return (total === null ? returned >= SEARCH_PAGE_SIZE : next < total) ? next : null
 }
 
-/**
- * The item's core name: "1 cup milk" is "milk", "3 cloves garlic, minced" is "garlic". The amount and
- * unit come off through the shared ingredient parser, but only when it found both; a plain list item
- * ("milk, 2%", "yogurt (greek)", "7 Up") is the shopper's product choice and goes out as typed. Falls
- * back to the original text when nothing useful is left.
- */
 const SIZE_UNITS = new Set(['l', 'ml', 'liter', 'litre', 'gallon', 'quart', 'pack', 'package'])
 // "4 C batteries": a single capital letter after the amount is a product size, not a cup.
 const CAPITAL_UNIT = /^[\d\s./\u00bc-\u00be\u2150-\u215e-]+\s[A-Z]\s+\S/u
 
+const NUMBER = String.raw`(?:\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?\s?[\u00bc-\u00be\u2150-\u215e]|\d+(?:\.\d+)?|[\u00bc-\u00be\u2150-\u215e])`
+/**
+ * A count in front: "7 ", "1 1/2 ", "2-3 ", "2x ". A space must follow the number, so "7up", "7-Up",
+ * "5-hour" and "2% milk" are not counts, and neither is the first number of "2 x 4".
+ */
+const COUNT = new RegExp(String.raw`^(${NUMBER}(?:\s*(?:-|\u2013|to)\s*${NUMBER})?)(?:\s*[x\u00d7])?\s+(?![x\u00d7]\s)(?=[\p{L}(]|\d+(?:\.\d+)?%)`, 'u')
+/** A multiplier behind, as the ingredient parser knows it: "eggs x2". */
+const TIMES_AFTER = /\s+[x\u00d7] ?[1-9]\d{0,2}$/i
+/** Names that begin with a number, besides the ones the list's Organize already knows. */
+const MORE_NUMBERED_NAMES = /^(?:57 sauce|1 a day|8 o['\u2019]?clock)\b/i
+/** What a recipe line ends with that says nothing about what to buy: "salt, to taste". */
+const USAGE_NOTE = /(?:(?:,\s*|\s+)\(?(?:to taste|as needed|for serving|to serve|for garnish|to garnish|for frying|for greasing|optional)\)?)+$/i
+
+/**
+ * What follows a plain count, as written: "7 potatoes" gives "potatoes". Null when `text` does not
+ * start with one: no number, a unit after it ("2 lbs", "2 liter", "4 C"), a name that begins with a
+ * number ("7 Up"), a word that says what the number is ("9 volt", "12 grain"), or a number nobody
+ * counts to ("00 flour", "409 cleaner").
+ */
+function afterCount(text: string): string | null {
+  if (NUMBERED_NAMES.test(text) || MORE_NUMBERED_NAMES.test(text)) return null
+  const count = COUNT.exec(text)
+  if (!count || /^(?:0\d|\d{3})/.test(count[1]) || parseIngredientLine(text).unit !== null) return null
+  const rest = text.slice(count[0].length)
+  return KINDS.has(rest.split(/\s+/)[0].toLowerCase()) ? null : rest
+}
+
+/**
+ * The item's core name: "1 cup milk" is "milk", "7 potatoes" is "potatoes", "salt, to taste" is
+ * "salt". An amount with a unit, or a plain count, comes off through the shared ingredient parser,
+ * which also drops the notes and size words ("3 large eggs, beaten" is "eggs"). A list item with
+ * neither ("milk, 2%", "yogurt (greek)", "7 Up") is the shopper's product choice and goes out as
+ * written. Falls back to the original text when nothing useful is left.
+ */
 export function coreName(itemText: string): string {
   const original = itemText.trim()
-  const parsed = parseIngredientLine(original)
-  if (parsed.quantity === null || parsed.unit === null) return original
-  // Size and package units describe the product ("2 liter Coke", "24 pack water"), so keep them.
-  if (SIZE_UNITS.has(parsed.unit) || CAPITAL_UNIT.test(original)) return original
+  const text = original.replace(USAGE_NOTE, '').replace(TIMES_AFTER, '')
+  const plain = text.length < MIN_SEARCH_CHARS ? original : text
+  const parsed = parseIngredientLine(text)
+  if (parsed.unit === null) {
+    if (afterCount(text) === null) return plain
+  } else if (parsed.quantity === null || SIZE_UNITS.has(parsed.unit) || CAPITAL_UNIT.test(text)) {
+    // Size and package units describe the product ("2 liter Coke", "24 pack water"), so keep them.
+    return plain
+  }
   const core = parsed.item.trim()
   // Nothing left, a bare number, or too short to search: send what was typed.
   if (core.length < MIN_SEARCH_CHARS || /^[\d\s.,/\u00bc-\u00be\u2150-\u215e-]+$/u.test(core)) return original
@@ -159,9 +193,14 @@ export function searchTermFor(itemText: string): string | null {
   return termFrom(coreName(itemText))
 }
 
-/** The words sent for what the shopper typed: an amount or unit they typed stays. Null when too short. */
+/**
+ * The words sent for what the shopper typed. A plain count comes off by the list item's rule, because
+ * "7 potatoes" finds the wrong products wherever it was typed. Everything else stays, an amount with a
+ * unit too ("2 cups oat milk"). Null when too short.
+ */
 export function typedTerm(typed: string): string | null {
-  return termFrom(typed)
+  const text = typed.trim().replace(TIMES_AFTER, '')
+  return termFrom(afterCount(text) ?? text) ?? termFrom(typed)
 }
 
 function words(text: string): string[] {
