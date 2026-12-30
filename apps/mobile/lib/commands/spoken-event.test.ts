@@ -1,4 +1,4 @@
-/** From what was said to a title, a day and a time (docs/specs/smart-home.md 5.2). */
+/** From what was said to a title, a day and a time (docs/specs/smart-home.md 5.3). */
 import { describe, expect, it } from 'vitest'
 import { readSpokenEvent } from './spoken-event'
 

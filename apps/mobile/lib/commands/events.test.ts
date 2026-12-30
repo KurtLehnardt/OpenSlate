@@ -1,4 +1,4 @@
-/** "Add an event" from the envelope to the calendar (docs/specs/smart-home.md 4.4, 5.2), on a real database. */
+/** "Add an event" from the envelope to the calendar (docs/specs/smart-home.md 4.4, 5.3), on a real database. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { subscribe } from '../db/bus'
 import { createDriver, type Driver } from '../db/driver'

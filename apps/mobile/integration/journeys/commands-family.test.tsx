@@ -1,5 +1,5 @@
 /**
- * "What is on today", "what is for dinner" and a spoken event beside the real screens (docs/specs/smart-home.md 5.2): what
+ * "What is on today", "what is for dinner" and a spoken event beside the real screens (docs/specs/smart-home.md 5.3): what
  * is said is what the Today screen shows, and what is added is what the event form saves.
  */
 import { act } from 'react'

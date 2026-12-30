@@ -1,5 +1,5 @@
 /**
- * "What is on today", "what is for dinner" and the setting that lets a locked device say them (docs/specs/smart-home.md 5.2,
+ * "What is on today", "what is for dinner" and the setting that lets a locked device say them (docs/specs/smart-home.md 5.3,
  * 6), on a real database. That they say what the Today screen shows is in integration/journeys/commands-family.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

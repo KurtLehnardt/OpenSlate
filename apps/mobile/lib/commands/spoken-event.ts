@@ -1,5 +1,5 @@
 /**
- * "Dentist tomorrow at three" becomes a title, a day and a time (docs/specs/smart-home.md 5.2). Pure.
+ * "Dentist tomorrow at three" becomes a title, a day and a time (docs/specs/smart-home.md 5.3). Pure.
  *
  * Reading dates and times in text is lib/event-import, which was made for printed pages. This file brings speech into the
  * form of a page: "half past three" is written as 3:30, "tomorrow" as its date. Then those functions read it. What they

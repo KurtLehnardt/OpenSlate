@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 1 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.2). It has no voice yet: the link to Siri is the work of S1, S4, S5 and S7. What is not described in sections 5.1 and 5.2 is a plan.
+Issue: #512. Status: phase 1 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3). It has no voice yet: the link to Siri is the work of S1, S4, S5 and S7. What is not described in sections 5.1 and 5.3 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -182,7 +182,7 @@ Rules of the layer:
 - **Never an exception.** Whatever goes wrong, the result is a sentence and an advice. A command that cannot be understood, also one with a time zone that does not exist, is set aside.
 - **Place.** The lock decides which column of section 6 counts, not the speaker. Unlocked: the column of the unlocked iPhone, or of the wall iPad for a shared display. Locked, or the lock is not known: the column of the locked iPhone, also for a shared display. Locked and known to be voice only (iOS 27): the column of the HomePod. Groceries are allowed everywhere, so this has no effect on them.
 
-### 5.2 What adding an event, today and dinner decided (S3)
+### 5.3 What adding an event, today and dinner decided (S3)
 
 **Two steps for an event.** Nothing is written before a person said yes to exactly the event that was read out.
 

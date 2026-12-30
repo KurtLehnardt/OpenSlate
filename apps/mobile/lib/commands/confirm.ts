@@ -1,5 +1,5 @@
 /**
- * The token of a confirmation (docs/specs/smart-home.md 5.2). It is made from the id of the command and from everything that
+ * The token of a confirmation (docs/specs/smart-home.md 5.3). It is made from the id of the command and from everything that
  * the yes is about, so it needs no memory: the second run works out the same event again and compares. A yes to one event
  * can therefore never add another one, also when the text, the time zone or the calendar has changed in between.
  *

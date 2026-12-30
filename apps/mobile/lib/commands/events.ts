@@ -1,5 +1,5 @@
 /**
- * "Add an event": from free text or from separate values (docs/specs/smart-home.md 5.2).
+ * "Add an event": from free text or from separate values (docs/specs/smart-home.md 5.3).
  *
  * WHICH DAY. Words such as "tomorrow" count from the day of the household at the moment when they were said. A command that
  * waited in the queue keeps the day that was meant.
