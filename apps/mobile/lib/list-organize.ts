@@ -77,9 +77,9 @@ const TIMES = /^(.*\S) [x×] ?(\d+)$/i
 /** A number of its own: not the 2 of "2%", "B12" or "7up". */
 const NUMBER = /(?<![\p{L}\d.,])(?:\d+(?:[.,]\d+)?(?![\p{L}\d%]|[.,]\d)|[¼-¾⅐-⅞])/u
 /** Names that begin with a number. */
-const NUMBERED_NAMES = /^(?:7[ -]up|3 musketeers|5 gum|9 lives|5 alive)\b/i
+export const NUMBERED_NAMES = /^(?:7[ -]up|3 musketeers|5 gum|9 lives|5 alive)\b/i
 /** After a number, before another word, these say what kind it is, not how many: "2 percent milk", "2 ply tissue". */
-const KINDS = new Set(
+export const KINDS = new Set(
   'percent pct calorie ply inch in cm mm ft foot count ct pk meat cheese grain bean spice seed berry day hour minute year month week way star layer step tier speed watt volt amp gauge roll sheet size color colour ring hole subject spf season alarm'.split(' ')
 )
 /**

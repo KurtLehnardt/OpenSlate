@@ -98,22 +98,32 @@ export function listFromProvider(
   })
 }
 
+/** The events of every provider for `range`, merged, and whether some may be missing because a calendar could not be read. */
+export interface CollectedEvents {
+  events: ExternalEvent[]
+  partial: boolean
+}
+
 /**
- * The events of every provider for `range`, merged. A provider that throws,
- * hangs or fails to answer contributes nothing (and is reported to
- * `onError`); the others still show.
+ * A provider that throws, hangs or fails to answer contributes nothing (and is reported to `onError`); the others still
+ * show.
  */
-export async function collectEvents(
+export async function collectWithStatus(
   providers: readonly ExternalEventProvider[],
   range: { start: Date; end: Date },
   onError?: (kind: ExternalSourceKind, error: unknown) => void,
   timeoutMs: number = PROVIDER_TIMEOUT_MS
-): Promise<ExternalEvent[]> {
+): Promise<CollectedEvents> {
   const results = await Promise.allSettled(providers.map((p) => listFromProvider(p, range, timeoutMs)))
   const lists: ExternalEvent[][] = []
+  let partial = false
   results.forEach((result, i) => {
     if (result.status === 'fulfilled') lists.push(result.value)
     else onError?.(providers[i].kind, result.reason)
+    if (result.status !== 'fulfilled' || isIncomplete(result.value)) partial = true
   })
-  return mergeExternalEvents(lists)
+  return { events: mergeExternalEvents(lists), partial }
 }
+
+/** As collectWithStatus, for a caller that shows what there is. */
+export const collectEvents = async (...args: Parameters<typeof collectWithStatus>): Promise<ExternalEvent[]> => (await collectWithStatus(...args)).events

@@ -163,6 +163,21 @@ describe('searching an item with other words', () => {
     expect(h.spoken.at(-1)).toBe('3 matches for milk.')
   })
 
+  it('sends "potatoes" for the list item "7 potatoes", and typed so too, with the amount unchanged', async () => {
+    const h = harness()
+    h.ctl.loadItems([{ id: 'a', text: '7 potatoes', checked: false }])
+    const done = h.ctl.search(STORE)
+    await tick()
+    expect(h.last().term).toBe('potatoes')
+    await h.last().answer(page(ids('m', 1, 3)))
+    await done
+    await typed(h, '5 red potatoes', page(ids('r', 1, 3)))
+    expect(h.last().term).toBe('red potatoes')
+    expect(h.row().words).toBe('red potatoes')
+    expect(h.row().text).toBe('7 potatoes')
+    expect(h.row().quantity).toBe(1)
+  })
+
   it('ranks the results against the typed words, not the list item', async () => {
     const h = harness()
     await typed(h, 'oat drink', page([p('1', { description: 'Whole Milk' }), p('2', { description: 'Oat Drink' })]))

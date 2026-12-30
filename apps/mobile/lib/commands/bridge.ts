@@ -15,7 +15,8 @@ import { readEnvelope } from './envelope'
 import type { HeldFile } from './held'
 import { runCommand } from './run'
 import { SAY } from './sentences'
-import type { CommandResult, QueueAdvice } from './types'
+import type { CommandResult, EventDraft, QueueAdvice } from './types'
+import { within } from './within'
 
 /** The part of the native module that is used here. Every function answers at once. */
 export interface QueueNative {
@@ -45,7 +46,17 @@ export interface BridgeDeps {
   busy: () => boolean
   /** A run has ended, so the queue may look different. */
   changed: () => void
+  /** Whether this device is an iPad (CommandDeps). */
+  isPad: boolean
+  /** An event was added: plans the reminders again, because without a screen nothing else does. */
+  eventAdded: () => Promise<void>
   now?: () => number
+}
+
+/** What a person has seen by now, so that the next Add may go on: the event that was read out, or that it may be there. */
+export interface HeldStep {
+  confirmed?: string
+  allowStarted?: true
 }
 
 export interface CommandBridge {
@@ -53,15 +64,29 @@ export interface CommandBridge {
   fromIntent(run: string, envelope: string): Promise<void>
   /** Does everything that waits, once and in order. Called again meanwhile, it is the same pass. Never rejects. */
   drain(): Promise<void>
-  /** A person wants a command that was held back. Resolves what to tell them; `done` is false when it is still held. */
-  addHeld(id: string): Promise<{ done: boolean; sentence: string }>
+  /**
+   * A person wants a command that was held back. Resolves what to tell them; `done` is false when it is still held. With
+   * `next` the sentence is a question, and Add after it comes with that step. `shown` is the event that the card names:
+   * when it is the one that will be added, and there is nothing more to say, Add is the yes to it.
+   */
+  addHeld(id: string, step?: HeldStep, shown?: EventDraft): Promise<{ done: boolean; sentence: string; next?: HeldStep }>
 }
+
+/** How long iOS may take to plan the reminders. The next command of the queue waits for it. */
+const REMINDERS_WAIT_MS = 5000
+
+const sameEvent = (a: EventDraft, b: EventDraft): boolean => a.title === b.title && a.start === b.start && a.end === b.end && a.allDay === b.allDay
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
-export function createCommandBridge({ native, db, busy, changed, now }: BridgeDeps): CommandBridge {
+function isEvent(input: unknown): boolean {
+  const read = readEnvelope(input)
+  return read.ok && read.envelope.command.kind === 'event.add'
+}
+
+export function createCommandBridge({ native, db, busy, changed, isPad, eventAdded, now }: BridgeDeps): CommandBridge {
   /** One run, from the claim to the end. `id` is given for a file of the queue, which must hold the command of its name. */
-  async function run(runId: string, input: unknown, opts: { id?: string; allowOld?: boolean } = {}): Promise<CommandResult & { opened: boolean }> {
+  async function run(runId: string, input: unknown, opts: { id?: string; allowOld?: boolean; allowStarted?: boolean } = {}): Promise<CommandResult & { opened: boolean }> {
     let work: number | null = null
     let opened = true
     let blocked = false
@@ -90,17 +115,24 @@ export function createCommandBridge({ native, db, busy, changed, now }: BridgeDe
               }),
           }
         }
-        result = await runCommand(input, { db: guarded, claim: () => native.claim(runId), allowOld: opts.allowOld, now })
-        // What adds something says that it was saved. A question has to be asked again.
-        if (blocked && result.queue === 'delete') result = { ...result, outcome: { kind: 'failed', sentence: SAY.busy } }
+        result = await runCommand(input, { db: guarded, claim: () => native.claim(runId), isPad, allowOld: opts.allowOld, allowStarted: opts.allowStarted, now })
+        // What adds something says that it was saved. A question has to be asked again. An event that went into a calendar of
+        // iOS was added, also when the note after it was blocked: "Please try again" would make a second one.
+        if (blocked && result.queue === 'delete' && !result.wrote) result = { ...result, outcome: { kind: 'failed', sentence: SAY.busy } }
       }
     } finally {
       try {
         native.finish(runId, result.queue, result.outcome.sentence, SAY.failed)
-        if (work !== null) native.endWork(work)
         changed()
       } catch {
         // The native side is gone (a reload in development). The file stays, and the note keeps it from being applied twice.
+      }
+      // After the answer, and still within the time that iOS gives.
+      if (result.wrote && isEvent(input)) await within(REMINDERS_WAIT_MS, eventAdded()).catch(() => undefined)
+      try {
+        if (work !== null) native.endWork(work)
+      } catch {
+        // As above.
       }
     }
     return { ...result, opened }
@@ -144,21 +176,30 @@ export function createCommandBridge({ native, db, busy, changed, now }: BridgeDe
       }
     },
 
-    async addHeld(id) {
-      const taken = native.take(id)
-      if (!taken) {
-        changed()
-        return { done: false, sentence: SAY.failed }
+    async addHeld(id, step = {}, shown) {
+      for (let given = step; ; ) {
+        const taken = native.take(id)
+        if (!taken) {
+          changed()
+          return { done: false, sentence: SAY.failed }
+        }
+        let input: unknown = null
+        try {
+          const envelope = JSON.parse(taken.text)
+          // The person is at the device now, and it is unlocked: the rules for a locked one were for when it was said.
+          input = { ...envelope, locked: false, voiceOnly: false, ...(given.confirmed && { command: { ...envelope.command, confirmed: given.confirmed } }) }
+        } catch {
+          // Not readable: it is set aside.
+        }
+        const { queue, outcome, unsure } = await run(taken.run, input, { id, allowOld: true, allowStarted: given.allowStarted })
+        if (unsure) return { done: false, sentence: SAY.maybeThere, next: { ...given, allowStarted: true } }
+        if (outcome.kind !== 'confirm') return { done: queue === 'delete', sentence: queue === 'keep' ? SAY.failed : outcome.sentence }
+        const next = { ...given, confirmed: outcome.token }
+        const wasShown = shown !== undefined && outcome.event !== undefined && sameEvent(shown, outcome.event) && !outcome.warns
+        // Asked again after a yes, something has changed in between: then the new sentence has to be read.
+        if (given.confirmed || !wasShown) return { done: false, sentence: outcome.sentence, next }
+        given = next
       }
-      let input: unknown = null
-      try {
-        // The person is at the device now, and it is unlocked: the rules for a locked one were for when it was said.
-        input = { ...JSON.parse(taken.text), locked: false, voiceOnly: false }
-      } catch {
-        // Not readable: it is set aside.
-      }
-      const { queue, outcome } = await run(taken.run, input, { id, allowOld: true })
-      return { done: queue === 'delete', sentence: queue === 'keep' ? SAY.failed : outcome.sentence }
     },
   }
 }

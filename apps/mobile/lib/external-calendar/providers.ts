@@ -13,8 +13,8 @@
  * occurrence. See types.ts for the all-day convention every provider follows.
  *
  * To add a provider (the ICS subscriptions, say): add its `kind` to
- * `ExternalSourceKind` in types.ts, implement `ExternalEventProvider`, and add
- * it to `EXTERNAL_PROVIDERS` below. Nothing else changes: each provider is
+ * `ExternalSourceKind` in types.ts, implement `ExternalEventProvider`, make
+ * it in create-providers.ts and add it to `EXTERNAL_PROVIDERS` below. Nothing else changes: each provider is
  * its own query, so a slow or failing one never holds up the others, a
  * provider that does not answer in `PROVIDER_TIMEOUT_MS` is given up on, and
  * the views open an event through its own provider's `routeFor`.
@@ -23,39 +23,19 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useFocusEffect } from 'expo-router'
 import { useExternalRefresh } from '../../hooks/useExternalRefresh'
-import { deviceTimeZone } from '../wallclock'
 import { logError } from '../logger'
-import { getRepos } from '../db/client'
-import { deviceProvider } from './device/provider'
-import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
-import { createMealSeriesProvider } from './meals/provider'
+import { getDb, getRepos } from '../db/client'
+import { createExternalProviders } from './create-providers'
 import { collectEvents, isIncomplete, listFromProvider, mergeExternalEvents, shareExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, externalEventsKey, MAX_ANSWER_AGE_MS, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 import { calSpan, dayToken, rangeDays, traceWord } from '../calendar-trace'
 
-/** iCal subscriptions (Settings, Calendar subscriptions). */
-export const icsProvider = createIcsProvider({
-  getContext: async () => {
-    const household = await (await getRepos()).households.get()
-    // All-day events sit on whole days of the calendar the iPad shows (the device zone), as the device provider's do.
-    return household ? { householdId: household.id, timezone: household.timezone, allDayZone: deviceTimeZone() } : null
-  },
-  list: async (householdId) => (await getRepos()).icsSubscriptions.list(householdId),
-  loadCache: async (id) => (await getRepos()).icsSubscriptions.loadCache(id),
-  onTooComplex: async (id) => (await getRepos()).icsSubscriptions.saveError(id, TOO_COMPLEX_MESSAGE),
-})
+const app = createExternalProviders({ db: () => getDb(), repos: () => getRepos() })
 
-/** Repeating meals (meal planner depth P7): read-only occurrences of meal_series, nothing written. */
-export const mealSeriesProvider = createMealSeriesProvider({
-  getHousehold: async () => {
-    const household = await (await getRepos()).households.get()
-    return household ? { id: household.id, timezone: household.timezone, settings: household.settings } : null
-  },
-  listSeries: async (householdId, from, to) => (await getRepos()).mealSeries.listRange(householdId, from, to),
-})
+export const icsProvider = app.ics
 
-export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [deviceProvider, icsProvider, mealSeriesProvider]
+export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [app.device, app.ics, app.meals]
 
 export interface ExternalRange {
   start: Date

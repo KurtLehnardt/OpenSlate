@@ -9,6 +9,7 @@ import { toStoredPatch } from '../meal-plan/settings'
 import type { Envelope } from './types'
 
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
+vi.mock('expo-calendar', () => ({}))
 
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')
@@ -57,7 +58,7 @@ afterEach(() => {
 
 const claim = vi.fn<(id: string) => boolean>()
 beforeEach(() => void claim.mockReset().mockImplementation(() => (steps.push('claim'), true)))
-const deps = () => ({ db: async () => db, claim, now: () => NOW })
+const deps = () => ({ db: async () => db, claim, isPad: false, now: () => NOW })
 
 let next = 100
 const envelope = (command: Envelope['command'], over: Partial<Envelope> = {}): Envelope => ({
@@ -180,7 +181,9 @@ describe('grocery.add', () => {
     ['no text', undefined, "I couldn't read that. Nothing was changed."],
     ['a list', ['milk'], "I couldn't read that. Nothing was changed."],
   ])('refuses %s and writes nothing', async (_name, items, sentence) => {
-    expect(await add(items as string)).toEqual({ outcome: { kind: 'failed', sentence }, wrote: false, queue: 'aside' })
+    // Nothing heard has nothing to show a person: its file is deleted.
+    const queue = sentence === "I didn't hear what to add." ? 'delete' : 'aside'
+    expect(await add(items as string)).toEqual({ outcome: { kind: 'failed', sentence }, wrote: false, queue })
     expect(await names()).toEqual([])
     expect(claim).not.toHaveBeenCalled()
   })

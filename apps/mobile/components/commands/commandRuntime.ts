@@ -10,13 +10,26 @@
  */
 import { AppState } from 'react-native'
 import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
-import { createCommandBridge, type CommandBridge } from '../../lib/commands/bridge'
-import { describeHeld, type HeldCommand } from '../../lib/commands/held'
+import { createCommandBridge, type CommandBridge, type HeldStep } from '../../lib/commands/bridge'
+import { describeHeld, type HeldClock, type HeldCommand } from '../../lib/commands/held'
 import { SAY } from '../../lib/commands/sentences'
 import { getDb } from '../../lib/db/client'
+import { createRepos } from '../../lib/db/repos'
+import { isPadDevice } from '../../lib/is-pad'
+import { logError } from '../../lib/logger'
+import { rescheduleNotifications } from '../../lib/notifications/run'
+import { loadTimeFormat } from '../../lib/time-format-store'
 import { commandsModule, setCommandRunner, type CommandsModule } from '../../modules/openslate-commands'
 
 const NONE: readonly HeldCommand[] = []
+
+async function eventAdded(): Promise<void> {
+  try {
+    await rescheduleNotifications()
+  } catch (err) {
+    logError('notifications', err, { step: 'reschedule' })
+  }
+}
 
 /** When a command that was kept is tried once more, while the app stays on the screen. */
 export const RETRY_MS = 5 * 60_000
@@ -24,6 +37,8 @@ export const RETRY_MS = 5 * 60_000
 let native: CommandsModule | null = null
 let bridge: CommandBridge | null = null
 let held: readonly HeldCommand[] = NONE
+/** For the day and the time of an event on the card. null until it was read. */
+let clock: HeldClock | null = null
 const listeners = new Set<() => void>()
 
 /** How many commands are to be done at the next chance. */
@@ -35,12 +50,34 @@ function waitingNow(): number {
   }
 }
 
+/** Only when an event is held: a start in the background opens no database for this. */
+async function readClock(): Promise<void> {
+  if (currentBackupJob() !== null) return
+  try {
+    const db = await getDb()
+    const household = await createRepos(db).households.get()
+    if (!household) return
+    const read = { zone: household.timezone, format: await loadTimeFormat(db) }
+    if (clock?.zone === read.zone && clock.format === read.format) return
+    clock = read
+  } catch {
+    // The time zone of the command and the usual form of the time are used. Add still reads out the event when it differs.
+    return
+  }
+  show()
+}
+
 /** Reads again what a person has to see. The files are few and small. */
 function refresh(): void {
+  show()
+  if (held.some((command) => command.event)) void readClock()
+}
+
+function show(): void {
   let next: readonly HeldCommand[] = NONE
   try {
     const now = Date.now()
-    next = native?.held().map((file) => describeHeld(file, now)) ?? NONE
+    next = native?.held().map((file) => describeHeld(file, now, clock)) ?? NONE
   } catch {
     // Nothing to show is better than a screen that fails.
   }
@@ -57,7 +94,7 @@ function refresh(): void {
 export function startCommandRuntime(module: CommandsModule | null = commandsModule()): () => void {
   if (bridge || !module) return () => undefined
   native = module
-  const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh })
+  const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh, isPad: isPadDevice(), eventAdded })
   bridge = made
   let away = true
   let retry: ReturnType<typeof setTimeout> | null = null
@@ -110,7 +147,8 @@ export const heldCommands = {
     listeners.add(fn)
     return () => void listeners.delete(fn)
   },
-  add: (id: string): Promise<{ done: boolean; sentence: string }> => bridge?.addHeld(id) ?? Promise.resolve({ done: false, sentence: SAY.failed }),
+  /** `step` is the `next` of the answer before, when the person has read it. */
+  add: (id: string, step?: HeldStep): ReturnType<CommandBridge['addHeld']> => bridge?.addHeld(id, step, held.find((h) => h.id === id)?.event) ?? Promise.resolve({ done: false, sentence: SAY.failed }),
   discard(id: string): void {
     native?.discard(id)
     refresh()

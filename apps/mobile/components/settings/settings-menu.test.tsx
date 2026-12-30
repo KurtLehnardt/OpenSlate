@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   kroger: false,
   ai: false,
   pad: true,
+  os: 'ios',
+  version: '17.5',
   params: {} as { category?: string },
   canGoBack: false,
   push: [] as string[],
@@ -28,6 +30,14 @@ vi.mock('react-native', async () => {
   const { reactNativeMock } = await import('../testing/rn-dom-mock')
   return {
     ...reactNativeMock,
+    Platform: {
+      get OS() {
+        return state.os
+      },
+      get Version() {
+        return state.version
+      },
+    },
     ScrollView: reactNativeMock.View,
     Keyboard: { dismiss: () => {} },
     // The DOM element stands in for the native node, so a test can see which element got VoiceOver focus.
@@ -165,6 +175,8 @@ beforeEach(() => {
   state.split = false
   state.kroger = false
   state.pad = true
+  state.os = 'ios'
+  state.version = '17.5'
   state.params = {}
   state.canGoBack = false
   state.push = []
@@ -241,7 +253,7 @@ describe('More: categories', () => {
     expect(conditional.map((i) => i.route)).toEqual(['/settings/sharing'])
   })
 
-  it('the Labs Kroger row keeps its condition (useKrogerGroceryRow), and it, the AI row, Household sharing and Today screen are the only conditional rows', () => {
+  it('the Labs Kroger row keeps its condition (useKrogerGroceryRow), and it, the AI row, Household sharing and Today screen and Siri are the only conditional rows', () => {
     state.kroger = false
     const hidden = reachableRows()
     expect(hidden.has('Grocery store')).toBe(false)
@@ -252,9 +264,9 @@ describe('More: categories', () => {
 
     const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.krogerLabs)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/grocery'])
-    // Every other row is shown whatever the device: only the Kroger, AI, sharing and Today rows have a condition.
+    // Every other row is shown whatever the device: only the Kroger, AI, sharing, Today and Siri rows have a condition.
     const keys = new Set(menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).flatMap((i) => Object.keys(i)))
-    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['aiLabs', 'householdSync', 'iPadOnly', 'krogerLabs'])
+    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['aiLabs', 'householdSync', 'iPadOnly', 'krogerLabs', 'siri'])
   })
 
   it('the Labs row "AI with your own key" is listed only while useAiSettingsRow() allows it', () => {
@@ -273,6 +285,17 @@ describe('More: categories', () => {
     expect(reachableRows().has('Today screen')).toBe(false)
     const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.iPadOnly)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/today'])
+  })
+
+  it('Siri is listed under Tasks & meals from iOS 17 on, and not before it or on Android', () => {
+    expect(reachableRows().get('Siri')).toEqual({ route: '/settings/siri', category: 'Tasks & meals' })
+    state.version = '16.7'
+    expect(reachableRows().has('Siri')).toBe(false)
+    state.os = 'android'
+    state.version = '35'
+    expect(reachableRows().has('Siri')).toBe(false)
+    const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.siri)
+    expect(conditional.map((i) => i.route)).toEqual(['/settings/siri'])
   })
 
   it('rows keep their subtitles as VoiceOver hints, live ones filled in', () => {
@@ -427,7 +450,7 @@ describe('More: split layout', () => {
     state.kroger = false
     const off = mount(createElement(MoreScreen))
     off.act(() => button(masterOf(off.host), 'Tasks & meals').click())
-    expect(labels(masterOf(off.host))).toEqual(['Back to More', 'Routines', 'Meal planning', 'Meal categories', 'Recipe ideas', 'All recipes'])
+    expect(labels(masterOf(off.host))).toEqual(['Back to More', 'Routines', 'Meal planning', 'Meal categories', 'Recipe ideas', 'All recipes', 'Siri'])
     off.unmount()
 
     state.kroger = true

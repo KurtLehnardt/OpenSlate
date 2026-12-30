@@ -32,6 +32,8 @@ export interface SettingsItem {
   householdSync?: boolean
   /** Shown on iPads only. */
   iPadOnly?: boolean
+  /** Shown only where the Siri actions exist: iOS 17 or later (lib/settings/siri.ts). */
+  siri?: boolean
 }
 
 export interface SettingsCategory {
@@ -99,6 +101,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       { label: 'Meal categories', subtitle: 'Names, colours and which ones show', route: '/settings/meal-categories' },
       { label: 'Recipe ideas', subtitle: 'Suggestions for dinner', route: '/settings/recipe-ideas' },
       { label: 'All recipes', subtitle: 'Find, edit and add recipes', route: '/recipe' },
+      { label: 'Siri', subtitle: 'Add to and hear your groceries', route: '/settings/siri', siri: true },
       // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
       { label: 'Grocery store', subtitle: 'Kroger cart (Labs)', route: '/settings/grocery', krogerLabs: true },
       // Labs: while the AI switch is on, and while a key is still saved after it was turned off.
@@ -159,15 +162,18 @@ export interface ItemContext {
   /** The build has household sync (components/sync/syncStore.ts). */
   householdSyncRow: boolean
   isPad: boolean
+  /** This device has the Siri actions. */
+  siriRow: boolean
 }
 
-/** A category's rows as this device shows them: live subtitles filled in, the Labs, sharing and iPad rows only where allowed. */
+/** A category's rows as this device shows them: live subtitles filled in, the Labs, sharing, iPad and Siri rows only where allowed. */
 export function visibleItems(category: SettingsCategory, ctx: ItemContext): SettingsItem[] {
   return category.items
     .filter((item) => !item.krogerLabs || ctx.krogerGroceryRow)
     .filter((item) => !item.aiLabs || ctx.aiRow)
     .filter((item) => !item.householdSync || ctx.householdSyncRow)
     .filter((item) => !item.iPadOnly || ctx.isPad)
+    .filter((item) => !item.siri || ctx.siriRow)
     .map((item) => {
       if (item.live === 'member') return { ...item, subtitle: ctx.memberName }
       if (item.live === 'household') return { ...item, subtitle: ctx.householdName }

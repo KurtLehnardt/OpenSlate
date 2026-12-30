@@ -1,6 +1,6 @@
 /** What the dinner tile says, and what the agenda leaves out for it (docs/specs/today-screen.md 3.3, 3.4). */
 import { describe, expect, it } from 'vitest'
-import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
+import type { CalendarEventData } from '../calendar-event'
 import { dinnerEvents, sidesLine } from './dinner'
 
 const event = (more: Partial<CalendarEventData>): CalendarEventData => ({ id: 'e', title: 'x', start_time: '2027-05-13T18:00:00', all_day: false, ...more })
@@ -67,6 +67,7 @@ describe('sidesLine', () => {
     expect(sidesLine([['Lasagna']])).toBeNull()
     expect(sidesLine([['Lasagna', 'green salad']])).toBe('with green salad')
     expect(sidesLine([['Soup', 'fruit', 'bread', 'cheese']])).toBe('with fruit, 2 more')
+    expect(sidesLine([['Soup', 'fruit', 'bread', 'cheese']], ', and ')).toBe('with fruit, and 2 more')
   })
 
   it('says "with" only within one meal', () => {

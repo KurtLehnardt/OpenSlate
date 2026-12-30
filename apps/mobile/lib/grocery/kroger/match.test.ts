@@ -108,7 +108,96 @@ describe('plain list items keep the shopper\'s variant', () => {
   })
 })
 
+describe('a plain count in front comes off', () => {
+  it.each([
+    ['7 potatoes', 'potatoes'],
+    ['2 sweet potatoes', 'sweet potatoes'],
+    ['1 onion', 'onion'],
+    ['12 eggs', 'eggs'],
+    ['\u00bd cucumber', 'cucumber'],
+    ['1\u00bd lemons', 'lemons'],
+    ['1 1/2 lemons', 'lemons'],
+    ['2-3 carrots', 'carrots'],
+    ['2 to 3 carrots', 'carrots'],
+    ['3 large eggs', 'eggs'],
+    ['1 dozen eggs', 'eggs'],
+    ['2x eggs', 'eggs'],
+    ['eggs x2', 'eggs'],
+    ['2 carrots, peeled', 'carrots'],
+    ['1 onion (diced)', 'onion'],
+    ['8 AA batteries', 'aa batteries'],
+    ['2 2% milk', '2% milk'],
+  ])('%s -> %s', (text, term) => {
+    expect(searchTermFor(text)).toBe(term)
+  })
+})
+
+describe('lines the app writes to the list from recipes and week plans', () => {
+  it.each([
+    ['48 tbsp unsalted butter', 'unsalted butter'],
+    ['2 sweet potatoes', 'sweet potatoes'],
+    ['1 1/2 lb baby potatoes', 'baby potatoes'],
+    ['13 cups whole milk', 'whole milk'],
+    ['1 1/8 cups flour', 'flour'],
+    ['salt, to taste', 'salt'],
+    ['salt (to taste)', 'salt'],
+    ['black pepper to taste', 'black pepper'],
+    ['parsley, for garnish (optional)', 'parsley'],
+  ])('%s -> %s', (text, term) => {
+    expect(searchTermFor(text)).toBe(term)
+  })
+})
+
+describe('a number that belongs to the name stays', () => {
+  it.each([
+    '7 Up',
+    '7up',
+    '7-Up',
+    '5 Gum',
+    '3 Musketeers',
+    '100 Grand',
+    '5 hour energy',
+    '5-hour energy',
+    '2% milk',
+    '4 C batteries',
+    '2 liter Coke',
+    '24 pack water',
+    '9 volt battery',
+    '409 cleaner',
+    '1000 island dressing',
+    '57 sauce',
+    '00 flour',
+    '12 grain bread',
+    '2 percent milk',
+    '1 a day vitamins',
+    '2 x 4 lumber',
+  ])('%s', (text) => {
+    expect(searchTermFor(text)).toBe(text)
+    expect(typedTerm(text)).toBe(text)
+  })
+})
+
+describe('a plain count the shopper typed', () => {
+  it.each([
+    ['7 potatoes', 'potatoes'],
+    ['7 Potatoes', 'Potatoes'],
+    ['3 large eggs', 'large eggs'],
+    ['eggs x2', 'eggs'],
+    ['7 Up x2', '7 Up'],
+    ['2 lbs ground beef', '2 lbs ground beef'],
+    // Too short without the count, so it goes out whole.
+    ['12 ox', '12 ox'],
+  ])('%s -> %s', (typed, term) => {
+    expect(typedTerm(typed)).toBe(term)
+  })
+})
+
 describe('ranking', () => {
+  it('does not count the number of "7 potatoes" as a wanted word', () => {
+    const russet = p({ upc: 'f', description: 'Russet Potatoes' })
+    const babyFood = p({ upc: 'b', description: 'Stage 7 Sweet Potatoes Baby Food' })
+    expect(rankProducts('7 potatoes', [russet, babyFood]).map((x) => x.upc)).toEqual(['f', 'b'])
+  })
   it('ranks a candy that holds the words below plain milk for "1 cup milk"', () => {
     const reeses = p({ upc: 'r', description: "Reese's Milk Chocolate Peanut Butter Cups", brand: "Reese's" })
     const milk = p({ upc: 'm', description: 'Vitamin D Whole Milk' })

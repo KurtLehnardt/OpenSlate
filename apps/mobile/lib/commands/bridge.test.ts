@@ -7,10 +7,18 @@ import { openNodeConnection } from '../db/testing/node-driver'
 import { fakeQueue, type FakeQueue } from './testing/native-queue'
 import type { Command, Envelope } from './types'
 
+const ios = vi.hoisted(() => ({ create: async (): Promise<string> => 'ek-1', created: 0, granted: true }))
+vi.mock('expo-calendar', () => ({
+  getCalendarPermissionsAsync: async () => ({ status: ios.granted ? 'granted' : 'denied', granted: ios.granted, canAskAgain: false }),
+  getCalendarsAsync: async () => [{ id: 'ek-work', title: 'Work', color: '#336699', allowsModifications: true, source: { id: 's', name: 'iCloud', type: 'caldav' } }],
+  createEventAsync: () => (ios.created++, ios.create()),
+}))
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
 
 const { createCommandBridge } = await import('./bridge')
 const { eraseAll, exportJson } = await import('../db/backup')
+const { KV_KEYS, kvSet } = await import('../db/kv')
+const { describeHeld } = await import('./held')
 const { restoreFlow } = await import('../backup/flows')
 
 const NOW = Date.parse('2026-12-29T15:00:00Z')
@@ -32,8 +40,9 @@ let beforeTx: (() => void) | null
 let open: () => Promise<Driver>
 let changed: ReturnType<typeof vi.fn<() => void>>
 let logged: string[]
+const eventAdded = vi.fn(async () => undefined)
 
-const bridge = () => createCommandBridge({ native: q, db: () => open(), busy: () => currentBackupJob() !== null, changed, now: () => NOW })
+const bridge = () => createCommandBridge({ native: q, db: () => open(), busy: () => currentBackupJob() !== null, changed, isPad: false, eventAdded, now: () => NOW })
 const items = async () => (await db.all<{ text: string }>('SELECT text FROM list_items ORDER BY sort_order, id')).map((r) => r.text)
 const places = () => q.files.map((f) => `${f.id.slice(-1)} ${f.place}`)
 const heard = () => q.said.map((s) => s.sentence)
@@ -68,6 +77,8 @@ beforeEach(async () => {
   await db.exec("INSERT INTO households (id, name) VALUES ('h1', 'Home')")
   q = fakeQueue()
   changed = vi.fn()
+  eventAdded.mockReset().mockResolvedValue(undefined)
+  Object.assign(ios, { create: async () => 'ek-1', created: 0, granted: true })
 })
 afterEach(() => {
   const job = currentBackupJob()
@@ -124,7 +135,7 @@ describe('a command from an intent', () => {
   })
 
   it('that cannot be understood, or waits for a person, stays where a person sees it', async () => {
-    await say(1, add(1, ' , '))
+    await say(1, add(1, 'milk '.repeat(500)))
     await say(2, add(2, 'milk', nineDaysAgo))
     expect(places()).toEqual(['1 aside', '2 ask'])
   })
@@ -336,10 +347,147 @@ describe('what a person decides', () => {
     expect((await bridge().addHeld(id(1))).done).toBe(true)
   })
 
+  it('nothing heard is said so, and leaves no file and no card', async () => {
+    for (const [n, said] of ['', '   ', ', and'].entries()) expect(await say(n + 1, add(n + 1, said)), said).toBe("I didn't hear what to add.")
+    expect(q.files).toEqual([])
+    expect(q.held()).toEqual([])
+  })
+
+  it.each<[object, string]>([
+    [{ text: '' }, "I didn't hear what to add."],
+    [{ text: ' , . ' }, "I didn't hear what to add."],
+    [{ text: 'and the' }, "What day is it?"],
+    [{ title: ' ', start: '2026-12-30T15:00' }, "I didn't hear what the event is called. What is it?"],
+  ])('an event without any words leaves no card either: %j', async (values, sentence) => {
+    expect(await say(1, text(1, { kind: 'event.add', ...values }))).toBe(sentence)
+    expect([q.files, q.held()]).toEqual([[], []])
+  })
+
+  it('an event with some words is still there for a person', async () => {
+    await say(1, text(1, { kind: 'event.add', text: 'tomorrow at three' }))
+    await say(2, text(2, { kind: 'event.add', text: 'Dentist' }))
+    expect(places()).toEqual(['1 ask', '2 ask'])
+  })
+
   it('a file that was changed into something else is set aside', async () => {
     q.put(id(1), 'null', 'ask')
     expect((await bridge().addHeld(id(1))).done).toBe(false)
     expect(places()).toEqual(['1 aside'])
+  })
+})
+
+describe('an event, which needs a yes', () => {
+  const DENTIST = { kind: 'event.add', text: 'Dentist tomorrow at three' }
+  const events = () => db.all('SELECT title, start_time FROM events')
+  const ADDED = [{ title: 'Dentist', start_time: '2026-12-30T15:00:00' }]
+  const CLOCK = { zone: 'America/New_York', format: '12h' as const }
+  /** The event that the card names. */
+  const shown = (n = 1, clock = CLOCK) => describeHeld(q.held().find((h) => h.id === id(n))!, NOW, clock).event
+  beforeEach(() => db.exec("UPDATE households SET timezone = 'America/New_York'"))
+  const useIos = async () => {
+    await kvSet(db, KV_KEYS.deviceCalendarSelected, JSON.stringify(['ek-work']))
+    await kvSet(db, KV_KEYS.deviceCalendarTarget, 'ek-work')
+  }
+
+  it('one that waited is asked about and not added, and Add on the card that names it is the yes', async () => {
+    q.put(id(1), text(1, DENTIST))
+    await bridge().drain()
+    expect([places(), await events()]).toEqual([['1 ask'], []])
+    expect(await bridge().addHeld(id(1), undefined, shown())).toEqual({ done: true, sentence: 'Added.' })
+    expect([q.files, await events()]).toEqual([[], ADDED])
+  })
+
+  it('when the card names another event than the one that would be added, the event is read out first', async () => {
+    q.put(id(1), text(1, { kind: 'event.add', title: 'Call', start: '2026-12-30T20:00:00Z' }), 'ask')
+    const b = bridge()
+    const first = await b.addHeld(id(1), undefined, shown(1, { ...CLOCK, zone: 'America/Denver' }))
+    expect(first).toEqual({ done: false, sentence: 'Call, tomorrow, Wednesday, December 30, at 3 PM. Shall I add it?', next: { confirmed: expect.any(String) } })
+    expect([places(), await events()]).toEqual([['1 ask'], []])
+    expect((await b.addHeld(id(1), first.next)).done).toBe(true)
+    expect(await events()).toHaveLength(1)
+  })
+
+  it('so it is when the card names none, and when there is more to say', async () => {
+    q.put(id(1), text(1, DENTIST), 'ask')
+    q.put(id(2), text(2, DENTIST, nineDaysAgo), 'ask')
+    expect(await bridge().addHeld(id(1))).toMatchObject({ done: false, next: {} })
+    const old = await bridge().addHeld(id(2), undefined, shown(2))
+    expect(old).toMatchObject({ done: false, sentence: 'Dentist, Monday, December 21, at 3 PM. That has already passed. Shall I add it?' })
+    expect(await events()).toEqual([])
+    expect((await bridge().addHeld(id(2), old.next, shown(2))).done).toBe(true)
+  })
+
+  it('a yes is only for the event that was read out', async () => {
+    q.put(id(1), text(1, { kind: 'event.add', title: 'Call', start: '2026-12-30T20:00:00Z' }), 'ask')
+    await db.exec("UPDATE households SET timezone = 'America/Denver'")
+    const first = await bridge().addHeld(id(1))
+    expect(first.sentence).toBe('Call, tomorrow, Wednesday, December 30, at 1 PM, Mountain Time. Shall I add it?')
+    await db.exec("UPDATE households SET timezone = 'America/New_York'")
+    // Also when the card has changed with it, and there is nothing more to say.
+    expect(await bridge().addHeld(id(1), first.next, shown())).toMatchObject({ done: false, sentence: 'Call, tomorrow, Wednesday, December 30, at 3 PM. Shall I add it?' })
+    expect(await events()).toEqual([])
+  })
+
+  it.each([{ title: 'Dentists' }, { start: '2026-12-30T14:00:00' }, { end: '2026-12-30T17:00:00' }, { allDay: true }])('the card has to name exactly the event: not %j', async (other) => {
+    q.put(id(1), text(1, DENTIST), 'ask')
+    expect((await bridge().addHeld(id(1), undefined, { ...shown()!, ...other })).done).toBe(false)
+    expect(await events()).toEqual([])
+  })
+
+  it('that goes into OpenSlate, because the calendar of iOS cannot be reached, says so first', async () => {
+    await useIos()
+    ios.granted = false
+    q.put(id(1), text(1, DENTIST), 'ask')
+    expect(await bridge().addHeld(id(1), undefined, shown())).toMatchObject({ done: false, sentence: expect.stringContaining('It goes into OpenSlate') })
+    expect(await events()).toEqual([])
+  })
+
+  it('one that may be there already is only added after the person was told to look', async () => {
+    await useIos()
+    q.put(id(1), text(1, DENTIST), 'ask')
+    ios.create = async () => { throw new Error('no') }
+    const first = await bridge().addHeld(id(1), undefined, shown())
+    expect(first).toEqual({ done: false, sentence: 'This may already be in your calendar. Please look there first. Add it again?', next: { confirmed: expect.any(String), allowStarted: true } })
+    ios.create = async () => 'ek-1'
+    // Without that step, as after a new start of the app, it is told again.
+    expect(await bridge().addHeld(id(1), undefined, shown())).toMatchObject({ done: false, next: { allowStarted: true } })
+    expect(ios.created).toBe(1)
+    expect(await bridge().addHeld(id(1), first.next, shown())).toEqual({ done: true, sentence: 'Added.' })
+    expect([ios.created, q.files]).toEqual([2, []])
+  })
+
+  it('that went into a calendar of iOS is not called busy when a backup begins before the note', async () => {
+    await useIos()
+    q.put(id(1), text(1, DENTIST), 'ask')
+    ios.create = async () => {
+      tryStartBackupJob('backup')
+      return 'ek-1'
+    }
+    expect(await bridge().addHeld(id(1), undefined, shown())).toEqual({ done: true, sentence: 'Added.' })
+    expect(ios.created).toBe(1)
+  })
+
+  it('plans the reminders after the answer and before the time from iOS ends, and nothing else does', async () => {
+    const order: string[] = []
+    q.put(id(1), text(1, DENTIST), 'ask')
+    const [finish, endWork] = [q.finish, q.endWork]
+    q.finish = (...args) => (order.push('answer'), finish(...args))
+    q.endWork = (n) => (order.push('end'), endWork(n))
+    eventAdded.mockImplementation(async () => void order.push('reminders'))
+    await bridge().addHeld(id(1))
+    expect(order).toEqual(['answer', 'end'])
+    order.length = 0
+    await bridge().addHeld(id(1), undefined, shown())
+    expect(order).toEqual(['answer', 'end', 'answer', 'reminders', 'end'])
+    await say(2, add(2, 'milk'))
+    expect(eventAdded).toHaveBeenCalledTimes(1)
+  })
+
+  it('reminders that fail, or never end, change nothing', async () => {
+    q.put(id(1), text(1, DENTIST), 'ask')
+    eventAdded.mockRejectedValue(new Error('no'))
+    expect((await bridge().addHeld(id(1), undefined, shown())).done).toBe(true)
+    expect(q.working.size).toBe(0)
   })
 })
 

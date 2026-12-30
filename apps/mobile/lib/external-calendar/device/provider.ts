@@ -1,18 +1,17 @@
 /**
  * The device provider (R4): events of the selected iPad calendars, read live
  * from EventKit for the asked range. Nothing is stored. `createDeviceProvider`
- * takes its four reads as dependencies so it can be tested without the native
- * module.
+ * takes its four reads as dependencies (../create-providers.ts), so it can be
+ * tested without the native module.
  */
-import * as Calendar from 'expo-calendar'
-import { getDb } from '../../db/client'
+import type * as Calendar from 'expo-calendar'
 import { calTrace, rangeDays } from '../../calendar-trace'
 import type { ExternalEvent, ExternalEventProvider } from '../types'
-import { loadDeviceCalendars, type DeviceCalendar } from './calendars'
+import type { DeviceCalendar } from './calendars'
 import { encodeEventRef } from './event-ref'
 import { mapDeviceEvent } from './map-event'
-import { getCalendarAccess, type CalendarAccess } from './permission'
-import { loadDeviceSettings, type DeviceCalendarSettings } from './settings'
+import type { CalendarAccess } from './permission'
+import type { DeviceCalendarSettings } from './settings'
 
 export interface DeviceProviderDeps {
   access(): Promise<CalendarAccess>
@@ -63,10 +62,3 @@ export function createDeviceProvider(deps: DeviceProviderDeps): ExternalEventPro
     routeFor: (event) => `/event/${encodeURIComponent(encodeEventRef({ eventId: event.eventId, start: event.start.toISOString() }))}`,
   }
 }
-
-export const deviceProvider = createDeviceProvider({
-  access: getCalendarAccess,
-  calendars: loadDeviceCalendars,
-  settings: async () => loadDeviceSettings(await getDb()),
-  events: (ids, start, end) => Calendar.getEventsAsync(ids, start, end),
-})

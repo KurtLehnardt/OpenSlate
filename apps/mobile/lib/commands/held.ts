@@ -1,7 +1,13 @@
 /** The words for the commands that a person has to see in the app: what to decide about, and what can never be done. */
+import { DEFAULT_TIME_FORMAT, type TimeFormatPreference } from '../dates'
+import { usableZone } from '../taskDay'
+import { toWallClock } from '../wallclock'
 import { readEnvelope } from './envelope'
-import { countToHear, cutText, joinSpoken, SPOKEN_NAMES, spokenName } from './sentences'
+import { meant, real, understandEvent } from './event-said'
+import { countToHear, cutText, isCut, joinSpoken, SPOKEN_NAMES, spokenName } from './sentences'
 import { splitItems } from './split'
+import { spokenWhen } from './spoken-time'
+import type { EventDraft } from './types'
 
 /** A command that was held back, as the native queue lists it. Without `text` the file could not be read. */
 export interface HeldFile {
@@ -17,11 +23,19 @@ export interface HeldCommand {
   when: string | null
   /** It can still be added. Otherwise it can only be taken off the screen. */
   canAdd: boolean
+  /** The event that the question names. */
+  event?: EventDraft
 }
 
-/** What was said, whatever the command is: its first text. */
+/** The household's time zone and how this device writes times. Without it, what the command says and the usual form. */
+export interface HeldClock {
+  zone: string
+  format: TimeFormatPreference
+}
+
+/** What was said, whatever the command is: the words of an event, or its first text. */
 function saidIn(command: Record<string, unknown>): string | null {
-  const text = Object.entries(command).find(([key, value]) => key !== 'kind' && typeof value === 'string' && value.trim() !== '')?.[1]
+  const text = command.kind === 'event.add' ? (command.text ?? command.title) : Object.entries(command).find(([key, value]) => key !== 'kind' && typeof value === 'string' && value.trim() !== '')?.[1]
   return typeof text === 'string' ? cutText(text) || null : null
 }
 
@@ -44,29 +58,55 @@ function daysAgo(createdAt: unknown, now: number): string | null {
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
 }
 
-function question(file: HeldFile, raw: Record<string, unknown>): string | null {
+/** An event with its day and its time. null when something was not said: then nothing can be added with a tap. */
+function eventQuestion(command: Record<string, unknown>, said: { createdAt: string; timeZone: string }, clock: HeldClock | null, now: number): Asked | null {
+  const zone = usableZone(new Date(now), clock?.zone ?? said.timeZone)
+  const understood = understandEvent(command)
+  if (!understood.ok) return null
+  const what = meant(understood.wanted, { zone, timeZone: said.timeZone, said: toWallClock(new Date(said.createdAt), zone) })
+  if ('unclear' in what || isCut(what.event.title)) return null
+  const event = real(what.event, zone)
+  const today = toWallClock(new Date(now), zone).slice(0, 10)
+  return { question: `Add ${cutText(event.title)}, ${spokenWhen(event.start, what.endSaid ? event.end : null, event.allDay, today, clock?.format ?? DEFAULT_TIME_FORMAT)}?`, event }
+}
+
+interface Asked {
+  question: string
+  event?: EventDraft
+}
+
+function ask(file: HeldFile, raw: Record<string, unknown>, clock: HeldClock | null, now: number): Asked | null {
   const read = readEnvelope(file.text)
   if (file.place !== 'ask' || !read.ok) return null
   const { command } = read.envelope
-  if (command.kind !== 'grocery.add' || typeof command.items !== 'string') return `Add “${saidIn(raw) ?? '…'}”?`
+  if (command.kind === 'event.add') return eventQuestion(command, read.envelope, clock, now)
+  if (command.kind !== 'grocery.add' || typeof command.items !== 'string') return { question: `Add “${saidIn(raw) ?? '…'}”?` }
   const items = splitItems(command.items)
   const more = items.length - SPOKEN_NAMES
   const names = joinSpoken([...items.slice(0, SPOKEN_NAMES).map(spokenName), ...(more > 0 ? [`${more} more`] : [])])
   const count = countToHear(items, names)
-  return count ? `Add ${count}: ${names}?` : `Add ${names}?`
+  return { question: count ? `Add ${count}: ${names}?` : `Add ${names}?` }
 }
 
-export function describeHeld(file: HeldFile, now: number): HeldCommand {
+/** A question is over when it was not answered, so these are only seen when a file was left behind. */
+const NOT_ANSWERED: Record<string, string> = {
+  'agenda.read': 'A question about today was not answered.',
+  'dinner.read': 'A question about dinner was not answered.',
+}
+
+export function describeHeld(file: HeldFile, now: number, clock: HeldClock | null = null): HeldCommand {
   const envelope = parsed(file.text)
   const command = typeof envelope.command === 'object' && envelope.command !== null ? (envelope.command as Record<string, unknown>) : {}
-  const asked = question(file, command)
+  const notAnswered = NOT_ANSWERED[String(command.kind)]
+  const asked = notAnswered ? null : ask(file, command, clock, now)
   const said = saidIn(command)
   const when = daysAgo(envelope.createdAt, now)
   return {
     id: file.id,
-    question: asked ?? (said ? `This could not be added: “${said}”` : 'Something you said could not be read.'),
+    question: asked?.question ?? notAnswered ?? (said ? `This could not be added: “${said}”` : 'Something you said could not be read.'),
     when: when && `You said this ${when}.`,
     canAdd: asked !== null,
+    ...(asked?.event && { event: asked.event }),
   }
 }
 

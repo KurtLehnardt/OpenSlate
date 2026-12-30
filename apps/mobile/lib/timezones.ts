@@ -206,8 +206,8 @@ function timeZoneNameOf(parts: readonly { type: string; value: string }[]): stri
     .join('')
 }
 
-function buildLabel(zone: string, now: Date): string {
-  const base = prettyZone(zone)
+/** "Mountain Time", or null when this runtime has no words for the zone. */
+function zoneWords(zone: string, now: Date): string | null {
   for (const style of ['longGeneric', 'long'] as const) {
     try {
       const parts = new Intl.DateTimeFormat('en-US', {
@@ -215,13 +215,21 @@ function buildLabel(zone: string, now: Date): string {
         timeZoneName: style as Intl.DateTimeFormatOptions['timeZoneName'],
       }).formatToParts(now)
       const name = genericName(timeZoneNameOf(parts))
-      if (name) return `${base} (${name})`
+      if (name) return name
     } catch {
       // Style unsupported (older Hermes) or zone invalid: try the next / fall back.
     }
   }
-  return base
+  return null
 }
+
+function buildLabel(zone: string, now: Date): string {
+  const name = zoneWords(zone, now)
+  return name ? `${prettyZone(zone)} (${name})` : prettyZone(zone)
+}
+
+/** The zone within a spoken sentence: "Mountain Time", or "Denver time" when this runtime has no words for it. */
+export const spokenZone = (zone: string, at: Date): string => zoneWords(zone, at) ?? `${prettyZone(zone.split('/').pop()!)} time`
 
 /**
  * "America/Denver (Mountain Time)": the zone name with underscores as spaces

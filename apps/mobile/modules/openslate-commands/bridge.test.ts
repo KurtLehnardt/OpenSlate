@@ -212,6 +212,14 @@ const COMMANDS = `${TOOLS}
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { Thread.sleep(forTimeInterval: 0.4) }
     print("SAID \\(await corn.answer(on: bridge, locked: true, limit: 5, start: {}))")
 
+    // An event waits for a yes, and only one with a yes is added when the app opens.
+    bridge.attach(js) { seen.add($0) }
+    for values in [["text": "x"], ["text": "x", "confirmed": "y"]] {
+      let event = SpokenCommand("event.add", values, adds: true)
+      print("SAID \\(await event.answer(on: bridge, locked: true, limit: 0.1, start: {}))")
+      _ = queue.clear([event.id])
+    }
+
     // Before the first unlock nothing can be opened.
     chmod(root.appendingPathComponent("probe").path, 0)
     var started = false
@@ -348,6 +356,8 @@ describe.skipIf(!mac)(mac ? 'the native side, on this Mac' : 'the native side: s
       "OpenSlate didn't answer. Nothing was changed.",
       SAY.saved,
       SAY.saved,
+      SAY.saved,
+      SAY.savedToAsk,
       SAY.saved,
       'Please unlock your device once, then ask again.',
     ])
