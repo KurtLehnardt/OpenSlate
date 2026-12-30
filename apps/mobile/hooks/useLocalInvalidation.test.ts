@@ -65,7 +65,7 @@ describe('planInvalidation (local table -> query keys)', () => {
   })
 
   it('refreshes HouseholdContext when kv changes (current member, onboarding)', () => {
-    expect(planInvalidation(['kv'])).toEqual({ keys: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always', 'calendar-display', 'text-display', 'keep-screen-on', 'today-device', 'today-tiles', 'recipe-ideas'], household: true })
+    expect(planInvalidation(['kv'])).toEqual({ keys: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars', 'task-time-blocks', 'weather', 'device-mode', 'countdowns-always', 'calendar-display', 'text-display', 'keep-screen-on', 'today-device', 'today-tiles', 'recipe-ideas', 'commands-out-loud'], household: true })
   })
 
   it('has a key family for pantry_items', () => {
@@ -148,7 +148,7 @@ describe('createInvalidationBatcher (the hook flush)', () => {
     expect(plans).toEqual([]) // nothing yet: the listener only collects
     await Promise.resolve()
     expect(plans).toHaveLength(1)
-    expect([...plans[0].keys].sort()).toEqual(['calendar-display', 'countdowns-always', 'device-calendars', 'device-mode', 'external-events', 'keep-screen-on', 'list-detail', 'lists', 'recipe-ideas', 'screensaver-settings', 'sleep-settings', 'task-time-blocks', 'text-display', 'time-format', 'today-device', 'today-tiles', 'weather'])
+    expect([...plans[0].keys].sort()).toEqual(['calendar-display', 'commands-out-loud', 'countdowns-always', 'device-calendars', 'device-mode', 'external-events', 'keep-screen-on', 'list-detail', 'lists', 'recipe-ideas', 'screensaver-settings', 'sleep-settings', 'task-time-blocks', 'text-display', 'time-format', 'today-device', 'today-tiles', 'weather'])
     expect(plans[0].household).toBe(true)
   })
 

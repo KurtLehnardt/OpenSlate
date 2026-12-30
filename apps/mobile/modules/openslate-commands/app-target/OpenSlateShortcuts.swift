@@ -27,6 +27,36 @@ struct OpenSlateShortcuts: AppShortcutsProvider {
       shortTitle: "Read Groceries",
       systemImageName: "list.bullet"
     )
+    AppShortcut(
+      intent: AddEventIntent(),
+      phrases: [
+        "Add an event in \(.applicationName)",
+        "Add an event to \(.applicationName)",
+        "Create an event in \(.applicationName)",
+      ],
+      shortTitle: "Add an Event",
+      systemImageName: "calendar.badge.plus"
+    )
+    AppShortcut(
+      intent: ReadTodayIntent(),
+      phrases: [
+        "What's on today in \(.applicationName)",
+        "What's happening today in \(.applicationName)",
+        "What's on the calendar today in \(.applicationName)",
+      ],
+      shortTitle: "What's on Today",
+      systemImageName: "calendar"
+    )
+    AppShortcut(
+      intent: ReadDinnerIntent(),
+      phrases: [
+        "What's for dinner in \(.applicationName)",
+        "What's for dinner tonight in \(.applicationName)",
+        "What are we having for dinner in \(.applicationName)",
+      ],
+      shortTitle: "What's for Dinner",
+      systemImageName: "fork.knife"
+    )
     // The config plugin takes these lines out of a build without OPENSLATE_TEST_INTENT=1 (../app.plugin.js).
     // test-intent:begin
     AppShortcut(

@@ -22,9 +22,16 @@ public struct SpokenCommand {
     static let noAnswer = "OpenSlate didn't answer. Nothing was changed."
     static let unsure = "I'm not sure that worked. Please check in OpenSlate."
     static let locked = "Please unlock your device once, then ask again."
+    /// After a no.
+    static let notAdded = "OK, I didn't add it."
+    /// "Change it" where the app cannot be opened, as from a HomePod. The card in the app has a button for it.
+    static let openToChange = "Please open OpenSlate to change it."
+    static let opened = "Here it is."
   }
 
+  /// The same in every step of a conversation, and so is the time: "tomorrow" is the day after the one when it was said.
   let id = UUID().uuidString
+  let createdAt = Date()
   let kind: String
   let values: [String: Any]
   let adds: Bool
@@ -39,18 +46,15 @@ public struct SpokenCommand {
     self.source = source
   }
 
-  /// Something that a person has to confirm and has not confirmed yet (lib/commands/rules.ts, `confirm`).
-  private var asks: Bool { kind == "event.add" && !(values["confirmed"] is String) }
-
-  /// The Envelope of lib/commands/types.ts, as JSON.
-  func envelope(locked: Bool?, now: Date = Date()) -> String? {
-    var command = values
+  /// The Envelope of lib/commands/types.ts, as JSON. `more` are values of this step.
+  func envelope(locked: Bool?, with more: [String: Any] = [:]) -> String? {
+    var command = values.merging(more) { _, new in new }
     command["kind"] = kind
     let envelope: [String: Any] = [
       "version": 1,
       "id": id,
       "command": command,
-      "createdAt": ISO8601DateFormatter().string(from: now),
+      "createdAt": ISO8601DateFormatter().string(from: createdAt),
       "timeZone": TimeZone.current.identifier,
       "source": source.rawValue,
       "locked": locked.map { $0 as Any } ?? NSNull(),
@@ -60,29 +64,72 @@ public struct SpokenCommand {
     return String(data: data, encoding: .utf8)
   }
 
+  /// Whether this device is locked. iOS tells it by the files that it protects while the device is locked. Nil when that
+  /// is not known, which the command layer takes for locked (placeOf in lib/commands/rules.ts).
+  @MainActor
+  static func isLocked() -> Bool? {
+    #if canImport(UIKit)
+      return !UIApplication.shared.isProtectedDataAvailable
+    #else
+      return nil
+    #endif
+  }
+
   /// `start` starts JavaScript when it does not run yet (AppDelegate.startReactHost).
   @MainActor
   public func answer(limit: TimeInterval = SpokenCommand.limit, start: @MainActor () -> Void) async -> String {
-    var locked: Bool?
-    #if canImport(UIKit)
-      locked = !UIApplication.shared.isProtectedDataAvailable
-    #endif
-    return await answer(on: .shared, locked: locked, limit: limit, start: start)
+    await answer(on: .shared, locked: Self.isLocked(), limit: limit, start: start)
   }
 
   @MainActor
   func answer(on bridge: CommandBridge, locked: Bool?, limit: TimeInterval, start: @MainActor () -> Void) async -> String {
+    var saved = false
+    switch await send(.first, saved: &saved, on: bridge, locked: locked, limit: limit, start: start) {
+    case .says(let sentence), .asks(let sentence, _): return sentence
+    }
+  }
+
+  /// What came of one step: something to say, which is the end, or something to ask a person.
+  enum Step: Equatable { case says(String), asks(String, CommandQuestion) }
+
+  /// Which step it is, for the file in the queue. `more` are the values that it adds to the command.
+  enum Turn {
+    case first
+    /// A question was answered. The file still waits for a person.
+    case answer
+    /// A person said yes. From now on the file may be done without another question.
+    case yes
+  }
+
+  /// Hands the command to JavaScript once, and waits. Every step is a run of its own, with the same id and the same time.
+  /// `saved` is whether the first step could save a file. One that is gone later was taken away by somebody.
+  @MainActor
+  func send(_ turn: Turn, with more: [String: Any] = [:], saved: inout Bool, on bridge: CommandBridge, locked: Bool?, limit: TimeInterval, start: @MainActor () -> Void) async -> Step {
     // JavaScript is not even started then: it would find a database that it cannot open.
-    guard bridge.queue.isReadable() else { return Say.locked }
-    guard let envelope = envelope(locked: locked) else { return Say.noAnswer }
+    guard bridge.queue.isReadable() else { return .says(Say.locked) }
+    guard let envelope = envelope(locked: locked, with: more) else { return .says(Say.noAnswer) }
     // In this order: a pass over the queue that finds the file must also find that it is in the hands of this run.
     let request = bridge.begin(id, payload: envelope)
-    if adds { _ = bridge.queue.add(id, envelope) }
+    /// Without a yes in the file, an event is not added when the app opens. A person is asked then.
+    var later = kind == "event.add" && !(values["confirmed"] is String) ? Say.savedToAsk : Say.saved
+    switch turn {
+    case .first: saved = adds && bridge.queue.add(id, envelope)
+    case .answer: _ = bridge.queue.replace(id, envelope, to: .ask)
+    case .yes:
+      switch bridge.queue.replace(id, envelope, to: .waiting) {
+      case .stored: later = Say.saved
+      case .failed: break
+      // Somebody added or discarded it on the card in the meantime, or the data of the app was replaced. JavaScript still
+      // says what became of it, but nothing is written.
+      case .gone: if saved { bridge.forbid(request) }
+      }
+    }
     start()
     switch await bridge.ask(request, limit: limit) {
-    case .answered(let sentence): return sentence
-    case .unsure: return Say.unsure
-    case .timedOut(let saved), .failed(_, let saved): return !saved ? Say.noAnswer : asks ? Say.savedToAsk : Say.saved
+    case .answered(let sentence): return .says(sentence)
+    case .asks(let sentence, let question): return .asks(sentence, question)
+    case .unsure: return .says(Say.unsure)
+    case .timedOut(let waits), .failed(_, let waits): return .says(waits ? later : Say.noAnswer)
     }
   }
 }

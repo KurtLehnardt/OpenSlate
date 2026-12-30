@@ -5,6 +5,7 @@ import { Text } from '../ui/Text'
 import type { HeldStep } from '../../lib/commands/bridge'
 import type { HeldCommand } from '../../lib/commands/held'
 import { heldCommands } from './commandRuntime'
+import { eventToChange } from './eventToChange'
 
 /**
  * What was said to Siri and needs a person: something that is old or that a rule stopped ("Add milk?", with Add and
@@ -52,6 +53,7 @@ function HeldCard({ command, more = 0, inList = false }: { command: HeldCommand;
     AccessibilityInfo.announceForAccessibility(sentence)
   }
 
+  const { id, event } = command
   const details = [problem?.text ?? command.when, more > 0 ? `${more} more after this.` : null]
   const button = (label: string, color: string, onPress: () => void) => (
     <TouchableOpacity style={styles.action} onPress={onPress} disabled={busy} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy }}>
@@ -66,6 +68,7 @@ function HeldCard({ command, more = 0, inList = false }: { command: HeldCommand;
       </View>
       <View style={styles.actions}>
         {command.canAdd ? button('Discard', colors.textSecondary, () => heldCommands.discard(command.id)) : null}
+        {command.canAdd && event ? button('Change', colors.textSecondary, () => eventToChange.set({ id, event })) : null}
         {command.canAdd ? button('Add', accent, () => void add()) : button('OK', accent, () => heldCommands.discard(command.id))}
       </View>
     </View>

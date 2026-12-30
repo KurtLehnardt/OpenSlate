@@ -10,9 +10,11 @@ import { SAY } from '../../lib/commands/sentences'
 const MODULE_DIR = join(import.meta.dirname)
 const REQUIRED = [
   'app.plugin.js',
+  'app-target/EventIntents.swift',
   'app-target/GroceryIntents.swift',
   'app-target/OpenSlateShortcuts.swift',
   'app-target/OpenSlateTestIntent.swift',
+  'app-target/TodayIntents.swift',
   'expo-module.config.json',
   'index.ts',
   'ios/CommandBridge.swift',
@@ -20,6 +22,7 @@ const REQUIRED = [
   'ios/OpenSlateCommands.podspec',
   'ios/OpenSlateCommandsModule.swift',
   'ios/SpokenCommand.swift',
+  'ios/SpokenEvent.swift',
 ]
 const read = (file: string): string => readFileSync(join(MODULE_DIR, file), 'utf8')
 const code = (file: string): string => read(file).replace(/^\s*\/\/.*$/gm, '')
@@ -71,6 +74,7 @@ describe('openslate-commands native files', () => {
       expect(code(`ios/${file}`), file).not.toMatch(/\b(?:print|NSLog|os_log|debugPrint|dump|fatalError|precondition|assert)\s*\(|\bLogger\b/)
     }
     expect(read('ios/SpokenCommand.swift')).toContain(`static let saved = ${JSON.stringify(SAY.saved)}`)
+    expect(read('ios/SpokenCommand.swift')).toContain(`static let savedToAsk = ${JSON.stringify(SAY.savedToAsk)}`)
   })
 
   it('no intent is in the pod: iOS reads them from the main app target only', () => {
@@ -79,7 +83,7 @@ describe('openslate-commands native files', () => {
     }
   })
 
-  it('every type in the app target starts only on iOS 17 or later, and no intent opens the app or needs an unlocked device', () => {
+  it('every type in the app target starts only on iOS 17 or later, and every intent runs without a screen and on a locked device', () => {
     for (const file of readdirSync(join(MODULE_DIR, 'app-target'), { recursive: true })) {
       const swift = code(`app-target/${file}`)
       const types = swift.match(/^(struct|enum|class|actor|extension) .*$/gm) ?? []
@@ -99,6 +103,29 @@ describe('openslate-commands native files', () => {
     expect(groceries).toContain('SpokenCommand("grocery.read", adds: false)')
     expect(groceries).toContain('requestValueDialog: "What should I add?"')
     expect(groceries).not.toMatch(/CommandBridge|CommandQueue/)
+    const today = code('app-target/TodayIntents.swift')
+    expect(today).toContain('SpokenCommand("agenda.read", adds: false)')
+    expect(today).toContain('SpokenCommand("dinner.read", adds: false)')
+    expect(today).not.toMatch(/CommandBridge|CommandQueue|isProtectedDataAvailable/)
+  })
+
+  it('an event is only added through the conversation that reads it back, and only "Change it" brings the app to the front', () => {
+    const event = code('app-target/EventIntents.swift')
+    expect(event).toContain('SpokenEvent.add(event, asking: person,')
+    expect(event).toContain('requestValueDialog: "What and when?"')
+    expect(event).not.toMatch(/SpokenCommand|CommandBridge|CommandQueue|confirmed/)
+    const all = readdirSync(join(MODULE_DIR, 'app-target')).map((file) => code(`app-target/${file}`)).join('\n')
+    expect(all.match(/supportedModes/g)).toHaveLength(1)
+    expect(event).toContain('static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }')
+    expect(all.match(/continueInForeground/g)).toHaveLength(1)
+  })
+
+  it('the lock is read from iOS in one place, and what is not known is sent as not known', () => {
+    const command = code('ios/SpokenCommand.swift')
+    expect(command).toContain('return !UIApplication.shared.isProtectedDataAvailable')
+    expect(command).toMatch(/#else\s+return nil/)
+    expect(code('ios/SpokenEvent.swift')).toContain('locked: SpokenCommand.isLocked')
+    expect(command).toContain('locked: Self.isLocked()')
   })
 })
 
@@ -158,12 +185,12 @@ describe('the config plugin', () => {
   }
 
   it('takes the test intent out of a project that had it, and leaves the other intents and the framework', () => {
-    const intents = ['GroceryIntents.swift', 'OpenSlateShortcuts.swift']
+    const intents = ['GroceryIntents.swift', 'EventIntents.swift', 'TodayIntents.swift', 'OpenSlateShortcuts.swift']
     const project = emptyProject()
     plugin.addToAppTarget(project, 'OpenSlate', intents)
     const before = project.writeSync()
     expect(before).toMatch(/GroceryIntents\.swift in Sources/)
-    expect(before).toMatch(/OpenSlateShortcuts\.swift in Sources/)
+    for (const file of intents) expect(before).toContain(`${file} in Sources`)
     expect(before).toMatch(/AppIntents\.framework in Frameworks \*\/;? = \{[^\n]*Weak/)
     plugin.addToAppTarget(project, 'OpenSlate', [...intents, 'OpenSlateTestIntent.swift'])
     expect(project.writeSync()).toMatch(/OpenSlateTestIntent\.swift in Sources/)
@@ -185,19 +212,19 @@ describe('the config plugin', () => {
       await mod({ ...config, modRequest: { platform: 'ios', modName: 'dangerous', platformProjectRoot: root, projectName: 'OpenSlate' }, modResults: {} })
       return readdirSync(join(root, 'OpenSlate'), { recursive: true }).sort()
     }
-    const always = ['AppDelegate.swift', 'GroceryIntents.swift', 'OpenSlateShortcuts.swift']
+    const always = ['AppDelegate.swift', 'EventIntents.swift', 'GroceryIntents.swift', 'OpenSlateShortcuts.swift', 'TodayIntents.swift']
     const provider = () => readFileSync(join(root, 'OpenSlate/OpenSlateShortcuts.swift'), 'utf8')
     const plain = async () => {
       expect(await prebuild(false)).toEqual(always)
       expect(provider()).not.toMatch(/OpenSlateTestIntent|start test/)
-      expect(provider().match(/AppShortcut\(/g)).toHaveLength(2)
+      expect(provider().match(/AppShortcut\(/g)).toHaveLength(5)
     }
     await plain()
-    expect(await prebuild(true)).toEqual([...always, 'OpenSlateTestIntent.swift'])
+    expect(await prebuild(true)).toEqual([...always, 'OpenSlateTestIntent.swift'].sort())
     expect(provider()).toBe(read('app-target/OpenSlateShortcuts.swift'))
     expect(provider()).toContain('intent: OpenSlateTestIntent()')
     expect(provider()).toContain('"\\(.applicationName) start test"')
-    expect(provider().match(/AppShortcut\(/g)).toHaveLength(3)
+    expect(provider().match(/AppShortcut\(/g)).toHaveLength(6)
     // Over the ios folder that the build with the flag left.
     await plain()
   })

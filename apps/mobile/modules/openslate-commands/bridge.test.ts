@@ -233,6 +233,172 @@ const COMMANDS = `${TOOLS}
 }
 `
 
+/**
+ * "Add an event" from the first words to the yes. JavaScript is a list of steps, one for each run of the command, and the
+ * person is two functions.
+ */
+const TALK = `${TOOLS}
+final class Script: @unchecked Sendable {
+  let lock = NSLock()
+  var steps: [(CommandBridge.Request) -> Void] = []
+  func next() -> ((CommandBridge.Request) -> Void)? { lock.lock(); defer { lock.unlock() }; return steps.isEmpty ? nil : steps.removeFirst() }
+}
+struct Closed: Error {}
+
+@main struct Main {
+  @MainActor static func main() async {
+    let root = folder(), queue = CommandQueue(root: root), bridge = CommandBridge(queue: queue), seen = Seen(), js = Owner(), script = Script()
+    bridge.attach(js) { r in
+      seen.add(r)
+      DispatchQueue.global().async { if r.kind == "command" { script.next()?(r) } else { bridge.answer(r.id, "") } }
+    }
+    func fields(_ r: CommandBridge.Request) -> [String: Any] { try! JSONSerialization.jsonObject(with: Data(r.payload.utf8)) as! [String: Any] }
+    func command(_ r: CommandBridge.Request) -> [String: Any] { fields(r)["command"] as! [String: Any] }
+    func runs() -> [CommandBridge.Request] { seen.requests.filter { $0.kind == "command" } }
+    let readBack: (CommandBridge.Request) -> Void = { bridge.finish($0.id, .ask, "Shall I add it?", lost: "lost", question: .confirm(token: "T", event: "{}")) }
+    let asksDay: (CommandBridge.Request) -> Void = { bridge.finish($0.id, .ask, "What day is it?", lost: "lost", question: .missing(again: false)) }
+    let adds: (CommandBridge.Request) -> Void = { r in bridge.finish(r.id, bridge.claim(r.id) ? .delete : .keep, "Added.", lost: "lost") }
+    func add(
+      _ text: String, limit: Double = 5, locked: Bool? = true, js steps: [(CommandBridge.Request) -> Void],
+      tell: @escaping @MainActor (String) async throws -> String = { _ in throw Closed() },
+      open: @escaping @MainActor () async throws -> Void = {},
+      decide: @escaping @MainActor (String) async throws -> SpokenEvent.Reply
+    ) async -> String {
+      seen.requests = []
+      script.steps = steps
+      return await SpokenEvent.add(text, asking: .init(tell: tell, decide: decide, open: open), on: bridge, locked: { locked }, limit: limit, start: {})
+    }
+
+    // Yes.
+    var heard = ""
+    var said = await add("Dentist tomorrow at three", js: [readBack, { r in
+      check("the yes is in the file before anything is written", queue.waiting().count == 1 && files(root, "ask").isEmpty)
+      check("no pass over the queue gets it meanwhile", bridge.take(queue.waiting()[0]) == nil)
+      adds(r)
+    }]) { sentence in
+      heard = sentence
+      let id = queue.undone()[0]
+      check("while Siri asks, the file waits for a person and the card is not shown", queue.waiting().isEmpty && queue.held().count == 1 && bridge.held().isEmpty)
+      check("the card comes back when Siri never ends", bridge.held(now: Date().addingTimeInterval(121)).map(\\.id) == [id])
+      await pause(1.1)
+      return .yes
+    }
+    check("the sentence is read out, and the event is added", heard == "Shall I add it?" && said == "Added." && queue.undone().isEmpty && queue.held().isEmpty)
+    let (first, second) = (runs()[0], runs()[1])
+    check("both steps have the same id and the same time", fields(first)["id"] as? String == fields(second)["id"] as? String && fields(first)["createdAt"] as? String == fields(second)["createdAt"] as? String)
+    check("only the second has the yes", command(first)["confirmed"] == nil && command(second)["confirmed"] as? String == "T" && command(second)["text"] as? String == "Dentist tomorrow at three")
+    print("ENVELOPE \\(second.payload)")
+
+    // No.
+    said = await add("Dentist tomorrow at three", js: [readBack, adds]) { _ in .no }
+    check("a no ends it: nothing is asked of JavaScript, and nothing is left", said == "OK, I didn't add it." && seen.requests.count == 1 && queue.undone().isEmpty && queue.held().isEmpty)
+    said = await add("Dentist tomorrow at three", js: [readBack, adds]) { _ in await pause(1.1); throw Closed() }
+    check("no answer is a no", said == "OK, I didn't add it." && seen.requests.count == 1 && queue.held().isEmpty)
+    said = await add("Dentist tomorrow at three", js: [readBack, adds]) { _ in throw Closed() }
+    await pause(0.1)
+    check("where Siri cannot ask, the card does", said == "I saved that. OpenSlate will ask you about it when it opens next." && bridge.held().count == 1 && queue.waiting().isEmpty)
+    check("and the app is told to show it", seen.requests.map(\\.kind) == ["command", "queue.changed"])
+    _ = queue.clear(queue.undone())
+
+    // Something is missing.
+    var asked: [String] = []
+    var answers = ["on Friday", "Dentist on Friday at three"]
+    said = await add("Dentist", js: [asksDay, { r in
+      check("the file has the longer text, and still waits for a person", queue.held().count == 1 && queue.waiting().isEmpty && queue.held()[0].text == r.payload)
+      bridge.finish(r.id, .ask, "Say it again.", lost: "lost", question: .missing(again: true))
+    }, readBack, adds], tell: { asked.append($0); return answers.removeFirst() }) { _ in .yes }
+    check("each question is asked", asked == ["What day is it?", "Say it again."] && said == "Added.")
+    check("an answer goes behind the text, or takes its place", runs().map { command($0)["text"] as! String } == ["Dentist", "Dentist, on Friday", "Dentist on Friday at three", "Dentist on Friday at three"])
+    check("one command and one time for all of it", Set(runs().map { "\\(fields($0)["id"]!) \\(fields($0)["createdAt"]!)" }).count == 1 && queue.undone().isEmpty)
+    said = await add("Dentist", js: [asksDay], tell: { _ in await pause(1.1); throw Closed() }) { _ in .yes }
+    check("no answer to that leaves nothing", said == "OK, I didn't add it." && queue.held().isEmpty)
+    said = await add("Dentist", js: Array(repeating: asksDay, count: 20), tell: { _ in "hm" }) { _ in .yes }
+    check("it does not ask for ever", runs().count == 8 && said == "I saved that. OpenSlate will ask you about it when it opens next." && bridge.held().count == 1)
+    _ = queue.clear(queue.undone())
+
+    // Something has changed between the question and the yes: it is asked again.
+    var times = 0
+    said = await add("Dentist tomorrow at three", js: [readBack, readBack, adds]) { _ in times += 1; return .yes }
+    check("asked again, then added", times == 2 && said == "Added." && queue.undone().isEmpty)
+
+    // The time is over after the yes.
+    said = await add("Dentist tomorrow at three", limit: 0.2, js: [readBack, { _ in }]) { _ in .yes }
+    let late = runs()[1]
+    check("it is saved with the yes, so it is added later without a question", said == "I saved that. OpenSlate will add it when it opens next." && queue.waiting().count == 1 && queue.held().isEmpty)
+    check("the late run cannot write", !bridge.claim(late.id))
+    let later = CommandQueue(root: root).waiting()
+    let pass = bridge.take(later[0])!
+    check("another start of the app finds one file, with the yes", later.count == 1 && pass.text == late.payload && bridge.claim(pass.run))
+    bridge.finish(late.id, .keep, "x", lost: "lost")
+    bridge.finish(pass.run, .delete, "", lost: "")
+    check("and then none", queue.undone().isEmpty)
+    // Before the yes.
+    said = await add("Dentist tomorrow at three", limit: 0.2, js: [{ _ in }]) { _ in .yes }
+    check("without a yes a person will be asked", said == "I saved that. OpenSlate will ask you about it when it opens next." && command(runs()[0])["confirmed"] == nil)
+    _ = queue.clear(queue.undone())
+
+    // Somebody at the screen is faster than the yes.
+    said = await add("Dentist tomorrow at three", js: [readBack, { r in
+      check("after Add on the card the yes writes nothing, and makes no new file", !bridge.claim(r.id) && queue.undone().isEmpty)
+      bridge.finish(r.id, .delete, "That was already done.", lost: "lost")
+    }]) { _ in
+      let card = bridge.take(queue.undone()[0])!
+      check("the card can write", bridge.claim(card.run))
+      bridge.finish(card.run, .delete, "", lost: "")
+      return .yes
+    }
+    check("the answer of JavaScript is said", said == "That was already done.")
+    said = await add("Dentist tomorrow at three", js: [readBack, adds]) { _ in
+      check("deleted with the data of the app", queue.clear(queue.undone()))
+      return .yes
+    }
+    check("then the yes writes nothing either", said == "lost" && queue.undone().isEmpty)
+    var card: (run: String, text: String)?
+    said = await add("Dentist tomorrow at three", js: [readBack, { r in
+      check("while the card writes, the yes cannot", !bridge.claim(r.id))
+      bridge.finish(card!.run, .delete, "", lost: "")
+      bridge.finish(r.id, .delete, "That was already done.", lost: "lost")
+    }]) { _ in
+      card = bridge.take(queue.undone()[0])
+      return bridge.claim(card!.run) ? .yes : .no
+    }
+    check("and nothing is left", said == "That was already done." && queue.undone().isEmpty && queue.held().isEmpty)
+
+    // The yes cannot be saved.
+    said = await add("Dentist tomorrow at three", js: [readBack, { r in bridge.finish(r.id, .keep, "will be added", lost: "lost") }]) { _ in
+      chmod(root.appendingPathComponent("drafts").path, 0o500)
+      return .yes
+    }
+    chmod(root.appendingPathComponent("drafts").path, 0o700)
+    check("then nobody hears that it will be added by itself", said == "I saved that. OpenSlate will ask you about it when it opens next." && queue.waiting().isEmpty && queue.held().count == 1)
+    _ = queue.clear(queue.undone())
+    // The command could not be saved at all.
+    chmod(root.appendingPathComponent("drafts").path, 0o500)
+    said = await add("Dentist tomorrow at three", js: [readBack, { r in check("a yes still counts without a file", queue.undone().isEmpty && bridge.claim(r.id)); bridge.finish(r.id, .delete, "Added.", lost: "lost") }]) { _ in .yes }
+    chmod(root.appendingPathComponent("drafts").path, 0o700)
+    check("and it is added", said == "Added.")
+
+    // "Change it".
+    said = await add("Dentist tomorrow at three", js: [readBack, adds]) { _ in .change }
+    let form = seen.requests.first { $0.kind == "event.form" }
+    let sent = form.map(fields)
+    check("the form gets the event that was read out", said == "Here it is." && sent?["event"] as? String == "{}" && sent?["id"] as? String == queue.undone().first)
+    check("nothing is written, and the file waits for the form", runs().count == 1 && queue.held().count == 1)
+    _ = queue.clear(queue.undone())
+    said = await add("Dentist tomorrow at three", js: [readBack], open: { throw Closed() }) { _ in .change }
+    check("where the app cannot be opened, the card is left", said == "Please open OpenSlate to change it." && !seen.requests.contains { $0.kind == "event.form" } && bridge.held().count == 1)
+    _ = queue.clear(queue.undone())
+
+    // The lock.
+    _ = await add("Dentist tomorrow at three", locked: nil, js: [readBack]) { _ in .no }
+    check("a lock that is not known is said to be not known", fields(runs()[0])["locked"] is NSNull)
+    check("what JavaScript sends", CommandQuestion(["kind": "confirm", "token": "T", "event": "E"]) == .confirm(token: "T", event: "E") && CommandQuestion(["kind": "missing", "what": "day"]) == .missing(again: false))
+    check("anything else is no question", CommandQuestion(nil) == nil && CommandQuestion(["kind": "confirm"]) == nil && CommandQuestion(["kind": "other"]) == nil)
+    try? FileManager.default.removeItem(at: root)
+  }
+}
+`
+
 const QUEUE = `${TOOLS}
 @main struct Main {
   static func main() {
@@ -260,6 +426,17 @@ const QUEUE = `${TOOLS}
     check("it stays there until it is done", queue.held().count == 2)
     queue.discard(a); queue.discard(b)
     check("discarded", queue.held().isEmpty && queue.undone().count == 0)
+
+    // A new text for the same command.
+    let talk = id()
+    check("an id has one file", queue.add(talk, "one") && !queue.add(talk, "two") && queue.undone() == [talk])
+    queue.file(talk, .ask)
+    check("the text is exchanged in its place", queue.replace(talk, "two", to: .ask) == .stored && files(root, "ask").count == 1 && queue.held()[0].text == "two")
+    check("one that cannot be saved changes nothing", queue.replace(talk, String(repeating: "a", count: 65_537), to: .waiting) == .failed && queue.waiting().isEmpty && queue.held()[0].text == "two")
+    check("with a yes it waits to be done", queue.replace(talk, "yes", to: .waiting) == .stored && queue.waiting() == [talk] && files(root, "ask").isEmpty && queue.read(talk) == "yes")
+    check("nothing is left of the drafts of that", files(root, "drafts").isEmpty)
+    queue.file(talk, .aside)
+    check("what was set aside or is gone stays so", queue.replace(talk, "x", to: .waiting) == .gone && queue.clear([talk]) && queue.replace(talk, "x", to: .waiting) == .gone && queue.undone().isEmpty)
 
     // Files that nobody trusts.
     let ok = id(), folderId = id(), linkId = id(), bigId = id(), badId = id(), emptyId = id()
@@ -325,7 +502,7 @@ function run(main: string): string[] {
   try {
     writeFileSync(join(dir, 'Main.swift'), main)
     const bin = join(dir, 'bridge')
-    const sources = ['CommandBridge', 'CommandQueue', 'SpokenCommand'].map((name) => join(import.meta.dirname, `ios/${name}.swift`))
+    const sources = ['CommandBridge', 'CommandQueue', 'SpokenCommand', 'SpokenEvent'].map((name) => join(import.meta.dirname, `ios/${name}.swift`))
     execFileSync('xcrun', ['swiftc', '-parse-as-library', '-o', bin, ...sources, join(dir, 'Main.swift')], { stdio: 'pipe' })
     return execFileSync(bin, { encoding: 'utf8', timeout: 60_000 }).trim().split('\n')
   } finally {
@@ -366,9 +543,17 @@ describe.skipIf(!mac)(mac ? 'the native side, on this Mac' : 'the native side: s
     expect(read).toMatchObject({ ok: true, envelope: { command: { kind: 'grocery.add', items: 'milk' }, source: 'siri', locked: true, voiceOnly: null } })
   }, 120_000)
 
+  it('adds an event only after a yes, once, and leaves nothing behind after a no (section 5.6)', () => {
+    const lines = run(TALK)
+    expect(failures(lines)).toEqual([])
+    expect(passed(lines)).toBe(39)
+    const read = readEnvelope(after(lines, 'ENVELOPE')[0])
+    expect(read).toMatchObject({ ok: true, envelope: { command: { kind: 'event.add', text: 'Dentist tomorrow at three', confirmed: 'T' }, locked: true } })
+  }, 120_000)
+
   it('keeps the files in order, sets aside what is broken, and has limits', () => {
     const lines = run(QUEUE)
     expect(failures(lines)).toEqual([])
-    expect(passed(lines)).toBe(29)
+    expect(passed(lines)).toBe(35)
   }, 120_000)
 })

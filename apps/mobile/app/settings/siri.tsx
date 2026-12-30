@@ -3,18 +3,22 @@ import { Alert, Linking, Platform, ScrollView, StyleSheet, TouchableOpacity, Vie
 import { HeldCommandList } from '../../components/commands/HeldCommands'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { Text } from '../../components/ui/Text'
+import { ToggleRow } from '../../components/ui/ToggleRow'
+import { useOutLoud } from '../../hooks/useOutLoud'
 import { siriAvailable, SIRI_PHRASES } from '../../lib/settings/siri'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 
 /**
  * Settings > Tasks & meals > Siri (issue #560): what to say, the way to the Shortcuts app, what a HomePod needs, and what
- * was said and still needs a person. It asks for no PIN, like the card on Lists that shows the same commands. The row that
- * leads here is shown from iOS 17 on, but a link can open it anywhere.
+ * was said and still needs a person. The page asks for no PIN, like the card on Lists that shows the same commands. Only the
+ * switch for what a locked device may say does (issue #562). The row that leads here is shown from iOS 17 on, but a link can
+ * open it anywhere.
  */
 export default function SiriSettingsScreen() {
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
+  const outLoud = useOutLoud()
 
   const openShortcuts = () => {
     Linking.openURL('shortcuts://').catch(() => Alert.alert('Could not open Shortcuts'))
@@ -37,6 +41,16 @@ export default function SiriSettingsScreen() {
               </View>
             ))}
             <Text style={styles.hint}>To add, Siri then asks what.</Text>
+          </View>
+
+          <View style={[styles.card, styles.switchCard]}>
+            <ToggleRow
+              label="Say calendar and meals out loud"
+              hint="Also while locked, and on a HomePod."
+              value={outLoud.on === true}
+              onValueChange={(on) => void outLoud.change(on)}
+              disabled={outLoud.on === undefined}
+            />
           </View>
           <TouchableOpacity style={styles.button} onPress={openShortcuts} accessibilityRole="button" accessibilityLabel="Open Shortcuts">
             <Text style={[styles.buttonText, { color: accent }]}>Open Shortcuts</Text>
@@ -71,6 +85,7 @@ const makeStyles = (colors: Palette) =>
     sectionTitle: { fontSize: 13, fontWeight: '600', color: colors.textSecondary, textTransform: 'uppercase', marginBottom: 8 },
     nextSection: { marginTop: 24 },
     card: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, gap: 12 },
+    switchCard: { marginTop: 12, paddingVertical: 8 },
     group: { gap: 4 },
     label: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
     phrase: { fontSize: 16, color: colors.textPrimary },

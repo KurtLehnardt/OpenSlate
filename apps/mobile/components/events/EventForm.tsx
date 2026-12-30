@@ -104,6 +104,8 @@ interface EventFormProps {
    * shown as this text, cannot be changed here and is never rewritten.
    */
   repeatReadOnly?: { description: string }
+  /** New event: `initialValues` keeps its exact minutes, because a person said them (3:07 stays 3:07). */
+  exactTimes?: boolean
   isRecurring?: boolean
   onSave: (values: Record<string, unknown>, editMode?: EditMode) => void
   onDelete?: (editMode?: EditMode) => void
@@ -162,6 +164,7 @@ export default function EventForm({
   defaultCalendarId,
   fixedCalendar,
   repeatReadOnly,
+  exactTimes = false,
   isRecurring,
   onSave,
   onDelete,
@@ -193,7 +196,7 @@ export default function EventForm({
   const defaultStartTime = roundTo5Min(formatTimeForInput(now))
 
   // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
-  const keepExactTimes = isEditing && !!fixedCalendar
+  const keepExactTimes = exactTimes || (isEditing && !!fixedCalendar)
   const [title, setTitle] = useState(initialValues?.title || '')
   // Start and end, moved only by the pickers' steps in lib/event-form-dates.
   const [when, setWhen] = useState(() => {
