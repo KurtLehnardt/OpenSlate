@@ -27,6 +27,8 @@ export interface ProviderOptions {
    * are missing. Otherwise, as on the calendar screens, they are left out in silence: Settings, Calendars says why.
    */
   deviceMustAnswer?: boolean
+  /** The time the subscriptions may take for one answer (default: ics/expand.ts DEFAULT_BUDGET_MS). */
+  feedsBudgetMs?: number
 }
 
 export interface ExternalProviders {
@@ -37,7 +39,7 @@ export interface ExternalProviders {
   meals: ExternalEventProvider
 }
 
-export function createExternalProviders({ db, repos }: ProviderSource, { deviceMustAnswer = false }: ProviderOptions = {}): ExternalProviders {
+export function createExternalProviders({ db, repos }: ProviderSource, { deviceMustAnswer = false, feedsBudgetMs }: ProviderOptions = {}): ExternalProviders {
   const settings = async () => loadDeviceSettings(await db())
   return {
     device: createDeviceProvider({
@@ -56,6 +58,7 @@ export function createExternalProviders({ db, repos }: ProviderSource, { deviceM
       events: (ids, start, end) => Calendar.getEventsAsync(ids, start, end),
     }),
     ics: createIcsProvider({
+      budgetMs: feedsBudgetMs,
       getContext: async () => {
         const household = await (await repos()).households.get()
         // All-day events sit on whole days of the calendar the iPad shows (the device zone), as the device provider's do.

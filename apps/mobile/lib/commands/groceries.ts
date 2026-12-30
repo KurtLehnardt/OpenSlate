@@ -8,7 +8,8 @@
  * AN ITEM THAT IS THERE ALREADY, open or checked off, is added as a line of its own, as when it is typed. Nothing is
  * merged and no check mark is taken away: a check mark may be another person's, not synced yet. "Organize" merges.
  */
-import type { ListRecord } from '../db/rows'
+import type { Repos } from '../db/repos/types'
+import type { HouseholdRecord, ListRecord } from '../db/rows'
 import { itemsInOrder } from '../list-sections'
 import { GROCERIES_LIST_NAME } from '../list-types'
 import { resolveTargetListId } from '../meal-plan/review'
@@ -22,7 +23,7 @@ const MAX_SAID_CHARS = 2000
 const MAX_ITEMS = 50
 const MAX_ITEM_CHARS = 200
 
-const groceryList: Handler<unknown, ListRecord | null>['find'] = async (repos, household) => {
+async function groceryList(repos: Repos, household: HouseholdRecord): Promise<ListRecord | null> {
   const lists = await repos.lists.list(household.id)
   const id = resolveTargetListId(resolveMealPlanSettings(household.settings).listId, lists)
   return lists.find((l) => l.id === id) ?? null
@@ -61,7 +62,7 @@ export const groceryRead: Handler<null, { name: string; open: string[] } | null>
   understand: () => ({ ok: true, wanted: null }),
 
   async find(repos, household) {
-    const list = await groceryList(repos, household, null)
+    const list = await groceryList(repos, household)
     if (!list) return null
     const items = itemsInOrder(await repos.listSections.list(list.id), await repos.listItems.list(list.id))
     return { name: list.name, open: items.filter((i) => !i.checked).map((i) => i.text) }

@@ -9,6 +9,7 @@ import { toStoredPatch } from '../meal-plan/settings'
 import type { Envelope } from './types'
 
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined, getItemAsync: async () => null, setItemAsync: async () => undefined }))
+vi.mock('expo-calendar', () => ({}))
 
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { runCommand } = await import('./run')

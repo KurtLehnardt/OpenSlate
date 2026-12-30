@@ -20,19 +20,22 @@ const cut = (text: string): string => {
 /** One line, without the marks at its end that would break the sentence. Only the beginning of an endless text is looked at. */
 const line = (text: string): string => text.slice(0, 1000).replace(/[\s\p{Cc}]+/gu, ' ').trim().replace(/[\s.,;:!?]+$/, '')
 
+/** Text of any length on one short line. */
+export const cutText = (text: string): string => cut(line(text))
+
 /**
  * An item within a sentence. The keyboard begins every item with a capital, so the first word loses it, unless another
  * word has one too ("Diet Coke") or it is more than a first letter ("BBQ").
  */
 export function spokenName(text: string): string {
-  const name = cut(line(text))
+  const name = cutText(text)
   return /^\p{Lu}(?!\p{Lu})\P{Lu}*$/u.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name
 }
 
-const listName = (name: string): string => cut(line(name)) || GROCERIES_LIST_NAME
+const listName = (name: string): string => cutText(name) || GROCERIES_LIST_NAME
 
 /** "a", "a and b", "a, b and c". With "and" inside a name there is a comma before the last one, so that it can be heard. */
-function joinSpoken(names: readonly string[]): string {
+export function joinSpoken(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''
   const comma = names.some((n) => /\sand\s/i.test(n)) ? ',' : ''
   return `${names.slice(0, -1).join(', ')}${comma} and ${names[names.length - 1]}`
@@ -71,8 +74,15 @@ export const SAY = {
   old: 'That was said more than a week ago. Please open OpenSlate to decide about it.',
   notSetUp: 'Please set up OpenSlate first.',
   noList: 'There is no grocery list yet.',
+  added: 'Added.',
+  repeats: "I can't add events that repeat. Please add it in OpenSlate.",
+  endFirst: 'The event has to end after it starts. Nothing was added.',
   /** For everything that stays in the queue. "Nothing was changed" would make a person say it again, and add it twice. */
   saved: 'I saved that. OpenSlate will add it when it opens next.',
+  /** The same for what a person has to confirm first. */
+  savedToAsk: 'I saved that. OpenSlate will ask you about it when it opens next.',
+  /** It was started, and nobody knows whether it was done. */
+  unsure: "I'm not sure that worked. Please check in OpenSlate.",
   /** For everything that does not. */
   failed: "That didn't work. Nothing was changed.",
 } as const
