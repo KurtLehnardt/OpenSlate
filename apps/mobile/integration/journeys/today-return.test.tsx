@@ -481,6 +481,15 @@ describe('where it is off, nothing changes', () => {
   })
 })
 
+it.each(['/meals', '/more', '/settings/menu/display'])('an iPhone on which it was chosen goes back to Today from %s', async (path) => {
+  const app = await open({ mode: 'personal', chosen: { show: true, goBack: true } }, { device: DEVICES.iphone })
+  await app.navigate(path)
+  await idle(app, 6)
+  await wake(app)
+  expect(app.route()).toMatchObject({ pathname: '/today', stack: ['(tabs)'] })
+  expect(app.screen.queryByLabel('More')).not.toBeNull()
+})
+
 it('the setting: "Go back to Today" follows the device mode until it is chosen', async () => {
   const app = await open({ mode: 'personal' })
   const checked = () => app.screen.queryByLabel('Go back to Today')?.getAttribute('aria-checked')
