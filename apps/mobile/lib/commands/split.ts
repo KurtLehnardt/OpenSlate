@@ -38,8 +38,11 @@ const FRACTIONS = new Set(['half', 'quarter', 'third', 'quarters', 'thirds'])
 const ONLY_FREE_OF = new Set(
   'peanut nut almond cashew hazelnut walnut pecan pistachio egg dairy gluten lactose soy soya soybean sodium caffeine allergen'.split(' ')
 )
-/** These are bought too. They count only when they stand alone: "almond milk and gluten free bread" is two things. */
-const ALSO_FREE_OF = new Set('milk sugar salt fat wheat grain corn oat yeast coconut sesame mustard celery fish shellfish meat pork alcohol'.split(' '))
+/**
+ * These are hardly ever bought by this name alone. They count only when they stand alone: "ground wheat and gluten free bread"
+ * is two things. What is mostly bought by itself is not here, so "milk and gluten free bread" is two things too.
+ */
+const ALSO_FREE_OF = new Set('fat wheat grain oat sesame shellfish alcohol'.split(' '))
 
 const isNumber = (word: string | undefined): boolean => word !== undefined && (/^\d+$/.test(word) || NUMBERS.has(word))
 const isFraction = (word: string | undefined): boolean => word !== undefined && (/^(?:\d\/\d+|[¼-¾⅐-⅞])$/.test(word) || FRACTIONS.has(word))
