@@ -73,7 +73,7 @@ And these are in the app and **claimed**, so keep them working:
 | Say which ingredients you have, recognised on the device (iOS only) | Meals tab > All recipes > What can I make? > Speak |
 | Household sharing through the user's iCloud, inviting another parent (iOS, in the production build) | More > Security & data > Household sharing |
 | Plan my week, starter recipes, What can I make? | Meals tab; All recipes |
-| Today screen (iPad, on by default; a shared iPad opens on it) | Today tab; More > Display > Today screen |
+| Today screen (on by default on an iPad and on a shared iPhone, off on other iPhones; a shared device opens on it) | Today tab; More > Display > Today screen. On an iPhone with Today, More is a button on Today |
 | Screensaver with photos, sleep mode, colour themes | More > Display |
 | Security PIN set on the device | More > Security & data |
 | Weather and Kroger Labs, both off by default | More > Calendars & weather > Weather; More > Help & about > Labs (Kroger is iPad and iPhone only) |

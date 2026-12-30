@@ -68,6 +68,7 @@ Sizes are for text factor 1. "Wall" is an iPad in the wide or medium form. "Narr
 | Date | "Thursday, May 13" in the household's zone. Falls back to "Thu, May 13" when the long form does not fit | 40 bold | 28 bold |
 | Weather | Icon, high and low. Absent when weather is off | icon 32, text 26 | on a line below the date, icon 22, text 17 |
 | Clock | Household time. Not shown on an iPhone or in the narrow form, where the status bar is close enough to read | 56 bold | none |
+| More | Only on an iPhone that shows Today: the button to More, at the right of the date. Upright, with larger text, it stands on a line of its own below the date | none | cog 22, word 17, at least 44 high |
 | All day | Up to 2 chips side by side, 2 lines each, then "+2". The second line of an event over several days is "day 2 of 4" | 22, chip at least 44 high | 17 |
 | Now | Up to 2 running events, "until 3:30 PM" | title 28, second line 22, row at least 60 high | 20 and 17, row 52 |
 | Next | The next event that has not started: "Next, in 48 minutes", title on up to 2 lines, time and place | label 24, title 40, second line 24, avatars 48 | 17, 28, 17, avatars 36 |
@@ -185,7 +186,7 @@ The wall opened from Today uses the scope "all", so that its counts are the coun
 | iPhone, shared | first | Today | button on Today |
 | iPhone, personal | none, until turned on | Calendar, as now | tab, as now |
 
-The row "iPhone, shared" applies from step 9 of section 14 on. Until More is a button on Today, the tab would be the sixth on an iPhone, so every iPhone stays as it is: five tabs, and it opens on the calendar.
+A personal iPhone whose owner turns Today on still opens on the calendar, until "Open the app on Today" is turned on as well. Then More is the button there too: whether More is a button depends only on whether an iPhone shows Today, so an iPhone never has more than five tabs. An iPad in a narrow Split View is still an iPad and keeps its More tab.
 
 An iPad has no five-tab limit here: the app draws its own rail, and the bottom bar shows six items of at least 53 pt even in the narrowest Split View (320 pt).
 
@@ -194,8 +195,8 @@ An iPad has no five-tab limit here: the app draws its own rail, and the bottom b
 - **The wall iPad after the update.** The app opens on Today. Below it are Calendar, Tasks, Lists, Meals and More in their old order. A notice above the page says once: "New: Today. The calendar is the next tab." (Not "down": in portrait the tabs are at the bottom.) It has two buttons, "Open on Calendar" and "Keep Today". The first one turns "Open the app on Today" and "Go back to Today" off and goes to the calendar. The second one chooses nothing, so the start still follows the device mode.
 - **How long the notice stays.** Until one of its buttons is tapped, also after a restart, because on a wall nobody may have been there to read it. After that it never comes back. It is not shown where the app opens on the calendar, nor once "Open the app on Today" was chosen in Settings.
 - **A new install.** The onboarding screen marks the notice as seen, because nothing is new there. This holds for a restore and for a household from iCloud on that screen too.
-- **An existing iPhone that is set as a shared display** (from step 9 on). It opens on Today too, and More moves to the button. Its notice says so: "More is now the button at the top."
-- **An existing personal iPhone.** Nothing changes. Settings, Display has a new row "Today screen".
+- **An existing iPhone that is set as a shared display.** It opens on Today too, and More moves to the button. Its notice says so: "New: Today. More is now the button at the top."
+- **An existing personal iPhone.** Nothing changes, and there is no notice. Settings, Display has a new row "Today screen".
 - **Switching it off.** Settings, Display, Today screen, "Show Today". The tab goes away, More returns as a tab on an iPhone, and the app opens on the calendar.
 
 A notification or a deep link still opens its own target. The start screen only matters when the app starts without one.
@@ -204,10 +205,12 @@ A notification or a deep link still opens its own target. The start screen only 
 
 - The new route is `app/(tabs)/today/index.tsx`. The tab layout always registers it and hides it with `href: null` when Today is off. expo-router 6 supports this for the stock bar; `railItems` in `lib/tab-shell.ts` must drop hidden routes for the rail.
 - `HOME_PATH` becomes a function `homePath(startOnToday)` in `lib/shell/route.ts`. Its callers are `app/index.tsx`, `hooks/useFirstRunGate.ts`, `app/onboarding/index.tsx` and `app/settings/data.tsx`. `HouseholdContext` reads the settings and the device mode together with `onboarding_complete`, so the first redirect already knows the answer and the calendar does not flash. It also puts them into the query cache, so the first frame of the tab bar has Today in its place.
-- `lib/today/settings.ts` holds the table of 5.2 as pure functions: `showsToday`, `startsOnToday` and `owesTodayNotice`.
+- `lib/today/settings.ts` holds the table of 5.2 as pure functions: `showsToday`, `moreIsOnToday`, `startsOnToday`, `goesBackToToday` and `owesTodayNotice`.
 - What was said to Siri and needs a person (`smart-home.md` 4.4) shows on Today, on Lists, and also on Calendar where the app opens there.
 - If reading the settings fails, the app opens on the calendar.
 - On an iPhone with Today on, the More tab is hidden with `href: null` but stays registered, so all `/(tabs)/more` links keep working. The More screen then shows a back button to Today.
+- The button to More stands in the header. It needs nothing that was read, and it is also there when the header or the whole page could not be drawn, because on such an iPhone there is no other way to the settings. Its place is decided for the widest day of the year (`moreBelowDate` in `lib/today/layout.ts`), so it does not move from one day to the next.
+- An iPhone reads the settings of Today in one statement, together with the household, and nowhere else. The household's own settings are one statement instead of two for that, so an iPhone without Today reads no more than before and draws nothing more.
 
 ## 6. Settings
 
@@ -217,9 +220,9 @@ There is a new screen `app/settings/today.tsx` under Settings, Display. Like App
 |---|---|---|---|---|
 | Show Today | `today.device` → `show` | on for every iPad and for shared displays, off for a personal iPhone | no | no |
 | Open the app on Today | `today.device` → `start` | on for shared displays | no | no |
-| Go back to Today | `today.device` → `goBack` | on for shared displays | no | no |
+| Go back to Today | `today.device` → `goBack` | on for shared iPads, off for personal devices and for every iPhone | no | no |
 | Tiles: Dinner, Chores, Groceries, Countdowns | `today.tiles` | all on | yes | no |
-| Today on the screensaver: Off, Times only, Times and titles | `screensaver.settings` → `today` | Times and titles for shared iPads, Off for personal devices and for every iPhone (until step 9, as in 5.2) | no, like all screensaver settings | no |
+| Today on the screensaver: Off, Times only, Times and titles | `screensaver.settings` → `today` | Times and titles for shared iPads, Off for personal devices and for every iPhone | no, like all screensaver settings | no |
 | The notice was answered | `today.notice` | | no | no |
 
 - `today.device` is a JSON object with three optional booleans. A missing field means "not chosen". `today.tiles` is a JSON object with four optional booleans; a missing field means on, so a tile added later appears.
@@ -377,7 +380,7 @@ The screensaver's band has a clock of its own (section 8). All of Today's timers
 
 The suggested dinner has its journey in `integration/journeys/today-dinner-idea.test.tsx`.
 
-**Journeys** in `integration/journeys/today.test.tsx`, unless noted. The harness uses an iPad of 1080 x 810 and an iPhone of 393 x 852. Its seeded iPads open on the calendar with Today off; `start: 'default'` gives what the device itself does. What the app opens on (1, 10, the first half of 11, links, notifications, a restore) is in `integration/journeys/today-start.test.tsx`.
+**Journeys** in `integration/journeys/today.test.tsx`, unless noted. The harness uses an iPad of 1080 x 810 and an iPhone of 393 x 852. Its seeded iPads open on the calendar with Today off; `start: 'default'` gives what the device itself does. What the app opens on (1, 10, links, notifications, a restore) is in `integration/journeys/today-start.test.tsx`, and everything about iPhones (11) in `integration/journeys/today-iphone.test.tsx`.
 
 1. A shared iPad starts on Today. The next event, dinner, chores and groceries of the seeded household are visible. The other five tabs are there in their order.
 2. Tapping the next event opens it. Closing it returns to Today.
@@ -389,7 +392,7 @@ The suggested dinner has its journey in `integration/journeys/today-dinner-idea.
 8. The household has no events, no dinner, no chores and no list. Each region shows its quiet state, and each button leads somewhere.
 9. Tiles are switched off, a backup is made and restored into a fresh install. The tiles are still off; the start screen follows the device.
 10. An existing install on a shared iPad is updated. The notice shows once. "Open on Calendar" is respected after a relaunch.
-11. An existing personal iPhone is updated. The five tabs are unchanged, and the app starts on the calendar. After "Show Today" is turned on, More is reachable from Today, and every settings screen still opens.
+11. An existing personal iPhone is updated. The five tabs are unchanged, and the app starts on the calendar. After "Show Today" is turned on, More is reachable from Today, and every settings screen still opens. Also there: a shared iPhone with its notice, links and notifications, switching while Today, More or a screen under More is open, a header or page that cannot be drawn, and three sizes of iPhone in both directions.
 12. `integration/journeys/today-return.test.tsx`: the display sits on the Meals tab and the screensaver covers it for 4 minutes: Meals is still there. After 6 minutes: Today. The same from `list/[id]` with an empty field (Today) and with typed text (stays, text intact), from `recipe/[id]` and from `event/import` (both stay). Also there: links and notifications during the cover, system alerts, sleep mode, a device that iOS locked, and the devices on which nothing changes.
 13. `integration/journeys/today-screensaver.test.tsx`: the band shows the next event and dinner, "Times only" hides the title, "Off" hides the band, and sleep mode never shows it. Also there: what each kind of device does by itself, events and midnight passing without a moment in which the band is gone, changes from another device, and that "Off" reads nothing.
 
