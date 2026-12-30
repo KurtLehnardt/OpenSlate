@@ -25,7 +25,11 @@ vi.mock('react-native', async () => {
       }),
   }
 })
-vi.mock('react-native-safe-area-context', async () => ({ SafeAreaView: (await import('../testing/rn-dom-mock')).reactNativeMock.View }))
+vi.mock('react-native-safe-area-context', async () => {
+  const { createElement: h } = await import('react')
+  const { View } = (await import('../testing/rn-dom-mock')).reactNativeMock
+  return { SafeAreaView: (props: Record<string, unknown>) => h(View, { ...props, testID: 'safe-area' }) }
+})
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
 vi.mock('../../theme', () => ({
   MIN_TAP_TARGET: 44,
@@ -174,9 +178,26 @@ describe('the editor', () => {
     const f = render()
     f.click(f.preview())
     f.type('typed')
-    const root = f.button('Cancel').parentElement!.parentElement!
-    void f.act(() => accessibilityEscape(root))
-    expect(alerts.at(-1)!.title).toBe('Discard changes?')
+    const header = f.button('Cancel').parentElement!
+    void f.act(() => accessibilityEscape(header))
+    expect(alerts.pop()!.title).toBe('Discard changes?')
+    void f.act(() => accessibilityEscape(f.editor()!.parentElement!))
+    expect(alerts.pop()!.title).toBe('Discard changes?')
+  })
+
+  it('keeps the text above the keyboard: the offset is the measured top of the view the keyboard view sits in', () => {
+    const f = render()
+    f.click(f.preview())
+    const keyboardView = f.editor()!.parentElement!
+    const parent = keyboardView.parentElement!
+    // A view in between would start below the top inset, and the keyboard view would come up that much short.
+    expect(parent.getAttribute('data-testid')).toBe('safe-area')
+    expect(keyboardView.contains(f.button('Save'))).toBe(false)
+    expect(keyboardView.getAttribute('data-keyboard-offset')).toBe('0')
+
+    Object.assign(parent, { measureInWindow: (report: (x: number, y: number) => void) => report(0, 20) })
+    void f.act(() => layout(parent, 390, 800))
+    expect(keyboardView.getAttribute('data-keyboard-offset')).toBe('20')
   })
 
   it('shows a text that arrives while nothing has been typed, and Save keeps it', () => {

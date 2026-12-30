@@ -6,7 +6,7 @@
  * The editor keeps its own copy of the text until Save, so rotating, leaving the app or a change to the form
  * underneath does not touch what is being typed.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -45,6 +45,15 @@ export function LongTextField({ label, title, value, onChange, placeholder, edit
   const [base, setBase] = useState('')
   const visible = usePresented(open)
   const input = useRef<TextInput>(null)
+
+  // Where the top of the keyboard view's parent is in the window: what the keyboard is measured against.
+  const frame = useRef<View>(null)
+  const [frameTop, setFrameTop] = useState(0)
+  const measureFrame = useCallback(() => {
+    frame.current?.measureInWindow((_x, y) => {
+      if (Number.isFinite(y)) setFrameTop(y)
+    })
+  }, [])
 
   // Whether the text goes on below the preview. A second, invisible copy with one line more says so once it is
   // laid out (it follows the width and the text size); until then the line breaks do.
@@ -144,39 +153,48 @@ export function LongTextField({ label, title, value, onChange, placeholder, edit
           if (base === '') input.current?.focus()
         }}
       >
-        <SafeAreaView style={styles.screen}>
-          <View style={styles.screen} onAccessibilityEscape={cancel}>
-            <View style={styles.header}>
-              <TouchableOpacity style={styles.headerButton} onPress={cancel} accessibilityRole="button" accessibilityLabel="Cancel">
-                <Text style={styles.cancelText} maxFontSizeMultiplier={HEADER_MAX_SCALE}>
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-              <Text style={styles.title} numberOfLines={1} accessibilityRole="header" maxFontSizeMultiplier={HEADER_MAX_SCALE}>
-                {title}
+        <SafeAreaView ref={frame} onLayout={measureFrame} style={styles.screen}>
+          <View style={styles.header} onAccessibilityEscape={cancel}>
+            <TouchableOpacity style={styles.headerButton} onPress={cancel} accessibilityRole="button" accessibilityLabel="Cancel">
+              <Text style={styles.cancelText} maxFontSizeMultiplier={HEADER_MAX_SCALE}>
+                Cancel
               </Text>
-              <TouchableOpacity style={[styles.headerButton, styles.headerRight]} onPress={save} accessibilityRole="button" accessibilityLabel="Save">
-                <Text style={[styles.saveText, { color: accent }]} maxFontSizeMultiplier={HEADER_MAX_SCALE}>
-                  Save
-                </Text>
-              </TouchableOpacity>
-            </View>
-            <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-              <TextInput
-                ref={input}
-                style={[styles.text, styles.editor]}
-                value={draft}
-                onChangeText={setDraft}
-                placeholder={editorPlaceholder ?? placeholder}
-                placeholderTextColor={colors.placeholder}
-                accessibilityLabel={label}
-                multiline
-                autoFocus={base === ''}
-                autoCorrect={autoCorrect}
-                textAlignVertical="top"
-              />
-            </KeyboardAvoidingView>
+            </TouchableOpacity>
+            <Text style={styles.title} numberOfLines={1} accessibilityRole="header" maxFontSizeMultiplier={HEADER_MAX_SCALE}>
+              {title}
+            </Text>
+            <TouchableOpacity style={[styles.headerButton, styles.headerRight]} onPress={save} accessibilityRole="button" accessibilityLabel="Save">
+              <Text style={[styles.saveText, { color: accent }]} maxFontSizeMultiplier={HEADER_MAX_SCALE}>
+                Save
+              </Text>
+            </TouchableOpacity>
           </View>
+          {/*
+            The keyboard view compares its place in its parent with where the keyboard is in the window, so its offset
+            is the top of its parent in the window. The parent is the safe area view itself, with no view in between:
+            the place in it already holds the top inset and the header and ends above the bottom inset, so neither is
+            counted twice. Its top does not move in a rotation, so the offset is not out of date after one.
+          */}
+          <KeyboardAvoidingView
+            style={styles.screen}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            keyboardVerticalOffset={frameTop}
+            onAccessibilityEscape={cancel}
+          >
+            <TextInput
+              ref={input}
+              style={[styles.text, styles.editor]}
+              value={draft}
+              onChangeText={setDraft}
+              placeholder={editorPlaceholder ?? placeholder}
+              placeholderTextColor={colors.placeholder}
+              accessibilityLabel={label}
+              multiline
+              autoFocus={base === ''}
+              autoCorrect={autoCorrect}
+              textAlignVertical="top"
+            />
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
     </>
