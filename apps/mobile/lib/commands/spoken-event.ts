@@ -212,7 +212,7 @@ function writeTimes(said: string): string {
   return s.replace(/(\d\d?)(:\d\d)\s+(?:in\s+the\s+(morning|afternoon|evening)|at\s+(night))\b/gi, (all, h: string, m: string, part: string | undefined) => {
     const n = Number(h)
     if (n > 12) return `${h}${m}`
-    const early = part ? /^m/i.test(part) : n < 6 || n === 12
+    const early = part ? /^m/i.test(part) : n < 5 || n === 12
     return `${h}${m} ${early ? 'a' : 'p'}m`
   })
 }

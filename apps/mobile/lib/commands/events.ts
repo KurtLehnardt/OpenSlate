@@ -31,9 +31,12 @@ import { within } from './within'
 
 const MAX_TEXT_CHARS = 500
 const MAX_TITLE_CHARS = 200
-/** How long iOS may take to say which calendars there are, and to save an event. */
-export const CALENDAR_WAIT_MS = 4000
-export const SAVE_WAIT_MS = 6000
+/**
+ * How long iOS may take to say which calendars there are, and to save an event. Both can happen in one run, and the native
+ * side waits 10 seconds in all, with the start of the app.
+ */
+export const CALENDAR_WAIT_MS = 2500
+export const SAVE_WAIT_MS = 4000
 /** "At three", said a little after three, is not a time that has passed. */
 const JUST_NOW_MS = 5 * 60_000
 

@@ -197,7 +197,7 @@ Rules of the layer:
 
 | Said | Meant |
 |---|---|
-| "at three" | 12 and 1 to 6 are in the afternoon, 7 to 11 in the morning. A part of the day ("in the evening") or a word such as dinner or breakfast in the title decides first. For today, when that half of the day is over and the other one is still ahead, the other one |
+| "at three" | 12 and 1 to 6 are in the afternoon, 7 to 11 in the morning. A part of the day ("in the evening") or a word such as dinner or breakfast in the title decides first. "At night" is after midnight for 12 and 1 to 4. For today, when that half of the day is over and the other one is still ahead, the other one |
 | "on Friday" | The next one. On a Friday it is today, or in a week when the time has passed |
 | "next Friday" | The Friday of the next calendar week. Weeks begin on Sunday |
 | "on May 3" | The next one. A year or a fitting weekday decides first |
