@@ -41,6 +41,10 @@ The maintainer reads every issue and replies there.
   it, turn on Say calendar and meals out loud in More > Tasks & meals > Siri.
   Everybody in the room can then hear them. If a Security PIN is set, the app
   asks for it.
+- **Why does my locked device still say them?** iOS tells OpenSlate that the
+  device is locked only some seconds after you lock it. On a device without a
+  passcode iOS never tells it, so such a device answers as if it were unlocked.
+  Set a passcode if you do not want that.
 - **Sharing does not work. What can I check?** Each device must be signed in to
   iCloud (the Settings app of the device), have a connection and have OpenSlate
   open. The status in More > Security & data > Household sharing says what is

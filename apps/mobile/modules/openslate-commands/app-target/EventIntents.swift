@@ -44,7 +44,9 @@ struct AddEventIntent: AppIntent {
     switch try await requestChoice(between: [yes, change, no], dialog: "\(sentence)") {
     case yes: return .yes
     case change: return .change
-    default: return .no
+    case no: return .no
+    // Should iOS ever give back something else, the event is not lost: the card in the app asks.
+    default: return .unclear
     }
   }
 

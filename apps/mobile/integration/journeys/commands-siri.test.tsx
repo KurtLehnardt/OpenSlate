@@ -83,6 +83,15 @@ describe('Say calendar and meals out loud', () => {
 describe('Change it', () => {
   const EVENT = { title: 'Dentist', start: '2026-12-03T15:07:00', end: '2026-12-03T16:07:00', allDay: false }
   const SAID = JSON.stringify({ version: 1, id: id(1), command: { kind: 'event.add', title: 'Dentist', start: '2026-12-03T15:07' }, createdAt: '2026-12-01T14:00:00Z', timeZone: 'America/New_York', source: 'siri', locked: true, voiceOnly: null })
+  /** New events go into a calendar of iOS. */
+  const IOS: Parameters<typeof renderApp>[0] = {
+    seed: async (ctx) => {
+      await seedHousehold(ctx)
+      const { patchDeviceSettings } = await import('../../lib/external-calendar/device/settings')
+      await patchDeviceSettings(ctx.driver, { selected: ['ek-work'], target: 'ek-work' })
+    },
+    natives: withDeviceCalendar,
+  }
   let stop = (): void => undefined
   // Before the harness looks for listeners that were left.
   afterEach(() => stop())
@@ -119,6 +128,68 @@ describe('Change it', () => {
     expect(app.natives.announcements).toContain('Added.')
   })
 
+  const turn = () => new Promise<void>((done) => setImmediate(done))
+  const turns = async (count: number) => {
+    for (let i = 0; i < count; i++) await turn()
+  }
+  /** Save, and Save again some turns after the event was written, while the form is still there. */
+  async function saveTwice(app: App, written: () => number, delay: number) {
+    app.allowConsoleError(/act\(/)
+    const { getDb } = await import('../../lib/db/client')
+    const db = (await getDb()) as { tx: (fn: never) => Promise<unknown> }
+    const real = db.tx.bind(db)
+    // As on a device, a transaction takes a moment, so the screen is drawn in between.
+    db.tx = async (fn) => {
+      await turns(40)
+      return real(fn)
+    }
+    app.screen.getByLabel('Save event').click()
+    for (let i = 0; written() === 0 && i < 5000; i++) await turn()
+    await turns(delay)
+    app.screen.getByLabel('Save event').click()
+    await turns(300)
+    await app.waitForIdle()
+  }
+
+  it.each([5, 30])('two taps on Save add one event (%i turns apart)', async (delay) => {
+    const { app, queue } = await start()
+    await fromSiri(app)
+    await saveTwice(app, () => events(app).length, delay)
+    expect([events(app).length, queue.files, app.screen.queryByLabel('Event title')]).toEqual([1, [], null])
+  })
+
+  it.each([5, 30])('also in a calendar of iOS (%i turns apart)', async (delay) => {
+    const { app } = await start(IOS)
+    await fromSiri(app)
+    const made = () => app.natives.calendar.events.filter((e) => e.id.startsWith('ek-new')).length
+    await saveTwice(app, made, delay)
+    expect([made(), app.screen.queryByLabel('Event title')]).toEqual([1, null])
+  })
+
+  it('two taps on Change open one form', async () => {
+    const { app } = await start()
+    const button = app.screen.getByLabel('Change')
+    await act(async () => {
+      button.click()
+      await turn()
+      button.click()
+    })
+    await app.waitForIdle()
+    await app.press('Save event')
+    expect([app.screen.queryByLabel('Event title'), events(app).length]).toEqual([null, 1])
+  })
+
+  it('a command that was done meanwhile is not saved by the form', async () => {
+    const { app } = await start()
+    await fromSiri(app)
+    const { heldCommands } = await import('../../components/commands/commandRuntime')
+    await act(async () => void (await heldCommands.formSaved(id(1))))
+    await app.press('Save event')
+    expect(app.natives.alerts.at(-1)).toMatchObject({ title: 'Could not save event', message: 'That was already done.' })
+    await app.answerAlert('OK')
+    expect([events(app), title(app)]).toEqual([[], 'Dentist'])
+  })
+
   it('to Siri opens it over any screen, and waits until a sheet that is open is closed', async () => {
     const { app } = await start()
     await app.navigate('/settings/siri')
@@ -152,14 +223,7 @@ describe('Change it', () => {
   })
 
   it('saves into the calendar of iOS that the form writes to, once', async () => {
-    const { app, queue } = await start({
-      seed: async (ctx) => {
-        await seedHousehold(ctx)
-        const { patchDeviceSettings } = await import('../../lib/external-calendar/device/settings')
-        await patchDeviceSettings(ctx.driver, { selected: ['ek-work'], target: 'ek-work' })
-      },
-      natives: withDeviceCalendar,
-    })
+    const { app, queue } = await start(IOS)
     await fromSiri(app)
     await app.press('Save event')
     expect(app.natives.calendar.events.filter((e) => e.id.startsWith('ek-new'))).toMatchObject([{ title: 'Dentist', calendarId: 'ek-work', startDate: '2026-12-03T20:07:00.000Z' }])

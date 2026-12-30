@@ -248,9 +248,11 @@ struct Closed: Error {}
 @main struct Main {
   @MainActor static func main() async {
     let root = folder(), queue = CommandQueue(root: root), bridge = CommandBridge(queue: queue), seen = Seen(), js = Owner(), script = Script()
+    nonisolated(unsafe) var formAnswers = true
     bridge.attach(js) { r in
       seen.add(r)
-      DispatchQueue.global().async { if r.kind == "command" { script.next()?(r) } else { bridge.answer(r.id, "") } }
+      let answers = r.kind != "event.form" || formAnswers
+      DispatchQueue.global().async { if r.kind == "command" { script.next()?(r) } else if answers { bridge.answer(r.id, "") } }
     }
     func fields(_ r: CommandBridge.Request) -> [String: Any] { try! JSONSerialization.jsonObject(with: Data(r.payload.utf8)) as! [String: Any] }
     func command(_ r: CommandBridge.Request) -> [String: Any] { fields(r)["command"] as! [String: Any] }
@@ -313,7 +315,48 @@ struct Closed: Error {}
     said = await add("Dentist", js: [asksDay], tell: { _ in await pause(1.1); throw Closed() }) { _ in .yes }
     check("no answer to that leaves nothing", said == "OK, I didn't add it." && queue.held().isEmpty)
     said = await add("Dentist", js: Array(repeating: asksDay, count: 20), tell: { _ in "hm" }) { _ in .yes }
-    check("it does not ask for ever", runs().count == 8 && said == "I saved that. OpenSlate will ask you about it when it opens next." && bridge.held().count == 1)
+    check("it does not ask for ever", runs().count == 9 && said == "I saved that. OpenSlate will ask you about it when it opens next." && bridge.held().count == 1)
+    _ = queue.clear(queue.undone())
+
+    said = await add("Dentist", js: Array(repeating: asksDay, count: 7) + [readBack, adds], tell: { _ in "hm" }) { _ in .yes }
+    check("a yes to the last question still counts", runs().count == 9 && said == "Added." && queue.undone().isEmpty)
+
+    // The first words hold nothing for a card ("At three"), so the command layer deletes the file while it asks.
+    let nothingYet: (CommandBridge.Request) -> Void = { bridge.finish($0.id, .delete, "What day is it?", lost: "lost", question: .missing(again: false)) }
+    let asksName: (CommandBridge.Request) -> Void = { r in
+      check("the first answer makes the file again", queue.undone().count == 1 && queue.read(queue.undone()[0]) == r.payload)
+      bridge.finish(r.id, .ask, "What is it called?", lost: "lost", question: .missing(again: false))
+    }
+    answers = ["tomorrow", "Dentist"]
+    said = await add("At three", js: [nothingYet, asksName, { r in
+      check("and it waits for a person", queue.waiting().isEmpty && queue.held().count == 1)
+      readBack(r)
+    }, { r in
+      check("the yes is in the one file, in time", queue.waiting().count == 1 && files(root, "ask").isEmpty)
+      adds(r)
+    }], tell: { _ in answers.removeFirst() }) { _ in .yes }
+    check("time first, then the day and the name: added", said == "Added." && queue.undone().isEmpty && command(runs()[3])["text"] as? String == "At three, tomorrow, Dentist")
+    check("that is one command too", Set(runs().map { fields($0)["id"] as! String }).count == 1)
+    said = await add("At three", js: [nothingYet], tell: { _ in await pause(1.1); throw Closed() }) { _ in .yes }
+    check("no answer to the first question leaves nothing", said == "OK, I didn't add it." && queue.held().isEmpty)
+    // The card, or an erase, takes the file away after that. It is not made again, and the yes writes nothing.
+    answers = ["tomorrow", "Dentist"]
+    said = await add("At three", js: [nothingYet, asksName, readBack, { r in
+      check("a file that a person took away is not made again, and the yes cannot write", queue.undone().isEmpty && !bridge.claim(r.id))
+      bridge.finish(r.id, .delete, "That was already done.", lost: "lost")
+    }], tell: { sentence in
+      if sentence == "What is it called?" {
+        let card = bridge.take(queue.undone()[0])!
+        check("the card adds it during the talk", bridge.claim(card.run))
+        bridge.finish(card.run, .delete, "", lost: "")
+      }
+      return answers.removeFirst()
+    }) { _ in .yes }
+    check("so there is no second event", said == "That was already done." && queue.undone().isEmpty)
+
+    // An answer that is neither a yes nor a no.
+    said = await add("Dentist tomorrow at three", js: [readBack, adds]) { _ in await pause(1.1); return .unclear }
+    check("an answer that is not known adds nothing and loses nothing", runs().count == 1 && said == "I saved that. OpenSlate will ask you about it when it opens next." && bridge.held().count == 1)
     _ = queue.clear(queue.undone())
 
     // Something has changed between the question and the yes: it is asked again.
@@ -387,6 +430,12 @@ struct Closed: Error {}
     _ = queue.clear(queue.undone())
     said = await add("Dentist tomorrow at three", js: [readBack], open: { throw Closed() }) { _ in .change }
     check("where the app cannot be opened, the card is left", said == "Please open OpenSlate to change it." && !seen.requests.contains { $0.kind == "event.form" } && bridge.held().count == 1)
+    _ = queue.clear(queue.undone())
+
+    formAnswers = false
+    said = await add("Dentist tomorrow at three", limit: 0.2, js: [readBack]) { _ in .change }
+    formAnswers = true
+    check("a form that did not come is not promised", said == "Please open OpenSlate to change it." && bridge.held().count == 1)
     _ = queue.clear(queue.undone())
 
     // The lock.
@@ -546,7 +595,7 @@ describe.skipIf(!mac)(mac ? 'the native side, on this Mac' : 'the native side: s
   it('adds an event only after a yes, once, and leaves nothing behind after a no (section 5.6)', () => {
     const lines = run(TALK)
     expect(failures(lines)).toEqual([])
-    expect(passed(lines)).toBe(39)
+    expect(passed(lines)).toBe(52)
     const read = readEnvelope(after(lines, 'ENVELOPE')[0])
     expect(read).toMatchObject({ ok: true, envelope: { command: { kind: 'event.add', text: 'Dentist tomorrow at three', confirmed: 'T' }, locked: true } })
   }, 120_000)

@@ -33,6 +33,8 @@ export interface FakeQueue extends QueueNative {
 
 export function fakeQueue(): FakeQueue {
   const runs = new Map<string, { command: string; claimed: boolean; over: boolean; awaited: boolean }>()
+  /** The commands whose file their own `delete` took away together with a question (`dropped` in CommandBridge.swift). */
+  const dropped = new Set<string>()
   let next = 1
   const find = (id: string) => q.files.find((f) => f.id === id)
   const drop = (id: string) => void (q.files = q.files.filter((f) => f.id !== id))
@@ -49,6 +51,7 @@ export function fakeQueue(): FakeQueue {
       return run
     },
     again(id, text, { yes }) {
+      if (!yes && dropped.delete(id)) q.put(id, text)
       const file = find(id)
       if (file) Object.assign(file, { text, place: yes ? 'waiting' : 'ask' })
       const run = `run-${next++}`
@@ -73,6 +76,7 @@ export function fakeQueue(): FakeQueue {
       runs.delete(run)
       if (!r) return false
       const file = find(r.command)
+      if (advice === 'delete' && question && file) dropped.add(r.command)
       if (advice === 'delete') drop(r.command)
       else if (file && advice !== 'keep') file.place = advice
       q.said.push({ run, sentence: !r.awaited ? null : advice === 'keep' && !file ? lost : sentence })

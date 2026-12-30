@@ -243,17 +243,20 @@ public final class CommandQueue: @unchecked Sendable {
     try? files.moveItem(at: entry.url, to: folder(entry.place).appendingPathComponent(Self.name(entry.number, entry.id, tries)))
   }
 
-  /// Does with the file what the command layer said. Only `delete` deletes it.
-  func file(_ id: String, _ advice: Advice) {
+  /// Does with the file what the command layer said. Only `delete` deletes it. True when this call deleted it, and false
+  /// when somebody else had done so before.
+  @discardableResult
+  func file(_ id: String, _ advice: Advice) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    guard let entry = find(id) else { return }
+    guard let entry = find(id) else { return false }
     switch advice {
-    case .delete: try? files.removeItem(at: entry.url)
+    case .delete: return (try? files.removeItem(at: entry.url)) != nil
     case .keep: rename(entry, tries: 0)
     case .ask: if entry.place != .ask { move(entry.url, id: id, to: .ask) }
     case .aside: if entry.place != .aside { move(entry.url, id: id, to: .aside) }
     }
+    return false
   }
 
   /// What a person has to see: the ones to decide about, then the ones that cannot be done.

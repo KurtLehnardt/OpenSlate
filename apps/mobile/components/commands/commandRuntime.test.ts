@@ -250,6 +250,7 @@ describe('what Swift tells and asks about an event', () => {
     await runtime.heldCommands.formSaves(id(1))
     await runtime.heldCommands.formSaved(id(1))
     expect([q.files, runtime.heldCommands.get()]).toEqual([[], []])
+    await expect(runtime.heldCommands.formSaves(id(1))).rejects.toThrow('That was already done.')
     send({ id: q.intent(id(1), DENTIST), kind: 'command', payload: DENTIST })
     await settled()
     expect(q.said.at(-1)!.sentence).toBe('That was already done.')

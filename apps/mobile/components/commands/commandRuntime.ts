@@ -10,7 +10,7 @@
  */
 import { AppState } from 'react-native'
 import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
-import { noteAppliedOutside, noteStarted } from '../../lib/commands/applied'
+import { noteAppliedOutside, noteStarted, wasApplied } from '../../lib/commands/applied'
 import { createCommandBridge, type CommandBridge, type HeldStep } from '../../lib/commands/bridge'
 import { readEventToChange } from '../../lib/commands/event-form'
 import { describeHeld, type HeldClock, type HeldCommand } from '../../lib/commands/held'
@@ -184,10 +184,14 @@ export const heldCommands = {
   },
   /**
    * Around the save of the event form that "Change it" opened. The form writes the event by itself, so the command is marked
-   * as started before it. When the app ends in between, the card says that the event may already be there.
+   * as started before it. When the app ends in between, the card says that the event may already be there. Throws when the
+   * command was done before: then the form must not save.
    */
   async formSaves(id: string): Promise<void> {
-    await (await getDb()).tx((t) => noteStarted(t, id))
+    await (await getDb()).tx(async (t) => {
+      if (await wasApplied(t, id)) throw new Error(SAY.before)
+      await noteStarted(t, id)
+    })
   },
   async formSaved(id: string): Promise<void> {
     try {

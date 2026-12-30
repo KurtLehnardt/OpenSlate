@@ -455,6 +455,21 @@ describe('an event that Siri adds (section 5.6)', () => {
     expect(q.asked.at(-1)).toBeNull()
   })
 
+  it('time first, then the day, the name and the yes: one event', async () => {
+    // Half past four: three o'clock is over, so the day is asked for.
+    const later = (words: string, confirmed?: string) => text(1, { kind: 'event.add', text: words, ...(confirmed && { confirmed }) }, { createdAt: '2026-12-29T21:30:00Z' })
+    expect(await say(1, later('At three'))).toContain('What day is it?')
+    // Nothing yet that a card could show.
+    expect(q.files).toEqual([])
+    expect(await answer(later('At three, tomorrow'), false)).toContain('What is it?')
+    expect([places(), q.asked.at(-1)]).toEqual([['1 ask'], { kind: 'missing', what: 'title' }])
+    expect(await answer(later('At three, tomorrow, Dentist'), false)).toBe('Dentist, tomorrow, Wednesday, December 30, at 3 PM. Shall I add it?')
+    const question = q.asked.at(-1)!
+    expect(await answer(later('At three, tomorrow, Dentist', question.kind === 'confirm' ? question.token : ''), true)).toBe('Added.')
+    await bridge().drain()
+    expect([q.files, await events()]).toEqual([[], ['Dentist']])
+  })
+
   it('a no leaves nothing', async () => {
     await readBack()
     q.clear([id(1)])

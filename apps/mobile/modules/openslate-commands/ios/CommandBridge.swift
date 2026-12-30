@@ -5,8 +5,9 @@ import Foundation
 /// before another run can take the command, because that run could be done with it before anybody asks.
 public enum CommandOutcome: Equatable, Sendable {
   case answered(String)
-  /// Nothing was written yet: the sentence asks a person something.
-  case asks(String, CommandQuestion)
+  /// Nothing was written yet: the sentence asks a person something. `dropped`: there was nothing in the command yet that a
+  /// card could show, so the command layer had its file deleted. Nobody else has decided about it.
+  case asks(String, CommandQuestion, dropped: Bool)
   case failed(String, saved: Bool)
   /// JavaScript did not answer in time and had not claimed the command: from now on it cannot. An answer that comes
   /// later is dropped.
@@ -243,8 +244,9 @@ public final class CommandBridge: @unchecked Sendable {
     lock.unlock()
     command?.timer?.cancel()
     var said = sentence
+    var dropped = false
     if let run {
-      queue.file(run.command, advice)
+      dropped = queue.file(run.command, advice)
       if advice == .keep {
         switch queue.place(run.command) {
         case .waiting: break
@@ -256,7 +258,7 @@ public final class CommandBridge: @unchecked Sendable {
     lock.lock()
     runs[id] = nil
     lock.unlock()
-    command?.continuation.resume(returning: question.map { .asks(said, $0) } ?? .answered(said))
+    command?.continuation.resume(returning: question.map { .asks(said, $0, dropped: dropped) } ?? .answered(said))
     return command != nil
   }
 

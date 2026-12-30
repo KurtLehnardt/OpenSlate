@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AccessibilityInfo, Modal, StyleSheet, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useHousehold } from '../../contexts/HouseholdContext'
@@ -28,6 +28,8 @@ export function EventToChangeForm({ ready }: { ready: boolean }) {
     if (ready && wanted) sleepControl.wake()
   }, [ready, wanted])
   useEffect(() => {
+    // A second tap on Change: its form is open already.
+    if (wanted && wanted.id === open?.id) return eventToChange.set(null)
     if (!ready || !wanted || open || taken) return
     setOpen(wanted)
     eventToChange.set(null)
@@ -46,8 +48,11 @@ function Sheet({ id, event, onClose }: EventToChange & { onClose: () => void }) 
   const { members } = useHousehold()
   const { targets, defaultId } = useCalendarTargets()
   const save = useSaveNewEvent()
+  // The form is still there while the note is written, and a second tap on Save would add the event again.
+  const saved = useRef(false)
   const onSave = async (values: Record<string, unknown>) => {
-    if (!(await save(values, () => heldCommands.formSaves(id)))) return
+    if (saved.current || !(await save(values, () => heldCommands.formSaves(id)))) return
+    saved.current = true
     await heldCommands.formSaved(id)
     AccessibilityInfo.announceForAccessibility(SAY.added)
     onClose()

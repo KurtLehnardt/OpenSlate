@@ -102,7 +102,8 @@ public struct SpokenCommand {
   }
 
   /// Hands the command to JavaScript once, and waits. Every step is a run of its own, with the same id and the same time.
-  /// `saved` is whether the first step could save a file. One that is gone later was taken away by somebody.
+  /// `saved` is whether there is a file of this command, as far as the steps before know. When it is gone all the same,
+  /// somebody took it away: a person on the card, or a flow that replaced the data of the app.
   @MainActor
   func send(_ turn: Turn, with more: [String: Any] = [:], saved: inout Bool, on bridge: CommandBridge, locked: Bool?, limit: TimeInterval, start: @MainActor () -> Void) async -> Step {
     // JavaScript is not even started then: it would find a database that it cannot open.
@@ -114,7 +115,8 @@ public struct SpokenCommand {
     var later = kind == "event.add" && !(values["confirmed"] is String) ? Say.savedToAsk : Say.saved
     switch turn {
     case .first: saved = adds && bridge.queue.add(id, envelope)
-    case .answer: _ = bridge.queue.replace(id, envelope, to: .ask)
+    // Without a file it is made now, because there is more to keep. One that somebody took away is never made again.
+    case .answer: if saved { _ = bridge.queue.replace(id, envelope, to: .ask) } else { saved = bridge.queue.add(id, envelope) }
     case .yes:
       switch bridge.queue.replace(id, envelope, to: .waiting) {
       case .stored: later = Say.saved
@@ -127,7 +129,9 @@ public struct SpokenCommand {
     start()
     switch await bridge.ask(request, limit: limit) {
     case .answered(let sentence): return .says(sentence)
-    case .asks(let sentence, let question): return .asks(sentence, question)
+    case .asks(let sentence, let question, let dropped):
+      if dropped { saved = false }
+      return .asks(sentence, question)
     case .unsure: return .says(Say.unsure)
     case .timedOut(let waits), .failed(_, let waits): return .says(waits ? later : Say.noAnswer)
     }

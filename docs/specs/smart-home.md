@@ -283,7 +283,8 @@ All of these are rules and not certainties. The confirmation therefore always sa
 **The conversation about an event** is `ios/SpokenEvent.swift`, in the pod, so it is tested on a Mac without Siri. The intent only gives it three functions: ask for words, ask for the yes, and bring the app to the screen.
 
 - `finish` of the bridge has a fifth argument, `question`: `confirm` with the token and the event as JSON, or `missing`. Swift does not understand what was said. It puts an answer behind the text, or in its place after `again`, and sends the command again.
-- After eight questions it stops, and the event waits on the card.
+- After eight questions it stops, and the event waits on the card. The answer to the eighth is still sent, because it can be the yes.
+- When the first words hold only a time ("At three"), there is nothing that a card could show, and the command layer lets the file be deleted while Siri asks for the day. The next answer makes the file again, with the same id. Swift does this only when that advice deleted the file. A file that a person or an erase took away is never made again.
 
 **How the yes gets into the queue file.** There is one file for each command from the first word to the end, and its name keeps the same id.
 
@@ -306,16 +307,16 @@ When iOS runs the intent once more from the start, it is a new command with a ne
 **No, silence and "Change it".**
 
 - A no deletes the file. Nothing is on the card afterwards, and the answer is "OK, I didn't add it."
-- iOS does not tell an app why there was no answer: "no", "cancel", a closed Siri and silence can look the same. So no answer counts as a no. Only when the question ends within one second, nobody can have heard it. Then the event stays, and the card asks.
+- iOS does not tell an app why there was no answer: "no", "cancel", a closed Siri and silence can look the same. So no answer counts as a no. Only when the question ends within one second, nobody can have heard it. Then the event stays, and the card asks. It also stays when iOS gives back an answer that is neither a yes nor a no.
 - While Siri asks, the card does not show the event. If Siri never comes back, the card shows it the next time the app comes to the screen, from two minutes later on, and always after a new start.
 - "Change it" is offered by voice **from iOS 26 on**, because a question with three answers and the way to bring the app to the screen exist from there. On iOS 17 to 25 Siri asks for a yes or a no. The card has a button **Change** on every version.
 - The form is `components/commands/EventToChangeForm.tsx`, one for the whole app. It opens over any screen, wakes the wall iPad from sleep mode, and waits until a sheet that is open is closed, so nothing that somebody types is lost. It has exactly the event that was read out, also 3:07, and saves like the form of the calendar.
-- The file stays until the form is saved. A form that is closed leaves the card. Before the form saves, the command is noted as started. If the app ends in the middle, the card therefore says to look into the calendar first.
+- The file stays until the form is saved. A form that is closed leaves the card. Before the form saves, the command is noted as started. If the app ends in the middle, the card therefore says to look into the calendar first. One form saves once, however often somebody taps, and it does not save a command that was done meanwhile.
 - Where the app cannot come to the screen, as with a HomePod, the answer is "Please open OpenSlate to change it.", and the card has the event.
 
 **The setting.** One switch on the Siri page, "Say calendar and meals out loud", off at first. When a PIN is set, each change asks for it, in both directions, and a PIN that cannot be read counts as set. It stores the word of section 5.3. The read back of an event does not need it, because the person has just said the event.
 
-**Locked or not** is read from iOS for each step (`isProtectedDataAvailable`) and sent as `true`, `false` or `null`. The command layer treats `null` as locked. Two limits come from iOS. A device without a passcode is never locked. And iOS tells an app about ten seconds after the screen was locked, so a question in these seconds is still answered.
+**Locked or not** is read from iOS for each step (`isProtectedDataAvailable`) and sent as `true`, `false` or `null`. The command layer treats `null` as locked. Two limits come from iOS. A device without a passcode never counts as locked and answers as if it were unlocked. And iOS tells an app about ten seconds after the screen was locked, so a question in these seconds is still answered.
 
 **Time.** The limit of 10 seconds counts for each step and not for the time in which a person thinks. The calendars have to be read 8 seconds after the question at the latest, and get at least one second. After a slow start that is less than five seconds, and the answer then says that some calendars could not be loaded. When nothing comes in time, a question is answered with "OpenSlate didn't answer. Nothing was changed."
 

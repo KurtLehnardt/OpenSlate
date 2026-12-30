@@ -8,7 +8,8 @@ import Foundation
 /// that ends in the middle leaves a question on the card and never an event. The yes is written into that file before the
 /// event is, so it is not asked for again when the time runs out or the app ends after it.
 public enum SpokenEvent {
-  public enum Reply: Sendable { case yes, no, change }
+  /// `unclear`: there was an answer, and it is none of the others.
+  public enum Reply: Sendable { case yes, no, change, unclear }
 
   /// How a person is asked. Each of them throws when there is no answer. Siri does not tell why: "no", "cancel", a closed
   /// Siri and silence can all look like that.
@@ -52,27 +53,31 @@ public enum SpokenEvent {
     var saved = false
     var turn = SpokenCommand.Turn.first
     var values: [String: Any] = [:]
-    for _ in 0..<maxQuestions {
+    // One step more than questions: the answer to the last question is sent too, because it can be the yes.
+    talk: for questions in 0...maxQuestions {
       bridge.talk(command.id)
       let step = await command.send(turn, with: values, saved: &saved, on: bridge, locked: locked(), limit: limit, start: start)
       bridge.talk(command.id)
+      if questions == maxQuestions, case .asks = step { break talk }
       switch step {
       case .says(let sentence): return sentence
       case .asks(let sentence, .missing(let again)):
-        let since = Date()
+        let since = now()
         guard let answer = try? await person.tell(sentence) else { return noAnswer(command.id, bridge, since) }
         text = again ? answer : "\(text), \(answer)"
         turn = .answer
         values = ["text": text]
       case .asks(let sentence, .confirm(let token, let event)):
-        let since = Date()
+        let since = now()
         guard let reply = try? await person.decide(sentence) else { return noAnswer(command.id, bridge, since) }
         switch reply {
         case .yes:
           turn = .yes
           values = ["text": text, "confirmed": token]
         case .no: return drop(command.id, bridge)
-        case .change: return await change(command.id, event, person, bridge)
+        case .change: return await change(command.id, event, person, bridge, limit)
+        // Neither added nor lost.
+        case .unclear: return waits(command.id, bridge, SpokenCommand.Say.savedToAsk)
         }
       }
     }
@@ -81,16 +86,21 @@ public enum SpokenEvent {
 
   /// The event form with what was read out. The file waits until the form is saved, so a form that is closed loses nothing.
   @MainActor
-  private static func change(_ id: String, _ event: String?, _ person: Person, _ bridge: CommandBridge) async -> String {
+  private static func change(_ id: String, _ event: String?, _ person: Person, _ bridge: CommandBridge, _ limit: TimeInterval) async -> String {
     guard let event, let data = try? JSONSerialization.data(withJSONObject: ["id": id, "event": event]), (try? await person.open()) != nil
     else { return waits(id, bridge, SpokenCommand.Say.openToChange) }
-    _ = await bridge.ask("event.form", payload: String(decoding: data, as: UTF8.self), limit: SpokenCommand.limit)
+    // Without an answer nobody knows whether the form is there. The card has the event in any case.
+    guard case .answered = await bridge.ask("event.form", payload: String(decoding: data, as: UTF8.self), limit: limit)
+    else { return waits(id, bridge, SpokenCommand.Say.openToChange) }
     return SpokenCommand.Say.opened
   }
 
+  /// Seconds since the start of the device. The time of day can jump while a question is open.
+  private static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
   /// No answer counts as a no. But when nobody was asked, the event is not lost: the card in the app asks.
-  private static func noAnswer(_ id: String, _ bridge: CommandBridge, _ since: Date) -> String {
-    Date().timeIntervalSince(since) < asked ? waits(id, bridge, SpokenCommand.Say.savedToAsk) : drop(id, bridge)
+  private static func noAnswer(_ id: String, _ bridge: CommandBridge, _ since: TimeInterval) -> String {
+    now() - since < asked ? waits(id, bridge, SpokenCommand.Say.savedToAsk) : drop(id, bridge)
   }
 
   /// A no leaves nothing behind.
