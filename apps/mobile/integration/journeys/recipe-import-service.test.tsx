@@ -10,6 +10,7 @@ import { fakeFs } from '../harness/files'
 import type { App } from '../harness/app'
 import type { AppStateName } from '../harness/world'
 import { answerOf, consent, KEY, kv, launch, pinIfAsked, type Fake } from './ai-settings-kit'
+import { longText, typeLong } from '../harness/long-text'
 
 /** Set by a test that looks at the moment when the device reads a page. */
 let deviceReads: Promise<void> | null = null
@@ -67,8 +68,9 @@ async function openImport(photos: string[], { kv: more = {}, ...over }: Over = {
   return app
 }
 const settle = (app: App) => app.advance(1000)
-const box = (app: App) => app.screen.fields().find((f) => /^Recipe text/.test(f.getAttribute('aria-label') ?? ''))!.value
-const field = (app: App, label: string) => app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
+const box = (app: App) => longText(app, /^Recipe text/)
+const field = (app: App, label: string) =>
+  /^(Ingredients|Instructions)/.test(label) ? longText(app, label) : app.screen.fields().find((f) => f.getAttribute('aria-label') === label)!.value
 const has = (app: App, label: string) => app.screen.queryByLabel(label) !== null
 
 /** Taps "Read with Claude" and agrees on the sheet. The request is out afterwards. */
@@ -180,7 +182,7 @@ describe('a photographed recipe', () => {
 
   it('corrections of the person are replaced only after a question', async () => {
     const app = await openImport(['card.jpg'])
-    await app.type('Recipe text read from the photo', box(app).replace('plvms', 'plums'))
+    await typeLong(app, 'Recipe text read from the photo', box(app).replace('plvms', 'plums'))
     await ask(app)
     await reply(app, answerOf(CARD))
     await app.answerAlert('Keep mine')

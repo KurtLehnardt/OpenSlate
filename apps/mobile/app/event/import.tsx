@@ -8,7 +8,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native'
-import { Text, TextInput } from '../../components/ui/Text'
+import { Text } from '../../components/ui/Text'
+import { LongTextField } from '../../components/ui/LongTextField'
 import * as Calendar from 'expo-calendar'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Stack, useRouter } from 'expo-router'
@@ -368,16 +369,14 @@ export default function ImportEventsScreen() {
               ) : null}
             </View>
           ) : null}
-          <Text style={styles.label}>Text to read (paste here)</Text>
-          <TextInput
-            style={styles.textBox}
+          <Text style={styles.label}>Text to read</Text>
+          <LongTextField
+            label="Text to read for events"
+            title="Text to read"
             value={text}
-            onChangeText={setText}
-            multiline
-            textAlignVertical="top"
-            placeholder="Paste an email, a schedule or a list of dates"
-            placeholderTextColor={colors.placeholder}
-            accessibilityLabel="Text to read for events"
+            onChange={setText}
+            placeholder="Tap to paste an email, a schedule or a list of dates"
+            editorPlaceholder="Paste an email, a schedule or a list of dates"
             autoCorrect={false}
           />
           <Text style={styles.small}>
@@ -623,16 +622,6 @@ const makeStyles = (colors: Palette) =>
     busyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.sm },
     message: { fontSize: 15, color: colors.textPrimary, marginVertical: spacing.sm, lineHeight: 21 },
     label: { fontSize: 14, fontWeight: '600', color: colors.textSecondary, marginTop: spacing.lg, marginBottom: spacing.xs },
-    textBox: {
-      minHeight: 200,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 10,
-      backgroundColor: colors.surface,
-      color: colors.textPrimary,
-      padding: spacing.md,
-      fontSize: 16,
-    },
     small: { fontSize: 13, color: colors.textSecondary, marginTop: spacing.xs, lineHeight: 18 },
     primary: {
       minHeight: MIN_TAP_TARGET,

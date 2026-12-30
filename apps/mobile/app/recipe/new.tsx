@@ -9,6 +9,7 @@ import {
   AccessibilityInfo,
 } from 'react-native';
 import { Text, TextInput } from '../../components/ui/Text';
+import { LongTextField } from '../../components/ui/LongTextField';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -538,14 +539,12 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
         ) : null}
 
         <Text style={styles.label}>Ingredients (one per line)</Text>
-        <TextInput
-          style={[styles.input, styles.tallArea]}
+        <LongTextField
+          label="Ingredients, one per line"
+          title="Ingredients"
           value={ingredients}
-          onChangeText={setIngredients}
+          onChange={setIngredients}
           placeholder={'2 cups flour\n1 tsp salt'}
-          placeholderTextColor={colors.placeholder}
-          accessibilityLabel="Ingredients, one per line"
-          multiline
         />
         {imported && stillUnparsedLines.length > 0 ? (
           <View style={styles.notice} accessibilityLabel={`${stillUnparsedLines.length} ingredient lines need a check`}>
@@ -560,14 +559,12 @@ function RecipeFormScreen({ item, follows, onNext }: { item?: string; follows: b
         ) : null}
 
         <Text style={styles.label}>Instructions (one step per line)</Text>
-        <TextInput
-          style={[styles.input, styles.tallArea]}
+        <LongTextField
+          label="Instructions, one step per line"
+          title="Instructions"
           value={instructions}
-          onChangeText={setInstructions}
+          onChange={setInstructions}
           placeholder={'Mix the dry ingredients\nBake for 30 minutes'}
-          placeholderTextColor={colors.placeholder}
-          accessibilityLabel="Instructions, one step per line"
-          multiline
         />
         {check ? (
           <GeneratedConfirm
@@ -636,7 +633,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   textArea: { minHeight: 80, textAlignVertical: 'top' },
   inputError: { borderColor: colors.dangerText },
   fieldError: { fontSize: 14, color: colors.dangerText, marginTop: 4 },
-  tallArea: { minHeight: 140, textAlignVertical: 'top' },
   saveButton: {
     borderRadius: 12,
     paddingVertical: 14,
