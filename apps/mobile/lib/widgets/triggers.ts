@@ -11,12 +11,19 @@ import type { RunResult, WidgetWriter } from './writer'
 
 /** A change waits this long for the next one. */
 export const PAUSE_MS = 1000
+/** But no change waits longer than this, when others keep coming (a sync that brings a lot). */
+export const LONGEST_PAUSE_MS = 15_000
 /** After the start and after each return to the screen nothing is built for this long. */
 export const RETURN_MS = 3000
 /** A state that ends sooner is written with the next one. */
 export const MIN_WAIT_MS = 60_000
-/** After a failure. */
+/** After a failure, and while a calendar could not be read. */
 export const RETRY_MS = 5 * 60_000
+/**
+ * So often in a row is a calendar that could not be read tried again by itself. One that never answers must not be read all
+ * day. After that a change, the clock, a leave or a return reads it again, as they do anyway.
+ */
+export const PARTIAL_TRIES = 3
 
 /** The tables that the file is made from. `kv` is asked further (WidgetTriggerDeps.settingsChanged). */
 export const SNAPSHOT_TABLES: readonly string[] = [
@@ -69,6 +76,10 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
   /** Runs that have begun on the screen and not ended. */
   let running = 0
   let quietUntil = now() + RETURN_MS
+  /** The first change that no run has read yet (epoch ms). */
+  let since: number | null = null
+  /** Runs in a row that ended without some calendar. */
+  let partials = 0
   let pause: ReturnType<typeof setTimeout> | null = null
   let clock: ReturnType<typeof setTimeout> | null = null
 
@@ -82,8 +93,13 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
   const ask = (): void => {
     waiting = true
     if (away || stopped) return
+    since ??= now()
+    pauseFor(Math.max(Math.min(PAUSE_MS, since + LONGEST_PAUSE_MS - now()), quietUntil - now(), 0))
+  }
+
+  const pauseFor = (ms: number): void => {
     if (pause !== null) clearTimeout(pause)
-    pause = setTimeout(due, Math.max(PAUSE_MS, quietUntil - now()))
+    pause = setTimeout(due, ms)
   }
 
   const wakeAt = (at: number): void => {
@@ -95,10 +111,13 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
   }
 
   const after = (result: RunResult): void => {
-    if (result.status === 'busy' || result.status === 'failed') waiting = true
+    const read = result.status === 'written' || result.status === 'unchanged'
+    if (read) partials = result.partial ? partials + 1 : 0
+    const again = read && result.partial && partials <= PARTIAL_TRIES
+    if (again || result.status === 'busy' || result.status === 'failed') waiting = true
     if (stopped || away) return
     // After a `busy` the end of the job asks again, after a `stale` the newer run answers.
-    if (result.status === 'written' || result.status === 'unchanged') wakeAt(result.next)
+    if (read) wakeAt(again ? Math.min(result.next, now() + RETRY_MS) : result.next)
     else if (result.status === 'failed') wakeAt(now() + RETRY_MS)
     // The job can have ended while the answer was on its way.
     else if (result.status === 'busy' && !lock.held()) ask()
@@ -107,8 +126,9 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
   function due(): void {
     pause = null
     // Every calendar answers or is given up on within seconds, so this ends.
-    if (calendars.reading()) return ask()
+    if (calendars.reading()) return pauseFor(PAUSE_MS)
     waiting = false
+    since = null
     running++
     void writer.run().then((result) => {
       running--
@@ -119,6 +139,7 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
   const leave = (): void => {
     away = true
     stopTimers()
+    since = null
     // A run that has begun may not end before iOS suspends the app, so this one takes over.
     const nothingNew = !waiting && running === 0
     waiting = false
@@ -127,6 +148,7 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
 
   const back = (): void => {
     away = false
+    partials = 0
     // What was suspended in the middle would go on now.
     writer.drop()
     quietUntil = now() + RETURN_MS
@@ -141,8 +163,9 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
 
   const onTable = (table: string): void => {
     if (table === ALL_TABLES || SNAPSHOT_TABLES.includes(table)) ask()
-    else if (table === 'kv' && !waiting) {
-      if (away) waiting = true
+    // When a run is about to begin anyway, there is nothing to find out.
+    else if (table === 'kv' && pause === null) {
+      if (away || lock.held()) waiting = true
       else void settingsChanged().then((changed) => changed && ask(), ask)
     }
   }

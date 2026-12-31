@@ -1,6 +1,6 @@
 /** When the file is written while the app has a screen (docs/specs/widgets.md, section 4.1). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MIN_WAIT_MS, PAUSE_MS, RETRY_MS, RETURN_MS, SNAPSHOT_TABLES, startWidgetTriggers } from './triggers'
+import { LONGEST_PAUSE_MS, MIN_WAIT_MS, PARTIAL_TRIES, PAUSE_MS, RETRY_MS, RETURN_MS, SNAPSHOT_TABLES, startWidgetTriggers } from './triggers'
 import type { RunOptions, RunResult } from './writer'
 
 const HOUR = 3_600_000
@@ -153,6 +153,29 @@ describe('after a change', () => {
     expect(runs).toHaveLength(1)
   })
 
+  it('changes without a pause still give a run, and not one for each', async () => {
+    await settled()
+    for (let ms = 0; ms < 60_000; ms += 900) {
+      table.send('tasks')
+      await pass(900)
+    }
+    expect(runs.length).toBeGreaterThanOrEqual(3)
+    expect(runs.length).toBeLessThanOrEqual(60_000 / LONGEST_PAUSE_MS)
+  })
+
+  it('and while the screens read a calendar, the longest pause does not make it ask without end', async () => {
+    await settled()
+    reading = true
+    table.send('tasks')
+    await pass(LONGEST_PAUSE_MS)
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    table.send('tasks')
+    await pass(PAUSE_MS * 5)
+    expect(timers.mock.calls.length).toBeLessThanOrEqual(7)
+    expect(runs).toEqual([])
+    timers.mockRestore()
+  })
+
   it('that the poll of the external calendars has found', async () => {
     await settled()
     calendar.send()
@@ -187,6 +210,49 @@ describe('while the app stays open (the iPad on the wall)', () => {
     answer = () => written()
     await pass(RETRY_MS + PAUSE_MS)
     expect(runs).toHaveLength(1)
+  })
+
+  describe('a calendar that could not be read', () => {
+    const missing = (): Promise<RunResult> => Promise.resolve({ status: 'written', next: Date.now() + 5 * HOUR, partial: true })
+
+    it('is read again some minutes later, and then no more', async () => {
+      answer = missing
+      await settled()
+      answer = () => written(Date.now() + 5 * HOUR)
+      await pass(RETRY_MS + PAUSE_MS)
+      expect(runs).toHaveLength(1)
+      await pass(HOUR)
+      expect(runs).toHaveLength(1)
+    })
+
+    it('is given up on after some tries, until the next return', async () => {
+      answer = missing
+      await settled()
+      await pass(4 * HOUR)
+      expect(runs).toHaveLength(PARTIAL_TRIES)
+      await go('background')
+      expect(runs.at(-1)!.options).toMatchObject({ nothingNew: true })
+      await go('active')
+      runs = []
+      await pass(4 * HOUR)
+      expect(runs).toHaveLength(1 + PARTIAL_TRIES)
+    })
+
+    it('is read again when the app is left before that', async () => {
+      answer = missing
+      await settled()
+      await go('background')
+      expect(runs.at(-1)!.options).toMatchObject({ leaving: true, nothingNew: false })
+    })
+
+    it('does not hide a setting that changes meanwhile', async () => {
+      answer = missing
+      await settled()
+      settings = true
+      table.send('kv')
+      await pass(PAUSE_MS)
+      expect(runs).toHaveLength(1)
+    })
   })
 
   it('without a household there is no timer', async () => {
