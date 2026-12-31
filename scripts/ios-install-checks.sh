@@ -6,7 +6,8 @@
 # files (on a Mac: it needs plutil).
 #
 # The caller defines die and fail_with_log, and sets OPENSLATE_ICLOUD_SYNC,
-# OPENSLATE_WIDGETS, EXPECTED_ICLOUD_CONTAINER and DEFAULT_BUNDLE_ID.
+# OPENSLATE_WIDGETS, EXPECTED_ICLOUD_CONTAINER, DEFAULT_BUNDLE_ID and
+# DERIVED_DATA (the build folder).
 
 # As in apps/mobile/modules/openslate-widgets/app.plugin.js.
 WIDGET_TARGET="OpenSlateWidgets"
@@ -117,6 +118,27 @@ set_bundle_identifier() {
   done
 }
 
+# Prints the frameworks of $1 that are linked hard.
+hard_links() { otool -l "$1" | awk '$1 == "cmd" { hard = ($2 == "LC_LOAD_DYLIB") } $1 == "name" && hard { print $2 }'; }
+
+# The app starts from iOS 15.1 on. A hard link to a framework that came later
+# would stop it at launch on an older system, so these must be weak ones:
+# FoundationModels (modules/openslate-foundation-models), AppIntents
+# (modules/openslate-commands), and ActivityKit and RelevanceKit, which
+# "import WidgetKit" brings along (modules/openslate-widgets, in every build).
+# $1: the app's binary, $2: the app.
+check_hard_links() {
+  local binary="$1" app="$2" links item framework since
+  links="$(hard_links "$binary")" || die "otool could not read $binary"
+  [[ -n "$links" ]] || die "otool named no linked library of $binary, so the links to newer frameworks are not known."
+  for item in "FoundationModels 26" "AppIntents 16" "ActivityKit 16.1" "RelevanceKit 26"; do
+    read -r framework since <<<"$item"
+    if grep -q "/$framework\.framework/" <<<"$links"; then
+      die "$app links $framework hard, which exists from iOS $since on, so an older system would stop the app at launch."
+    fi
+  done
+}
+
 # One value of an Info.plist, or nothing. $1: the file, $2: the key.
 info_value() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }
 
@@ -137,7 +159,7 @@ check_signed_widgets() {
   done
   check_app_group "$app_entitlements" "the signed app" "$group"
   if [[ "$OPENSLATE_WIDGETS" != "1" ]]; then
-    [[ -z "$found" ]] || die "$app contains $found, but OPENSLATE_WIDGETS is not 1. It may be left from an earlier build: delete the build folder (DERIVED_DATA) and try again."
+    [[ -z "$found" ]] || die "$app contains $found, but OPENSLATE_WIDGETS is not 1. It may be left from an earlier build: delete the build folder $DERIVED_DATA and try again."
     [[ -z "$(info_value "$app/Info.plist" "$APP_GROUP_INFO_KEY")" ]] || die "$app names an App Group ($APP_GROUP_INFO_KEY), but OPENSLATE_WIDGETS is not 1."
     return 0
   fi

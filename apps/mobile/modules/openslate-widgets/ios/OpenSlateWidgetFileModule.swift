@@ -5,29 +5,29 @@ import WidgetKit
 /// does nothing.
 public final class OpenSlateWidgetFileModule: Module {
   public func definition() -> ModuleDefinition {
-    // Looked up once: neither the Info.plist nor the group changes while the app runs.
-    let file = Self.widgetFile()
-
     Name("OpenSlateWidgetFile")
 
     // Away from the JavaScript thread. False: nothing was written.
     AsyncFunction("write") { (text: String) -> Bool in
-      file?.write(text) ?? false
+      Self.file?.write(text) ?? false
     }
 
     // Not async: Erase all data deletes its files one after the other and must know the result. False: the file is still there.
     Function("clear") { () -> Bool in
-      file?.clear() ?? true
+      Self.file?.clear() ?? true
     }
 
     Function("reload") { (kinds: [String]) in
-      guard file != nil else { return }
+      guard Self.file != nil else { return }
       for kind in kinds { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
     }
   }
 
-  private static func widgetFile() -> WidgetFile? {
+  /// Swift looks it up at the first use and once: neither the Info.plist nor the group changes while the app runs. Not in
+  /// definition(), which Expo calls while the app starts: the lookup asks another process of iOS. No function above runs
+  /// on the main thread.
+  private static let file: WidgetFile? = {
     guard #available(iOS 17.0, *) else { return nil }
     return WidgetFile.inAppGroup()
-  }
+  }()
 }

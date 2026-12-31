@@ -21,5 +21,6 @@ Pod::Spec.new do |s|
   }
 
   # The widgets are not here: they are a target of their own (../target, ../app.plugin.js).
-  s.source_files = "**/*.{h,m,swift}"
+  # Only Swift: lib/no-cloud-code.test.ts reads the Swift files, so nothing else may be compiled.
+  s.source_files = "**/*.swift"
 end

@@ -60,6 +60,17 @@ describe('openslate-widgets native files', () => {
     expect(swift).toMatch(/guard #available\(iOS 17\.0, \*\) else \{ return nil \}\s+return WidgetFile\.inAppGroup\(\)/)
   })
 
+  it('the App Group is looked up at the first use, not in definition(), which Expo calls while the app starts', () => {
+    const swift = read('ios/OpenSlateWidgetFileModule.swift')
+    expect(swift.match(/inAppGroup\(\)/g)).toHaveLength(1)
+    expect(swift).toMatch(/private static let file: WidgetFile\? = \{[^}]*\}\s+return WidgetFile\.inAppGroup\(\)\s+\}\(\)/)
+    expect(swift).not.toMatch(/\bOnCreate\b|runOnQueue\(\.main\)/)
+  })
+
+  it('the pod compiles only Swift files, which are the ones that the static rules read', () => {
+    expect([...read('ios/OpenSlateWidgetFile.podspec').matchAll(/source_files\s*=\s*(.+)/g)].map((m) => m[1])).toEqual(['"**/*.swift"'])
+  })
+
   it('app and widgets agree on the key, the path, the limit, the version and the name of the widget', () => {
     const writer = read('ios/WidgetFile.swift')
     const reader = read('target/WidgetReader.swift')

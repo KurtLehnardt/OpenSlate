@@ -49,6 +49,7 @@ describe('the install script uses the checks', () => {
       'set_bundle_identifier ios "$BUNDLE_ID"',
       'check_generated_entitlements ios "group.$BUNDLE_ID"',
       'if ! xcodebuild -workspace',
+      'check_hard_links "$app/$scheme" "$app"',
       'read_signed_entitlements "$app" "$signed_entitlements"',
       'check_icloud_entitlements "$signed_entitlements" "the signed app"',
       'check_signed_widgets "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"',
@@ -99,7 +100,7 @@ describe.skipIf(!mac)(mac ? 'the checks, on this Mac' : 'the checks: skipped, ne
 die() { printf 'error: %s\\n' "$*" >&2; exit 1; }
 fail_with_log() { die "$2"; }
 OPENSLATE_ICLOUD_SYNC=${icloud} OPENSLATE_WIDGETS=${widgets}
-DEFAULT_BUNDLE_ID=com.openslate.app EXPECTED_ICLOUD_CONTAINER=iCloud.com.openslate.app
+DEFAULT_BUNDLE_ID=com.openslate.app EXPECTED_ICLOUD_CONTAINER=iCloud.com.openslate.app DERIVED_DATA=/builds/dd
 source ${JSON.stringify(CHECKS)}
 ${line}
 echo passed`
@@ -186,6 +187,37 @@ echo passed`
     })
   })
 
+  describe('the links to frameworks that older systems lack', () => {
+    /** `otool -l` prints a block like this one for each library. */
+    const links = (...libraries: [command: string, name: string][]) => {
+      const blocks = libraries.map(([command, name], i) => `Load command ${i}\n          cmd ${command}\n      cmdsize 88\n         name ${name} (offset 24)\n`)
+      write('bin/otool', `#!/bin/bash\n[[ "$*" == "-l OpenSlate.app/OpenSlate" ]] || exit 9\ncat <<'EOF'\n${blocks.join('')}EOF\n`)
+      chmodSync(join(root, 'bin/otool'), 0o755)
+    }
+    const framework = (name: string) => `/System/Library/Frameworks/${name}.framework/${name}`
+    const NEWER = ['FoundationModels', 'AppIntents', 'ActivityKit', 'RelevanceKit']
+    const run = () => check('check_hard_links OpenSlate.app/OpenSlate OpenSlate.app')
+
+    it('pass when they are weak or missing', () => {
+      links(['LC_LOAD_DYLIB', framework('UIKit')], ['LC_LOAD_DYLIB', framework('WidgetKit')])
+      expect(run()).toBe('')
+      links(['LC_LOAD_DYLIB', framework('UIKit')], ...NEWER.map((name): [string, string] => ['LC_LOAD_WEAK_DYLIB', framework(name)]))
+      expect(run()).toBe('')
+    })
+
+    it.each(NEWER)('fail with a hard link to %s', (name) => {
+      links(['LC_LOAD_WEAK_DYLIB', framework('SwiftUI')], ['LC_LOAD_DYLIB', framework(name)])
+      expect(run()).toContain(`OpenSlate.app links ${name} hard`)
+    })
+
+    it('fail when otool says nothing or cannot read the app', () => {
+      links()
+      expect(run()).toMatch(/named no linked library/)
+      write('bin/otool', '#!/bin/bash\nexit 1\n')
+      expect(run()).toMatch(/could not read/)
+    })
+  })
+
   describe('the signed app', () => {
     const APPEX = 'OpenSlate.app/PlugIns/OpenSlateWidgets.appex'
     const versions = { CFBundleShortVersionString: '1.0.0', CFBundleVersion: '700' }
@@ -220,7 +252,7 @@ echo passed`
     it('without the flag: no extension (also none left from an earlier build), no key and no group', () => {
       app()
       extension()
-      expect(run('0')).toMatch(/contains OpenSlateWidgets\.appex.*DERIVED_DATA/)
+      expect(run('0')).toMatch(/contains OpenSlateWidgets\.appex.*delete the build folder \/builds\/dd and/)
       rmSync(join(root, 'OpenSlate.app/PlugIns'), { recursive: true })
       app({ info: withWidgets.info })
       expect(run('0')).toMatch(/names an App Group/)
