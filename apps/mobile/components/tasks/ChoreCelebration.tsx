@@ -1,8 +1,10 @@
 /**
- * Draws one celebration for a finished chore (issue #525): the person's picture with a few stars, small near the top or
- * large in the middle with "All done!". Rules: lib/chore-celebration.ts.
+ * Draws one celebration for a finished chore (issue #525): the person's picture with a few stars near the top, or a
+ * larger banner at the top with "All done!". Rules: lib/chore-celebration.ts.
  *
  * - pointerEvents="none" and no Modal: it never takes a touch, so the next chore can be ticked at once.
+ * - Because taps go through it, it must not hide what they reach: the banner lies over the title area, above the chore
+ *   rows (and above the Undo toast, also on a phone held sideways), and what is under it shows through.
  * - One Animated value on the native driver (opacity and transform only), for the iPad 6th generation.
  * - With `still` (Reduce Motion) the same picture stands without moving.
  * - One VoiceOver announcement; the drawing itself is hidden from VoiceOver, so focus stays where it is.
@@ -11,6 +13,7 @@
 import React, { useEffect, useMemo, useRef } from 'react'
 import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MemberAvatar } from '../household/MemberAvatar'
 import { Text } from '../ui/Text'
 import {
@@ -20,12 +23,15 @@ import {
   type CelebrationKind,
 } from '../../lib/chore-celebration'
 import { memberInitial } from '../../lib/member-avatar'
-import { readableOnLoose, useAppTheme, type Palette } from '../../theme'
+import { readableOnLoose, useAppTheme, withAlpha, type Palette } from '../../theme'
 
 const SIZES = {
   small: { avatar: 72, star: 22, stars: starOffsets(5, 66) },
-  large: { avatar: 128, star: 34, stars: starOffsets(8, 120) },
+  large: { avatar: 80, star: 24, stars: starOffsets(8, 52) },
 } as const
+
+/** As the title of the chore wall: the words cannot grow over the rows below. */
+const TEXT_MAX_FONT = 1.5
 
 /** The drawing is decoration: the announcement says it. */
 const HIDDEN_FROM_A11Y = {
@@ -47,6 +53,7 @@ interface ChoreCelebrationProps {
 
 export function ChoreCelebration({ kind, name, color, avatar, still, onDone }: ChoreCelebrationProps) {
   const { colors } = useAppTheme()
+  const insets = useSafeAreaInsets()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const progress = useRef(new Animated.Value(0)).current
   const done = useRef(onDone)
@@ -78,7 +85,12 @@ export function ChoreCelebration({ kind, name, color, avatar, still, onDone }: C
   const fly = (end: number) => to([0, 0.1, 0.55, 1], [0, 0, end, end])
 
   return (
-    <View style={[styles.fill, kind === 'small' ? styles.top : styles.middle]} pointerEvents="none" {...HIDDEN_FROM_A11Y} testID={`celebration-${kind}`}>
+    <View
+      style={[styles.fill, kind === 'small' ? styles.smallTop : { paddingTop: insets.top + 8 }]}
+      pointerEvents="none"
+      {...HIDDEN_FROM_A11Y}
+      testID={`celebration-${kind}`}
+    >
       <Animated.View style={[styles.card, kind === 'large' && styles.largeCard, card]}>
         <View style={styles.picture}>
           {stars.map((offset, i) => (
@@ -103,12 +115,14 @@ export function ChoreCelebration({ kind, name, color, avatar, still, onDone }: C
           />
         </View>
         {kind === 'large' ? (
-          <>
-            <Text style={styles.heading}>All done!</Text>
-            <Text style={styles.name} numberOfLines={1}>
+          <View style={styles.words}>
+            <Text style={styles.heading} maxFontSizeMultiplier={TEXT_MAX_FONT}>
+              All done!
+            </Text>
+            <Text style={styles.name} maxFontSizeMultiplier={TEXT_MAX_FONT} numberOfLines={1}>
               {name}
             </Text>
-          </>
+          </View>
         ) : null}
       </Animated.View>
     </View>
@@ -117,23 +131,23 @@ export function ChoreCelebration({ kind, name, color, avatar, still, onDone }: C
 
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
-    fill: { ...StyleSheet.absoluteFillObject, alignItems: 'center', zIndex: 10 },
-    top: { justifyContent: 'flex-start', paddingTop: 96 },
-    middle: { justifyContent: 'center' },
+    fill: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'flex-start', zIndex: 10 },
+    smallTop: { paddingTop: 96 },
     card: { alignItems: 'center', justifyContent: 'center', padding: 12 },
-    // No scrim: the chores around it stay readable, and can be ticked.
+    // One low row, and translucent: the title and buttons under it stay readable, and can be tapped.
     largeCard: {
-      minWidth: 260,
-      maxWidth: '80%',
-      paddingVertical: 28,
-      paddingHorizontal: 32,
+      flexDirection: 'row',
+      maxWidth: '90%',
+      paddingVertical: 8,
+      paddingHorizontal: 24,
       borderRadius: 28,
       borderWidth: 2,
       borderColor: colors.gold,
-      backgroundColor: colors.surface,
+      backgroundColor: withAlpha(colors.surface, 0.6),
     },
     picture: { alignItems: 'center', justifyContent: 'center' },
     star: { position: 'absolute' },
-    heading: { fontSize: 32, fontWeight: '800', color: colors.textPrimary, marginTop: 16, textAlign: 'center' },
-    name: { fontSize: 22, fontWeight: '600', color: colors.textSecondary, marginTop: 4, textAlign: 'center' },
+    words: { flexShrink: 1, marginLeft: 24 },
+    heading: { fontSize: 32, fontWeight: '800', color: colors.textPrimary },
+    name: { fontSize: 22, fontWeight: '600', color: colors.textPrimary },
   })

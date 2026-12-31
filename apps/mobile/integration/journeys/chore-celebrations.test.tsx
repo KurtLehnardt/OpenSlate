@@ -3,7 +3,7 @@
  * last chore of the day. The clock starts on Tuesday, 1 December 2026, at 15:12 in America/New_York, on an iPad.
  */
 import { act } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MEMBER_COLORS } from '../../lib/member-colors'
 import { completeOnboarding } from '../../lib/onboarding/setup'
 import { renderApp, type App } from '../harness/app'
@@ -49,6 +49,16 @@ const up = (app: App) => {
 const said = (app: App) => app.natives.announcements.filter((a) => a.startsWith('Well done') || a.includes('finished all chores'))
 const celebrationDays = (app: App) =>
   Object.keys(JSON.parse(app.db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'celebrations.shown'`)?.value ?? '{}') as object).length
+/** The app leaves the front: 'inactive' for Face ID or Control Center, 'background' when it is put away. */
+async function appState(app: App, ...states: ('active' | 'inactive' | 'background')[]) {
+  for (const state of states) {
+    await act(async () => {
+      app.natives.appState.current = state
+      for (const listener of [...app.natives.appState.listeners]) listener(state)
+    })
+  }
+  await app.waitForIdle()
+}
 
 /** A restart, once the calendar's own timers after a launch or a visit are over (the leak guard counts them). */
 async function restart(app: App) {
@@ -107,6 +117,100 @@ it('each tick a small one, the last of the day a large one, two people one after
   expect(up(app)).toBeNull()
   await tick(app, 'Cat', 'Mia')
   expect(up(app)).toBe('small')
+  await app.advance(30_000)
+})
+
+describe('Undo while a large one is not over', () => {
+  const LAST_TWO = family(async (home) => {
+    await chore(home, 'Cat', 'Mia')
+    await chore(home, 'Dog', 'Ben')
+  })
+
+  it('one that waits does not come, and the real finish still gets it', async () => {
+    const app = await renderApp({ seed: LAST_TWO, now: AFTERNOON })
+    await openWall(app)
+    await tick(app, 'Cat', 'Mia')
+    await tick(app, 'Dog', 'Ben')
+    await app.press('Undo')
+    expect(up(app)).toBe('large: 🐼All done!Mia')
+    await app.advance(LARGE_MS)
+    expect([up(app), celebrationDays(app)]).toEqual([null, 1])
+    await tick(app, 'Dog', 'Ben')
+    expect(up(app)).toBe('large: BAll done!Ben')
+    await app.advance(30_000)
+  })
+
+  it('the one that shows ends, and does not use up the day', async () => {
+    const app = await renderApp({ seed: LAST_TWO, now: AFTERNOON })
+    await openWall(app)
+    await tick(app, 'Dog', 'Ben')
+    expect([up(app), celebrationDays(app)]).toEqual(['large: BAll done!Ben', 1])
+    await app.press('Undo')
+    expect([up(app), celebrationDays(app)]).toEqual([null, 0])
+    await tick(app, 'Dog', 'Ben')
+    expect(up(app)).toBe('large: BAll done!Ben')
+    await app.advance(30_000)
+  })
+
+  it('the one that waits comes right away when the one that shows is undone', async () => {
+    const app = await renderApp({ seed: LAST_TWO, now: AFTERNOON })
+    await openWall(app)
+    await tick(app, 'Cat', 'Mia')
+    await tick(app, 'Dog', 'Ben')
+    const cat = app.db.get<{ id: string }>(`SELECT c.id FROM task_completions c JOIN tasks t ON t.id = c.task_id WHERE t.title = 'Cat'`)!.id
+    await act(async () => void (await (await app.repos()).tasks.undoCompletion(cat)))
+    await app.waitForIdle()
+    expect([up(app), celebrationDays(app)]).toEqual(['large: BAll done!Ben', 1])
+    await app.advance(30_000)
+  })
+})
+
+it('put in the background, nothing that shows or waits comes back; only inactive keeps it', async () => {
+  const app = await renderApp({
+    seed: family(async (home) => {
+      await chore(home, 'Cat', 'Mia')
+      await chore(home, 'Dog', 'Ben')
+    }),
+    now: '2026-12-01T23:59:58',
+  })
+  await openWall(app)
+  await tick(app, 'Cat', 'Mia')
+  await tick(app, 'Dog', 'Ben')
+  await appState(app, 'inactive', 'active')
+  expect(up(app)).toBe('large: 🐼All done!Mia')
+  await appState(app, 'inactive', 'background')
+  expect(up(app)).toBeNull()
+  await appState(app, 'active')
+  await app.advance(LARGE_MS)
+  expect([up(app), said(app), celebrationDays(app)]).toEqual([null, ['Mia finished all chores for today'], 1])
+  await app.advance(30_000)
+})
+
+it('a tick behind the PIN: nothing when it is cancelled, celebrated when it is accepted', async () => {
+  const app = await renderApp({ seed: family((home) => chore(home, 'Cat', 'Mia'), 'personal'), now: AFTERNOON })
+  await act(async () => void (await (await import('../../lib/pin')).setPin('482915')))
+  await openWall(app)
+  // While the PIN is asked for the completion waits on it, so the app does not settle as press() expects.
+  const tap = async (label: string) => {
+    await act(async () => (app.screen.getByLabel(label) as HTMLElement).click())
+    for (let i = 0; i < 40; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(i === 0 ? 600 : 1)))
+  }
+  const askForMia = async () => {
+    await app.press(/^Cat, Mia's chore/)
+    await tap('Mark done for Mia')
+    expect(app.screen.getByLabel('Unlock')).toBeTruthy()
+  }
+  await askForMia()
+  await tap('Cancel')
+  await app.waitForIdle()
+  expect([up(app), app.db.all('SELECT * FROM task_completions'), celebrationDays(app)]).toEqual([null, [], 0])
+
+  await askForMia()
+  for (const digit of '482915') await tap(digit)
+  await tap('Unlock')
+  await app.waitForIdle()
+  expect(app.db.all('SELECT * FROM task_completions')).toHaveLength(1)
+  expect(up(app)).toBe('large: 🐼All done!Mia')
   await app.advance(30_000)
 })
 

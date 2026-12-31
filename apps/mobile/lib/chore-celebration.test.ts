@@ -1,5 +1,5 @@
 /** Celebrations for finished chores (issue #525): the rules. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   CELEBRATION_CHOICES,
   EMPTY_STAGE,
@@ -7,6 +7,7 @@ import {
   celebrationKind,
   choreCelebrationAnnouncement,
   completionDay,
+  decideCelebration,
   finishedAllChores,
   nextCelebration,
   parseCelebrationLevel,
@@ -127,7 +128,7 @@ describe('the setting and the days', () => {
 })
 
 describe('one at a time', () => {
-  const one = (id: string, kind: Celebration['kind'], memberId = 'mia'): Celebration => ({ id, kind, memberId, day: '2026-12-01' })
+  const one = (id: string, kind: Celebration['kind'], memberId = 'mia'): Celebration => ({ id, kind, memberId, day: '2026-12-01', tick: tick(id, memberId) })
   const add = (...all: Celebration[]) => all.reduce(addCelebration, EMPTY_STAGE)
   const ids = (s: ReturnType<typeof add>) => [s.current?.id ?? null, ...s.waiting.map((c) => c.id)]
 
@@ -141,10 +142,58 @@ describe('one at a time', () => {
   })
 
   it('two people finish at once: one after the other, each once', () => {
-    const stage = add(one('a', 'large'), one('b', 'large', 'ann'), one('c', 'large', 'ann'), one('d', 'large'))
+    const stage = add(one('a', 'large'), one('b', 'large', 'ann'), one('d', 'large'))
     expect(ids(stage)).toEqual(['a', 'b'])
-    expect(ids(nextCelebration(stage))).toEqual(['b'])
-    expect(nextCelebration(nextCelebration(stage))).toEqual(EMPTY_STAGE)
+    expect(ids(nextCelebration(stage, 'a'))).toEqual(['b'])
+    expect(nextCelebration(nextCelebration(stage, 'a'), 'b')).toEqual(EMPTY_STAGE)
+  })
+
+  it('a second tick of somebody who waits takes their place: the first may be undone by then', () => {
+    const stage = add(one('a', 'large'), one('b', 'large', 'ann'), one('c', 'large', 'ben'), one('d', 'large', 'ann'))
+    expect(ids(stage)).toEqual(['a', 'd', 'c'])
+  })
+
+  it('leaves out who is dropped, and ignores the end of one that is gone already', () => {
+    const stage = add(one('a', 'large'), one('b', 'large', 'ann'), one('c', 'large', 'ben'))
+    expect(ids(nextCelebration(stage, 'a', new Set(['b'])))).toEqual(['c'])
+    expect(nextCelebration(stage, 'a', new Set(['b', 'c']))).toEqual(EMPTY_STAGE)
+    expect(nextCelebration(stage, 'b')).toBe(stage)
+  })
+})
+
+describe('what a tick gets', () => {
+  const ticked = tick('bed', 'mia')
+  /** Mia's only chore, done; `more` changes what is stored. */
+  const facts = (more: { level?: 'off' | 'small' | 'all'; gone?: boolean; shown?: Record<string, string> } = {}) => {
+    const read = vi.fn(async () => [chore('bed', ['mia'], [at('mia')])])
+    return {
+      read,
+      level: async () => more.level ?? ('all' as const),
+      exists: async () => !more.gone,
+      shownDays: async () => more.shown ?? {},
+      tasks: read,
+      members,
+      timezone: TZ,
+    }
+  }
+
+  it('a large one after the last chore, read with today’s completions', async () => {
+    const f = facts()
+    expect(await decideCelebration(ticked, f)).toMatchObject({ id: ticked.id, kind: 'large', memberId: 'mia', day: '2026-12-01', tick: ticked })
+    expect(f.read).toHaveBeenCalledWith('2026-12-01T05:00:00.000Z')
+  })
+
+  it('does not read the chores once today’s large one was shown, nor at Small', async () => {
+    for (const more of [{ shown: { mia: '2026-12-01' } }, { level: 'small' as const }]) {
+      const f = facts(more)
+      expect((await decideCelebration(ticked, f))?.kind).toBe('small')
+      expect(f.read).not.toHaveBeenCalled()
+    }
+  })
+
+  it('nothing when it is off, or the tick is undone already', async () => {
+    expect(await decideCelebration(ticked, facts({ level: 'off' }))).toBeNull()
+    expect(await decideCelebration(ticked, facts({ gone: true }))).toBeNull()
   })
 })
 

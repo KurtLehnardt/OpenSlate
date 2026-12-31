@@ -24,3 +24,9 @@ export async function saveShownDay(d: Driver, memberId: string, day: string): Pr
   // Quietly: no screen shows it, and the others have nothing to read again.
   await kvSetQuietly(d, KV_KEYS.celebrationShown, JSON.stringify({ ...shown, [memberId]: day }))
 }
+
+/** Takes that back: the celebration's tick was undone while it showed. */
+export async function forgetShownDay(d: Driver, memberId: string, day: string): Promise<void> {
+  const { [memberId]: stored, ...others } = await loadShownDays(d)
+  if (stored === day) await kvSetQuietly(d, KV_KEYS.celebrationShown, JSON.stringify(others))
+}

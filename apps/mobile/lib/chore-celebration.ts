@@ -11,7 +11,7 @@
 import { householdDateKey } from './dates'
 import { choreColumns } from './today/chores'
 import type { ProgressMember, ProgressTask } from './task-progress'
-import { usableZone } from './taskDay'
+import { householdDayWindow, usableZone } from './taskDay'
 
 export type CelebrationLevel = 'off' | 'small' | 'all'
 
@@ -89,6 +89,36 @@ export interface Celebration {
   memberId: string
   /** The household day it is for. */
   day: string
+  /** The tick it is for: one that waits is decided again when its turn comes. */
+  tick: TickedChore
+}
+
+/** What the decision reads. */
+export interface CelebrationFacts<T extends ProgressTask> {
+  level: () => Promise<CelebrationLevel>
+  /** Whether the completion is still there: it may have been undone meanwhile. */
+  exists: (completionId: string) => Promise<boolean>
+  shownDays: () => Promise<ShownDays>
+  /** The household's chores with their completions from `sinceIso` on. */
+  tasks: (sinceIso: string) => Promise<readonly T[]>
+  members: readonly ProgressMember[]
+  timezone: string
+}
+
+/** What a tick gets now, or nothing. The chores are read only when a large one can still come. */
+export async function decideCelebration<T extends ProgressTask>(tick: TickedChore, facts: CelebrationFacts<T>): Promise<Celebration | null> {
+  const level = await facts.level()
+  if (level === 'off' || !(await facts.exists(tick.id))) return null
+  const day = completionDay(tick, facts.timezone)
+  const shown = level === 'all' && (await facts.shownDays())[tick.member_id] === day
+  let finished = false
+  if (level === 'all' && !shown) {
+    // Read after the write, with today's completions: all that a count of today needs.
+    const tasks = await facts.tasks(householdDayWindow(facts.timezone, new Date(tick.completed_at)).startIso)
+    finished = finishedAllChores(tasks, facts.members, facts.timezone, tick)
+  }
+  const kind = celebrationKind(level, finished, shown)
+  return kind ? { id: tick.id, kind, memberId: tick.member_id, day, tick } : null
 }
 
 export interface CelebrationStage {
@@ -103,18 +133,23 @@ export const EMPTY_STAGE: CelebrationStage = { current: null, waiting: [] }
  * One celebration at a time, and a tick never waits for one:
  * - a small one replaces a small one, and is dropped while a large one shows;
  * - a large one replaces a small one;
- * - a large one during another person's large one comes after it; a person's second is dropped.
+ * - a large one during another person's large one comes after it;
+ * - a person's second is dropped while their first shows; while it waits, the second takes its place (the first tick
+ *   may be undone by then).
  */
 export function addCelebration(stage: CelebrationStage, next: Celebration): CelebrationStage {
   const { current, waiting } = stage
   if (current?.kind !== 'large') return { current: next, waiting }
   if (next.kind === 'small') return stage
-  if ([current, ...waiting].some((c) => c.memberId === next.memberId && c.day === next.day)) return stage
-  return { current, waiting: [...waiting, next] }
+  const same = (c: Celebration) => c.memberId === next.memberId && c.day === next.day
+  if (same(current)) return stage
+  return { current, waiting: waiting.some(same) ? waiting.map((c) => (same(c) ? next : c)) : [...waiting, next] }
 }
 
-/** The current one is over. */
-export function nextCelebration({ waiting }: CelebrationStage): CelebrationStage {
+/** `endedId` is over: the next one that waits comes, leaving out those in `dropped`. Stale calls change nothing. */
+export function nextCelebration(stage: CelebrationStage, endedId: string, dropped: ReadonlySet<string> = new Set()): CelebrationStage {
+  if (stage.current?.id !== endedId) return stage
+  const waiting = stage.waiting.filter((c) => !dropped.has(c.id))
   return waiting.length === 0 ? EMPTY_STAGE : { current: waiting[0]!, waiting: waiting.slice(1) }
 }
 

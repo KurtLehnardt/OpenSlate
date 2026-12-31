@@ -28,13 +28,17 @@ vi.mock('react-native', async () => {
   }
 })
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }))
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 0, left: 0, right: 0 }) }))
 vi.mock('../../theme', () => ({
   readableOnLoose: () => 'ink',
+  withAlpha: (color: string, alpha: number) => `${color} at ${alpha}`,
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }) }),
 }))
 vi.mock('../ui/Text', async () => {
   const { createElement: h } = await import('react')
-  return { Text: ({ children }: { children?: React.ReactNode }) => h('span', null, children) }
+  return {
+    Text: ({ children, maxFontSizeMultiplier }: { children?: React.ReactNode; maxFontSizeMultiplier?: number }) => h('span', { 'data-max-font': maxFontSizeMultiplier }, children),
+  }
 })
 
 const { ChoreCelebration } = await import('./ChoreCelebration')
@@ -58,6 +62,13 @@ describe('ChoreCelebration', () => {
     expect([root(view).getAttribute('data-pointer-events'), root(view).getAttribute('data-important')]).toEqual(['none', 'no-hide-descendants'])
     expect(view.host.textContent).toBe('🐼All done!Mia')
     expect(seen.announced).toEqual([['Mia finished all chores for today', { queue: true }]])
+  })
+
+  it('the large one lies at the top, one translucent row, with words that stop growing', () => {
+    const view = draw({})
+    expect(JSON.parse(root(view).getAttribute('data-style')!)).toMatchObject({ justifyContent: 'flex-start', paddingTop: 32 })
+    expect(JSON.parse((root(view).firstElementChild as HTMLElement).getAttribute('data-style')!)).toMatchObject({ flexDirection: 'row', backgroundColor: 'surface at 0.6' })
+    expect(Array.from(view.host.querySelectorAll('[data-max-font]'), (e) => e.textContent)).toEqual(['All done!', 'Mia'])
   })
 
   it('the small one has no words; without an emoji, the initial', () => {

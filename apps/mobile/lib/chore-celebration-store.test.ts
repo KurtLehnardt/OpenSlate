@@ -15,7 +15,7 @@ vi.mock('expo-secure-store', () => ({
 
 const { BACKUP_KV_KEYS, eraseAll } = await import('./db/backup')
 const { KV_KEYS } = await import('./db/kv')
-const { loadCelebrationLevel, loadShownDays, saveCelebrationLevel, saveShownDay } = await import('./chore-celebration-store')
+const { forgetShownDay, loadCelebrationLevel, loadShownDays, saveCelebrationLevel, saveShownDay } = await import('./chore-celebration-store')
 
 let db: ReturnType<typeof openNodeDriver>
 beforeEach(async () => {
@@ -36,6 +36,15 @@ describe('the store', () => {
     expect(await loadShownDays(db)).toEqual({ mia: '2026-12-02', ann: '2026-12-01' })
     // Nothing for household sync to send.
     expect(await db.all(`SELECT * FROM change_log WHERE table_name = 'kv'`)).toEqual([])
+  })
+
+  it('forgets a day that was not used up after all, and no other', async () => {
+    await saveShownDay(db, 'mia', '2026-12-02')
+    await saveShownDay(db, 'ann', '2026-12-02')
+    await forgetShownDay(db, 'mia', '2026-12-01')
+    expect(Object.keys(await loadShownDays(db))).toEqual(['mia', 'ann'])
+    await forgetShownDay(db, 'mia', '2026-12-02')
+    expect(await loadShownDays(db)).toEqual({ ann: '2026-12-02' })
   })
 
   it('a backup carries the setting only, and Erase all data removes both', async () => {
