@@ -129,6 +129,16 @@ If you have a backup, use "Have a backup? Restore from a backup file" on the Wel
 - Backups are files you create yourself in Settings > Security & data > Backup & Restore.
 - To erase everything: Settings > Security & data > Backup & Restore > Erase all data, or delete the app from the device.
 
+### Home Screen widgets (experimental, off)
+
+A build made with `OPENSLATE_WIDGETS=1` has a widget extension ([`docs/specs/widgets.md`](docs/specs/widgets.md)). So far it holds one small test widget, "OpenSlate test", for iOS 17 and later. It shows when the app last wrote the shared file, and no household data. Without the flag, which is the default, the project has no extension and no App Group.
+
+```bash
+OPENSLATE_WIDGETS=1 TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh
+```
+
+**The first signed build with the flag changes your Apple developer account.** The script lets Xcode update your account, so it can add the App Group `group.<bundle identifier>` and the App ID `<bundle identifier>.widgets`, and turn on App Groups for the App ID of the app. With your own `BUNDLE_ID` all of these names follow it. If a build without the flag reports an extension left from an earlier build, delete the build folder (`${TMPDIR:-/tmp}/openslate-ios-install/dd`) and run the script again.
+
 ### Known limitations
 
 - Household sharing through your own iCloud is only in some builds: the App Store build has it, and a build that you make has it only with the setting below. Without it each device has its own data; move data with backup and restore. A build made with `OPENSLATE_ICLOUD_SYNC=1` (see `scripts/ios-device-install.sh`; it needs a paid Apple Developer team, the iCloud container and its CloudKit schema, `docs/specs/household-sync.md` section 18) has Settings > Security & data > Household sharing, which keeps devices signed in to the same Apple Account in step and lets the owner invite another parent's Apple Account (Apple's sharing sheet or a QR code; the invited parent taps the link or pastes it in Join a household). Photo albums, photos and videos, reward pictures and recipe photos are shared too, unless Include photos and videos is turned off on a device; files over 100 MB stay on the device that has them.
