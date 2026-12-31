@@ -8,6 +8,7 @@ const TABLE: Row[] = [
   ['event.add', 'confirm', 'confirm', 'confirm', 'confirm'],
   ['grocery.read', 'allow', 'allow', 'allow', 'allow'],
   ['family.read', 'allow', 'setting', 'setting', 'allow'],
+  ['chore.done', 'allow', 'allow', 'allow', 'allow'],
   ['event.change', 'readBack', 'unlock', 'phone', 'readBack'],
   ['delete', 'confirm', 'unlock', 'phone', 'confirm'],
   ['delete.pin', 'app', 'unlock', 'phone', 'app'],

@@ -14,6 +14,8 @@ export type Action =
   | 'delete.pin'
   /** The calendar, dinner, "what is X doing". */
   | 'family.read'
+  /** A chore is done, for a person who is named. Only Alexa sends it, after a parent connected it. */
+  | 'chore.done'
   /** "Where is everyone": not built before its privacy review. */
   | 'everyone'
 
@@ -41,6 +43,8 @@ export const RULES: Readonly<Record<Action, Record<Place, Verdict>>> = {
   'event.add': { unlocked: 'confirm', locked: 'confirm', homepod: 'confirm', wall: 'confirm' },
   'grocery.read': { unlocked: 'allow', locked: 'allow', homepod: 'allow', wall: 'allow' },
   'family.read': { unlocked: 'allow', locked: 'setting', homepod: 'setting', wall: 'allow' },
+  // As on the wall display (issue #366): whoever is there says whose chore it was. Nothing is lost by it, and it can be undone.
+  'chore.done': { unlocked: 'allow', locked: 'allow', homepod: 'allow', wall: 'allow' },
   'event.change': { unlocked: 'readBack', locked: 'unlock', homepod: 'phone', wall: 'readBack' },
   delete: { unlocked: 'confirm', locked: 'unlock', homepod: 'phone', wall: 'confirm' },
   'delete.pin': { unlocked: 'app', locked: 'unlock', homepod: 'phone', wall: 'app' },

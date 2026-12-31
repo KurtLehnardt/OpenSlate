@@ -750,6 +750,70 @@ export function scanAi(files: Files): string[] {
   return problems
 }
 
+/**
+ * Groceries, dinner and chores with Alexa (docs/specs/smart-home.md, 10.5): the app talks to one server, which the family runs
+ * itself and which is set when the app is built. In a build without it nothing below does anything.
+ *   - the address is read and made only in lib/alexa/server.ts;
+ *   - only components/alexa/alexaRuntime.ts may bind the platform's fetch, and only inside the call that makes the client,
+ *     which gets that address;
+ *   - nothing under lib/alexa names a fetch of the platform or the global object;
+ *   - the token is read and written only in lib/alexa/token.ts;
+ *   - only the settings page and the hook at the root use the runtime.
+ */
+const ALEXA_SERVER = 'lib/alexa/server.ts'
+const ALEXA_RUNTIME = 'components/alexa/alexaRuntime.ts'
+const ALEXA_CLIENT_CALL = /createAlexaClient\(\{ url, fetchImpl: \(to, init\) => expoFetch\(to, init\) as unknown as ReturnType<AlexaFetch> \}\)/
+
+/** Every rule for the requests for Alexa that is broken in the given source files. Empty means clean. */
+export function scanAlexa(files: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(files)) {
+    if (!isScannedKrogerFile(file, files)) continue
+    const text = stripComments(raw)
+    const inAlexa = file.startsWith('lib/alexa/') || file.startsWith('components/alexa/')
+    if (/EXPO_PUBLIC_ALEXA_SERVER_URL|\bALEXA_DEVICE_PATH\b|\/api\/alexa\b/.test(text) && file !== ALEXA_SERVER) problems.push(`${file} names the server for Alexa; only ${ALEXA_SERVER} may`)
+    if (/\balexaConnection\b|openslate\.alexa_/.test(text) && file !== 'lib/alexa/token.ts' && file !== 'lib/db/kv.ts') problems.push(`${file} uses the Keychain name of the token for Alexa; only lib/alexa/token.ts may`)
+    if (/\bcreateAlexaClient\b/.test(text) && file !== 'lib/alexa/client.ts' && file !== ALEXA_RUNTIME) problems.push(`${file} makes a client for Alexa; only ${ALEXA_RUNTIME} may`)
+    if (inAlexa && file !== ALEXA_RUNTIME && (OWN_NETWORK.test(text) || /expo\/fetch/.test(text))) problems.push(`${file} uses the network itself; only ${ALEXA_RUNTIME} may bind the fetch`)
+    if (file === ALEXA_RUNTIME) {
+      const rest = text.replace(/^import \{ fetch as expoFetch \} from 'expo\/fetch'$/m, '').replace(ALEXA_CLIENT_CALL, '')
+      if (!ALEXA_CLIENT_CALL.test(text) || !/ALEXA_SERVER_URL \? make\(ALEXA_SERVER_URL\) : null/.test(text)) problems.push(`${file} must give the client the address of ${ALEXA_SERVER} and the fetch, in one call`)
+      if (/\bexpoFetch\b/.test(rest) || OWN_NETWORK.test(rest) || /\bmake\((?!url: string|ALEXA_SERVER_URL\))/.test(rest)) problems.push(`${file} uses the fetch outside of that call`)
+    }
+  }
+  return problems
+}
+
+describe('the allowance for Alexa (a server of the family)', () => {
+  const tree = loadTree()
+  const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })
+
+  it('finds the files it is supposed to guard, and no rule is broken', () => {
+    for (const f of [ALEXA_SERVER, ALEXA_RUNTIME, 'lib/alexa/client.ts', 'lib/alexa/token.ts', 'lib/alexa/sync.ts']) expect(Object.keys(tree)).toContain(f)
+    expect(scanAlexa(tree)).toEqual([])
+  })
+
+  it('only the page and the hook at the root use the runtime', () => {
+    const users = Object.keys(tree).filter((f) => !isTestFile(f) && specsOf(tree[f]).some((s) => s.startsWith('.') && resolveInTree(tree, f, s) === ALEXA_RUNTIME))
+    expect(users.sort()).toEqual(['app/settings/alexa.tsx', 'hooks/useAlexa.ts'])
+  })
+
+  it.each([
+    ['lib/alexa/x.ts', 'const r = await fetch(u)'],
+    ['lib/alexa/x.ts', "import { fetch as f } from 'expo/fetch'"],
+    ['components/alexa/x.tsx', 'const f = globalThis.fetch'],
+    ['lib/x.ts', 'const u = process.env.EXPO_PUBLIC_ALEXA_SERVER_URL'],
+    ['app/x.tsx', "const u = 'https://example.org/api/alexa/device'"],
+    ['app/x.tsx', "import { createAlexaClient } from '../lib/alexa/client'"],
+    ['lib/x.ts', 'SecureStore.getItemAsync(SECURE_KEYS.alexaConnection)'],
+    [ALEXA_RUNTIME, `${tree[ALEXA_RUNTIME]}\nexport const f = expoFetch`],
+    [ALEXA_RUNTIME, `${tree[ALEXA_RUNTIME]}\nexport const other = make('https://example.org')`],
+    [ALEXA_RUNTIME, tree[ALEXA_RUNTIME].replace('createAlexaClient({ url,', "createAlexaClient({ url: 'https://example.org',")],
+  ])('fails when %s breaks the rules', (path, text) => {
+    expect(scanAlexa(withFile(path, text)).join('\n')).toContain(path)
+  })
+})
+
 describe('the AI allowance (own key, Labs)', () => {
   const tree = loadTree()
   const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })

@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react'
 import { Alert, Linking, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { alexaSync } from '../../components/alexa/alexaRuntime'
+import { AlexaVoice } from '../../components/alexa/AlexaVoice'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { Text } from '../../components/ui/Text'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { useCalendarAccess, useDeviceCalendarSettings, useDeviceCalendars } from '../../hooks/useDeviceCalendars'
+import { ALEXA_SERVER_URL } from '../../lib/alexa/server'
 import { describeAccess } from '../../lib/external-calendar/device/permission'
 import { resolveDeviceSettings } from '../../lib/external-calendar/device/settings'
 import { LOCAL_TARGET, LOCAL_TARGET_LABEL } from '../../lib/external-calendar/device/targets'
@@ -16,7 +19,8 @@ import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 /**
  * Settings > Calendars & weather > Alexa (issue #554): which calendar OpenSlate and Alexa share, how to link it in the Alexa
  * app, and what works that way. An admin area like Settings > Calendars, whose "New events go to" it changes. Nothing is
- * chosen until a parent does it, and OpenSlate never contacts Amazon.
+ * chosen until a parent does it, and OpenSlate never contacts Amazon. In a build with a server of the family for Alexa,
+ * groceries, dinner and chores come first (components/alexa/AlexaVoice.tsx).
  */
 export default function AlexaSettingsScreen() {
   const { allowed } = useAdminGate('Alexa settings')
@@ -47,7 +51,9 @@ export default function AlexaSettingsScreen() {
     }
   }
 
-  if (!allowed || access === null) return <View style={styles.container} />
+  if (!allowed) return <View style={styles.container} />
+  const voice = alexaSync && ALEXA_SERVER_URL ? <AlexaVoice sync={alexaSync} host={new URL(ALEXA_SERVER_URL).host} /> : null
+  if (access === null) return <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>{voice}</ScrollView>
 
   const copy = describeAccess(access)
   const row = (id: string, label: string, account: string) => {
@@ -74,6 +80,7 @@ export default function AlexaSettingsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
+      {voice}
       {access !== 'granted' ? (
         <View style={styles.card}>
           <Text style={styles.label}>{copy.title}</Text>
@@ -143,7 +150,7 @@ export default function AlexaSettingsScreen() {
         Good to know
       </Text>
       <View style={styles.card}>
-        <Text style={styles.body}>Groceries, dinner and chores do not work with Alexa.</Text>
+        {voice ? null : <Text style={styles.body}>Groceries, dinner and chores do not work with Alexa.</Text>}
         <Text style={styles.body}>Alexa does not hear events that are only in OpenSlate. Those are not moved.</Text>
         <Text style={styles.body}>A device without the account of the calendar and this choice does not show its events.</Text>
         <Text style={styles.body}>To stop, choose OpenSlate above and remove the account in the Alexa app. To hide the calendar too, turn it off in Calendars.</Text>

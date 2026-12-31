@@ -36,14 +36,23 @@ The maintainer reads every issue and replies there.
   OpenSlate", "What's on today in OpenSlate" and "What's for dinner in
   OpenSlate". All phrases are in More > Tasks & meals > Siri. An event is read
   back to you and added only after you say yes.
-- **Can I use Alexa?** For events, through a calendar that both sides know: a
+- **Can Alexa add groceries, say what is for dinner and mark chores done?**
+  Yes, if you run a small server of your own and build the app with its address
+  (docs/specs/smart-home.md, 13). The app from the App Store does not have it.
+  Then open More > Calendars & weather > Alexa on the device that is on most of
+  the time, say "Alexa, ask family slate for a code", and type the code. After
+  that: "Alexa, ask family slate to add milk", "what's for dinner", "what chores
+  are left", "to mark dishes as done". What you say reaches OpenSlate while it is
+  open on that device. If it is not, Alexa says that it was saved, and OpenSlate
+  does it when it is next open.
+- **Can Alexa read my events?** Through a calendar that both sides know: a
   Google, Apple or Microsoft calendar. In More > Calendars & weather > Alexa,
   choose the calendar that new events go to. OpenSlate then shows all events of
   that calendar. Then, in the Alexa app, open More > Settings > Calendar (it may
   be under Preferences), add the same account and choose the same calendar. For
   iCloud, first make an app-specific password in your Apple Account. "Alexa, what's on my calendar today?" now names those events, and an
   event that you add with Alexa shows in OpenSlate. Do this on each device that
-  has OpenSlate. Alexa cannot reach groceries, dinner, chores or events that are
+  has OpenSlate. Alexa cannot reach events that are
   only in OpenSlate, and existing events are not moved. New events in that
   calendar do not go through Household sharing: a device without the account and
   this choice does not show them. Amazon keeps a copy of a

@@ -1,5 +1,5 @@
 /**
- * Whether a request really comes from Alexa (docs/specs/smart-home.md, source 58). Amazon signs each one. The rules, all
+ * Whether a request really comes from Alexa (docs/specs/smart-home.md, source 32). Amazon signs each one. The rules, all
  * of which a skill has to follow:
  * - the certificate is at https://s3.amazonaws.com/echo.api/ and nowhere else;
  * - every certificate of the chain is valid now, each is signed by the next, and the last by a root that is trusted;

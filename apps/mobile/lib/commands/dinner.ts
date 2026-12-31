@@ -1,4 +1,6 @@
 /** "What is for dinner": what the dinner tile of the Today screen shows, for the day of the household when it was asked. */
+import type { Repos } from '../db/repos/types'
+import type { HouseholdRecord } from '../db/rows'
 import { mealForSentence } from '../meal-members'
 import { usableZone } from '../taskDay'
 import { dinnerOf, dinnerSlot, dinnerWords } from '../today/dinner'
@@ -22,6 +24,17 @@ export function dinnerSentence({ category, hidden, slot }: Found): string {
   return [`${[cutText(titles[0]!), sides && cutText(sides)].filter(Boolean).join(', ')}.`, mealForSentence(slot.members.map((m) => m.name))].filter(Boolean).join(' ')
 }
 
+/** The dinner of each of these days, which follow each other. Also what Alexa is told (lib/alexa/snapshot.ts). */
+export async function dinnersOf(repos: Repos, household: HouseholdRecord, days: readonly string[]): Promise<Found[]> {
+  const [first, last] = [days[0]!, days[days.length - 1]!]
+  const { settings } = household
+  const { name, hidden } = dinnerOf(settings)
+  const meals = await repos.meals.listRange(household.id, first, last)
+  const series = await repos.mealSeries.listRange(household.id, first, last)
+  const members = await repos.members.list(household.id)
+  return days.map((today) => ({ category: name, hidden, slot: dinnerSlot({ today, meals, series, settings, members }) }))
+}
+
 export const dinnerRead: Handler<null, Found> = {
   action: 'family.read',
   adds: false,
@@ -30,12 +43,7 @@ export const dinnerRead: Handler<null, Found> = {
   async find(repos, household, _wanted, { createdAt }) {
     const at = new Date(createdAt)
     const today = toWallClock(at, usableZone(at, household.timezone)).slice(0, 10)
-    const { settings } = household
-    const { name, hidden } = dinnerOf(settings)
-    const meals = await repos.meals.listRange(household.id, today, today)
-    const series = await repos.mealSeries.listRange(household.id, today, today)
-    const members = await repos.members.list(household.id)
-    return { category: name, hidden, slot: dinnerSlot({ today, meals, series, settings, members }) }
+    return (await dinnersOf(repos, household, [today]))[0]!
   },
 
   decide: (_wanted, found) => ({ outcome: { kind: 'answer', sentence: dinnerSentence(found) } }),

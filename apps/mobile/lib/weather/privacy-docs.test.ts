@@ -34,7 +34,7 @@ describe('R18 privacy documents cover the weather feature', () => {
   })
 
   it('names every automatic refresh (calendar subscriptions, weather, household sharing) in the short version and the network list', () => {
-    expect(policy).toMatch(/with three exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
+    expect(policy).toMatch(/with four exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
     expect(policy).toMatch(/if you turn on Household sharing \(item 9\), the household is kept in step with your iCloud while the app is open/)
     expect(policy).not.toMatch(/with (?:one|two) exceptions?/)
     expect(policy).toMatch(

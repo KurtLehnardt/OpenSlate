@@ -10,7 +10,7 @@ const body = new TextEncoder().encode(signed.body)
 const good = { signature: signed.signature, certUrl: URL_OK, body }
 
 const verifierFor = (pem: string, { roots = [signed.root] as readonly string[], now = NOW } = {}) => {
-  const fetchCert = vi.fn(async (_url: string) => pem)
+  const fetchCert = vi.fn(async () => pem)
   return { fetchCert, ...createVerifier({ fetchCert, now: () => now, roots }) }
 }
 

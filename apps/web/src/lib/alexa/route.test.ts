@@ -85,7 +85,7 @@ describe('what is refused before the database is asked', () => {
   })
 
   it('more than ten codes in ten minutes from one address', async () => {
-    const tried = []
+    const tried: number[] = []
     for (let i = 0; i < 11; i++) tried.push((await device({ op: 'link', code: '000000' })).status)
     expect(tried).toEqual([...Array(10).fill(400), 429])
   })

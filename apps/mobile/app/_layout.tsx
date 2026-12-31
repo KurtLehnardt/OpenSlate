@@ -12,6 +12,7 @@ import { useIcsAutoRefresh } from '../hooks/useIcsAutoRefresh'
 import { useWeatherAutoRefresh } from '../hooks/useWeather'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
+import { useAlexa } from '../hooks/useAlexa'
 import { useWidgetSnapshot } from '../hooks/useWidgetSnapshot'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { linkArrived } from '../hooks/useReturnHome'
@@ -131,6 +132,10 @@ function RootLayoutInner() {
   // Keep the file of the Home Screen widgets in step with the household. Only in a build made with OPENSLATE_WIDGETS=1;
   // in any other build this does nothing at all.
   useWidgetSnapshot()
+
+  // Groceries, dinner and chores with Alexa (issue #554): only in a build with a server for it, and only once a parent
+  // connected it. Otherwise nothing is sent.
+  useAlexa()
 
   // Refetch "done today" data at household midnight (idle until ready).
   useHouseholdDayRollover()
