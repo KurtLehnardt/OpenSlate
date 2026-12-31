@@ -161,7 +161,7 @@ If only the time of writing differs, nothing is written and nothing is reloaded.
 - Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
 - The timeline holds every state of the next 48 hours, at most 40 entries. After the last one WidgetKit asks again and gets the next part of the same file. That is one or two refreshes a day of our own, plus one for each write of Siri.
 - States that are closer together than five minutes become one: the last of them, at the time of the first. The builder does this in TypeScript. Midnight is never moved.
-- So the end of an event, the start of the next and midnight are right even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
+- So midnight is right, and the start and end of an event are right to within five minutes, even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
 
 ### 4.3 What does not arrive while the app is closed
 
