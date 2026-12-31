@@ -1,6 +1,6 @@
 # Apple Watch app: decision document and build plan
 
-Issue: #602. Status: design for review. No code yet. The issue asks for this design to be written and agreed before the build starts, so every step of section 11 waits for the owner's answers in section 13.
+Issue: #602. Status: design for review. No code yet. The owner answered the questions of section 13 on 2026-12-31, and their answers are worked into this text: a confirmation before ticking a chore for somebody else (section 4.1), the watch waking the iPhone for news (5.2, step A7), and a 2020 Apple Watch SE for the tests (9.2). The build starts when this document is merged.
 
 Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `f782746`. Outside facts were read on 2026-12-31 in the sources of section 15; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real iPhone and a real Apple Watch can answer it. Names in the examples are invented.
 
@@ -10,7 +10,7 @@ Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/
 2. **The iPhone sends the watch a snapshot** with WatchConnectivity. The snapshot is built in TypeScript, from the same code that builds the Home Screen widget's file (#253). The watch only reads it. It never opens our database and never talks to iCloud.
 3. **A tick goes back as a command.** The watch sends it with `transferUserInfo`, which is queued on the watch and delivered in order, also after hours without a connection [2]. On the iPhone it goes into the command queue that Siri already uses (docs/specs/smart-home.md 4.2), and the command layer applies it with its usual rules. Then household sync carries it to the wall iPad, as after a Siri command.
 4. **Two new commands:** `chore.done` and `list.check`. Each one sets a state and never toggles one, so a command that arrives twice changes nothing the second time. A chore is credited once per person and household day, by the rule the app and sync already use.
-5. **The watch belongs to one person:** the profile chosen on its iPhone. That person can tick their own chores. Ticking a chore for somebody else works only where the app on the iPhone would allow it without the PIN. The watch cannot ask for the PIN, so in every other case such a row can be read and not ticked.
+5. **The watch belongs to one person:** the profile chosen on its iPhone. That person can tick their own chores. Ticking a chore for somebody else works only where the app on the iPhone would allow it without the PIN, and the watch asks once "This chore is for Leo. Are you sure?", then not again for an hour, or never again if the person chooses so. The watch cannot ask for the PIN, so where a PIN is set such a row can be read and not ticked.
 6. **The watch says how old its data is**, with the same words as the widgets, and marks every tick that the iPhone has not confirmed yet.
 7. **Privacy:** the complication shows the time of the next event and hides its title with the wrist down and on a locked watch. Nothing leaves the user's own devices. No server of ours and no new third party is involved.
 8. **The first build step shows no family data.** It proves the targets, the signing and the connection between the two devices, as W1 did for the widgets.
@@ -95,7 +95,7 @@ App and watch app are installed together, but the watch can install an update la
 
 ### 3.1 The path of one tick
 
-1. A person taps a chore or a grocery item. The watch shows it as ticked at once, with a small waiting mark, and gives a short haptic.
+1. A person taps a chore or a grocery item. For a chore of somebody else, the watch may first ask (4.1). Then it shows it as ticked at once, with a small waiting mark, and gives a short haptic.
 2. **Undo:** for 8 seconds the tick stays on the watch with an Undo button, as the Undo toast in the app (`COMPLETION_UNDO_MS`, 15 seconds with VoiceOver on). Undo then takes it back without anything being sent.
 3. After that the watch builds a **command envelope**, as the Siri intents do: version, a new random id, the command, the time it was made, the time zone, `source: 'watch'`, and the household id of the snapshot it was made on. It keeps a copy in its own list of waiting ticks.
 4. It sends the envelope with `transferUserInfo`. The system queues it on the watch and delivers the envelopes in order, and the transfer goes on while the app is suspended [2].
@@ -159,6 +159,17 @@ The watch is a personal device. It pairs with one iPhone, and it belongs to the 
 - **"Anyone" chores** are credited to the watch's person, as when that person ticks one in the app.
 - **A child with their own watch** is not part of this issue. Apple's Family Setup pairs a child's watch with a parent's iPhone; that would need its own design.
 
+### 4.1 Asking before ticking for somebody else
+
+The owner's answer of 2026-12-31: ticking for others is allowed where the table above allows it, but the watch asks first, so that a tap on the wrong row does not give somebody else the stars.
+
+- **The question:** "This chore is for Leo. Are you sure?", with the person's name as the snapshot has it. Three buttons: **Tick for Leo**, **Cancel**, and **Don't ask again**, which ticks too. VoiceOver reads the question first.
+- **For an hour:** after a yes the watch does not ask again for one hour, for any person. The hour is counted on the watch from the yes, and it ends early when the watch restarts or a snapshot of another household arrives. A clock that goes back ends it too.
+- **Don't ask again:** the watch stops asking until the person turns the question on again in the watch app's settings page, under "Ask before ticking for others", which is on at first. It is kept on the watch only. It is not synced, not sent to the iPhone and not in a backup, as the other per-device settings (docs/specs/household-sync.md 10).
+- **What it is not:** this question is a guard against a slip of the finger, not an access rule. It never stands in for the PIN. Where a PIN is set, the row still cannot be ticked from the watch, and the iPhone checks the rules of the table again when the command runs.
+- **Own chores, "Anyone" chores and grocery items** are never asked about.
+- **Undo** (3.1, step 2) still follows the tick, also after the question.
+
 ## 5. How fresh the data is
 
 ### 5.1 What reaches the watch, and when
@@ -172,9 +183,12 @@ The watch is a personal device. It pairs with one iPhone, and it belongs to the 
 
 ### 5.2 Asking the iPhone from the watch
 
-When the watch app is opened and its snapshot is older than 15 minutes, it could send a message that wakes the iPhone app [4], which would then run sync once and send a new snapshot. That would make the watch much more useful: the chore that the child ticked on the wall would show up without anybody touching the iPhone.
+The owner said yes to this on 2026-12-31. It is step A7, after the ticks work.
 
-It is also a **new background contact with iCloud**: PRIVACY.md says today that household sharing contacts iCloud in the background only after a Siri command. So it is an owner decision (section 13, question 3), off in the first steps, and the policy text changes in the same pull request if the answer is yes. A watch command already wakes the iPhone and is followed by a sync run (3.1, step 8), which is the same promise as for Siri: once, after somebody added or ticked something.
+- **When:** the watch app comes to the screen, its snapshot is older than 15 minutes, and the iPhone is reachable. Then the watch sends one `sendMessage`, which wakes the iPhone app [4]. At most once in 15 minutes, counted on the watch, and never from the complication or a background task of the watch.
+- **On the iPhone:** with Household sharing on, the app runs sync once through the same off-screen run as after Siri (docs/specs/smart-home.md 5.5): one run at a time, with the same time limit, without photos. Then it sends a new snapshot. With sharing off it only builds and sends the snapshot, so the device calendars and the app's own changes are fresh.
+- **On the watch:** the page stays as it is while it waits, with its "As of" note. The new snapshot replaces it when it comes. Nothing says "loading", because the answer may never come.
+- **Privacy:** this is a new background contact with iCloud. PRIVACY.md says today that household sharing contacts iCloud in the background only after a Siri command. The policy text changes in the A7 pull request (7.3). A watch command already wakes the iPhone and is followed by a sync run (3.1, step 8), which is the same promise as for Siri: once, after somebody added or ticked something.
 
 ### 5.3 Honest words
 
@@ -236,7 +250,7 @@ In `PRIVACY.md` and `docs/privacy-policy.md` (identical, a test checks it), in t
 - What is stored: "If your version has the Apple Watch app, your iPhone sends a small copy of the next seven days to your Apple Watch: event titles and times, the names of family members, today's chores with their titles, and your grocery list. It goes directly from your iPhone to your watch through Apple's connection between the two, and is kept on the watch only. Erase all data deletes it on the watch the next time the two are connected."
 - What others may see: "The watch face can show the time of your next event. Titles are hidden while your wrist is down."
 - Ticks: "When you tick a chore or an item on the watch, the watch sends it to your iPhone, which adds it like a tick in the app. Until then it waits on the watch."
-- The sentence about the background: a tick on the watch wakes OpenSlate on the iPhone, and with Household sharing on the app then contacts your own iCloud once, as after Siri.
+- The sentence about the background: a tick on the watch wakes OpenSlate on the iPhone, and with Household sharing on the app then contacts your own iCloud once, as after Siri. From A7 on, also: opening the watch app wakes OpenSlate on the iPhone at most every 15 minutes, and with Household sharing on it then contacts your own iCloud once to fetch what changed.
 
 `store/app-privacy.md` gets one row: nothing leaves the user's devices, so no new data type. `store/review-notes.md` says how to open the watch app.
 
@@ -269,7 +283,14 @@ The module in the iPhone app (`modules/openslate-watch`, pod `OpenSlateWatchLink
 
 ### 9.2 Oldest watchOS
 
-**watchOS 10.0.** It pairs with iOS 17, which the app's App Intents and the widget extension already need, and it has WidgetKit complications (watchOS 9) and `containerBackground` for the Smart Stack. Anything newer only behind `#available`. The iPhone app itself stays at iOS 15.1; the watch app is only installed on a watch with watchOS 10 or later. Which watch models watchOS 10 still serves, and which the owner has, is question 2.
+**watchOS 10.0.** It has WidgetKit complications (watchOS 9) and `containerBackground` for the Smart Stack. The iPhone app itself stays at iOS 15.1; the watch app is only installed on a watch with watchOS 10 or later.
+
+**The test watch** is the owner's 2020 Apple Watch SE (1st generation, model A2351). Apple lists it with "watchOS 7 to watchOS 10.6.1", paired with an iPhone with iOS 14 or later [13]. So:
+
+- watchOS 10 is not only the oldest version but also the **newest** that the test watch can run. Everything in this design must work on watchOS 10. Anything from watchOS 11 or later only behind `#available`, and it cannot be tried on that watch. The first version needs none of it.
+- The watch has to be updated to watchOS 10 before A2, if it runs an older version.
+- The SE (1st generation) has **no Always On display** [8]. Its screen goes dark with the wrist down, so the dimmed state of 7.1 cannot be tried on it. A2 and A6 test the wrist-down rules in the simulator, and on a watch with Always On if one can be borrowed. The privacy rules stay as they are, because other people's watches have it.
+- The owner's iPhone runs iOS 27. Apple's table puts no upper limit on the iOS that pairs with this watch [13], but that a watch with watchOS 10 pairs with an iPhone on iOS 27 was not found as a statement for that version. A2 begins with it.
 
 ### 9.3 What is created in the Apple developer account
 
@@ -280,8 +301,8 @@ The module in the iPhone app (`modules/openslate-watch`, pod `OpenSlateWatchLink
 | App Group for the watch | The same identifier as for the widgets, assigned to the two new App IDs |
 | Development and store profiles for both | New |
 
-- **No agent changes this account without the owner knowing.** The first device build with the flag can create these entries by itself with `-allowProvisioningUpdates`, so it waits for the owner's clear yes (question 1), as W1 of the widgets did.
-- **EAS:** the two targets go into `extra.eas.build.experimental.ios.appExtensions`, as the widget extension does. Whether EAS signs a watch app in a project without an `ios/` folder was not found in Expo's documents [12]. To be checked before A7; the device builds do not depend on it.
+- **No agent changes this account without the owner knowing.** The first device build with the flag can create these entries by itself with `-allowProvisioningUpdates`. The owner said yes to these entries on 2026-12-31 (question 1), so A2 may make them. The report of A2 lists what appeared in the account. Any entry beyond this table needs a new yes.
+- **EAS:** the two targets go into `extra.eas.build.experimental.ios.appExtensions`, as the widget extension does. Whether EAS signs a watch app in a project without an `ios/` folder was not found in Expo's documents [12]. To be checked before A8; the device builds do not depend on it.
 - **The EAS trap of docs/specs/widgets.md 3.3** applies here too: a capability that is on in the account and missing in a build's entitlements is turned off by the next `eas build`.
 
 ### 9.4 What else changes
@@ -305,6 +326,7 @@ The module in the iPhone app (`modules/openslate-watch`, pod `OpenSlateWatchLink
 | Watch writer | Fake link and fake clock: nothing sent without a change, erase while a send waits, no household, no watch | Yes |
 | Plugin | On the project template of the installed Expo: targets, phases, dependency, settings, entitlements, versions; run twice gives one of each; without the flag the project is the same byte for byte | Yes |
 | Shared fixtures | `modules/openslate-watch/fixtures/*.json`, read by the TypeScript test and by a Swift test that prints what each screen and each complication family would show | The TypeScript half |
+| The question before ticking for others | A Swift test of its state with a fake clock: asks the first time, not again within the hour, again after it, after a restart, after a clock that went back and after another household; never with Don't ask again until the setting is turned on | No, only on a Mac |
 | Swift reader and views | `swiftc` and `xcrun swiftc -typecheck` against the watchOS SDK with target 10.0, as for the widgets | No, only on a Mac |
 
 **Only devices can show:** the delivery of a context and of a tick with the iPhone app closed, suspended and ended; how long a tick waits with the iPhone in the next room, in the car, and off; whether the watch's queue survives a restart; the size limit of a context; the locked watch and the wrist down on a real face; memory of the complication; VoiceOver on the wrist.
@@ -315,7 +337,7 @@ Every step is one pull request that can be installed. All stay behind the flag, 
 
 ### A1. This design
 
-- **Accepted when:** the owner has answered the questions of section 13.
+- **Accepted when:** the owner has answered the questions of section 13 (done on 2026-12-31) and merged this document.
 
 ### A2. Targets, signing and the link
 
@@ -335,7 +357,7 @@ Every step is one pull request that can be installed. All stay behind the flag, 
 
 ### A5. Ticking
 
-- **Does:** ticks with Undo, the watch's waiting list, `transferUserInfo`, the wake message, results and `applied`.
+- **Does:** ticks with Undo, the question before ticking for others (4.1) with its settings row, the watch's waiting list, `transferUserInfo`, the wake message, results and `applied`.
 - **On devices:** a chore and an item ticked on the watch arrive on the iPhone and, with sharing on, on the wall iPad; also after an hour with the iPhone off; never twice when the same chore is ticked on the wall and on the watch while the two cannot see each other.
 
 ### A6. The complication
@@ -343,16 +365,21 @@ Every step is one pull request that can be installed. All stay behind the flag, 
 - **Does:** the "Next event" complication in all four families and the Smart Stack.
 - **On devices:** every family on two watch faces, with the wrist down and up, locked and unlocked.
 
-### A7. Release
+### A7. Asking the iPhone for news
+
+- **Does:** section 5.2, with the privacy policy in both copies.
+- **On devices:** a chore ticked on the wall iPad shows on the watch after the watch app is opened, with the iPhone locked in a pocket; opening it again within 15 minutes sends nothing.
+
+### A8. Release
 
 - **Does:** the flag in the production profile, the store texts, the review notes, README, `SUBMIT.md`.
+- **Waits for:** the first store version with the Home Screen widgets (question 6). The watch app is not released before them.
 - **By the owner:** the EAS build with sign-in to Apple.
 
 ### Later, each with its own issue
 
 | Step | Content |
 |---|---|
-| Asking the iPhone for news (5.2) | Only if the owner says yes to question 3 |
 | Adding by dictation | `grocery.add` from the watch |
 | A chores complication | "2 of 5" on the watch face |
 | A child's watch | Family Setup, its own design |
@@ -368,19 +395,25 @@ Every step is one pull request that can be installed. All stay behind the flag, 
 |---|---|
 | **The watch targets break the build or the signing that works today** | Flag off by default, A2 without family data, checks on the signed app, a test that nothing changes without the flag |
 | The iPhone app does not run the command when it is woken for a watch message, because starting React Native without a screen (docs/specs/smart-home.md 4.3) is only proven on simulators | A2 proves it with the test button before anything is built on it. If it fails, the tick waits in the queue and is applied when the app is opened, and the watch keeps its waiting mark until then |
-| The family sees an old chore count on the watch and ticks a chore that is already done | The tick is applied once per day in any case (3.3). The "As of" note is always shown for chores. Question 3 would make the data fresher |
+| The family sees an old chore count on the watch and ticks a chore that is already done | The tick is applied once per day in any case (3.3). The "As of" note is always shown for chores. A7 makes the data fresher |
+| A parent gives the stars to the wrong child with one tap | The question of 4.1, then Undo for 8 seconds |
+| The test watch cannot show what newer watches do (Always On, newer watchOS) | Nothing newer than watchOS 10 in the first version; the wrist-down rules are tried in the simulator (9.2) |
 | A tick is lost when a watch is unpaired | The watch shows it as not sent; nothing is shown as done that is not done |
 | Swift and TypeScript drift apart | Shared fixtures, one version number, no rules in Swift |
 | The complication shows a title on a locked watch | Time only for every privacy redaction until A2 has measured it |
 
-## 13. Questions for the owner
+## 13. The owner's answers
 
-1. **May the first device build with the watch app create the entries of section 9.3 in the Apple developer account** (two App IDs, the App Group assigned to them, their profiles)? Recommended: yes. This is not decided by silence: A2 waits for a clear yes before it is built for a device.
-2. **Which Apple Watch and which watchOS will the tests run on?** The issue needs a real watch. The plan assumes watchOS 10 as the oldest version; a watch that is newer changes nothing, one that is older does.
-3. **May the watch wake the iPhone to fetch news from iCloud when the watch app is opened** (5.2)? Recommended: yes, as a step after A7, with the privacy policy changed in the same pull request. Default: no.
-4. **May a parent tick chores for others from the watch when no PIN is set** (section 4)? Recommended and default: yes, because the app on that iPhone allows it too. The other answer would be "only your own chores on the watch".
-5. **Shall the complication hide titles with the wrist down even when Hide Sensitive Complications is off** (7.1)? Recommended and default: yes.
-6. **Shall the first store version with the watch app wait for the Home Screen widgets?** Recommended and default: yes, as the issue's order says. A2 can be built and tested before, behind its flag.
+Asked in this document and answered by the owner on 2026-12-31.
+
+| No. | Question | Answer | Where it went |
+|---|---|---|---|
+| 1 | May the first device build create the entries of 9.3 in the Apple developer account? | Yes | 9.3, A2 |
+| 2 | Which watch for the tests? | A 2020 Apple Watch SE, model A2351 | 9.2 |
+| 3 | May the watch wake the iPhone to fetch news from iCloud when the watch app is opened? | Yes | 5.2, 7.3, A7 |
+| 4 | May a parent tick chores for others from the watch when no PIN is set? | Yes, but the watch asks once "This chore is for <person>. Are you sure?", then not again for an hour, with a choice not to ask again | 4.1, A5 |
+| 5 | Shall the complication hide titles with the wrist down even when Hide Sensitive Complications is off? | Yes | 7.1 |
+| 6 | Shall the first store version with the watch app wait for the Home Screen widgets? | Yes | A8 |
 
 ## 14. Not found, or not certain
 
@@ -391,7 +424,8 @@ Every step is one pull request that can be installed. All stay behind the flag, 
 | Whether a watch with its own connection reaches a far iPhone through Apple's servers | Not found. Nothing depends on it |
 | Whether WidgetKit on watchOS hides `privacySensitive` content on a locked watch by itself | Apple's text names the Always On setting only [7]. A2 measures it |
 | Whether a `sendMessage` from the watch wakes the iPhone app while the iPhone is locked | Apple's text says it wakes the app [4], and says nothing about a locked iPhone. A2 measures it |
-| Whether EAS signs a watch app in a project without an `ios/` folder | Not found [12]. Checked before A7 |
+| Whether EAS signs a watch app in a project without an `ios/` folder | Not found [12]. Checked before A8 |
+| Whether an iPhone with iOS 27 pairs with a watch on watchOS 10 | Apple's table gives "iOS 14 or later" for the test watch, with no upper limit [13]. A2 begins with it |
 
 ## 15. Sources
 
@@ -409,3 +443,4 @@ Every step is one pull request that can be installed. All stay behind the flag, 
 | 10 | Apple, `isLuminanceReduced`: https://developer.apple.com/documentation/swiftui/environmentvalues/isluminancereduced |
 | 11 | Apple, Setting up a watchOS project: https://developer.apple.com/documentation/watchos-apps/setting-up-a-watchos-project , and Creating independent watchOS apps: https://developer.apple.com/documentation/watchos-apps/creating-independent-watchos-apps |
 | 12 | Expo, iOS app extensions: https://docs.expo.dev/build-reference/app-extensions/ |
+| 13 | Apple, Apple Watch and iPhone compatibility: https://support.apple.com/118490 |
