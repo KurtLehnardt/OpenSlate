@@ -9,7 +9,7 @@
  * decision (section 6.2).
  */
 import { SNAPSHOT_MAX_BYTES, SNAPSHOT_VERSION } from '../../modules/openslate-widgets'
-import { colors } from '../../theme/colors'
+import type { Palette } from '../../theme/colors'
 import type { CalendarEventData } from '../calendar-event'
 import { dayKeyForms } from '../dates'
 import { isEventColor, resolveEventColor } from '../event-colors'
@@ -132,6 +132,8 @@ export interface SnapshotInput {
   members: readonly ProgressMember[]
   /** The household's choice of 12 or 24 hours (useTimeFormat's formatHHmm). */
   format: FormatHHmm
+  /** For the colour of a repeating meal, which is its category's in the theme (resolveEventColor). */
+  palette: Palette
   /** The screen that opens an event of another calendar (lib/external-calendar/providers.ts routeForExternalEvent). */
   routeFor: (event: ExternalEvent) => string | null
 }
@@ -176,7 +178,7 @@ interface Draft {
 }
 
 /** What one event says, in each of the places it can stand. */
-function entries({ format, routeFor }: SnapshotInput) {
+function entries({ format, palette, routeFor }: SnapshotInput) {
   /** Only what may be said on a Home Screen: no place, no notes, no name of a calendar (section 2.3). */
   const worded = (event: CalendarEventData): WordedEvent => {
     const assignees = (event.assignees ?? []).map((m) => ({ name: clip(m.name) }))
@@ -205,7 +207,7 @@ function entries({ format, routeFor }: SnapshotInput) {
     return {
       title: clip(event.title),
       ...words,
-      color: hexOrNull(resolveEventColor(event, '', colors)),
+      color: hexOrNull(resolveEventColor(event, '', palette)),
       link: url && routerCanRead(url) ? url : dayLink(day),
     }
   }

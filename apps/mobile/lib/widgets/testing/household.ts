@@ -7,7 +7,9 @@ import { formatHHmm, type TimeFormatPreference } from '../../dates'
 import { externalToCalendarEvent } from '../../external-calendar/to-calendar-event'
 import type { ExternalEvent, ExternalSourceKind } from '../../external-calendar/types'
 import { joinNames } from '../../member-assign'
+import type { SwatchKey } from '../../meal-plan/categories'
 import { parseWallClock } from '../../wallclock'
+import { buildPalette, DEFAULT_THEME_MODE } from '../../../theme/themes'
 import type { SnapshotInput } from '../snapshot'
 
 export interface MemberDescription {
@@ -32,6 +34,7 @@ export interface EventDescription {
   /** An event of another calendar. */
   source?: ExternalSourceKind
   calendar?: string
+  swatch?: SwatchKey
   /** The source's own id of the event, when it is not `id`. */
   eventId?: string
 }
@@ -83,6 +86,7 @@ export function eventOf(e: EventDescription, members: readonly MemberDescription
       location: e.place ?? null,
       notes: e.notes ?? null,
       color: e.color ?? null,
+      swatch: e.swatch,
       memberIds: e.members ?? [],
       readOnly: true,
     }
@@ -120,6 +124,8 @@ export function taskOf(t: TaskDescription, zone: string): SnapshotInput['tasks']
   }
 }
 
+export const PALETTE = buildPalette(DEFAULT_THEME_MODE === 'auto' ? 'light' : DEFAULT_THEME_MODE)
+
 export function inputOf(h: HouseholdDescription, routeFor: SnapshotInput['routeFor']): SnapshotInput {
   return {
     now: instant(h.now, h.timezone),
@@ -129,6 +135,7 @@ export function inputOf(h: HouseholdDescription, routeFor: SnapshotInput['routeF
     tasks: h.tasks.map((t) => taskOf(t, h.timezone)),
     members: h.members,
     format: (value) => formatHHmm(value, h.clock ?? '12h'),
+    palette: PALETTE,
     routeFor,
   }
 }

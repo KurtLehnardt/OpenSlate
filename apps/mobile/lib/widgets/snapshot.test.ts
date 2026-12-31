@@ -25,7 +25,7 @@ import {
   type SnapshotInput,
   type SnapshotState,
 } from './snapshot'
-import { eventOf, inputOf, instant, type EventDescription, type HouseholdDescription, type MemberDescription } from './testing/household'
+import { eventOf, inputOf, instant, PALETTE, type EventDescription, type HouseholdDescription, type MemberDescription } from './testing/household'
 import { clip } from './words'
 
 // providers.ts pulls in the hook's React, context and database imports; only the routes are used.
@@ -127,6 +127,13 @@ describe('the states', () => {
     })
     expect(s.events[first.running[0]]).toMatchObject({ lead: 'Now', time: 'until 4:00 PM', color: null, say: 'Now, until 4:00 PM: Piano' })
     expect(build({ events: day(), clock: '24h' }).events[0].time).toMatch(/^\d\d:\d\d/)
+  })
+
+  it('give a repeating meal the colour of its category in the theme that was given', () => {
+    const events = [timed('Pizza', '2027-05-13T18:00', '18:45', { source: 'meal_series', swatch: 'basil' })]
+    expect(build({ events }).events[0].color).toBe(PALETTE.mealBasil)
+    const other = { ...PALETTE, mealBasil: '#000000' }
+    expect(buildSnapshot({ ...input({ events }), palette: other }).snapshot.events[0].color).toBe('#000000')
   })
 
   it('a day with only all-day events shows the first of them on the card', () => {
