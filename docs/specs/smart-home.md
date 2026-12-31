@@ -433,7 +433,7 @@ The calendar bridge needs **no code** to work. For Alexa the app has a page that
 
 - **Alexa:** a custom skill with our own hosting, because no new Alexa-hosted skills are possible [13]. It must be reachable by HTTPS and verify that requests come from Alexa [32]. The Alexa app also shows a developer their own skills that are still in development [33], so one family could use it without publishing. Alexa+ has add-ons, which take requests without an invocation name [34]. They are a private preview: Amazon must approve the developer account and an AWS account first, and a server must answer in less than 500 ms [52][53]. A wall iPad behind a relay cannot promise that. So they are not a way for one family now.
 - **How long a skill may take:** about eight seconds for the whole answer [54].
-- **Without publishing:** the developer's own Echo can use the skill while it is in development [33]. Other Amazon accounts need a beta test, which ends after 90 days and has to be made again [55].
+- **Without publishing:** the Alexa app lists a developer's own skills that are still in development [33], so an Echo on the same Amazon account should be able to use one. That is to be tried. Other Amazon accounts need a beta test, which ends after 90 days and has to be made again [55].
 - **Google:** no way was found for a third party to receive a custom voice request from a speaker. Google points developers to AppFunctions on Android [11], which does not help an iPad.
 
 ### 10.3 If a small server is ever built
