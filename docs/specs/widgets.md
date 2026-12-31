@@ -1,0 +1,414 @@
+# Home Screen widgets: decision document and build plan
+
+Issue: #253, part of #191. Status: a design. Nothing of it is built. It contains no product code, needs no database migration and does not change what household sync sends.
+
+Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `c0b3e8f2`. Outside facts were read on 2026-12-30 in the sources of section 13; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Names and events in the examples are invented.
+
+## 1. The decision in short
+
+1. The app writes one small file, the **snapshot**, into an App Group. The widget only reads it. The widget never opens the database, never reads the calendars of the device and has no network code.
+2. The snapshot holds **finished states for the next seven days**: what the widget shows now, and what it shows after every event that starts or ends and after every midnight. All rules and nearly all words stay in TypeScript, in the code that the Today screen already uses.
+3. The extension is added by **our own config plugin**, as the App Intents code is, behind a build flag `OPENSLATE_WIDGETS=1` that is off by default. Without the flag the project has no second target, no App Group and the same signing as today.
+4. Three widgets: **Next event** (small), **Today** (medium and large) and **Chores** (small, medium and large). No choice of person and no ticking in the first version.
+5. A locked device shows nothing of the family. The extension asks iOS for this with Apple's Data Protection entitlement. A version for the Lock Screen would be a later step that a person has to turn on.
+6. The widget says when it may be out of date. Changes made on another device reach it only when OpenSlate is opened on this one, because sync does not run while the app is closed.
+7. The first step shows no family data. It proves the target, the signing and the App Group on both devices, and nothing else.
+
+## 2. What the widget reads
+
+### 2.1 Why a snapshot
+
+| Way | Verdict |
+|---|---|
+| **A JSON file in the App Group, written by the app** | Chosen. Apple describes this way: the app prepares the data, and the two share a group container [2]. One writer, one reader, no lock |
+| The SQLite database in the App Group, read by both | Rejected. The database file would have to move, with backup, restore, erase and the copied-device check of sync. iOS ends an app that holds a lock on a shared SQLite file while it is suspended [15]. The rules for repeating events, chores and days would need a second copy in Swift |
+| `UserDefaults` of the App Group | Rejected. It works for a few values, but the file, its protection class and the moment it is written are not in our hands |
+| The widget reads the device's calendars itself (EventKit) | Rejected. It would show only one of our four sources of events and need its own permission handling |
+| The app writes with `expo-file-system` (`Paths.appleSharedContainers`) and no module of ours | Rejected. It can reach the folder, but the reload of the widget needs native code anyway, and the protection class is not offered in one step with the write |
+
+### 2.2 The file
+
+- **Group:** `group.` followed by the bundle identifier of the app, so `group.com.openslate.app`. A fork with another bundle identifier gets its own group without any setting. The share extension of #152 uses the same group; its files get a folder of their own.
+- **Place:** `Library/Application Support/widgets/snapshot.json` inside the group container. Only `Library/Caches` is made by iOS [12], and iOS may empty a cache folder, so the module makes the folder.
+- **How both sides know the group:** the plugin writes it into the Info.plist of the app and of the extension (`OpenSlateAppGroup`), as `OpenSlateICloudContainer` is handled today. Without that key, or when `containerURL(forSecurityApplicationGroupIdentifier:)` answers nil [12], the writer does nothing.
+- **Writing:** `Data.write(to:options:)` with `.atomic` and `.completeFileProtectionUntilFirstUserAuthentication`. The reader sees the old file or the new one, never half of one.
+- **Why not a stricter class for the file:** the app writes after a Siri command on a locked device, and WidgetKit may build a timeline while the device is locked. With complete protection both would fail [13]. What a locked device *shows* is a different question (section 6).
+- **Not in device backups.** The folder is excluded, not the file, because every atomic write makes a new file. The app writes it again at its next start.
+- **Size:** at most 64 KB, 150 events and 300 states. A usual week is expected to stay under 20 KB (estimated, W2 measures it). When a household has more, the builder shortens the horizon by whole days, down to two, and only then cuts the later events of a day. It never drops an event without saying "+ 3 more".
+
+### 2.3 The content
+
+```json
+{
+  "version": 1,
+  "builtAt": 1810244400,
+  "until": 1810792800,
+  "events": [
+    { "title": "Football", "time": "4:30 – 5:30 PM", "color": "#2E7D32",
+      "say": "Football, 4:30 PM to 5:30 PM, Mia", "link": "skylite://event/ab12" }
+  ],
+  "states": [
+    { "from": 1810244400, "day": "Thursday, May 13", "dayLink": "skylite://calendar?day=2027-05-13",
+      "note": null, "card": { "kind": "next", "label": "Next", "event": 0 },
+      "allDay": [], "running": [], "later": [], "more": 0, "after": null }
+  ],
+  "chores": [
+    { "from": 1810244400, "note": "As of 3:40 PM", "more": 0,
+      "rows": [{ "name": "Mia", "mark": "M", "color": "#2E7D32", "done": 2, "total": 5,
+                 "say": "Mia, 2 of 5 chores done", "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today" }] }
+  ]
+}
+```
+
+- `from`, `builtAt` and `until` are instants (seconds since 1970). The widget only compares them with the clock. It never does arithmetic with days or time zones.
+- `states` comes from `buildAgenda` in `lib/today/agenda.ts`. Its result already names the next instant at which the clock alone changes anything (`changesAt`, the household's midnight at the latest). The builder calls it for now, then for `changesAt`, then for the next one, until the end of the seventh day.
+- `after` holds the first events of the next day that has any, with a heading ("Tomorrow"), for an evening when nothing more is on.
+- `chores` has one entry for each day, from `choreColumns` and `choreRows` in `lib/today/chores.ts`, calculated for the start of that day as if nobody ticked anything until then.
+- `time`, `say`, headings and notes are finished text from `lib/today/words.ts`, in the 12 or 24 hour form chosen in the app. Swift formats nothing.
+- Titles are cut at 80 characters. **Left out on purpose:** notes, places, addresses of calendars, attendees, stars and rewards, profile photos, lists, meals (dinner shows only if it is an event of the calendar, as on a device without the Today screen).
+
+### 2.4 Versions, and what happens when something is wrong
+
+App and extension are always installed together, so a different version can only be left over from before an update, until the app is opened once.
+
+| The widget finds | It shows | Asks again |
+|---|---|---|
+| A good file, now before `until` | The state for now | After the last entry of the timeline (section 4.2) |
+| A good file, now after `until` (the app was not opened for a week) | "Open OpenSlate to update" | Not by itself. The app reloads the widget when it is opened |
+| No file: new installation, erase, no household yet | "Open OpenSlate to fill this widget" | The same |
+| Another `version`, broken JSON or a file over the limit | The same words as without a file | The same |
+| The file exists and cannot be read (before the first unlock after a restart) | A neutral placeholder without data | After one hour, and when the app is opened. Whether iOS asks earlier after the unlock is to be measured |
+
+Rule for versions: a new optional field keeps the number. A field that changes its meaning or goes away raises it. The Swift reader accepts exactly one number.
+
+### 2.5 Erase, leaving, restore
+
+- **Erase all data** deletes the file and reloads the widgets. It is one more sweep of `lib/backup/erase-files.ts`, with the rules that exist: every sweep is tried, a failure tells the person that some files remain, and the next start tries again. A write that has begun is dropped, as `cancelScheduledNotifications` does it for reminders.
+- **Leaving a household or turning sync off** keeps the data on the device (docs/specs/household-sync.md 11.1), so the widget keeps showing it. If the person chooses to erase, the line above applies.
+- **Restore and join** replace the data and tell the whole app (`emitAll`), so the snapshot is written again. While a backup, a restore, an erase or a join runs (`lib/backup/busy.ts`) nothing is written.
+- **Deleting the app** removes the group container when no other app of the group is left [12].
+
+## 3. The extension target
+
+### 3.1 How it is added
+
+| Way | Verdict |
+|---|---|
+| **Our own plugin, `modules/openslate-widgets/app.plugin.js`** | Chosen. The repository has three such plugins with tests. It uses `expo/config-plugins` and the `xcode` package, both installed today |
+| `@bacons/apple-targets` 5.0.0 | Rejected for now. It brings `@bacons/xcode`, an alpha version whose own text says "very untested, and possibly full of bugs", and prebuild code for SDK 55, while we are on SDK 54 [20]. It copies the App Group from a static `ios.entitlements`, which `lib/no-cloud-code.test.ts` forbids. To be looked at again if a third extension comes |
+| `expo-widgets` | Not possible. It is documented for SDK 58 [21]. To be looked at again when the SDK is upgraded |
+| Committing the `ios/` folder | Rejected. Every build runs `expo prebuild --clean` |
+
+What the plugin does when `OPENSLATE_WIDGETS=1`:
+
+1. Copies the Swift files of `modules/openslate-widgets/target/` to `ios/OpenSlateWidgets/`, and writes `OpenSlateWidgets-Info.plist` and `OpenSlateWidgets.entitlements` beside them.
+2. Adds the target `OpenSlateWidgets` (bundle identifier: that of the app plus `.widgets`), its source files, WidgetKit and SwiftUI, and the build settings: iOS 17.0, iPhone and iPad, the Swift version of the app, the entitlements file.
+3. Writes the version and the build number as plain values into the extension's Info.plist, equal to those of the app. Expo's build service overwrites the number in the Info.plist of every target that it signs [18][19].
+4. Adds the App Group entitlement and the key `OpenSlateAppGroup` to the app.
+5. Adds the extension to `extra.eas.build.experimental.ios.appExtensions`, so that EAS makes a profile for it before there is a project [16].
+
+The extension has no pods, no React Native and no JavaScript. The Podfile stays as it is.
+
+**Traps found in the installed `xcode` package 4.0.0** (`lib/pbxProject.js`); the plugin test has to cover each of them:
+
+- `addTarget` makes the copy phase into `PlugIns`, but `addTargetDependency` **does nothing, without an error,** when the project has no `PBXTargetDependency` and `PBXContainerItemProxy` sections. Our generated project has neither. The plugin must create both first, or Xcode does not build the extension before the app.
+- `addTarget` adds no phase for sources and no deployment target, Swift version or entitlements.
+- The default name `<target>-Info.plist` must stay. Expo looks for `ios/*/Info.plist` and must go on finding only the app's file.
+
+### 3.2 What else has to change
+
+| Place | Why |
+|---|---|
+| `scripts/ios-device-install.sh`, entitlement check after prebuild | It runs the iCloud check on **every** `ios/*/*.entitlements`. With `OPENSLATE_ICLOUD_SYNC=1` it would stop at the widget's file. It has to check the app's file for iCloud, and the widget's file for having none |
+| The same script, `BUNDLE_ID` | It replaces only the exact identifier `com.openslate.app`. For a fork it must also change the extension's identifier, the group in both entitlements files and the key in both Info.plist files |
+| The same script, after the build | New checks on the signed app: the extension is in `PlugIns`, both have the same single App Group, the extension claims no iCloud and no push, both have the same version. With the flag off: no extension and no group |
+| `app.config.ts` | Reads the flag. Only `0`, `1` and empty are allowed, as for the other flags |
+| `lib/no-cloud-code.test.ts` | A rule for the Swift files of the extension: no network interface, no address, no CloudKit, no EventKit, no database. The rule that compares the entitlements with and without the iCloud flag must also hold with widgets on |
+| `eas.json`, production | `OPENSLATE_WIDGETS=1`, only in the last step (W6) |
+
+### 3.3 Signing, and what is created in the Apple developer account
+
+| Entry | What | Who creates it |
+|---|---|---|
+| App Group `group.com.openslate.app` | New. A group for iOS has to be registered [11] | Xcode with automatic signing at the first device build (whether it also registers the group by itself is to be measured), or the owner by hand under Identifiers |
+| App ID `com.openslate.app.widgets` | New, with the capabilities App Groups and Data Protection | The same |
+| App ID `com.openslate.app` | **Changed:** the capability App Groups is turned on and the group is assigned. Everything else stays | The same |
+| Development profiles for both App IDs | One new, one renewed | Xcode |
+| Store profiles for both App IDs | One new, one renewed | EAS, in the first store build with the flag. The owner is signed in and confirms. An App Store Connect key alone is not enough to register the group [17] |
+
+- **No agent changes this account without the owner knowing.** The install script already runs `xcodebuild` with `-allowProvisioningUpdates`, so the first device build with the flag can make the first four entries without asking. That build therefore waits for a clear "yes" from the owner (question 1). Until then W1 is reviewed and tested without a device build.
+- **By hand instead:** Certificates, Identifiers & Profiles, Identifiers. Add the App Group. Add the App ID for the extension with App Groups and Data Protection. Edit `com.openslate.app`, turn on App Groups and choose the group. Xcode then only makes the profiles.
+- App Groups and Data Protection are also available to a free Apple account [14], so a fork without a paid team can build the widgets.
+- **A trap with EAS:** a capability that is on in the account and missing in the entitlements is **turned off** by the next `eas build` [17]. A store build without the flag, made after a device build with it, takes App Groups away from `com.openslate.app`, and the next device build has to renew its profile. `SUBMIT.md` has to say this. It costs time and no data.
+
+## 4. How fresh it is
+
+### 4.1 When the app writes
+
+The model is the planner of reminders (`lib/notifications/run.ts`, `hooks/useNotificationScheduler.ts`): a function that works without a screen, a pause of one second to collect changes, and only the newest run counts. The snapshot is written
+
+- when the app starts and when it comes back to the foreground, after the calendars were read;
+- after a change to events, chores, members, the household, meals, subscriptions or the settings that decide what is shown, whether made here or brought by sync;
+- when the poll of the external calendars finds a change (every five minutes while a calendar is on the screen);
+- at `changesAt` and at midnight while the app stays open, as on the wall iPad;
+- when the app leaves the foreground, if something is waiting or the last write is older than 15 minutes;
+- after a Siri command that wrote something, and once more after the sync run that follows it. Both happen in the background time that this command already has (docs/specs/smart-home.md 5.5).
+
+If only the time of writing differs, nothing is written and nothing is reloaded. The exceptions are a new day and the case of 15 minutes. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed.
+
+### 4.2 The timeline and Apple's budget
+
+- Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
+- The timeline holds every state of the next 48 hours, at most 40 entries. After the last one WidgetKit asks again and gets the next part of the same file. That is one or two refreshes a day of our own, plus one for each write of Siri.
+- States that are closer together than five minutes become one: the last of them, at the time of the first. The builder does this in TypeScript. Midnight is never moved.
+- So the end of an event, the start of the next and midnight are right even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
+
+### 4.3 What does not arrive while the app is closed
+
+| Change | When the widget shows it |
+|---|---|
+| Made in OpenSlate on this device, or by Siri on this device | At once |
+| Made by the other parent, or on the wall iPad (also a ticked chore) | When OpenSlate is opened here, or after a Siri command here that wrote something, because sync then runs once. Otherwise sync runs only while the app is open; there is no push and no background mode |
+| Made in Apple's Calendar app, or by a calendar account of the device | When OpenSlate is opened here. `expo-calendar` offers no notice of changes |
+| New content of a subscribed calendar | When OpenSlate is opened here |
+
+Background refresh (`BGAppRefreshTask`), silent push and Apple's widget push were considered and rejected for the first version. The policy says today that nothing runs in the background, push needs a server of ours or a new use of CloudKit, and iOS decides when a background refresh runs. A background refresh that runs sync and then writes the snapshot would be the best next step, as an issue of its own.
+
+### 4.4 Honest words
+
+- **Calendar widgets:** nothing extra on the day the snapshot was written. From the next day on a small line: "As of Tuesday". After seven days: "Open OpenSlate to update", without old events.
+- **Chores widget:** always "As of 3:40 PM", because others tick chores on the wall. From the next day on the counts are those of the new day at its start, with "As of Tuesday".
+- **A calendar could not be read:** "Some calendars could not be loaded", as on Today. The widget then never says that nothing is planned.
+- **Calendar access was taken away:** those events are left out without a word, as on Today.
+- If a Siri command writes on a locked device and the device calendars cannot be read at that moment, the snapshot is written without them and with that line. The next opening repairs it. Keeping the old calendar events beside the new state would need a second store and was rejected.
+
+### 4.5 Time zone
+
+Everything is in the time zone of the household, as on Today. The states carry instants, so a change of the clock or a phone in another time zone changes nothing about the order. The times that are shown stay those of the household.
+
+### 4.6 Calendars of the device
+
+Only the app reads EventKit, with the permission it has, and only the calendars that are turned on **on this device**. The extension has no usage text and asks for nothing. Two phones of the same family can therefore show different events, as the app does.
+
+## 5. What each widget shows
+
+### 5.1 The three widgets
+
+| Widget | Sizes | Content | Tap |
+|---|---|---|---|
+| **Next event** | Small | Label ("Next", "Now", "Tomorrow"), title in up to three lines, time, colour bar | The event |
+| **Today** | Medium | Day, the card, up to two more lines (running first, then later), "+ 2 more" | Card and lines: the event. Elsewhere: the day in the calendar |
+| | Large (iPhone and iPad) | Day, all-day events, the card, running and later ones, then the first events of the next day that has any | The same |
+| **Chores** | Small | Up to three people with "2 of 5" | The chore wall |
+| | Medium, large | Up to four or eight rows: mark, name, bar, count; "Anyone" has its own row | A row: that person on the chore wall |
+
+- **iPad extra large** (`systemExtraLarge`) is not offered. The wall iPad shows the app itself, and the size would need its own layout.
+- **Choice of a person or a calendar: not in the first version.** The gallery offers the widgets without questions (`StaticConfiguration`). A choice needs `AppIntentConfiguration` with a list of people from the snapshot [9], a filter for each person in the builder, and an answer for a person who was removed. It is step L1. It becomes a widget kind of its own, so that widgets already on a Home Screen stay as they are.
+- **Dinner, groceries and weather** are not part of #253.
+
+### 5.2 Links
+
+Only routes that exist: `/event/<id>`, the external event routes from `routeForExternalEvent`, `/calendar?day=YYYY-MM-DD` and `/(tabs)/tasks?wall=1&member=<id>&from=today`. Not `/today`, because that tab is off by default on a personal iPhone. The builder tests every link with `routerCanRead` (`lib/incoming-link.ts`); one that the router could not read becomes the link to the day. An event that was deleted in the meantime opens the page that says so. The small size has one target (`widgetURL`), the others add `Link` for each row [10].
+
+### 5.3 Special cases
+
+| Case | What shows |
+|---|---|
+| Nothing today | "Nothing planned today" ("Nothing else today" beside an all-day event), and below it the next day that has something |
+| Everything is over | "Nothing more today", then "Tomorrow" with its first event |
+| Only all-day events | The all-day event in the place of the card. An event of several days says "Day 2 of 3" |
+| Several at the same time | The card as on Today, the rest as running or later lines |
+| Long title | Cut at the end with "…" by the layout, never the time |
+| 12 or 24 hours | As chosen in the app. "Automatic" follows the device at the time of writing |
+| No chores today, no chores at all | "No chores today" |
+| All done | A check mark and "5 of 5", not only a colour |
+| Gallery preview (`context.isPreview` [2]) | Invented sample events, never the family's |
+
+### 5.4 Looks
+
+- **Light and dark** follow iOS. WidgetKit draws both in advance. The app's own themes (Sepia, High Contrast, Pastel) are not copied: iOS can also take the background and the colours away. Event and member colours are the same as in the app.
+- **Tinted and clear** (iOS 18 and 26): iOS removes the background and draws everything in white or one tint [7]. So the bar and the avatar are marked with `widgetAccentable`, the name is always written, and progress is always also a number. Nothing is said by colour alone.
+- **Background:** `containerBackground(for: .widget)`, which iOS 17 requires [6].
+- **Dynamic Type:** system text styles, no fixed sizes. When the text grows, a widget shows fewer rows and a larger "+ 4 more", and the time stays whole. The app's own text size setting does not apply.
+- **VoiceOver:** each row is one element and reads `say`. The bar, the mark and the colour are hidden from it. Each row says that it opens the event or the chore wall.
+
+### 5.5 Ticking a chore in the widget: a later step
+
+iOS 17 allows a `Button` or `Toggle` that runs an App Intent [8]. This is **not** in the first version, for four reasons:
+
+1. The intent runs in the process of the **extension** by default, not in the app [8]. The command file and the JavaScript behind it live in the app. Opening the app for each tick would be no better than a link, and the two intent types that run in the app without opening it are made for Live Activities and for playing sound. An extension that only puts a command into the App Group would show a tick that the database does not know yet.
+2. The command layer has no command for chores yet.
+3. Who gets the chore is not clear on a phone. On a personal device crediting somebody else needs the PIN, and a widget cannot ask for it.
+4. The count on a phone may be old (4.3), so a second person could be credited for a chore that is done.
+
+**Does it depend on what fails on the owner's iPhone?** No, as far as Apple's documents go. What fails there is Siri finding our App Shortcuts by voice (docs/specs/smart-home.md 5.7). A button in a widget starts its intent through WidgetKit, without Siri, without a phrase and without `AppShortcutsProvider`. Both use the App Intents framework, so L2 begins with a button that only counts, tried on that iPhone.
+
+## 6. Privacy
+
+### 6.1 Locked devices
+
+Leaving out the Lock Screen sizes is not enough. iOS can also show a small Home Screen widget in the Today View beside the Lock Screen, on the Lock Screen of an iPad, in StandBy, in CarPlay and on a Mac [4][5]. Some of these can be seen while the iPhone is locked.
+
+| Way | Verdict |
+|---|---|
+| **Data Protection entitlement of the extension, `NSFileProtectionComplete`** | Chosen. "WidgetKit hides widget content when the device is locked", and the widgets are not offered on a Mac [3] |
+| `privacySensitive(_:)` on titles, names and counts | Added as a second layer. Alone it is not enough: iOS then shows the content on a locked device unless the person turns that off in Settings [3] |
+| `disfavoredLocations(_:for:)` for the Lock Screen, StandBy and CarPlay | Added. It only moves the widget down in the gallery and forbids nothing [4] |
+| `containerBackgroundRemovable(false)` | Not used. It would keep the widgets out of StandBy and the iPad Lock Screen [6], but the entitlement already hides them there |
+
+The price: a phone in StandBy or in CarPlay shows an empty widget while it is locked. That is the safe side, and a person can be given the choice later (L3). There is already such a switch for Siri, `commands.outLoud`. A device **without a passcode** has no such protection, as for Siri.
+
+### 6.2 What can be seen on an unlocked device
+
+Event titles, times, first names and chore counts, by everybody who sees the Home Screen. The person puts the widget there, and it shows what the app shows without a PIN. The gallery text says it: "Shows event titles on your Home Screen."
+
+- **PIN:** it guards deleting and settings, never looking (`lib/pin-guard.ts`). So nothing of the widget is behind the PIN today, and the widget offers no action that would be.
+- **Hidden calendars:** calendars and subscriptions that are off, and hidden meal categories, are not in the snapshot, because the builder reads through the same providers as the app.
+- **Private events:** the app has no such mark. If it gets one, the builder must leave the title out. A test names every field that may go into the file, so a new one needs a decision.
+- **Logs:** no title, name or link in a log, in TypeScript and in Swift.
+
+### 6.3 What the privacy policy must say
+
+In `PRIVACY.md` and `docs/privacy-policy.md` (identical, a test checks it), in the pull request that first writes family data (W3):
+
+- What the app stores: "If your version has Home Screen widgets, the app keeps a small copy of the next seven days (event titles and times, first names and chore counts) in a part of your device that only OpenSlate and its widgets can read. It is not in device backups, and Erase all data deletes it."
+- What others may see: "A widget shows this on your Home Screen. It is hidden while the device is locked, if the device has a passcode."
+- The sentence about the background stays true: widgets add no connection and no background work of the app.
+
+`store/app-privacy.md` gets one row: nothing leaves the device, so no new data type. `store/review-notes.md` says how to add a widget. Nothing goes to us or to anybody else, and the extension has no code for it.
+
+## 7. Versions and limits
+
+| | Decision |
+|---|---|
+| Extension | iOS 17.0. The wall iPad has iPadOS 17.7 and cannot go higher. 17.0 gives `containerBackground` and the later steps L1 and L2 without a second way |
+| App | Stays at 15.1. That an extension may ask for a newer iOS than its app, and is then not offered on older devices, is reported by developers; no page of Apple was found [23]. The simulator with iOS 15 or 16 is not needed for the proof: W1 checks that the app still installs on both devices |
+| Newer looks | Anything from iOS 18 or 26 only behind `#available`. The first version is expected to need nothing newer than 17 |
+| Memory | About 30 MB for a widget extension, from reports of developers; no page of Apple was found [22]. Therefore no pictures, no web fonts, no pods, a file of at most 64 KB and at most 40 entries. W4 measures it in Xcode |
+| Android | Not part of #253. The builder has no iOS in it and could serve Android later |
+
+## 8. Tests
+
+| What | How | In CI |
+|---|---|---|
+| Builder | Plain TypeScript with an invented household: states equal `buildAgenda` at every instant (also at random ones between them), both clock changes, midnight, events of several days, five-minute rule, partial calendars, size limits, every link readable, only allowed fields | Yes |
+| Writer | Fake file and fake clock: pause, newest run wins, no write without a change, erase during a write, busy lock, no household, no group | Yes |
+| Shared fixtures | `modules/openslate-widgets/fixtures/*.json`. The TypeScript test builds each file from its input and compares. The Swift test reads the same files and prints what it would show at given instants; the expected text lies beside them | The TypeScript half |
+| Swift reader | Foundation only, compiled and run with `swiftc` by a vitest file, as `modules/openslate-commands/bridge.test.ts` does it. Good, broken, too large, other version, missing, past the end | No, only on a Mac. CI has none. Without `swiftc` the test is skipped and says so |
+| Swift views | `xcrun swiftc -typecheck` against the simulator SDK with target iOS 17.0, as in `intents.test.ts` | No, only on a Mac |
+| Plugin | On a small project file: with the flag target, phases, dependency, settings, entitlements, versions; run twice gives one target; without the flag the project is the same byte for byte | Yes |
+| Static rules | Files are in git, no network, no CloudKit, no EventKit, no log of content, fixed Swift sentences equal those in TypeScript | Yes |
+
+**Only a device can show:** signing and the App Group; the locked device in all places of section 6.1; the first minutes after a restart; how exactly iOS changes the entries; tinted and clear looks on real wallpapers; links from a closed app; memory; whether a widget survives an update of the app.
+
+## 9. Build steps
+
+Every step is one pull request that can be installed. All of W1 to W5 stay behind the flag, which is off in the store build. The review of every step is done by opus.
+
+### W1. Target, signing and App Group (opus)
+
+- **Does:** one small widget, "OpenSlate test", that shows the time at which the app last wrote the file. No family data.
+- **Files:** `modules/openslate-widgets/` (plugin, module with `write`, `clear` and `reload`, target, tests), `app.config.ts`, `scripts/ios-device-install.sh`, `lib/no-cloud-code.test.ts`, one call at app start, README section about the flag.
+- **Accepted when:** the plugin tests of section 8 pass; without the flag the generated project, entitlements and Info.plist are unchanged; the script checks of 3.2 have tests.
+- **On both devices, after the owner's yes:** the app installs over the old one and keeps its data; the widget is in the gallery and shows the time; opening the app changes it; locked, the content is hidden in the Today View, in StandBy and on the iPad Lock Screen; after a restart it does not show an error; Siri, sync and invitation links work as before. The report lists what appeared in the Apple account.
+
+### W2. The builder (sonnet, high)
+
+- **Does:** `lib/widgets/snapshot.ts` and its words, fixtures, tests. Nothing calls it yet.
+- **Accepted when:** the builder tests pass and the size of a large invented household is written in the pull request.
+- **On a device:** nothing to see. The app starts.
+
+### W3. The writer (opus)
+
+- **Does:** `lib/widgets/run.ts`, `hooks/useWidgetSnapshot.ts`, the calls after a Siri command, erase, the privacy policy in both copies.
+- **Accepted when:** the writer tests pass, and a test proves that erase removes the file or tells the person.
+- **On a device:** the test widget shows the time of the last write. It moves after an event is added, after a Siri or Shortcuts command with the app closed, and at midnight on the wall iPad. After Erase all data it says "Open OpenSlate to fill this widget" (on a test device only).
+
+### W4. Next event and Today (sonnet, high; opus if the first review finds a fault in the timeline)
+
+- **Does:** the Swift reader, the timeline and the two widgets. The test widget goes away.
+- **Accepted when:** the Swift tests pass on a Mac and their output is in the pull request; pictures of every size in light, dark, tinted, clear and with the largest text.
+- **On both devices:** an event starts and ends without opening the app; midnight; one day without the app shows "As of"; all taps from a closed and an open app; VoiceOver; memory in Xcode.
+
+### W5. Chores (sonnet, high)
+
+- **Does:** the third widget from the part of the file that W2 already makes.
+- **Accepted when:** the counts equal those of the Today tile for the same data.
+- **On both devices:** tick a chore in the app, look at the widget; tap a person; a new day starts at zero.
+
+### W6. Release (sonnet, high)
+
+- **Does:** the flag in the production profile, `SUBMIT.md`, the store texts, the review notes, README.
+- **Accepted when:** the store build has both profiles, and TestFlight installs on both devices.
+- **By the owner:** the EAS build with sign-in to Apple (3.3).
+
+### Later, each with its own issue
+
+| Step | Content | Tier |
+|---|---|---|
+| L1 | Choice of a person | sonnet, high |
+| L2 | Tick a chore (5.5). Begins with a test button | opus |
+| L3 | Show content on a locked device, only when a person turns it on | opus |
+| #152 | The share extension uses the same group, plugin helpers and script checks | opus |
+
+### Going back
+
+- **A step:** revert its pull request and install again. The snapshot is only a copy, so no data is at risk.
+- **Everything:** build without the flag. The extension and the group disappear from the app, and iOS removes the widgets from the Home Screen (to be measured). The file stays in the group container until iOS removes the container.
+- **In the store:** a new build without the flag. EAS then turns App Groups off for the App ID (3.3).
+- **In the Apple account:** the new entries can stay. They do no harm.
+
+## 10. Risks
+
+| Risk | What we do |
+|---|---|
+| **The second target breaks the build or the signing that works today.** The largest risk: it touches every device build, iCloud sync and the store build | Flag off by default, W1 alone and without family data, checks on the signed app, a test that nothing changes without the flag |
+| The phone shows old chores or misses an event of the other parent, and the family stops trusting it | Section 4.4. If "As of" is not enough in daily use, background refresh comes before L1 |
+| Names or titles can be read on a locked phone | Entitlement plus `privacySensitive`; checked in every place in W1, before there is family data in the file |
+| EAS turns the capability off and on | A line in `SUBMIT.md`; the flag goes into the production profile once and stays |
+| Swift and TypeScript drift apart | Shared fixtures, one version number, no rules in Swift |
+| EAS calls its support for extensions in projects without an `ios/` folder experimental [16] | W6 is a step of its own. The device builds do not depend on it |
+
+## 11. Questions for the owner
+
+1. **May the first device build with widgets make the entries of section 3.3 in the Apple developer account** (one App Group, one new App ID, App Groups turned on for `com.openslate.app`, profiles)? Recommended: yes. This one is not decided by silence: W1 waits for a clear yes before it is built for a device.
+2. **Shall the first store version have widgets?** Recommended and default: no. They come with the first update, so that a new target cannot delay the first review.
+3. **Shall the widget show titles and first names on the unlocked Home Screen, and nothing while locked?** Recommended and default: yes to both. A setting "Times only" can follow if somebody wants it.
+
+## 12. Not found, or not certain
+
+| Question | State |
+|---|---|
+| Does Xcode register the App Group by itself in an automatic build from the command line? | Not found. W1 measures it |
+| Does the Data Protection entitlement hide content when the shared file has a weaker class? | Apple's text speaks of the entitlement only [3]. W1 measures it |
+| Does WidgetKit ask for a new timeline right after the first unlock? | Not found. W1 measures it |
+| Is the memory limit still 30 MB on iOS 27? | Only older reports [22]. W4 measures it |
+| Does an intent in a widget run on the owner's iPhone with iOS 27.3? | Not tried. L2 begins with it |
+
+## 13. Sources
+
+| No. | Source |
+|---|---|
+| 1 | Apple, Keeping a widget up to date: https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date |
+| 2 | Apple, TimelineProvider: https://developer.apple.com/documentation/widgetkit/timelineprovider |
+| 3 | Apple, Creating a widget extension, "Hide sensitive content": https://developer.apple.com/documentation/widgetkit/creating-a-widget-extension |
+| 4 | Apple, disfavoredLocations(_:for:): https://developer.apple.com/documentation/swiftui/widgetconfiguration/disfavoredlocations(_:for:) , WidgetLocation: https://developer.apple.com/documentation/widgetkit/widgetlocation |
+| 5 | Apple, StandBy and CarPlay: https://developer.apple.com/documentation/widgetkit/adding-standby-and-carplay-support-to-your-widget |
+| 6 | Apple, Displaying the right widget background: https://developer.apple.com/documentation/widgetkit/displaying-the-right-widget-background |
+| 7 | Apple, accented rendering and Liquid Glass: https://developer.apple.com/documentation/widgetkit/optimizing-your-widget-for-accented-rendering-mode-and-liquid-glass |
+| 8 | Apple, Adding interactivity to widgets: https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities |
+| 9 | Apple, Making a configurable widget: https://developer.apple.com/documentation/widgetkit/making-a-configurable-widget |
+| 10 | Apple, Linking to specific app scenes: https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity |
+| 11 | Apple, Configuring app groups: https://developer.apple.com/documentation/xcode/configuring-app-groups |
+| 12 | Apple, containerURL(forSecurityApplicationGroupIdentifier:): https://developer.apple.com/documentation/foundation/filemanager/containerurl(forsecurityapplicationgroupidentifier:) |
+| 13 | Apple, Encrypting your app's files: https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files |
+| 14 | Apple, Supported capabilities (iOS): https://developer.apple.com/help/account/reference/supported-capabilities-ios/ |
+| 15 | Apple, TN2408: https://developer.apple.com/library/archive/technotes/tn2408/_index.html |
+| 16 | Expo, iOS app extensions: https://docs.expo.dev/build-reference/app-extensions/ |
+| 17 | Expo, iOS capabilities: https://docs.expo.dev/build-reference/ios-capabilities/ |
+| 18 | Expo, app versions: https://docs.expo.dev/build-reference/app-versions/ |
+| 19 | Expo, source of the build service, `updateVersionsAsync`: https://github.com/expo/eas-cli/blob/main/packages/build-tools/src/ios/configure.ts |
+| 20 | Expo Apple Targets: https://github.com/EvanBacon/expo-apple-targets |
+| 21 | Expo, Widgets: https://docs.expo.dev/versions/latest/sdk/widgets/ |
+| 22 | Apple Developer Forums, reports of developers: https://developer.apple.com/forums/thread/713561 , https://developer.apple.com/forums/thread/733347 , https://developer.apple.com/forums/thread/842805 |
+| 23 | Apple Developer Forums, reports of developers: https://developer.apple.com/forums/thread/709030 , https://developer.apple.com/forums/thread/650651 |
