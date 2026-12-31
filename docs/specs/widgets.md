@@ -1,6 +1,6 @@
 # Home Screen widgets: decision document and build plan
 
-Issue: #253, part of #191. Status: a design. Nothing of it is built. It contains no product code, needs no database migration and does not change what household sync sends.
+Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. The rest is a design. It needs no database migration and does not change what household sync sends.
 
 Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `c0b3e8f2`. Outside facts were read on 2026-12-30 in the sources of section 13; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Names and events in the examples are invented.
 
@@ -8,7 +8,7 @@ Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/
 
 1. The app writes one small file, the **snapshot**, into an App Group. The widget only reads it. The widget never opens the database, never reads the calendars of the device and has no network code.
 2. The snapshot holds **finished states for the next seven days**: what the widget shows now, and what it shows after every event that starts or ends and after every midnight. All rules and nearly all words stay in TypeScript, in the code that the Today screen already uses.
-3. The extension is added by **our own config plugin**, as the App Intents code is, behind a build flag `OPENSLATE_WIDGETS=1` that is off by default. Without the flag the project has no second target, no App Group and the same signing as today.
+3. The extension is added by **our own config plugin**, as the App Intents code is, behind a build flag `OPENSLATE_WIDGETS=1` that is off by default. Without the flag the project has no second target, no App Group and the same signing as today. The small module that writes the file is a pod in every build, like the one of household sync. Without the flag it finds no App Group and does nothing.
 4. Three widgets: **Next event** (small), **Today** (medium and large) and **Chores** (small, medium and large). No choice of person and no ticking in the first version.
 5. A locked device shows nothing of the family. The extension asks iOS for this with Apple's Data Protection entitlement. A version for the Lock Screen would be a later step that a person has to turn on.
 6. The widget says when it may be out of date. Changes made on another device reach it only when OpenSlate is opened on this one, because sync does not run while the app is closed.
@@ -83,7 +83,8 @@ Rule for versions: a new optional field keeps the number. A field that changes i
 
 ### 2.5 Erase, leaving, restore
 
-- **Erase all data** deletes the file and reloads the widgets. It is one more sweep of `lib/backup/erase-files.ts`, with the rules that exist: every sweep is tried, a failure tells the person that some files remain, and the next start tries again. A write that has begun is dropped, as `cancelScheduledNotifications` does it for reminders.
+- **Erase all data** deletes the file and reloads the widgets. It is one more sweep of `lib/backup/erase-files.ts`, with the rules that exist: every sweep is tried, and a failure tells the person that some files remain. W1 has this. Two parts belong to W3, before family data is in the file: the next start tries again (`lib/backup/orphan-files.ts` repeats only the photos and the cached copies by itself), and a write that has begun is dropped, as `cancelScheduledNotifications` does it for reminders.
+- **Open, W3 must settle it before there is family data in the file:** after a build with the flag, a build without it is installed. It has no App Group, so `clear` finds no folder and answers that nothing is left. Erase all data then reports success, although `snapshot.json` may still be in the group container. The file of W1 holds only a time.
 - **Leaving a household or turning sync off** keeps the data on the device (docs/specs/household-sync.md 11.1), so the widget keeps showing it. If the person chooses to erase, the line above applies.
 - **Restore and join** replace the data and tell the whole app (`emitAll`), so the snapshot is written again. While a backup, a restore, an erase or a join runs (`lib/backup/busy.ts`) nothing is written.
 - **Deleting the app** removes the group container when no other app of the group is left [12].
@@ -109,11 +110,15 @@ What the plugin does when `OPENSLATE_WIDGETS=1`:
 
 The extension has no pods, no React Native and no JavaScript. The Podfile stays as it is.
 
+Without the flag the plugin registers no step at all. So it also does not take the target out of an `ios/` folder that an earlier prebuild with the flag left: that needs `expo prebuild --clean`, which the install script always uses. With the flag it checks its own result (one target, the dependency, the copy into `PlugIns`, every Swift file) and stops the prebuild when a part is missing.
+
 **Traps found in the installed `xcode` package 4.0.0** (`lib/pbxProject.js`); the plugin test has to cover each of them:
 
 - `addTarget` makes the copy phase into `PlugIns`, but `addTargetDependency` **does nothing, without an error,** when the project has no `PBXTargetDependency` and `PBXContainerItemProxy` sections. Our generated project has neither. The plugin must create both first, or Xcode does not build the extension before the app.
 - `addTarget` adds no phase for sources and no deployment target, Swift version or entitlements.
 - The default name `<target>-Info.plist` must stay. Expo looks for `ios/*/Info.plist` and must go on finding only the app's file.
+- The pod of the module and the extension need different names, because two products with one name are ambiguous for Xcode. The pod is `OpenSlateWidgetFile`, the extension `OpenSlateWidgets`.
+- `xcode` gives new entries random identifiers. Two results of `expo prebuild` can be compared byte for byte only when `crypto.randomUUID` is replaced by a fixed sequence.
 
 ### 3.2 What else has to change
 
@@ -121,7 +126,8 @@ The extension has no pods, no React Native and no JavaScript. The Podfile stays 
 |---|---|
 | `scripts/ios-device-install.sh`, entitlement check after prebuild | It runs the iCloud check on **every** `ios/*/*.entitlements`. With `OPENSLATE_ICLOUD_SYNC=1` it would stop at the widget's file. It has to check the app's file for iCloud, and the widget's file for having none |
 | The same script, `BUNDLE_ID` | It replaces only the exact identifier `com.openslate.app`. For a fork it must also change the extension's identifier, the group in both entitlements files and the key in both Info.plist files |
-| The same script, after the build | New checks on the signed app: the extension is in `PlugIns`, both have the same single App Group, the extension claims no iCloud and no push, both have the same version. With the flag off: no extension and no group |
+| `scripts/ios-install-checks.sh` | New. The checks of the script and the change of the identifier are functions in this file, so that a test can run them without a build |
+| The same script, after the build | New checks on the signed app: the extension is in `PlugIns`, both have the same single App Group, the extension claims no iCloud and no push, both have the same version. With the flag off: no extension and no group. With and without the flag: no hard link to ActivityKit or RelevanceKit, which `import WidgetKit` can bring into the app. A build folder that is used again can still hold the extension of an earlier build; the check then says which folder to delete |
 | `app.config.ts` | Reads the flag. Only `0`, `1` and empty are allowed, as for the other flags |
 | `lib/no-cloud-code.test.ts` | A rule for the Swift files of the extension: no network interface, no address, no CloudKit, no EventKit, no database. The rule that compares the entitlements with and without the iCloud flag must also hold with widgets on |
 | `eas.json`, production | `OPENSLATE_WIDGETS=1`, only in the last step (W6) |
@@ -139,7 +145,7 @@ The extension has no pods, no React Native and no JavaScript. The Podfile stays 
 - **No agent changes this account without the owner knowing.** The install script already runs `xcodebuild` with `-allowProvisioningUpdates`, so the first device build with the flag can make the first four entries without asking. That build therefore waits for a clear "yes" from the owner (question 1). Until then W1 is reviewed and tested without a device build.
 - **By hand instead:** Certificates, Identifiers & Profiles, Identifiers. Add the App Group. Add the App ID for the extension with App Groups and Data Protection. Edit `com.openslate.app`, turn on App Groups and choose the group. Xcode then only makes the profiles.
 - App Groups and Data Protection are also available to a free Apple account [14], so a fork without a paid team can build the widgets.
-- **A trap with EAS:** a capability that is on in the account and missing in the entitlements is **turned off** by the next `eas build` [17]. A store build without the flag, made after a device build with it, takes App Groups away from `com.openslate.app`, and the next device build has to renew its profile. `SUBMIT.md` has to say this. It costs time and no data.
+- **A trap with EAS:** a capability that is on in the account and missing in the entitlements is **turned off** by the next `eas build` [17]. A store build without the flag, made after a device build with it, takes App Groups away from `com.openslate.app`, and the next device build has to renew its profile. This starts with the first signed build of W1, so `SUBMIT.md` says it since W1. It costs time and no data.
 
 ## 4. How fresh it is
 
@@ -296,8 +302,9 @@ In `PRIVACY.md` and `docs/privacy-policy.md` (identical, a test checks it), in t
 | Shared fixtures | `modules/openslate-widgets/fixtures/*.json`. The TypeScript test builds each file from its input and compares. The Swift test reads the same files and prints what it would show at given instants; the expected text lies beside them | The TypeScript half |
 | Swift reader | Foundation only, compiled and run with `swiftc` by a vitest file, as `modules/openslate-commands/bridge.test.ts` does it. Good, broken, too large, other version, missing, past the end | No, only on a Mac. CI has none. Without `swiftc` the test is skipped and says so |
 | Swift views | `xcrun swiftc -typecheck` against the simulator SDK with target iOS 17.0, as in `intents.test.ts` | No, only on a Mac |
-| Plugin | On a small project file: with the flag target, phases, dependency, settings, entitlements, versions; run twice gives one target; without the flag the project is the same byte for byte | Yes |
-| Static rules | Files are in git, no network, no CloudKit, no EventKit, no log of content, fixed Swift sentences equal those in TypeScript | Yes |
+| Plugin | On the project template of the installed Expo, with Expo's own compiler: with the flag target, phases, dependency, settings, entitlements, versions; run twice gives one target; without the flag the project is the same byte for byte | Yes |
+| Static rules | Files are in git, no network, no CloudKit, no EventKit, no log of content. From W2 on, when the words exist in TypeScript: fixed Swift sentences equal those | Yes |
+| Install script | `lib/ios-install-checks.test.ts` runs the functions of `scripts/ios-install-checks.sh` on made-up files, with a stand-in for `codesign` | The order of the calls. The functions need `plutil`, so only on a Mac |
 
 **Only a device can show:** signing and the App Group; the locked device in all places of section 6.1; the first minutes after a restart; how exactly iOS changes the entries; tinted and clear looks on real wallpapers; links from a closed app; memory; whether a widget survives an update of the app.
 
@@ -307,10 +314,10 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 
 ### W1. Target, signing and App Group (opus)
 
-- **Does:** one small widget, "OpenSlate test", that shows the time at which the app last wrote the file. No family data.
-- **Files:** `modules/openslate-widgets/` (plugin, module with `write`, `clear` and `reload`, target, tests), `app.config.ts`, `scripts/ios-device-install.sh`, `lib/no-cloud-code.test.ts`, one call at app start, README section about the flag.
+- **Does:** one small widget, "OpenSlate test", that shows the time at which the app last wrote the file. No family data. The app writes once at each start, so a return from the background does not change the time.
+- **Files:** `modules/openslate-widgets/` (plugin, module with `write`, `clear` and `reload`, target, tests), `app.config.ts`, `scripts/ios-device-install.sh` and `scripts/ios-install-checks.sh`, `lib/no-cloud-code.test.ts`, `lib/backup/erase-files.ts`, one call at app start, README section about the flag.
 - **Accepted when:** the plugin tests of section 8 pass; without the flag the generated project, entitlements and Info.plist are unchanged; the script checks of 3.2 have tests.
-- **On both devices, after the owner's yes:** the app installs over the old one and keeps its data; the widget is in the gallery and shows the time; opening the app changes it; locked, the content is hidden in the Today View, in StandBy and on the iPad Lock Screen; after a restart it does not show an error; Siri, sync and invitation links work as before. The report lists what appeared in the Apple account.
+- **On both devices, after the owner's yes:** the app installs over the old one and keeps its data; the widget is in the gallery and shows the time; closing the app fully and opening it changes it; locked, the content is hidden in the Today View, in StandBy and on the iPad Lock Screen; after a restart it does not show an error; Siri, sync and invitation links work as before. The report lists what appeared in the Apple account.
 
 ### W2. The builder (sonnet, high)
 
@@ -320,7 +327,7 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 
 ### W3. The writer (opus)
 
-- **Does:** `lib/widgets/run.ts`, `hooks/useWidgetSnapshot.ts`, the calls after a Siri command, erase, the privacy policy in both copies.
+- **Does:** `lib/widgets/run.ts`, `hooks/useWidgetSnapshot.ts`, the calls after a Siri command, the rest of erase (section 2.5), the privacy policy in both copies.
 - **Accepted when:** the writer tests pass, and a test proves that erase removes the file or tells the person.
 - **On a device:** the test widget shows the time of the last write. It moves after an event is added, after a Siri or Shortcuts command with the app closed, and at midnight on the wall iPad. After Erase all data it says "Open OpenSlate to fill this widget" (on a test device only).
 
@@ -338,7 +345,7 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 
 ### W6. Release (sonnet, high)
 
-- **Does:** the flag in the production profile, `SUBMIT.md`, the store texts, the review notes, README.
+- **Does:** the flag in the production profile, `SUBMIT.md` (its line about this trap changes then), the store texts, the review notes, README.
 - **Accepted when:** the store build has both profiles, and TestFlight installs on both devices.
 - **By the owner:** the EAS build with sign-in to Apple (3.3).
 
@@ -365,7 +372,7 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 | **The second target breaks the build or the signing that works today.** The largest risk: it touches every device build, iCloud sync and the store build | Flag off by default, W1 alone and without family data, checks on the signed app, a test that nothing changes without the flag |
 | The phone shows old chores or misses an event of the other parent, and the family stops trusting it | Section 4.4. If "As of" is not enough in daily use, background refresh comes before L1 |
 | Names or titles can be read on a locked phone | Entitlement plus `privacySensitive`; checked in every place in W1, before there is family data in the file |
-| EAS turns the capability off and on | A line in `SUBMIT.md`; the flag goes into the production profile once and stays |
+| EAS turns the capability off and on | A line in `SUBMIT.md`, since W1; the flag goes into the production profile once and stays |
 | Swift and TypeScript drift apart | Shared fixtures, one version number, no rules in Swift |
 | EAS calls its support for extensions in projects without an `ios/` folder experimental [16] | W6 is a step of its own. The device builds do not depend on it |
 
