@@ -19,7 +19,7 @@ const { collectEvents, collectWithStatus, markIncomplete } = await import('./mer
 
 let selected: string[]
 const db = { get: async (_sql: string, [key]: unknown[]) => (key === KV_KEYS.deviceCalendarSelected ? { value: JSON.stringify(selected) } : null) } as unknown as Driver
-const make = (deviceMustAnswer?: boolean) => createExternalProviders({ db: async () => db, repos: async () => ({}) as Repos }, { deviceMustAnswer }).device
+const make = (deviceMustAnswer?: boolean | 'if allowed') => createExternalProviders({ db: async () => db, repos: async () => ({}) as Repos }, { deviceMustAnswer }).device
 const RANGE = { start: new Date('2026-12-29T05:00:00Z'), end: new Date('2026-12-30T05:00:00Z') }
 const WORK = { id: 'ek-work', title: 'Work', color: '#336699', allowsModifications: true, source: { id: 's', name: 'iCloud', type: 'caldav' } }
 
@@ -41,6 +41,13 @@ describe('the calendars of the device', () => {
     change()
     expect(await make().list(RANGE)).toEqual([])
     await expect(make(true).list(RANGE)).rejects.toThrow()
+  })
+
+  it('for the widgets, only a denied access is silent', async () => {
+    ios.calendars = []
+    await expect(make('if allowed').list(RANGE)).rejects.toThrow()
+    ios.granted = false
+    expect(await make('if allowed').list(RANGE)).toEqual([])
   })
 
   it('that nobody chose, or that are gone, are not missed', async () => {

@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const calls = vi.hoisted(() => ({ cache: vi.fn(), qr: vi.fn(), images: vi.fn(), recipes: vi.fn(), photos: vi.fn(), widgets: vi.fn() }))
+const calls = vi.hoisted(() => ({ cache: vi.fn(), qr: vi.fn(), images: vi.fn(), recipes: vi.fn(), photos: vi.fn() }))
 vi.mock('./cache-files', () => ({ sweepBackupCacheFiles: calls.cache, deleteInviteQrCodes: calls.qr }))
 vi.mock('../reward-image-files', () => ({ deleteRewardImagesFolder: calls.images }))
 vi.mock('../recipe-image-files', () => ({ deleteRecipeImagesFolder: calls.recipes }))
 vi.mock('../media-files', () => ({ deleteMediaFolder: calls.photos }))
-vi.mock('../../modules/openslate-widgets', () => ({ deleteWidgetFile: calls.widgets }))
 
 const { eraseLocalFiles } = await import('./erase-files')
 
@@ -15,7 +14,6 @@ beforeEach(() => {
   calls.images.mockReset()
   calls.recipes.mockReset()
   calls.photos.mockReset()
-  calls.widgets.mockReset()
 })
 
 describe('eraseLocalFiles', () => {
@@ -27,20 +25,6 @@ describe('eraseLocalFiles', () => {
     expect(calls.qr).toHaveBeenCalledOnce()
     expect(calls.images).toHaveBeenCalledOnce()
     expect(calls.photos).toHaveBeenCalledOnce()
-  })
-
-  it('deletes the file of the widgets, also when another sweep fails, and reports when it stays', () => {
-    eraseLocalFiles()
-    expect(calls.widgets).toHaveBeenCalledOnce()
-    calls.photos.mockImplementationOnce(() => {
-      throw new Error('locked')
-    })
-    expect(() => eraseLocalFiles()).toThrow(/locked/)
-    expect(calls.widgets).toHaveBeenCalledTimes(2)
-    calls.widgets.mockImplementation(() => {
-      throw new Error('widgets')
-    })
-    expect(() => eraseLocalFiles()).toThrow(/widgets/)
   })
 
   it('still deletes the pictures and photos when the cache sweep fails, then reports it', () => {

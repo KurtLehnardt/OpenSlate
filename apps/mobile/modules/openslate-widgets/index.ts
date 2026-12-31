@@ -2,16 +2,20 @@
  * JS side of the file that the Home Screen widgets read (issue #253, docs/specs/widgets.md, section 2.2), iOS only.
  *
  * Only a build with OPENSLATE_WIDGETS=1 has widgets. In any other build, on Android, before iOS 17 and in tests
- * everything here does nothing.
- *
- * It imports no Expo module directly, because the app entry loads it before the startup guard
- * (lib/startup/native-startup.test.ts).
+ * `available` is false or there is no module, and nothing of lib/widgets runs.
  */
 
 export interface WidgetFileModule {
+  /** Whether this build has widgets and can reach their file. It does not change while the app runs. */
+  available(): boolean
+  /** The file as it is; null when there is none or iOS does not hand it out. */
+  read(): Promise<string | null>
   /** False when nothing was written: no widgets in this build, too large, or iOS refused. */
   write(text: string): Promise<boolean>
-  /** False when the file is still there. */
+  /**
+   * False when the file is still there. Where `available` is false, it deletes nothing, and false says that an earlier
+   * build with widgets may have left its file (docs/specs/widgets.md, section 2.5).
+   */
   clear(): boolean
   reload(kinds: string[]): void
 }
@@ -23,36 +27,21 @@ export const SNAPSHOT_MAX_BYTES = 64 * 1024
 /** The name of the test widget (target/TestWidget.swift). iOS knows a widget by it. */
 export const TEST_WIDGET = 'OpenSlateTest'
 
+/** Which widgets draw which part of the file, by the names that iOS knows them by. */
+export interface WidgetKinds {
+  calendar: string[]
+  chores: string[]
+  /** Those that show when the file was written. */
+  everyWrite: string[]
+}
+/** Steps W4 and W5 add their widgets here, and W4 takes the test widget away. */
+export const WIDGET_KINDS: WidgetKinds = { calendar: [], chores: [], everyWrite: [TEST_WIDGET] }
+
 /** The native module, or null when this build does not contain it (Expo Go, Android, web, tests). */
 export function widgetFileModule(): WidgetFileModule | null {
   try {
     return (require('expo') as typeof import('expo')).requireOptionalNativeModule<WidgetFileModule>('OpenSlateWidgetFile')
   } catch {
     return null
-  }
-}
-
-/**
- * Step W1: writes only when it was written, no data of the family. Called once at the start of the app (index.ts). Never
- * throws or rejects, and logs nothing: without the file the widget asks to open OpenSlate.
- */
-export async function writeWidgetTestFile(native: WidgetFileModule | null = widgetFileModule()): Promise<void> {
-  if (!native) return
-  try {
-    const written = await native.write(JSON.stringify({ version: SNAPSHOT_VERSION, builtAt: Math.floor(Date.now() / 1000) }))
-    if (written) native.reload([TEST_WIDGET])
-  } catch {
-    // The widget keeps what it has.
-  }
-}
-
-/** Erase all data: deletes the file and lets the widgets draw without it. Throws when the file is still there. */
-export function deleteWidgetFile(native: WidgetFileModule | null = widgetFileModule()): void {
-  if (!native) return
-  if (!native.clear()) throw new Error('The file for the widgets could not be deleted.')
-  try {
-    native.reload([TEST_WIDGET])
-  } catch {
-    // The file is gone, which is what counts.
   }
 }

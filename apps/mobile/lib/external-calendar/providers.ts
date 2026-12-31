@@ -14,7 +14,7 @@
  *
  * To add a provider (the ICS subscriptions, say): add its `kind` to
  * `ExternalSourceKind` in types.ts, implement `ExternalEventProvider`, make
- * it in create-providers.ts and add it to `EXTERNAL_PROVIDERS` below. Nothing else changes: each provider is
+ * it in create-providers.ts (./app-providers.ts has the app's) and add it to `EXTERNAL_PROVIDERS` below. Nothing else changes: each provider is
  * its own query, so a slow or failing one never holds up the others, a
  * provider that does not answer in `PROVIDER_TIMEOUT_MS` is given up on, and
  * the views open an event through its own provider's `routeFor`.
@@ -24,14 +24,11 @@ import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstac
 import { useFocusEffect } from 'expo-router'
 import { useExternalRefresh } from '../../hooks/useExternalRefresh'
 import { logError } from '../logger'
-import { getDb, getRepos } from '../db/client'
-import { createExternalProviders } from './create-providers'
+import { appProviders as app } from './app-providers'
 import { collectEvents, isIncomplete, listFromProvider, mergeExternalEvents, shareExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, externalEventsKey, MAX_ANSWER_AGE_MS, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 import { calSpan, dayToken, rangeDays, traceWord } from '../calendar-trace'
-
-const app = createExternalProviders({ db: () => getDb(), repos: () => getRepos() })
 
 export const icsProvider = app.ics
 

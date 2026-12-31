@@ -7,14 +7,25 @@ public final class OpenSlateWidgetFileModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OpenSlateWidgetFile")
 
-    // Away from the JavaScript thread. False: nothing was written.
+    // Whether this build has widgets and can reach their file. The app asks once, and does nothing for widgets after a no.
+    Function("available") { () -> Bool in
+      Self.file != nil
+    }
+
+    // Away from the JavaScript thread, as write. Nil: no file, or iOS does not hand it out.
+    AsyncFunction("read") { () -> String? in
+      Self.file?.read()
+    }
+
+    // False: nothing was written.
     AsyncFunction("write") { (text: String) -> Bool in
       Self.file?.write(text) ?? false
     }
 
-    // Not async: Erase all data deletes its files one after the other and must know the result. False: the file is still there.
+    // Not async: Erase all data must know the result. False: the file is still there. In a build that cannot reach the
+    // file, false says that an earlier build may have left one.
     Function("clear") { () -> Bool in
-      Self.file?.clear() ?? true
+      Self.file?.clear() ?? !WidgetFile.mayBeLeft()
     }
 
     Function("reload") { (kinds: [String]) in

@@ -724,6 +724,21 @@ describe('eraseAll', () => {
     expect(await count(db, 'households')).toBe(0)
   })
 
+  it('deletes the file of the widgets when everything beside it fails', async () => {
+    await seedRich(db)
+    secure.store.set(SECURE_KEYS.pinResetAt, 'x')
+    secure.stuck.add(SECURE_KEYS.pinResetAt)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const deleteWidgetFile = vi.fn(async () => 'gone' as const)
+    const result = await eraseAll(db, {
+      cancelNotifications: async () => { throw new Error('no permission') },
+      sweepCaches: () => { throw new Error('locked') },
+      deleteWidgetFile,
+    }).finally(() => warn.mockRestore())
+    expect(deleteWidgetFile).toHaveBeenCalledOnce()
+    expect(result).toEqual({ notificationsCancelled: false, cachesSwept: false, secureCleared: false, widgetFile: 'gone' })
+  })
+
   it('works with no notification canceller or cache sweeper', async () => {
     await seedRich(db)
     await expect(eraseAll(db)).resolves.toBeDefined()

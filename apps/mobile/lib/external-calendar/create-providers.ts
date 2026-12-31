@@ -25,8 +25,9 @@ export interface ProviderOptions {
   /**
    * The device's calendars fail when some were chosen and iOS does not give them, so that the caller can say that they
    * are missing. Otherwise, as on the calendar screens, they are left out in silence: Settings, Calendars says why.
+   * 'if allowed': only calendars that the person has not taken the access to fail.
    */
-  deviceMustAnswer?: boolean
+  deviceMustAnswer?: boolean | 'if allowed'
   /** The time the subscriptions may take for one answer (default: ics/expand.ts DEFAULT_BUDGET_MS). */
   feedsBudgetMs?: number
 }
@@ -45,7 +46,7 @@ export function createExternalProviders({ db, repos }: ProviderSource, { deviceM
     device: createDeviceProvider({
       async access() {
         const access = await getCalendarAccess()
-        if (deviceMustAnswer && access !== 'granted' && (await settings()).selected.length > 0) throw new Error('No access to the calendars that were chosen')
+        if (deviceMustAnswer === true && access !== 'granted' && (await settings()).selected.length > 0) throw new Error('No access to the calendars that were chosen')
         return access
       },
       // Asked only when a calendar was chosen, so none at all means that iOS did not answer.
