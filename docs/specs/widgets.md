@@ -65,6 +65,7 @@ Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/
 - **`events`** holds lines: one event as it is said in one place. `lead` stands in front of the title in a list (the start time, "All day" or "Now"), `time` below the title on the card ("4:30 to 5:30 PM", "until 5:30 PM", "Day 2 of 3"). An event that is said in other words later (when it is on) has a second entry. `color` is null for the accent of the widget; a repeating meal has the colour of its category in the palette that the caller gives.
 - **`card`**: `kind` is `next`, `now`, `over` or `empty`. `text` is the line of a day with nothing more with a time ("Nothing planned today", "Nothing else today", "Nothing more today"). On a day with only all-day events the `empty` card also names the first of them (`event`, label "Today"): a widget that lists the all-day events shows `text`, one that does not shows the event.
 - `states` comes from `buildAgenda` in `lib/today/agenda.ts`. Its result already names the next instant at which the clock alone changes anything (`changesAt`, the household's midnight at the latest). The builder calls it for now, then for `changesAt`, then for the next one, until the end of the seventh day (today counts as the first). A state that says what the one before it says is left out.
+- The builder works day by day and stops at the first day that no longer fits (section 2.2). For the states of a day it gives `buildAgenda` only the events that are on that day and those of the next day on which any starts, and it formats each time and makes each line once. So the work grows with what the file shows, not with what the feeds hold.
 - The caller reads the events for `snapshotRange`: today and 13 days more, because the last day of the file looks a week ahead.
 - `after` holds the first events (at most 6, the rest counted) of the next day that has any, with a heading ("Tomorrow"), for an evening when nothing more is on.
 - `chores` has one entry for each day, from `choreColumns` and `choreRows` in `lib/today/chores.ts`, calculated for the start of that day as if nobody ticks anything until then. The rows are those of the Today tile (at most 8; with more people 7, the rest in `more`). `mark` is the initial and is null for "Anyone".
@@ -170,7 +171,7 @@ If only the time of writing differs (`builtAt`, the `from` of the first state an
 
 - Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
 - The timeline holds every state of the next 48 hours, at most 40 entries. After the last one WidgetKit asks again and gets the next part of the same file. That is one or two refreshes a day of our own, plus one for each write of Siri.
-- States that are closer together than five minutes become one: the last of them, at the time of the first. A group reaches five minutes from its first state, so a long row of short events does not become one. The builder does this in TypeScript. Midnight is never moved, so a change just before it stays a state of its own.
+- States that are closer together than five minutes become one: the last of them, at the time of the first. A group reaches five minutes from its first state, so a long row of short events does not become one. Nothing is joined to the first state of the file: it says what is true when the file is written. Later, an event of less than five minutes may never show as "Now". The builder does this in TypeScript. Midnight is never moved, so a change just before it stays a state of its own.
 - So midnight is right, and the start and end of an event are right to within five minutes, even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
 
 ### 4.3 What does not arrive while the app is closed
@@ -186,7 +187,7 @@ Background refresh (`BGAppRefreshTask`), silent push and Apple's widget push wer
 
 ### 4.4 Honest words
 
-- **Calendar widgets:** nothing extra on the day the snapshot was written. From the next day on a small line: "As of Tuesday". After seven days: "Open OpenSlate to update", without old events.
+- **Calendar widgets:** nothing extra on the day the snapshot was written. From the next day on a small line: "As of Tuesday". When the file ends (`until`): "Open OpenSlate to update", without old events. That is after seven days, but a large household's file holds fewer (section 2.2): eight people with 14 events a day get three, and a fuller calendar two or less.
 - **Chores widget:** always "As of 3:40 PM", because others tick chores on the wall. From the next day on the counts are those of the new day at its start, with "As of Tuesday".
 - **A calendar could not be read:** "Some calendars could not be loaded" (`unread`, beside `note`), as on Today. `card.text` is then null: the widget never says that nothing is planned.
 - **Calendar access was taken away:** those events are left out without a word, as on Today.
@@ -332,12 +333,14 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 ### W3. The writer (opus)
 
 - **Does:** `lib/widgets/run.ts`, `hooks/useWidgetSnapshot.ts`, the calls after a Siri command, the rest of erase (section 2.5), the privacy policy in both copies.
+- **Must hold:** the build runs after the pause of section 4.1 and never during the return to the foreground, because it takes longer on a tablet than a frame. Without the native module nothing is built. One bad event (an unreadable time or title, a route that fails) must not lose the whole file.
 - **Accepted when:** the writer tests pass, and a test proves that erase removes the file or tells the person.
 - **On a device:** the test widget shows the time of the last write. It moves after an event is added, after a Siri or Shortcuts command with the app closed, and at midnight on the wall iPad. After Erase all data it says "Open OpenSlate to fill this widget" (on a test device only).
 
 ### W4. Next event and Today (sonnet, high; opus if the first review finds a fault in the timeline)
 
 - **Does:** the Swift reader, the timeline and the two widgets. The test widget goes away.
+- **Must hold:** an index into `events` can appear twice in one list (two events that read the same share a line), so it is no SwiftUI `id`. A link can carry the UID of an event from a feed, which is text from outside: it is used as a URL and never shown.
 - **Accepted when:** the Swift tests pass on a Mac and their output is in the pull request; pictures of every size in light, dark, tinted, clear and with the largest text.
 - **On both devices:** an event starts and ends without opening the app; midnight; one day without the app shows "As of"; all taps from a closed and an open app; VoiceOver; memory in Xcode.
 

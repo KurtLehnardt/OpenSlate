@@ -20,11 +20,12 @@ import { joinNames } from '../member-assign'
 import { memberInitial } from '../member-avatar'
 import type { BoardableTask } from '../task-board'
 import type { ProgressMember, ProgressTask } from '../task-progress'
+import { endOf } from '../past-events'
 import { usableZone } from '../taskDay'
-import { addDaysTo, agendaRange, buildAgenda, type Agenda, type AllDayEvent } from '../today/agenda'
+import { addDaysTo, agendaRange, buildAgenda, NEXT_DAYS, type Agenda, type AllDayEvent } from '../today/agenda'
 import { choreColumns, choreRows, choreWallHref, NO_CHORES_TODAY } from '../today/chores'
 import { calmText, cardSentence, dayHeading, dayOfText, rowSentence, rowTime, rowWhen, untilText, UNREAD_WORDS, type FormatHHmm, type WordedEvent } from '../today/words'
-import { parseWallClock, toWallClock } from '../wallclock'
+import { isWallClock, parseWallClock, toWallClock } from '../wallclock'
 import { ALL_DAY, asOfDay, asOfTime, capitalised, clip, MAX_TEXT_CHARS, NEXT_LABEL, NOW_LABEL, NOW_LEAD, TODAY_LABEL } from './words'
 
 /** Today and the six days after it. */
@@ -139,7 +140,6 @@ export interface SnapshotInput {
 }
 
 const seconds = (ms: number) => Math.floor(ms / 1000)
-const dayStart = (day: string, zone: string) => parseWallClock(`${day}T00:00:00`, zone).getTime()
 const todayAt = (now: number, timezone: string) => {
   const zone = usableZone(new Date(now), timezone)
   return { zone, today: toWallClock(new Date(now), zone).slice(0, 10) }
@@ -164,189 +164,266 @@ export function utf8Bytes(text: string): number {
 const dayLink = (day: string) => `skylite:///calendar?day=${day}`
 const hexOrNull = (color: string | null | undefined) => (isEventColor(color) ? color.trim() : null)
 
-/** A state with its events as they will be listed, before they are numbered. */
-interface Draft {
-  from: number
-  /** 'YYYY-MM-DD'. */
-  key: string
-  note: string | null
-  card: Omit<SnapshotCard, 'event'> & { event: SnapshotEvent | null }
-  allDay: SnapshotEvent[]
-  running: SnapshotEvent[]
-  later: SnapshotEvent[]
-  after: { key: string; events: SnapshotEvent[]; more: number } | null
+/** `make`, asked once for each key. */
+function remembered<K, V>(make: (key: K) => V): (key: K) => V {
+  const known = new Map<K, V>()
+  return (key) => {
+    let value = known.get(key)
+    if (value === undefined) {
+      value = make(key)
+      known.set(key, value)
+    }
+    return value
+  }
 }
 
-/** What one event says, in each of the places it can stand. */
-function entries({ format, palette, routeFor }: SnapshotInput) {
-  /** Only what may be said on a Home Screen: no place, no notes, no name of a calendar (section 2.3). */
-  const worded = (event: CalendarEventData): WordedEvent => {
-    const assignees = (event.assignees ?? []).map((m) => ({ name: clip(m.name) }))
-    return {
-      id: event.id,
-      title: clip(event.title),
-      start_time: event.start_time,
-      end_time: event.end_time,
-      assignees,
-      members: assignees.length > 0 ? { name: joinNames(assignees.map((m) => m.name)) } : null,
-    }
-  }
+/** An event as the agenda is given it: its end worked out once. */
+interface Item {
+  id: string
+  /** As it was given, so that events sort as on the Today screen. */
+  title: string
+  /** As it is shown. */
+  shown: string
+  start_time: string
+  end_time: string
+  all_day: boolean
+  source: CalendarEventData & { external?: unknown }
+  /** Which of the caller's events this is. */
+  n: number
+}
 
-  const route = (event: CalendarEventData & { external?: unknown }): string | null => {
-    if (!isExternalCalendarEvent(event)) return `/event/${encodeURIComponent(event.id)}`
+/**
+ * The events that the agenda of a day can show: those that are on that day, and those of the next day on which any
+ * starts. So the work for a day does not grow with what the feeds hold for other days. An event that cannot be read is
+ * left out.
+ */
+function eventsByDay(events: readonly CalendarEventData[], zone: string): (day: string) => Item[] {
+  const startDay = (i: number) => events[i].start_time.slice(0, 10)
+  const readable = events.flatMap((event, i) => (isWallClock(event?.start_time) ? [i] : []))
+  const starting = new Map<string, number[]>()
+  for (const i of readable) {
+    const day = starting.get(startDay(i))
+    if (day) day.push(i)
+    else starting.set(startDay(i), [i])
+  }
+  /** The last day it can be on, without working out an end: one without a later end lasts an hour (endOf). */
+  const reaches = (i: number) => {
+    const { start_time, end_time, all_day } = events[i]
+    if (end_time && end_time > start_time) return end_time.slice(0, 10)
+    return all_day ? startDay(i) : addDaysTo(startDay(i), 1)
+  }
+  const item = remembered((i: number): Item | null => {
+    const source = events[i]
     try {
-      return routeFor(event.external)
+      const end = endOf(source, zone)
+      if (end === null) return null
+      return { id: source.id, title: source.title, shown: clip(source.title), start_time: source.start_time, end_time: end, all_day: !!source.all_day, source, n: i }
     } catch {
       return null
     }
-  }
+  })
+  const items = (list: readonly number[]) => list.flatMap((i) => item(i) ?? [])
 
-  const entry = (event: CalendarEventData, day: string, words: Pick<SnapshotEvent, 'lead' | 'time' | 'say'>): SnapshotEvent => {
-    const path = route(event)
-    const url = path ? `skylite://${path}` : null
-    return {
-      title: clip(event.title),
-      ...words,
-      color: hexOrNull(resolveEventColor(event, '', palette)),
-      link: url && routerCanRead(url) ? url : dayLink(day),
+  return remembered((day: string) => {
+    const on = items(readable.filter((i) => startDay(i) <= day && reaches(i) >= day))
+    for (let ahead = 1; ahead <= NEXT_DAYS; ahead++) {
+      const next = items(starting.get(addDaysTo(day, ahead)) ?? [])
+      if (next.length > 0) return [...on, ...next]
     }
+    return on
+  })
+}
+
+/** What one event says, in each of the places it can stand. Each line is made once for an event, a place and a day. */
+function lines({ palette, routeFor }: SnapshotInput, format: FormatHHmm) {
+  /** Only what may be said on a Home Screen: no place, no notes, no name of a calendar (section 2.3). */
+  const worded = remembered((item: Item): WordedEvent => {
+    const assignees = (item.source.assignees ?? []).map((m) => ({ name: clip(m.name) }))
+    return {
+      id: item.id,
+      title: item.shown,
+      start_time: item.start_time,
+      // As it was given: an event without an end is not said to have one.
+      end_time: item.source.end_time,
+      assignees,
+      members: assignees.length > 0 ? { name: joinNames(assignees.map((m) => m.name)) } : null,
+    }
+  })
+
+  const url = remembered(({ source }: Item): string | null => {
+    let path: string | null
+    try {
+      path = isExternalCalendarEvent(source) ? routeFor(source.external) : `/event/${encodeURIComponent(source.id)}`
+    } catch {
+      return null
+    }
+    const link = path ? `skylite://${path}` : null
+    return link && routerCanRead(link) ? link : null
+  })
+  const color = remembered(({ source }: Item) => hexOrNull(resolveEventColor(source, '', palette)))
+
+  const made = new Map<Item, Map<string, SnapshotEvent>>()
+  const once = (item: Item, place: string, day: string, words: () => Pick<SnapshotEvent, 'lead' | 'time' | 'say'>): SnapshotEvent => {
+    let of = made.get(item)
+    if (!of) made.set(item, (of = new Map()))
+    const key = `${place} ${day}`
+    let line = of.get(key)
+    if (!line) {
+      line = { title: item.shown, ...words(), color: color(item), link: url(item) ?? dayLink(day) }
+      of.set(key, line)
+    }
+    return line
   }
 
   return {
     /** Still to come, today or on a later day. */
-    coming(event: CalendarEventData, allDay: boolean, day: string): SnapshotEvent {
-      const words = worded(event)
-      const when = rowWhen(words, allDay, format)
-      return entry(event, day, { lead: rowTime(words, allDay, format), time: when, say: rowSentence(words, when) })
+    coming(item: Item, allDay: boolean, day: string): SnapshotEvent {
+      return once(item, allDay ? 'days' : 'coming', day, () => {
+        const words = worded(item)
+        const when = rowWhen(words, allDay, format)
+        return { lead: rowTime(words, allDay, format), time: when, say: rowSentence(words, when) }
+      })
     },
-    on(event: CalendarEventData, today: string): SnapshotEvent {
-      const words = worded(event)
-      const until = untilText(words, today, format)
-      return entry(event, today, { lead: NOW_LEAD, time: until, say: `${NOW_LABEL}, ${until}: ${cardSentence({ kind: 'now', event: words }, format)}` })
+    on(item: Item, today: string): SnapshotEvent {
+      return once(item, 'on', today, () => {
+        const words = worded(item)
+        const until = untilText(words, today, format)
+        return { lead: NOW_LEAD, time: until, say: `${NOW_LABEL}, ${until}: ${cardSentence({ kind: 'now', event: words }, format)}` }
+      })
     },
-    allDay({ event, day, days }: AllDayEvent<CalendarEventData>, today: string): SnapshotEvent {
-      const detail = dayOfText(day, days)
-      return entry(event, today, {
-        lead: ALL_DAY,
-        time: detail ? capitalised(detail) : ALL_DAY,
-        say: rowSentence(worded(event), detail ? `${ALL_DAY}, ${detail}` : ALL_DAY),
+    allDay({ event, day, days }: AllDayEvent<Item>, today: string): SnapshotEvent {
+      return once(event, 'allDay', today, () => {
+        const detail = dayOfText(day, days)
+        return {
+          lead: ALL_DAY,
+          time: detail ? capitalised(detail) : ALL_DAY,
+          say: rowSentence(worded(event), detail ? `${ALL_DAY}, ${detail}` : ALL_DAY),
+        }
       })
     },
   }
 }
 
-function draft(agenda: Agenda<CalendarEventData>, at: number, builtDay: string, partial: boolean, say: ReturnType<typeof entries>): Draft {
-  const { today, card } = agenda
-  const allDay = agenda.allDay.map((e) => say.allDay(e, today))
-  const next = agenda.days[0]
+/** A state before its lines are made. */
+interface Walked {
+  from: number
+  agenda: Agenda<Item>
+  /** Which events it shows where: two states with the same say the same. */
+  shows: string
+}
+
+function shows({ today, card, allDay, running, later, days }: Agenda<Item>): string {
+  const n = (item: Item) => item.n
+  const next = days[0]
+  return JSON.stringify([
+    today,
+    card.kind,
+    'event' in card ? card.event.n : null,
+    allDay.map((e) => e.event.n),
+    running.map(n),
+    later.map(n),
+    next && [next.key, next.events.length, next.events.slice(0, AFTER_EVENTS).map((e) => e.event.n)],
+  ])
+}
+
+/**
+ * The states from `now` on, walked as far as it is asked. States closer together than five minutes become one: the last
+ * of them, at the time of the first. The first state is what is true when the file is written, and nothing is joined to
+ * it; a midnight begins a new day and is never moved. A state that then says what the one before it says is left out.
+ */
+function timeline(eventsOf: (day: string) => Item[], now: number, zone: string, instantOf: (wall: string) => number) {
+  const states: Walked[] = []
+  let at = now
+  let group: Pick<Walked, 'from' | 'agenda'> | null = null
+  const close = () => {
+    if (!group) return
+    const said = shows(group.agenda)
+    if (states[states.length - 1]?.shows !== said) states.push({ ...group, shows: said })
+    group = null
+  }
   return {
-    from: seconds(at),
-    key: today,
+    states,
+    /** Walks to the midnight `end`, or until there are more states than any file holds. */
+    walkTo(end: number): void {
+      while (at < end && states.length <= MAX_STATES) {
+        const agenda = buildAgenda(eventsOf(toWallClock(new Date(at), zone).slice(0, 10)), at, zone, instantOf)
+        const from = seconds(at)
+        if (group && states.length > 0 && group.agenda.today === agenda.today && from - group.from < CLOSEST_STATES_S) group.agenda = agenda
+        else {
+          close()
+          group = { from, agenda }
+        }
+        at = agenda.changesAt
+      }
+      close()
+    },
+  }
+}
+
+/** A state as the file has it, each list cut to `cap` events; `number` gives a line its place in `events`. */
+function stateOf({ from, agenda }: Walked, cap: number, say: ReturnType<typeof lines>, number: (line: SnapshotEvent) => number, builtDay: string, partial: boolean): SnapshotState {
+  const { today, card, allDay, running, later } = agenda
+  const next = agenda.days[0]
+  /** Without a time left today the card shows the first all-day event, also when the list is cut to nothing. */
+  const onCard = card.kind === 'empty' && allDay.length > 0
+  const shownCard: SnapshotCard =
+    card.kind === 'next'
+      ? { kind: 'next', label: NEXT_LABEL, event: number(say.coming(card.event, false, today)), text: null }
+      : card.kind === 'now'
+        ? { kind: 'now', label: NOW_LABEL, event: number(say.on(card.event, today)), text: null }
+        : {
+            kind: card.kind,
+            label: onCard ? TODAY_LABEL : null,
+            event: onCard ? number(say.allDay(allDay[0], today)) : null,
+            text: partial ? null : calmText(card.kind, allDay.length > 0),
+          }
+  const left = (list: readonly unknown[]) => Math.max(0, list.length - cap)
+  return {
+    from,
+    day: dayKeyForms(today)[0],
+    dayLink: dayLink(today),
     note: today === builtDay ? null : asOfDay(builtDay),
-    card:
-      card.kind === 'next'
-        ? { kind: 'next', label: NEXT_LABEL, event: say.coming(card.event, false, today), text: null }
-        : card.kind === 'now'
-          ? { kind: 'now', label: NOW_LABEL, event: say.on(card.event, today), text: null }
-          : {
-              kind: card.kind,
-              label: card.kind === 'empty' && allDay.length > 0 ? TODAY_LABEL : null,
-              event: card.kind === 'empty' ? (allDay[0] ?? null) : null,
-              text: partial ? null : calmText(card.kind, allDay.length > 0),
-            },
-    allDay,
-    running: agenda.running.map((e) => say.on(e, today)),
-    later: agenda.later.map((e) => say.coming(e, false, today)),
+    unread: partial ? UNREAD_WORDS.some : null,
+    card: shownCard,
+    allDay: allDay.slice(0, cap).map((e) => number(say.allDay(e, today))),
+    running: running.slice(0, cap).map((e) => number(say.on(e, today))),
+    later: later.slice(0, cap).map((e) => number(say.coming(e, false, today))),
+    more: left(allDay) - (onCard && cap === 0 ? 1 : 0) + left(running) + left(later),
     after: next
       ? {
-          key: next.key,
-          events: next.events.slice(0, AFTER_EVENTS).map((e) => say.coming(e.event, e.allDay, next.key)),
-          more: Math.max(0, next.events.length - AFTER_EVENTS),
+          day: dayHeading(next.key, today),
+          dayLink: dayLink(next.key),
+          events: next.events.slice(0, Math.min(cap, AFTER_EVENTS)).map((e) => number(say.coming(e.event, e.allDay, next.key))),
+          more: next.events.length - Math.min(cap, AFTER_EVENTS, next.events.length),
         }
       : null,
   }
 }
 
-/**
- * States closer together than five minutes become one: the last of them, at the time of the first. A midnight begins a
- * new day and is never moved. A state that then says what the one before it says is left out.
- */
-function settle(drafts: readonly Draft[]): Draft[] {
-  const spaced: Draft[] = []
-  for (const state of drafts) {
-    const last = spaced[spaced.length - 1]
-    if (last && last.key === state.key && state.from - last.from < CLOSEST_STATES_S) spaced[spaced.length - 1] = { ...state, from: last.from }
-    else spaced.push(state)
+/** The chores of one day of the file: today as they are, a later day at its start, as if nobody ticked until then. */
+function choresOf({ now, tasks, members }: SnapshotInput, zone: string, today: string, i: number, at: number, format: FormatHHmm): SnapshotChores {
+  const { shown, hidden } = choreRows(choreColumns(tasks, members, zone, addDaysTo(today, i), new Date(at)))
+  return {
+    from: seconds(at),
+    note: i === 0 ? asOfTime(format(toWallClock(new Date(now), zone).slice(11, 16))) : asOfDay(today),
+    rows: shown.map((column) => ({
+      name: clip(column.name),
+      mark: column.memberId === null ? null : memberInitial(clip(column.name)),
+      color: hexOrNull(column.color),
+      done: column.done,
+      total: column.total,
+      say: clip(column.a11yLabel, 2 * MAX_TEXT_CHARS),
+      link: `skylite://${choreWallHref(column.id)}`,
+    })),
+    more: hidden.length,
+    text: shown.length > 0 ? null : NO_CHORES_TODAY,
+    link: `skylite://${choreWallHref()}`,
   }
-  const said = (state: Draft) => JSON.stringify({ ...state, from: 0 })
-  return spaced.filter((state, i) => i === 0 || said(state) !== said(spaced[i - 1]))
 }
 
-/** The states before `until`, their events numbered, each list cut to `cap` events. */
-function number(drafts: readonly Draft[], until: number, cap: number, partial: boolean): Pick<Snapshot, 'events' | 'states'> {
-  const events: SnapshotEvent[] = []
-  const numbers = new Map<string, number>()
-  const n = (event: SnapshotEvent): number => {
-    const key = JSON.stringify(event)
-    let i = numbers.get(key)
-    if (i === undefined) {
-      i = events.push(event) - 1
-      numbers.set(key, i)
-    }
-    return i
-  }
-  const states = drafts
-    .filter((d) => d.from < until)
-    .map((d): SnapshotState => {
-      const shown = (list: readonly SnapshotEvent[]) => list.slice(0, cap).map(n)
-      const left = (list: readonly SnapshotEvent[]) => Math.max(0, list.length - cap)
-      return {
-        from: d.from,
-        day: dayKeyForms(d.key)[0],
-        dayLink: dayLink(d.key),
-        note: d.note,
-        unread: partial ? UNREAD_WORDS.some : null,
-        card: { ...d.card, event: d.card.event ? n(d.card.event) : null },
-        allDay: shown(d.allDay),
-        running: shown(d.running),
-        later: shown(d.later),
-        more: left(d.allDay) + left(d.running) + left(d.later),
-        after: d.after
-          ? {
-              day: dayHeading(d.after.key, d.key),
-              dayLink: dayLink(d.after.key),
-              events: shown(d.after.events),
-              more: d.after.more + left(d.after.events),
-            }
-          : null,
-      }
-    })
-  return { events, states }
-}
-
-/** The chores of each day of the file: today as they are, a later day at its start, as if nobody ticked until then. */
-function choreDays({ now, tasks, members, format }: SnapshotInput, zone: string, today: string): SnapshotChores[] {
-  return Array.from({ length: SNAPSHOT_DAYS }, (_, i) => {
-    const day = addDaysTo(today, i)
-    const at = i === 0 ? now : dayStart(day, zone)
-    const { shown, hidden } = choreRows(choreColumns(tasks, members, zone, day, new Date(at)))
-    return {
-      from: seconds(at),
-      note: i === 0 ? asOfTime(format(toWallClock(new Date(now), zone).slice(11, 16))) : asOfDay(today),
-      rows: shown.map((column) => ({
-        name: clip(column.name),
-        mark: column.memberId === null ? null : memberInitial(clip(column.name)),
-        color: hexOrNull(column.color),
-        done: column.done,
-        total: column.total,
-        say: clip(column.a11yLabel, 2 * MAX_TEXT_CHARS),
-        link: `skylite://${choreWallHref(column.id)}`,
-      })),
-      more: hidden.length,
-      text: shown.length > 0 ? null : NO_CHORES_TODAY,
-      link: `skylite://${choreWallHref()}`,
-    }
-  })
+/** Whether a file of these sizes may be written. */
+export function fitsLimits(states: number, events: number, bytes: number): boolean {
+  return states <= MAX_STATES && events <= MAX_EVENTS && bytes <= SNAPSHOT_MAX_BYTES
 }
 
 export interface BuiltSnapshot {
@@ -356,56 +433,74 @@ export interface BuiltSnapshot {
 }
 
 /**
- * The file for the household as it is at `input.now`. A file that would be too large covers fewer days, down to two;
- * after that each list is cut and says how many it left out; and at last the file ends earlier.
+ * The file for the household as it is at `input.now`. It is built day by day until a limit is reached: a file that
+ * would be too large covers fewer days, down to two; after that each list is cut and says how many it left out; and at
+ * last the file ends earlier.
  */
 export function buildSnapshot(input: SnapshotInput): BuiltSnapshot {
-  const { now, timezone, events, partial } = input
+  const { now, timezone, partial } = input
   const { zone, today } = todayAt(now, timezone)
-  const endOfDay = (days: number) => dayStart(addDaysTo(today, days), zone)
+  // Turning a wall-clock time into an instant or into words is what costs on a device: each is done once.
+  const format = remembered(input.format)
+  const instantOf = remembered((wall: string) => parseWallClock(wall, zone).getTime())
+  const endOfDay = (days: number) => instantOf(`${addDaysTo(today, days)}T00:00:00`)
 
-  const say = entries(input)
-  const drafts: Draft[] = []
-  for (let at = now; at < endOfDay(SNAPSHOT_DAYS); ) {
-    const agenda = buildAgenda(events, at, zone)
-    drafts.push(draft(agenda, at, today, partial, say))
-    at = agenda.changesAt
-  }
-  const states = settle(drafts)
-  const chores = choreDays(input, zone, today)
+  const say = lines(input, format)
+  const walk = timeline(eventsByDay(input.events, zone), now, zone, instantOf)
+  const chores = remembered((i: number) => choresOf(input, zone, today, i, i === 0 ? now : endOfDay(i), format))
+  const textOf = remembered((line: SnapshotEvent) => JSON.stringify(line))
 
-  const assemble = (until: number, cap: number) => {
-    const snapshot: Snapshot = {
-      version: SNAPSHOT_VERSION,
-      builtAt: seconds(now),
-      until,
-      ...number(states, until, cap, partial),
-      chores: chores.filter((c) => c.from < until),
+  /** The file up to `until` with lists of at most `cap`, or null when it is over a limit. */
+  const assemble = (until: number, cap: number): BuiltSnapshot | null => {
+    const events: SnapshotEvent[] = []
+    const numbers = new Map<string, number>()
+    const number = (line: SnapshotEvent): number => {
+      const key = textOf(line)
+      let i = numbers.get(key)
+      if (i === undefined) {
+        i = events.push(line) - 1
+        numbers.set(key, i)
+      }
+      return i
     }
+    const states: SnapshotState[] = []
+    for (const walked of walk.states) {
+      if (walked.from >= until) break
+      states.push(stateOf(walked, cap, say, number, today, partial))
+      if (!fitsLimits(states.length, events.length, 0)) return null
+    }
+    const days: SnapshotChores[] = []
+    for (let i = 0; i < SNAPSHOT_DAYS && (i === 0 || seconds(endOfDay(i)) < until); i++) days.push(chores(i))
+    const snapshot: Snapshot = { version: SNAPSHOT_VERSION, builtAt: seconds(now), until, events, states, chores: days }
     const text = JSON.stringify(snapshot)
-    const fits = snapshot.states.length <= MAX_STATES && snapshot.events.length <= MAX_EVENTS && utf8Bytes(text) <= SNAPSHOT_MAX_BYTES
-    return { snapshot, text, fits }
+    return fitsLimits(states.length, events.length, utf8Bytes(text)) ? { snapshot, text } : null
   }
-  const built = ({ snapshot, text }: BuiltSnapshot): BuiltSnapshot => ({ snapshot, text })
 
-  for (let days = SNAPSHOT_DAYS; days >= MIN_DAYS; days--) {
-    const whole = assemble(seconds(endOfDay(days)), Infinity)
-    if (whole.fits) return built(whole)
+  // Each day adds to the file, so the first number of days that does not fit ends the search.
+  walk.walkTo(endOfDay(MIN_DAYS))
+  let built: BuiltSnapshot | null = null
+  for (let days = MIN_DAYS; days <= SNAPSHOT_DAYS; days++) {
+    walk.walkTo(endOfDay(days))
+    const longer = assemble(seconds(endOfDay(days)), Infinity)
+    if (!longer) break
+    built = longer
   }
+  if (built) return built
+
   const shortest = seconds(endOfDay(MIN_DAYS))
   for (const cap of LIST_CAPS) {
     const cut = assemble(shortest, cap)
-    if (cut.fits) return built(cut)
+    if (cut) return cut
   }
   // Only the cards are left and it is still too much: the file ends at the last state that fits, and from then on the
   // widget asks to open OpenSlate.
-  const within = states.filter((s) => s.from < shortest)
+  const within = walk.states.filter((s) => s.from < shortest)
   let low = 1
   let high = within.length - 1
   while (low < high) {
     const middle = Math.ceil((low + high) / 2)
-    if (assemble(within[middle].from, 0).fits) low = middle
+    if (assemble(within[middle].from, 0)) low = middle
     else high = middle - 1
   }
-  return built(assemble(within[low]?.from ?? shortest, 0))
+  return assemble(within[low]?.from ?? shortest, 0)!
 }

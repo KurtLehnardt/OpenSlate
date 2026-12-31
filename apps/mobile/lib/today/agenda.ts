@@ -95,12 +95,15 @@ function coversDay({ event, start, end }: Entry<AgendaEvent>, key: string): bool
   return !!event.all_day || (start <= midnight(key) && end >= `${key}T23:59:00`)
 }
 
-/** The agenda at `now` (epoch ms) in the household's zone. `events` is what the calendar shows (useCalendarEvents). */
-export function buildAgenda<E extends AgendaEvent>(events: readonly E[], now: number, timezone: string): Agenda<E> {
+/**
+ * The agenda at `now` (epoch ms) in the household's zone. `events` is what the calendar shows (useCalendarEvents).
+ * `instantOf`: for a caller that asks for many instants of one zone and remembers them (lib/widgets/snapshot.ts).
+ */
+export function buildAgenda<E extends AgendaEvent>(events: readonly E[], now: number, timezone: string, instantOf?: (wall: string) => number): Agenda<E> {
   const zone = usableZone(new Date(now), timezone)
   const today = dayOf(toWallClock(new Date(now), zone))
   const lastKey = addDaysTo(today, NEXT_DAYS)
-  const at = (wall: string) => parseWallClock(wall, zone).getTime()
+  const at = instantOf ?? ((wall: string) => parseWallClock(wall, zone).getTime())
 
   const allDay: Entry<E>[] = []
   const running: Entry<E>[] = []
