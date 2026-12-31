@@ -16,23 +16,26 @@ import type { CommandsModule } from '../../modules/openslate-commands'
  */
 export const VOICE_SYNC_LIMIT_MS = 20_000
 
-async function run(): Promise<void> {
-  if ((await kvGet(await getDb(), KV_KEYS.syncEnabled)) !== '1') return
+async function run(): Promise<boolean> {
+  if ((await kvGet(await getDb(), KV_KEYS.syncEnabled)) !== '1') return false
   await (await import('../sync/syncRuntime')).syncAfterVoiceWrite()
+  return true
 }
 
 /**
  * Never rejects. Called again during a run, it joins that run, and the scheduler adds one more afterwards. A run that is
  * not over in time is only not waited for: iOS suspends the app, and the run goes on or fails when the app runs again.
+ * Resolves whether a run was made and has ended.
  */
-export async function syncVoiceWrite(native: Pick<CommandsModule, 'beginWork' | 'endWork'>): Promise<void> {
+export async function syncVoiceWrite(native: Pick<CommandsModule, 'beginWork' | 'endWork'>): Promise<boolean> {
   let work = 0
   try {
     work = native.beginWork()
     // 0: iOS gives no time. The next normal run sends the change.
-    if (work !== 0) await within(VOICE_SYNC_LIMIT_MS, run())
+    return work !== 0 && (await within(VOICE_SYNC_LIMIT_MS, run()))
   } catch (err) {
     logError('sync', err, { op: 'voice' })
+    return false
   } finally {
     try {
       if (work !== 0) native.endWork(work)

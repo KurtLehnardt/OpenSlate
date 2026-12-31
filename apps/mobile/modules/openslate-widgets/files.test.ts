@@ -61,7 +61,7 @@ describe('openslate-widgets native files', () => {
     const js = read('index.ts')
     expect(swift).toContain('Name("OpenSlateWidgetFile")')
     expect(js).toContain("requireOptionalNativeModule<WidgetFileModule>('OpenSlateWidgetFile')")
-    expect([...swift.matchAll(/\b(?:Async)?Function\("(\w+)"\)/g)].map((m) => m[1]).sort()).toEqual(['clear', 'reload', 'write'])
+    expect([...swift.matchAll(/\b(?:Async)?Function\("(\w+)"\)/g)].map((m) => m[1]).sort()).toEqual(['available', 'clear', 'read', 'reload', 'write'])
     expect(swift).toMatch(/guard #available\(iOS 17\.0, \*\) else \{ return nil \}\s+return WidgetFile\.inAppGroup\(\)/)
   })
 
@@ -95,9 +95,15 @@ describe('openslate-widgets native files', () => {
     expect(writer).toContain('isExcludedFromBackup = true')
   })
 
-  it('the start of the app writes the file once, and is not made to wait for it', () => {
-    const entry = read('../../index.ts')
-    expect(entry.match(/writeWidgetTestFile\(\)/g)).toHaveLength(1)
-    expect(entry).toMatch(/^void writeWidgetTestFile\(\)$/m)
+  it('a build that cannot reach the file says when an earlier one may have left it, and the note of that is in no backup', () => {
+    const writer = read('ios/WidgetFile.swift')
+    expect(read('ios/OpenSlateWidgetFileModule.swift')).toContain('Self.file?.clear() ?? !WidgetFile.mayBeLeft()')
+    expect(writer).toMatch(/try writeNote\(\)[\s\S]*try data\.write\(/)
+    expect(writer).toContain('try Self.keepOutOfBackups(note)')
+  })
+
+  it('the entry of the app does nothing for widgets: their hook does, after the first screen has begun', () => {
+    expect(read('../../index.ts')).not.toMatch(/widget/i)
+    expect(read('../../app/_layout.tsx').match(/^ {2}useWidgetSnapshot\(\)$/gm)).toHaveLength(1)
   })
 })

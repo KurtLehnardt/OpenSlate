@@ -22,7 +22,7 @@ import { logError } from '../../lib/logger'
 import { rescheduleNotifications } from '../../lib/notifications/run'
 import { loadTimeFormat } from '../../lib/time-format-store'
 import { eventToChange } from './eventToChange'
-import { syncVoiceWrite } from './voiceSync'
+import { afterVoiceWrite } from './voiceWidgets'
 import { commandsModule, registerCommandHandler, setCommandRunner, type CommandsModule } from '../../modules/openslate-commands'
 
 const NONE: readonly HeldCommand[] = []
@@ -108,7 +108,7 @@ export function startCommandRuntime(module: CommandsModule | null = commandsModu
   let wroteOnScreen = -Infinity
   // On the screen the household is synced as after any other change.
   const wrote = (): void => {
-    if (away) void syncVoiceWrite(module)
+    if (away) void afterVoiceWrite(module, () => away)
     else wroteOnScreen = Date.now()
   }
   const made = createCommandBridge({ native: module, db: getDb, busy: () => currentBackupJob() !== null, changed: refresh, isPad: isPadDevice(), eventAdded, wrote })
@@ -150,7 +150,7 @@ export function startCommandRuntime(module: CommandsModule | null = commandsModu
     if (state === 'background') {
       away = true
       cancelRetry()
-      if (Date.now() - wroteOnScreen < LEFT_SOON_MS) void syncVoiceWrite(module)
+      if (Date.now() - wroteOnScreen < LEFT_SOON_MS) void afterVoiceWrite(module, () => away)
       wroteOnScreen = -Infinity
     }
     if (state !== 'active' || !away) return

@@ -12,6 +12,7 @@ import { useIcsAutoRefresh } from '../hooks/useIcsAutoRefresh'
 import { useWeatherAutoRefresh } from '../hooks/useWeather'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
+import { useWidgetSnapshot } from '../hooks/useWidgetSnapshot'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { linkArrived } from '../hooks/useReturnHome'
 import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
@@ -126,6 +127,10 @@ function RootLayoutInner() {
   // Keep the OS's pending local notifications in step with the database
   // (also installs the single foreground notification handler).
   useNotificationScheduler()
+
+  // Keep the file of the Home Screen widgets in step with the household. Only in a build made with OPENSLATE_WIDGETS=1;
+  // in any other build this does nothing at all.
+  useWidgetSnapshot()
 
   // Refetch "done today" data at household midnight (idle until ready).
   useHouseholdDayRollover()

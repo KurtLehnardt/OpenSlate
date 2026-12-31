@@ -23,7 +23,8 @@ func check(_ name: String, _ ok: Bool) { print("\\(ok ? "ok" : "FAIL") \\(name)"
     let container = files.temporaryDirectory.appendingPathComponent("widgets-\\(UUID().uuidString)", isDirectory: true)
     try files.createDirectory(at: container, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: container) }
-    let writer = WidgetFile(container: container), reader = WidgetReader(container: container)
+    let own = container.appendingPathComponent("own/Library", isDirectory: true)
+    let writer = WidgetFile(container: container, own: own), reader = WidgetReader(container: container)
     let folder = container.appendingPathComponent(WidgetFile.folder), path = container.appendingPathComponent(WidgetReader.path)
     func put(_ text: String) { try! Data(text.utf8).write(to: path) }
 
@@ -31,10 +32,15 @@ func check(_ name: String, _ ok: Bool) { print("\\(ok ? "ok" : "FAIL") \\(name)"
     check("without a folder there is nothing", WidgetReader(container: nil).read() == .nothing)
     check("no file yet", reader.read() == .nothing)
     check("clear without a file is done", writer.clear())
+    check("nothing to read yet, and nothing left behind", writer.read() == nil && !WidgetFile.mayBeLeft(own: own))
 
     check("the app writes", writer.write(#"{"version":1,"builtAt":1810244400}"#))
     check("the widget reads it", reader.read() == .snapshot(.init(version: 1, builtAt: 1_810_244_400)))
     check("a later field does not matter", writer.write(#"{"version":1,"builtAt":5,"states":[]}"#) && reader.read() == .snapshot(.init(version: 1, builtAt: 5)))
+    check("the app reads what is there", writer.read() == #"{"version":1,"builtAt":5,"states":[]}"#)
+    check("a later build without the group knows of it", WidgetFile.mayBeLeft(own: own))
+    let note = own.appendingPathComponent(WidgetFile.note)
+    check("the note is empty and in no backup", try Data(contentsOf: note).isEmpty && note.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
     check("only the one file is there", try files.contentsOfDirectory(atPath: folder.path) == ["snapshot.json"])
     check("the folder is not in backups", try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
 
@@ -56,12 +62,13 @@ func check(_ name: String, _ ok: Bool) { print("\\(ok ? "ok" : "FAIL") \\(name)"
     check("a file that iOS does not hand out is something else than no file", reader.read() == .unreadable)
 
     check("clear deletes it", writer.clear() && reader.read() == .nothing)
+    check("and what a later build would know of it", !WidgetFile.mayBeLeft(own: own))
     try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
     check("a write that iOS refuses is only false", !writer.write("{}"))
     try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
     check("later it works", writer.write("{}"))
     try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
-    check("a file that stays is reported", !writer.clear())
+    check("a file that stays is reported", !writer.clear() && WidgetFile.mayBeLeft(own: own))
     try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
   }
 }
@@ -98,7 +105,7 @@ describe.skipIf(!mac)(mac ? 'the file between app and widgets, on this Mac' : 't
       return execFileSync(bin, { encoding: 'utf8', timeout: 60_000 }).trim().split('\n')
     })
     expect(lines.filter((line) => !line.startsWith('ok '))).toEqual([])
-    expect(lines).toHaveLength(23)
+    expect(lines).toHaveLength(28)
   }, 120_000)
 })
 

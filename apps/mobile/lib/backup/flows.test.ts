@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
+import type { WidgetFileErased } from '../db/backup'
 
 const secure = vi.hoisted(() => ({ store: new Map<string, string>() }))
 vi.mock('expo-secure-store', () => ({
@@ -17,6 +18,8 @@ const {
   NOT_ADMIN_TITLE,
   ERASE_SECURE_FAILED,
   ERASE_CACHES_FAILED,
+  ERASE_WIDGETS_FAILED,
+  ERASE_WIDGETS_UNREACHABLE,
   RESTORE_PHOTOS_NOTE,
 } = await import('./flows')
 const { ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
@@ -399,7 +402,7 @@ describe('commands from Siri that wait', () => {
   const LEFT = 'Something you told Siri before could not be deleted, so it may still be added.'
   const gate = { requireAdmin: true, pin: true }
   const eraseWith = (ui: ReturnType<typeof makeUi>, waiting: ReturnType<typeof queue>) =>
-    eraseFlow({ ...ui, getDb: async () => db, cancelNotifications: vi.fn(async () => {}), sweepCaches: vi.fn(), waiting }, { stale: false })
+    eraseFlow({ ...ui, getDb: async () => db, cancelNotifications: vi.fn(async () => {}), sweepCaches: vi.fn(), deleteWidgetFile: async () => 'gone' as const, waiting }, { stale: false })
 
   it('a restore says that they go, and deletes them after the import; one that was said later stays', async () => {
     await seed()
@@ -478,13 +481,14 @@ describe('eraseFlow', () => {
     getDb: async () => db,
     cancelNotifications: vi.fn(async () => void calls.push('cancel-notifications')),
     sweepCaches: vi.fn(() => void calls.push('sweep')),
+    deleteWidgetFile: vi.fn(async (): Promise<WidgetFileErased> => (calls.push('widgets'), 'gone')),
   })
 
   it('PIN first, then two confirmations, then erases', async () => {
     await seed()
     const deps = eraseDeps(makeUi({ confirm: [true, true] }))
     const result = await eraseFlow(deps, { stale: false })
-    expect(result).toEqual({ notificationsCancelled: true, cachesSwept: true, secureCleared: true })
+    expect(result).toEqual({ notificationsCancelled: true, cachesSwept: true, secureCleared: true, widgetFile: 'gone' })
     expect(calls).toEqual([
       'pin:Erase all data',
       'confirm:Erase all data?',
@@ -492,6 +496,7 @@ describe('eraseFlow', () => {
       'access-now', // the unlock window is re-checked right before the write
       'cancel-notifications',
       'sweep',
+      'widgets',
     ])
     expect(await householdName()).toBeNull()
     expect(String(deps.confirm.mock.calls[0][1])).toMatch(/photo album, photo and video/)
@@ -588,11 +593,27 @@ describe('eraseFlow temporary files', () => {
       sweepCaches: vi.fn(() => {
         throw new Error('EACCES')
       }),
+      deleteWidgetFile: async () => 'gone' as const,
     }
     const result = await eraseFlow(deps, { stale: false })
     expect(result?.cachesSwept).toBe(false)
     expect(ui.alert).toHaveBeenCalledWith('Some files remain', ERASE_CACHES_FAILED)
     expect(ERASE_CACHES_FAILED).toMatch(/removed the next time OpenSlate starts/)
+  })
+
+  it.each([
+    ['gone', null],
+    ['left', ERASE_WIDGETS_FAILED],
+    ['unreachable', ERASE_WIDGETS_UNREACHABLE],
+  ] as const)('the file of the widgets is %s: says so, and never promises what this version cannot do', async (widgetFile, message) => {
+    await seed()
+    const ui = makeUi({ confirm: [true, true] })
+    const deps = { ...ui, getDb: async () => db, cancelNotifications: async () => undefined, sweepCaches: () => undefined, deleteWidgetFile: async () => widgetFile }
+    expect(await eraseFlow(deps, { stale: false })).toMatchObject({ widgetFile, cachesSwept: true })
+    expect(ui.alert.mock.calls.map((call) => call[1])).toEqual(message ? [message] : [])
+    expect(ERASE_WIDGETS_FAILED).toMatch(/removed the next time OpenSlate starts/)
+    expect(ERASE_WIDGETS_UNREACHABLE).toMatch(/may still be on this device\. This version cannot delete it/)
+    expect(await householdName()).toBeNull()
   })
 })
 

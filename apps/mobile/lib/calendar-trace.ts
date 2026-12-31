@@ -62,6 +62,8 @@ export const TRACE_STEPS = [
   // reading of the meal history (hooks/queries/useMealHistoryQuery.ts).
   'ideas',
   'history',
+  // One build of the file for the Home Screen widgets (lib/widgets/run.ts).
+  'widgets',
 ] as const
 export type TraceStep = (typeof TRACE_STEPS)[number]
 

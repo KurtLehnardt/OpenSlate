@@ -184,6 +184,8 @@ interface Item {
   title: string
   /** As it is shown. */
   shown: string
+  /** The people it is for, as they are shown. */
+  names: string[]
   start_time: string
   end_time: string
   all_day: boolean
@@ -217,7 +219,8 @@ function eventsByDay(events: readonly CalendarEventData[], zone: string): (day: 
     try {
       const end = endOf(source, zone)
       if (end === null) return null
-      return { id: source.id, title: source.title, shown: clip(source.title), start_time: source.start_time, end_time: end, all_day: !!source.all_day, source, n: i }
+      const names = (source.assignees ?? []).map((m) => clip(m.name))
+      return { id: source.id, title: source.title, shown: clip(source.title), names, start_time: source.start_time, end_time: end, all_day: !!source.all_day, source, n: i }
     } catch {
       return null
     }
@@ -238,15 +241,14 @@ function eventsByDay(events: readonly CalendarEventData[], zone: string): (day: 
 function lines({ palette, routeFor }: SnapshotInput, format: FormatHHmm) {
   /** Only what may be said on a Home Screen: no place, no notes, no name of a calendar (section 2.3). */
   const worded = remembered((item: Item): WordedEvent => {
-    const assignees = (item.source.assignees ?? []).map((m) => ({ name: clip(m.name) }))
     return {
       id: item.id,
       title: item.shown,
       start_time: item.start_time,
       // As it was given: an event without an end is not said to have one.
       end_time: item.source.end_time,
-      assignees,
-      members: assignees.length > 0 ? { name: joinNames(assignees.map((m) => m.name)) } : null,
+      assignees: item.names.map((name) => ({ name })),
+      members: item.names.length > 0 ? { name: joinNames(item.names) } : null,
     }
   })
 

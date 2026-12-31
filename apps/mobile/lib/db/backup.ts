@@ -934,15 +934,25 @@ export interface EraseOptions {
    * file_erase_pending stays set and the next launch finishes the deletion.
    */
   sweepCaches?: () => void | Promise<void>
+  /** Deletes the file of the Home Screen widgets (lib/widgets/run.ts) and says what became of it. Never rejects. */
+  deleteWidgetFile?: () => Promise<WidgetFileErased>
   /** The erase time stored in kv file_erase_pending (tests). */
   now?: Date
 }
+
+/**
+ * `left`: it is still there, and the next start deletes it (lib/widgets/writer.ts). `unreachable`: this build has no
+ * widgets, and an earlier one that had may have left it, where this build can neither see nor delete it.
+ */
+export type WidgetFileErased = 'gone' | 'left' | 'unreachable'
 
 export interface EraseResult {
   /** False when cancelling scheduled notifications failed (the data is still erased). */
   notificationsCancelled: boolean
   /** False when deleting cached backup files failed. */
   cachesSwept: boolean
+  /** Only with `deleteWidgetFile`. */
+  widgetFile?: WidgetFileErased
   /**
    * False when the Keychain could not be wiped now. kv secure_reset_pending
    * stays set, so it is retried at the next launch and before any PIN write.
@@ -995,7 +1005,8 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
         // the next launch sweeps again; harmless
       }
     }
-    return { notificationsCancelled, cachesSwept, secureCleared }
+    const widgetFile = await opts.deleteWidgetFile?.()
+    return { notificationsCancelled, cachesSwept, secureCleared, ...(widgetFile && { widgetFile }) }
   } finally {
     emitAll()
   }

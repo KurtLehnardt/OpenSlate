@@ -967,6 +967,7 @@ describe('one backup, restore or erase at a time', () => {
         getDb: async () => dst,
         cancelNotifications: async () => undefined,
         sweepCaches,
+        deleteWidgetFile: async () => 'gone',
       },
       { stale: false }
     )

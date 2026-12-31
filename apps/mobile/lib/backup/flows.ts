@@ -444,7 +444,7 @@ async function finishRestore(
 
 // ---------------------------------------------------------------- erase
 
-export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions, 'cancelNotifications' | 'sweepCaches'>> {
+export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions, 'cancelNotifications' | 'sweepCaches' | 'deleteWidgetFile'>> {
   waiting?: WaitingCommands
   getDb(): Promise<Driver>
   onError?(err: unknown): void
@@ -453,6 +453,17 @@ export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions,
 export const ERASE_CACHES_FAILED =
   'All data was erased, but some files (backup copies, reward pictures or photos) could not be deleted. ' +
   'They are removed the next time OpenSlate starts.'
+
+/** The next start deletes it, or writes over it with the new household (lib/widgets/writer.ts). */
+export const ERASE_WIDGETS_FAILED =
+  'All data was erased, but the copy that the Home Screen widgets show could not be deleted. ' +
+  'It is removed the next time OpenSlate starts.'
+
+/** No start of this version removes it: it has no access to the place where the other one wrote it. */
+export const ERASE_WIDGETS_UNREACHABLE =
+  'All data was erased, but an earlier version of OpenSlate had Home Screen widgets, and its copy of your next days ' +
+  '(event titles, first names and chore counts) may still be on this device. This version cannot delete it. ' +
+  'A version with widgets removes it when it starts.'
 
 /** Some of them can be gone already. */
 export const ERASE_COMMANDS_FAILED =
@@ -499,9 +510,12 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
     const result = await eraseAll(await deps.getDb(), {
       cancelNotifications: deps.cancelNotifications,
       sweepCaches: deps.sweepCaches,
+      deleteWidgetFile: deps.deleteWidgetFile,
     })
     if (!result.secureCleared) await deps.alert('PIN not removed yet', ERASE_SECURE_FAILED)
     if (!result.cachesSwept) await deps.alert('Some files remain', ERASE_CACHES_FAILED)
+    if (result.widgetFile === 'left') await deps.alert('A copy for the widgets remains', ERASE_WIDGETS_FAILED)
+    if (result.widgetFile === 'unreachable') await deps.alert('A copy for the widgets may remain', ERASE_WIDGETS_UNREACHABLE)
     return result
   } catch (err) {
     deps.onError?.(err)

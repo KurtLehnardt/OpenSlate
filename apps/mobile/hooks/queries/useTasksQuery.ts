@@ -1,11 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { householdDayWindow } from '../../lib/taskDay';
 import { withTodayState } from '../../lib/task-progress';
-import { STREAK_LOOKBACK_DAYS, addDays } from '../../lib/task-schedule';
-import { householdTodayKey } from '../../lib/dates';
-import { parseWallClock } from '../../lib/wallclock';
+import { streakWindowStartIso } from '../../lib/streak-window';
 import type { TaskCompletionRecord } from '../../lib/db/rows';
 import type { StarBalance, TaskWithMembers } from '../../lib/db/repos/types';
 
@@ -29,16 +26,6 @@ export interface TaskWithCompletions extends TaskWithMembers {
   completedTodayBy: string[];
   /** Members whose only rows today are skips. */
   skippedTodayBy: string[];
-}
-
-/** Start of the household day STREAK_LOOKBACK_DAYS before today (UTC ISO). */
-export function streakWindowStartIso(timezone: string, now: Date = new Date()): string {
-  const today = householdTodayKey(timezone);
-  try {
-    return parseWallClock(`${addDays(today, -STREAK_LOOKBACK_DAYS)}T00:00:00`, timezone).toISOString();
-  } catch {
-    return householdDayWindow(timezone, now).startIso;
-  }
 }
 
 interface TasksQueryOptions<T> {

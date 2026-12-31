@@ -17,6 +17,7 @@ import type { ImportResult } from '../../lib/db/backup'
 import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
 import { hasPinOrUnknown } from '../../lib/pin'
 import { logError } from '../../lib/logger'
+import { eraseWidgetFile } from '../../lib/widgets/run'
 import { getIcsRefresher } from '../external-calendar/icsRuntime'
 import { waitingCommands } from '../commands/commandRuntime'
 import { householdSyncFlags } from '../sync/syncStore'
@@ -103,6 +104,7 @@ export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDep
     waiting: waitingCommands,
     cancelNotifications: cancelScheduledNotifications,
     sweepCaches: eraseLocalFiles,
+    deleteWidgetFile: eraseWidgetFile,
     onError: onError('erase'),
   }
 }
