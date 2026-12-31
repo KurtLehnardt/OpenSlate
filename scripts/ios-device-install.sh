@@ -163,7 +163,13 @@ for tool in xcodebuild xcrun pod node pnpm perl; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH."
 done
 node_major="$(node -p 'process.versions.node.split(".")[0]')"
-[[ "$node_major" == "22" ]] || die "Node 22 required, found $(node -v). Try: brew install node@22"
+[[ "$node_major" -ge 22 ]] || die "Node 22 or newer required, found $(node -v). Try: brew install node"
+# CI builds with the version in .nvmrc. Say so when this one is newer, so that a
+# later failure is easy to trace.
+if [[ "$node_major" -gt 22 ]]; then
+  echo "note: Node $(node -v) is newer than the Node 22 that CI uses. If a step below fails, try Node 22:" >&2
+  echo '  brew install node@22 && export PATH="$(brew --prefix node@22)/bin:$PATH"' >&2
+fi
 xcrun devicectl --version >/dev/null 2>&1 || die "xcrun devicectl not available. Install Xcode 15 or newer."
 
 mkdir -p "$LOG_DIR"

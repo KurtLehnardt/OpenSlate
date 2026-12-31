@@ -45,7 +45,7 @@ OpenSlate is a local-first family organizer for iPad and iPhone: calendar, tasks
 
 - A Mac with Xcode (full app, not only the command line tools)
 - An Apple ID (free is enough to try it; see [Free vs paid Apple account](#free-vs-paid-apple-account))
-- Node 22, [pnpm](https://pnpm.io/installation) and [CocoaPods](https://cocoapods.org) (`brew install node@22 pnpm cocoapods`)
+- Node 22 or newer (CI uses 22), [pnpm](https://pnpm.io/installation) and [CocoaPods](https://cocoapods.org) (`brew install node pnpm cocoapods`)
 - An iPad or iPhone on iPadOS or iOS 15.1 or newer, with a cable
 - Developer Mode on the device: Settings > Privacy & Security > Developer Mode, then restart. The switch only appears after the device has been connected to Xcode once.
 
