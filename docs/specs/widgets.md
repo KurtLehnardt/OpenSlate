@@ -1,6 +1,6 @@
 # Home Screen widgets: decision document and build plan
 
-Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. The rest is a design. It needs no database migration and does not change what household sync sends.
+Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`; nothing calls it yet. The rest is a design. It needs no database migration and does not change what household sync sends.
 
 Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `c0b3e8f2`. Outside facts were read on 2026-12-30 in the sources of section 13; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Names and events in the examples are invented.
 
@@ -34,38 +34,42 @@ Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/
 - **Writing:** `Data.write(to:options:)` with `.atomic` and `.completeFileProtectionUntilFirstUserAuthentication`. The reader sees the old file or the new one, never half of one.
 - **Why not a stricter class for the file:** the app writes after a Siri command on a locked device, and WidgetKit may build a timeline while the device is locked. With complete protection both would fail [13]. What a locked device *shows* is a different question (section 6).
 - **Not in device backups.** The folder is excluded, not the file, because every atomic write makes a new file. The app writes it again at its next start.
-- **Size:** at most 64 KB, 150 events and 300 states. A usual week is expected to stay under 20 KB (estimated, W2 measures it). When a household has more, the builder shortens the horizon by whole days, down to two, and only then cuts the later events of a day. It never drops an event without saying "+ 3 more".
+- **Size:** at most 64 KB (bytes of UTF-8), 150 entries in `events` and 300 states. Measured with invented households (W2): 33 KB for four people with three events a day and 16 chores, 60 KB for five people with six events a day and 30 chores, both for all seven days; eight people with 14 events a day and 80 chores get three days. When a household has more, the builder shortens the horizon by whole days, down to two, then cuts each list of a state and counts what it left out in `more` ("+ 3 more"). If the cards alone are still too many, the file ends earlier (`until`). It never drops an event without one of the two.
 
 ### 2.3 The content
 
 ```json
 {
   "version": 1,
-  "builtAt": 1810244400,
-  "until": 1810792800,
+  "builtAt": 1810237200,
+  "until": 1810785600,
   "events": [
-    { "title": "Football", "time": "4:30 – 5:30 PM", "color": "#2E7D32",
-      "say": "Football, 4:30 PM to 5:30 PM, Mia", "link": "skylite://event/ab12" }
+    { "title": "Football", "lead": "4:30 PM", "time": "4:30 to 5:30 PM", "color": "#2E7D32",
+      "say": "Football, 4:30 to 5:30 PM, Mia", "link": "skylite:///event/ab12" }
   ],
   "states": [
-    { "from": 1810244400, "day": "Thursday, May 13", "dayLink": "skylite://calendar?day=2027-05-13",
-      "note": null, "card": { "kind": "next", "label": "Next", "event": 0 },
+    { "from": 1810237200, "day": "Thursday, May 13", "dayLink": "skylite:///calendar?day=2027-05-13",
+      "note": null, "unread": null, "card": { "kind": "next", "label": "Next", "event": 0, "text": null },
       "allDay": [], "running": [], "later": [], "more": 0, "after": null }
   ],
   "chores": [
-    { "from": 1810244400, "note": "As of 3:40 PM", "more": 0,
+    { "from": 1810237200, "note": "As of 3:40 PM", "more": 0, "text": null,
+      "link": "skylite:///(tabs)/tasks?wall=1&from=today",
       "rows": [{ "name": "Mia", "mark": "M", "color": "#2E7D32", "done": 2, "total": 5,
-                 "say": "Mia, 2 of 5 chores done", "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today" }] }
+                 "say": "Mia: 2 of 5 chores done", "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today" }] }
   ]
 }
 ```
 
 - `from`, `builtAt` and `until` are instants (seconds since 1970). The widget only compares them with the clock. It never does arithmetic with days or time zones.
-- `states` comes from `buildAgenda` in `lib/today/agenda.ts`. Its result already names the next instant at which the clock alone changes anything (`changesAt`, the household's midnight at the latest). The builder calls it for now, then for `changesAt`, then for the next one, until the end of the seventh day.
-- `after` holds the first events of the next day that has any, with a heading ("Tomorrow"), for an evening when nothing more is on.
-- `chores` has one entry for each day, from `choreColumns` and `choreRows` in `lib/today/chores.ts`, calculated for the start of that day as if nobody ticked anything until then.
-- `time`, `say`, headings and notes are finished text from `lib/today/words.ts`, in the 12 or 24 hour form chosen in the app. Swift formats nothing.
-- Titles are cut at 80 characters. **Left out on purpose:** notes, places, addresses of calendars, attendees, stars and rewards, profile photos, lists, meals (dinner shows only if it is an event of the calendar, as on a device without the Today screen).
+- **`events`** holds lines: one event as it is said in one place. `lead` stands in front of the title in a list (the start time, "All day" or "Now"), `time` below the title on the card ("4:30 to 5:30 PM", "until 5:30 PM", "Day 2 of 3"). An event that is said in other words later (when it is on) has a second entry. `color` is null for the accent of the widget; a repeating meal has the colour of its category in the light theme.
+- **`card`**: `kind` is `next`, `now`, `over` or `empty`. `text` is the line of a day with nothing more with a time ("Nothing planned today", "Nothing else today", "Nothing more today"). On a day with only all-day events the `empty` card also names the first of them (`event`, label "Today"): a widget that lists the all-day events shows `text`, one that does not shows the event.
+- `states` comes from `buildAgenda` in `lib/today/agenda.ts`. Its result already names the next instant at which the clock alone changes anything (`changesAt`, the household's midnight at the latest). The builder calls it for now, then for `changesAt`, then for the next one, until the end of the seventh day (today counts as the first). A state that says what the one before it says is left out.
+- The caller reads the events for `snapshotRange`: today and 13 days more, because the last day of the file looks a week ahead.
+- `after` holds the first events (at most 6, the rest counted) of the next day that has any, with a heading ("Tomorrow"), for an evening when nothing more is on.
+- `chores` has one entry for each day, from `choreColumns` and `choreRows` in `lib/today/chores.ts`, calculated for the start of that day as if nobody ticks anything until then. The rows are those of the Today tile (at most 8; with more people 7, the rest in `more`). `mark` is the initial and is null for "Anyone".
+- `time`, `say`, headings and notes are finished text from `lib/today/words.ts` (the few words that no screen says are in `lib/widgets/words.ts`), in the 12 or 24 hour form chosen in the app. Swift formats nothing.
+- Titles and names are cut at 80 characters, never inside an emoji or a letter with its marks. **Left out on purpose:** notes, places, names and addresses of calendars, attendees, stars and rewards, titles of chores, pictures of people, lists, meals (dinner shows only if it is an event of the calendar, as on a device without the Today screen).
 
 ### 2.4 Versions, and what happens when something is wrong
 
@@ -160,13 +164,13 @@ The model is the planner of reminders (`lib/notifications/run.ts`, `hooks/useNot
 - when the app leaves the foreground, if something is waiting or the last write is older than 15 minutes;
 - after a Siri command that wrote something, and once more after the sync run that follows it. Both happen in the background time that this command already has (docs/specs/smart-home.md 5.5).
 
-If only the time of writing differs, nothing is written and nothing is reloaded. The exceptions are a new day and the case of 15 minutes. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed.
+If only the time of writing differs (`builtAt`, the `from` of the first state and of the first chore day, and that chore day's "As of" time), nothing is written and nothing is reloaded. The exceptions are a new day and the case of 15 minutes. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed.
 
 ### 4.2 The timeline and Apple's budget
 
 - Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
 - The timeline holds every state of the next 48 hours, at most 40 entries. After the last one WidgetKit asks again and gets the next part of the same file. That is one or two refreshes a day of our own, plus one for each write of Siri.
-- States that are closer together than five minutes become one: the last of them, at the time of the first. The builder does this in TypeScript. Midnight is never moved.
+- States that are closer together than five minutes become one: the last of them, at the time of the first. A group reaches five minutes from its first state, so a long row of short events does not become one. The builder does this in TypeScript. Midnight is never moved, so a change just before it stays a state of its own.
 - So midnight is right, and the start and end of an event are right to within five minutes, even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
 
 ### 4.3 What does not arrive while the app is closed
@@ -184,7 +188,7 @@ Background refresh (`BGAppRefreshTask`), silent push and Apple's widget push wer
 
 - **Calendar widgets:** nothing extra on the day the snapshot was written. From the next day on a small line: "As of Tuesday". After seven days: "Open OpenSlate to update", without old events.
 - **Chores widget:** always "As of 3:40 PM", because others tick chores on the wall. From the next day on the counts are those of the new day at its start, with "As of Tuesday".
-- **A calendar could not be read:** "Some calendars could not be loaded", as on Today. The widget then never says that nothing is planned.
+- **A calendar could not be read:** "Some calendars could not be loaded" (`unread`, beside `note`), as on Today. `card.text` is then null: the widget never says that nothing is planned.
 - **Calendar access was taken away:** those events are left out without a word, as on Today.
 - If a Siri command writes on a locked device and the device calendars cannot be read at that moment, the snapshot is written without them and with that line. The next opening repairs it. Keeping the old calendar events beside the new state would need a second store and was rejected.
 
@@ -214,7 +218,7 @@ Only the app reads EventKit, with the permission it has, and only the calendars 
 
 ### 5.2 Links
 
-Only routes that exist: `/event/<id>`, the external event routes from `routeForExternalEvent`, `/calendar?day=YYYY-MM-DD` and `/(tabs)/tasks?wall=1&member=<id>&from=today`. Not `/today`, because that tab is off by default on a personal iPhone. The builder tests every link with `routerCanRead` (`lib/incoming-link.ts`); one that the router could not read becomes the link to the day. An event that was deleted in the meantime opens the page that says so. The small size has one target (`widgetURL`), the others add `Link` for each row [10].
+Only routes that exist: `/event/<id>`, the external event routes from `routeForExternalEvent`, `/calendar?day=YYYY-MM-DD` and `/(tabs)/tasks?wall=1&member=<id>&from=today`, each as `skylite://` followed by the route (so with three slashes). Not `/today`, because that tab is off by default on a personal iPhone. The builder tests every link with `routerCanRead` (`lib/incoming-link.ts`); one that the router could not read becomes the link to the day. An event that was deleted in the meantime opens the page that says so. The small size has one target (`widgetURL`), the others add `Link` for each row [10].
 
 ### 5.3 Special cases
 
@@ -222,7 +226,7 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 |---|---|
 | Nothing today | "Nothing planned today" ("Nothing else today" beside an all-day event), and below it the next day that has something |
 | Everything is over | "Nothing more today", then "Tomorrow" with its first event |
-| Only all-day events | The all-day event in the place of the card. An event of several days says "Day 2 of 3" |
+| Only all-day events | The all-day event in the place of the card (2.3). An event of several days says "Day 2 of 3" |
 | Several at the same time | The card as on Today, the rest as running or later lines |
 | Long title | Cut at the end with "…" by the layout, never the time |
 | 12 or 24 hours | As chosen in the app. "Automatic" follows the device at the time of writing |
@@ -299,7 +303,7 @@ In `PRIVACY.md` and `docs/privacy-policy.md` (identical, a test checks it), in t
 |---|---|---|
 | Builder | Plain TypeScript with an invented household: states equal `buildAgenda` at every instant (also at random ones between them), both clock changes, midnight, events of several days, five-minute rule, partial calendars, size limits, every link readable, only allowed fields | Yes |
 | Writer | Fake file and fake clock: pause, newest run wins, no write without a change, erase during a write, busy lock, no household, no group | Yes |
-| Shared fixtures | `modules/openslate-widgets/fixtures/*.json`. The TypeScript test builds each file from its input and compares. The Swift test reads the same files and prints what it would show at given instants; the expected text lies beside them | The TypeScript half |
+| Shared fixtures | `modules/openslate-widgets/fixtures/*.json`: `<name>.input.json` (a short description of an invented household) and `<name>.snapshot.json` (the file itself). The TypeScript test builds each file from its input and compares. The Swift test reads the same files and prints what it would show at given instants; the expected text lies beside them | The TypeScript half |
 | Swift reader | Foundation only, compiled and run with `swiftc` by a vitest file, as `modules/openslate-commands/bridge.test.ts` does it. Good, broken, too large, other version, missing, past the end | No, only on a Mac. CI has none. Without `swiftc` the test is skipped and says so |
 | Swift views | `xcrun swiftc -typecheck` against the simulator SDK with target iOS 17.0, as in `intents.test.ts` | No, only on a Mac |
 | Plugin | On the project template of the installed Expo, with Expo's own compiler: with the flag target, phases, dependency, settings, entitlements, versions; run twice gives one target; without the flag the project is the same byte for byte | Yes |
