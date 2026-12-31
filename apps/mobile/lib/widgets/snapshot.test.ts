@@ -17,6 +17,7 @@ import {
   AFTER_EVENTS,
   buildSnapshot,
   CLOSEST_STATES_S,
+  fitsLimits,
   MAX_EVENTS,
   MAX_STATES,
   snapshotRange,
@@ -186,6 +187,25 @@ describe('the states', () => {
     expect(read(s, stateAt(s, instant(soon(1), NEW_YORK)))).toMatchObject({ running: ['B'], card: 'next: C', later: [] })
   })
 
+  it('join nothing to the first state, which says what is true when the file is written', () => {
+    const s = build({ now: '2027-05-13T15:56', events: [timed('Lesson', '2027-05-13T16:00', '17:00')] })
+    expect(s.states.slice(0, 2).map((x) => [x.from, read(s, x).card])).toEqual([
+      [instant('2027-05-13T15:56', NEW_YORK) / 1000, 'next: Lesson'],
+      [instant('2027-05-13T16:00', NEW_YORK) / 1000, 'now: Lesson'],
+    ])
+    // Neither is a minute of medicine swallowed with what comes before it.
+    const short = build({ now: '2027-05-13T15:57', events: [timed('Medicine', '2027-05-13T16:00', '16:01')] })
+    expect(read(short, short.states[0]).card).toBe('next: Medicine')
+    expect(short.states[1].from).toBe(instant('2027-05-13T16:00', NEW_YORK) / 1000)
+  })
+
+  it('see an event without an end past midnight, and a next day that is a week away', () => {
+    const late = build({ now: '2027-05-13T23:00', events: [timed('Night train', '2027-05-13T23:30')] })
+    expect(read(late, stateAt(late, instant('2027-05-14T00:10', NEW_YORK)))).toMatchObject({ day: 'Friday, May 14', card: 'now: Night train' })
+    const far = build({ events: [timed('Recital', '2027-05-20T18:00', '19:00'), timed('Too far', '2027-05-21T18:00', '19:00')] })
+    expect(titles(far, far.states[0].after!.events)).toEqual(['Recital'])
+  })
+
   it('never move a midnight, and join what follows it closely', () => {
     const s = build({ events: [timed('Late', '2027-05-13T23:00', '23:58'), timed('Early', '2027-05-14T00:02', '00:30')] })
     const midnight = instant('2027-05-14T00:00', NEW_YORK) / 1000
@@ -211,7 +231,7 @@ describe('the states', () => {
       process.env.TZ = device
     })
     it('are those of the household', () => {
-      const of = () => build({ events: day(), tasks: [{ id: 't', members: ['m1'], repeat: 'DAILY' }] })
+      const of = () => build({ events: day(), tasks: [{ id: 't', members: ['m1'], repeat: 'daily' }] })
       const home = of()
       for (const zone of ['Asia/Tokyo', 'Pacific/Honolulu', 'UTC']) {
         process.env.TZ = zone
@@ -319,17 +339,13 @@ describe('the state in force is what the agenda says at that instant', () => {
       ]
       for (const x of instants) {
         const got = said(s, stateAt(s, x))
-        const near = changes.filter((c) => Math.abs(c - x) < window)
-        const exact = expected(events, x, zone)
-        if (near.length === 0) {
-          expect(got, `seed ${seed} at ${toWallClock(new Date(x), zone)}`).toEqual(exact)
-          continue
-        }
-        // Within five minutes of a change: what the agenda says at some instant of those minutes.
-        const candidates = [x, Math.max(now, x - window + 1), ...near.flatMap((c) => [c, Math.max(now, c - 1)])]
-        const matching = candidates.filter((y) => Math.abs(y - x) < window).map((y) => expected(events, y, zone))
-        expect(matching, `seed ${seed} at ${toWallClock(new Date(x), zone)}`).toContainEqual(got)
+        // Never late: what the agenda says now, or after a change of the next five minutes. Never early before the
+        // second state, which nothing is joined to.
+        const soonest = s.states.length > 1 && x >= s.states[1].from * 1000 ? changes.filter((c) => c > x && c - x < window) : []
+        const allowed = [x, ...soonest].map((y) => expected(events, y, zone))
+        expect(allowed, `seed ${seed} at ${toWallClock(new Date(x), zone)}`).toContainEqual(got)
       }
+      expect(said(s, s.states[0])).toEqual(expected(events, now, zone))
 
       // States are five minutes apart, except just before a midnight, and none says the same as the one before it.
       s.states.slice(1).forEach((state, i) => {
@@ -389,6 +405,58 @@ describe('a household with more than fits', () => {
     expect(s.states[0].after!.events.length + s.states[0].after!.more).toBe(first.days[0].events.length)
   })
 
+  /** What every state lists and what it counts add up to what the agenda has. */
+  function countsEverything(events: EventDescription[], over: Partial<HouseholdDescription> = {}) {
+    const given = input({ ...over, events })
+    const built = buildSnapshot(given)
+    withinLimits(built)
+    const s = built.snapshot
+    for (const state of s.states) {
+      const a = buildAgenda(given.events, state.from * 1000, NEW_YORK)
+      const onCard = a.card.kind === 'empty' && a.allDay.length > 0 && state.allDay.length === 0 ? 1 : 0
+      const listed = state.allDay.length + state.running.length + state.later.length
+      expect(listed + onCard + state.more, toWallClock(new Date(state.from * 1000), NEW_YORK)).toBe(a.allDay.length + a.running.length + a.later.length)
+      if (a.days[0]) expect(state.after!.events.length + state.after!.more).toBe(a.days[0].events.length)
+    }
+    return s
+  }
+
+  it('counts among the left out what is on and what lasts all day', () => {
+    const long = (i: number) => `Rehearsal of the school orchestra and the parents choir, group ${i}`
+    // On the half hour, so that no states are joined.
+    const events = [
+      ...Array.from({ length: 80 }, (_, i) => timed(`${long(i)} on`, '2027-05-13T15:00', '17:00')),
+      ...Array.from({ length: 60 }, (_, i) => timed(`${long(i)} all day`, '2027-05-13', '2027-05-14')),
+      ...Array.from({ length: 80 }, (_, i) => timed(`${long(i)} later`, '2027-05-13T18:00', '19:00')),
+    ]
+    const s = countsEverything(events, { now: '2027-05-13T15:30' })
+    const [first] = s.states
+    expect([first.running.length < 79, first.allDay.length < 60, first.more > 0]).toEqual([true, true, true])
+  })
+
+  it('does not count the all-day event on the card when the lists are cut to nothing', () => {
+    // Tomorrow has a card for every five minutes, which is more lines than a file holds.
+    const tomorrow = Array.from({ length: 200 }, (_, i) => {
+      const start = instant('2027-05-14T06:00', NEW_YORK) + i * 5 * 60_000
+      const wall = (ms: number) => toWallClock(new Date(ms), NEW_YORK).slice(0, 16)
+      return timed(`Turn ${i}`, wall(start), wall(start + 5 * 60_000))
+    })
+    for (const allDay of [1, 2]) {
+      const today = Array.from({ length: allDay }, (_, i) => timed(`Holiday ${i}`, '2027-05-13'))
+      const s = countsEverything([...today, ...tomorrow])
+      expect(read(s, s.states[0])).toMatchObject({ card: 'empty: Holiday 0', allDay: [] })
+      expect(s.states[0].more).toBe(allDay - 1)
+    }
+  })
+
+  it('refuses one state, line or byte over a limit', () => {
+    expect(fitsLimits(MAX_STATES, MAX_EVENTS, SNAPSHOT_MAX_BYTES)).toBe(true)
+    // In a file the bytes run out before the states, which take about 230 each.
+    expect(fitsLimits(MAX_STATES + 1, 0, 0)).toBe(false)
+    expect(fitsLimits(0, MAX_EVENTS + 1, 0)).toBe(false)
+    expect(fitsLimits(0, 0, SNAPSHOT_MAX_BYTES + 1)).toBe(false)
+  })
+
   it('counts bytes, not characters', () => {
     const wide = crowd(8, (i) => `${i} ${'音楽の練習'.repeat(16)}`)
     const built = buildSnapshot(input({ events: wide }))
@@ -438,9 +506,20 @@ describe('text', () => {
     }
   })
 
+  it('cuts the names of people too', () => {
+    const name = 'N'.repeat(300)
+    const s = build({
+      members: [{ id: 'm1', name, color: '#EC4899' }],
+      events: [timed('Football', '2027-05-13T16:30', '17:30', { members: ['m1'] })],
+      tasks: [{ id: 't', members: ['m1'], repeat: 'daily' }],
+    })
+    expect(s.events[0].say).toBe(`Football, 4:30 to 5:30 PM, ${'N'.repeat(79)}…`)
+    expect(s.chores[0].rows[0].name).toBe(`${'N'.repeat(79)}…`)
+  })
+
   it('has no half of a surrogate pair, which the widget could not read', () => {
     expect(clip('a\uD83Db\uDC00')).toBe('a\uFFFDb\uFFFD')
-    const s = build({ members: [{ id: 'm1', name: '🦊 Fox', color: '#EC4899' }], tasks: [{ id: 't', members: ['m1'], repeat: 'DAILY' }] })
+    const s = build({ members: [{ id: 'm1', name: '🦊 Fox', color: '#EC4899' }], tasks: [{ id: 't', members: ['m1'], repeat: 'daily' }] })
     expect(s.chores[0].rows[0].mark).toBe('🦊')
   })
 })
@@ -456,7 +535,7 @@ const everything = (): Partial<HouseholdDescription> => ({
     timed('Supper', '2027-05-13T18:00', '19:00'),
     timed('Dentist', '2027-05-14T09:00', '09:30', { members: ['m4'] }),
   ],
-  tasks: [{ id: 'SECRET-CHORE', members: ['m4'], repeat: 'DAILY' }],
+  tasks: [{ id: 'SECRET-CHORE', members: ['m4'], repeat: 'daily' }],
 })
 
 /** Every field of the file, as paths; [] stands for each entry of a list. */
@@ -542,7 +621,7 @@ describe('links', () => {
         // The router would decode this twice and fail.
         at('Percent', { source: 'ics', eventId: '50%' }),
       ],
-      tasks: [{ id: 't', members: ['m1'], repeat: 'DAILY' }, { id: 'u', repeat: 'DAILY' }],
+      tasks: [{ id: 't', members: ['m1'], repeat: 'daily' }, { id: 'u', repeat: 'daily' }],
     })
     expect(links(s)).toEqual({
       Own: 'skylite:///event/a%20b~1',
@@ -576,13 +655,13 @@ describe('links', () => {
 
 describe('the chores', () => {
   const tasks: HouseholdDescription['tasks'] = [
-    { id: 'bed', members: ['m1'], repeat: 'DAILY', done: [{ at: '2027-05-13T07:00', by: 'm1' }] },
-    { id: 'table', members: ['m1', 'm2'], repeat: 'DAILY' },
+    { id: 'bed', members: ['m1'], repeat: 'daily', due: '2027-05-01', done: [{ at: '2027-05-13T07:00', by: 'm1' }] },
+    { id: 'table', members: ['m1', 'm2'], repeat: 'daily', due: '2027-05-01' },
     { id: 'bins', members: ['m2'], repeat: 'RRULE:FREQ=WEEKLY;BYDAY=FR', due: '2027-05-07' },
     { id: 'library', members: ['m3'], due: '2027-05-13', done: [{ at: '2027-05-13T12:00', by: 'm3' }] },
-    { id: 'plants', repeat: 'DAILY' },
+    { id: 'plants', repeat: 'daily' },
     // Its only member was removed: anybody's.
-    { id: 'fish', members: ['gone'], repeat: 'DAILY' },
+    { id: 'fish', members: ['gone'], repeat: 'daily' },
   ]
   const members = [...MEMBERS, { id: 'gone', name: 'Pat', color: '#000000', deleted_at: '2027-05-01T00:00:00.000Z' }]
   const counts = (s: Snapshot, day: number) => s.chores[day].rows.map((r) => `${r.name} ${r.done}/${r.total}`)
@@ -616,6 +695,24 @@ describe('the chores', () => {
     expect(build({ tasks, members, clock: '24h' }).chores[0].note).toBe('As of 15:40')
   })
 
+  it('count one that comes back after it was done, and one that was skipped for today', () => {
+    const more: HouseholdDescription['tasks'] = [
+      // Done on Tuesday, back after three days: Friday.
+      { id: 'sheets', members: ['m1'], everyDays: 3, done: [{ at: '2027-05-11T19:00', by: 'm1' }] },
+      // Done this morning, back tomorrow.
+      { id: 'dog', members: ['m2'], everyDays: 1, done: [{ at: '2027-05-13T07:00', by: 'm2' }] },
+      { id: 'dishes', members: ['m3'], repeat: 'daily', due: '2027-05-01', skipped: [{ at: '2027-05-13T08:00', by: 'm3' }] },
+      // Fridays.
+      { id: 'car', members: ['m4'], repeat: 'weekly', due: '2027-05-07' },
+    ]
+    const inputs = input({ tasks: more })
+    const s = buildSnapshot(inputs).snapshot
+    const tile = choreColumns(withTodayState(inputs.tasks, NEW_YORK, new Date(inputs.now)), MEMBERS, NEW_YORK, '2027-05-13', new Date(inputs.now))
+    expect(s.chores[0].rows.map((r) => [r.name, r.done, r.total])).toEqual(tile.map((c) => [c.name, c.done, c.total]))
+    expect(counts(s, 0)).toEqual(['Leo 1/1', 'Ada 1/1'])
+    expect(counts(s, 1)).toEqual(['Mia 0/1', 'Leo 0/1', 'Ada 0/1', 'Sam 0/1'])
+  })
+
   it('say when there are none', () => {
     for (const c of build().chores) expect(c).toMatchObject({ rows: [], more: 0, text: 'No chores today' })
     expect(build({ tasks }).chores[0].text).toBeNull()
@@ -623,7 +720,7 @@ describe('the chores', () => {
 
   it('show at most the rows of the tile, and count the rest', () => {
     const many = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, name: `Person ${i}`, color: '#EC4899' }))
-    const s = build({ members: many, tasks: many.map((m) => ({ id: `t-${m.id}`, members: [m.id], repeat: 'DAILY' })) })
+    const s = build({ members: many, tasks: many.map((m) => ({ id: `t-${m.id}`, members: [m.id], repeat: 'daily' })) })
     expect(s.chores[0].rows).toHaveLength(7)
     expect(s.chores[0].more).toBe(3)
   })

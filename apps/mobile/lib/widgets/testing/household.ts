@@ -42,11 +42,15 @@ export interface EventDescription {
 export interface TaskDescription {
   id: string
   members?: string[]
-  /** 'DAILY', an RRULE, or left out for a chore without a repeat. */
+  /** A preset ('daily', 'weekly', 'monthly'), an RRULE, or left out for a chore without a repeat. */
   repeat?: string
   due?: string
+  /** A chore that comes back this many days after it was done. */
+  everyDays?: number
   /** 'YYYY-MM-DDTHH:mm' in the household's zone, and who did it. */
   done?: { at: string; by: string }[]
+  /** The same for "skip for today". */
+  skipped?: { at: string; by: string }[]
 }
 
 export interface HouseholdDescription {
@@ -108,18 +112,23 @@ export function eventOf(e: EventDescription, members: readonly MemberDescription
 }
 
 export function taskOf(t: TaskDescription, zone: string): SnapshotInput['tasks'][number] {
-  const completions = (t.done ?? []).map(({ at, by }) => ({ member_id: by, completed_at: new Date(instant(at, zone)).toISOString(), status: 'done' as const }))
+  const rows = <S extends 'done' | 'skipped'>(list: TaskDescription['done'], status: S) =>
+    (list ?? []).map(({ at, by }) => ({ member_id: by, completed_at: new Date(instant(at, zone)).toISOString(), status }))
+  const done = rows(t.done, 'done')
+  const completions = [...done, ...rows(t.skipped, 'skipped')]
+  // As repos.tasks.listWithCompletions: only what was done counts as last done.
   const newest: Record<string, string> = {}
-  for (const c of completions) if (!newest[c.member_id] || newest[c.member_id] < c.completed_at) newest[c.member_id] = c.completed_at
+  for (const c of done) if (!newest[c.member_id] || newest[c.member_id] < c.completed_at) newest[c.member_id] = c.completed_at
   return {
     id: t.id,
     assigned_member_id: t.members?.[0] ?? null,
     memberIds: t.members ?? [],
     recurrence: t.repeat ?? null,
     due_date: t.due ?? null,
+    ...(t.everyDays ? { repeat_mode: 'completion' as const, repeat_every_days: t.everyDays } : {}),
     created_at: '2027-01-01T12:00:00.000Z',
     completions,
-    lastDoneAt: completions.map((c) => c.completed_at).sort().pop() ?? null,
+    lastDoneAt: done.map((c) => c.completed_at).sort().pop() ?? null,
     lastDoneBy: newest,
   }
 }
