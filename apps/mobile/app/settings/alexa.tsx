@@ -114,7 +114,7 @@ export default function AlexaSettingsScreen() {
         In the Alexa app
       </Text>
       <View style={styles.card}>
-        <Text style={styles.body}>1. Open More, Settings, Calendar.</Text>
+        <Text style={styles.body}>1. Open the settings of that app, then Calendar.</Text>
         <Text style={styles.body}>2. Add the account of the calendar you chose here.</Text>
         <Text style={styles.body}>3. Choose the same calendar there, also for new events.</Text>
       </View>

@@ -41,7 +41,7 @@ export const chooseCalendar = (id: string) => (current: DeviceCalendarSettings):
 /** After the examples on Amazon's help page (docs/specs/smart-home.md, source 51). Alexa answers, not OpenSlate. */
 export const ALEXA_PHRASES = [
   { title: 'Hear the calendar', phrase: "Alexa, what's on my calendar today?" },
-  { title: 'Add an event', phrase: 'Alexa, add dentist to my calendar for Friday at 3 PM' },
-  { title: 'Change an event', phrase: 'Alexa, move dentist to 4 PM' },
-  { title: 'Delete an event', phrase: 'Alexa, delete my 4 PM event' },
+  { title: 'Add an event', phrase: 'Alexa, add dentist to my calendar for Friday at three' },
+  { title: 'Change an event', phrase: "Alexa, move dentist to four o'clock" },
+  { title: 'Delete an event', phrase: "Alexa, delete my four o'clock event" },
 ] as const
