@@ -39,6 +39,7 @@ vi.mock('../../hooks/useTextDisplay', () => ({
 }))
 vi.mock('../../contexts/ThemeContext', () => ({ useTheme: () => ({ mode: 'auto', setMode: () => {} }) }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ household: { timezone: 'UTC' } }) }))
+vi.mock('../../hooks/useCelebrationLevel', () => ({ useCelebrationLevel: () => ({ level: 'all', setLevel: async () => {} }) }))
 vi.mock('../../hooks/useCountdowns', () => ({ useCountdownsAlways: () => ({ always: false, setAlways: async () => {} }) }))
 vi.mock('../../hooks/useTimeFormat', () => ({
   useTimeFormat: () => ({ preference: 'auto', setPreference: async () => {}, formatTime: () => '3 PM', formatTimeRange: () => '5 PM - 6 PM', formatHHmm: (v: string) => v, timeOptions: () => [] }),
