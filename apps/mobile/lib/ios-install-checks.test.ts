@@ -70,6 +70,30 @@ describe('the install script uses the checks', () => {
     expect(run.stderr).toContain("OPENSLATE_WIDGETS must be 0 or 1, got 'yes'")
     expect(run.stdout).toBe('')
   })
+
+  it.each([
+    ['20.19.4', /error: Node 22 or newer required, found v20\.19\.4/, /note:/],
+    ['22.24.0', /error: xcrun devicectl not available/, /note:|Node 22 or newer/],
+    ['26.14.0', /note: Node v26\.14\.0 is newer than the Node 22 that CI uses[\s\S]*error: xcrun devicectl not available/, /Node 22 or newer/],
+  ])('checks the Node version (%s)', (version, says, doesNotSay) => {
+    // Stand-ins for the tools. xcrun fails, so the script stops right after the Node check.
+    const bin = mkdtempSync(join(tmpdir(), 'install-node-'))
+    try {
+      const tool = (name: string, body: string) => {
+        writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
+        chmodSync(join(bin, name), 0o755)
+      }
+      for (const name of ['xcodebuild', 'pod', 'pnpm', 'perl']) tool(name, 'exit 0')
+      tool('xcrun', 'exit 1')
+      tool('node', `[ "$1" = -v ] && echo v${version} || echo ${version.split('.')[0]}`)
+      const run = spawnSync('bash', [join(SCRIPTS, 'ios-device-install.sh')], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin`, TEAM_ID: 'TEST', LOG_DIR: join(bin, 'logs') } as unknown as NodeJS.ProcessEnv })
+      expect(run.status).toBe(1)
+      expect(run.stderr).toMatch(says)
+      expect(run.stderr).not.toMatch(doesNotSay)
+    } finally {
+      rmSync(bin, { recursive: true, force: true })
+    }
+  })
 })
 
 const mac = (() => {
