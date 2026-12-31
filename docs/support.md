@@ -36,6 +36,16 @@ The maintainer reads every issue and replies there.
   OpenSlate", "What's on today in OpenSlate" and "What's for dinner in
   OpenSlate". All phrases are in More > Tasks & meals > Siri. An event is read
   back to you and added only after you say yes.
+- **Can I use Alexa?** For events, through a calendar that both sides know: a
+  Google, Apple or Microsoft calendar. In More > Calendars & weather > Alexa,
+  choose the calendar that new events go to. Then, in the Alexa app, open
+  More > Settings > Calendar, add the same account and choose the same
+  calendar. "Alexa, what's on my calendar today?" now names those events, and an
+  event that you add with Alexa shows in OpenSlate. Do this on each device that
+  has OpenSlate. Alexa cannot reach groceries, dinner, chores or events that are
+  only in OpenSlate, and existing events are not moved. Amazon keeps a copy of a
+  calendar you link, and anybody near a speaker can hear it. To stop, choose
+  OpenSlate again and remove the account in the Alexa app.
 - **Why does Siri say "Please unlock your device for that"?** A locked device
   does not say your calendar and meals, also when you asked a HomePod. To allow
   it, turn on Say calendar and meals out loud in More > Tasks & meals > Siri.
