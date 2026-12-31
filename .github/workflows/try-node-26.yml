@@ -1,0 +1,57 @@
+# TEMPORARY, on a trial branch that is never merged: runs the real install script on a Mac runner.
+# Stand-ins only for the connected device and for signing.
+name: Try the install script
+on:
+  push:
+    branches: [try/install-script-node-26]
+permissions:
+  contents: read
+jobs:
+  try:
+    name: Node ${{ matrix.node }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['26.14.0', '22']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "${{ matrix.node }}" > .nvmrc
+      - uses: ./.github/actions/setup
+      - name: Newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          x="$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)"
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Install script
+        run: |
+          set -uo pipefail
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          real_xcodebuild="$(command -v xcodebuild)"
+          cat > "$bin/xcrun" <<'S'
+          #!/bin/bash
+          [[ "$1 ${2:-}" == "devicectl --version" ]] && exit 0
+          exec /usr/bin/xcrun "$@"
+          S
+          cat > "$bin/xcodebuild" <<S
+          #!/bin/bash
+          args=()
+          for a in "\$@"; do
+            case "\$a" in
+              id=*) args+=("generic/platform=iOS");;
+              -allowProvisioning*) ;;
+              *) args+=("\$a");;
+            esac
+          done
+          exec "$real_xcodebuild" "\${args[@]}" CODE_SIGNING_ALLOWED=NO
+          S
+          chmod +x "$bin"/*
+          export PATH="$bin:$PATH"
+          node -v; pnpm -v; xcodebuild -version; pod --version
+          env -u CI OPENSLATE_ICLOUD_SYNC=1 TEAM_ID=ABCDE12345 DEVICE_ID=trial LOG_DIR="$RUNNER_TEMP/logs" \
+            ./scripts/ios-device-install.sh 2>&1 | tee "$RUNNER_TEMP/out.txt"
+          # Unsigned, so the script has to stop at the signature. Everything before it must have passed.
+          grep -F "==> check the signed app's entitlements" "$RUNNER_TEMP/out.txt"
