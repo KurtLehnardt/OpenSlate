@@ -19,6 +19,7 @@ import { effectiveMode } from '../theme-flags'
 import { loadTimeFormat } from '../time-format-store'
 import { loadThemeMode } from '../../theme/persistence'
 import { resolveThemeName, THEMES } from '../../theme/themes'
+import { createCalendarMemory } from './calendar-memory'
 import { snapshotRange } from './snapshot'
 import type { LoadedInput } from './writer'
 
@@ -30,14 +31,21 @@ export const OFF_SCREEN_WAIT_MS = 5000
  * Those that the person has taken the access to are left out in silence, as on Today (section 4.4).
  */
 const { device } = createExternalProviders({ db: () => getDb(), repos: () => getRepos() }, { deviceMustAnswer: 'if allowed' })
-const providers: readonly ExternalEventProvider[] = [device, appProviders.ics, appProviders.meals]
+const { ics, meals } = appProviders
+const providers: readonly ExternalEventProvider[] = [device, ics, meals]
+
+const memory = createCalendarMemory()
+/** Empties what is remembered of the calendars. The next run reads them anew. */
+export const forgetCalendars = (): void => memory.forget()
 
 const routeFor = (event: ExternalEvent): string | null => providers.find((p) => p.kind === event.sourceKind)?.routeFor?.(event) ?? null
 
 /** Everything in kv that changes what the file says. An event that a command wrote into a calendar of iOS leaves its note there. */
-const SETTINGS = [KV_KEYS.timeFormat, KV_KEYS.themeMode, KV_KEYS.deviceCalendarSelected, KV_KEYS.deviceCalendarMembers, KV_KEYS.commandsApplied] as const
+const CALENDAR_SETTINGS = [KV_KEYS.deviceCalendarSelected, KV_KEYS.deviceCalendarMembers, KV_KEYS.commandsApplied] as const
+const SETTINGS = [KV_KEYS.timeFormat, KV_KEYS.themeMode, ...CALENDAR_SETTINGS] as const
 
-const readSettings = async (d: Driver): Promise<string> => JSON.stringify(await kvGetAll(d, SETTINGS).then((found) => SETTINGS.map((key) => found[key] ?? null)))
+const readSettings = async (d: Driver, keys: readonly (typeof SETTINGS)[number][] = SETTINGS): Promise<string> =>
+  JSON.stringify(await kvGetAll(d, keys).then((found) => keys.map((key) => found[key] ?? null)))
 let settings: string | null = null
 
 /** Whether a setting that the file depends on is another one than at the last read of the household. Most settings are not. */
@@ -73,11 +81,17 @@ export async function loadSnapshotInput(now: number, { offScreen }: { offScreen:
   const { id, timezone } = household
   const zone = usableZone(new Date(now), timezone)
   const range = snapshotRange(now, zone)
+  const days = wallClockRange(range, zone)!
+
+  // On the screen a change of our own tables does not read the calendars again. The repeating meals are in our own tables.
+  // Off the screen everything is read: the memory is empty then, and there is no screen to keep smooth.
+  const key = offScreen ? '' : JSON.stringify([days, zone, await readSettings(db, CALENDAR_SETTINGS)])
+  const sources = offScreen ? providers : [memory.remembering(device, key), memory.remembering(ics, key), meals]
 
   // First what can take long, so that our own rows are as new as they can be.
   const external = await collectWithStatus(
-    providers,
-    wallClockRange(range, zone)!,
+    sources,
+    days,
     (kind) => logWarn('widgets', 'calendar not read', { kind }),
     offScreen ? OFF_SCREEN_WAIT_MS : PROVIDER_TIMEOUT_MS
   )

@@ -23,6 +23,7 @@ let answer: () => Promise<RunResult>
 let runs: { at: number; options: RunOptions | undefined }[]
 let offScreen: (work: () => Promise<unknown>) => Promise<unknown>
 let drop: ReturnType<typeof vi.fn<() => void>>
+let forget: ReturnType<typeof vi.fn<() => void>>
 const table = signal<[string]>()
 const calendar = signal()
 const app = signal<[string]>()
@@ -34,7 +35,7 @@ const start = () => {
     writer: { run: (options) => (runs.push({ at: Date.now(), options }), answer()), drop, erase: async () => undefined },
     tables: table.subscribe,
     settingsChanged: async () => settings,
-    calendars: { changed: calendar.subscribe, reading: () => reading },
+    calendars: { changed: calendar.subscribe, reading: () => reading, forget },
     app: { state: () => state, subscribe: app.subscribe },
     lock: { held: () => held, subscribe: lock.subscribe },
     offScreen: (work) => offScreen(work),
@@ -63,6 +64,7 @@ beforeEach(() => {
   runs = []
   offScreen = (work) => work()
   drop = vi.fn<() => void>()
+  forget = vi.fn<() => void>()
 })
 afterEach(() => {
   stop()
@@ -181,6 +183,30 @@ describe('after a change', () => {
     calendar.send()
     await pass(PAUSE_MS)
     expect(runs).toHaveLength(1)
+  })
+})
+
+describe('what is remembered of the calendars', () => {
+  it.each(['tasks', 'task_completions', 'events', 'members', 'households', 'meal_series', 'kv'])('stays after a change of %s', async (name) => {
+    settings = true
+    await settled()
+    table.send(name)
+    await pass(PAUSE_MS)
+    expect(runs).toHaveLength(1)
+    expect(forget).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a calendar has changed', () => calendar.send()],
+    ['a subscription has changed', () => table.send('ics_subscriptions')],
+    ['all data was replaced', () => table.send('*')],
+    ['a restore, an erase or a join begins', () => ((held = true), lock.send())],
+    ['the app leaves the screen', () => ((state = 'background'), app.send(state))],
+    ['the hook ends', () => stop()],
+  ])('goes at once when %s', async (_, change) => {
+    await settled()
+    change()
+    expect(forget).toHaveBeenCalled()
   })
 })
 

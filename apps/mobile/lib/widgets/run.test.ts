@@ -2,14 +2,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeFile, type FakeFile } from './testing/fake-file'
 
-const app = vi.hoisted(() => ({ native: null as unknown, load: null as unknown, loaded: 0 }))
+const app = vi.hoisted(() => ({ native: null as unknown, load: null as unknown, loaded: 0, forgotten: 0 }))
 vi.mock('../../modules/openslate-widgets', async (original) => ({ ...(await original<object>()), widgetFileModule: () => app.native }))
-vi.mock('./load', () => (app.loaded++, { loadSnapshotInput: (...args: unknown[]) => (app.load as (...a: unknown[]) => unknown)(...args), settingsChanged: async () => true }))
+vi.mock('./load', () => (app.loaded++, { loadSnapshotInput: (...args: unknown[]) => (app.load as (...a: unknown[]) => unknown)(...args), settingsChanged: async () => true, forgetCalendars: () => void app.forgotten++ }))
 
 let run: typeof import('./run')
 const start = async (native: unknown) => {
   vi.resetModules()
-  Object.assign(app, { native, loaded: 0, load: async () => null })
+  Object.assign(app, { native, loaded: 0, forgotten: 0, load: async () => null })
   run = await import('./run')
 }
 let warned: string[]
@@ -57,6 +57,13 @@ describe('Erase all data', () => {
   it('deletes the file', async () => {
     expect(await run.eraseWidgetFile()).toBe('gone')
     expect(file.text).toBeNull()
+  })
+
+  it('empties what the writer remembers of the calendars, also when the file stays', async () => {
+    await run.widgetWriter()!.run()
+    file.refuses = 'clear'
+    await run.eraseWidgetFile()
+    expect(app.forgotten).toBe(1)
   })
 
   it('says when it stays', async () => {

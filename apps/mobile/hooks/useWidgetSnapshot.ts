@@ -5,7 +5,7 @@ import { currentBackupJob, subscribeBackupJob } from '../lib/backup/busy'
 import { subscribe } from '../lib/db/bus'
 import { EXTERNAL_EVENTS_KEY } from '../lib/external-calendar/refresh'
 import { inBackgroundTime } from '../lib/widgets/background-time'
-import { widgetSettingsChanged, widgetWriter } from '../lib/widgets/run'
+import { forgetWidgetCalendars, widgetSettingsChanged, widgetWriter } from '../lib/widgets/run'
 import { startWidgetTriggers } from '../lib/widgets/triggers'
 import { commandsModule } from '../modules/openslate-commands'
 
@@ -24,13 +24,16 @@ export function calendarReads(client: QueryClient) {
   return {
     changed(listener: () => void): () => void {
       // A read that finds the same events keeps the list (shareExternalEvents), so another list is another content.
-      const seen = new WeakMap<object, unknown>()
-      return client.getQueryCache().subscribe((event) => {
+      const cache = client.getQueryCache()
+      const seen = new WeakMap<object, unknown>(cache.getAll().map((query) => [query, query.state.data]))
+      return cache.subscribe((event) => {
         if (event.type !== 'updated' || event.action.type !== 'success' || !isRead(event.query)) return
         const { data } = event.query.state
-        if (seen.get(event.query) === data) return
+        const before = seen.get(event.query)
         seen.set(event.query, data)
-        listener()
+        // The first read of a range says nothing of a change. It comes in the middle of a swipe to another month, where
+        // nothing may be built.
+        if (before !== undefined && before !== data) listener()
       })
     },
     reading: () => client.isFetching({ predicate: isRead }) > 0,
@@ -52,7 +55,7 @@ export function useWidgetSnapshot(): void {
       writer,
       tables: subscribe,
       settingsChanged: widgetSettingsChanged,
-      calendars: calendarReads(client),
+      calendars: { ...calendarReads(client), forget: forgetWidgetCalendars },
       app: {
         state: () => AppState.currentState,
         subscribe: (listener) => {

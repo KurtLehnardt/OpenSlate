@@ -52,6 +52,8 @@ export interface WidgetTriggerDeps {
     changed(listener: () => void): () => void
     /** A read is on its way. */
     reading(): boolean
+    /** The writer forgets what it remembers of them, so that its next run reads them anew. */
+    forget(): void
   }
   app: {
     state(): string
@@ -138,6 +140,7 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
 
   const leave = (): void => {
     away = true
+    calendars.forget()
     stopTimers()
     since = null
     // A run that has begun may not end before iOS suspends the app, so this one takes over.
@@ -161,8 +164,15 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
     else if (state === 'active' && away) back()
   }
 
+  /** In the calendars themselves. Any other change leaves what was read of them. */
+  const calendarChange = (): void => {
+    calendars.forget()
+    ask()
+  }
+
   const onTable = (table: string): void => {
-    if (table === ALL_TABLES || SNAPSHOT_TABLES.includes(table)) ask()
+    if (table === ALL_TABLES || table === 'ics_subscriptions') calendarChange()
+    else if (SNAPSHOT_TABLES.includes(table)) ask()
     // When a run is about to begin anyway, there is nothing to find out.
     else if (table === 'kv' && pause === null) {
       if (away || lock.held()) waiting = true
@@ -172,10 +182,12 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
 
   const ends = [
     tables(onTable),
-    calendars.changed(ask),
+    calendars.changed(calendarChange),
     app.subscribe(onState),
     lock.subscribe(() => {
-      if (waiting && !lock.held()) ask()
+      // A restore, an erase or a join replaces the family's data, and nothing of the old may stay.
+      if (lock.held()) calendars.forget()
+      else if (waiting) ask()
     }),
   ]
   // One that began before there was a screen, for a command, would build while the first screen is drawn.
@@ -184,6 +196,7 @@ export function startWidgetTriggers({ writer, tables, settingsChanged, calendars
 
   return () => {
     stopped = true
+    calendars.forget()
     stopTimers()
     for (const end of ends) end()
   }

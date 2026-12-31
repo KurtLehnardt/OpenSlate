@@ -13,7 +13,8 @@ import type { WidgetFileErased } from '../db/backup'
 import { logWarn } from '../logger'
 import { createWidgetWriter, type WidgetWriter } from './writer'
 
-const load = () => import('./load')
+let loaded: typeof import('./load') | null = null
+const load = async () => (loaded ??= await import('./load'))
 
 /** The class of an error and never its message, which can quote a title. */
 export const errorName = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
@@ -43,12 +44,16 @@ export function widgetWriter(): WidgetWriter | null {
   return writer
 }
 
+/** Empties what the writer remembers of the external calendars. It is family data (./calendar-memory.ts). */
+export const forgetWidgetCalendars = (): void => loaded?.forgetCalendars()
+
 /** Whether a setting that the file depends on has changed since the household was read for it. */
 export const widgetSettingsChanged = async (): Promise<boolean> => (await load()).settingsChanged()
 
 /** Erase all data: deletes the file, and says what the person has to know. Never rejects. */
 export async function eraseWidgetFile(): Promise<WidgetFileErased> {
   const made = widgetWriter()
+  forgetWidgetCalendars()
   try {
     if (made) {
       await made.erase()

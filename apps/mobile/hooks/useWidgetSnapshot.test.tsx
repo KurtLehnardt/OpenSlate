@@ -198,6 +198,22 @@ describe('a build with widgets', () => {
     expect(titles()).toContain('Piano')
   })
 
+  it('a ticked chore reads no calendar again, a changed calendar does', async () => {
+    const range = { start: new Date(), end: new Date(Date.now() + 86_400_000) }
+    client.setQueryData(providerEventsKey(range, 'device'), [])
+    show()
+    await pass(5000)
+    const [reads, before] = [app.calendarReads, statements]
+    expect(reads).toBeGreaterThan(0)
+    bus.emit('task_completions')
+    await pass(2000)
+    expect(statements).toBeGreaterThan(before)
+    expect(app.calendarReads).toBe(reads)
+    client.setQueryData(providerEventsKey(range, 'device'), [{ title: 'Trip' }])
+    await pass(2000)
+    expect(app.calendarReads).toBe(2 * reads)
+  })
+
   it('reads the household again for the time format, not for another setting', async () => {
     show()
     await pass(5000)
@@ -229,13 +245,15 @@ describe('a build with widgets', () => {
     const day = 86_400_000
     const key = (from: number, days: number) => providerEventsKey({ start: new Date(Date.now() + from * day), end: new Date(Date.now() + (from + days) * day) }, 'device')
     const list = [{ title: 'Trip' }]
+    // The first read of a range is no change: it belongs to a swipe.
     client.setQueryData(key(-3, 7), list)
     client.setQueryData(key(-3, 7), list)
-    expect(changed).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(0)
     client.setQueryData(key(-3, 7), [])
+    expect(changed).toHaveBeenCalledTimes(1)
+    client.setQueryData(key(-3, 7), list)
     expect(changed).toHaveBeenCalledTimes(2)
-    client.setQueryData(key(-40, 30), list)
-    client.setQueryData(key(20, 30), list)
+    for (const other of [key(-40, 30), key(20, 30)]) for (const data of [list, []]) client.setQueryData(other, data)
     client.setQueryData(['external-events', 'active'], true)
     client.setQueryData(['events', 'h1'], list)
     expect(changed).toHaveBeenCalledTimes(2)
