@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { getDb, getRepos } from '../lib/db/client'
 import { mark, markError } from '../lib/startup/trace'
@@ -142,7 +143,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
     const isStale = () => myRequest !== requestId.current
     try {
       const [repos, d] = await Promise.all([getRepos(), getDb()])
-      const [snapshot, today] = await Promise.all([loadHouseholdSnapshot(repos, d), todayDeviceAtStart(d, { isPad: isPadDevice() })])
+      const [snapshot, today] = await Promise.all([loadHouseholdSnapshot(repos, d), todayDeviceAtStart(d, { isPad: isPadDevice(), os: Platform.OS })])
       if (myRequest === 1) mark('household:loaded')
       if (isStale()) return
       // Until the tabs read it themselves: their first frame then has the Today tab in its place. On an iPhone they never

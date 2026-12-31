@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
+import { Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { Text } from '../../components/ui/Text'
@@ -8,12 +8,12 @@ import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { TODAY_TILES } from '../../components/today/TodayTiles'
 import { isPadDevice } from '../../hooks/useDeviceMode'
 import { useSetTodayDevice, useSetTodayTile, useTodaySettings, useTodayTiles } from '../../hooks/useTodaySettings'
-import { tileOn } from '../../lib/today/settings'
+import { tileOn, todayOffered } from '../../lib/today/settings'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 
 /**
  * Settings > Display > Today screen (docs/specs/today-screen.md 6). Like Appearance it asks for no PIN: nothing here
- * deletes or reveals anything new.
+ * deletes or reveals anything new. The row that leads here is not there on Android, but a link can open it anywhere.
  */
 export default function TodaySettingsScreen() {
   const router = useRouter()
@@ -22,9 +22,17 @@ export default function TodaySettingsScreen() {
   const contentStyle = useContentStyle('form')
   const { show, start, goBack } = useTodaySettings()
   const setDevice = useSetTodayDevice()
-  const tiles = useTodayTiles(true) ?? {}
+  const offered = todayOffered(Platform.OS)
+  const tiles = useTodayTiles(offered) ?? {}
   const setTile = useSetTodayTile()
 
+  if (!offered) {
+    return (
+      <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
+        <Text style={styles.note}>The Today screen is not available on this device yet.</Text>
+      </ScrollView>
+    )
+  }
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
       <Text style={styles.sectionTitle} accessibilityRole="header">

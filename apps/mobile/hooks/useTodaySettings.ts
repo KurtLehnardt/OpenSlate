@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { Alert } from 'react-native'
+import { Alert, Platform } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
@@ -56,7 +56,7 @@ export function useTodaySettings(enabled = true): TodaySettings {
   // The selected object keeps its identity while its values do, so a caller is drawn again only when one of them changes.
   const query = useQuery({
     queryKey: TODAY_DEVICE_KEY,
-    queryFn: async () => loadTodayDevice(await getDb(), { isPad: reads }),
+    queryFn: async () => loadTodayDevice(await getDb(), { isPad: reads, os: Platform.OS }),
     enabled: reads && enabled,
     placeholderData: WITHOUT_TODAY,
     select: shown,
@@ -96,7 +96,7 @@ function useChangeTodayDevice() {
       try {
         await write()
         // Nothing was known to change, and a value that was stored already tells nobody: then it is read here.
-        if (!before) queryClient.setQueryData(TODAY_DEVICE_KEY, await loadTodayDevice(await getDb(), { isPad: isPadDevice() }))
+        if (!before) queryClient.setQueryData(TODAY_DEVICE_KEY, await loadTodayDevice(await getDb(), { isPad: isPadDevice(), os: Platform.OS }))
       } catch (err) {
         logError('today', err, { op: 'save' })
         // An iPhone does not read it again by itself (useTodaySettings).

@@ -192,7 +192,7 @@ export default function DataSettingsScreen() {
         resetKrogerClient()
         sendGuard.acknowledge()
         await refresh()
-        router.replace(homePath(await readStartsOnToday(await getDb(), { isPad: isPadDevice() })) as never)
+        router.replace(homePath(await readStartsOnToday(await getDb(), { isPad: isPadDevice(), os: Platform.OS })) as never)
       }
     } finally {
       setBusy(null)

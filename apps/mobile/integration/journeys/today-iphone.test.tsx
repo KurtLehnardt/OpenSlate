@@ -400,6 +400,27 @@ describe('More can be reached whatever fails', () => {
   })
 })
 
+describe('an Android device', () => {
+  it.each(['shared', 'personal'] as const)('mode %s, whatever is stored: five tabs with More, the calendar, and no notice', async (mode) => {
+    const { Platform } = await import('react-native')
+    const os = vi.spyOn(Platform, 'OS', 'get').mockReturnValue('android')
+    try {
+      const app = await open(phone(mode, { show: true, start: true }))
+      expect([at(app), tabs(), app.screen.has(NOTICE)]).toEqual(['/calendar', OLD_FIVE, false])
+      await app.press('More options tab')
+      expect(app.screen.queryByLabel('Back to Today')).toBeNull()
+      await app.press('Display')
+      expect(app.screen.queryByLabel('Today screen')).toBeNull()
+      await app.openLink('/today')
+      expect(at(app)).toBe('/calendar')
+      await app.navigate('/settings/today')
+      expect([app.screen.has('The Today screen is not available on this device yet.'), app.screen.queryByLabel('Show Today')]).toEqual([true, null])
+    } finally {
+      os.mockRestore()
+    }
+  })
+})
+
 describe('sizes', () => {
   const upright = (width: number, height: number): DeviceSpec => ({ ...DEVICES.iphone, width, height })
   const onItsSide = (width: number, height: number): DeviceSpec => ({ ...DEVICES.iphone, width, height, insets: { top: 0, bottom: 21, left: 59, right: 59 } })

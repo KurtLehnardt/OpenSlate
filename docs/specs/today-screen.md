@@ -188,6 +188,8 @@ The wall opened from Today uses the scope "all", so that its counts are the coun
 
 A personal iPhone whose owner turns Today on still opens on the calendar, until "Open the app on Today" is turned on as well. Then More is the button there too: whether More is a button depends only on whether an iPhone shows Today, so an iPhone never has more than five tabs. An iPad in a narrow Split View is still an iPad and keeps its More tab.
 
+An Android device has no Today screen (`todayOffered` in `lib/today/settings.ts`): it keeps its five tabs with More, opens on the calendar, and has no row "Today screen", also as a shared display.
+
 An iPad has no five-tab limit here: the app draws its own rail, and the bottom bar shows six items of at least 53 pt even in the narrowest Split View (320 pt).
 
 ### 5.3 Existing installs

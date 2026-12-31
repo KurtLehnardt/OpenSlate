@@ -13,6 +13,7 @@ import {
   parseTodaySettings,
   parseTodayTiles,
   startsOnToday,
+  todayOffered,
   WITHOUT_TODAY,
   type TileName,
   type TodayDevice,
@@ -31,14 +32,22 @@ export async function saveTodaySettings(d: Driver, changes: TodayDeviceSettings)
   })
 }
 
+/** What decides about the device itself: `os` is Platform.OS. */
+export interface ThisDevice {
+  isPad: boolean
+  os: string
+}
+
 /**
- * Everything that decides about Today on this device. It only reads. On an iPhone, where nearly nobody turns Today on,
+ * Everything that decides about Today on this device. It only reads, and nothing where Today is not offered. On an iPhone, where nearly nobody turns Today on,
  * that is one statement: HouseholdContext runs it at each change of kv.
  */
-export async function loadTodayDevice(d: Driver, { isPad }: { isPad: boolean }): Promise<TodayDevice> {
+export async function loadTodayDevice(d: Driver, { isPad, os }: ThisDevice): Promise<TodayDevice> {
+  if (!todayOffered(os)) return { ...WITHOUT_TODAY, offered: false }
   if (!isPad) {
     const kv = await kvGetAll(d, [KV_KEYS.todayDevice, KV_KEYS.deviceMode, KV_KEYS.todayNotice])
     return {
+      offered: true,
       isPad,
       mode: parseDeviceMode(kv[KV_KEYS.deviceMode]) ?? defaultDeviceMode(isPad),
       settings: parseTodaySettings(kv[KV_KEYS.todayDevice]),
@@ -46,11 +55,11 @@ export async function loadTodayDevice(d: Driver, { isPad }: { isPad: boolean }):
     }
   }
   const [settings, mode, notice] = await Promise.all([loadTodaySettings(d), effectiveDeviceMode(d, { isPad }), kvGet(d, KV_KEYS.todayNotice)])
-  return { isPad, mode, settings, noticeSeen: notice !== null }
+  return { offered: true, isPad, mode, settings, noticeSeen: notice !== null }
 }
 
 /** loadTodayDevice for the start of the app, which must not fail over it: null opens the calendar. */
-export async function todayDeviceAtStart(d: Driver, opts: { isPad: boolean }): Promise<TodayDevice | null> {
+export async function todayDeviceAtStart(d: Driver, opts: ThisDevice): Promise<TodayDevice | null> {
   try {
     return await loadTodayDevice(d, opts)
   } catch (err) {
@@ -60,7 +69,7 @@ export async function todayDeviceAtStart(d: Driver, opts: { isPad: boolean }): P
 }
 
 /** Whether the app opens on Today, read now: for a restore, after which the settings on screen may be older. */
-export async function readStartsOnToday(d: Driver, opts: { isPad: boolean }): Promise<boolean> {
+export async function readStartsOnToday(d: Driver, opts: ThisDevice): Promise<boolean> {
   return startsOnToday((await todayDeviceAtStart(d, opts)) ?? WITHOUT_TODAY)
 }
 

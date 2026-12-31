@@ -364,7 +364,9 @@ const Easing = {
 // ---- device APIs -----------------------------------------------------------------------------------
 
 const Platform = {
-  OS: 'ios' as const,
+  get OS(): 'ios' | 'android' {
+    return 'ios'
+  },
   get isPad() {
     return world().device.kind === 'ipad'
   },

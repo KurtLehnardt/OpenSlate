@@ -90,7 +90,7 @@ describe('today.device', () => {
   })
 })
 
-const device = (isPad: boolean, mode: DeviceMode, settings: TodayDeviceSettings = {}, noticeSeen = false): TodayDevice => ({ isPad, mode, settings, noticeSeen })
+const device = (isPad: boolean, mode: DeviceMode, settings: TodayDeviceSettings = {}, noticeSeen = false): TodayDevice => ({ offered: true, isPad, mode, settings, noticeSeen })
 
 describe('what each device gets (section 5.2)', () => {
   it.each([
@@ -157,13 +157,13 @@ describe('what each device gets (section 5.2)', () => {
 
 describe('an install and its device mode', () => {
   const input = { householdName: 'Home', timezone: 'UTC', members: [{ name: 'Admin', color: '#4F46E5', role: 'admin' as const }] }
-  const onIPad = () => loadTodayDevice(db, { isPad: true })
+  const onIPad = () => loadTodayDevice(db, { isPad: true, os: 'ios' })
 
   it('an existing iPad from before the shared display setting is a shared display, at its first read, which writes nothing', async () => {
     await completeOnboarding(createRepos(db), db, input)
     const kv = await db.all('SELECT * FROM kv')
     expect(await onIPad()).toEqual(device(true, 'shared'))
-    expect(await readStartsOnToday(db, { isPad: true })).toBe(true)
+    expect(await readStartsOnToday(db, { isPad: true, os: 'ios' })).toBe(true)
     expect(await db.all('SELECT * FROM kv')).toEqual(kv)
   })
 
@@ -178,7 +178,7 @@ describe('an install and its device mode', () => {
 
   it('an iPhone reads everything in one statement, and gets the same as an iPad would from the same values', async () => {
     await completeOnboarding(createRepos(db), db, input)
-    const onIPhone = () => loadTodayDevice(db, { isPad: false })
+    const onIPhone = () => loadTodayDevice(db, { isPad: false, os: 'ios' })
     // Never asked: an iPhone is a personal device.
     expect(await onIPhone()).toEqual(device(false, 'personal'))
     await saveDeviceMode(db, 'shared')
@@ -192,6 +192,16 @@ describe('an install and its device mode', () => {
     await kvSet(db, KV_KEYS.deviceMode, 'nonsense')
     await kvSet(db, KV_KEYS.todayDevice, '{broken')
     expect(await onIPhone()).toEqual(device(false, 'personal', {}, true))
+  })
+
+  it('an Android device reads nothing and never has Today, whatever is stored: five tabs with More, and the calendar', async () => {
+    await completeOnboarding(createRepos(db), db, input, 'shared')
+    await saveTodaySettings(db, { show: true, start: true, goBack: true })
+    const untouched = new Proxy({} as typeof db, { get: (_, name) => { throw new Error(`read: ${String(name)}`) } })
+    const android = await loadTodayDevice(untouched, { isPad: false, os: 'android' })
+    expect([showsToday, moreIsOnToday, startsOnToday, goesBackToToday, owesTodayNotice].map((f) => f(android))).toEqual([false, false, false, false, false])
+    expect(await readStartsOnToday(untouched, { isPad: false, os: 'android' })).toBe(false)
+    for (const mode of ['shared', 'personal'] as const) expect(showsToday({ ...device(false, mode, { show: true }), offered: false })).toBe(false)
   })
 
   it('"Open on Calendar" is one write of the answer and the choice; "Keep Today" chooses nothing', async () => {
@@ -219,8 +229,8 @@ describe('an install and its device mode', () => {
     const fails = async () => Promise.reject(new Error('disk'))
     const broken = { get: fails, all: fails } as unknown as typeof db
     for (const isPad of [true, false]) {
-      expect(await todayDeviceAtStart(broken, { isPad })).toBeNull()
-      expect(await readStartsOnToday(broken, { isPad })).toBe(false)
+      expect(await todayDeviceAtStart(broken, { isPad, os: 'ios' })).toBeNull()
+      expect(await readStartsOnToday(broken, { isPad, os: 'ios' })).toBe(false)
     }
     error.mockRestore()
   })
