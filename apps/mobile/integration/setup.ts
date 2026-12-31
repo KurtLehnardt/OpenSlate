@@ -95,6 +95,8 @@ const { world } = await import('./harness/world')
 const rn = (await import('./harness/rn')).reactNative
 const required: Record<string, () => unknown> = {
   'react-native': () => rn,
+  // modules/openslate-widgets asks for its native module. No device here has it, as in a build without widgets.
+  expo: () => natives.expoCore,
   'expo-notifications': () => natives.notifications,
   'expo-splash-screen': () => natives.splashScreen,
   'expo-media-library': () => natives.mediaLibrary,
