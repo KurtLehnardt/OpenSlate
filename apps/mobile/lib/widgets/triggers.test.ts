@@ -53,7 +53,7 @@ const settled = async () => {
   expect(runs).toHaveLength(1)
   runs = []
 }
-const written = (next = Date.now() + HOUR): Promise<RunResult> => Promise.resolve({ status: 'written', next })
+const written = (next = Date.now() + HOUR): Promise<RunResult> => Promise.resolve({ status: 'written', next, partial: false })
 
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse('2027-05-13T19:40:00Z') })
@@ -220,7 +220,7 @@ describe('when the app leaves the screen', () => {
     await go('background')
     expect(runs.at(-1)!.options).toMatchObject({ nothingNew: false })
     first({ status: 'stale' })
-    end({ status: 'written', next: Date.now() + HOUR })
+    end({ status: 'written', next: Date.now() + HOUR, partial: false })
     await pass(0)
     expect(vi.getTimerCount()).toBe(0)
   })

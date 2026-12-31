@@ -29,7 +29,7 @@ beforeEach(() => {
   native.beginWork.mockClear()
   native.endWork.mockClear()
   app.sync = async () => (log.push('sync'), true)
-  app.writer = { run: async (options: unknown): Promise<RunResult> => (log.push(`write ${JSON.stringify(options)}`), { status: 'written', next: 0 }) }
+  app.writer = { run: async (options: unknown): Promise<RunResult> => (log.push(`write ${JSON.stringify(options)}`), { status: 'written', next: 0, partial: false }) }
 })
 const WRITE = 'write {"offScreen":true}'
 

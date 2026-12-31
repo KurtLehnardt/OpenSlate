@@ -19,7 +19,8 @@ import { effectiveMode } from '../theme-flags'
 import { loadTimeFormat } from '../time-format-store'
 import { loadThemeMode } from '../../theme/persistence'
 import { resolveThemeName, THEMES } from '../../theme/themes'
-import { snapshotRange, type SnapshotInput } from './snapshot'
+import { snapshotRange } from './snapshot'
+import type { LoadedInput } from './writer'
 
 /** How long one source of events may take while the app is not on the screen. */
 export const OFF_SCREEN_WAIT_MS = 5000
@@ -65,7 +66,7 @@ export function withoutBroken<T, R>(items: readonly T[], make: (items: T[]) => R
 }
 
 /** Null without a household: before the first setup, and after Erase all data. */
-export async function loadSnapshotInput(now: number, { offScreen }: { offScreen: boolean }): Promise<SnapshotInput | null> {
+export async function loadSnapshotInput(now: number, { offScreen }: { offScreen: boolean }): Promise<LoadedInput | null> {
   const [db, repos] = [await getDb(), await getRepos()]
   const household = await repos.households.get()
   if (!household) return null
@@ -89,6 +90,7 @@ export async function loadSnapshotInput(now: number, { offScreen }: { offScreen:
     loadThemeMode(db),
   ])
 
+  const began = Date.now()
   const context = { timezone: zone, members, settings: household.settings }
   const own = withoutBroken(rows, (some) => calendarEvents(some, [], range, context))
   const others = withoutBroken(external.events, (some) => calendarEvents([], some, range, context))
@@ -103,5 +105,6 @@ export async function loadSnapshotInput(now: number, { offScreen }: { offScreen:
     // The widgets are drawn for light and dark in advance, so "Automatic" has one answer here.
     palette: THEMES[resolveThemeName(effectiveMode(theme), 'light')].palette,
     routeFor,
+    ms: Date.now() - began,
   }
 }

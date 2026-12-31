@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SnapshotInput } from './snapshot'
 import { fakeFile, type FakeFile } from './testing/fake-file'
 import { inputOf, instant, type HouseholdDescription } from './testing/household'
-import { createWidgetWriter, OLD_FILE_MS, WRITE_WAIT_MS, type WidgetWriter } from './writer'
+import { createWidgetWriter, NATIVE_WAIT_MS, OLD_FILE_MS, type LoadedInput, type WidgetWriter } from './writer'
 
 const ZONE = 'America/New_York'
 const KINDS = { calendar: ['Next', 'Today'], chores: ['Chores'], everyWrite: ['Test'] }
@@ -13,7 +13,7 @@ let file: FakeFile
 let household: HouseholdDescription | null
 let now: number
 let busy: boolean
-let load: (now: number, options: { offScreen: boolean }) => Promise<SnapshotInput | null>
+let load: (now: number, options: { offScreen: boolean }) => Promise<LoadedInput | null>
 let failed: string[]
 let built: { ms: number; events: number; bytes: number }[]
 let writer: WidgetWriter
@@ -52,7 +52,7 @@ const tick = () => void (household!.tasks[0].done = [{ at: '2027-05-13T15:39', b
 
 describe('a run', () => {
   it('writes the file, draws every widget, and says when the clock alone changes it', async () => {
-    expect(await writer.run()).toEqual({ status: 'written', next: at('2027-05-13T16:30') })
+    expect(await writer.run()).toEqual({ status: 'written', next: at('2027-05-13T16:30'), partial: false })
     expect(file.snapshot().events.map((e) => e.title)).toContain('Football')
     expect(file.snapshot().builtAt).toBe(now / 1000)
     expect(file.reloads).toEqual([['Next', 'Today', 'Chores', 'Test']])
@@ -61,7 +61,7 @@ describe('a run', () => {
 
   it('with nothing left today, the next change is the midnight of the household', async () => {
     now = at('2027-05-13T20:00')
-    expect(await writer.run()).toEqual({ status: 'written', next: at('2027-05-14T00:00') })
+    expect(await writer.run()).toEqual({ status: 'written', next: at('2027-05-14T00:00'), partial: false })
   })
 
   it('writes and draws nothing when only the time differs, also after a new start of the app', async () => {
@@ -69,7 +69,7 @@ describe('a run', () => {
     const text = file.text
     now += 5 * 60_000
     expect((await writer.run()).status).toBe('unchanged')
-    now += 30 * 60_000
+    now += OLD_FILE_MS - 6 * 60_000
     expect((await make().run()).status).toBe('unchanged')
     expect([file.writes, file.reloads.length, file.text === text]).toEqual([1, 1, true])
   })
@@ -102,6 +102,42 @@ describe('a run', () => {
     file.text = text
     expect((await writer.run()).status).toBe('written')
     expect(file.snapshot().states.length).toBeGreaterThan(0)
+  })
+})
+
+describe('an old file with nothing new', () => {
+  beforeEach(async () => {
+    await writer.run()
+    now += OLD_FILE_MS
+  })
+
+  it('is written again on the screen, so that a visit does not cost a reload in the background when it ends', async () => {
+    expect((await writer.run()).status).toBe('written')
+    expect(file.reloads[1]).toEqual(['Chores', 'Test'])
+    expect(await writer.run({ offScreen: true, leaving: true, nothingNew: true })).toEqual({ status: 'young' })
+    expect(file.writes).toBe(2)
+  })
+
+  it('stays after a command without a screen, and while a calendar is missing', async () => {
+    expect((await writer.run({ offScreen: true })).status).toBe('unchanged')
+    household!.partial = true
+    await writer.run()
+    now += OLD_FILE_MS
+    expect(await writer.run()).toMatchObject({ status: 'unchanged', partial: true })
+    expect(file.writes).toBe(2)
+  })
+})
+
+describe('the time that is told', () => {
+  it('is that of making the events, of the build and of the comparison', async () => {
+    const plain = load
+    load = async (...args) => ({ ...(await plain(...args))!, ms: 40 })
+    // Every look at the clock takes a millisecond.
+    const real = now
+    let looks = 0
+    writer = createWidgetWriter({ native: file, kinds: KINDS, load: (...args) => load(...args), busy: () => false, now: () => real + looks++, built: (info) => void built.push(info) })
+    await writer.run()
+    expect(built[0].ms).toBe(42)
   })
 })
 
@@ -244,14 +280,81 @@ describe('Erase all data', () => {
     expect([file.writes, file.text]).toEqual([1, null])
   })
 
+  it('deletes a write that lands after it gave up', async () => {
+    vi.useFakeTimers()
+    const letGo = file.hold()
+    void writer.run()
+    await vi.advanceTimersByTimeAsync(1)
+    const erase = expect(writer.erase()).rejects.toThrow('could not be deleted')
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    await erase
+    const reloads = file.reloads.length
+    letGo()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([file.writes, file.text, file.reloads.length]).toEqual([1, null, reloads + 1])
+  })
+
+  it('but not the file of the household that came after it', async () => {
+    vi.useFakeTimers()
+    const letGo = file.hold()
+    void writer.run()
+    await vi.advanceTimersByTimeAsync(1)
+    void writer.erase().catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    // iOS does one after the other, and tells of both at once.
+    const next = writer.run()
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    letGo()
+    expect((await next).status).toBe('written')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(file.text).not.toBeNull()
+  })
+
   it('does not claim success when that write does not end', async () => {
     vi.useFakeTimers()
     file.hold()
     void writer.run()
     await vi.advanceTimersByTimeAsync(1)
     const erase = expect(writer.erase()).rejects.toThrow('could not be deleted')
-    await vi.advanceTimersByTimeAsync(WRITE_WAIT_MS)
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
     await erase
+  })
+})
+
+describe('a call to iOS that hangs', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  const never = () => new Promise<never>(() => {})
+
+  it('a write: is told by its step, and the next run writes', async () => {
+    file.hold()
+    const run = writer.run()
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    expect(await run).toEqual({ status: 'failed' })
+    expect(failed).toEqual(['write Error'])
+    const next = writer.run()
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    expect((await next).status).toBe('written')
+  })
+
+  it('a write that lands after all has its widgets drawn', async () => {
+    const letGo = file.hold()
+    void writer.run()
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    expect(file.reloads).toEqual([])
+    letGo()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(file.reloads).toEqual([['Next', 'Today', 'Chores', 'Test']])
+  })
+
+  it('a read: the same', async () => {
+    const { read } = file
+    file.read = never
+    const run = writer.run()
+    await vi.advanceTimersByTimeAsync(NATIVE_WAIT_MS)
+    expect(await run).toEqual({ status: 'failed' })
+    expect(failed).toEqual(['read Error'])
+    file.read = read
+    expect((await writer.run()).status).toBe('written')
   })
 })
 

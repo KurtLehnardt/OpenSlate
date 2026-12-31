@@ -67,9 +67,10 @@ final class WidgetFile: @unchecked Sendable {
     }
   }
 
-  /// True when there is no file afterwards, also when there was none.
+  /// True when there is no file afterwards, also when there was none. The app waits for the answer on its JavaScript
+  /// thread, so a write that hangs must not hold this up for long.
   func clear() -> Bool {
-    lock.lock()
+    guard lock.lock(before: Date(timeIntervalSinceNow: 1)) else { return false }
     defer { lock.unlock() }
     do {
       try FileManager.default.removeItem(at: folder.appendingPathComponent(Self.name))
