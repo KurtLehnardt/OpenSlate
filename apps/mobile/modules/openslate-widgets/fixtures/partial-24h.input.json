@@ -1,0 +1,12 @@
+{
+  "now": "2027-05-13T21:10",
+  "timezone": "Europe/London",
+  "clock": "24h",
+  "partial": true,
+  "members": [{ "id": "m1", "name": "Ada", "color": "#4F46E5" }],
+  "events": [
+    { "id": "e1", "title": "Choir", "start": "2027-05-13T18:00", "end": "2027-05-13T19:00", "members": ["m1"] },
+    { "id": "s1:2027-05-15", "title": "Pizza night", "start": "2027-05-15T18:00", "end": "2027-05-15T18:45", "source": "meal_series", "calendar": "Dinner" }
+  ],
+  "tasks": []
+}

@@ -1,0 +1,192 @@
+{
+ "version": 1,
+ "builtAt": 1810237200,
+ "until": 1810785600,
+ "events": [],
+ "states": [
+  {
+   "from": 1810237200,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810267200,
+   "day": "Friday, May 14",
+   "dayLink": "skylite:///calendar?day=2027-05-14",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810353600,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810440000,
+   "day": "Sunday, May 16",
+   "dayLink": "skylite:///calendar?day=2027-05-16",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810526400,
+   "day": "Monday, May 17",
+   "dayLink": "skylite:///calendar?day=2027-05-17",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810612800,
+   "day": "Tuesday, May 18",
+   "dayLink": "skylite:///calendar?day=2027-05-18",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810699200,
+   "day": "Wednesday, May 19",
+   "dayLink": "skylite:///calendar?day=2027-05-19",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  }
+ ],
+ "chores": [
+  {
+   "from": 1810237200,
+   "note": "As of 3:40 PM",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810267200,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810353600,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810440000,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810526400,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810612800,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810699200,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  }
+ ]
+}

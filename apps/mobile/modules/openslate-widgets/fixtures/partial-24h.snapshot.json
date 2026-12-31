@@ -1,0 +1,259 @@
+{
+ "version": 1,
+ "builtAt": 1810239000,
+ "until": 1810767600,
+ "events": [
+  {
+   "title": "Pizza night",
+   "lead": "18:00",
+   "time": "18:00 to 18:45",
+   "say": "Pizza night, 18:00 to 18:45",
+   "color": null,
+   "link": "skylite:///(tabs)/meals?week=2027-05-15"
+  },
+  {
+   "title": "Pizza night",
+   "lead": "Now",
+   "time": "until 18:45",
+   "say": "Now, until 18:45: Pizza night",
+   "color": null,
+   "link": "skylite:///(tabs)/meals?week=2027-05-15"
+  }
+ ],
+ "states": [
+  {
+   "from": 1810239000,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "over",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Saturday, May 15",
+    "dayLink": "skylite:///calendar?day=2027-05-15",
+    "events": [
+     0
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810249200,
+   "day": "Friday, May 14",
+   "dayLink": "skylite:///calendar?day=2027-05-14",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-15",
+    "events": [
+     0
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810335600,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 0,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810400400,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 1,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810403100,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "over",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810422000,
+   "day": "Sunday, May 16",
+   "dayLink": "skylite:///calendar?day=2027-05-16",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810508400,
+   "day": "Monday, May 17",
+   "dayLink": "skylite:///calendar?day=2027-05-17",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810594800,
+   "day": "Tuesday, May 18",
+   "dayLink": "skylite:///calendar?day=2027-05-18",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810681200,
+   "day": "Wednesday, May 19",
+   "dayLink": "skylite:///calendar?day=2027-05-19",
+   "note": "As of Thursday",
+   "unread": "Some calendars could not be loaded",
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  }
+ ],
+ "chores": [
+  {
+   "from": 1810239000,
+   "note": "As of 21:10",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810249200,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810335600,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810422000,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810508400,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810594800,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810681200,
+   "note": "As of Thursday",
+   "rows": [],
+   "more": 0,
+   "text": "No chores today",
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  }
+ ]
+}

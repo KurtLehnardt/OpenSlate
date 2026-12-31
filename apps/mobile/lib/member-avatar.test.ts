@@ -75,6 +75,7 @@ describe('memberInitial: the letter shown without a picture', () => {
     [' ann', 'A'],
     ['', '?'],
     ['   ', '?'],
+    ['🦊 Fox', '🦊'],
   ])('%j gives %s', (name, letter) => {
     expect(memberInitial(name)).toBe(letter)
   })

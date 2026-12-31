@@ -1,0 +1,452 @@
+{
+ "version": 1,
+ "builtAt": 1825552800,
+ "until": 1826082000,
+ "events": [
+  {
+   "title": "Night shift",
+   "lead": "11:00 PM",
+   "time": "11:00 PM to 3:00 AM",
+   "say": "Night shift, 11:00 PM to 3:00 AM, Sam",
+   "color": "#F59E0B",
+   "link": "skylite:///event/e1"
+  },
+  {
+   "title": "Feed the cat",
+   "lead": "1:30 AM",
+   "time": "1:30 to 1:45 AM",
+   "say": "Feed the cat, 1:30 to 1:45 AM",
+   "color": null,
+   "link": "skylite:///event/e2"
+  },
+  {
+   "title": "Brunch",
+   "lead": "11:00 AM",
+   "time": "11:00 AM to 12:30 PM",
+   "say": "Brunch, 11:00 AM to 12:30 PM",
+   "color": null,
+   "link": "skylite:///event/e3"
+  },
+  {
+   "title": "Night shift",
+   "lead": "Now",
+   "time": "until tomorrow, 3:00 AM",
+   "say": "Now, until tomorrow, 3:00 AM: Night shift, for Sam",
+   "color": "#F59E0B",
+   "link": "skylite:///event/e1"
+  },
+  {
+   "title": "Night shift",
+   "lead": "Now",
+   "time": "until 3:00 AM",
+   "say": "Now, until 3:00 AM: Night shift, for Sam",
+   "color": "#F59E0B",
+   "link": "skylite:///event/e1"
+  },
+  {
+   "title": "Feed the cat",
+   "lead": "Now",
+   "time": "until 1:45 AM",
+   "say": "Now, until 1:45 AM: Feed the cat",
+   "color": null,
+   "link": "skylite:///event/e2"
+  },
+  {
+   "title": "Brunch",
+   "lead": "Now",
+   "time": "until 12:30 PM",
+   "say": "Now, until 12:30 PM: Brunch",
+   "color": null,
+   "link": "skylite:///event/e3"
+  }
+ ],
+ "states": [
+  {
+   "from": 1825552800,
+   "day": "Saturday, November 6",
+   "dayLink": "skylite:///calendar?day=2027-11-06",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 0,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-11-07",
+    "events": [
+     1,
+     2
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1825556400,
+   "day": "Saturday, November 6",
+   "dayLink": "skylite:///calendar?day=2027-11-06",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 3,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-11-07",
+    "events": [
+     1,
+     2
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1825560000,
+   "day": "Sunday, November 7",
+   "dayLink": "skylite:///calendar?day=2027-11-07",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 1,
+    "text": null
+   },
+   "allDay": [],
+   "running": [
+    4
+   ],
+   "later": [
+    2
+   ],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825565400,
+   "day": "Sunday, November 7",
+   "dayLink": "skylite:///calendar?day=2027-11-07",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 2,
+    "text": null
+   },
+   "allDay": [],
+   "running": [
+    5,
+    4
+   ],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825566300,
+   "day": "Sunday, November 7",
+   "dayLink": "skylite:///calendar?day=2027-11-07",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 2,
+    "text": null
+   },
+   "allDay": [],
+   "running": [
+    4
+   ],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825574400,
+   "day": "Sunday, November 7",
+   "dayLink": "skylite:///calendar?day=2027-11-07",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 2,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825603200,
+   "day": "Sunday, November 7",
+   "dayLink": "skylite:///calendar?day=2027-11-07",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 6,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825608600,
+   "day": "Sunday, November 7",
+   "dayLink": "skylite:///calendar?day=2027-11-07",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "over",
+    "label": null,
+    "event": null,
+    "text": "Nothing more today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825650000,
+   "day": "Monday, November 8",
+   "dayLink": "skylite:///calendar?day=2027-11-08",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825736400,
+   "day": "Tuesday, November 9",
+   "dayLink": "skylite:///calendar?day=2027-11-09",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825822800,
+   "day": "Wednesday, November 10",
+   "dayLink": "skylite:///calendar?day=2027-11-10",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825909200,
+   "day": "Thursday, November 11",
+   "dayLink": "skylite:///calendar?day=2027-11-11",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1825995600,
+   "day": "Friday, November 12",
+   "dayLink": "skylite:///calendar?day=2027-11-12",
+   "note": "As of Saturday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  }
+ ],
+ "chores": [
+  {
+   "from": 1825552800,
+   "note": "As of 10:00 PM",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1825560000,
+   "note": "As of Saturday",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1825650000,
+   "note": "As of Saturday",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1825736400,
+   "note": "As of Saturday",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1825822800,
+   "note": "As of Saturday",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1825909200,
+   "note": "As of Saturday",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1825995600,
+   "note": "As of Saturday",
+   "rows": [
+    {
+     "name": "Sam",
+     "mark": "S",
+     "color": "#F59E0B",
+     "done": 0,
+     "total": 1,
+     "say": "Sam: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  }
+ ]
+}

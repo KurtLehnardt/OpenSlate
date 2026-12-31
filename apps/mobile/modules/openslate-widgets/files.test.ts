@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SNAPSHOT_VERSION, TEST_WIDGET } from './index'
+import { SNAPSHOT_MAX_BYTES, SNAPSHOT_VERSION, TEST_WIDGET } from './index'
 
 /** The native files must be in git, and both sides of the shared file must agree. The rules on network and databases are in lib/no-cloud-code.test.ts. */
 const MODULE_DIR = import.meta.dirname
@@ -49,6 +49,11 @@ describe('openslate-widgets native files', () => {
     const pod = /s\.name\s*=\s*'(\w+)'/.exec(read('ios/OpenSlateWidgetFile.podspec'))![1]
     expect(pod).toBe('OpenSlateWidgetFile')
     expect(read('app.plugin.js')).toContain("const TARGET = 'OpenSlateWidgets'")
+  })
+
+  it('the builder, the writer and the reader have the same size limit', () => {
+    expect(SNAPSHOT_MAX_BYTES).toBe(64 * 1024)
+    for (const file of ['ios/WidgetFile.swift', 'target/WidgetReader.swift']) expect(read(file)).toContain('static let limit = 64 * 1024')
   })
 
   it('both sides have the same functions, and the module does nothing before iOS 17', () => {
