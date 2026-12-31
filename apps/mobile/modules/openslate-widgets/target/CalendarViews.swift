@@ -18,7 +18,11 @@ struct WidgetColors: DynamicProperty {
     return Color(.sRGB, red: Double(value >> 16 & 0xff) / 255, green: Double(value >> 8 & 0xff) / 255, blue: Double(value & 0xff) / 255)
   }
 
-  private var fullColor: Bool { mode == .fullColor }
+  /// False in StandBy and on the Lock Screen of an iPad, where iOS takes the background away: a colour chosen for it
+  /// could not be read there.
+  @Environment(\.showsWidgetContainerBackground) private var onBackground
+
+  private var fullColor: Bool { mode == .fullColor && onBackground }
   private func pick(_ light: String, _ dark: String, or other: Color) -> Color {
     fullColor ? Self.hex(scheme == .dark ? dark : light) ?? other : other
   }

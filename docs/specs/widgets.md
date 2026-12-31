@@ -1,6 +1,6 @@
 # Home Screen widgets: decision document and build plan
 
-Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`. Step W3, the writer, is in `lib/widgets/writer.ts`, `run.ts`, `load.ts` and `triggers.ts`; it has not run on a device either. The rest is a design. It needs no database migration and does not change what household sync sends.
+Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`. Step W3, the writer, is in `lib/widgets/writer.ts`, `run.ts`, `load.ts` and `triggers.ts`; it has not run on a device either. Step W4, the calendar widgets "Next event" and "Today", is in `modules/openslate-widgets/target/`; its looks were checked with pictures drawn in the simulator, not on a Home Screen. The rest is a design. It needs no database migration and does not change what household sync sends.
 
 Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `c0b3e8f2`. Outside facts were read on 2026-12-30 in the sources of section 13; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Names and events in the examples are invented.
 
@@ -82,7 +82,7 @@ App and extension are always installed together, so a different version can only
 | A good file, now before `until` | The state for now | After the last entry of the timeline (section 4.2) |
 | A good file, now after `until` (the app was not opened for a week) | "Open OpenSlate to update" | Not by itself. The app reloads the widget when it is opened |
 | No file: new installation, erase, no household yet | "Open OpenSlate to fill this widget" | The same |
-| Another `version`, broken JSON or a file over the limit | The same words as without a file | The same |
+| Another `version`, broken JSON, a file over the limit, without a state (as the one of the W1 test widget) or with an index into `events` that has no event | The same words as without a file | The same |
 | The file exists and cannot be read (before the first unlock after a restart) | A neutral placeholder without data | After one hour, and when the app is opened. Whether iOS asks earlier after the unlock is to be measured |
 
 Rule for versions: a new optional field keeps the number. A field that changes its meaning or goes away raises it. The Swift reader accepts exactly one number.
@@ -181,6 +181,7 @@ If only the time of writing differs (`builtAt`, the `from` of the first state an
 
 - Apple gives a widget that is looked at often about 40 to 70 refreshes a day. Reloads while the app is in the foreground do not count, nor do those after an action in the widget. Entries should be at least about five minutes apart, and a timeline should cover as much of the future as possible [1].
 - The timeline holds every state of the next 48 hours, at most 40 entries. After the last one WidgetKit asks again and gets the next part of the same file. That is one or two refreshes a day of our own, plus one for each write of Siri.
+- When the file ends within those 48 hours, its end is an entry of its own ("Open OpenSlate to update"), and the widget does not ask again. Otherwise it asks after the last entry, and never sooner than in an hour.
 - States that are closer together than five minutes become one: the last of them, at the time of the first. A group reaches five minutes from its first state, so a long row of short events does not become one. Nothing is joined to the first state of the file: it says what is true when the file is written. Later, an event of less than five minutes may never show as "Now". The builder does this in TypeScript. Midnight is never moved, so a change just before it stays a state of its own.
 - So midnight is right, and the start and end of an event are right to within five minutes, even if the app is not opened for days. iOS may show an entry a little late. How late is to be measured.
 
@@ -219,7 +220,7 @@ Only the app reads EventKit, with the permission it has, and only the calendars 
 | Widget | Sizes | Content | Tap |
 |---|---|---|---|
 | **Next event** | Small | Label ("Next", "Now", "Tomorrow"), title in up to three lines, time, colour bar | The event |
-| **Today** | Medium | Day, the card, up to two more lines (running first, then later), "+ 2 more" | Card and lines: the event. Elsewhere: the day in the calendar |
+| **Today** | Medium | Day, and beside each other the card and up to two more lines (running first, then later), "+ 2 more". With nothing left today the lines are those of the next day | Card and lines: the event. Elsewhere: the day in the calendar |
 | | Large (iPhone and iPad) | Day, all-day events, the card, running and later ones, then the first events of the next day that has any | The same |
 | **Chores** | Small | Up to three people with "2 of 5" | The chore wall |
 | | Medium, large | Up to four or eight rows: mark, name, bar, count; "Anyone" has its own row | A row: that person on the chore wall |
@@ -240,7 +241,8 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 | Everything is over | "Nothing more today", then "Tomorrow" with its first event |
 | Only all-day events | The all-day event in the place of the card (2.3). An event of several days says "Day 2 of 3" |
 | Several at the same time | The card as on Today, the rest as running or later lines |
-| Long title | Cut at the end with "…" by the layout, never the time |
+| Long title | Up to three lines on the small widget, two on a card and one in a list; then a little smaller (to 80 %), then cut at the end with "…". A time is never cut |
+| A calendar unread and no event to show | "Some calendars could not be loaded" stands where the card would be |
 | 12 or 24 hours | As chosen in the app. "Automatic" follows the device at the time of writing |
 | No chores today, no chores at all | "No chores today" |
 | All done | A check mark and "5 of 5", not only a colour |
@@ -248,10 +250,10 @@ Only routes that exist: `/event/<id>`, the external event routes from `routeForE
 
 ### 5.4 Looks
 
-- **Light and dark** follow iOS. WidgetKit draws both in advance. The app's own themes (Sepia, High Contrast, Pastel) are not copied: iOS can also take the background and the colours away. Event and member colours are the same as in the app.
+- **Light and dark** follow iOS. WidgetKit draws both in advance. The colours are those of the app's Light and Dark themes (a test compares them), so an event without a colour of its own has a near-black or near-white bar. The other themes (Sepia, High Contrast, Pastel) are not copied: iOS can also take the background and the colours away. Event and member colours are the same as in the app.
 - **Tinted and clear** (iOS 18 and 26): iOS removes the background and draws everything in white or one tint [7]. So the bar and the avatar are marked with `widgetAccentable`, the name is always written, and progress is always also a number. Nothing is said by colour alone.
 - **Background:** `containerBackground(for: .widget)`, which iOS 17 requires [6].
-- **Dynamic Type:** system text styles, no fixed sizes. When the text grows, a widget shows fewer rows and a larger "+ 4 more", and the time stays whole. The app's own text size setting does not apply.
+- **Dynamic Type:** system text styles, no fixed sizes. When the text grows, a widget shows fewer rows and a larger "+ 4 more", and the time stays whole. Lines are left out first; when what must stay still does not fit, the text stops growing. So the large widget grows the most, and the small and medium ones little. With nothing left today, the next day stays before the text grows. The app's own text size setting does not apply.
 - **VoiceOver:** each row is one element and reads `say`. The bar, the mark and the colour are hidden from it. Each row says that it opens the event or the chore wall.
 
 ### 5.5 Ticking a chore in the widget: a later step
@@ -275,7 +277,7 @@ Leaving out the Lock Screen sizes is not enough. iOS can also show a small Home 
 |---|---|
 | **Data Protection entitlement of the extension, `NSFileProtectionComplete`** | Chosen. "WidgetKit hides widget content when the device is locked", and the widgets are not offered on a Mac [3] |
 | `privacySensitive(_:)` on titles, names and counts | Added as a second layer. Alone it is not enough: iOS then shows the content on a locked device unless the person turns that off in Settings [3] |
-| `disfavoredLocations(_:for:)` for the Lock Screen, StandBy and CarPlay | Added. It only moves the widget down in the gallery and forbids nothing [4] |
+| `disfavoredLocations(_:for:)` for the Lock Screen, StandBy and CarPlay (the last from iOS 26) | Added. It only moves the widget down in the gallery and forbids nothing [4] |
 | `containerBackgroundRemovable(false)` | Not used. It would keep the widgets out of StandBy and the iPad Lock Screen [6], but the entitlement already hides them there |
 
 The price: a phone in StandBy or in CarPlay shows an empty widget while it is locked. That is the safe side, and a person can be given the choice later (L3). There is already such a switch for Siri, `commands.outLoud`. A device **without a passcode** has no such protection, as for Siri.
@@ -317,8 +319,8 @@ In `PRIVACY.md` and `docs/privacy-policy.md` (identical, a test checks it), in t
 | Builder | Plain TypeScript with an invented household: states equal `buildAgenda` at every instant (also at random ones between them), both clock changes, midnight, events of several days, five-minute rule, partial calendars, size limits, every link readable, only allowed fields | Yes |
 | Writer | Fake file and fake clock: pause, newest run wins, no write without a change, erase during a write, a write that hangs or lands late, busy lock, no household, no group | Yes |
 | Shared fixtures | `modules/openslate-widgets/fixtures/*.json`: `<name>.input.json` (a short description of an invented household) and `<name>.snapshot.json` (the file itself). The TypeScript test builds each file from its input and compares. The Swift test reads the same files and prints what it would show at given instants; the expected text lies beside them | The TypeScript half |
-| Swift reader | Foundation only, compiled and run with `swiftc` by a vitest file, as `modules/openslate-commands/bridge.test.ts` does it. Good, broken, too large, other version, missing, past the end | No, only on a Mac. CI has none. Without `swiftc` the test is skipped and says so |
-| Swift views | `xcrun swiftc -typecheck` against the simulator SDK with target iOS 17.0, as in `intents.test.ts` | No, only on a Mac |
+| Swift reader, timeline and lines of each size | Foundation only, compiled and run with `swiftc` by a vitest file, as `modules/openslate-commands/bridge.test.ts` does it. Good, broken, too large, other version, missing, past the end; the printed text of each fixture is `fixtures/<name>.shown.txt` | No, only on a Mac. CI has none. Without `swiftc` the test is skipped and says so |
+| Swift views | `xcrun swiftc -typecheck` against the simulator SDK with target iOS 17.0, as in `intents.test.ts`. Pictures of them on demand: `WIDGET_PICTURES=<folder>` with a booted simulator (`pictures/Pictures.swift`) | No, only on a Mac |
 | Plugin | On the project template of the installed Expo, with Expo's own compiler: with the flag target, phases, dependency, settings, entitlements, versions; run twice gives one target; without the flag the project is the same byte for byte | Yes |
 | Static rules | Files are in git, no network, no CloudKit, no EventKit, no log of content. From W2 on, when the words exist in TypeScript: fixed Swift sentences equal those | Yes |
 | Install script | `lib/ios-install-checks.test.ts` runs the functions of `scripts/ios-install-checks.sh` on made-up files, with a stand-in for `codesign` | The order of the calls. The functions need `plutil`, so only on a Mac |
@@ -348,13 +350,13 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 - **Must hold:** the build runs after the pause of section 4.1 and never during the return to the foreground, because it takes longer on a tablet than a frame. Without the native module nothing is built. One bad event (an unreadable time or title, a route that fails) must not lose the whole file.
 - **To be measured:** each build leaves one line in `Documents/calendar-trace.log`: `widgets ms=… events=… bytes=…`. `ms` is the time on the JavaScript thread from the events as they were read to the comparison with the old file: the conversion of the events, the build, and reading the old file's JSON. Reading the calendars is not in it; the lines `device.list` and `ics.feed` of the same log say that. To be read on the wall iPad with the time format on "Automatic".
 - **Accepted when:** the writer tests pass, a test proves that erase removes the file or tells the person, and a test that counts proves that a build without widgets reads, starts and subscribes to nothing.
-- **On a device:** the test widget shows the time of the last write. It moves after an event is added, after a Siri or Shortcuts command with the app closed, and at midnight on the wall iPad. After Erase all data it says "Open OpenSlate to fill this widget" (on a test device only).
+- **On a device** (with the test widget of W1; since W4 look at the calendar widgets): the widget shows what the last write put into the file. It changes after an event is added, after a Siri or Shortcuts command with the app closed, and at midnight on the wall iPad. After Erase all data it says "Open OpenSlate to fill this widget" (on a test device only).
 
 ### W4. Next event and Today (sonnet, high; opus if the first review finds a fault in the timeline)
 
 - **Does:** the Swift reader, the timeline and the two widgets. The test widget goes away.
 - **Must hold:** an index into `events` can appear twice in one list (two events that read the same share a line), so it is no SwiftUI `id`. A link can carry the UID of an event from a feed, which is text from outside: it is used as a URL and never shown.
-- **Accepted when:** the Swift tests pass on a Mac and their output is in the pull request; pictures of every size in light, dark, tinted, clear and with the largest text.
+- **Accepted when:** the Swift tests pass on a Mac and their output is in `fixtures/`; pictures of every size in light, dark, tinted, clear and with the largest text. The tinted and clear pictures of the simulator only imitate iOS (white content over a colour or a wallpaper).
 - **On both devices:** an event starts and ends without opening the app; midnight; one day without the app shows "As of"; all taps from a closed and an open app; VoiceOver; memory in Xcode.
 
 ### W5. Chores (sonnet, high)
