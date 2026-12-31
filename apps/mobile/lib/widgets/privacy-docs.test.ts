@@ -41,7 +41,7 @@ describe('the code behind these sentences', () => {
   })
 
   it('only the writer writes it, and nothing that makes it can send it', () => {
-    for (const name of ['writer', 'run', 'load', 'triggers', 'snapshot', 'background-time']) {
+    for (const name of ['writer', 'run', 'load', 'triggers', 'snapshot', 'background-time', 'calendar-memory']) {
       const text = read(`apps/mobile/lib/widgets/${name}.ts`)
       expect(text.includes('native.write('), name).toBe(name === 'writer')
       expect(text, name).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|expo\/fetch|Share\./)

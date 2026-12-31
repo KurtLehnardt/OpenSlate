@@ -21,7 +21,7 @@ export const MIN_WAIT_MS = 60_000
 export const RETRY_MS = 5 * 60_000
 /**
  * So often in a row is a calendar that could not be read tried again by itself. One that never answers must not be read all
- * day. After that a change, the clock, a leave or a return reads it again, as they do anyway.
+ * day. After that a change, the clock or a return reads it again, as they do anyway.
  */
 export const PARTIAL_TRIES = 3
 
