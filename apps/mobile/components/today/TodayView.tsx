@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ScrollView, TouchableOpacity, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -67,16 +67,18 @@ interface TodayViewProps {
   tileSettings: TodayTileSettings
   /** The header has the button to More, which has no tab on this device. */
   more: boolean
+  /** What stands above the date and scrolls with the page, on an iPhone. */
+  above?: ReactNode
 }
 
 /** The Today screen: date and time, the household's day and the tiles (docs/specs/today-screen.md). */
-export function TodayView({ tileSettings, more }: TodayViewProps) {
+export function TodayView({ tileSettings, more, above }: TodayViewProps) {
   const clock = useNewTodayClock()
   const { tiles, leftOut } = useShownTiles(tileSettings, clock)
   // The agenda is read and drawn in a part of its own: what goes wrong there leaves the date and the tiles.
   return (
-    <PartBoundary scope="today-agenda" Watch={TodayRetry} fallback={<WithoutAgenda clock={clock} tiles={tiles} more={more} />}>
-      <WithAgenda clock={clock} tiles={tiles} more={more} leftOut={leftOut} />
+    <PartBoundary scope="today-agenda" Watch={TodayRetry} fallback={<WithoutAgenda clock={clock} tiles={tiles} more={more} above={above} />}>
+      <WithAgenda clock={clock} tiles={tiles} more={more} above={above} leftOut={leftOut} />
     </PartBoundary>
   )
 }
@@ -85,22 +87,23 @@ interface PageProps {
   clock: TodayClock
   tiles: readonly TodayTile[]
   more: boolean
+  above?: ReactNode
 }
 
-function WithAgenda({ clock, tiles, more, leftOut }: PageProps & { leftOut?: ShownTile['leftOut'] }) {
+function WithAgenda({ clock, tiles, more, above, leftOut }: PageProps & { leftOut?: ShownTile['leftOut'] }) {
   const { today, content } = useTodayAgenda(clock, leftOut)
-  return <TodayPage clock={clock} tiles={tiles} more={more} today={today} content={content} />
+  return <TodayPage clock={clock} tiles={tiles} more={more} above={above} today={today} content={content} />
 }
 
 const BROKEN = { state: 'broken' } as const
 
 /** The page with a line where the agenda would be. It reads no event. */
-function WithoutAgenda({ clock, tiles, more }: PageProps) {
+function WithoutAgenda({ clock, tiles, more, above }: PageProps) {
   useClockRuns(clock)
-  return <TodayPage clock={clock} tiles={tiles} more={more} today={useHouseholdToday()} content={BROKEN} />
+  return <TodayPage clock={clock} tiles={tiles} more={more} above={above} today={useHouseholdToday()} content={BROKEN} />
 }
 
-function TodayPage({ clock, tiles, more, today, content }: PageProps & { today: string; content: TodayAgenda | typeof BROKEN }) {
+function TodayPage({ clock, tiles, more, above, today, content }: PageProps & { today: string; content: TodayAgenda | typeof BROKEN }) {
   const router = useRouter()
   const { colors } = useAppTheme()
   const { formatHHmm } = useTimeFormat()
@@ -141,7 +144,7 @@ function TodayPage({ clock, tiles, more, today, content }: PageProps & { today: 
   const footer = metrics.footerHeight + 1
   const tilesHeight = hasTiles ? (heights.get(TILES_KEY) ?? 0) : 0
   const tilesBelow = !wide && hasTiles ? tilesHeight + metrics.gap : 0
-  // Higher than planned with the forecast on a line below the date.
+  // Higher than planned with the forecast on a line below the date, and by what stands above it.
   const headerHeight = heights.get(HEADER_KEY) ?? metrics.headerHeight
   const available = height - metrics.top - headerHeight - metrics.gap - metrics.gap - footer - tilesBelow - bottom
 
@@ -150,7 +153,7 @@ function TodayPage({ clock, tiles, more, today, content }: PageProps & { today: 
     () => agenda && agendaView({ agenda, metrics, width: agendaWidth, available, measured: heights, withTiles: hasTiles, unread: isUnread, formatHHmm }),
     [agenda, metrics, agendaWidth, available, heights, hasTiles, isUnread, formatHHmm]
   )
-  const scroll = view ? view.scroll : metrics.form === 'narrow'
+  const scroll = view ? view.scroll : metrics.form === 'narrow' || above !== undefined
   // Tiles beside the agenda that are higher than the screen leaves them make the page scroll, so that none is cut. The
   // agenda keeps the height of the screen, and its footer stays where it was.
   const tall = tileColumnRoom({ ...metrics, headerHeight }, height, bottom, tilesHeight)
@@ -178,6 +181,7 @@ function TodayPage({ clock, tiles, more, today, content }: PageProps & { today: 
     <View style={{ flex: 1, backgroundColor: colors.background }} onLayout={onLayout}>
       <TodayToasts>
         <ScrollView
+          testID="today-page"
           style={{ flex: 1 }}
           scrollEnabled={scroll || over > 0}
           contentContainerStyle={[
@@ -187,6 +191,10 @@ function TodayPage({ clock, tiles, more, today, content }: PageProps & { today: 
           ]}
         >
           <View onLayout={measure(HEADER_KEY)}>
+            {above === undefined ? null : (
+              // From edge to edge, with the page's own space below it: without a card this takes no room.
+              <View style={{ marginTop: -metrics.top, marginHorizontal: -metrics.side, paddingBottom: metrics.top }}>{above}</View>
+            )}
             <PartBoundary scope="today-header" Watch={TodayRetry} fallback={<WithoutHeader styles={styles} more={more} />}>
               <TodayHeader clock={clock} today={today} metrics={metrics} width={pageWidth} styles={styles} withMore={more} />
             </PartBoundary>

@@ -400,6 +400,47 @@ describe('More can be reached whatever fails', () => {
   })
 })
 
+describe('a Siri card and the notice', () => {
+  /** The labels inside the page that scrolls, in their order. */
+  const inPage = (app: App) => Array.from(app.screen.getByTestId('today-page').querySelectorAll('[aria-label]')).map((el) => el.getAttribute('aria-label')!)
+  const said = '00000000-0000-4000-8000-000000000001'
+  async function withBoth(device: RenderAppOptions['device']) {
+    const queue = fakeQueue()
+    queue.put(said, JSON.stringify({ version: 1, id: said, command: { kind: 'grocery.add', items: 'milk' }, createdAt: '2026-11-22T14:00:00Z', timeZone: 'America/New_York', source: 'siri', locked: true, voiceOnly: null }))
+    const app = await open(phone('shared'), { device })
+    app.allowConsoleError(/could not be shown|cannot be shown|The above error/)
+    const { startCommandRuntime } = await import('../../components/commands/commandRuntime')
+    const stop = startCommandRuntime(queue as unknown as CommandsModule)
+    await app.waitForIdle()
+    expect([app.screen.has('Add milk?'), app.screen.queryByTestId('today-notice') !== null]).toEqual([true, true])
+    return { app, stop }
+  }
+
+  it.each([
+    ['the page', false],
+    ['a page that cannot be drawn', true],
+  ])('on an iPhone they scroll with %s, so that they cannot push the button to More off the screen', async (_, fails) => {
+    broken.page = fails
+    const { app, stop } = await withBoth('iphone')
+    const labels = inPage(app)
+    const order = ['Discard', 'Keep Today', 'More'].map((label) => labels.indexOf(label))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(order).not.toContain(-1)
+    await app.press('Keep Today')
+    await app.press('Discard')
+    expect(inPage(app)).toContain('More')
+    // Said once, also when a part of the page was drawn again.
+    expect(app.natives.announcements.filter((text) => text === NOTICE)).toHaveLength(1)
+    stop()
+  })
+
+  it('on an iPad they stay above the page', async () => {
+    const { app, stop } = await withBoth('ipad')
+    for (const label of ['Discard', 'Keep Today']) expect(inPage(app)).not.toContain(label)
+    stop()
+  })
+})
+
 describe('an Android device', () => {
   it.each(['shared', 'personal'] as const)('mode %s, whatever is stored: five tabs with More, the calendar, and no notice', async (mode) => {
     const { Platform } = await import('react-native')

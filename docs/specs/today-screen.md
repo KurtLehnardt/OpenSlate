@@ -212,6 +212,7 @@ A notification or a deep link still opens its own target. The start screen only 
 - If reading the settings fails, the app opens on the calendar.
 - On an iPhone with Today on, the More tab is hidden with `href: null` but stays registered, so all `/(tabs)/more` links keep working. The More screen then shows a back button to Today.
 - The button to More stands in the header. It needs nothing that was read, and it is also there when the header or the whole page could not be drawn, because on such an iPhone there is no other way to the settings. Its place is decided for the widest day of the year (`moreBelowDate` in `lib/today/layout.ts`), so it does not move from one day to the next.
+- On an iPhone the notice and the card of what was said to Siri scroll with the page, above the date. On its side with the largest text they could otherwise push the button to More off the screen. On an iPad they stand above the page, as before.
 - An iPhone reads the settings of Today in one statement, together with the household, and nowhere else. The household's own settings are one statement instead of two for that, so an iPhone without Today reads no more than before and draws nothing more.
 
 ## 6. Settings
