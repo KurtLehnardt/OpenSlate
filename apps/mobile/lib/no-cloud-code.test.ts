@@ -1530,7 +1530,7 @@ describe('the widgets have one source, the file of the app', () => {
   const reader = `${WIDGETS_DIR}/target/WidgetReader.swift`
 
   it('finds the Swift files of the extension and of the module', () => {
-    expect(Object.keys(swift)).toEqual(expect.arrayContaining([reader, `${WIDGETS_DIR}/target/TestWidget.swift`, `${WIDGETS_DIR}/ios/WidgetFile.swift`]))
+    expect(Object.keys(swift)).toEqual(expect.arrayContaining([reader, `${WIDGETS_DIR}/target/CalendarWidgets.swift`, `${WIDGETS_DIR}/ios/WidgetFile.swift`]))
   })
 
   it('passes on the clean tree', () => {

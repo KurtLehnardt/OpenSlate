@@ -1,0 +1,17 @@
+at +0 s
+ Thursday, May 13
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-13
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +30000 s
+ Friday, May 14 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-14
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+at +116400 s
+ Saturday, May 15 [As of Thursday]
+ small: (Nothing planned today) -: - -> skylite:///calendar?day=2027-05-15
+ medium: (Nothing planned today) +0
+ large: (Nothing planned today) +0
+again: +116400 s
+at the end of the file: Open OpenSlate to update

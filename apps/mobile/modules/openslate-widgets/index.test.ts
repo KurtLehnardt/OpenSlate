@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TEST_WIDGET, WIDGET_KINDS, widgetFileModule } from './index'
+import { WIDGET_KINDS, widgetFileModule } from './index'
 
 /** What the writer does with the native module is in lib/widgets/writer.test.ts and lib/widgets/run.test.ts. */
 describe('the native side of the widgets', () => {
@@ -7,7 +7,7 @@ describe('the native side of the widgets', () => {
     expect(widgetFileModule()).toBeNull()
   })
 
-  it('the test widget shows the time of each write, whatever part of the file is new', () => {
-    expect(WIDGET_KINDS.everyWrite).toEqual([TEST_WIDGET])
+  it('the calendar widgets are drawn again only when the calendar part of the file changed', () => {
+    expect(WIDGET_KINDS).toEqual({ calendar: ['OpenSlateNextEvent', 'OpenSlateToday'], chores: [], everyWrite: [] })
   })
 })

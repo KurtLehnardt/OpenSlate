@@ -1,0 +1,22 @@
+{
+  "now": "2027-05-13T13:10",
+  "timezone": "America/New_York",
+  "members": [
+    { "id": "m1", "name": "Mia", "color": "#EC4899" },
+    { "id": "m2", "name": "Leo", "color": "#10B981" }
+  ],
+  "events": [
+    { "id": "a1", "title": "Spirit week with a very long name that nobody can read at once", "start": "2027-05-12", "end": "2027-05-14" },
+    { "id": "a2", "title": "Library books back", "start": "2027-05-13", "members": ["m1"] },
+    { "id": "e1", "title": "Swimming lesson", "start": "2027-05-13T13:00", "end": "2027-05-13T14:00", "members": ["m2"] },
+    { "id": "e2", "title": "Parent and teacher conference about the science fair project", "start": "2027-05-13T14:30", "end": "2027-05-13T15:00", "members": ["m1"] },
+    { "id": "e3", "title": "Football", "start": "2027-05-13T16:30", "end": "2027-05-13T17:30", "members": ["m1"] },
+    { "id": "e4", "title": "Piano", "start": "2027-05-13T18:00", "end": "2027-05-13T18:30", "members": ["m2"] },
+    { "id": "e5", "title": "Dinner with the neighbours", "start": "2027-05-13T19:00", "end": "2027-05-13T20:30" },
+    { "id": "e6", "title": "Bins out", "start": "2027-05-13T21:00" },
+    { "id": "e7", "title": "Dentist", "start": "2027-05-14T09:00", "end": "2027-05-14T09:30", "members": ["m2"] },
+    { "id": "e8", "title": "Choir", "start": "2027-05-14T15:00", "end": "2027-05-14T16:00", "members": ["m1"] },
+    { "id": "e9", "title": "Movie night", "start": "2027-05-14T19:00", "end": "2027-05-14T21:00" }
+  ],
+  "tasks": []
+}

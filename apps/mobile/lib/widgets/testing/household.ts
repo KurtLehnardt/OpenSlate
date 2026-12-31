@@ -78,7 +78,8 @@ export function eventOf(e: EventDescription, members: readonly MemberDescription
     const start = allDay ? day(e.start, false) : new Date(instant(e.start, zone))
     const end = allDay ? day(e.end ?? e.start, true) : new Date(e.end ? instant(e.end, zone) : start.getTime())
     const external: ExternalEvent = {
-      key: `${e.source}:c1:${e.eventId ?? e.id}:${start.toISOString()}`,
+      // The same on every computer: a whole day starts at another instant in each time zone of the machine.
+      key: `${e.source}:c1:${e.eventId ?? e.id}:${allDay ? `${e.start}T00:00:00.000Z` : start.toISOString()}`,
       sourceKind: e.source,
       sourceId: 'c1',
       sourceName: e.calendar ?? 'Calendar',
