@@ -443,8 +443,8 @@ describe('a Siri card and the notice', () => {
 
 describe('an Android device', () => {
   it.each(['shared', 'personal'] as const)('mode %s, whatever is stored: five tabs with More, the calendar, and no notice', async (mode) => {
-    const { Platform } = await import('react-native')
-    const os = vi.spyOn(Platform, 'OS', 'get').mockReturnValue('android')
+    const { Platform } = (await import('react-native')) as unknown as { Platform: { OS: string } }
+    Platform.OS = 'android'
     try {
       const app = await open(phone(mode, { show: true, start: true }))
       expect([at(app), tabs(), app.screen.has(NOTICE)]).toEqual(['/calendar', OLD_FIVE, false])
@@ -457,7 +457,7 @@ describe('an Android device', () => {
       await app.navigate('/settings/today')
       expect([app.screen.has('The Today screen is not available on this device yet.'), app.screen.queryByLabel('Show Today')]).toEqual([true, null])
     } finally {
-      os.mockRestore()
+      Platform.OS = 'ios'
     }
   })
 })
