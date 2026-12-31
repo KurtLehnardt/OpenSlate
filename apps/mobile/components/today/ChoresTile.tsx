@@ -12,7 +12,7 @@ import { useTasksQuery, type TaskWithCompletions } from '../../hooks/queries/use
 import { useImpatient } from '../../hooks/useTodayAgenda'
 import { memberInitial } from '../../lib/member-avatar'
 import type { WallColumn } from '../../lib/task-wall'
-import { CHORE_GAP, choreColumns, choreCount, choreRows, choreWallHref, inPairs } from '../../lib/today/chores'
+import { CHORE_GAP, choreColumns, choreCount, choreRows, choreWallHref, inPairs, NO_CHORES_TODAY } from '../../lib/today/chores'
 import { TILE_EDGE, type TodayMetrics } from '../../lib/today/layout'
 import { MIN_TAP_TARGET, readableOnLoose, useAppTheme } from '../../theme'
 import { MemberAvatar } from '../household/MemberAvatar'
@@ -22,7 +22,6 @@ import { TileCard, TileHeading, TileOpen, tileText, TileUnread, TileWaiting, use
 import { TodayText } from './TodayText'
 
 const LABEL = 'Chores'
-const NONE_TODAY = 'No chores today'
 const HINT = 'Opens the chore wall'
 const SHOWN = {}
 const howMany = (tasks: TaskWithCompletions[]) => tasks.length
@@ -127,8 +126,8 @@ function ChoresTileView({ today, metrics, width }: TileProps) {
         ) : !columns ? (
           <TileWaiting metrics={metrics} what="chores" />
         ) : (
-          <TileOpen metrics={metrics} label={NONE_TODAY} hint={HINT} onPress={() => open()}>
-            <TodayText style={[tileText(metrics.size.message), styles.strong]}>{NONE_TODAY}</TodayText>
+          <TileOpen metrics={metrics} label={NO_CHORES_TODAY} hint={HINT} onPress={() => open()}>
+            <TodayText style={[tileText(metrics.size.message), styles.strong]}>{NO_CHORES_TODAY}</TodayText>
           </TileOpen>
         )}
       </TileCard>

@@ -28,6 +28,7 @@
 import type { MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 import { avatarValue } from '../member-avatar'
+import { clusters } from '../graphemes'
 import { MEMBER_COLORS } from '../member-colors'
 import { hasAdminAccessNow } from '../pin-guard'
 
@@ -63,19 +64,11 @@ const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\u115F\u1160\u3164\uFFA0\u2800
 const JOINERS = '\u200C\u200D'
 const FORMAT_OR_SPACE = /^[\p{Cf}\s]$/u
 const NOT_VISIBLE = /^[\s\p{Z}\p{M}\u200C\u200D]*$/u
-/** A cluster continues on these: marks, variation selectors, joiners, skin tones, tags. */
-// eslint-disable-next-line no-misleading-character-class -- the joiner and skin-tone code points are listed on purpose
-const EXTEND = /^[\p{M}\u200C\u200D\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]$/u
-const REGIONAL = /^[\u{1F1E6}-\u{1F1FF}]$/u
-
 type Segmenter = { segment(s: string): Iterable<unknown> }
 
 /**
  * Number of user-perceived characters. Intl.Segmenter when the runtime has it
- * (V8 does; Hermes may not), otherwise an approximation: a combining mark,
- * variation selector, joiner or skin-tone modifier joins the previous
- * character, the character after a joiner joins it, and regional indicators
- * pair up into flags.
+ * (V8 does; Hermes may not), otherwise the approximation of lib/graphemes.ts.
  */
 export function graphemeCount(text: string): number {
   const Seg = (Intl as unknown as { Segmenter?: new (l?: string, o?: { granularity: string }) => Segmenter }).Segmenter
@@ -88,16 +81,7 @@ export function graphemeCount(text: string): number {
       // fall through to the approximation
     }
   }
-  let n = 0
-  let afterJoiner = false
-  let regional = 0
-  for (const ch of text) {
-    const joins = afterJoiner || EXTEND.test(ch) || (REGIONAL.test(ch) && regional % 2 === 1)
-    regional = REGIONAL.test(ch) ? regional + 1 : 0
-    afterJoiner = ch === '\u200D'
-    if (!joins) n++
-  }
-  return n
+  return clusters(text).length
 }
 
 /** True when `name` has an invisible character; a joiner counts only when it is not between two ordinary characters. */

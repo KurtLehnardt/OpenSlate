@@ -6,7 +6,7 @@ import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
 import type { AgendaCard as Card } from '../../lib/today/agenda'
 import type { TodayClock } from '../../lib/today/clock'
 import { MAX_AVATARS } from '../../lib/today/layout'
-import { cardDetail, cardSentence, nextLabel, untilText } from '../../lib/today/words'
+import { calmText, cardDetail, cardSentence, nextLabel, untilText } from '../../lib/today/words'
 import { useAppTheme } from '../../theme'
 import { linesOf, type AgendaPart } from './AgendaRows'
 import type { TodayStyles } from './styles'
@@ -73,7 +73,7 @@ export const AgendaCard = memo(function AgendaCard({ card, clock, today, hasAllD
           importantForAccessibility="no"
         />
         <TodayText style={styles.calmTitle}>
-          {card.kind === 'over' ? 'Nothing more today' : hasAllDay ? 'Nothing else today' : 'Nothing planned today'}
+          {calmText(card.kind, hasAllDay)}
         </TodayText>
       </View>
     )

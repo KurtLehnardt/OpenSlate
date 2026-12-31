@@ -4,6 +4,7 @@
  * does not know gives no picture, and is never shown as text or opened as an
  * address. Pure, with no react-native import.
  */
+import { clusters } from './graphemes'
 import { taskPicture } from './task-picture'
 
 const EMOJI_PREFIX = 'emoji:'
@@ -40,7 +41,8 @@ export function avatarValue(emoji: string): string | null {
 
 /** The letter in the circle of a member with no picture. */
 export function memberInitial(name: string): string {
-  return (name.trim()[0] ?? '?').toUpperCase()
+  // A whole character: half of an emoji is not text, and a file with one in it cannot be read (lib/widgets).
+  return (clusters(name.trim())[0] ?? '?').toUpperCase()
 }
 
 export interface AvatarChoice {
