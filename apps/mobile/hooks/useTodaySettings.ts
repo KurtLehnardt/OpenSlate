@@ -95,6 +95,8 @@ function useChangeTodayDevice() {
       queryClient.setQueryData<TodayDevice>(TODAY_DEVICE_KEY, (was) => was && change(was))
       try {
         await write()
+        // Nothing was known to change, and a value that was stored already tells nobody: then it is read here.
+        if (!before) queryClient.setQueryData(TODAY_DEVICE_KEY, await loadTodayDevice(await getDb(), { isPad: isPadDevice() }))
       } catch (err) {
         logError('today', err, { op: 'save' })
         // An iPhone does not read it again by itself (useTodaySettings).

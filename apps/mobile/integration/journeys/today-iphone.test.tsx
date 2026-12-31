@@ -331,6 +331,51 @@ describe('switching', () => {
   })
 })
 
+describe('a part of Today that failed, and then a change of any setting', () => {
+  /** Today is in front with a part that cannot be drawn, a setting changes, and somebody leaves Today and comes back. */
+  async function failedAndBack(): Promise<App> {
+    broken.header = true
+    const app = await open(phone('shared'))
+    app.allowConsoleError(/could not be shown|cannot be shown|The above error/)
+    const { KV_KEYS, kvSet } = await import('../../lib/db/kv')
+    const { getDb } = await import('../../lib/db/client')
+    await act(async () => kvSet(await getDb(), KV_KEYS.backupIncludePhotos, '1'))
+    await app.waitForIdle()
+    await app.press('Calendar tab')
+    await app.press('Today tab')
+    return app
+  }
+
+  it('Today keeps its tab and its button, and can be switched off and on', async () => {
+    const app = await failedAndBack()
+    expect([at(app), tabs(), app.screen.queryByLabel('More') !== null]).toEqual(['/today', NEW_FIVE, true])
+    await app.navigate('/settings/today')
+    expect(checked(app, 'Show Today')).toBe('true')
+    await app.press('Show Today')
+    expect(checked(app, 'Show Today')).toBe('false')
+    await app.press('Show Today')
+    expect(checked(app, 'Show Today')).toBe('true')
+    await app.press('Show Today')
+    await app.press('Back')
+    expect([at(app), tabs()]).toEqual(['/calendar', OLD_FIVE])
+  })
+
+  it('a tap on the switch takes effect also when that is what is stored already', async () => {
+    const app = await open(phone('personal', { show: true }))
+    await app.navigate('/settings/today')
+    // What the app knew about this device is gone, whatever took it away.
+    await act(async () => {
+      for (const client of app.natives.queryClients) client.getQueryCache().find({ queryKey: ['today-device'] })!.reset()
+    })
+    await app.waitForIdle()
+    expect(checked(app, 'Show Today')).toBe('false')
+    await app.press('Show Today')
+    expect(checked(app, 'Show Today')).toBe('true')
+    await app.press('Back')
+    expect(tabs()).toEqual(NEW_FIVE)
+  })
+})
+
 describe('More can be reached whatever fails', () => {
   it.each([
     ['the date', 'header', 'The date could not be shown.'],
