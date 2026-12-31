@@ -16,7 +16,8 @@ export function TodayRetry({ retry }: { retry: () => void }) {
   const queryClient = useQueryClient()
   const again = useCallback(() => {
     // A failed part reads nothing, so a change does not read its data again: what was read before the change is dropped.
-    queryClient.removeQueries({ type: 'inactive', predicate: (query) => query.state.isInvalidated })
+    // Only what nobody watches: a query that is watched and switched off (useTodaySettings on an iPhone) is "inactive" too.
+    queryClient.removeQueries({ predicate: (query) => query.state.isInvalidated && query.getObserversCount() === 0 })
     retry()
   }, [queryClient, retry])
 

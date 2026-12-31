@@ -287,6 +287,26 @@ export function tileColumnRoom(metrics: TodayMetrics, height: number, bottom: nu
   return { room, over: tilesHeight > room + 0.5 ? tilesHeight - room : 0 }
 }
 
+/** The button to More on an iPhone: its word, and its sizes before text scaling. The button is at least 44 high. */
+export const MORE_WORD = 'More'
+export const MORE_BUTTON = { icon: 22, text: 17, gap: 6, padding: 12 }
+/** Between the date and what stands beside it. */
+export const HEADER_GAP = 16
+
+/** What the button takes from the date, with the gap before it. */
+export const moreButtonRoom = (factor: number): number =>
+  HEADER_GAP + 2 * MORE_BUTTON.padding + MORE_BUTTON.gap + (MORE_BUTTON.icon + textWidth(MORE_WORD, MORE_BUTTON.text)) * factor
+
+/** The widest day of the year in the shortest form of the date. */
+export const WIDEST_DATE = 'Mon, May 22'
+
+/**
+ * Whether the button goes on a line of its own below the date, because beside it not even the shortest form fits. It is
+ * decided for the widest day of the year, so that the button does not move from one day to the next.
+ */
+export const moreBelowDate = ({ factor, dateSize }: Pick<TodayMetrics, 'factor' | 'dateSize'>, width: number): boolean =>
+  textWidth(WIDEST_DATE, dateSize) > width - moreButtonRoom(factor)
+
 /** A tile card's edge, a button's side padding and the space beside an icon. */
 export const TILE_EDGE = { border: 1, buttonPadding: 20, iconGap: 6 }
 

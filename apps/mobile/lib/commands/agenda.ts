@@ -122,7 +122,8 @@ export const agendaRead: Handler<null, Found, CollectedEvents> = {
     // As on the Today screen: what the dinner tile shows is not in the agenda. A device without that screen has no tile, and
     // its calendar shows the dinner.
     const dinner = dinnerOf(settings)
-    const tile = showsToday(await loadTodayDevice(db, { isPad })) && tileOn(await loadTodayTiles(db), 'dinner') && !dinner.hidden
+    // Siri is on iPads and iPhones only.
+    const tile = showsToday(await loadTodayDevice(db, { isPad, os: 'ios' })) && tileOn(await loadTodayTiles(db), 'dinner') && !dinner.hidden
     const isDinner = tile ? dinnerEvents({ name: dinner.name, time: mealSlotTime(settings, 'dinner'), timezone }) : () => false
     return { agenda: buildAgenda(events.filter((e) => !isDinner(e)), at, zone), partial: external.partial, format: await loadTimeFormat(db) }
   },

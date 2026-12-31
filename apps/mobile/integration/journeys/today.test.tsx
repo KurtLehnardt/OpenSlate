@@ -235,11 +235,9 @@ describe('the switch', () => {
     expect([app.route().pathname, tabs()]).toEqual(['/calendar', FIVE])
   })
 
-  it('an iPhone is not offered it, whatever is stored', async () => {
-    const app = await renderApp({ seed: family(PLANNED), now: AFTERNOON, device: 'iphone' })
+  it('an iPhone that did not turn it on: five tabs, and a link to it opens the calendar', async () => {
+    const app = await renderApp({ seed: family(PLANNED, false), now: AFTERNOON, device: 'iphone' })
     expect([app.route().pathname, tabs()]).toEqual(['/calendar', FIVE])
-    await app.navigate('/settings/menu/display')
-    expect(app.screen.queryByLabel('Today screen')).toBeNull()
     await app.openLink('/today')
     expect(app.route().pathname).toBe('/calendar')
   })

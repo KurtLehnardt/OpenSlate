@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { dayKeyForms } from '../dates'
 import { RAIL_WIDTH } from '../tab-shell'
-import { MIN_AGENDA_HEIGHT, buttonBelow, buttonsStacked, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, type MetricsInput } from './layout'
+import { MIN_AGENDA_HEIGHT, buttonBelow, buttonsStacked, moreBelowDate, moreButtonRoom, planAgenda, tileColumnRoom, todayForm, todayMetrics, totalTextFactor, unitHeights, WIDEST_DATE, type MetricsInput } from './layout'
 import { firstThatFits, textLines, textWidth } from './text-width'
 
 const TWELVE = ['10:30 PM', '12:30 AM']
@@ -223,5 +224,50 @@ describe('buttonsStacked', () => {
   it('leaves them side by side on a phone, and stacks them on a narrow one with large text', () => {
     expect(buttonsStacked(metrics({ width: 393, height: 750, isPad: false }), 361, both)).toBe(false)
     expect(buttonsStacked(metrics({ width: 320, height: 640, factor: 1.6, isPad: false }), 288, both)).toBe(true)
+  })
+})
+
+describe('the button to More on an iPhone', () => {
+  // Width and height of the page: without the status bar and the tab bar, and on its side without the Dynamic Island.
+  const PHONES = [
+    ['375 upright', 375, 580],
+    ['393 upright', 393, 710],
+    ['430 upright', 430, 790],
+    ['375 on its side', 667 - 118, 300],
+    ['393 on its side', 852 - 118, 320],
+    ['430 on its side', 932 - 118, 360],
+  ] as const
+  // Seven years, so that each date meets each weekday.
+  const DAYS = Array.from({ length: 7 * 366 }, (_, i) => dayKeyForms(new Date(Date.UTC(2028, 0, 1 + i)).toISOString().slice(0, 10)))
+  const FACTORS = [0.85, 1, 1.15, 1.35, 1.5, 1.75, 2]
+  const place = (width: number, height: number, factor: number) => {
+    const m = metrics({ width, height, factor, isPad: false })
+    const pageWidth = width - 2 * m.side
+    const below = moreBelowDate(m, pageWidth)
+    return { below, dateSize: m.dateSize, room: pageWidth - (below ? 0 : moreButtonRoom(m.factor)) }
+  }
+
+  it('no day of the year is wider than the one that decides', () => {
+    const width = Math.max(...DAYS.map(([, , short]) => textWidth(short, 28)))
+    expect(textWidth(WIDEST_DATE, 28)).toBeCloseTo(width, 5)
+  })
+
+  it.each(PHONES)('%s: at every text size each day of the year fits beside the button, or above it', (_, width, height) => {
+    for (const factor of FACTORS) {
+      const { dateSize, room } = place(width, height, factor)
+      for (const forms of DAYS) expect(textWidth(firstThatFits(forms, dateSize, room), dateSize), `${forms[2]} at ${factor}`).toBeLessThanOrEqual(room)
+    }
+  })
+
+  it('stands beside the date, and below it only upright with larger text', () => {
+    const below = Object.fromEntries(PHONES.map(([name, width, height]) => [name, FACTORS.filter((factor) => place(width, height, factor).below)]))
+    expect(below).toEqual({
+      '375 upright': [1.35, 1.5, 1.75, 2],
+      '393 upright': [1.35, 1.5, 1.75, 2],
+      '430 upright': [1.5, 1.75, 2],
+      '375 on its side': [],
+      '393 on its side': [],
+      '430 on its side': [],
+    })
   })
 })

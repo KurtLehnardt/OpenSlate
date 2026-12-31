@@ -21,7 +21,7 @@ GETTING STARTED
 On first launch, setup asks for a household name and one or more family members (any names). The PIN and reminders steps can be skipped.
 
 WHERE EACH FEATURE IS
-- Today (iPad only): the day's events, chores and dinner. It is the first tab, and a shared iPad opens on it. Turn it off in More > Display > Today screen.
+- Today: the day's events, chores and dinner. The first tab on an iPad; on an iPhone turn it on in More > Display > Today screen. More is then a button on Today.
 - Calendar: month, week, day and schedule. Tap + > New event, or + > Import events to read dates from a photo, PDF or pasted text, on the device.
 - Tasks: chores with stars. Mark one done to add stars. Rewards, at the top: a child asks for one, an adult approves it.
 - Lists: shopping and to-do lists.

@@ -23,7 +23,7 @@ vi.mock('expo-secure-store', () => ({
   },
 }))
 
-const { KV_KEYS, KV_TABLE, SECURE_KEYS, assertSecureReady, clearSecureKeys, ensureFreshInstallSecureReset, kvGet, kvRemove, kvSet, kvSetQuietly } =
+const { KV_KEYS, KV_TABLE, SECURE_KEYS, assertSecureReady, clearSecureKeys, ensureFreshInstallSecureReset, kvGet, kvGetAll, kvRemove, kvSet, kvSetQuietly } =
   await import('./kv')
 
 let db: ReturnType<typeof openNodeDriver>
@@ -327,6 +327,14 @@ describe('kv', () => {
       expect(secure.store.has(SECURE_KEYS.pinHash)).toBe(false)
       expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
     })
+  })
+
+  it('kvGetAll reads several values in one statement and leaves out what is not stored', async () => {
+    await kvSet(db, KV_KEYS.deviceMode, 'shared')
+    await kvSet(db, KV_KEYS.todayNotice, '')
+    const all = vi.spyOn(db, 'all')
+    expect(await kvGetAll(db, [KV_KEYS.deviceMode, KV_KEYS.todayNotice, KV_KEYS.todayDevice])).toEqual({ [KV_KEYS.deviceMode]: 'shared', [KV_KEYS.todayNotice]: '' })
+    expect(all).toHaveBeenCalledTimes(1)
   })
 
   it('keeps key names unique and SecureStore-safe', () => {

@@ -184,8 +184,8 @@ describe('the setting', () => {
   })
 })
 
-describe('an iPhone (journey 11)', () => {
-  it.each(['personal', 'shared', undefined] as const)('mode %s: five tabs, the calendar, no notice, and nothing is stored for Today', async (mode) => {
+describe('an iPhone that never chose (journey 11; the rest is in today-iphone.test.tsx)', () => {
+  it.each(['personal', undefined] as const)('mode %s: five tabs, the calendar, no notice, and nothing is stored for Today', async (mode) => {
     const app = await open(existing(mode), { device: 'iphone' })
     expect([app.route().pathname, tabs()]).toEqual(['/calendar', FIVE])
     expect(notice(app)).toBe(false)

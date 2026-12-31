@@ -465,7 +465,8 @@ describe('where it is off, nothing changes', () => {
     ['"Go back to Today" off', { chosen: { goBack: false } }, 'ipad'],
     ['Today off', { chosen: { show: false } }, 'ipad'],
     ['a personal iPhone', { mode: 'personal' }, 'iphone'],
-    ['a shared iPhone, whatever is stored', { chosen: { show: true, goBack: true } }, 'iphone'],
+    ['a shared iPhone', {}, 'iphone'],
+    ['a personal iPhone with Today', { mode: 'personal', chosen: { show: true } }, 'iphone'],
   ] as const)('%s', async (_, setup, device) => {
     const app = await open(setup, { device: DEVICES[device] })
     await app.navigate('/list/shop')
@@ -478,6 +479,15 @@ describe('where it is off, nothing changes', () => {
     await wake(app)
     expect([at(app), app.screen.queryByLabel('Exit wall display') !== null]).toEqual(['/tasks', true])
   })
+})
+
+it.each(['/meals', '/more', '/settings/menu/display'])('an iPhone on which it was chosen goes back to Today from %s', async (path) => {
+  const app = await open({ mode: 'personal', chosen: { show: true, goBack: true } }, { device: DEVICES.iphone })
+  await app.navigate(path)
+  await idle(app, 6)
+  await wake(app)
+  expect(app.route()).toMatchObject({ pathname: '/today', stack: ['(tabs)'] })
+  expect(app.screen.queryByLabel('More')).not.toBeNull()
 })
 
 it('the setting: "Go back to Today" follows the device mode until it is chosen', async () => {

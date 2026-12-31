@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { Alert } from 'react-native'
+import { Alert, Platform } from 'react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
@@ -7,6 +7,7 @@ import type { TodayBand } from '../lib/screensaver/settings'
 import { bandDefault } from '../lib/screensaver/today-band'
 import {
   goesBackToToday,
+  moreIsOnToday,
   OPEN_ON_CALENDAR,
   owesTodayNotice,
   showsToday,
@@ -25,37 +26,51 @@ export const TODAY_DEVICE_KEY = ['today-device'] as const
 
 const shown = (device: TodayDevice) => ({
   show: showsToday(device),
+  moreOnToday: moreIsOnToday(device),
   start: startsOnToday(device),
   goBack: goesBackToToday(device),
   notice: owesTodayNotice(device),
   band: bandDefault(device),
 })
 
+interface TodaySettings {
+  show: boolean
+  /** More is a button on Today and has no tab. */
+  moreOnToday: boolean
+  start: boolean
+  goBack: boolean
+  notice: boolean
+  band: TodayBand
+  loading: boolean
+}
+
 /**
  * Whether this device shows the Today tab, opens on it, goes back to it and still owes the notice about the start, and
  * what its screensaver shows of Today until somebody chooses (`band`)
  * (docs/specs/today-screen.md 5 to 7; kv, this device only). HouseholdContext reads it before the first screen. Until then all are false (the band is off) and
- * `loading` is true. On a device that is not offered Today nothing is read, nor while `enabled` is false.
+ * `loading` is true. Nothing is read here while `enabled` is false, nor on an iPhone: there HouseholdContext reads it
+ * once for everybody, so that a phone without Today reads no more than before it could have it.
  */
-export function useTodaySettings(enabled = true): { show: boolean; start: boolean; goBack: boolean; notice: boolean; band: TodayBand; loading: boolean } {
-  const offered = isPadDevice()
+export function useTodaySettings(enabled = true): TodaySettings {
+  const reads = isPadDevice()
   // The selected object keeps its identity while its values do, so a caller is drawn again only when one of them changes.
   const query = useQuery({
     queryKey: TODAY_DEVICE_KEY,
-    queryFn: async () => loadTodayDevice(await getDb(), { isPad: offered }),
-    enabled: offered && enabled,
+    queryFn: async () => loadTodayDevice(await getDb(), { isPad: reads, os: Platform.OS }),
+    enabled: reads && enabled,
     placeholderData: WITHOUT_TODAY,
     select: shown,
   })
-  const { show, start, goBack, notice, band } = offered && query.data ? query.data : shown(WITHOUT_TODAY)
+  const { show, moreOnToday, start, goBack, notice, band } = query.data ?? shown(WITHOUT_TODAY)
   return {
     show,
+    moreOnToday,
     start,
     goBack,
     notice,
     band,
     get loading() {
-      return offered && query.isPlaceholderData
+      return query.isPlaceholderData
     },
   }
 }
@@ -67,8 +82,7 @@ export function useTodaySettings(enabled = true): { show: boolean; start: boolea
 export function useTodayShownNow(): () => boolean {
   const queryClient = useQueryClient()
   return useCallback(() => {
-    const device = queryClient.getQueryData<TodayDevice>(TODAY_DEVICE_KEY) ?? WITHOUT_TODAY
-    return isPadDevice() && showsToday(device)
+    return showsToday(queryClient.getQueryData<TodayDevice>(TODAY_DEVICE_KEY) ?? WITHOUT_TODAY)
   }, [queryClient])
 }
 
@@ -77,11 +91,16 @@ function useChangeTodayDevice() {
   const queryClient = useQueryClient()
   return useCallback(
     async (change: (device: TodayDevice) => TodayDevice, write: () => Promise<void>) => {
+      const before = queryClient.getQueryData<TodayDevice>(TODAY_DEVICE_KEY)
       queryClient.setQueryData<TodayDevice>(TODAY_DEVICE_KEY, (was) => was && change(was))
       try {
         await write()
+        // Nothing was known to change, and a value that was stored already tells nobody: then it is read here.
+        if (!before) queryClient.setQueryData(TODAY_DEVICE_KEY, await loadTodayDevice(await getDb(), { isPad: isPadDevice(), os: Platform.OS }))
       } catch (err) {
         logError('today', err, { op: 'save' })
+        // An iPhone does not read it again by itself (useTodaySettings).
+        queryClient.setQueryData(TODAY_DEVICE_KEY, before)
         await queryClient.invalidateQueries({ queryKey: TODAY_DEVICE_KEY })
         Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
       }

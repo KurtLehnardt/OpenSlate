@@ -152,7 +152,7 @@ export default function OnboardingScreen() {
       // resumed wizard already has a household, and maybe a PIN: ask for it.
       if (await runRestoreFlow(() => currentMember, { requireAdmin: false, pin: !!household })) {
         await refresh()
-        router.replace(homePath(await readStartsOnToday(await getDb(), { isPad: isPadDevice() })) as never)
+        router.replace(homePath(await readStartsOnToday(await getDb(), { isPad: isPadDevice(), os: Platform.OS })) as never)
       }
     } finally {
       setRestoring(false)

@@ -39,7 +39,7 @@ export interface RenderAppOptions {
   /** 'ipad' (default, 1080x810 landscape) or 'iphone', or a full spec. */
   device?: DeviceSpec['kind'] | DeviceSpec
   /**
-   * 'calendar' (default): a seeded iPad has Today turned off, unless the seed stored a choice, and owes no notice about
+   * 'calendar' (default): a seeded device has Today turned off, unless the seed stored a choice, and owes no notice about
    * it, so journeys about other screens begin on the calendar. 'default': what the device itself does with this seed.
    */
   start?: 'calendar' | 'default'

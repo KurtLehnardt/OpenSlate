@@ -30,10 +30,10 @@ export interface SettingsItem {
   aiLabs?: boolean
   /** Household sharing: shown only in a build that has household sync (OPENSLATE_ICLOUD_SYNC=1). */
   householdSync?: boolean
-  /** Shown on iPads only. */
-  iPadOnly?: boolean
   /** Shown only where the Siri actions exist: iOS 17 or later (lib/settings/siri.ts). */
   siri?: boolean
+  /** Shown only where the app has the Today screen (lib/today/settings.ts, todayOffered). */
+  today?: boolean
 }
 
 export interface SettingsCategory {
@@ -83,7 +83,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     icon: 'tv-outline',
     items: [
       { label: 'Shared display', subtitle: 'On the wall for the family, or a personal device', route: '/settings/shared-display' },
-      { label: 'Today screen', subtitle: "The day's events at a glance, as the first tab", route: '/settings/today', iPadOnly: true },
+      { label: 'Today screen', subtitle: "The day's events at a glance, as the first tab", route: '/settings/today', today: true },
       { label: 'Appearance', subtitle: 'Theme, text size, time format, calendar, countdowns, celebrations', route: '/settings/appearance' },
       { label: 'Screensaver', subtitle: 'Idle clock, timeout, hours', route: '/settings/screensaver' },
       { label: 'Sleep mode', subtitle: 'Bedtime and wake time', route: '/settings/sleep' },
@@ -161,19 +161,20 @@ export interface ItemContext {
   aiRow: boolean
   /** The build has household sync (components/sync/syncStore.ts). */
   householdSyncRow: boolean
-  isPad: boolean
   /** This device has the Siri actions. */
   siriRow: boolean
+  /** This device can have the Today screen. */
+  todayRow: boolean
 }
 
-/** A category's rows as this device shows them: live subtitles filled in, the Labs, sharing, iPad and Siri rows only where allowed. */
+/** A category's rows as this device shows them: live subtitles filled in, the Labs, sharing, Siri and Today rows only where allowed. */
 export function visibleItems(category: SettingsCategory, ctx: ItemContext): SettingsItem[] {
   return category.items
     .filter((item) => !item.krogerLabs || ctx.krogerGroceryRow)
     .filter((item) => !item.aiLabs || ctx.aiRow)
     .filter((item) => !item.householdSync || ctx.householdSyncRow)
-    .filter((item) => !item.iPadOnly || ctx.isPad)
     .filter((item) => !item.siri || ctx.siriRow)
+    .filter((item) => !item.today || ctx.todayRow)
     .map((item) => {
       if (item.live === 'member') return { ...item, subtitle: ctx.memberName }
       if (item.live === 'household') return { ...item, subtitle: ctx.householdName }

@@ -15,7 +15,6 @@ const state = vi.hoisted(() => ({
   split: false,
   kroger: false,
   ai: false,
-  pad: true,
   os: 'ios',
   version: '17.5',
   params: {} as { category?: string },
@@ -84,7 +83,7 @@ vi.mock('../../contexts/HouseholdContext', () => ({
 }))
 vi.mock('../../hooks/useKrogerLabs', () => ({ useKrogerGroceryRow: () => state.kroger }))
 vi.mock('../../hooks/useAiSettingsRow', () => ({ useAiSettingsRow: () => state.ai }))
-vi.mock('../../hooks/useDeviceMode', () => ({ isPadDevice: () => state.pad }))
+vi.mock('../../hooks/useTodaySettings', () => ({ useTodaySettings: () => ({ moreOnToday: false }) }))
 vi.mock('../layout/ScreenContainer', () => ({
   ScreenContainer: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
 }))
@@ -174,7 +173,6 @@ function reachableRows(): Map<string, { route: string; category: string }> {
 beforeEach(() => {
   state.split = false
   state.kroger = false
-  state.pad = true
   state.os = 'ios'
   state.version = '17.5'
   state.params = {}
@@ -264,9 +262,9 @@ describe('More: categories', () => {
 
     const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.krogerLabs)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/grocery'])
-    // Every other row is shown whatever the device: only the Kroger, AI, sharing, Today and Siri rows have a condition.
+    // Every other row is shown whatever the device: only the Kroger, AI, sharing, Siri and Today rows have a condition.
     const keys = new Set(menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).flatMap((i) => Object.keys(i)))
-    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['aiLabs', 'householdSync', 'iPadOnly', 'krogerLabs', 'siri'])
+    expect([...keys].filter((k) => !['label', 'subtitle', 'route', 'detail', 'live'].includes(k)).sort()).toEqual(['aiLabs', 'householdSync', 'krogerLabs', 'siri', 'today'])
   })
 
   it('the Labs row "AI with your own key" is listed only while useAiSettingsRow() allows it', () => {
@@ -279,11 +277,11 @@ describe('More: categories', () => {
     expect(conditional.map((i) => i.route)).toEqual(['/settings/ai'])
   })
 
-  it('Today screen is listed under Display, on iPads only', () => {
+  it('Today screen is listed under Display, and not on Android', () => {
     expect(reachableRows().get('Today screen')).toEqual({ route: '/settings/today', category: 'Display' })
-    state.pad = false
+    state.os = 'android'
     expect(reachableRows().has('Today screen')).toBe(false)
-    const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.iPadOnly)
+    const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.today)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/today'])
   })
 

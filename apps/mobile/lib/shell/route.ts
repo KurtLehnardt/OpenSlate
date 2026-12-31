@@ -31,6 +31,7 @@ export function decideShellRoute(s: ShellState): ShellRoute {
 export const ONBOARDING_PATH = '/onboarding'
 export const CALENDAR_PATH = '/(tabs)/calendar'
 export const TODAY_PATH = '/(tabs)/today'
+export const MORE_PATH = '/(tabs)/more'
 /**
  * Where a ready app lands, with the last used profile restored and no picker or PIN prompt (issue #96): on Today where
  * lib/today/settings.ts startsOnToday says so (a shared display), else on the Calendar tab.
@@ -40,7 +41,7 @@ export const homePath = (startOnToday: boolean): string => (startOnToday ? TODAY
 export const INITIAL_TAB_ROUTE = 'calendar/index'
 /**
  * Tab order, first to last. Today (docs/specs/today-screen.md 5) comes before them where it is turned on; elsewhere the
- * layout keeps it registered and hidden, behind More.
+ * layout keeps it registered and hidden, behind More. On an iPhone with Today, More is the hidden one.
  */
 export const TAB_ORDER = ['calendar', 'tasks', 'lists', 'meals', 'more'] as const
 
