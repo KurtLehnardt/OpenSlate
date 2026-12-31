@@ -12,7 +12,7 @@
  * 3. "&" never separates: it is written in names, and somebody who lists things says "and".
  *
  * Nobody can be sure whether "macaroni and cheese" was one thing or two, and the names sound the same both ways. So the
- * answer says how many things were added (./sentences.ts). The list holds only names that are hardly ever two things to buy:
+ * answer says how many things were added (./names.ts). The list holds only names that are hardly ever two things to buy:
  * "salt and pepper" and "peanut butter and jelly" are two.
  */
 

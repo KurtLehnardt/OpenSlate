@@ -17,7 +17,7 @@ import { resolveMealPlanSettings } from '../meal-plan/settings'
 import { readText } from './envelope'
 import type { Handler } from './handler'
 import { addedSentence, listSentence, SAY } from './sentences'
-import { splitItems } from './split'
+import { splitItems } from '@skylite/shared'
 
 const MAX_SAID_CHARS = 2000
 const MAX_ITEMS = 50

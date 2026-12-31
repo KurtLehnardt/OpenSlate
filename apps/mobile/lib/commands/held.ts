@@ -5,7 +5,7 @@ import { toWallClock } from '../wallclock'
 import { readEnvelope } from './envelope'
 import { meant, real, understandEvent } from './event-said'
 import { countToHear, cutText, isCut, joinSpoken, SPOKEN_NAMES, spokenName } from './sentences'
-import { splitItems } from './split'
+import { splitItems } from '@skylite/shared'
 import { spokenWhen } from './spoken-time'
 import type { EventDraft } from './types'
 
