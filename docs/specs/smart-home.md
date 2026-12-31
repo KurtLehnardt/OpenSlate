@@ -519,7 +519,7 @@ A command has an id that is made from Amazon's request, and `commands.applied` k
 
 **One device per family is connected:** the one that is on most of the time. The others get the changes through Household sharing. Connecting another one ends the first.
 
-**Connecting.** Alexa says a code of six digits, and a parent types it in Settings, Calendars & weather, Alexa, behind the PIN. It works once, for ten minutes, and five wrong tries end it. No account at OpenSlate and no account linking of Amazon is needed. Only somebody with an Echo on that Amazon account can get a code.
+**Connecting.** Alexa says a code of six digits, and a parent types it in More, Calendars & weather, Alexa, behind the PIN. It works once, for ten minutes, and five wrong tries end it. No account at OpenSlate and no account linking of Amazon is needed. Only somebody with an Echo on that Amazon account can get a code.
 
 **The server** is the web app of this repository (`apps/web`), which the family runs itself: `/api/alexa/skill` for Amazon and `/api/alexa/device` for the app (`src/lib/alexa`), and two tables (migration 00046). It is off (503) without `ALEXA_SKILL_ID`.
 
@@ -895,7 +895,7 @@ These steps are the owner's alone: accounts, terms and settings of the server. T
 7. **Vercel.** In the settings of the project, under Environment Variables, add `ALEXA_SKILL_ID` with that id, for Production only. `ENCRYPTION_KEY` has to be there already. Redeploy the last production deployment.
 8. **Allow testing.** In the console open Test and choose Development. Type "ask family slate for a code". A code comes back. If not, look at the answer in JSON on that page, and at the logs of the project in Vercel, where only the reason is written.
 9. **The app.** Add the line `EXPO_PUBLIC_ALEXA_SERVER_URL=https://YOUR-APP.vercel.app` to `apps/mobile/.env` on the Mac, once, and install the new build on the iPad on the wall. The other devices need the build only for the pages, not for Alexa.
-10. **Connect.** Say to an Echo "Alexa, ask family slate for a code". On the iPad open Settings, Calendars & weather, Alexa, type the code and tap Connect Alexa.
+10. **Connect.** Say to an Echo "Alexa, ask family slate for a code". On the iPad open More, Calendars & weather, Alexa, type the code and tap Connect Alexa.
 11. **Try it**, with OpenSlate open on the iPad: "Alexa, ask family slate to add milk and eggs" (on the list within half a minute), "what's on the grocery list", "what's for dinner tomorrow", "what chores are left", "to mark ... as done". Look at the chore and the stars.
 12. **Try it with the iPad off:** wait five minutes, add something, and hear that it was saved. Turn the iPad on: it is on the list, once.
 13. **Shorter sentences.** In the Alexa app a routine can turn a sentence of your own, such as "what's for dinner", into "ask family slate what's for dinner" (a custom action).

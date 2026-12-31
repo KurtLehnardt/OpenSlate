@@ -71,9 +71,9 @@ export function writeAnswer(answer: AlexaAnswer | null, isNew: boolean): object 
       response: {
         outputSpeech: {
           type: 'SSML',
-          ssml: `<speak>${say} Go to Settings, Calendars and weather, Alexa, and type this code: ${digits}. <break time="1s"/> Once more: ${digits}. It works for ten minutes, and it is in your Alexa app too.</speak>`,
+          ssml: `<speak>${say} In OpenSlate, open More, Calendars and weather, Alexa, and type this code: ${digits}. <break time="1s"/> Once more: ${digits}. It works for ten minutes, and it is in your Alexa app too.</speak>`,
         },
-        card: { type: 'Simple', title: 'OpenSlate', content: `Type this code in OpenSlate, in Settings, Calendars & weather, Alexa: ${code}\nIt works for ten minutes. Give it to nobody else.` },
+        card: { type: 'Simple', title: 'OpenSlate', content: `Type this code in OpenSlate, in More, Calendars & weather, Alexa: ${code}\nIt works for ten minutes. Give it to nobody else.` },
         shouldEndSession: true,
       },
     }
