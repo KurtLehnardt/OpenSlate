@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -60,8 +60,11 @@ async function prebuild(root: string, enabled: boolean, base = config()): Promis
 function files(root: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const name of readdirSync(join(root, 'ios'), { recursive: true }).map(String)) {
-    const path = join(root, 'ios', name)
-    if (statSync(path).isFile()) out[relative(join(root, 'ios'), path)] = readFileSync(path, 'utf8')
+    try {
+      out[name] = readFileSync(join(root, 'ios', name), 'utf8')
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EISDIR') throw err // A folder has no text.
+    }
   }
   return out
 }
@@ -74,7 +77,7 @@ const settings = (project: Project, target: { buildConfigurationList: string }) 
   (project.hash.project.objects.XCConfigurationList![target.buildConfigurationList].buildConfigurations as { value: string }[]).map(
     ({ value }) => project.hash.project.objects.XCBuildConfiguration![value] as { name: string; buildSettings: Record<string, unknown> }
   )
-const plistValue = (text: string, key: string) => new RegExp(`<key>${key.replace(/\./g, '\\.')}</key>\\s*<string>([^<]*)</string>`).exec(text)?.[1]
+const plistValue = (text: string, key: string) => /^\s*<string>([^<]*)<\/string>/.exec(text.split(`<key>${key}</key>`)[1] ?? '')?.[1]
 
 describe('the widgets plugin without the flag', () => {
   it('returns the config as it was, with no native step', () => {
