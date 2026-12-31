@@ -57,6 +57,7 @@
  *     calendar.display, the week start day, Dim past events and Shade weekends,
  *     display.textSize, the text size and spacing,
  *     today.tiles, which tiles the Today screen shows,
+ *     celebrations.level, what is celebrated when a chore is finished,
  *     and ideas.enabled and ideas.never, whether meals are suggested and which recipes never) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
@@ -143,6 +144,7 @@ export const BACKUP_KV_KEYS = [
   KV_KEYS.ideasNever,
   KV_KEYS.calendarDisplay,
   KV_KEYS.textDisplay,
+  KV_KEYS.celebrationLevel,
 ] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */

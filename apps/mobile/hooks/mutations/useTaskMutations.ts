@@ -4,6 +4,7 @@ import { storedDeviceMode } from '../../lib/device-mode-store';
 import { readSelfMemberId } from '../../lib/household/current-member';
 import { isPadDevice } from '../useDeviceMode';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { useCelebrate } from '../../components/tasks/CelebrationScope';
 import { householdDayWindow } from '../../lib/taskDay';
 import { householdTodayKey } from '../../lib/dates';
 import { completeTaskFor, memberDueToday, skipTaskFor, undoSkipFor } from '../../lib/mark-done-for';
@@ -183,13 +184,18 @@ function useCompleteRunner() {
  */
 export function useCompleteTask() {
   const { run, refresh, currentMember } = useCompleteRunner();
+  // A tick on this device, the only kind that is celebrated (issue #525). Null: it was done already.
+  const celebrate = useCelebrate();
 
   return useMutation({
     mutationFn: async (task: CompletableTask) => {
       if (!currentMember) throw new Error('No current member');
       return run(task, currentMember.id);
     },
-    onSuccess: (_completion, task) => refresh(task),
+    onSuccess: async (completion, task) => {
+      await refresh(task);
+      if (completion) celebrate(completion);
+    },
   });
 }
 
@@ -201,10 +207,14 @@ export function useCompleteTask() {
  */
 export function useCompleteTaskFor() {
   const { run, refresh } = useCompleteRunner();
+  const celebrate = useCelebrate();
 
   return useMutation({
     mutationFn: ({ task, memberId }: { task: CompletableTask; memberId: string }) => run(task, memberId),
-    onSuccess: (_completion, { task }) => refresh(task),
+    onSuccess: async (completion, { task }) => {
+      await refresh(task);
+      if (completion) celebrate(completion);
+    },
   });
 }
 

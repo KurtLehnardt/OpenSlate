@@ -36,11 +36,21 @@ import { confirmDelete } from '../../lib/delete-guard'
 import { useDeviceMode } from '../../hooks/useDeviceMode'
 import { useCompletionUndo } from '../../hooks/useCompletionUndo'
 import { PantryToast } from '../../components/pantry/PantryToast'
+import { CelebrationScope } from '../../components/tasks/CelebrationScope'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
 
-export default function TaskDetailScreen() {
+/** The screen, with the celebrations for a chore that is ticked on it (issue #525). */
+export default function TaskDetailRoute() {
+  return (
+    <CelebrationScope>
+      <TaskDetailScreen />
+    </CelebrationScope>
+  )
+}
+
+function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const queryClient = useQueryClient()

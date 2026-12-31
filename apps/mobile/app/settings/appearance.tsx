@@ -9,6 +9,8 @@ import { THEMES, useAppTheme, MIN_TAP_TARGET, type ThemeMode } from '../../theme
 import { TIME_FORMAT_CHOICES } from '../../lib/dates'
 import { ToggleRow } from '../../components/ui/ToggleRow'
 import { useCountdownsAlways } from '../../hooks/useCountdowns'
+import { useCelebrationLevel } from '../../hooks/useCelebrationLevel'
+import { CELEBRATION_CHOICES } from '../../lib/chore-celebration'
 import { useCalendarDisplay, useSetCalendarDisplay } from '../../hooks/useCalendarDisplay'
 import { WEEK_START_CHOICES } from '../../lib/calendar-display'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
@@ -58,6 +60,7 @@ export default function AppearanceScreen() {
   const contentStyle = useContentStyle('form')
   const { preference: timeFormat, setPreference: setTimeFormat, formatTime } = useTimeFormat()
   const { always: countdownsAlways, setAlways: setCountdownsAlways } = useCountdownsAlways()
+  const { level: celebrations, setLevel: setCelebrations } = useCelebrationLevel()
   const calendar = useCalendarDisplay()
   const setCalendar = useSetCalendarDisplay()
   // The current time in the chosen format, so Automatic shows what it resolves to on this device.
@@ -240,6 +243,33 @@ export default function AppearanceScreen() {
         </View>
       </View>
       <Text style={styles.footnote}>For this device. Repeating events and chores keep their days.</Text>
+
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Celebrations
+      </Text>
+      <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Celebrations">
+        {CELEBRATION_CHOICES.map((c, i) => {
+          const selected = celebrations === c.value
+          return (
+            <TouchableOpacity
+              key={c.value}
+              style={[styles.choiceRow, i > 0 && styles.choiceRowBorder]}
+              onPress={() => void setCelebrations(c.value)}
+              accessibilityRole="radio"
+              accessibilityLabel={`Celebrations: ${c.label}. ${c.detail}`}
+              accessibilityState={{ selected }}
+              testID={`celebrations-${c.value}`}
+            >
+              <View style={styles.choiceText}>
+                <Text style={styles.choiceLabel}>{c.label}</Text>
+                <Text style={styles.choiceExample}>{c.detail}</Text>
+              </View>
+              {selected && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+            </TouchableOpacity>
+          )
+        })}
+      </View>
+      <Text style={styles.footnote}>For chores ticked on this device.</Text>
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Countdowns

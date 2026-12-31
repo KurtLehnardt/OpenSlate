@@ -157,6 +157,16 @@ export const KV_KEYS = {
    */
   ideasDismissed: 'ideas.dismissed',
   /**
+   * Settings > Appearance > Celebrations (issue #525, lib/chore-celebration.ts): 'off' | 'small' | 'all'. Absent means
+   * 'all'. Device preference, never synced. In BACKUP_KV_KEYS.
+   */
+  celebrationLevel: 'celebrations.level',
+  /**
+   * The household day of each member's last large celebration: JSON { "<member id>": "YYYY-MM-DD" }, so that it comes
+   * at most once a day, also after a restart. Device state, never synced and not in BACKUP_KV_KEYS.
+   */
+  celebrationShown: 'celebrations.shown',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once
