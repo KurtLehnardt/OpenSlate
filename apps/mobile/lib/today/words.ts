@@ -86,6 +86,12 @@ export function rowWhen(event: AgendaEvent, allDay: boolean, format: FormatHHmm)
   return allDay ? 'All day' : spanText(event, format)
 }
 
+/** In the place of the large card when nothing with a time is left. Never said while a calendar is unread. */
+export function calmText(kind: 'over' | 'empty', hasAllDay: boolean): string {
+  if (kind === 'over') return 'Nothing more today'
+  return hasAllDay ? 'Nothing else today' : 'Nothing planned today'
+}
+
 /** What the screen says when something could not be read, and while it is read again. */
 export const UNREAD_WORDS = {
   /** In place of the large card, or of everything. */

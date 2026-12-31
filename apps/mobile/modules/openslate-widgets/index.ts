@@ -18,6 +18,8 @@ export interface WidgetFileModule {
 
 /** The number that the widgets accept (target/WidgetReader.swift). */
 export const SNAPSHOT_VERSION = 1
+/** The largest file that is written and read, in bytes of UTF-8 (ios/WidgetFile.swift, target/WidgetReader.swift). */
+export const SNAPSHOT_MAX_BYTES = 64 * 1024
 /** The name of the test widget (target/TestWidget.swift). iOS knows a widget by it. */
 export const TEST_WIDGET = 'OpenSlateTest'
 

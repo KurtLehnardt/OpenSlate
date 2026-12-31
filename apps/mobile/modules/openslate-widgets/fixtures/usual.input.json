@@ -1,0 +1,21 @@
+{
+  "now": "2027-05-13T15:40",
+  "timezone": "America/New_York",
+  "members": [
+    { "id": "m1", "name": "Mia", "color": "#EC4899" },
+    { "id": "m2", "name": "Leo", "color": "#10B981" }
+  ],
+  "events": [
+    { "id": "e1", "title": "Piano lesson", "start": "2027-05-13T15:00", "end": "2027-05-13T16:00", "members": ["m2"] },
+    { "id": "e2", "title": "Football", "start": "2027-05-13T16:30", "end": "2027-05-13T17:30", "members": ["m1"] },
+    { "id": "e3", "title": "Parents' evening", "start": "2027-05-13T19:00", "end": "2027-05-13T20:30", "source": "device", "eventId": "ev1" },
+    { "id": "e4", "title": "Dentist", "start": "2027-05-14T09:00", "end": "2027-05-14T09:30", "members": ["m2"] },
+    { "id": "e5", "title": "Night hike 🌙", "start": "2027-05-15T21:00", "end": "2027-05-16T01:00", "members": ["m1", "m2"] }
+  ],
+  "tasks": [
+    { "id": "t1", "members": ["m1"], "repeat": "DAILY", "done": [{ "at": "2027-05-13T07:30", "by": "m1" }] },
+    { "id": "t2", "members": ["m1"], "repeat": "DAILY" },
+    { "id": "t3", "members": ["m2"], "repeat": "RRULE:FREQ=WEEKLY;BYDAY=FR", "due": "2027-05-07" },
+    { "id": "t4", "repeat": "DAILY" }
+  ]
+}

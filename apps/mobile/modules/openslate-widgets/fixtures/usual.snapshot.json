@@ -1,0 +1,648 @@
+{
+ "version": 1,
+ "builtAt": 1810237200,
+ "until": 1810785600,
+ "events": [
+  {
+   "title": "Football",
+   "lead": "4:30 PM",
+   "time": "4:30 to 5:30 PM",
+   "say": "Football, 4:30 to 5:30 PM, Mia",
+   "color": "#EC4899",
+   "link": "skylite:///event/e2"
+  },
+  {
+   "title": "Piano lesson",
+   "lead": "Now",
+   "time": "until 4:00 PM",
+   "say": "Now, until 4:00 PM: Piano lesson, for Leo",
+   "color": "#10B981",
+   "link": "skylite:///event/e1"
+  },
+  {
+   "title": "Parents' evening",
+   "lead": "7:00 PM",
+   "time": "7:00 to 8:30 PM",
+   "say": "Parents' evening, 7:00 to 8:30 PM",
+   "color": null,
+   "link": "skylite:///event/ek%3A%7B%22e%22%3A%22ev1%22%2C%22s%22%3A%222027-05-13T23%3A00%3A00.000Z%22%7D"
+  },
+  {
+   "title": "Dentist",
+   "lead": "9:00 AM",
+   "time": "9:00 to 9:30 AM",
+   "say": "Dentist, 9:00 to 9:30 AM, Leo",
+   "color": "#10B981",
+   "link": "skylite:///event/e4"
+  },
+  {
+   "title": "Football",
+   "lead": "Now",
+   "time": "until 5:30 PM",
+   "say": "Now, until 5:30 PM: Football, for Mia",
+   "color": "#EC4899",
+   "link": "skylite:///event/e2"
+  },
+  {
+   "title": "Parents' evening",
+   "lead": "Now",
+   "time": "until 8:30 PM",
+   "say": "Now, until 8:30 PM: Parents' evening",
+   "color": null,
+   "link": "skylite:///event/ek%3A%7B%22e%22%3A%22ev1%22%2C%22s%22%3A%222027-05-13T23%3A00%3A00.000Z%22%7D"
+  },
+  {
+   "title": "Night hike 🌙",
+   "lead": "9:00 PM",
+   "time": "9:00 PM to 1:00 AM",
+   "say": "Night hike 🌙, 9:00 PM to 1:00 AM, Mia and Leo",
+   "color": "#EC4899",
+   "link": "skylite:///event/e5"
+  },
+  {
+   "title": "Dentist",
+   "lead": "Now",
+   "time": "until 9:30 AM",
+   "say": "Now, until 9:30 AM: Dentist, for Leo",
+   "color": "#10B981",
+   "link": "skylite:///event/e4"
+  },
+  {
+   "title": "Night hike 🌙",
+   "lead": "Now",
+   "time": "until tomorrow, 1:00 AM",
+   "say": "Now, until tomorrow, 1:00 AM: Night hike 🌙, for Mia and Leo",
+   "color": "#EC4899",
+   "link": "skylite:///event/e5"
+  },
+  {
+   "title": "Night hike 🌙",
+   "lead": "Now",
+   "time": "until 1:00 AM",
+   "say": "Now, until 1:00 AM: Night hike 🌙, for Mia and Leo",
+   "color": "#EC4899",
+   "link": "skylite:///event/e5"
+  }
+ ],
+ "states": [
+  {
+   "from": 1810237200,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 0,
+    "text": null
+   },
+   "allDay": [],
+   "running": [
+    1
+   ],
+   "later": [
+    2
+   ],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-14",
+    "events": [
+     3
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810238400,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 0,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [
+    2
+   ],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-14",
+    "events": [
+     3
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810240200,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 2,
+    "text": null
+   },
+   "allDay": [],
+   "running": [
+    4
+   ],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-14",
+    "events": [
+     3
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810243800,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 2,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-14",
+    "events": [
+     3
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810249200,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 5,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-14",
+    "events": [
+     3
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810254600,
+   "day": "Thursday, May 13",
+   "dayLink": "skylite:///calendar?day=2027-05-13",
+   "note": null,
+   "unread": null,
+   "card": {
+    "kind": "over",
+    "label": null,
+    "event": null,
+    "text": "Nothing more today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-14",
+    "events": [
+     3
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810267200,
+   "day": "Friday, May 14",
+   "dayLink": "skylite:///calendar?day=2027-05-14",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 3,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-15",
+    "events": [
+     6
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810299600,
+   "day": "Friday, May 14",
+   "dayLink": "skylite:///calendar?day=2027-05-14",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 7,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-15",
+    "events": [
+     6
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810301400,
+   "day": "Friday, May 14",
+   "dayLink": "skylite:///calendar?day=2027-05-14",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "over",
+    "label": null,
+    "event": null,
+    "text": "Nothing more today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": {
+    "day": "Tomorrow",
+    "dayLink": "skylite:///calendar?day=2027-05-15",
+    "events": [
+     6
+    ],
+    "more": 0
+   }
+  },
+  {
+   "from": 1810353600,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "next",
+    "label": "Next",
+    "event": 6,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810429200,
+   "day": "Saturday, May 15",
+   "dayLink": "skylite:///calendar?day=2027-05-15",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 8,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810440000,
+   "day": "Sunday, May 16",
+   "dayLink": "skylite:///calendar?day=2027-05-16",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "now",
+    "label": "Now",
+    "event": 9,
+    "text": null
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810443600,
+   "day": "Sunday, May 16",
+   "dayLink": "skylite:///calendar?day=2027-05-16",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "over",
+    "label": null,
+    "event": null,
+    "text": "Nothing more today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810526400,
+   "day": "Monday, May 17",
+   "dayLink": "skylite:///calendar?day=2027-05-17",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810612800,
+   "day": "Tuesday, May 18",
+   "dayLink": "skylite:///calendar?day=2027-05-18",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  },
+  {
+   "from": 1810699200,
+   "day": "Wednesday, May 19",
+   "dayLink": "skylite:///calendar?day=2027-05-19",
+   "note": "As of Thursday",
+   "unread": null,
+   "card": {
+    "kind": "empty",
+    "label": null,
+    "event": null,
+    "text": "Nothing planned today"
+   },
+   "allDay": [],
+   "running": [],
+   "later": [],
+   "more": 0,
+   "after": null
+  }
+ ],
+ "chores": [
+  {
+   "from": 1810237200,
+   "note": "As of 3:40 PM",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 1,
+     "total": 2,
+     "say": "Mia: 1 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810267200,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Leo",
+     "mark": "L",
+     "color": "#10B981",
+     "done": 0,
+     "total": 1,
+     "say": "Leo: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m2&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810353600,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810440000,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810526400,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810612800,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  },
+  {
+   "from": 1810699200,
+   "note": "As of Thursday",
+   "rows": [
+    {
+     "name": "Mia",
+     "mark": "M",
+     "color": "#EC4899",
+     "done": 0,
+     "total": 2,
+     "say": "Mia: 0 of 2 chores done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=m1&from=today"
+    },
+    {
+     "name": "Anyone",
+     "mark": null,
+     "color": null,
+     "done": 0,
+     "total": 1,
+     "say": "Anyone: 0 of 1 chore done",
+     "link": "skylite:///(tabs)/tasks?wall=1&member=anyone&from=today"
+    }
+   ],
+   "more": 0,
+   "text": null,
+   "link": "skylite:///(tabs)/tasks?wall=1&from=today"
+  }
+ ]
+}

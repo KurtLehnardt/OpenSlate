@@ -16,6 +16,9 @@ export const PAIRS_FROM = 5
 /** Between the avatar, the words and the count of a row. */
 export const CHORE_GAP = 8
 
+/** What the tile says when nobody has one. */
+export const NO_CHORES_TODAY = 'No chores today'
+
 /** Everybody with a chore that counts today, then "Anyone" for the chores of nobody in particular. */
 export function choreColumns<T extends ProgressTask>(
   tasks: readonly T[],

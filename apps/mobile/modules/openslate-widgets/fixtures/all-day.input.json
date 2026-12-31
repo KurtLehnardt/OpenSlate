@@ -1,0 +1,11 @@
+{
+  "now": "2027-05-13T09:15",
+  "timezone": "America/New_York",
+  "members": [{ "id": "m1", "name": "Mia", "color": "#EC4899" }],
+  "events": [
+    { "id": "e1", "title": "Grandma visits", "start": "2027-05-12", "end": "2027-05-14" },
+    { "id": "e2", "title": "Library books back", "start": "2027-05-13", "members": ["m1"] },
+    { "id": "e3", "title": "School holiday", "start": "2027-05-17", "source": "ics", "calendar": "School" }
+  ],
+  "tasks": []
+}
