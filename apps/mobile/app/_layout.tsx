@@ -267,6 +267,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/routines" options={{ title: 'Routines' }} />
           <Stack.Screen name="settings/calendars" options={{ title: 'Calendars' }} />
           <Stack.Screen name="settings/calendar-subscriptions" options={{ title: 'Calendar subscriptions' }} />
+          <Stack.Screen name="settings/alexa" options={{ title: 'Alexa' }} />
           <Stack.Screen name="settings/calendar-subscription" options={{ title: 'Calendar' }} />
           <Stack.Screen name="settings/about" options={{ title: 'About' }} />
           <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />

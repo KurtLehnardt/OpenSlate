@@ -296,6 +296,10 @@ describe('More: categories', () => {
     expect(conditional.map((i) => i.route)).toEqual(['/settings/siri'])
   })
 
+  it('Alexa is listed under Calendars & weather', () => {
+    expect(reachableRows().get('Alexa')).toEqual({ route: '/settings/alexa', category: 'Calendars & weather' })
+  })
+
   it('rows keep their subtitles as VoiceOver hints, live ones filled in', () => {
     state.params = { category: 'family' }
     const family = mount(createElement(SettingsCategoryScreen))
@@ -493,6 +497,7 @@ describe('More: routes, gates and copy', () => {
 
   it('admin screens keep their own PIN gate, so they are locked from any category', () => {
     for (const screen of [
+      'alexa',
       'calendars',
       'calendar-subscriptions',
       'weather',

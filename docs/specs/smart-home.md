@@ -1,6 +1,6 @@
 # Smart home and voice: decision document and build plan
 
-Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). On an iPhone with iOS 27.3.1 the phrases of S5 and S7 **do not work by voice yet** (section 5.7). Nothing else of S5, S6 and S7 has been tried on a real device; section 13 has the steps. What is not described in sections 5.1 to 5.7 is a plan.
+Issue: #512. Status: phase 2 has begun. The command layer is built with the groceries (S2, section 5.1) and with adding an event, today and dinner (S3, section 5.3), and so are the bridge between it and App Intents (S1 and S4, section 5.2), the first Siri actions with their settings page (S5, section 5.4), the sync after a write by voice (S6, section 5.5), and the Siri actions for an event, today and dinner (S7, section 5.6). On an iPhone with iOS 27.3.1 the phrases of S5 and S7 **do not work by voice yet** (section 5.7). Nothing else of S5, S6 and S7 has been tried on a real device; section 13 has the steps. For Alexa (#554), the page that sets up a shared calendar is built (section 10.4), and nothing of it has been tried with an Echo. What is not described in sections 5.1 to 5.7 and 10.4 is a plan.
 
 The order was decided by the owner: **Apple first.** Google Home (#553) and Alexa (#554) have their own issues and come later. This document therefore goes deep on Siri, Shortcuts, HomePod, the iPhone and the wall iPad. For Google, Alexa and Home Assistant it holds the comparison, the bridges that work without a server, and the server question, so that somebody can pick them up later.
 
@@ -12,8 +12,8 @@ All outside facts were read on **2026-12-29** in the sources of section 16. A nu
 2. Every platform uses **one command layer** in TypeScript. Siri, a widget, and later Alexa or Google only deliver a typed command and speak the sentence that comes back.
 3. Swift **never** writes to the database. It hands the command to the JavaScript of the app, which writes through the same repositories as the screens. The change log, the sync clock and the PIN rules therefore keep working without a second copy of them.
 4. The first useful thing is small: add a grocery item, add an event, ask what is on today and what is for dinner.
-5. A small server is **not** built now. It would be needed only for Alexa and for free-form Google requests, and it would end "nothing goes through a server of ours" for the families that use it.
-6. For Google and Alexa, a calendar that both sides already know (a Google or iCloud calendar) works today without new code. For groceries no such bridge was found.
+5. A small server is **not** built now. It would be needed only for more than the calendar on Alexa (decision 4 in section 15) and for free-form Google requests, and it would end "nothing goes through a server of ours" for the families that use it.
+6. For Google and Alexa, a calendar that both sides already know (a Google or iCloud calendar) works without a server. For Alexa, Settings has a page for it (10.4). For groceries and dinner no such bridge was found.
 
 ## 2. What each platform can do
 
@@ -427,11 +427,13 @@ A speaker hears everybody in the room. The rules are therefore about the **devic
 | **IFTTT** | - | Its Alexa page was opened, but no usable statement about lists was found. It would also be another cloud service with the family's data |
 | **Home Assistant** | It has to-do lists, calendars and webhooks [14][15]. OpenSlate could read and write a to-do list on the home network | The family must run it. Its to-do lists are not in the list of what it shows to Google Home [16]. A separate small project if a family asks for it |
 
-The calendar bridge needs **no code**. It needs one help page (issue S14).
+The calendar bridge needs **no code** to work. For Alexa the app has a page that chooses the calendar and says the steps (10.4). For Google the help page of S14 is still to be written.
 
 ### 10.2 What Alexa and Google would need
 
-- **Alexa:** a custom skill with our own hosting, because no new Alexa-hosted skills are possible [13]. It must be reachable by HTTPS and verify that requests come from Alexa [32]. The Alexa app also shows a developer their own skills that are still in development [33], so one family could use it without publishing. Alexa+ has add-ons, which take requests without an invocation name [34]. According to a search summary of Amazon's documentation they are open to selected partners only; the sentence was not found again on the pages that were opened.
+- **Alexa:** a custom skill with our own hosting, because no new Alexa-hosted skills are possible [13]. It must be reachable by HTTPS and verify that requests come from Alexa [32]. The Alexa app also shows a developer their own skills that are still in development [33], so one family could use it without publishing. Alexa+ has add-ons, which take requests without an invocation name [34]. They are a private preview: Amazon must approve the developer account and an AWS account first, and a server must answer in less than 500 ms [52][53]. A wall iPad behind a relay cannot promise that. So they are not a way for one family now.
+- **How long a skill may take:** about eight seconds for the whole answer [54].
+- **Without publishing:** the Alexa app lists a developer's own skills that are still in development [33], so an Echo on the same Amazon account should be able to use one. That is to be tried. Other Amazon accounts need a beta test, which ends after 90 days and has to be made again [55].
 - **Google:** no way was found for a third party to receive a custom voice request from a speaker. Google points developers to AppFunctions on Android [11], which does not help an iPad.
 
 ### 10.3 If a small server is ever built
@@ -447,7 +449,47 @@ The calendar bridge needs **no code**. It needs one help page (issue S14).
 | Cost | Small for one family. No numbers here, because the service is not chosen |
 | "Local first" | Would still hold for everybody who does not turn it on. The sentence "nothing goes through a server of ours" would need an exception, and the App Privacy label would probably need new entries |
 
-**Recommendation:** do not build it now. Use the calendar bridge, and look at it again when Siri has been in use in the family and the wish for Alexa is still there.
+**Recommendation:** do not build it now. Use the calendar bridge, and look at it again when Siri has been in use in the family and the wish for Alexa is still there. Whether to build it is decision 4 in section 15.
+
+### 10.4 Alexa: the way that is built, and what it cannot do (#554)
+
+**Built: the shared calendar.** Settings, Calendars & weather, Alexa lets a parent choose the calendar that new events go to, among those that Alexa can link. The page then says what to do in the Alexa app, what to say, and what does not work.
+
+- **One choice.** It is the same setting as "New events go to" in Settings, Calendars (`calendar.device.target`). Choosing a calendar here also shows it (`calendar.device.selected`), with all its events, and the page says so. It also says that new events in it do not go through Household sharing and that a person is set for the whole calendar. There is no second setting that could disagree, no migration and nothing new to sync.
+- **Off** means OpenSlate. That is the state until a parent chooses, and the way back. Going back leaves the calendar on the screen. It is saved also while the stored calendar is away or read-only, so that new events do not go there again when it is back. The other half is done in the Alexa app, where the account is removed. OpenSlate cannot see whether Alexa has linked a calendar, so the page never says "connected".
+- **The PIN** guards the page and each change, as in Settings, Calendars.
+- **Which calendars are offered.** Those that can be written to and belong to an account. Calendars that are only on the device, subscriptions and birthdays are left out. iOS does not name the company behind an account, so the page says that Alexa links Google, Apple and Microsoft.
+- **No contact with Amazon.** The app has no new network request and no new permission. Amazon reads the calendar at Google, Apple or Microsoft, after the parent links it there.
+
+**The ways of #554, compared**
+
+| Way | What works | Who receives data | Cost | Decision |
+|---|---|---|---|---|
+| **1. A calendar that Alexa reads** | Add, hear, move and delete events [12][51] | Amazon copies the linked calendar to its cloud [12]. The company of the calendar already has it. Nobody else | None | **Built** |
+| **2. Alexa's shopping list** | Nothing. The interface ended on 1 July 2024 [13] | - | - | Not possible |
+| **3. A skill of our own with a relay** (10.3) | Everything: groceries, events, today, dinner, our own questions and confirmations | Amazon gets each request and each answer in plain text. So does the entrance of our relay | See below | **Open:** decision 4 |
+| **4. Home Assistant** | Not checked further. The family must run it, and our app would need a part for it | Depends on how the family connects it to Alexa | A computer at home | Not now |
+
+**What the relay would cost.** These are estimates from prices that were read on 2026-12-31, not measurements.
+
+- The wall iPad must be reachable within the eight seconds. So it asks every two seconds, which is about 1.3 million requests in a month, or it keeps one connection open.
+- AWS Lambda has 1 million requests and 400,000 GB-seconds free each month [56]. One iPad with an open request needs about 324,000 GB-seconds with 128 MB. So one family fits and a second one does not.
+- Supabase, which the web app already uses, has 200 connections free. Its free projects are paused after a week without use, and the first paid plan is $25 a month [57].
+- The larger cost is work that does not end: account linking, deleting on request, protection against misuse, and an answer when it is down.
+
+**The acceptance criteria of #554 with the shared calendar**
+
+| Criterion | State |
+|---|---|
+| The way chosen is written down with costs and data | Yes, here |
+| Add an event, ask for today's events | Yes, for events in the shared calendar. Events that are only in OpenSlate are not heard |
+| Add a grocery item, ask for dinner | **No.** Only with a skill and a relay |
+| A question when several things match, a confirmation before deleting | Alexa's own behavior. Amazon's pages do not describe it, and OpenSlate cannot change it. To be tried |
+| Changes reach the household | Yes, but through the account of the calendar and not through Household sharing. Each device needs that account and the choice in Settings |
+| Off until a parent turns it on, can be disconnected | Yes |
+| The privacy policies are true | Yes, in the same pull request |
+
+So #554 stays open until decision 4 is made.
 
 ## 11. Phases
 
@@ -459,7 +501,7 @@ The calendar bridge needs **no code**. It needs one help page (issue S14).
 | **4. "What is X doing"** | Answer from the calendar | A question about each member of the family | S13 |
 | 5. Widgets and controls | Buttons and a view of today, on the same intents | #253, which reuses the command layer | #253 |
 | 6. "Where is everyone" | Privacy review first, then a decision | Nothing until the owner has approved the review | S15 |
-| Any time | The calendar bridge for Google and Alexa, a help page without code | Google and Alexa speakers read and add events of a shared calendar | S14 |
+| Any time | The calendar bridge: a page in Settings for Alexa (built, 10.4), a help page for Google | Google and Alexa speakers read and add events of a shared calendar | S14, #554 |
 | Later | Google Home (#553), Alexa (#554), Home Assistant | See section 10 | #553, #554 |
 
 ### What each device gets
@@ -470,7 +512,7 @@ The calendar bridge needs **no code**. It needs one help page (issue S14).
 | Wall iPad, 6th generation, iPadOS 17 | All phrases, not tried yet. Whether Siri answers during a Guided Access session was not found and must be tried | Change and delete with fixed phrases. No Siri AI on this device | The same phrase |
 | HomePod | Planned: groceries and adding events. The one try failed (5.7). Reading the calendar only by setting while the device it uses is locked | No change and no delete while that device is locked. Natural sentences on HomePod mini 2: not found for apps of others | Only by setting |
 | Shortcuts app | All actions as building blocks | More actions | The action |
-| Google and Alexa speakers | The calendar bridge (S14) | - | - |
+| Google and Alexa speakers | The calendar bridge (S14, 10.4) | - | - |
 
 ## 12. The issues, ready to paste
 
@@ -717,6 +759,8 @@ S1 and S2 can be built at the same time. S14 and S15 are independent of everythi
 
 ### S14. Help page: Google and Alexa through a shared calendar
 
+**The part for Alexa is built** with #554: the page in Settings (section 10.4) and an answer in `docs/support.md`. The part for Google is open.
+
 **What.** A help text for the bridge of section 10.1: make a shared calendar, add its account to iOS, turn it on in OpenSlate as the default for new events, choose it at Google Home or in the Alexa app. It says honestly that groceries do not work this way, that existing OpenSlate events are not moved, and that Google or Amazon then keeps these events.
 
 **Files.** `docs/support.md`; if wanted, a link on the page Settings, Calendars.
@@ -763,7 +807,17 @@ On an iPhone with iOS 27 these steps make sense only when the phrases work (sect
 7. Ask a HomePod both questions while your iPhone is locked, with the setting off and then on. Also add an event there, and answer "Yes".
 8. Say "Add an event in OpenSlate" with the iPhone locked. It is read back and added after "Yes", also with the setting off.
 
-**For the bridge:** add the Google account in the iOS settings, turn the calendar on in OpenSlate, choose it as the default calendar in Google Home, or link it in the Alexa app.
+**For Alexa (#554, section 10.4)**
+
+1. Add the Google, iCloud or Outlook account of the family to the Settings app of each device, if it is not there.
+2. In OpenSlate: Settings, Calendars & weather, Alexa. Choose the calendar. Do this on the wall iPad and on each iPhone.
+3. In the Alexa app: More, Settings, Calendar (it may be under Preferences). Add the same account and choose the same calendar. For iCloud, first make an app-specific password in your Apple Account.
+4. Add an event in OpenSlate for today. Ask "Alexa, what's on my calendar today?". The event is named.
+5. Say "Alexa, add test to my calendar for tomorrow at 4 PM". Open OpenSlate on the wall iPad. The event is there. Write down how long it took.
+6. Say "Alexa, delete test". Write down whether Alexa asks first. Then do the same with two events of that name on different days.
+7. To stop, choose OpenSlate in step 2 and remove the account in the Alexa app.
+
+**For the bridge with Google:** add the Google account in the iOS settings, turn the calendar on in OpenSlate, choose it as the default calendar in Google Home.
 
 ## 14. Risks
 
@@ -784,6 +838,7 @@ The recommended answer is used unless the owner says otherwise.
 1. **May Siri say your calendar and dinner out loud when the phone is locked, also on a HomePod?** Built as recommended (S7, section 5.6): no, not by default. Anybody nearby could ask. You can turn it on for each device. Groceries always work.
 2. **May OpenSlate send a spoken item to your other devices right away, although the app is closed?** Decided: yes (S6, section 5.5). Otherwise the wall iPad shows it only after you have opened OpenSlate on the phone. It is one short contact with your own iCloud after each spoken change. The privacy policy says so.
 3. **May the names of your lists and events be put into the search of the iPhone, so that the new Siri finds "the dentist" by itself?** Recommended: yes for list names, and for events only if you turn it on. The names stay on the device, but they can then also appear in the search of the phone.
+4. **Shall OpenSlate get a small server of ours, so that Alexa can also add groceries and say what is for dinner?** (#554) Recommended: no, or not yet. The shared calendar works for events without it. With a server, the requests of the families that turn it on pass through our server and Amazon in plain text, the wall iPad must be on, and somebody has to run it (10.3, 10.4). "Yes, for our family only" is a smaller step: a private skill that is never published, on your own Amazon account.
 
 ## 16. Sources
 
@@ -841,8 +896,16 @@ All read on 2026-12-29, unless noted.
 | 48 | Apple, Siri AI Developer Preview: https://developer.apple.com/documentation/appintents/siri-ai-developer-preview |
 | 49 | Apple, Child Safety guide, Siri: https://support.apple.com/guide/child-safety/k4n88xwnliel/web |
 | 50 | iDownloadBlog, Siri Classic: https://www.idownloadblog.com/2026/08/14/use-siri-classic/ |
+| 51 | Amazon, Add, Delete, or Update Calendar Events with Alexa: https://www.amazon.com/gp/help/customer/display.html?nodeId=GB9FQTF83WBSTQFE |
+| 52 | Amazon, Alexa+ add-ons, development stages (private preview): https://developer.amazon.com/docs/alexaplus/add-ons/alexa-plus-add-on-development-stages.html |
+| 53 | Amazon, Alexa+ add-ons, approval and response time: https://developer.amazon.com/docs/alexaplus/add-ons/build-an-alexa-add-on-with-your-coding-assistant |
+| 54 | Amazon, progressive response (eight seconds): https://developer.amazon.com/en-GB/docs/alexa/custom-skills/send-the-user-a-progressive-response.html |
+| 55 | Amazon, skill beta testing: https://developer.amazon.com/en-GB/docs/alexa/custom-skills/skills-beta-testing-for-alexa-skills.html |
+| 56 | AWS, Lambda pricing: https://aws.amazon.com/lambda/pricing/ |
+| 57 | Supabase, pricing: https://supabase.com/pricing |
+| 58 | Amazon, Can't Link Calendars to Alexa (an app-specific password for iCloud): https://digprjsurvey.amazon.com/csad/help/node/GXBBP44RG7PJMFLV |
 
-Sources 38 to 50 were read on 2026-12-30.
+Sources 38 to 50 were read on 2026-12-30, and 51 to 58 on 2026-12-31. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
 
 ### Not found, or not certain
 
@@ -858,6 +921,8 @@ Sources 38 to 50 were read on 2026-12-30.
 | Does Siri AI run App Shortcuts on iOS 27.3.1? | Not in our tries. No statement of Apple about this version was found (5.7) |
 | Do the phrases work on the wall iPad with iPadOS 17? | Not tried |
 | Can events be changed by voice on Google speakers? | Google's pages disagree ([10] and [30]) |
-| Are Alexa+ add-ons open to everybody? | Not confirmed. A search summary says selected partners only |
+| Are Alexa+ add-ons open to everybody? | No. A private preview with an approval by Amazon [52][53] |
+| Does Alexa ask before it deletes an event, and which one is meant when two match? | Not found. Owner test (section 13) |
+| How soon does an event from Alexa show in OpenSlate? | Not found. It depends on how often iOS fetches the account. Owner test |
 | Can encrypted CloudKit fields be read through the web services? | Not found |
 | Does an interface for Google Tasks reach the shopping list of the speaker? | Not checked |
