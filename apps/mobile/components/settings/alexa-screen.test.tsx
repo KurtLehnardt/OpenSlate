@@ -37,11 +37,8 @@ vi.mock('../layout/ScreenContainer', () => ({ useContentStyle: () => ({}) }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({ members: [{ id: 'm1' }] }) }))
 vi.mock('../../hooks/useAdminGate', () => ({ useAdminGate: () => ({ allowed: state.allowed }) }))
 vi.mock('../../lib/pin-guard', () => ({ requireAdminAccess: async () => state.admin }))
-// The stored settings: integration/journeys/alexa-calendar.test.tsx.
-vi.mock('../../lib/external-calendar/device/settings', async () => {
-  const { LOCAL_TARGET } = await import('../../lib/external-calendar/device/constants')
-  return { LOCAL_TARGET, resolveDeviceSettings: (s: DeviceCalendarSettings) => s }
-})
+// The rules of the settings are the real ones. The stored values: integration/journeys/alexa-calendar.test.tsx.
+vi.mock('../../lib/db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async () => undefined }))
 vi.mock('../../hooks/useDeviceCalendars', () => ({
   useCalendarAccess: () => ({ access: state.access, request: async () => void state.requests++ }),
   useDeviceCalendars: () => ({ calendars: state.calendars, loading: state.loading }),
@@ -79,6 +76,9 @@ describe('Settings > Alexa', () => {
     // One line before something first goes to another company.
     expect(host.textContent).toContain('Amazon copies the calendar you link, and anybody near a speaker can hear it.')
     expect(host.textContent).toContain('Groceries, dinner and chores do not work with Alexa.')
+    // What the choice changes in OpenSlate itself.
+    expect(host.textContent).toContain('OpenSlate then shows all events of the calendar you choose.')
+    expect(host.textContent).toContain('New events in it do not go through Household sharing')
   })
 
   it('a choice shows the calendar and sends new events to it, and OpenSlate takes them back', async () => {
@@ -87,6 +87,17 @@ describe('Settings > Alexa', () => {
     expect(state.settings).toEqual({ selected: ['fam'], members: {}, target: 'fam' })
     rerender(createElement(AlexaSettingsScreen))
     expect(chosen(host)).toEqual(['Family, Gmail'])
+    await act(async () => radio(host, 'OpenSlate (this device)').click())
+    expect(state.settings).toEqual({ selected: ['fam'], members: {}, target: 'local' })
+  })
+
+  it.each([
+    ['is away', []],
+    ['is read-only', [{ ...FAMILY, allowsModifications: false }]],
+  ])('OpenSlate is saved also while the stored calendar %s, so that new events do not go there again later', async (_why, calendars) => {
+    Object.assign(state, { calendars, settings: { selected: ['fam'], members: {}, target: 'fam' } })
+    const { host, act } = mount(createElement(AlexaSettingsScreen))
+    expect(chosen(host)).toEqual(['OpenSlate (this device)'])
     await act(async () => radio(host, 'OpenSlate (this device)').click())
     expect(state.settings).toEqual({ selected: ['fam'], members: {}, target: 'local' })
   })

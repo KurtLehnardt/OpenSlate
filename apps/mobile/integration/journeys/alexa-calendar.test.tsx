@@ -35,3 +35,20 @@ it('nothing goes to the calendar before the choice, new events do after it, and 
   await addEvent(app, 'After')
   expect([inWork(app), inOpenSlate(app).sort()]).toEqual([['Dentist', 'For Alexa'], ['After', 'Before']])
 })
+
+it('going back to OpenSlate holds also when the calendar was read-only at that moment', async () => {
+  const app = await renderApp({ seed: 'household', natives: withDeviceCalendar })
+  await app.navigate('/settings/alexa')
+  await app.press('Work, iCloud')
+
+  app.natives.calendar.calendars[0].allowsModifications = false
+  await app.relaunch()
+  await app.navigate('/settings/alexa')
+  await app.press('OpenSlate (this device)')
+  expect(kv(app, 'calendar.device.target')).toBe('local')
+
+  app.natives.calendar.calendars[0].allowsModifications = true
+  await app.relaunch()
+  await addEvent(app, 'After')
+  expect([inWork(app), inOpenSlate(app)]).toEqual([['Dentist'], ['After']])
+})

@@ -33,8 +33,10 @@ export default function AlexaSettingsScreen() {
     [stored, calendars, members]
   )
 
+  // Also for the row that is marked: OpenSlate is marked too while the stored calendar is away or read-only, and without
+  // saving it new events would go to that calendar again as soon as it is back.
   const choose = async (id: string) => {
-    if (id === current || !(await requireAdminAccess('Change calendar settings'))) return
+    if (!(await requireAdminAccess('Change calendar settings'))) return
     setBusy(true)
     try {
       await update(chooseCalendar(id))
@@ -101,10 +103,16 @@ export default function AlexaSettingsScreen() {
               Alexa can read a Google, Apple or Microsoft calendar. Add one of these accounts in the Settings app, then come back.
             </Text>
           ) : (
-            <Text style={styles.note}>
-              Alexa can read a Google, Apple or Microsoft calendar, not OpenSlate itself. Amazon copies the calendar you link, and anybody
-              near a speaker can hear it.
-            </Text>
+            <>
+              <Text style={styles.note}>
+                Alexa can read a Google, Apple or Microsoft calendar, not OpenSlate itself. Amazon copies the calendar you link, and anybody
+                near a speaker can hear it.
+              </Text>
+              <Text style={styles.note}>
+                OpenSlate then shows all events of the calendar you choose. New events in it do not go through Household sharing, and a
+                person is set for the whole calendar, not for each event.
+              </Text>
+            </>
           )}
           {current === null ? <Text style={styles.note}>New events go to a calendar that Alexa cannot read.</Text> : null}
         </>
@@ -114,8 +122,8 @@ export default function AlexaSettingsScreen() {
         In the Alexa app
       </Text>
       <View style={styles.card}>
-        <Text style={styles.body}>1. Open the settings of that app, then Calendar.</Text>
-        <Text style={styles.body}>2. Add the account of the calendar you chose here.</Text>
+        <Text style={styles.body}>1. Open the settings of that app, then Calendar. It may be under Preferences.</Text>
+        <Text style={styles.body}>2. Add the account of the calendar you chose here. For iCloud, first make an app-specific password in your Apple Account.</Text>
         <Text style={styles.body}>3. Choose the same calendar there, also for new events.</Text>
       </View>
 
@@ -137,8 +145,8 @@ export default function AlexaSettingsScreen() {
       <View style={styles.card}>
         <Text style={styles.body}>Groceries, dinner and chores do not work with Alexa.</Text>
         <Text style={styles.body}>Alexa does not hear events that are only in OpenSlate. Those are not moved.</Text>
-        <Text style={styles.body}>Each device needs the account of the calendar, and this choice.</Text>
-        <Text style={styles.body}>To stop, choose OpenSlate above and remove the account in the Alexa app.</Text>
+        <Text style={styles.body}>A device without the account of the calendar and this choice does not show its events.</Text>
+        <Text style={styles.body}>To stop, choose OpenSlate above and remove the account in the Alexa app. To hide the calendar too, turn it off in Calendars.</Text>
       </View>
     </ScrollView>
   )

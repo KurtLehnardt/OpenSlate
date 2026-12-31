@@ -455,8 +455,8 @@ The calendar bridge needs **no code** to work. For Alexa the app has a page that
 
 **Built: the shared calendar.** Settings, Calendars & weather, Alexa lets a parent choose the calendar that new events go to, among those that Alexa can link. The page then says what to do in the Alexa app, what to say, and what does not work.
 
-- **One choice.** It is the same setting as "New events go to" in Settings, Calendars (`calendar.device.target`). Choosing a calendar here also shows it (`calendar.device.selected`). There is no second setting that could disagree, no migration and nothing new to sync.
-- **Off** means OpenSlate. That is the state until a parent chooses, and the way back. Going back leaves the calendar on the screen. The other half is done in the Alexa app, where the account is removed. OpenSlate cannot see whether Alexa has linked a calendar, so the page never says "connected".
+- **One choice.** It is the same setting as "New events go to" in Settings, Calendars (`calendar.device.target`). Choosing a calendar here also shows it (`calendar.device.selected`), with all its events, and the page says so. It also says that new events in it do not go through Household sharing and that a person is set for the whole calendar. There is no second setting that could disagree, no migration and nothing new to sync.
+- **Off** means OpenSlate. That is the state until a parent chooses, and the way back. Going back leaves the calendar on the screen. It is saved also while the stored calendar is away or read-only, so that new events do not go there again when it is back. The other half is done in the Alexa app, where the account is removed. OpenSlate cannot see whether Alexa has linked a calendar, so the page never says "connected".
 - **The PIN** guards the page and each change, as in Settings, Calendars.
 - **Which calendars are offered.** Those that can be written to and belong to an account. Calendars that are only on the device, subscriptions and birthdays are left out. iOS does not name the company behind an account, so the page says that Alexa links Google, Apple and Microsoft.
 - **No contact with Amazon.** The app has no new network request and no new permission. Amazon reads the calendar at Google, Apple or Microsoft, after the parent links it there.
@@ -811,7 +811,7 @@ On an iPhone with iOS 27 these steps make sense only when the phrases work (sect
 
 1. Add the Google, iCloud or Outlook account of the family to the Settings app of each device, if it is not there.
 2. In OpenSlate: Settings, Calendars & weather, Alexa. Choose the calendar. Do this on the wall iPad and on each iPhone.
-3. In the Alexa app: More, Settings, Calendar. Add the same account and choose the same calendar.
+3. In the Alexa app: More, Settings, Calendar (it may be under Preferences). Add the same account and choose the same calendar. For iCloud, first make an app-specific password in your Apple Account.
 4. Add an event in OpenSlate for today. Ask "Alexa, what's on my calendar today?". The event is named.
 5. Say "Alexa, add test to my calendar for tomorrow at 4 PM". Open OpenSlate on the wall iPad. The event is there. Write down how long it took.
 6. Say "Alexa, delete test". Write down whether Alexa asks first. Then do the same with two events of that name on different days.
@@ -903,8 +903,9 @@ All read on 2026-12-29, unless noted.
 | 55 | Amazon, skill beta testing: https://developer.amazon.com/en-GB/docs/alexa/custom-skills/skills-beta-testing-for-alexa-skills.html |
 | 56 | AWS, Lambda pricing: https://aws.amazon.com/lambda/pricing/ |
 | 57 | Supabase, pricing: https://supabase.com/pricing |
+| 58 | Amazon, Can't Link Calendars to Alexa (an app-specific password for iCloud): https://digprjsurvey.amazon.com/csad/help/node/GXBBP44RG7PJMFLV |
 
-Sources 38 to 50 were read on 2026-12-30, and 51 to 57 on 2026-12-31. The page of source 12 could not be opened again on that day. The steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
+Sources 38 to 50 were read on 2026-12-30, and 51 to 58 on 2026-12-31. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
 
 ### Not found, or not certain
 
