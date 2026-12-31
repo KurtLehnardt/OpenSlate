@@ -462,7 +462,7 @@ export const ERASE_WIDGETS_FAILED =
 /** No start of this version removes it: it has no access to the place where the other one wrote it. */
 export const ERASE_WIDGETS_UNREACHABLE =
   'All data was erased, but an earlier version of OpenSlate had Home Screen widgets, and its copy of your next days ' +
-  '(event titles, first names and chore counts) may still be on this device. This version cannot delete it. ' +
+  '(event titles, names and chore counts) may still be on this device. This version cannot delete it. ' +
   'A version with widgets removes it when it starts.'
 
 /** Some of them can be gone already. */

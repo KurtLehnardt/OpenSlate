@@ -1,6 +1,6 @@
 # Home Screen widgets: decision document and build plan
 
-Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`; nothing calls it yet. The rest is a design. It needs no database migration and does not change what household sync sends.
+Issue: #253, part of #191. Status: step W1 (section 9) is built, behind the flag. It was built without signing for the simulator, where the app starts and iOS lists the extension. It has not been signed or run on a device yet, so the App Group is not proven. Step W2, the builder, is in `lib/widgets/snapshot.ts`. Step W3, the writer, is in `lib/widgets/writer.ts`, `run.ts`, `load.ts` and `triggers.ts`; it has not run on a device either. The rest is a design. It needs no database migration and does not change what household sync sends.
 
 Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/`. Statements about our own code were read at commit `c0b3e8f2`. Outside facts were read on 2026-12-30 in the sources of section 13; a number in square brackets points to a source. "Not found" means that no official statement was found. "To be measured" means that only a real device can answer it. Names and events in the examples are invented.
 
@@ -31,6 +31,7 @@ Paths are relative to `apps/mobile/` unless they start with `docs/` or `scripts/
 - **Group:** `group.` followed by the bundle identifier of the app, so `group.com.openslate.app`. A fork with another bundle identifier gets its own group without any setting. The share extension of #152 uses the same group; its files get a folder of their own.
 - **Place:** `Library/Application Support/widgets/snapshot.json` inside the group container. Only `Library/Caches` is made by iOS [12], and iOS may empty a cache folder, so the module makes the folder.
 - **How both sides know the group:** the plugin writes it into the Info.plist of the app and of the extension (`OpenSlateAppGroup`), as `OpenSlateICloudContainer` is handled today. Without that key, or when `containerURL(forSecurityApplicationGroupIdentifier:)` answers nil [12], the writer does nothing.
+- **The module** (`modules/openslate-widgets`) has `available`, `read`, `write`, `clear` and `reload`. It is a pod in every build, so its presence says nothing: `available` says whether this build has widgets and can reach the file. The app asks once and mounts nothing after a no.
 - **Writing:** `Data.write(to:options:)` with `.atomic` and `.completeFileProtectionUntilFirstUserAuthentication`. The reader sees the old file or the new one, never half of one.
 - **Why not a stricter class for the file:** the app writes after a Siri command on a locked device, and WidgetKit may build a timeline while the device is locked. With complete protection both would fail [13]. What a locked device *shows* is a different question (section 6).
 - **Not in device backups.** The folder is excluded, not the file, because every atomic write makes a new file. The app writes it again at its next start.
@@ -88,8 +89,8 @@ Rule for versions: a new optional field keeps the number. A field that changes i
 
 ### 2.5 Erase, leaving, restore
 
-- **Erase all data** deletes the file and reloads the widgets. It is one more sweep of `lib/backup/erase-files.ts`, with the rules that exist: every sweep is tried, and a failure tells the person that some files remain. W1 has this. Two parts belong to W3, before family data is in the file: the next start tries again (`lib/backup/orphan-files.ts` repeats only the photos and the cached copies by itself), and a write that has begun is dropped, as `cancelScheduledNotifications` does it for reminders.
-- **Open, W3 must settle it before there is family data in the file:** after a build with the flag, a build without it is installed. It has no App Group, so `clear` finds no folder and answers that nothing is left. Erase all data then reports success, although `snapshot.json` may still be in the group container. The file of W1 holds only a time.
+- **Erase all data** deletes the file and reloads the widgets. It follows the sweeps of `lib/backup/erase-files.ts`, but with an answer of its own (`eraseWidgetFile` in `lib/widgets/run.ts`): a write that has begun is dropped, or waited for when iOS already has it, and a failure is told. The next start tries again by itself: without a household the writer deletes the file, and with a new one it writes over it.
+- **A build without the flag after one with it** has no App Group. It can neither see nor delete the file, and `containerURL` answers nil whether there is one or not. So the first write leaves an empty note in the app's own storage (`Library/Application Support/openslate-widget-file`, not in device backups), and a successful `clear` takes it away. When a build without access finds the note, Erase all data says that a copy may still be on the device and that a build with widgets deletes it when it starts. Nobody else sees that message: without the note there never was a file. Two limits: the file of a W1 build has no note, but holds only a time; and the note goes with the app's own storage, so it is gone after the app was deleted, as the group container is.
 - **Leaving a household or turning sync off** keeps the data on the device (docs/specs/household-sync.md 11.1), so the widget keeps showing it. If the person chooses to erase, the line above applies.
 - **Restore and join** replace the data and tell the whole app (`emitAll`), so the snapshot is written again. While a backup, a restore, an erase or a join runs (`lib/backup/busy.ts`) nothing is written.
 - **Deleting the app** removes the group container when no other app of the group is left [12].
@@ -158,14 +159,15 @@ Without the flag the plugin registers no step at all. So it also does not take t
 
 The model is the planner of reminders (`lib/notifications/run.ts`, `hooks/useNotificationScheduler.ts`): a function that works without a screen, a pause of one second to collect changes, and only the newest run counts. The snapshot is written
 
-- when the app starts and when it comes back to the foreground, after the calendars were read;
+- when the app starts and when it comes back to the foreground, after the calendars were read, and not in the first three seconds: until then the screen is drawn, and a build takes longer than a frame on the wall iPad. Changes in that time wait with it;
 - after a change to events, chores, members, the household, meals, subscriptions or the settings that decide what is shown, whether made here or brought by sync;
 - when the poll of the external calendars finds a change (every five minutes while a calendar is on the screen);
 - at `changesAt` and at midnight while the app stays open, as on the wall iPad;
-- when the app leaves the foreground, if something is waiting or the last write is older than 15 minutes;
-- after a Siri command that wrote something, and once more after the sync run that follows it. Both happen in the background time that this command already has (docs/specs/smart-home.md 5.5).
+- when the app leaves the foreground, if something is waiting, a run has not ended or the last write is older than 15 minutes. It asks iOS for background time; without it nothing is begun. While the app is away changes only wait, without a timer;
+- after a Siri command that wrote something, and once more after the sync run that follows it. The first write runs beside the sync, so neither takes time from the other. Both writes share one background task of their own (docs/specs/smart-home.md 5.5 has the one of the sync). When the app comes to the screen meanwhile, the second write is left to it;
+- some minutes after a failure, and when a backup, restore, erase or join that stood in the way has ended.
 
-If only the time of writing differs (`builtAt`, the `from` of the first state and of the first chore day, and that chore day's "As of" time), nothing is written and nothing is reloaded. The exceptions are a new day and the case of 15 minutes. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed.
+If only the time of writing differs (`builtAt`, the `from` of the first state and of the first chore day, and that chore day's "As of" time), nothing is written and nothing is reloaded. The app compares with the file itself, not with a memory of it, so this holds across starts too. The exceptions are a new day and the case of 15 minutes. After a write the module calls `WidgetCenter.shared.reloadTimelines(ofKind:)` for the kinds whose part changed.
 
 ### 4.2 The timeline and Apple's budget
 
@@ -190,7 +192,8 @@ Background refresh (`BGAppRefreshTask`), silent push and Apple's widget push wer
 - **Calendar widgets:** nothing extra on the day the snapshot was written. From the next day on a small line: "As of Tuesday". When the file ends (`until`): "Open OpenSlate to update", without old events. That is after seven days, but a large household's file holds fewer (section 2.2): eight people with 14 events a day get three, and a fuller calendar two or less.
 - **Chores widget:** always "As of 3:40 PM", because others tick chores on the wall. From the next day on the counts are those of the new day at its start, with "As of Tuesday".
 - **A calendar could not be read:** "Some calendars could not be loaded" (`unread`, beside `note`), as on Today. `card.text` is then null: the widget never says that nothing is planned.
-- **Calendar access was taken away:** those events are left out without a word, as on Today.
+- **Calendar access was taken away:** those events are left out without a word, as on Today. With access, calendars that were chosen and none of which iOS hands out count as unread.
+- **An event that cannot be read** is left out alone, and the file then says that something could not be loaded.
 - If a Siri command writes on a locked device and the device calendars cannot be read at that moment, the snapshot is written without them and with that line. The next opening repairs it. Keeping the old calendar events beside the new state would need a second store and was rejected.
 
 ### 4.5 Time zone
@@ -282,8 +285,9 @@ Event titles, times, first names and chore counts, by everybody who sees the Hom
 
 In `PRIVACY.md` and `docs/privacy-policy.md` (identical, a test checks it), in the pull request that first writes family data (W3):
 
-- What the app stores: "If your version has Home Screen widgets, the app keeps a small copy of the next seven days (event titles and times, first names and chore counts) in a part of your device that only OpenSlate and its widgets can read. It is not in device backups, and Erase all data deletes it."
+- What the app stores: "If your version has Home Screen widgets, the app keeps a small copy of the next seven days (event titles and times, the names of family members and chore counts) in a part of your device that only OpenSlate and its widgets can read. It is not in device backups, and Erase all data deletes it."
 - What others may see: "A widget shows this on your Home Screen. It is hidden while the device is locked, if the device has a passcode."
+- The file holds names as the family entered them, so the policy does not say "first names".
 - The sentence about the background stays true: widgets add no connection and no background work of the app.
 
 `store/app-privacy.md` gets one row: nothing leaves the device, so no new data type. `store/review-notes.md` says how to add a widget. Nothing goes to us or to anybody else, and the extension has no code for it.
@@ -332,9 +336,10 @@ Every step is one pull request that can be installed. All of W1 to W5 stay behin
 
 ### W3. The writer (opus)
 
-- **Does:** `lib/widgets/run.ts`, `hooks/useWidgetSnapshot.ts`, the calls after a Siri command, the rest of erase (section 2.5), the privacy policy in both copies.
+- **Does:** `lib/widgets/writer.ts` (one run), `load.ts` (what it reads), `run.ts` (the app's one writer), `triggers.ts` with `hooks/useWidgetSnapshot.ts` (when), `components/commands/voiceWidgets.ts` (after a Siri command), the rest of erase (section 2.5), the privacy policy in both copies.
 - **Must hold:** the build runs after the pause of section 4.1 and never during the return to the foreground, because it takes longer on a tablet than a frame. Without the native module nothing is built. One bad event (an unreadable time or title, a route that fails) must not lose the whole file.
-- **Accepted when:** the writer tests pass, and a test proves that erase removes the file or tells the person.
+- **To be measured:** each build leaves one line in `Documents/calendar-trace.log`: `widgets ms=… events=… bytes=…`. On the wall iPad, with the time format on "Automatic", it says how long the JavaScript thread was busy.
+- **Accepted when:** the writer tests pass, a test proves that erase removes the file or tells the person, and a test that counts proves that a build without widgets reads, starts and subscribes to nothing.
 - **On a device:** the test widget shows the time of the last write. It moves after an event is added, after a Siri or Shortcuts command with the app closed, and at midnight on the wall iPad. After Erase all data it says "Open OpenSlate to fill this widget" (on a test device only).
 
 ### W4. Next event and Today (sonnet, high; opus if the first review finds a fault in the timeline)
