@@ -51,6 +51,7 @@ export const SCREENS: Readonly<Record<string, 'leave' | 'stay'>> = {
   'grocery/kroger-send': 'stay',
   // Settings, until one is shown to save every change at once.
   'settings/ai': 'stay',
+  'settings/alexa': 'stay',
   'settings/appearance': 'stay',
   'settings/calendar-subscription': 'stay',
   'settings/calendar-subscriptions': 'stay',

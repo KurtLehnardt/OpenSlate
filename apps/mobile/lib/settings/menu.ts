@@ -67,6 +67,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
         subtitle: 'Subscribe to school, team and Google calendars',
         route: '/settings/calendar-subscriptions',
       },
+      { label: 'Alexa', subtitle: 'Hear and add events through a shared calendar', route: '/settings/alexa' },
       {
         label: 'Notifications',
         subtitle: 'Reminders, digest, quiet hours',
