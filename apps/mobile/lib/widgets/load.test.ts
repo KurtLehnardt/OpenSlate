@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { KV_KEYS, kvSet } from '../db/kv'
 import { createRepos } from '../db/repos'
+import type { Repos } from '../db/repos/types'
 import { openNodeDriver } from '../db/testing/node-driver'
 import { buildSnapshot } from './snapshot'
 
@@ -66,6 +67,15 @@ describe('what the file is made from', () => {
     await db.exec('DELETE FROM members')
     await db.exec('DELETE FROM households')
     expect(await loadSnapshotInput(NOW, { offScreen: false })).toBeNull()
+  })
+
+  it('no meal of a category that the family has hidden, as on the calendar', async () => {
+    const repos = ios.repos as Repos
+    await repos.meals.upsertSlot({ id: 'meal1', household_id: 'h1', date: '2027-05-13', meal_type: 'dinner', title: 'Tacos' } as never)
+    await repos.events.upsertForMeal('meal1')
+    expect((await titles()).filter((title) => title.includes('Tacos'))).toHaveLength(1)
+    await repos.households.patchSettings({ meal_plan: { categories: { dinner: { hidden: true } } } })
+    expect(await titles()).toEqual(['Dentist', 'Football'])
   })
 
   it('times in the format that is set', async () => {
