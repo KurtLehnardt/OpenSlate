@@ -76,6 +76,19 @@ function commands(): { testIntent: boolean } {
 }
 
 /**
+ * Home Screen widgets (issue #253, docs/specs/widgets.md): only in a build made with OPENSLATE_WIDGETS=1. Without it the
+ * generated project has no second target and no App Group. The first signed build with the flag makes entries in the
+ * Apple developer account (section 3.3). A change needs a native rebuild.
+ */
+function widgets(): { enabled: boolean } {
+  const flag = process.env.OPENSLATE_WIDGETS ?? ''
+  if (flag !== '' && flag !== '0' && flag !== '1') {
+    throw new Error(`OPENSLATE_WIDGETS must be 1 (Home Screen widgets) or 0 (off), got "${flag}".`)
+  }
+  return { enabled: flag === '1' }
+}
+
+/**
  * What the app's privacy manifest says is collected, the same as the App Privacy
  * answers in store/app-privacy.md. Only a build with Sign in with Kroger and
  * Household sharing sends anything that the developer could see: the token server's
@@ -410,6 +423,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './modules/openslate-scene-delegate/app.plugin.js',
     /** App Intents in the main app target (issue #556). They call AppDelegate.startReactHost() of the plugin above. */
     ['./modules/openslate-commands/app.plugin.js', commands()],
+    /** The extension with the Home Screen widgets, a target of its own: see widgets() above. */
+    ['./modules/openslate-widgets/app.plugin.js', widgets()],
   ],
   experiments: {
     typedRoutes: true,

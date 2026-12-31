@@ -18,6 +18,7 @@ import { mark, markError } from './lib/startup/trace'
 import { installTraceFileWriter } from './lib/startup/trace-file'
 import { startupWatchdog } from './lib/startup/watchdog'
 import { startCommands } from './modules/openslate-commands'
+import { writeWidgetTestFile } from './modules/openslate-widgets'
 
 installTraceFileWriter()
 mark('bundle-start')
@@ -52,3 +53,6 @@ try {
 } catch (err) {
   markError('commands', err)
 }
+
+// Tells the test widget that the app was started. Only a build with widgets does anything here, and it never throws or rejects.
+void writeWidgetTestFile()
