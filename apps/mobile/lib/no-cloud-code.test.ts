@@ -1485,6 +1485,89 @@ describe('the household sync allowance (iCloud, opt-in)', () => {
 })
 
 /**
+ * The Home Screen widgets (docs/specs/widgets.md, sections 1 and 8). The extension reads one file of the app and has no
+ * other source: its Swift files import only Foundation, SwiftUI and WidgetKit, and neither they nor the part of the module
+ * inside the app open a connection, name an address, use iCloud, the calendars or a database, or write a log.
+ */
+const WIDGETS_DIR = 'modules/openslate-widgets'
+const WIDGET_IMPORTS: Record<string, string[]> = { target: ['Foundation', 'SwiftUI', 'WidgetKit'], ios: ['ExpoModulesCore', 'Foundation', 'WidgetKit'] }
+const WIDGET_RULES: [RegExp, string][] = [
+  [/\bURL(?:Session|Request|Connection|Protocol|Download)\w*|\bNSURL(?:Session|Connection|Request)\w*|\bNW[A-Z]\w+|\bCFSocket\w*|\bCFStream\w*|\bInputStream\b|\bWebSocket\w*|\bWKWebView\b|\bAsyncImage\b|\bgethostbyname\b|\bgetaddrinfo\b/, 'opens a network connection'],
+  [/\b(?:https?|wss?):\/\//i, 'has an address'],
+  [/\bCK[A-Z]\w+|\bNSUbiquitous\w*|\bforUbiquityContainerIdentifier\b/, 'uses iCloud'],
+  [/\bEK[A-Z]\w+/, 'reads the calendars of the device'],
+  [/\bsqlite\w*|\bNSPersistent\w*|\bModelContainer\b|\bUserDefaults\b/i, 'opens a database'],
+  [/\b(?:print|NSLog|os_log|debugPrint|dump|fatalError|precondition|preconditionFailure|assert|assertionFailure)\s*\(|\bLogger\b|\bOSLog\b/, 'writes a log or ends the process with a text'],
+]
+
+/** Swift sources of the widgets module: `target` is the extension, `ios` the part inside the app. */
+function loadWidgetSwift(): Files {
+  const out: Files = {}
+  for (const dir of Object.keys(WIDGET_IMPORTS)) {
+    for (const name of readdirSync(join(ROOT, WIDGETS_DIR, dir), { recursive: true }).map(String)) {
+      if (name.endsWith('.swift')) out[`${WIDGETS_DIR}/${dir}/${name}`] = readFileSync(join(ROOT, WIDGETS_DIR, dir, name), 'utf8')
+    }
+  }
+  return out
+}
+
+/** Every rule broken in the Swift files of the widgets. Empty means clean. */
+export function scanWidgetSwift(swift: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(swift)) {
+    const text = stripComments(raw)
+    const allowed = WIDGET_IMPORTS[file.slice(WIDGETS_DIR.length + 1).split('/')[0]] ?? []
+    for (const m of text.matchAll(/^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|package)\s+)?import\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?(\w+)/gm)) {
+      if (!allowed.includes(m[1])) problems.push(`${file} imports ${m[1]}; only ${allowed.join(', ')} are allowed`)
+    }
+    for (const [rule, what] of WIDGET_RULES) if (rule.test(text)) problems.push(`${file} ${what}`)
+  }
+  return problems
+}
+
+describe('the widgets have one source, the file of the app', () => {
+  const swift = loadWidgetSwift()
+  const reader = `${WIDGETS_DIR}/target/WidgetReader.swift`
+
+  it('finds the Swift files of the extension and of the module', () => {
+    expect(Object.keys(swift)).toEqual(expect.arrayContaining([reader, `${WIDGETS_DIR}/target/TestWidget.swift`, `${WIDGETS_DIR}/ios/WidgetFile.swift`]))
+  })
+
+  it('passes on the clean tree', () => {
+    expect(scanWidgetSwift(swift)).toEqual([])
+  })
+
+  it.each([
+    ['import Network', 'imports Network'],
+    ['import CloudKit', 'imports CloudKit'],
+    ['@preconcurrency import EventKit', 'imports EventKit'],
+    ['import SQLite3', 'imports SQLite3'],
+    ['import struct CoreData.Thing', 'imports CoreData'],
+    ['import ExpoModulesCore', 'imports ExpoModulesCore'],
+    ['let s = URLSession.shared', 'network'],
+    ['let r = URLRequest(url: u)', 'network'],
+    ['AsyncImage(url: u)', 'network'],
+    ['let u = "https://example.com"', 'address'],
+    ['let c = CKContainer.default()', 'iCloud'],
+    ['let e = EKEventStore()', 'calendars'],
+    ['let d = UserDefaults(suiteName: group)', 'database'],
+    ['print(snapshot)', 'log'],
+    ['Logger().info("x")', 'log'],
+    ['fatalError(title)', 'log'],
+  ])('flags %s in the extension', (line, problem) => {
+    const found = scanWidgetSwift({ ...swift, [reader]: `${swift[reader]}\n${line}\n` })
+    expect(found.join('\n')).toContain(reader)
+    expect(found.join('\n')).toContain(problem)
+  })
+
+  it('flags a new file and the part inside the app, and allows comments', () => {
+    expect(scanWidgetSwift({ [`${WIDGETS_DIR}/target/New.swift`]: 'import CloudKit' })).toHaveLength(1)
+    expect(scanWidgetSwift({ [`${WIDGETS_DIR}/ios/New.swift`]: 'NSLog("x")' })).toHaveLength(1)
+    expect(scanWidgetSwift({ [reader]: `// no URLSession, no https://example.com\n${swift[reader]}` })).toEqual([])
+  })
+})
+
+/**
  * Rule 6: the entitlements and Info.plist of the final config, after every
  * plugin (expo-document-picker included, which prebuild applies on its own and
  * which deletes the iCloud environment key), from `expo config --type
@@ -1516,10 +1599,11 @@ function hermeticProject(): string {
   return dir
 }
 
-function introspect(cwd: string, flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string }): IntrospectedIos {
+function introspect(cwd: string, flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string; OPENSLATE_WIDGETS?: string }): IntrospectedIos {
   const env: Record<string, string | undefined> = { ...process.env, ...BASE_ENV }
   delete env.OPENSLATE_ICLOUD_SYNC
   delete env.OPENSLATE_ICLOUD_CONTAINER
+  delete env.OPENSLATE_WIDGETS
   const out = execFileSync(process.execPath, [nodeRequire.resolve('expo/bin/cli'), 'config', '--type', 'introspect', '--json'], {
     cwd,
     env: { ...env, ...flags } as NodeJS.ProcessEnv,
@@ -1599,6 +1683,17 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
     expect(fork.infoPlist.OpenSlateICloudContainer).toBe('iCloud.com.example.fork')
     expect(fork.entitlements['com.apple.developer.icloud-container-environment']).toBe('Production')
   })
+
+  it('OPENSLATE_WIDGETS=1 adds the App Group and its key to the app and nothing else, with and without household sync', () => {
+    const group = 'com.apple.security.application-groups'
+    for (const [plainIos, flags] of [[off, {}], [on, { OPENSLATE_ICLOUD_SYNC: '1' }]] as const) {
+      expect(plainIos.entitlements).not.toHaveProperty([group])
+      expect(plainIos.infoPlist).not.toHaveProperty('OpenSlateAppGroup')
+      const widgets = introspect(project, { ...flags, OPENSLATE_WIDGETS: '1' })
+      expect(widgets.entitlements).toEqual({ ...plainIos.entitlements, [group]: ['group.com.openslate.app'] })
+      expect(widgets.infoPlist).toEqual({ ...plainIos.infoPlist, OpenSlateAppGroup: 'group.com.openslate.app' })
+    }
+  }, 60_000)
 
   it('either way: ios.usesIcloudStorage is unset and Info.plist has the scene manifest iOS 27 requires (#470)', () => {
     for (const ios of [off, on, fork]) {

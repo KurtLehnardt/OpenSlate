@@ -37,6 +37,12 @@
 #   OPENSLATE_TEST_INTENT  (optional) Set to 1 to add the shortcut action
 #                  "OpenSlate start test", which measures how fast the app
 #                  answers without a screen (modules/openslate-commands).
+#   OPENSLATE_WIDGETS  (optional) Set to 1 to add the Home Screen widgets
+#                  (docs/specs/widgets.md; so far one test widget without
+#                  household data). Default 0. THE FIRST SIGNED BUILD CHANGES
+#                  YOUR APPLE DEVELOPER ACCOUNT (section 3.3): it adds the App
+#                  Group group.<BUNDLE_ID> and the App ID <BUNDLE_ID>.widgets,
+#                  and turns on App Groups for the App ID <BUNDLE_ID>.
 #   OPENSLATE_BUILD_NUMBER  (optional) The build number (CFBundleVersion).
 #                  Default: the commit count, `git rev-list --count HEAD`. The
 #                  script also records the short commit (with "-dirty" when the
@@ -82,6 +88,7 @@ FREE_ACCOUNT="${FREE_ACCOUNT:-0}"
 OPENSLATE_ICLOUD_SYNC="${OPENSLATE_ICLOUD_SYNC:-0}"
 OPENSLATE_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-}"
 OPENSLATE_TEST_INTENT="${OPENSLATE_TEST_INTENT:-0}"
+OPENSLATE_WIDGETS="${OPENSLATE_WIDGETS:-0}"
 DEFAULT_BUNDLE_ID="com.openslate.app"
 DEFAULT_ICLOUD_CONTAINER="iCloud.com.openslate.app"
 MIN_POD_TARGET="15.1"
@@ -109,47 +116,20 @@ if [[ "$OPENSLATE_ICLOUD_SYNC" == "1" ]]; then
 fi
 [[ "$OPENSLATE_TEST_INTENT" == "0" || "$OPENSLATE_TEST_INTENT" == "1" ]] \
   || die "OPENSLATE_TEST_INTENT must be 0 or 1, got '$OPENSLATE_TEST_INTENT'."
+[[ "$OPENSLATE_WIDGETS" == "0" || "$OPENSLATE_WIDGETS" == "1" ]] \
+  || die "OPENSLATE_WIDGETS must be 0 or 1, got '$OPENSLATE_WIDGETS'."
 # Read by apps/mobile/app.config.ts during prebuild.
-export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT
+export OPENSLATE_ICLOUD_SYNC OPENSLATE_TEST_INTENT OPENSLATE_WIDGETS
 if [[ -n "$OPENSLATE_ICLOUD_CONTAINER" ]]; then export OPENSLATE_ICLOUD_CONTAINER; else unset OPENSLATE_ICLOUD_CONTAINER; fi
 EXPECTED_ICLOUD_CONTAINER="${OPENSLATE_ICLOUD_CONTAINER:-$DEFAULT_ICLOUD_CONTAINER}"
-
-# One entitlement of a plist file, compared exactly. $1: file, $2: where it came
-# from, $3: the key, $4: plutil format (json or raw), $5: the expected value.
-# plutil reads dots in a key path as nesting, so the key's dots are escaped.
-expect_entitlement() {
-  local file="$1" where="$2" key="$3" format="$4" want="$5" got
-  got="$(plutil -extract "${key//./\\.}" "$format" -o - "$file" 2>/dev/null)" \
-    || die "$where has no $key (OPENSLATE_ICLOUD_SYNC=1 needs it)."
-  [[ "$got" == "$want" ]] || die "$where has $key = $got; expected exactly $want."
-}
-
-# Whether an entitlements plist claims exactly what the household sync flag
-# asks for (docs/specs/household-sync.md, sections 6 and 16.5 item 1).
-# $1: the plist file, $2: where it came from. An empty or unreadable file fails.
-check_icloud_entitlements() {
-  local file="$1" where="$2" xml key
-  [[ -s "$file" ]] || die "$where has no entitlements to check (empty output)."
-  xml="$(plutil -convert xml1 -o - "$file" 2>/dev/null)" || die "$where is not a readable plist."
-  if [[ "$OPENSLATE_ICLOUD_SYNC" == "1" ]]; then
-    expect_entitlement "$file" "$where" com.apple.developer.icloud-container-identifiers json "[\"$EXPECTED_ICLOUD_CONTAINER\"]"
-    expect_entitlement "$file" "$where" com.apple.developer.icloud-services json '["CloudKit"]'
-    expect_entitlement "$file" "$where" com.apple.developer.icloud-container-environment raw Production
-    # Development signing may add com.apple.developer.icloud-container-development-container-identifiers; that is fine.
-    for key in com.apple.developer.ubiquity-container-identifiers com.apple.developer.ubiquity-kvstore-identifier; do
-      if plutil -extract "${key//./\\.}" raw -o - "$file" >/dev/null 2>&1; then
-        die "$where claims $key (iCloud Documents or the key-value store), which household sync never uses."
-      fi
-    done
-  elif grep -qE '<key>com\.apple\.developer\.(icloud|ubiquity)' <<<"$xml"; then
-    die "$where claims an iCloud entitlement, but OPENSLATE_ICLOUD_SYNC is not 1."
-  fi
-}
 
 # Repository root, found from this script's own location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 [[ -d "$REPO_ROOT/apps/mobile" ]] || die "apps/mobile not found under $REPO_ROOT"
+# The checks of the generated project and of the signed app.
+# shellcheck source=scripts/ios-install-checks.sh
+source "$SCRIPT_DIR/ios-install-checks.sh"
 
 # ---------------------------------------------------------------------------
 # Build identity, read by apps/mobile/app.config.ts (buildIdentity). Without it
@@ -213,6 +193,9 @@ step "build identity: number ${OPENSLATE_BUILD_NUMBER:-1 (not set)}, commit ${OP
 if [[ "$OPENSLATE_TEST_INTENT" == "1" ]]; then
   step "OPENSLATE_TEST_INTENT=1: THIS IS A TEST BUILD with the shortcut action \"OpenSlate start test\""
 fi
+if [[ "$OPENSLATE_WIDGETS" == "1" ]]; then
+  step "OPENSLATE_WIDGETS=1: signing may add group.$BUNDLE_ID and $BUNDLE_ID.widgets to your Apple developer account"
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Dependencies
@@ -246,27 +229,16 @@ npx expo prebuild -p ios --no-install --clean >"$LOG_DIR/prebuild.log" 2>&1 \
 # Prebuild rewrites the ios/android scripts in package.json; undo that.
 git checkout -- package.json 2>/dev/null || true
 
-step "check the iCloud entitlements (OPENSLATE_ICLOUD_SYNC=$OPENSLATE_ICLOUD_SYNC)"
-checked=0
-for ent in ios/*/*.entitlements; do
-  [[ -f "$ent" ]] || continue
-  check_icloud_entitlements "$ent" "$ent"
-  checked=$((checked + 1))
-done
-if [[ "$OPENSLATE_ICLOUD_SYNC" == "1" && "$checked" == "0" ]]; then
-  die "prebuild generated no entitlements file, so the build would claim no iCloud entitlement."
-fi
+step "check the entitlements (OPENSLATE_ICLOUD_SYNC=$OPENSLATE_ICLOUD_SYNC, OPENSLATE_WIDGETS=$OPENSLATE_WIDGETS)"
+check_generated_entitlements ios "group.$DEFAULT_BUNDLE_ID"
 
 # ---------------------------------------------------------------------------
 # 3. Optional: your own bundle identifier (required for a free Apple ID)
 # ---------------------------------------------------------------------------
 if [[ "$BUNDLE_ID" != "$DEFAULT_BUNDLE_ID" ]]; then
   step "set bundle identifier to $BUNDLE_ID"
-  pbxprojs=(ios/*.xcodeproj/project.pbxproj)
-  pbxproj="${pbxprojs[0]}"
-  # Only the app target uses this identifier; pods use their own.
-  perl -pi -e 's/PRODUCT_BUNDLE_IDENTIFIER = "?\Q'"$DEFAULT_BUNDLE_ID"'\E"?;/PRODUCT_BUNDLE_IDENTIFIER = "'"$BUNDLE_ID"'";/g' "$pbxproj"
-  grep -q "PRODUCT_BUNDLE_IDENTIFIER = \"$BUNDLE_ID\"" "$pbxproj" || die "could not set the bundle identifier in $pbxproj"
+  set_bundle_identifier ios "$BUNDLE_ID"
+  check_generated_entitlements ios "group.$BUNDLE_ID"
 fi
 
 # ---------------------------------------------------------------------------
@@ -335,11 +307,11 @@ fi
 
 # What the signed app really claims (16.5, item 1): the profile and the
 # generated entitlements must agree with the flag before anything is installed.
-step "check the signed app's iCloud entitlements"
+step "check the signed app's entitlements"
 signed_entitlements="$LOG_DIR/signed.entitlements"
-codesign -d --entitlements - --xml "$app" >"$signed_entitlements" 2>"$LOG_DIR/codesign.log" \
-  || fail_with_log "$LOG_DIR/codesign.log" "codesign could not read the entitlements of $app"
+read_signed_entitlements "$app" "$signed_entitlements" "$LOG_DIR/codesign.log"
 check_icloud_entitlements "$signed_entitlements" "the signed app"
+check_signed_widgets "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"
 
 # ---------------------------------------------------------------------------
 # 7. Install over the top and launch. Never uninstall: that deletes your data.
