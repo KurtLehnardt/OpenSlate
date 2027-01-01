@@ -12,6 +12,8 @@ import {
 } from '../../lib/event-import/pdf'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
 import { getTextRecognition } from '../../modules/openslate-text-recognition'
+import type { PickedPicture } from '../../lib/media-limits'
+import { pickPhotos } from '../recipe-ideas/pickPhotos'
 import { pickRecipePhotoText } from '../recipes/importPhoto'
 
 export type PickedText =
@@ -24,6 +26,20 @@ export type PickedText =
 export const PHOTO_UNAVAILABLE = 'Reading text from a photo is not available in this version of the app. Paste the text instead.'
 export const PHOTO_EMPTY = 'No text was found in that photo. Try a sharper, well lit picture, or paste the text.'
 export const PHOTO_FAILED = 'Could not read text from that photo. Try another one, or paste the text.'
+
+export const PHOTO_NOT_PICKED = 'Could not get a photo. Try again, or paste the text.'
+export const CAMERA_DENIED = 'OpenSlate may not use the camera. Allow it in the Settings app, or choose a photo.'
+
+/** Picks or takes one photo for the family's AI service. Nothing on the device reads it. The caller deletes the copy. */
+export async function pickDocumentPhoto(source: PhotoSource): Promise<{ kind: 'picked'; photo: PickedPicture } | Exclude<PickedText, { kind: 'text' }>> {
+  try {
+    const picked = await pickPhotos(source, 1)
+    if (picked.kind === 'denied') return { kind: 'denied', message: CAMERA_DENIED }
+    return picked.kind === 'picked' && picked.photos.length > 0 ? { kind: 'picked', photo: picked.photos[0] } : { kind: 'cancelled' }
+  } catch {
+    return { kind: 'error', message: PHOTO_NOT_PICKED }
+  }
+}
 
 /** Picks or takes a photo and reads its lines on the device. The picker's copy is deleted by the shared flow. */
 export async function pickPhotoText(source: PhotoSource): Promise<PickedText> {

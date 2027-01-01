@@ -24,7 +24,7 @@ export const aiSections = (input: { labsOn: boolean }): 'full' | 'remove_only' =
 export type ConsentState = 'given' | 'outdated' | 'none'
 
 export function consentState(consent: AiConsent | null, to: Receiver | null, kind: ConsentKind = 'recipes'): ConsentState {
-  if (!consent || (kind === 'documents' ? !consent.documents : consent.version === 0)) return 'none'
+  if (!consent || (kind === 'documents' ? !consent.documents : consent.version === 0 && consent.documents)) return 'none'
   return to !== null && isAgreed(consent, to, kind) ? 'given' : 'outdated'
 }
 

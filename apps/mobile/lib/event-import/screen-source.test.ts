@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 const read = (...p: string[]) => readFileSync(join(import.meta.dirname, '..', '..', ...p), 'utf8')
 const screen = read('app', 'event', 'import.tsx')
 const row = read('components', 'event-import', 'ReviewRow.tsx')
+const extraRow = read('components', 'event-import', 'ExtraRow.tsx')
 const calendar = read('app', '(tabs)', 'calendar', 'index.tsx')
 
 describe('import events screen (static guards)', () => {
@@ -40,13 +41,15 @@ describe('import events screen (static guards)', () => {
     expect(row).toMatch(/accessibilityRole="checkbox"/)
     expect(row).toMatch(/accessibilityState=\{\{ checked: item\.checked \}\}/)
     expect(row).toMatch(/formatHHmm/)
+    expect(extraRow).toMatch(/accessibilityRole="checkbox"/)
+    expect(extraRow).toMatch(/accessibilityState=\{\{ checked: item\.checked \}\}/)
   })
 
   it('uses 44 point targets (the title field too) and theme tokens, not literal colours', () => {
     expect(screen).toMatch(/MIN_TAP_TARGET/)
     expect(row).toMatch(/minHeight: MIN_TAP_TARGET,\n\s+fontSize: 17/)
-    expect(screen + row).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-    expect(screen + row).not.toMatch(/rgba?\(/)
+    expect(screen + row + extraRow).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+    expect(screen + row + extraRow).not.toMatch(/rgba?\(/)
   })
 
   it('does not log what it read', () => {
@@ -58,9 +61,18 @@ describe('import events screen (static guards)', () => {
     expect(done.slice(0, 300)).toMatch(/disabled=\{busy\}/)
   })
 
+  it('asks the AI service only through the hook that shows a parent what is sent, and only when there is one', () => {
+    expect(screen).not.toMatch(/aiGuard|aiRuntime|generateJson/)
+    expect(screen.match(/\bsend(?:Text|Photo)\(/g)).toHaveLength(2)
+    expect(screen).toMatch(/\{provider\.photo \? \(/)
+    expect(screen).toMatch(/\{provider\.text \? \(/)
+    // The picker's copy of the photo is deleted on every way out.
+    expect(screen).toMatch(/return await sendPhoto\(picked\.photo, signal\)\s*\} finally \{\s*discardPagePhotos\(\[picked\.photo\]\)/)
+  })
+
   it('waits for the Settings reminder before Add, and re-reads the days after a date edit', () => {
     expect(screen).toMatch(/isPending: reminderPending/)
-    expect(screen).toMatch(/canAddNow\(\{ selected: selected\.length, busy, checking, reminderPending \}\)/)
+    expect(screen).toMatch(/canAddNow\(\{ selected: selectedCount, busy, checking, reminderPending \}\)/)
     expect(screen).toMatch(/setDays\(\(prev\) => daysWithEdited\(prev, saved\)\)/)
   })
 
