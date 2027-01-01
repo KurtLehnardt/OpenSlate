@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -48,11 +48,13 @@ describe('the install script uses the checks', () => {
       'check_generated_entitlements ios "group.$DEFAULT_BUNDLE_ID"',
       'set_bundle_identifier ios "$BUNDLE_ID"',
       'check_generated_entitlements ios "group.$BUNDLE_ID"',
+      '\nremove_old_siri_products\n',
       'if ! xcodebuild -workspace',
       'check_hard_links "$app/$scheme" "$app"',
       'read_signed_entitlements "$app" "$signed_entitlements"',
       'check_icloud_entitlements "$signed_entitlements" "the signed app"',
       'check_signed_extensions "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"',
+      'check_siri_phrases "$app" "$LOG_DIR/xcodebuild.log"',
       'if ! xcrun devicectl device install app',
     ].map(at)
     expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -322,6 +324,53 @@ echo passed`
       expect(run()).toMatch(/named no linked library/)
       write('bin/otool', '#!/bin/bash\nexit 1\n')
       expect(run()).toMatch(/could not read/)
+    })
+  })
+
+  describe('the trained phrases for Siri', () => {
+    const SSU = 'dd/Build/Intermediates.noindex/OpenSlate.build/Release-iphoneos/OpenSlate.build/ssu'
+    const APP = 'dd/Build/Products/Release-iphoneos/OpenSlate.app'
+    const FILES = ['Metadata.appintents/root.ssu.yaml', 'Metadata.appintents/nlu/nlu.lzfse']
+    const kept = [`${SSU}/../OpenSlate.app.xcent`, `${APP}.dSYM/Contents/Info.plist`, 'dd/Build/Products/Release-iphoneos/Other.app/x', 'dd/Logs/x']
+    const old = [`${SSU}/root.ssu.yaml`, `${APP}/main.jsbundle`]
+    const there = (file: string) => existsSync(join(root, file))
+
+    it('the old app and the old phrase files go before the build, and nothing else', () => {
+      for (const file of [...old, ...kept]) write(file, 'x')
+      expect(check('DERIVED_DATA=dd\nremove_old_siri_products')).toBe('')
+      expect([there(SSU), there(APP)]).toEqual([false, false])
+      expect(kept.filter((file) => !there(file))).toEqual([])
+    })
+
+    it('a first build, with nothing to delete, passes', () => {
+      expect(check('DERIVED_DATA=dd\nremove_old_siri_products')).toBe('')
+    })
+
+    it.each(['DERIVED_DATA=', 'unset DERIVED_DATA'])('runs no deletion without a build folder (%s)', (line) => {
+      // A stand-in for rm: with an empty name the paths would start at the root of the disk.
+      write('bin/rm', '#!/bin/bash\necho "$@" >> removed\n')
+      chmodSync(join(root, 'bin/rm'), 0o755)
+      expect(check(`${line}\nremove_old_siri_products`)).toMatch(/DERIVED_DATA\) is empty, so nothing was deleted/)
+      expect(there('removed')).toBe(false)
+    })
+
+    const run = () => check('check_siri_phrases OpenSlate.app /logs/xcodebuild.log')
+
+    it('passes with both files', () => {
+      for (const file of FILES) write(`OpenSlate.app/${file}`, 'x')
+      expect(run()).toBe('')
+    })
+
+    it.each(FILES)('stops without %s, and says what to do', (missing) => {
+      // What the second build with the same build number left.
+      write('OpenSlate.app/Metadata.appintents/extract.actionsdata', 'x')
+      for (const file of FILES) if (file !== missing) write(`OpenSlate.app/${file}`, 'x')
+      const error = run()
+      expect(error).toContain(`OpenSlate.app lacks ${missing}`)
+      expect(error).toContain('Nothing was installed. Delete the build folder /builds/dd and run this script again.')
+      expect(error).toContain('search /logs/xcodebuild.log for AppIntentsSSUTraining')
+      write(`OpenSlate.app/${missing}`, '')
+      expect(run()).toContain(`lacks ${missing}`)
     })
   })
 

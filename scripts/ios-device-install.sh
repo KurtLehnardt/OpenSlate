@@ -60,6 +60,10 @@
 # The script installs OVER any existing copy of the app and never uninstalls
 # it, so your data is kept. Take a backup first (Settings > Security & data > Backup & Restore).
 #
+# Before it builds, it deletes the old OpenSlate.app and the old Siri phrase
+# files in the build folder, so that Xcode trains the phrases again. It installs
+# nothing when the built app lacks them.
+#
 # Do not commit the generated apps/mobile/ios folder.
 set -euo pipefail
 
@@ -292,6 +296,9 @@ workspaces=(ios/*.xcworkspace)
 workspace="${workspaces[0]}"
 [[ -d "$workspace" ]] || die "no .xcworkspace found in apps/mobile/ios"
 scheme="$(basename "$workspace" .xcworkspace)"
+# A second build with the same build number would otherwise leave the trained
+# Siri phrases out of the app.
+remove_old_siri_products
 step "xcodebuild Release ($scheme)"
 if ! xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
     -destination "id=$DEVICE_ID" -derivedDataPath "$DERIVED_DATA" \
@@ -318,6 +325,9 @@ signed_entitlements="$LOG_DIR/signed.entitlements"
 read_signed_entitlements "$app" "$signed_entitlements" "$LOG_DIR/codesign.log"
 check_icloud_entitlements "$signed_entitlements" "the signed app"
 check_signed_extensions "$app" "$BUNDLE_ID" "$signed_entitlements" "$LOG_DIR"
+
+step "check the trained phrases for Siri"
+check_siri_phrases "$app" "$LOG_DIR/xcodebuild.log"
 
 # ---------------------------------------------------------------------------
 # 7. Install over the top and launch. Never uninstall: that deletes your data.

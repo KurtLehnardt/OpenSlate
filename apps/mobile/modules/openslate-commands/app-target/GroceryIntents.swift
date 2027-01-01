@@ -12,7 +12,7 @@ struct AddGroceriesIntent: AppIntent {
   static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
 
   /// Without a value, which is always so for a phrase said to Siri, iOS asks for it.
-  @Parameter(title: "Items", requestValueDialog: "What should I add?")
+  @Parameter(title: "Items", description: "One thing to buy, or several in one sentence, such as milk, eggs and bread.", requestValueDialog: "What should I add?")
   var items: String
 
   static var parameterSummary: some ParameterSummary {

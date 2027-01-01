@@ -16,7 +16,7 @@ struct AddEventIntent: AppIntent {
   static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
   /// Without a value, which is always so for a phrase said to Siri, iOS asks for it.
-  @Parameter(title: "What and when", requestValueDialog: "What and when?")
+  @Parameter(title: "What and when", description: "The name of one event with its day and time, such as dentist tomorrow at three.", requestValueDialog: "What and when?")
   var event: String
 
   static var parameterSummary: some ParameterSummary {

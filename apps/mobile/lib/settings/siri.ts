@@ -31,3 +31,18 @@ export const SIRI_PHRASES = [
 export function siriAvailable(os: string, version: number | string): boolean {
   return os === 'ios' && Number.parseInt(String(version), 10) >= 17
 }
+
+/** From iOS 27 on, Siri may not know the phrases above (docs/specs/smart-home.md, 5.7). `version` is Platform.Version. */
+export function siriPhrasesUncertain(version: number | string): boolean {
+  return Number.parseInt(String(version), 10) >= 27
+}
+
+/**
+ * The way round it: a shortcut of the person's own with the action of OpenSlate, under a name that Siri does not take for
+ * something else. docs/support.md has the same steps.
+ */
+export const OWN_SHORTCUT_STEPS = [
+  'In the Shortcuts app, tap +, then rename “New Shortcut” to “Pantry time”.',
+  'Tap “Add Action”, search for “OpenSlate” and choose “Add to Groceries”. Leave “Items” empty and tap “Done”.',
+  'Say “Run Pantry time”, without “OpenSlate”.',
+] as const

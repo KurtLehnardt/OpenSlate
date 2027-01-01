@@ -350,9 +350,23 @@ The two sentences with "Slate" were said to a build that had this as a second na
 | A | Siri AI matches what people say to actions through schemas [39]. App Shortcuts become unavailable to Siri when an app has a tool intent [40]; we have none. An Apple engineer wrote in June 2026, before 27.3, that App Shortcuts are still supported with Siri in iOS 27 [41] | Phrases of one App Shortcut stopped working when Siri AI was turned on, and others still worked [42] |
 | B | App Shortcuts are there as soon as an app is installed [43] | On iOS 27.3 beta 3 and the release candidate they were gone from the Shortcuts app for all apps; one of the two reporters missed them in Spotlight too [44]. Nothing was found about 27.3.1 |
 
-**Two checks decide.** They are in section 13.
+**What was found on 2027-01-01,** on the iPhone with iOS 27.3.1, with build 668 on it:
 
-**What works around it today: a personal shortcut.** Apple documents that Siri starts a shortcut by its name, also from a HomePod [45]. In one forum report the phrase of an App Shortcut failed on the iOS 27.2 beta, and a personal shortcut with the same action worked; that was without Siri AI [46]. We have not tried it.
+| Finding | How it is known |
+|---|---|
+| OpenSlate is not listed in the Shortcuts app. Whether apps of others are listed is not known | Reported by the owner |
+| A personal shortcut "Pantry time" with the action "Add to Groceries" put milk on the grocery list. Whether it was started by voice or by a tap is not known | Reported by the owner |
+| iPhone Siri answered "I don't see an app for OpenSlate, you can download one". The words said to it are not known | Reported by the owner |
+| The HomePod answered "I'm having trouble connecting to the iPhone". The words said to it are not known | Reported by the owner |
+| The phone has read our intents, and it is the App Shortcuts that are missing. The action of a shortcut comes from the intent, the entry of the app from the provider of the App Shortcuts | Inferred |
+
+**The likely cause is B, and it is not proven** (inferred): iOS 27.3 offers no App Shortcuts. It fits that the action can be used while the app is not listed, which is what one developer reported for 27.3 beta 3 [44], and that builds with a complete product failed too. Against it: only few people report it, no report that names 27.3.1 was found, and Apple has not confirmed it.
+
+**A fault of our install script, found on the same day.** A second build with the same build number left the trained phrases out of the app (`root.ssu.yaml` and `nlu.lzfse`). It did not cause the failures of 2026-12-30: the products of builds 657 and 662 held them. The product of build 668 can no longer be looked at; it was the first build with its number, so it was probably trained (inferred). The script now deletes the old products before it builds, and installs nothing when these files are missing.
+
+**One check decides between "no app at all" and "only ours".** It is in section 13.
+
+**What works around it today: a personal shortcut.** Apple documents that Siri starts a shortcut by its name, also from a HomePod [45]. In one forum report the phrase of an App Shortcut failed on the iOS 27.2 beta, and a personal shortcut with the same action worked; that was without Siri AI [46]. On 2027-01-01 such a shortcut put milk on our list (above); whether Siri started it is not known. On iOS 27 and later, Settings, Siri and the support page show these steps.
 
 1. In the Shortcuts app, tap the Add button.
 2. Tap "New Shortcut", then "Rename", and enter a name that Siri does not take for something else, such as "Pantry time" [47].
@@ -784,15 +798,17 @@ No new account, no payment and no new certificate is expected for phases 2 to 4.
 **Once, for phase 2**
 1. Install the new build on the iPhone and on the wall iPad, and open the app once on each.
 2. In the Siri settings of both devices: turn Siri on, and allow it while the device is locked.
-3. For HomePod, in the Home app: turn on Recognize My Voice and Personal Requests for each person, and allow Personal Requests on that HomePod. Set My Location to the iPhone, not to the wall iPad [8].
+3. For HomePod, in the Home app: turn on Recognize My Voice and Personal Content (older pages call it Personal Requests) for each person and for that HomePod [59]. Put the HomePod and the iPhone on the same Wi-Fi. Set My Location to the iPhone, not to the wall iPad [8].
 4. Try the phrases on each device, once with a voice that is not set up.
 5. On the wall iPad: try Siri during a Guided Access session. If it does not work there, the family uses the HomePod or the iPhone in the kitchen.
 6. If the HomePod answers instead of the iPad: that is Apple's rule, a HomePod answers most requests first [37]. The button of the device reaches the device itself.
 
 **Why Siri does not run the phrases on iOS 27 (section 5.7)**
 
-1. In the Shortcuts app, look at the section with the apps. If no app is there, it is cause B. If only OpenSlate is missing, the iPhone has not taken in our App Shortcuts. If OpenSlate is there, cause A is more likely.
-2. Go to Settings, Screen Time, Content & Privacy Restrictions, Siri, and choose "Siri Classic". Restart the iPhone and say "What's for dinner in OpenSlate". If it works now, it is cause A. Go back the same way. Until then Siri AI, with its knowledge of personal content, is off, and the Siri app takes no new questions. Apple describes this choice for the device of a child [49]; the path for one's own iPhone is from another site [50].
+1. In the Shortcuts app, look at the section with the apps. On 2027-01-01 OpenSlate was not listed there (reported); whether other apps are was not said. If no app is there, it is cause B. If only OpenSlate is missing, the iPhone has not taken in our App Shortcuts: install a new build and look again. If OpenSlate is there, cause A is more likely.
+2. Only if OpenSlate is listed: go to Settings, Screen Time, Content & Privacy Restrictions, Siri, and choose "Siri Classic". Restart the iPhone and say "What's for dinner in OpenSlate". If it works now, it is cause A. Go back the same way. Until then Siri AI, with its knowledge of personal content, is off, and the Siri app takes no new questions. Apple describes this choice for the device of a child [49]; the path for one's own iPhone is from another site [50].
+3. Say to the iPhone "Run Pantry time" (the shortcut of section 5.7). If Siri asks "What should I add?", there is a way by voice.
+4. Ask the HomePod "What's on my calendar today?". A connection sentence here means that the link between the HomePod and the iPhone is at fault, not OpenSlate. If the calendar is read out, say to the HomePod "Run Pantry time".
 
 **For events, today and dinner (S7)**
 
@@ -904,8 +920,9 @@ All read on 2026-12-29, unless noted.
 | 56 | AWS, Lambda pricing: https://aws.amazon.com/lambda/pricing/ |
 | 57 | Supabase, pricing: https://supabase.com/pricing |
 | 58 | Amazon, Can't Link Calendars to Alexa (an app-specific password for iCloud): https://digprjsurvey.amazon.com/csad/help/node/GXBBP44RG7PJMFLV |
+| 59 | Apple, HomePod User Guide, add and manage profiles: https://support.apple.com/guide/homepod/add-and-manage-profiles-r245688v9hlx/homepod |
 
-Sources 38 to 50 were read on 2026-12-30, and 51 to 58 on 2026-12-31. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
+Sources 38 to 50 were read on 2026-12-30, 51 to 58 on 2026-12-31, and 59 on 2027-01-01. The page of source 12 could not be opened again on that day; a stored copy of 2026-10-22 has Preferences between Settings and Calendar. The other steps in the Alexa app are from another site and not from Amazon: https://calendarbridge.com/blog/how-to-sync-calendars-with-amazon-alexa/ (updated 2026-07-24).
 
 ### Not found, or not certain
 
