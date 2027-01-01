@@ -111,6 +111,17 @@ export function createWidgetWriter({ native, kinds, load, busy, now = Date.now, 
     }
   }
   const everyKind = [...kinds.calendar, ...kinds.chores, ...kinds.everyWrite]
+  /** No run on the screen has ended since the app started. */
+  let firstOnScreen = true
+  /**
+   * The first run on the screen draws every widget, also with nothing new: one that iOS asked for before the first unlock
+   * shows "–" until it is asked again (section 2.4). Reloads cost nothing there.
+   */
+  const draw = (names: readonly string[], offScreen: boolean): void => {
+    const all = firstOnScreen && !offScreen
+    if (all) firstOnScreen = false
+    reload(all ? everyKind : names)
+  }
 
   /** Rejects when iOS does not answer in time. Such a write can still land, and then nobody waits for it any more. */
   async function write(text: string): Promise<void> {
@@ -158,7 +169,7 @@ export function createWidgetWriter({ native, kinds, load, busy, now = Date.now, 
         step = 'clear'
         // Also what an erase could not delete, or a build before this one left.
         if (!native.clear()) throw new Error('left')
-        if (text !== null) reload(everyKind)
+        draw(text !== null ? everyKind : [], offScreen)
         return { status: 'none' }
       }
 
@@ -174,13 +185,16 @@ export function createWidgetWriter({ native, kinds, load, busy, now = Date.now, 
       // Not after a command without a screen, which costs a reload that iOS counts. Nor on the screen while a calendar is
       // missing: that is tried again and again.
       const refresh = old && (leaving || (!offScreen && !input.partial))
-      if (same && !refresh) return { status: 'unchanged', ...answer }
+      if (same && !refresh) {
+        draw([], offScreen)
+        return { status: 'unchanged', ...answer }
+      }
 
       step = 'write'
       await write(made)
       // The chores say when the file was written, so they are drawn again when only that is new. Also for a run that was
       // replaced meanwhile: the file is there, and the next run may find nothing to change in it.
-      reload([...(sameCalendar ? [] : kinds.calendar), ...(sameChores && !same ? [] : kinds.chores), ...kinds.everyWrite])
+      draw([...(sameCalendar ? [] : kinds.calendar), ...(sameChores && !same ? [] : kinds.chores), ...kinds.everyWrite], offScreen)
       return mine === newest ? { status: 'written', ...answer } : { status: 'stale' }
     } catch (err) {
       // A run that nobody waits for any more may fail because of what replaced it.

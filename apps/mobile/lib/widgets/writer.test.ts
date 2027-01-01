@@ -64,14 +64,39 @@ describe('a run', () => {
     expect(await writer.run()).toEqual({ status: 'written', next: at('2027-05-14T00:00'), partial: false })
   })
 
-  it('writes and draws nothing when only the time differs, also after a new start of the app', async () => {
+  it('writes nothing when only the time differs, also after a new start of the app', async () => {
     await writer.run()
     const text = file.text
     now += 5 * 60_000
     expect((await writer.run()).status).toBe('unchanged')
     now += OLD_FILE_MS - 6 * 60_000
     expect((await make().run()).status).toBe('unchanged')
-    expect([file.writes, file.reloads.length, file.text === text]).toEqual([1, 1, true])
+    // The first write and the new start drew the widgets; the run between them did not.
+    expect([file.writes, file.reloads.length, file.text === text]).toEqual([1, 2, true])
+  })
+
+  it('the first run on the screen after a start draws every widget once: one may still show "–" from before the unlock', async () => {
+    await writer.run()
+    const started = make()
+    // A command without a screen costs no reload that iOS counts.
+    await started.run({ offScreen: true })
+    expect(file.reloads).toHaveLength(1)
+    now += 60_000
+    expect((await started.run()).status).toBe('unchanged')
+    await started.run()
+    expect(file.reloads.slice(1)).toEqual([['Next', 'Today', 'Chores', 'Test']])
+  })
+
+  it('also when that run writes only one part, and when there is no household and no file', async () => {
+    await writer.run()
+    household!.events.push(piano)
+    await make().run()
+    expect(file.reloads.at(-1)).toEqual(['Next', 'Today', 'Chores', 'Test'])
+    household = null
+    file.text = null
+    await make().run()
+    expect(file.reloads).toHaveLength(3)
+    expect(file.reloads.at(-1)).toEqual(['Next', 'Today', 'Chores', 'Test'])
   })
 
   it('writes when an event has begun, and on a new day', async () => {

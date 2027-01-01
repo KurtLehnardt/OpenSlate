@@ -83,7 +83,7 @@ App and extension are always installed together, so a different version can only
 | A good file, now after `until` (the app was not opened for a week) | "Open OpenSlate to update" | Not by itself. The app reloads the widget when it is opened |
 | No file: new installation, erase, no household yet | "Open OpenSlate to fill this widget" | The same |
 | Another `version`, broken JSON, a file over the limit, without a state (as the one of the W1 test widget) or with an index into `events` that has no event | The same words as without a file | The same |
-| The file exists and cannot be read (before the first unlock after a restart) | A neutral placeholder without data | After one hour, and when the app is opened. Whether iOS asks earlier after the unlock is to be measured |
+| The file exists and cannot be read (before the first unlock after a restart) | A neutral placeholder without data | After one hour, and when the app is opened. Whether iOS asks earlier after the unlock is to be measured. "When the app is opened": the first run of the writer on the screen after a start reloads every widget, also when it writes nothing |
 
 Rule for versions: a new optional field keeps the number. A field that changes its meaning or goes away raises it. The Swift reader accepts exactly one number.
 
