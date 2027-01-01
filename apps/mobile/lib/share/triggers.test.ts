@@ -6,6 +6,8 @@ const offer = (id: string): SharedOffer => ({ id, content: { kind: 'text', text:
 
 let queue: string[]
 let free: boolean
+/** The import screen in front has stopped. */
+let idle: boolean
 let state: string
 let shown: string[]
 let wakes: number
@@ -20,7 +22,7 @@ const start = () =>
   (end = startSharedItems({
     waits: async () => (looks++, queue.length > 0),
     next: async () => (reads++, queue.length > 0 ? offer(queue[0]) : null),
-    free: () => free,
+    place: () => (free ? 'open' : idle ? 'replace' : 'wait'),
     wake: () => void wakes++,
     present: (open) => (held ? void held.push(open) : open()),
     // The screen takes it and is then in the way of the next one.
@@ -42,6 +44,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   queue = []
   free = true
+  idle = false
   state = 'active'
   shown = []
   wakes = looks = reads = 0
@@ -111,6 +114,21 @@ describe('looking for shared items', () => {
     free = true
     await pass(ASK_AGAIN_MS)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('an import that stopped gives way to what is shared after it, and not to what was waiting behind it', async () => {
+    queue = ['a', 'b']
+    start()
+    await pass(0)
+    idle = true
+    await pass(10 * ASK_AGAIN_MS)
+    expect(shown).toEqual(['a'])
+    await go('background')
+    queue.push('c')
+    await go('active')
+    expect(shown).toEqual(['a', 'b'])
+    await pass(10 * ASK_AGAIN_MS)
+    expect(shown).toEqual(['a', 'b'])
   })
 
   it('asks the screensaver once, and shows nothing when something has opened meanwhile', async () => {

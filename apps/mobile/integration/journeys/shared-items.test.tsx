@@ -28,6 +28,8 @@ const HTML = `<html><head><script type="application/ld+json">${JSON.stringify({
   recipeInstructions: ['Soften the onion.', 'Add the tomatoes.'],
 })}</script></head><body></body></html>`
 
+const page = () => new Response(HTML, { headers: { 'content-type': 'text/html' } })
+
 const link = (url: string) => ({ kind: 'link', url })
 const text = (value: string) => ({ kind: 'text', text: value })
 const picture = { kind: 'file', type: 'image/jpeg' }
@@ -56,7 +58,7 @@ async function open(before: (items: FakeItems) => void = () => undefined, { nati
           return { width: 3000, height: 4000, blocks: SOUP.split('\n').map((line, i) => ({ text: line, x: 0.1, y: 0.1 + i * 0.03, width: 0.8, height: 0.02 })) }
         },
       }
-      w.fetchRoutes.push(({ url }) => (url === PAGE ? new Response(HTML, { headers: { 'content-type': 'text/html' } }) : undefined))
+      w.fetchRoutes.push(({ url }) => (url === PAGE ? page() : undefined))
       natives?.(w)
     },
   })
@@ -214,6 +216,98 @@ describe('once', () => {
     expect(at(app)).toBe('/recipe/import')
     expect(longText(app, 'Recipe text to import')).toBe('')
     expect(items.calls).not.toContain('take')
+  })
+})
+
+describe('an import that stopped gives way to what is shared next', () => {
+  const PIN = 'https://pin.it/abc123'
+  const ADDRESS = 'Web address of the recipe'
+  const filledIn = async (app: App) => {
+    await settle(app)
+    expect(at(app)).toBe('/recipe/new')
+    expect(field(app, 'Recipe title')).toBe('Tomato soup')
+  }
+  const slow = (answer: Promise<Response>): RenderAppOptions => ({
+    natives: (w) => void w.fetchRoutes.unshift(({ url }) => (url === PAGE ? answer : undefined)),
+  })
+
+  it.each([
+    ['a pin', PIN, 'Pinterest'],
+    ['a link without TLS', 'http://www.example.com/soup', 'https'],
+    ['a page that cannot be fetched', 'https://www.example.com/gone', 'Could not reach that site'],
+  ])('%s, and then the link of the page', async (_, first, advice) => {
+    const gone = (w: ReturnType<typeof world>) => void w.fetchRoutes.push(({ url }) => (url.endsWith('/gone') ? Promise.reject(new TypeError('Network request failed')) : undefined))
+    const { app, items } = await open(undefined, { natives: gone })
+    await share(app, items, 1, link(first))
+    await settle(app)
+    expect([at(app), field(app, ADDRESS)]).toEqual(['/recipe/import-link', first])
+    expect(app.screen.text()).toContain(advice)
+    await share(app, items, 2, link(PAGE))
+    expect([at(app), field(app, ADDRESS)]).toEqual(['/recipe/import-link', PAGE])
+    await filledIn(app)
+    // The old advice is not under the review either.
+    await app.press('Cancel import and discard')
+    await app.answerAlert('Discard')
+    expect(at(app)).toBe('/calendar')
+  })
+
+  it('a text without a recipe, and then a link', async () => {
+    const { app, items } = await open()
+    await share(app, items, 1, text('***'))
+    await settle(app)
+    await app.answerAlert(/^(OK)?$/)
+    await share(app, items, 2, link(PAGE))
+    await filledIn(app)
+  })
+
+  it('an address that the person changed stays', async () => {
+    const { app, items } = await open()
+    await share(app, items, 1, link(PIN))
+    await settle(app)
+    await app.type(ADDRESS, 'https://www.example.com/my')
+    await share(app, items, 2, link(PAGE))
+    await app.advance(30_000)
+    expect([at(app), field(app, ADDRESS), items.items.size]).toEqual(['/recipe/import-link', 'https://www.example.com/my', 1])
+  })
+
+  it('text that was read from a picture stays', async () => {
+    const { app, items } = await open()
+    items.onTake = (_, folder) => void fakeFs().files.set(`${folder}1.jpg`, 1000)
+    await share(app, items, 1, picture)
+    await settle(app)
+    await share(app, items, 2, link(PAGE))
+    await app.advance(30_000)
+    expect([at(app), items.items.size]).toEqual(['/recipe/import-photo', 1])
+    expect(longText(app, /^Recipe text/)).toContain('2 lb tomatoes')
+  })
+
+  it('one that is still loading goes on, and its review stays', async () => {
+    let answer: (page: Response) => void = () => undefined
+    const { app, items } = await open(undefined, slow(new Promise((resolve) => (answer = resolve))))
+    await share(app, items, 1, link(PAGE))
+    await settle(app)
+    expect(app.screen.text()).toContain('Fetching the recipe')
+    await share(app, items, 2, text(SOUP.replace('Tomato', 'Second')))
+    await later(app)
+    expect([at(app), items.items.size]).toEqual(['/recipe/import-link', 1])
+    await act(async () => answer(page()))
+    await filledIn(app)
+    await app.advance(30_000)
+    expect([field(app, 'Recipe title'), items.items.size]).toEqual(['Tomato soup', 1])
+    await app.press('Save recipe')
+    await later(app)
+    expect(field(app, 'Recipe title')).toBe('Second soup')
+  })
+
+  it('of several at once, the advice for the first stays until the person has seen it', async () => {
+    const { app, items } = await open()
+    items.add(2, link(PAGE))
+    await share(app, items, 1, link(PIN))
+    await app.advance(30_000)
+    expect([field(app, ADDRESS), items.items.size]).toEqual([PIN, 1])
+    await appState(app, 'background')
+    await appState(app, 'active')
+    await filledIn(app)
   })
 })
 

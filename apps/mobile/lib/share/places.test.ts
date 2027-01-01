@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SCREENS } from '../shell/return-home'
-import { mayOpenOver } from './places'
+import { mayOpenOver, sharedPlace } from './places'
 
 const APP = resolve(import.meta.dirname, '../../app')
 const covered = Object.keys(SCREENS).filter((screen) => mayOpenOver([screen]))
@@ -56,6 +56,19 @@ describe('over which screens a shared item opens', () => {
     expect(mayOpenOver(['(tabs)/meals/index', 'pantry/[id]', 'recipe/[id]'])).toBe(false)
     expect(mayOpenOver(['(tabs)/meals/index', 'recipe/brand-new'])).toBe(false)
     expect(mayOpenOver([])).toBe(false)
+  })
+
+  it('takes the place of an import screen that only shows what was shared, and of nothing else', () => {
+    const home = '(tabs)/meals/index'
+    for (const screen of ['recipe/import', 'recipe/import-link', 'recipe/import-photo']) {
+      expect(sharedPlace([home, screen], true)).toBe('replace')
+      expect(sharedPlace([home, screen], false)).toBe('wait')
+      expect(sharedPlace([home, 'event/import', screen], true)).toBe('wait')
+      expect(sharedPlace([home, screen, 'event/import'], true)).toBe('wait')
+    }
+    expect(sharedPlace([home, 'recipe/import-list'], true)).toBe('wait')
+    expect(sharedPlace([home], true)).toBe('open')
+    expect(sharedPlace([], true)).toBe('wait')
   })
 
   it('a listed screen has no field that could lose its text', () => {

@@ -5,6 +5,7 @@
  * (hooks/useUnsavedInput.ts).
  */
 import { SCREENS } from '../shell/return-home'
+import { SHARED_SCREENS } from './item'
 
 /** Screens that the app does not leave by itself, but that lose nothing when another one opens over them. */
 const MAY_BE_COVERED: readonly string[] = [
@@ -33,3 +34,16 @@ const mayBeCovered = (screen: string): boolean => SCREENS[screen] === 'leave' ||
 
 /** `screens`: openScreens() of lib/shell/return-home.ts. None: the app shows none of its own yet. */
 export const mayOpenOver = (screens: readonly string[]): boolean => screens.length > 0 && screens.every(mayBeCovered)
+
+/**
+ * 'open': an import screen may open over what is there. 'replace': it may take the place of the import screen in front,
+ * which only shows what was shared before (hooks/useSharedItem.ts). 'wait': neither.
+ */
+export type SharedPlace = 'open' | 'replace' | 'wait'
+
+/** `idle`: the import screen that opened last has stopped, and the person changed nothing on it. */
+export function sharedPlace(screens: readonly string[], idle: boolean): SharedPlace {
+  if (mayOpenOver(screens)) return 'open'
+  const replace = idle && Object.values(SHARED_SCREENS).includes(`/${screens.at(-1)}`) && mayOpenOver(screens.slice(0, -1))
+  return replace ? 'replace' : 'wait'
+}

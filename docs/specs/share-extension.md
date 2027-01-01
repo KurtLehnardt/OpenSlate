@@ -87,6 +87,8 @@ One limit: while OpenSlate stays active beside another app in Split View, a shar
 
 Several items come one after the other, the oldest first. The next one comes when the import before it was saved or left.
 
+**An import that stopped gives way.** The screen shows the advice for a pin, or why a link cannot be used, and the person then shares the page of the recipe. The new item takes the place of that import screen when the screen came from a shared item, nothing runs on it, and the person changed nothing. Text that was typed or changed, a running import, text that was read from a picture, pages that wait for Read and a review are never replaced. An item that was already waiting behind it does not replace it before the next return to the app, because nobody would have read the advice by then.
+
 ### 3.3 Once
 
 The item stays in the folder until the import screen is open. The screen takes it with one rename into the app's caches. If the app ends before the rename, the next start shows the item; after it, nothing shows it again. If the app ends after the rename and before Save, what was shared is lost in OpenSlate and has to be shared again, as a text that was pasted into the import would be. What was taken and left in the caches is deleted at the next start.

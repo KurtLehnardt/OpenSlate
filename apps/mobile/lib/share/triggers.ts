@@ -6,6 +6,7 @@
  * Without an item that was all. While one waits, it asks again in short steps whether it may be shown, which reads no file.
  */
 import type { SharedOffer } from './inbox'
+import type { SharedPlace } from './places'
 
 export const ASK_AGAIN_MS = 1500
 
@@ -13,8 +14,8 @@ export interface SharedItemDeps {
   /** Whether anything waits. */
   waits(): Promise<boolean>
   next(): Promise<SharedOffer | null>
-  /** Whether an import screen may open now. */
-  free(): boolean
+  /** Whether an import screen may open now, and where. */
+  place(): SharedPlace
   /** Something waits: the dark screen of sleep mode goes, as with a tapped notification. */
   wake(): void
   /** Opens the import screen. The screensaver may have to go first, so `open` is called when it has. */
@@ -27,10 +28,18 @@ export interface SharedItemDeps {
 }
 
 /** Returns what ends it. */
-export function startSharedItems({ waits, next, free, wake, present, show, app }: SharedItemDeps): () => void {
+export function startSharedItems({ waits, next, place, wake, present, show, app }: SharedItemDeps): () => void {
   /** Changes with each return and each leave. What was begun before has nothing to say any more. */
   let visit = 0
+  /** The visit in which an item was shown last. */
+  let shown = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+
+  /** An import that failed stays for the rest of its visit, or the next item would take it away before anybody has read why. */
+  const free = (): boolean => {
+    const now = place()
+    return now === 'open' || (now === 'replace' && shown !== visit)
+  }
 
   const begin = async (): Promise<void> => {
     const mine = ++visit
@@ -46,7 +55,10 @@ export function startSharedItems({ waits, next, free, wake, present, show, app }
       if (mine !== visit || !offer) return
       present(() => {
         // Something may have opened while the file was read or the screensaver went.
-        if (mine === visit && free()) show(offer)
+        if (mine === visit && free()) {
+          shown = mine
+          show(offer)
+        }
         if (mine === visit) later(mine)
       })
       return

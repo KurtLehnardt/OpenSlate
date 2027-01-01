@@ -128,15 +128,19 @@ export default function ImportPhotoScreen() {
     }
   }
 
-  useSharedItem('pictures', async ({ files }) => {
-    running.current = true
-    setBusy(true)
-    try {
-      await addPages(files.map((uri) => ({ uri })))
-    } finally {
-      running.current = false
-      if (mounted.current) setBusy(false)
-    }
+  useSharedItem('pictures', {
+    arrived: async ({ files }) => {
+      running.current = true
+      setBusy(true)
+      try {
+        await addPages(files.map((uri) => ({ uri })))
+      } finally {
+        running.current = false
+        if (mounted.current) setBusy(false)
+      }
+    },
+    // Text that was read, and pages that wait for it, would be lost with the screen.
+    idle: () => !running.current && text === '' && unread === 0 && replacing === null,
   })
 
   const pickPages = async (source: PhotoSource) => {

@@ -91,7 +91,11 @@ export default function ImportLinkScreen() {
     else router.replace('/recipe/new?import=1')
   }
 
-  const shared = useSharedItem('link', ({ url: link }) => setUrl(link), () => void handleContinue())
+  const shared = useSharedItem('link', {
+    arrived: ({ url: link }) => setUrl(link),
+    settled: () => void handleContinue(),
+    idle: ({ url: link }) => url === link && !running.current,
+  })
 
   const handleCancel = () => controller.current?.abort()
 

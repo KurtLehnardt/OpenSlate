@@ -58,7 +58,11 @@ export default function ImportPasteScreen() {
     else router.replace('/recipe/new?import=1')
   }
 
-  useSharedItem('text', ({ text: given }) => setText(given), handleContinue)
+  useSharedItem('text', {
+    arrived: ({ text: given }) => setText(given),
+    settled: handleContinue,
+    idle: ({ text: given }) => text === given,
+  })
 
   return (
     <View style={styles.container}>
